@@ -385,6 +385,12 @@ pub struct App {
     /// held, the narrower setting in force, until the person keeps it or
     /// puts it back.
     pub agents_held: Vec<crate::agents_shown::Raised>,
+    /// What the proposals confirmation open now was shown from, pinned
+    /// when it opened: its button grants exactly this, or nothing.
+    pub(crate) proposals_pinned: Option<proposals::Pinned>,
+    /// A connection whose proposals confirmation waits for an approval
+    /// still being written (its Read, kept in the same Save).
+    pub(crate) proposals_confirm_after: Option<crate::connections::ConnectionId>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
@@ -630,6 +636,8 @@ impl App {
             notes: notes::State::default(),
             connections_seen: Vec::new(),
             agents_held: Vec::new(),
+            proposals_pinned: None,
+            proposals_confirm_after: None,
             managed,
             assistant: Assistant::default(),
             assistant_url: crate::assistant::provider::API.to_owned(),
@@ -2802,7 +2810,7 @@ impl App {
             Action::KeepAgentChanges(said) => self.keep_agent_changes(&said),
             Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
             Action::ConfirmProposals(id) => self.confirm_proposals(&id),
-            Action::GrantProposals { id, proposals } => self.grant_proposals(&id, &proposals),
+            Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
             Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
             action @ (Action::SaveQueryAs(..)
             | Action::OpenQuery(..)
@@ -7189,6 +7197,21 @@ impl App {
         &self,
         saved: &SavedConnection,
     ) -> crate::approvals::ProposeInForce {
+        let (now, level, asked) = self.agents_now(saved);
+        self.proposable_of(&now, level, &asked)
+    }
+
+    /// `saved` as agents get it now, the level in force, and what it asks:
+    /// the target and the guards a proposals grant is bound to, as
+    /// [`App::proposable_now`] checks them.
+    pub(crate) fn agents_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> (
+        SavedConnection,
+        crate::approvals::Level,
+        crate::approvals::Asked,
+    ) {
         use crate::approvals::{Asked, in_force};
         let home = self.dirs.home.as_deref();
         let mut now = saved.clone();
@@ -7206,7 +7229,7 @@ impl App {
         };
         let record = self.approvals.loaded.then_some(&self.approvals.record);
         let level = in_force(record, &now.id.0, &asked).level;
-        self.proposable_of(&now, level, &asked)
+        (now, level, asked)
     }
 
     fn proposable_of(
@@ -7602,8 +7625,8 @@ impl App {
         }
         // A table typed for proposals and not yet added likewise; and what
         // the part asks is said in the person's language.
-        if form.proposals.add_typed().is_err() {
-            form.message = form.proposals.error.clone();
+        if let Err(why) = form.proposals.add_typed() {
+            form.message = Some(why.say(locale));
             form.show_agents = true;
             return;
         }

@@ -112,8 +112,9 @@ pub(super) fn rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
         }
     });
     if let Some(error) = &edit.error {
+        let error = error.say(skin.locale);
         ui.add_space(4.0);
-        Text::one(look, small, error, palette.danger)
+        Text::one(look, small, &error, palette.danger)
             .wrap(ui.available_width())
             .layout(ui.ctx())
             .label(ui);

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 10:16-0500\n"
+"POT-Creation-Date: 2026-12-23 10:39-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -960,6 +960,15 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the changes programs proposed"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid ""
+"Tick the box, approve or reject the proposed change that has the keyboard"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of what programs may propose"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -2564,6 +2573,28 @@ msgstr ""
 msgid "Give the command that prints the password."
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "The table's name {why}."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Name the table with its schema, as in public.{name}."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "{table} is listed already."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Programs may propose changes to at most {n} table."
+msgid_plural "Programs may propose changes to at most {n} tables."
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/tabletist-core/src/model.rs
 msgid ""
 "Add a table programs may propose changes to, or turn proposed changes off."
@@ -4070,7 +4101,7 @@ msgstr[1] ""
 msgid "Returned"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/propose_confirm.rs
 msgid "Masked"
 msgstr ""
 
@@ -5421,11 +5452,6 @@ msgstr ""
 msgid ""
 "Agents may not use this connection while a hidden table is not in its "
 "database. Take the name out, or add the table's new name."
-msgstr ""
-
-#: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "The table's name {why}."
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
@@ -10337,6 +10363,13 @@ msgid "Reads the row back, to compare"
 msgstr ""
 
 #: src/ui/proposals.rs
+msgid ""
+"Every name and value is shown whole. A hidden character is written as "
+"\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
+"name that is not plain letters is in double quotes."
+msgstr ""
+
+#: src/ui/proposals.rs
 #, rust-format
 msgid "I have checked the {n} row above"
 msgid_plural "I have checked the {n} rows above"
@@ -10450,13 +10483,6 @@ msgid ""
 msgstr ""
 
 #: src/ui/propose_confirm.rs
-#, rust-format
-msgid ""
-"Programs may then propose changes to {name}. Nothing is written until you "
-"approve each one in its Agents tab; programs never write by themselves."
-msgstr ""
-
-#: src/ui/propose_confirm.rs
 msgid "Yes: the connection is not read-only"
 msgstr ""
 
@@ -10465,11 +10491,32 @@ msgid "No: the connection is read-only"
 msgstr ""
 
 #: src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
 msgid "Writable"
 msgstr ""
 
 #: src/ui/propose_confirm.rs
+msgid "Hidden"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
 msgid "Limits"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"Programs may then propose changes to {name}. Nothing is written until you "
+"approve each one in its Agents tab; programs never write by themselves."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
 msgstr ""
 
 #: src/ui/propose_confirm.rs

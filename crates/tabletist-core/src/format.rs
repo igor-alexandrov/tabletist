@@ -242,6 +242,79 @@ fn is_hidden(character: char) -> bool {
         )
 }
 
+/// A piece of text as a review of a proposed change shows it: as it is,
+/// or an escape drawn on a mark of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    Plain(String),
+    Escape(String),
+}
+
+/// `text` as the review of a proposed change shows it, whole: nothing
+/// cut, a backslash doubled (`\\`), each hidden character written
+/// `\u{202E}`, and each of `quotes` after a backslash. No text can pass for
+/// an escape or a closing quote: what text holds that looks like one
+/// shows with its backslash doubled.
+pub fn review_pieces(text: &str, quotes: &[char]) -> Vec<Shown> {
+    let mut pieces = Vec::new();
+    let mut plain = String::new();
+    for character in text.chars() {
+        let escape = if character == '\\' {
+            Some("\\\\".to_owned())
+        } else if quotes.contains(&character) {
+            Some(format!("\\{character}"))
+        } else if is_hidden(character) {
+            Some(format!("\\u{{{:04X}}}", u32::from(character)))
+        } else {
+            None
+        };
+        match escape {
+            Some(escape) => {
+                if !plain.is_empty() {
+                    pieces.push(Shown::Plain(std::mem::take(&mut plain)));
+                }
+                pieces.push(Shown::Escape(escape));
+            }
+            None => plain.push(character),
+        }
+    }
+    if !plain.is_empty() {
+        pieces.push(Shown::Plain(plain));
+    }
+    pieces
+}
+
+/// A schema, table or column name as the review writes it: as it is
+/// where it is letters, digits and underscores, otherwise in double
+/// quotes, escaped as [`review_pieces`] has it. No name can pass for two,
+/// nor for a name and the dot after it.
+pub fn review_ident(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_')
+        && !name.chars().any(is_hidden);
+    match plain {
+        true => name.to_owned(),
+        false => format!("\"{}\"", review_text(name, &['"'])),
+    }
+}
+
+/// `schema.table`, each part as [`review_ident`] writes it.
+pub fn review_qualified(schema: &str, table: &str) -> String {
+    format!("{}.{}", review_ident(schema), review_ident(table))
+}
+
+/// [`review_pieces`] as one string: what a screen reader reads.
+pub fn review_text(text: &str, quotes: &[char]) -> String {
+    review_pieces(text, quotes)
+        .into_iter()
+        .map(|piece| match piece {
+            Shown::Plain(text) | Shown::Escape(text) => text,
+        })
+        .collect()
+}
+
 /// Whether `character` draws nothing, or changes how the text around it
 /// is drawn: what [`escape_hidden`] writes out.
 pub fn is_hidden_char(character: char) -> bool {

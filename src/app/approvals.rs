@@ -71,6 +71,11 @@ impl State {
     /// and its anchor is known now. A session without a keyring keeps what
     /// the person approves in memory, and that grants no proposal; what is
     /// being written is not in the record until its write lasts.
+    /// Whether an approval is being written, or waits to be.
+    pub(crate) fn writing(&self) -> bool {
+        self.asked.is_some() || !self.queued.is_empty()
+    }
+
     pub fn authority(&self) -> crate::approvals::Authority {
         use crate::approvals::Authority;
         match (self.loaded, &self.why, self.session_only, &self.seen) {
@@ -251,6 +256,7 @@ impl App {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
                     self.approvals_written(*approved);
+                    self.confirm_proposals_after_write();
                 }
             }
             StoredEvent::Library { asked, result } => self.library_read(asked, result),

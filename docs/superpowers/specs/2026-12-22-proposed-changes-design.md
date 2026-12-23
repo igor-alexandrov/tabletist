@@ -834,15 +834,25 @@ anywhere but the desktop.
     "→ changes to" and its value after, or "(unchanged)"; changed cells
     are marked by those words as well as by colour. A screen reader reads
     each block as one label, in order. Every hidden or control character
-    is written out (`<U+202E>`), NULL is a word and text is quoted, and
-    nothing is cut.
+    is written out as an escape on a mark of its own (`\u{202E}`), a
+    backslash is doubled and a quote within quotes escaped, so no text
+    can pass for an escape, a closing quote or NULL; a name that is not
+    plain letters is in double quotes, a claimed agent or project within
+    “ ” with those escaped; NULL is a word and text is quoted, and nothing
+    is cut. The review says so in a line of its own. What it lays out is
+    kept for the one review a tab shows, and let go the frame after it is
+    no longer drawn.
 40. **Approve stays focusable while it waits**, saying why in its name
     ("Approve and save. Tick the box first"), so that Tab goes box,
     Approve, Reject in that order every time; pressed while it waits, it
     does nothing. A screen reader's press counts as a deliberate press of
     the box and of Approve (Approve still needs the box ticked and its
     second); Enter, a held Space, typing and a press that began elsewhere
-    never do.
+    never do. Space presses only with the keyboard on the control since
+    the frame before and no other key in its frame (Space with Tab, or
+    twice, presses nothing); its key is the keymap's Press for proposals.
+    Where the box, the buttons and what was not taken do not fit on one
+    line, each gets a line of its own.
 41. **What the database said is shown by its code**, never its words: the
     words can carry values from other rows.
 42. **The grant is edited in the connection editor** (Agents › Proposed
@@ -862,3 +872,18 @@ anywhere but the desktop.
     the environment and the writable state are still those; otherwise it
     keeps nothing and shows them as they are now. Without the keyring it
     says so and offers only Cancel.
+45. **The confirmation is pinned when it opens**: the app keeps, away
+    from the view, the target (host or file, database, user, route), the
+    guards (tables hidden, columns masked, the administrator's too), the
+    environment, the writable state and the grant, under a token of that
+    showing. The button grants exactly what was pinned, only while the
+    dialog still shows that token and all of it is unchanged; a showing
+    replaced by another, even of the same tables, is refused. It shows
+    what it reaches and what it hides, never a secret, each name escaped,
+    and its facts scroll so that a hundred tables are read and answered in
+    a small window. Esc is the keymap's.
+46. **The history says an approval once the backend took it**: not as it
+    is sent, never for one refused or rejected, and once however often
+    it is answered.
+47. **A save that grants Read and asks for proposals together** opens the
+    confirmation once Read's approval is written, not before.

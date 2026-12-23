@@ -1,12 +1,18 @@
 //! "Let programs propose changes to these tables": the one way a proposals
-//! grant is kept (spec §2 and §3). It lists the connection, its
-//! environment and whether it is writable, each table with the operations
-//! programs may propose on it, and the limits; its button keeps exactly
-//! that. Keep and Keep all in Review programmatic access never do.
+//! grant is kept (spec §2 and §3). It lists the connection, what it reaches
+//! (host or file, database, user and route), its environment and whether
+//! it is writable, the tables programs may not read and the columns they
+//! get masked, each table with the operations programs may propose on it,
+//! and the limits. Its button keeps exactly what this showing showed,
+//! pinned by the app when it opened; Keep and Keep all in Review
+//! programmatic access never do. Every name is written out whole, its
+//! hidden characters and backslashes escaped.
 
-use egui::{Id, Key, Modifiers};
+use egui::Id;
 
-use crate::i18n::{Locale, gettext, msgid};
+use crate::format::review_text;
+use crate::i18n::{Locale, msgid};
+use crate::keymap::{Command, Layout, Scope};
 use crate::model::{Action, ProposalsConfirm, ProposalsRefused};
 use crate::proposals::{Operation, Proposals};
 use crate::typography::Text;
@@ -24,7 +30,8 @@ pub(crate) fn operation_word(locale: Locale, operation: Operation) -> String {
     word.say(locale).into_owned()
 }
 
-/// Each table with its operations: "public.orders: update, delete".
+/// Each table with its operations: "public.orders: update, delete", the
+/// name escaped.
 pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> {
     proposals
         .tables
@@ -35,8 +42,9 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
                 .iter()
                 .map(|operation| operation_word(locale, *operation))
                 .collect();
-            gettext(locale, "{table}: {operations}")
-                .replace("{table}", &allowed.table.to_string())
+            msgid("{table}: {operations}")
+                .say(locale)
+                .replace("{table}", &review_text(&allowed.table.to_string(), &[]))
                 .replace("{operations}", &operations.join(", "))
         })
         .collect()
@@ -45,14 +53,60 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
 /// The limits in words.
 pub(crate) fn limits_line(locale: Locale, proposals: &Proposals) -> String {
     let limits = proposals.limits;
-    gettext(
-        locale,
+    msgid(
         "At most {rows} rows and {size} KB a proposal, {pending} waiting at once, each expiring after {minutes} min",
     )
+    .say(locale)
     .replace("{rows}", &limits.rows.to_string())
     .replace("{size}", &(limits.bytes / 1024).to_string())
     .replace("{pending}", &limits.pending.to_string())
     .replace("{minutes}", &(limits.expiry_secs / 60).to_string())
+}
+
+/// What the confirmation says, line by line: a label (empty for a line
+/// that goes on the one above) and its words.
+fn facts(
+    confirm: &ProposalsConfirm,
+    locale: Locale,
+    platform: crate::env::Platform,
+) -> Vec<(String, String)> {
+    let say = |text| crate::i18n::Msgid::say(text, locale).into_owned();
+    let environment = confirm
+        .environment
+        .named(platform)
+        .unwrap_or_else(|| say(msgid("none")));
+    let writable = match confirm.writable {
+        true => say(msgid("Yes: the connection is not read-only")),
+        false => say(msgid("No: the connection is read-only")),
+    };
+    let none = say(msgid("none"));
+    let or_none = |text: &str| match text.is_empty() {
+        true => none.clone(),
+        false => review_text(text, &[]),
+    };
+    let mut lines = vec![
+        (say(msgid("Connection")), review_text(&confirm.name, &[])),
+        (say(msgid("Reaches")), or_none(&confirm.reaches)),
+        (say(msgid("Environment")), environment),
+        (say(msgid("Writable")), writable),
+        (say(msgid("Hidden")), or_none(&confirm.hidden)),
+        (say(msgid("Masked")), or_none(&confirm.masked)),
+    ];
+    for (at, line) in table_lines(locale, &confirm.proposals)
+        .into_iter()
+        .enumerate()
+    {
+        let label = match at {
+            0 => say(msgid("Tables")),
+            _ => String::new(),
+        };
+        lines.push((label, line));
+    }
+    lines.push((
+        say(msgid("Limits")),
+        limits_line(locale, &confirm.proposals),
+    ));
+    lines
 }
 
 /// Shows the confirmation over the window.
@@ -67,79 +121,74 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
         palette: &palette,
         locale,
     };
+    let say = |text| crate::i18n::Msgid::say(text, locale).into_owned();
     let mut actions = Vec::new();
     let platform = crate::env::Platform::of(&look);
     let modal = widgets::modal(Id::unique("propose-confirm"), &look, &palette).show(ctx, |ui| {
-        ui.set_width(fitted(ui.ctx(), 520.0));
+        ui.set_width(fitted(ui.ctx(), 560.0));
         let width = ui.available_width();
-        let title = gettext(locale, "Let programs propose changes to these tables");
+        let title = say(msgid("Let programs propose changes to these tables"));
         Text::one(&look, widgets::dialog_title(&look), &title, palette.text)
             .wrap(width)
             .layout(ui.ctx())
             .label(ui);
         ui.add_space(8.0);
-        let lead = gettext(
-            locale,
+        let lead = say(msgid(
             "Programs may then propose changes to {name}. Nothing is written until you approve each one in its Agents tab; programs never write by themselves.",
-        )
-        .replace("{name}", &confirm.name);
+        ))
+        .replace("{name}", &review_text(&confirm.name, &[]));
         Text::one(&look, widgets::body(&look), &lead, palette.secondary)
             .wrap(width)
             .layout(ui.ctx())
             .label(ui);
+        if confirm.moved {
+            ui.add_space(8.0);
+            let moved = say(msgid(
+                "What it binds changed since it was shown, and nothing was kept. This is it as it is now.",
+            ));
+            Text::one(&look, widgets::body(&look), &moved, palette.warning)
+                .wrap(width)
+                .layout(ui.ctx())
+                .label(ui);
+        }
         ui.add_space(12.0);
-        let environment = confirm
-            .environment
-            .named(platform)
-            .unwrap_or_else(|| gettext(locale, "none").into_owned());
-        let writable = if confirm.writable {
-            gettext(locale, "Yes: the connection is not read-only").into_owned()
-        } else {
-            gettext(locale, "No: the connection is read-only").into_owned()
-        };
-        let mut lines = vec![
-            (gettext(locale, "Connection").into_owned(), confirm.name.clone()),
-            (gettext(locale, "Environment").into_owned(), environment),
-            (gettext(locale, "Writable").into_owned(), writable),
-        ];
-        for (at, line) in table_lines(locale, &confirm.proposals).into_iter().enumerate() {
-            let label = match at {
-                0 => gettext(locale, "Tables").into_owned(),
-                _ => String::new(),
-            };
-            lines.push((label, line));
-        }
-        lines.push((gettext(locale, "Limits").into_owned(), limits_line(locale, &confirm.proposals)));
         let small = widgets::secondary(&look);
-        for (label, value) in lines {
-            ui.horizontal_top(|ui| {
-                let (label_at, _) = ui.allocate_exact_size(egui::vec2(110.0, 0.0), egui::Sense::hover());
-                let laid = Text::one(&look, small, &label, palette.secondary)
-                    .wrap(110.0)
-                    .layout(ui.ctx());
-                laid.paint(ui.painter(), label_at.min);
-                Text::one(&look, widgets::body(&look), &value, palette.text)
-                    .wrap(ui.available_width())
-                    .layout(ui.ctx())
-                    .label(ui);
+        // The facts scroll within the window less the title, the lead and
+        // the buttons, which stay where they are: a grant of a hundred
+        // tables is read whole, and answered, in a small window.
+        egui::ScrollArea::vertical()
+            .id_salt(("propose-confirm-facts", confirm.token))
+            .max_height((ui.ctx().content_rect().height() - 300.0).max(96.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for (label, value) in facts(confirm, locale, platform) {
+                    ui.horizontal_top(|ui| {
+                        let (label_at, _) = ui
+                            .allocate_exact_size(egui::vec2(110.0, 0.0), egui::Sense::hover());
+                        let laid = Text::one(&look, small, &label, palette.secondary)
+                            .wrap(110.0)
+                            .layout(ui.ctx());
+                        laid.paint(ui.painter(), label_at.min);
+                        Text::one(&look, widgets::body(&look), &value, palette.text)
+                            .wrap(ui.available_width())
+                            .layout(ui.ctx())
+                            .label(ui);
+                    });
+                    ui.add_space(4.0);
+                }
             });
-            ui.add_space(4.0);
-        }
         if let Some(refused) = confirm.refused {
             ui.add_space(8.0);
             let said = match refused {
-                ProposalsRefused::Keyring => gettext(
-                    locale,
+                ProposalsRefused::Keyring => say(msgid(
                     "Proposed changes need the system keyring, which did not answer at the start. Nothing is kept.",
-                ),
-                ProposalsRefused::NotRead => gettext(
-                    locale,
+                )),
+                ProposalsRefused::NotRead => say(msgid(
                     "Programs may not read this connection with your approval, so they cannot propose changes to it.",
-                ),
-                ProposalsRefused::NotWritable => gettext(
-                    locale,
+                )),
+                ProposalsRefused::NotWritable => say(msgid(
                     "This connection is read-only or labelled production: programs cannot propose changes to it.",
-                ),
+                )),
             };
             Text::one(&look, widgets::body(&look), &said, palette.warning)
                 .wrap(width)
@@ -147,10 +196,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
                 .label(ui);
         }
         ui.add_space(12.0);
-        let (cancel, keep) = (
-            gettext(locale, "Cancel"),
-            gettext(locale, "Let programs propose"),
-        );
+        let (cancel, keep) = (say(msgid("Cancel")), say(msgid("Let programs propose")));
         let buttons = match confirm.refused {
             Some(_) => vec![ButtonSpec::new(&cancel).primary()],
             None => vec![ButtonSpec::new(&cancel), ButtonSpec::new(&keep).primary()],
@@ -159,13 +205,24 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
             Some(0) => actions.push(Action::CloseDialog),
             Some(_) => actions.push(Action::GrantProposals {
                 id: confirm.id.clone(),
-                proposals: confirm.proposals.clone(),
+                token: confirm.token,
             }),
             None => {}
         }
     });
-    if modal.is_top_modal && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-    {
+    let keymap = crate::ui::keys::published(ctx);
+    let closes = ctx.input_mut(|input| {
+        crate::ui::keys::asked(
+            input,
+            &keymap,
+            Layout::of(&look),
+            Command::CloseProposalsConfirm,
+            Scope::Prompt,
+            true,
+        )
+        .fresh
+    });
+    if modal.is_top_modal && closes {
         actions.push(Action::CloseDialog);
     }
     actions

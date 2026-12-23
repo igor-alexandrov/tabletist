@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 10:16-0500\n"
+"POT-Creation-Date: 2026-12-23 10:39-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -964,6 +964,10 @@ msgstr "Fechar o menu Explain"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Fechar a lista de sugestões"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of what programs may propose"
+msgstr "Fechar a confirmação do que os programas podem propor"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the export"
@@ -2330,6 +2334,13 @@ msgid "Test the connection"
 msgstr "Testar a conexão"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid ""
+"Tick the box, approve or reject the proposed change that has the keyboard"
+msgstr ""
+"Marcar a caixa, aprovar ou rejeitar a alteração proposta que está com o "
+"teclado"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Toggle sidebar"
 msgstr "Mostrar ou ocultar a barra lateral"
 
@@ -2646,10 +2657,22 @@ msgstr "Teclado"
 msgid "Language"
 msgstr "Idioma"
 
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Name the table with its schema, as in public.{name}."
+msgstr "Nomeie a tabela com o esquema, como em public.{name}."
+
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr "Senha"
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Programs may propose changes to at most {n} table."
+msgid_plural "Programs may propose changes to at most {n} tables."
+msgstr[0] "Os programas podem propor alterações em no máximo {n} tabela."
+msgstr[1] "Os programas podem propor alterações em no máximo {n} tabelas."
 
 #: crates/tabletist-core/src/model.rs
 msgid "Programs may propose changes to these tables only as the rules allow."
@@ -2679,6 +2702,11 @@ msgstr "Inicialização"
 msgid "Text"
 msgstr "Texto"
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "The table's name {why}."
+msgstr "O nome da tabela não serve: {why}."
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/mod.rs
 #: src/ui/settings/terminal.rs
 msgid "Theme"
@@ -2702,6 +2730,11 @@ msgstr "Atualizações"
 #: crates/tabletist-core/src/model.rs
 msgid "Waiting at once is a number from 1 to 10."
 msgstr "Aguardando ao mesmo tempo é um número de 1 a 10."
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "{table} is listed already."
+msgstr "{table} já está na lista."
 
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
@@ -3876,7 +3909,7 @@ msgstr "Log"
 msgid "MCP (legacy)"
 msgstr "MCP (legado)"
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/propose_confirm.rs
 msgid "Masked"
 msgstr "Mascaradas"
 
@@ -5588,11 +5621,6 @@ msgstr "O nome da coluna não serve: {why}."
 #, rust-format
 msgid "The columns of {table} could not be read"
 msgstr "Não foi possível ler as colunas de {table}"
-
-#: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "The table's name {why}."
-msgstr "O nome da tabela não serve: {why}."
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Timeout, seconds"
@@ -10543,6 +10571,17 @@ msgid "Engine"
 msgstr "Motor"
 
 #: src/ui/proposals.rs
+msgid ""
+"Every name and value is shown whole. A hidden character is written as "
+"\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
+"name that is not plain letters is in double quotes."
+msgstr ""
+"Cada nome e valor aparece inteiro. Um caractere oculto é escrito como "
+"\\u{…}, uma barra invertida como \\\\, e uma aspa dentro de aspas vem depois "
+"de uma barra invertida; um nome que não é só de letras fica entre aspas "
+"duplas."
+
+#: src/ui/proposals.rs
 msgid "Expired"
 msgstr "Expirada"
 
@@ -10839,6 +10878,10 @@ msgstr ""
 "mesmo tempo, cada uma expirando após {minutes} min"
 
 #: src/ui/propose_confirm.rs
+msgid "Hidden"
+msgstr "Ocultas"
+
+#: src/ui/propose_confirm.rs
 msgid "Let programs propose"
 msgstr "Permitir que proponham"
 
@@ -10876,12 +10919,24 @@ msgstr ""
 "abertura. Nada é mantido."
 
 #: src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr "Alcança"
+
+#: src/ui/propose_confirm.rs
 msgid ""
 "This connection is read-only or labelled production: programs cannot propose "
 "changes to it."
 msgstr ""
 "Esta conexão é somente leitura ou marcada como produção: os programas não "
 "podem propor alterações nela."
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+"O que isto vincula mudou desde que foi mostrado, e nada foi mantido. Isto é "
+"como está agora."
 
 #: src/ui/propose_confirm.rs
 msgid "Writable"

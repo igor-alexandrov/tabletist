@@ -86,8 +86,17 @@ impl App {
     /// What came of an answer: said in each tab that shows `id` where it
     /// was not taken.
     pub(super) fn proposal_answered(&mut self, id: &ProposalId, answer: Answered) {
+        // The approval sent for it, answered: recorded where it was taken,
+        // once; a second answer finds nothing to record.
+        let approving = self.agents.approving.remove(id);
         let not_taken = match answer {
-            Answered::Approved | Answered::Rejected => None,
+            Answered::Approved => {
+                if let Some(card) = approving {
+                    self.record_approval(&card);
+                }
+                None
+            }
+            Answered::Rejected => None,
             Answered::NotTaken(why) => Some(why),
         };
         let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
@@ -191,7 +200,8 @@ impl App {
                 id: id.clone(),
                 digest: digest.to_owned(),
             }));
-        self.record_approval(&card);
+        // In the history once the backend took it, and only then.
+        self.agents.approving.insert(id.clone(), card);
     }
 
     /// Reject, for the pending proposal shown with this digest.
@@ -312,17 +322,39 @@ impl App {
         }
     }
 
+    /// What a proposals grant of `saved` is bound to now: its target, its
+    /// guards (the person's and the administrator's, as in force), its
+    /// environment and whether it is writable. `None` where it has no
+    /// target programs may get, or the administrator's policy did not read.
+    fn proposals_binding(&self, saved: &crate::connections::SavedConnection) -> Option<Binding> {
+        let (now, _, asked) = self.agents_now(saved);
+        let home = self.dirs.home.as_deref();
+        Some(Binding {
+            target: asked.target?,
+            guards: crate::approvals::Guards::of(&asked.sources)?,
+            environment: now.environment,
+            writable: !(now.read_only() || self.managed.forces_read_only(&now.spec, home)),
+            proposals: saved.agents.proposals.clone()?,
+        })
+    }
+
     /// Opens the confirmation of what `id`'s files ask programs to
-    /// propose. Nothing is kept until its button is pressed.
+    /// propose, pinned as it is now. Nothing is kept until its button is
+    /// pressed.
     pub(super) fn confirm_proposals(&mut self, id: &crate::connections::ConnectionId) {
+        self.show_proposals_confirm(id, false);
+    }
+
+    fn show_proposals_confirm(&mut self, id: &crate::connections::ConnectionId, moved: bool) {
+        self.proposals_pinned = None;
         let Some(saved) = self.connections.get(id).cloned() else {
+            self.close_proposals_confirm();
             return;
         };
         let Some(proposals) = saved.agents.proposals.clone() else {
+            self.close_proposals_confirm();
             return;
         };
-        let home = self.dirs.home.as_deref();
-        let writable = !(saved.read_only() || self.managed.forces_read_only(&saved.spec, home));
         let names = crate::backend::agent_names(&self.connections.connections);
         let name = self
             .connections
@@ -331,61 +363,109 @@ impl App {
             .zip(names)
             .find(|(each, _)| each.id == *id)
             .map_or_else(|| saved.name.clone(), |(_, name)| name);
+        let binding = self.proposals_binding(&saved);
+        let mut refused = self.proposals_refused(&saved);
+        let locale = self.locale;
+        let (reaches, hidden, masked) = match &binding {
+            Some(binding) => {
+                let reaches = crate::ui::access_review::target_words(locale, &binding.target);
+                let guards =
+                    std::iter::once(&binding.guards.person).chain(&binding.guards.administrator);
+                let mut hidden = Vec::new();
+                let mut masked = Vec::new();
+                for guard in guards {
+                    let (hides, masks) = crate::ui::access_review::guard_lists(locale, guard);
+                    if !hides.is_empty() {
+                        hidden.push(hides);
+                    }
+                    masked.extend(masks);
+                }
+                (reaches, hidden.join("; "), masked.join(", "))
+            }
+            None => {
+                refused = refused.or(Some(crate::model::ProposalsRefused::NotRead));
+                (String::new(), String::new(), String::new())
+            }
+        };
+        let writable = binding.as_ref().is_some_and(|binding| binding.writable);
+        let token = self.next_id();
+        self.proposals_pinned = binding.filter(|_| refused.is_none()).map(|binding| Pinned {
+            token,
+            id: id.clone(),
+            binding,
+        });
         self.dialog = Some(crate::model::Dialog::ConfirmProposals(Box::new(
             crate::model::ProposalsConfirm {
+                token,
                 id: id.clone(),
                 name,
+                reaches,
+                hidden,
+                masked,
                 environment: saved.environment,
                 writable,
                 proposals,
-                refused: self.proposals_refused(&saved),
+                moved,
+                refused,
             },
         )));
     }
 
-    /// The person confirmed `proposals` for `id`: kept as the grant, exactly
-    /// as shown, bound to the connection's target, guards, environment and
-    /// writable state now. Where any of that moved since it was shown,
-    /// nothing is kept and the confirmation shows it as it is now.
-    pub(super) fn grant_proposals(
-        &mut self,
-        id: &crate::connections::ConnectionId,
-        proposals: &crate::proposals::Proposals,
-    ) {
-        use crate::approvals::{Edit, Guards, ProposeGrant};
-        let Some(saved) = self.connections.get(id).cloned() else {
+    /// Takes the confirmation away, and what it pinned with it.
+    fn close_proposals_confirm(&mut self) {
+        self.proposals_pinned = None;
+        if matches!(self.dialog, Some(crate::model::Dialog::ConfirmProposals(_))) {
             self.dialog = None;
+        }
+    }
+
+    /// The person confirmed the showing `token` of `id`'s proposals: kept
+    /// as the grant exactly as pinned when it was shown, where the dialog
+    /// still shows that showing and the connection is still bound as it
+    /// was (target, guards, environment, writable, the tables, operations
+    /// and limits). Where any of that moved, nothing is kept and the
+    /// confirmation shows it again as it is now. A showing that is no
+    /// longer the one on screen is refused.
+    pub(super) fn grant_proposals(&mut self, id: &crate::connections::ConnectionId, token: u64) {
+        use crate::approvals::{Edit, ProposeGrant};
+        let on_screen = matches!(
+            &self.dialog,
+            Some(crate::model::Dialog::ConfirmProposals(confirm))
+                if confirm.token == token && confirm.id == *id && confirm.refused.is_none()
+        );
+        let pinned = self
+            .proposals_pinned
+            .as_ref()
+            .filter(|pinned| pinned.token == token && pinned.id == *id)
+            .cloned();
+        let (true, Some(pinned)) = (on_screen, pinned) else {
             return;
         };
-        let shown = match &self.dialog {
-            Some(crate::model::Dialog::ConfirmProposals(confirm)) => confirm.as_ref().clone(),
-            _ => return,
+        let Some(saved) = self.connections.get(id).cloned() else {
+            self.close_proposals_confirm();
+            return;
         };
-        let home = self.dirs.home.as_deref();
-        let writable = !(saved.read_only() || self.managed.forces_read_only(&saved.spec, home));
-        let same = shown.id == *id
-            && shown.proposals == *proposals
-            && saved.agents.proposals.as_ref() == Some(proposals)
-            && shown.environment == saved.environment
-            && shown.writable == writable;
-        if !same || shown.refused.is_some() || self.proposals_refused(&saved).is_some() {
-            self.confirm_proposals(id);
+        let now = self.proposals_binding(&saved);
+        if now.as_ref() != Some(&pinned.binding) || self.proposals_refused(&saved).is_some() {
+            self.show_proposals_confirm(id, true);
             return;
         }
-        let now = self.approval_now(&saved);
-        let (Some(target), Some(guards)) = (now.target, Guards::of(&now.sources)) else {
-            self.confirm_proposals(id);
-            return;
-        };
+        let Binding {
+            target,
+            guards,
+            environment,
+            writable,
+            proposals,
+        } = pinned.binding;
         let grant = ProposeGrant {
             target,
             guards,
-            environment: saved.environment,
+            environment,
             writable,
-            proposals: proposals.clone(),
+            proposals,
             approved_ms: 0,
         };
-        self.dialog = None;
+        self.close_proposals_confirm();
         self.approve(
             vec![Edit::Propose {
                 connection: id.0.clone(),
@@ -393,6 +473,23 @@ impl App {
             }],
             Vec::new(),
         );
+    }
+
+    /// A confirmation that waited for an approval being written: shown once
+    /// nothing is being written, where nothing else is open.
+    pub(super) fn confirm_proposals_after_write(&mut self) {
+        let writing = self.approvals.writing();
+        if writing || self.dialog.is_some() {
+            return;
+        }
+        if let Some(id) = self.proposals_confirm_after.take()
+            && self
+                .connections
+                .get(&id)
+                .is_some_and(|saved| self.proposable_now(saved).held)
+        {
+            self.confirm_proposals(&id);
+        }
     }
 
     /// After the person saved `id`: a grant above what the files now ask
@@ -427,11 +524,38 @@ impl App {
         if let Some(edit) = lowered {
             self.approve(vec![edit], Vec::new());
         }
-        let asked_more = saved.agents.proposals.is_some()
-            && saved.agents.proposals.as_ref() != was
-            && self.proposable_now(&saved).held;
-        if asked_more && self.dialog.is_none() {
+        let asked_more = saved.agents.proposals.is_some() && saved.agents.proposals.as_ref() != was;
+        if !asked_more {
+            return;
+        }
+        // Read kept in the same Save may still be on its way to the
+        // keyring: the confirmation waits for it, and is shown then.
+        let writing = self.approvals.writing();
+        if writing {
+            self.proposals_confirm_after = Some(id.clone());
+            return;
+        }
+        if self.proposable_now(&saved).held && self.dialog.is_none() {
             self.confirm_proposals(id);
         }
     }
+}
+
+/// What a proposals grant binds: the grant written is exactly this.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Binding {
+    target: crate::connections::target::Target,
+    guards: crate::approvals::Guards,
+    environment: crate::env::Environment,
+    writable: bool,
+    proposals: crate::proposals::Proposals,
+}
+
+/// What the confirmation on screen was shown from: kept by the app, never
+/// handed to a view.
+#[derive(Clone)]
+pub(crate) struct Pinned {
+    token: u64,
+    id: crate::connections::ConnectionId,
+    binding: Binding,
 }

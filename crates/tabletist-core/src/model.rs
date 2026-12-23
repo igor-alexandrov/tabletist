@@ -1106,10 +1106,11 @@ pub enum Action {
     ReviewAccess,
     /// Opens the proposals confirmation of a connection.
     ConfirmProposals(ConnectionId),
-    /// Keeps the proposals grant of `id`, exactly `proposals` as shown.
+    /// Keeps the proposals grant of `id` exactly as the confirmation
+    /// `token` showed it, where that is still what it shows.
     GrantProposals {
         id: ConnectionId,
-        proposals: crate::proposals::Proposals,
+        token: u64,
     },
     /// Save as query from the editor `id` of `tab`.
     SaveQueryAs(ConnTabId, TabId),
@@ -4019,6 +4020,46 @@ impl ConnectionForm {
     }
 }
 
+/// Why a table typed for proposals was not added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedTableRefused {
+    /// It is no table's name: what the parser said of it.
+    Name(String),
+    /// It has no schema: the table's name.
+    NoSchema(String),
+    /// It is listed already: the table, as written.
+    Listed(String),
+    /// The list holds as many as it may.
+    TooMany,
+}
+
+impl TypedTableRefused {
+    /// In the person's language.
+    pub fn say(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::msgid;
+        match self {
+            TypedTableRefused::Name(why) => msgid("The table's name {why}.")
+                .say(locale)
+                .replace("{why}", why),
+            TypedTableRefused::NoSchema(name) => {
+                msgid("Name the table with its schema, as in public.{name}.")
+                    .say(locale)
+                    .replace("{name}", name)
+            }
+            TypedTableRefused::Listed(table) => msgid("{table} is listed already.")
+                .say(locale)
+                .replace("{table}", table),
+            TypedTableRefused::TooMany => crate::i18n::ngettext(
+                locale,
+                "Programs may propose changes to at most {n} table.",
+                "Programs may propose changes to at most {n} tables.",
+                crate::proposals::MAX_TABLES,
+            )
+            .replace("{n}", &crate::proposals::MAX_TABLES.to_string()),
+        }
+    }
+}
+
 /// The connection editor's Proposed changes: whether programs may propose
 /// changes, to which tables, by which operations, within which limits.
 /// Saving it asks the files for it; programs get none of it until the
@@ -4031,7 +4072,7 @@ pub struct ProposalsEdit {
     /// The name being typed after Add table.
     pub typed: String,
     /// Why the name typed was not added.
-    pub error: Option<String>,
+    pub error: Option<TypedTableRefused>,
     /// The limits, as typed.
     pub rows: String,
     pub pending: String,
@@ -4058,38 +4099,29 @@ impl ProposalsEdit {
 
     /// Adds the table typed, with no operation ticked yet. `Err` says why
     /// not, and keeps the name typed.
-    pub fn add_typed(&mut self) -> Result<(), String> {
+    pub fn add_typed(&mut self) -> Result<(), TypedTableRefused> {
         let typed = self.typed.trim();
         if typed.is_empty() {
             return Ok(());
         }
-        let table: tabletist_db::agent::TableName = match typed.parse() {
+        let refused = match typed.parse::<tabletist_db::agent::TableName>() {
+            Err(why) => Err(TypedTableRefused::Name(why.to_string())),
+            Ok(table) if table.schema.is_none() => Err(TypedTableRefused::NoSchema(table.name)),
+            Ok(table) if self.tables.iter().any(|allowed| allowed.table == table) => {
+                Err(TypedTableRefused::Listed(table.to_string()))
+            }
+            Ok(_) if self.tables.len() >= crate::proposals::MAX_TABLES => {
+                Err(TypedTableRefused::TooMany)
+            }
+            Ok(table) => Ok(table),
+        };
+        let table = match refused {
             Ok(table) => table,
             Err(why) => {
-                let why = format!("The table's name {why}.");
                 self.error = Some(why.clone());
                 return Err(why);
             }
         };
-        let why = if table.schema.is_none() {
-            Some(format!(
-                "Name the table with its schema, as in public.{}.",
-                table.name
-            ))
-        } else if self.tables.iter().any(|allowed| allowed.table == table) {
-            Some(format!("{table} is listed already."))
-        } else if self.tables.len() >= crate::proposals::MAX_TABLES {
-            Some(format!(
-                "Programs may propose changes to at most {} tables.",
-                crate::proposals::MAX_TABLES
-            ))
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            self.error = Some(why.clone());
-            return Err(why);
-        }
         self.tables.push(crate::proposals::AllowedTable {
             table,
             operations: Vec::new(),
@@ -4255,12 +4287,23 @@ pub struct PasswordPrompt {
 /// grant written is exactly this, or nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposalsConfirm {
+    /// Which showing this is: a grant asked of another is refused.
+    pub token: u64,
     pub id: ConnectionId,
     /// As programs name it: "Bookshop · dev".
     pub name: String,
+    /// What it reaches, in words: the engine, the host or file, the
+    /// database, the user and the route. Never a secret.
+    pub reaches: String,
+    /// The tables programs may not read, and the masked columns, in words.
+    pub hidden: String,
+    pub masked: String,
     pub environment: crate::env::Environment,
     pub writable: bool,
     pub proposals: crate::proposals::Proposals,
+    /// It was shown again because what it binds moved since the last
+    /// showing.
+    pub moved: bool,
     /// Why it cannot be kept now, where it cannot: said instead of the
     /// button that keeps it.
     pub refused: Option<ProposalsRefused>,
@@ -6990,6 +7033,12 @@ pub struct AgentsState {
     pub reviews: std::collections::HashMap<
         tabletist_access::proposals::ProposalId,
         Arc<crate::proposals::review::Review>,
+    >,
+    /// The approvals sent and not yet answered, each with its card as it
+    /// was approved: the history says it once the backend takes it.
+    pub approving: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        crate::proposals::review::Card,
     >,
 }
 

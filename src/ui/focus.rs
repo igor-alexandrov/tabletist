@@ -640,46 +640,46 @@ fn halo_of(color: Color32) -> Color32 {
     color.gamma_multiply(0.25)
 }
 
-/// Whether the control of `response` was pressed on purpose this frame: a
-/// click of the pointer's primary button on it; Space, pressed anew (not
-/// a repeat) with no modifier, while it has the keyboard; or a screen
-/// reader's press of it. Enter never presses it, nor a held Space, nor a
-/// press that began elsewhere: for the controls that approve a write
-/// (spec §12 of the proposed changes). egui presses a focused control
-/// for Enter and Space itself, as a click with no pointer; such a click
-/// in a frame that has either key is the keyboard's, and only the fresh
-/// Space above counts.
-pub fn deliberate(ui: &Ui, response: &Response) -> bool {
+/// Whether the control of `response` was pressed on purpose this frame:
+/// for the controls that approve a write (spec §12 of the proposed
+/// changes). It is one of:
+/// - a click of the pointer's primary button that began and ended on it;
+/// - the keymap's Press for it (Space), pressed anew and alone this frame,
+///   with the keyboard on the control since a frame before: Space and Tab
+///   in one frame, or a Space held, press nothing;
+/// - a screen reader's press, which comes with no key at all.
+///
+/// egui presses a focused control for Enter and Space itself, as a click
+/// with no pointer: such a click in a frame with any key down is the
+/// keyboard's, and counts only as the Press above.
+pub fn deliberate(ui: &Ui, response: &Response, layout: crate::keymap::Layout) -> bool {
     if response.clicked_by(egui::PointerButton::Primary) {
         return true;
     }
-    let (enter, space, fresh_space) = ui.input(|input| {
-        let mut keys = (false, false, false);
-        for event in &input.events {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                repeat,
-                modifiers,
-                ..
-            } = event
-            {
-                match key {
-                    Key::Enter => keys.0 = true,
-                    Key::Space => {
-                        keys.1 = true;
-                        keys.2 |= !repeat && modifiers.is_none();
-                    }
-                    _ => {}
-                }
-            }
-        }
-        keys
+    let keymap = crate::ui::keys::published(ui.ctx());
+    let (press, down) = ui.input(|input| {
+        let press = crate::ui::keys::pressed_now(
+            input,
+            &keymap,
+            layout,
+            crate::keymap::Command::PressProposalControl,
+            crate::keymap::Scope::Agents,
+        );
+        let down = input
+            .events
+            .iter()
+            .filter(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            .count();
+        (press, down)
     });
-    if response.has_focus() && fresh_space {
-        return true;
+    if press.count > 0 {
+        return press.fresh
+            && press.count == 1
+            && down == 1
+            && response.has_focus()
+            && !response.gained_focus();
     }
-    response.clicked() && !enter && !space
+    response.clicked() && down == 0
 }
 
 #[cfg(test)]

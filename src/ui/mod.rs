@@ -286,6 +286,8 @@ impl Paint {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    // A proposal's review no frame drew since the last holds no rows.
+    proposals::release_unshown(ui.ctx());
     // What the app's last actions copied and said: the clipboard and the
     // toast are the frame's.
     if let Some(text) = app.to_clipboard.take() {

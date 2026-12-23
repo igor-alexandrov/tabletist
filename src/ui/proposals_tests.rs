@@ -332,7 +332,7 @@ fn the_review_shows_where_who_why_the_rows_and_what_will_run() {
             "/home/me/bookshop.sqlite3",
             "It calls itself “Claude Code”, in the project “bookshop”: Tabletist cannot check either.",
             // The override written out, never obeyed.
-            "billing<U+202E>gnillib",
+            "billing\\u{202E}gnillib",
             "'pending'  →  changes to  'cancelled'",
             "UPDATE \"main\".\"orders\" SET \"status\" = ?1 WHERE \"id\" = ?2",
             "$1 = 'cancelled'",
@@ -600,6 +600,7 @@ fn an_approval_is_for_the_digest_shown_and_names_no_table_in_the_history() {
     let at = approve_rect(&mut harness).center();
     click_at(&mut harness, at);
     assert_eq!(approvals(&harness), 1);
+    answer(&mut harness, &id, Answered::Approved);
     let entry = harness
         .app
         .backend
@@ -673,4 +674,297 @@ fn the_keymap_shows_the_proposals_and_takes_the_keyboard_nowhere_near_approve() 
         assert_eq!(view, Some(AgentsView::Proposals), "{name}");
         assert_eq!(approvals(&harness), 0, "{name}");
     }
+}
+
+/// How many approvals the history was asked to keep.
+fn approved_in_history(harness: &Harness) -> usize {
+    harness
+        .app
+        .backend
+        .sent
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::History(crate::backend::HistoryCommand::Append { entry, .. })
+                    if entry.outcome == crate::history::Outcome::Approved
+            )
+        })
+        .count()
+}
+
+/// Ticks the box, waits, and presses Approve: one approval sent.
+fn approve(harness: &mut Harness, tab: ConnTabId) {
+    click_box(harness);
+    wait_a_moment(harness, tab);
+    let at = approve_rect(harness).center();
+    click_at(harness, at);
+    assert_eq!(approvals(harness), 1);
+}
+
+fn answer(harness: &mut Harness, id: &ProposalId, answer: Answered) {
+    harness.app.apply(Action::Backend(Event::Agents(
+        AgentsEvent::ProposalAnswered {
+            id: id.clone(),
+            answer,
+        },
+    )));
+    harness.settle();
+}
+
+/// The history says an approval once the backend took it: not as it is
+/// sent, not for one it refused, and once however often it is answered.
+#[test]
+fn the_history_keeps_an_approval_once_the_backend_took_it() {
+    for refused in [
+        NotApproved::Queue,
+        NotApproved::NotNow,
+        NotApproved::Expired,
+        NotApproved::Revoked,
+        NotApproved::Unknown,
+    ] {
+        let (mut harness, tab, id) = reviewing(Look::macos());
+        approve(&mut harness, tab);
+        assert_eq!(
+            approved_in_history(&harness),
+            0,
+            "{refused:?}: not yet taken"
+        );
+        answer(&mut harness, &id, Answered::NotTaken(refused));
+        assert_eq!(approved_in_history(&harness), 0, "{refused:?}");
+        // A late Approved for one already refused records nothing.
+        answer(&mut harness, &id, Answered::Approved);
+        assert_eq!(approved_in_history(&harness), 0, "{refused:?}");
+    }
+    let (mut harness, tab, id) = reviewing(Look::macos());
+    approve(&mut harness, tab);
+    answer(&mut harness, &id, Answered::Approved);
+    answer(&mut harness, &id, Answered::Approved);
+    assert_eq!(approved_in_history(&harness), 1, "twice answered");
+    // Rejected: nothing approved.
+    let (mut harness, tab, id) = reviewing(Look::omarchy());
+    approve(&mut harness, tab);
+    answer(&mut harness, &id, Answered::Rejected);
+    assert_eq!(approved_in_history(&harness), 0, "rejected");
+}
+
+/// The review's rows are laid out once a tab and let go as the review is
+/// left, ends, or is laid out anew: resizing keeps no old copy.
+#[test]
+fn the_rows_laid_out_are_let_go_when_the_review_is_left_or_ends() {
+    let (mut harness, tab, _) = reviewing(Look::macos());
+    assert_eq!(crate::ui::proposals::kept(&harness.ctx), 1);
+    for width in [900.0, 700.0, 1100.0, 640.0, 1280.0] {
+        harness.size = egui::vec2(width, 800.0);
+        harness.settle();
+        assert_eq!(crate::ui::proposals::kept(&harness.ctx), 1, "{width}");
+    }
+    // Back to the list: nothing kept.
+    harness.app.apply(Action::OpenProposal { tab, id: None });
+    harness.settle();
+    harness.settle();
+    assert_eq!(crate::ui::proposals::kept(&harness.ctx), 0);
+    // Opened again, and ended: the review is dropped, its rows with it.
+    let (mut harness, tab, id) = reviewing(Look::omarchy());
+    let ended = card(&harness, tab, &id, Status::Committed);
+    told(&mut harness, vec![ended]);
+    harness.settle();
+    harness.settle();
+    assert!(harness.app.agents.reviews.is_empty());
+    assert_eq!(crate::ui::proposals::kept_rows(&harness.ctx), 0);
+}
+
+/// Text that looks like an escape, a closing quote, NULL or a second
+/// name shows as text: its backslash doubled, its quote escaped.
+#[test]
+fn text_that_looks_like_an_escape_or_a_quote_shows_as_text() {
+    let (mut harness, tab, id) = inbox(Look::macos());
+    let mut sent = card(&harness, tab, &id, Status::Pending);
+    sent.by = Some(Claimed {
+        agent: "Claude” in the project “other".into(),
+        project: None,
+    });
+    sent.table = ObjectRef::new("main", "orders.paid");
+    told(&mut harness, vec![sent.clone()]);
+    harness.app.apply(Action::OpenProposal {
+        tab,
+        id: Some(id.clone()),
+    });
+    let mut asked = review(&sent);
+    asked.reason = "fine' and \\u{202E} and \\ done".into();
+    asked.columns[1].name = "status\"x".into();
+    harness.app.apply(Action::Backend(Event::Agents(
+        AgentsEvent::ProposalReview {
+            id: id.clone(),
+            review: Some(Box::new(asked)),
+        },
+    )));
+    let tree = harness.settle();
+    let said = labels(&tree).join("\n");
+    for part in [
+        "It calls itself “Claude\\” in the project \\“other”",
+        "'fine\\' and \\\\u{202E} and \\\\ done'",
+        "Update 2 rows in main.\"orders.paid\"",
+        "\"status\\\"x\":  'pending'",
+    ] {
+        assert!(said.contains(part), "{part:?} in {said}");
+    }
+}
+
+/// The rect of the node that reads `name`, whatever its role.
+fn rect_of(tree: &egui::accesskit::TreeUpdate, name: &str) -> Option<egui::Rect> {
+    tree.nodes.iter().find_map(|(_, node)| {
+        let reads = node
+            .label()
+            .or(node.value())
+            .is_some_and(|text| text == name);
+        let rect = node.bounds().filter(|_| reads)?;
+        Some(egui::Rect::from_min_max(
+            egui::pos2(rect.x0 as f32, rect.y0 as f32),
+            egui::pos2(rect.x1 as f32, rect.y1 as f32),
+        ))
+    })
+}
+
+/// In a narrow window the box, the buttons and what was not taken each
+/// get a line, none over another, and all within the window.
+#[test]
+fn a_narrow_footer_puts_nothing_over_anything() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, id) = reviewing(look);
+        harness.size = egui::vec2(520.0, 700.0);
+        approve(&mut harness, tab);
+        answer(&mut harness, &id, Answered::NotTaken(NotApproved::Queue));
+        let tree = harness.settle();
+        let ticked_box = rect_of(&tree, BOX).unwrap_or_else(|| panic!("{name}: box"));
+        let approve = approve_rect(&mut harness);
+        let reject = bounds(&tree, "Reject", Role::Button).unwrap_or_else(|| panic!("{name}"));
+        let said = rect_of(
+            &tree,
+            "Too many writes are under way. Approve it again in a moment.",
+        )
+        .unwrap_or_else(|| panic!("{name}: words"));
+        let all = [ticked_box, approve, reject, said];
+        for (at, one) in all.iter().enumerate() {
+            assert!(
+                one.left() >= 0.0 && one.right() <= 520.0,
+                "{name}: {at} {one:?}"
+            );
+            for other in &all[at + 1..] {
+                assert!(!one.intersects(*other), "{name}: {one:?} over {other:?}");
+            }
+        }
+    }
+}
+
+/// Space only presses with the keyboard on the control since a frame
+/// before, alone in its frame: with Tab in the same frame, or twice, it
+/// presses nothing.
+#[test]
+fn space_with_tab_or_twice_in_one_frame_presses_nothing() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, _id) = reviewing(look);
+        tab_to_the_box(&mut harness);
+        for events in [
+            vec![
+                crate::testing::key(Key::Space, Modifiers::NONE),
+                crate::testing::key(Key::Tab, Modifiers::NONE),
+            ],
+            vec![
+                crate::testing::key(Key::Tab, Modifiers::NONE),
+                crate::testing::key(Key::Space, Modifiers::NONE),
+            ],
+            vec![
+                crate::testing::key(Key::Space, Modifiers::NONE),
+                crate::testing::release(Key::Space, Modifiers::NONE),
+                crate::testing::key(Key::Space, Modifiers::NONE),
+            ],
+        ] {
+            tab_to_the_box(&mut harness);
+            harness.frame(events);
+            harness.frame(vec![
+                crate::testing::release(Key::Space, Modifiers::NONE),
+                crate::testing::release(Key::Tab, Modifiers::NONE),
+            ]);
+            harness.settle();
+            assert!(!ticked(&harness, tab), "{name}");
+        }
+        // Ticked and armed, Approve with Space and Tab together: nothing.
+        click_box(&mut harness);
+        wait_a_moment(&mut harness, tab);
+        tab_to_the_box(&mut harness);
+        harness.press(Key::Tab, Modifiers::NONE);
+        assert_eq!(
+            focused(&mut harness).as_deref(),
+            Some("Approve and save"),
+            "{name}"
+        );
+        harness.frame(vec![
+            crate::testing::key(Key::Space, Modifiers::NONE),
+            crate::testing::key(Key::Tab, Modifiers::NONE),
+        ]);
+        harness.settle();
+        assert_eq!(approvals(&harness), 0, "{name}");
+    }
+}
+
+/// A dialog over the review takes its clicks and its keys: Approve under
+/// it is pressed by neither.
+#[test]
+fn a_dialog_over_the_review_lets_nothing_through_to_approve() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, _id) = reviewing(look);
+        click_box(&mut harness);
+        wait_a_moment(&mut harness, tab);
+        let at = approve_rect(&mut harness).center();
+        tab_to_the_box(&mut harness);
+        harness.press(Key::Tab, Modifiers::NONE);
+        assert_eq!(
+            focused(&mut harness).as_deref(),
+            Some("Approve and save"),
+            "{name}"
+        );
+        harness.app.dialog = Some(crate::model::Dialog::About);
+        harness.settle();
+        harness.press(Key::Space, Modifiers::NONE);
+        click_at(&mut harness, at);
+        assert_eq!(approvals(&harness), 0, "{name}");
+    }
+}
+
+/// A press begun on Approve for one proposal and let go after it changed
+/// approves nothing: the change unticks the box.
+#[test]
+fn a_click_begun_before_the_proposal_changed_approves_nothing() {
+    let (mut harness, tab, id) = reviewing(Look::macos());
+    click_box(&mut harness);
+    wait_a_moment(&mut harness, tab);
+    let at = approve_rect(&mut harness).center();
+    harness.frame(vec![egui::Event::PointerMoved(at)]);
+    harness.frame(vec![egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    }]);
+    let mut changed = card(&harness, tab, &id, Status::Pending);
+    changed.digest = "changed".into();
+    told(&mut harness, vec![changed.clone()]);
+    harness.app.apply(Action::Backend(Event::Agents(
+        AgentsEvent::ProposalReview {
+            id: id.clone(),
+            review: Some(Box::new(review(&changed))),
+        },
+    )));
+    harness.frame(vec![egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    harness.settle();
+    assert_eq!(approvals(&harness), 0);
 }

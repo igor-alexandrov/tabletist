@@ -227,6 +227,27 @@ pub(crate) fn presses(input: &mut egui::InputState, layout: Layout, keys: &'stat
     pressed
 }
 
+/// How `command` was pressed in `scope` this frame, by any of the chords
+/// it has there, leaving the events for the controls that read them.
+pub(crate) fn pressed_now(
+    input: &egui::InputState,
+    keymap: &Keymap,
+    layout: Layout,
+    command: Command,
+    scope: Scope,
+) -> Presses {
+    let mut all = Presses::default();
+    for keys in keymap.chords_now(layout, command, scope, true) {
+        for event in &input.events {
+            if let Some(fresh) = press_of(layout, input.modifiers, event, keys) {
+                all.fresh |= fresh;
+                all.count += 1;
+            }
+        }
+    }
+    all
+}
+
 /// How `command` was asked for in `scope` this frame, by any of the chords
 /// it has there in this mode (`normal`: no text field has the keyboard).
 pub(crate) fn asked(

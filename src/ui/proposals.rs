@@ -87,7 +87,7 @@ impl Style<'_> {
 
 /// How the inbox and the review name an operation.
 fn operation_words(card: &Card, style: &Style<'_>) -> String {
-    let table = crate::format::object_title(&card.table, true);
+    let table = crate::format::review_qualified(&card.table.schema, &card.table.name);
     match card.operation {
         crate::proposals::Operation::Update => ngettext(
             style.locale,
@@ -144,12 +144,15 @@ fn status_words(card: &Card, style: &Style<'_>, now: SystemTime) -> (String, Col
 fn origin_words(card: &Card, style: &Style<'_>) -> String {
     match &card.by {
         Some(claimed) => {
-            let agent = crate::format::display_safe(&claimed.agent);
+            let agent = crate::format::review_text(&claimed.agent, &['“', '”']);
             match &claimed.project {
                 Some(project) => style
                     .t(msgid("Sent by a program through the command line. It calls itself “{agent}”, in the project “{project}”: Tabletist cannot check either."))
                     .replace("{agent}", &agent)
-                    .replace("{project}", &crate::format::display_safe(project)),
+                    .replace(
+                        "{project}",
+                        &crate::format::review_text(project, &['“', '”']),
+                    ),
                 None => style
                     .t(msgid("Sent by a program through the command line. It calls itself “{agent}”: Tabletist cannot check this."))
                     .replace("{agent}", &agent),
@@ -161,12 +164,12 @@ fn origin_words(card: &Card, style: &Style<'_>) -> String {
 
 /// The connection as the inbox names it, with its environment.
 fn connection_words(card: &Card) -> String {
-    let name = crate::format::display_safe(&card.connection_name);
+    let name = crate::format::review_text(&card.connection_name, &[]);
     match &card.environment {
         Some(environment) if !card.connection_name.contains(environment.as_str()) => {
-            format!("{name} · {}", crate::format::display_safe(environment))
+            format!("{name} · {}", crate::format::review_text(environment, &[]))
         }
-        Some(_) | None => name.into_owned(),
+        Some(_) | None => name,
     }
 }
 
@@ -279,7 +282,8 @@ struct Block {
     gap: f32,
 }
 
-/// The footer's height: a line of controls, or the outcome's words.
+/// The footer's height where it is one line: of controls, or of the
+/// outcome's words.
 const FOOTER: f32 = 56.0;
 
 fn review_view(
@@ -293,22 +297,10 @@ fn review_view(
 ) {
     let Style { look, palette, .. } = *style;
     // The footer first, so that the box is the first Tab stop of the
-    // review and Approve the next: Tab, Space, Tab, Space.
-    let footer = Rect::from_min_max(
-        pos2(rect.left(), rect.bottom() - FOOTER),
-        rect.right_bottom(),
-    );
-    ui.painter().rect_filled(footer, 0.0, palette.panel);
-    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.border);
-    footer_view(
-        ui,
-        footer.shrink2(vec2(16.0, 0.0)),
-        tab,
-        (card, review),
-        state,
-        style,
-        actions,
-    );
+    // review and Approve the next: Tab, Space, Tab, Space. As tall as
+    // what it holds needs at this width.
+    let top = footer_view(ui, rect, tab, (card, review), state, style, actions);
+    let footer = Rect::from_min_max(pos2(rect.left(), top), rect.right_bottom());
     // The header: back to the list, and what it does.
     let header = Rect::from_min_size(rect.min, vec2(rect.width(), 44.0));
     let back = style.t(msgid("All proposals"));
@@ -339,7 +331,7 @@ fn review_view(
         pos2(rect.right(), footer.top()),
     );
     let width = (body.width() - 48.0).max(120.0);
-    let blocks = blocks_of(ui.ctx(), (card, review), width, style);
+    let blocks = blocks_of(ui.ctx(), tab, (card, review), width, style);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
     egui::ScrollArea::vertical()
         .id_salt(("proposal-review", tab.0, card.id.as_str().to_owned()))
@@ -379,30 +371,117 @@ fn review_view(
         });
 }
 
-/// The review's pieces, laid out once for `width` and kept while it is the
-/// same review in the same look: a review may hold a megabyte of values.
+/// What a review's pieces were laid out for: the proposal as it is, its
+/// review, the width, the look, the language and the minutes it has left.
+#[derive(Clone, PartialEq)]
+struct BlocksKey {
+    id: String,
+    digest: String,
+    status: &'static str,
+    reviewed: bool,
+    width: i64,
+    terminal: bool,
+    text: [u8; 4],
+    locale: crate::i18n::Locale,
+    minutes: u64,
+}
+
+/// The pieces of the review each tab shows, one review a tab, with the
+/// frame that last drew them. What a frame did not draw is let go at the
+/// start of the next: a review left, closed, ended or laid out again
+/// keeps no copy of its rows.
+type Cached = std::collections::HashMap<ConnTabId, (BlocksKey, Arc<Vec<Block>>, u64)>;
+
+fn cache_id() -> egui::Id {
+    egui::Id::unique("proposal-blocks")
+}
+
+/// Lets go of every review no frame drew since the one before: called at
+/// the start of each frame.
+pub(crate) fn release_unshown(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        let Some(cached) = data
+            .get_temp_mut_or_default::<Option<Cached>>(cache_id())
+            .as_mut()
+        else {
+            return;
+        };
+        cached.retain(|_, (_, _, drawn)| *drawn + 1 >= pass);
+        if cached.is_empty() {
+            data.remove::<Option<Cached>>(cache_id());
+        }
+    });
+}
+
+/// How many reviews are laid out and kept now, for the tests.
+#[cfg(test)]
+pub(crate) fn kept(ctx: &egui::Context) -> usize {
+    ctx.data(|data| data.get_temp::<Option<Cached>>(cache_id()))
+        .flatten()
+        .map_or(0, |cached| cached.len())
+}
+
+/// How many of those hold a review's rows, for the tests.
+#[cfg(test)]
+pub(crate) fn kept_rows(ctx: &egui::Context) -> usize {
+    ctx.data(|data| data.get_temp::<Option<Cached>>(cache_id()))
+        .flatten()
+        .map_or(0, |cached| {
+            cached.values().filter(|(key, _, _)| key.reviewed).count()
+        })
+}
+
+/// The review's pieces, laid out once for `width` and kept while `tab`
+/// shows the same review in the same look: a review may hold a megabyte
+/// of values.
 fn blocks_of(
     ctx: &egui::Context,
+    tab: ConnTabId,
     (card, review): (&Card, Option<&Review>),
     width: f32,
     style: &Style<'_>,
 ) -> Arc<Vec<Block>> {
-    let key = egui::Id::unique((
-        "proposal-blocks",
-        card.id.as_str().to_owned(),
-        card.digest.clone(),
-        card.status.key(),
-        review.is_some(),
-        width as i64,
-        style.look.terminal,
-        style.palette.text.to_array(),
-        format!("{:?}", style.locale),
-    ));
-    if let Some(blocks) = ctx.data(|data| data.get_temp::<Arc<Vec<Block>>>(key)) {
+    let minutes = match card.status {
+        Status::Pending => card
+            .expires
+            .duration_since(SystemTime::now())
+            .unwrap_or_default()
+            .as_secs()
+            .div_ceil(60),
+        _ => 0,
+    };
+    let key = BlocksKey {
+        id: card.id.as_str().to_owned(),
+        digest: card.digest.clone(),
+        status: card.status.key(),
+        reviewed: review.is_some(),
+        width: width as i64,
+        terminal: style.look.terminal,
+        text: style.palette.text.to_array(),
+        locale: style.locale,
+        minutes,
+    };
+    let pass = ctx.cumulative_pass_nr();
+    let kept = ctx.data_mut(|data| {
+        let cached = data
+            .get_temp_mut_or_default::<Option<Cached>>(cache_id())
+            .get_or_insert_with(Cached::default);
+        let (was, blocks, drawn) = cached.get_mut(&tab)?;
+        (*was == key).then(|| {
+            *drawn = pass;
+            blocks.clone()
+        })
+    });
+    if let Some(blocks) = kept {
         return blocks;
     }
     let blocks = Arc::new(build_blocks(ctx, (card, review), width, style));
-    ctx.data_mut(|data| data.insert_temp(key, blocks.clone()));
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Option<Cached>>(cache_id())
+            .get_or_insert_with(Cached::default)
+            .insert(tab, (key, blocks.clone(), pass));
+    });
     blocks
 }
 
@@ -454,7 +533,10 @@ fn build_blocks(
             0.0,
             4.0,
         );
-        let database = target.database.as_deref().map(crate::format::display_safe);
+        let database = target
+            .database
+            .as_deref()
+            .map(|database| crate::format::review_text(database, &[]));
         push_text(
             &mut blocks,
             ctx,
@@ -466,7 +548,10 @@ fn build_blocks(
             0.0,
             4.0,
         );
-        let role = target.role.as_deref().map(crate::format::display_safe);
+        let role = target
+            .role
+            .as_deref()
+            .map(|role| crate::format::review_text(role, &[]));
         push_text(
             &mut blocks,
             ctx,
@@ -486,7 +571,7 @@ fn build_blocks(
         width,
         fact(
             &style.t(msgid("Schema")),
-            &crate::format::display_safe(&card.table.schema),
+            &crate::format::review_ident(&card.table.schema),
         ),
         0.0,
         4.0,
@@ -497,7 +582,7 @@ fn build_blocks(
         width,
         fact(
             &style.t(msgid("Table")),
-            &crate::format::display_safe(&card.table.name),
+            &crate::format::review_ident(&card.table.name),
         ),
         0.0,
         4.0,
@@ -643,7 +728,7 @@ fn build_blocks(
             let before = row.before.get(column_at).unwrap_or(&Value::Null);
             let after = row.after.get(column_at).unwrap_or(&Value::Null);
             let differs = before != after;
-            let mut name = crate::format::display_safe(&column.name).into_owned();
+            let mut name = crate::format::review_ident(&column.name);
             if column.key {
                 name = style.t(msgid("{column} (key)")).replace("{column}", &name);
             }
@@ -724,6 +809,18 @@ fn build_blocks(
         }
         blocks_gap_on(&mut blocks, 8.0);
     }
+    // How a name or a value that holds what is not plain text is written.
+    let escapes = style.t(msgid(
+        "Every name and value is shown whole. A hidden character is written as \\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a name that is not plain letters is in double quotes.",
+    ));
+    push_text(
+        &mut blocks,
+        ctx,
+        width,
+        Text::one(look, secondary, &escapes, palette.secondary),
+        0.0,
+        8.0,
+    );
     blocks
 }
 
@@ -771,7 +868,7 @@ fn pairs(
         if at > 0 {
             line = line.add(role, ", ", palette.secondary);
         }
-        line = line.add(role, &crate::format::display_safe(column), palette.text);
+        line = line.add(role, &crate::format::review_ident(column), palette.text);
         line = line.add(role, between, palette.secondary);
         line = value_into(line, look, palette, role, value, true);
     }
@@ -784,9 +881,10 @@ fn value_text(look: &Look, palette: &Palette, role: TextRole, value: &Value, quo
 }
 
 /// Appends `value`, whole: NULL as a marked word, text between quotes
-/// (when `quoted`) with each hidden character written out on a mark of
-/// its own, numbers as they are, bytes in hex. No text can pass for NULL
-/// or for a hidden character: their marks are a fill no text has.
+/// (when `quoted`), numbers as they are, bytes in hex. Each escape of
+/// the text (a hidden character, a backslash, the quote) is written on a
+/// mark of its own, as [`crate::format::review_pieces`] has it: no text
+/// can pass for NULL, for an escape or for the closing quote.
 fn value_into(
     mut line: Text,
     _look: &Look,
@@ -795,6 +893,7 @@ fn value_into(
     value: &Value,
     quoted: bool,
 ) -> Text {
+    use crate::format::Shown;
     let mark = |color: Color32| {
         move |format: &mut egui::TextFormat| {
             format.color = color;
@@ -815,23 +914,20 @@ fn value_into(
             line.add(role, &hex, palette.text)
         }
         Value::Text(text) => {
+            let quotes: &[char] = match quoted {
+                true => &['\''],
+                false => &[],
+            };
             if quoted {
                 line = line.add(role, "'", palette.dim);
             }
-            let mut plain = String::new();
-            for character in text.chars() {
-                if crate::format::is_hidden_char(character) {
-                    if !plain.is_empty() {
-                        line = line.add(role, &std::mem::take(&mut plain), palette.text);
+            for piece in crate::format::review_pieces(text, quotes) {
+                line = match piece {
+                    Shown::Plain(plain) => line.add(role, &plain, palette.text),
+                    Shown::Escape(escape) => {
+                        line.add_with(role, &escape, 0.0, mark(palette.warning))
                     }
-                    let written = format!("<U+{:04X}>", u32::from(character));
-                    line = line.add_with(role, &written, 0.0, mark(palette.warning));
-                } else {
-                    plain.push(character);
-                }
-            }
-            if !plain.is_empty() {
-                line = line.add(role, &plain, palette.text);
+                };
             }
             if quoted {
                 line = line.add(role, "'", palette.dim);
@@ -841,34 +937,47 @@ fn value_into(
     }
 }
 
-/// The footer: the two acts and Reject while it is pending and reviewed;
-/// what came of it after.
+/// The footer, at the bottom of `area`: the two acts and Reject while it
+/// is pending and reviewed; what came of it after. On one line where all
+/// of it fits; otherwise the box, the buttons and what was not taken each
+/// on a line of their own, none over another. Returns its top.
 fn footer_view(
     ui: &mut egui::Ui,
-    rect: Rect,
+    area: Rect,
     tab: ConnTabId,
     (card, review): (&Card, Option<&Review>),
     state: &ProposalsShown,
     style: &Style<'_>,
     actions: &mut Vec<Action>,
-) {
+) -> f32 {
     let Style {
         look,
         palette,
         locale,
     } = *style;
+    let inner_width = (area.width() - 32.0).max(1.0);
+    let ground = |ui: &mut egui::Ui, height: f32| {
+        let footer = Rect::from_min_max(
+            pos2(area.left(), area.bottom() - height),
+            area.right_bottom(),
+        );
+        ui.painter().rect_filled(footer, 0.0, palette.panel);
+        widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.border);
+        footer.shrink2(vec2(16.0, 0.0))
+    };
     let pending = card.status == Status::Pending;
     let Some(review) = review.filter(|_| pending) else {
         let (words, color) = outcome_words(card, state, style);
         let laid = Text::one(look, widgets::body(look), &words, color)
-            .wrap(rect.width())
+            .wrap(inner_width)
             .layout(ui.ctx());
+        let rect = ground(ui, FOOTER.max(laid.height() + 24.0));
         laid.paint(
             ui.painter(),
             pos2(rect.left(), rect.center().y - laid.height() / 2.0),
         );
         widgets::announce_polite(ui, rect, &words);
-        return;
+        return rect.top();
     };
     let id = &card.id;
     let digest = &card.digest;
@@ -883,7 +992,7 @@ fn footer_view(
         let left = APPROVE_ARMS_AFTER.saturating_sub(now.saturating_duration_since(since));
         ui.ctx().request_repaint_after(left);
     }
-    // 1. The box: the first Tab stop.
+    // What it holds, measured first.
     let rows = review.rows.len();
     let words = ngettext(
         locale,
@@ -892,22 +1001,10 @@ fn footer_view(
         rows,
     )
     .replace("{n}", &rows.to_string());
-    let box_rect = Rect::from_min_size(
-        pos2(rect.left(), rect.center().y - 12.0),
-        vec2(rect.width() * 0.5, 24.0),
-    );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(box_rect));
-    let mut shown = ticked;
-    let response = widgets::checkbox(&mut child, &mut shown, &words, look, palette);
-    if focus::deliberate(ui, &response) {
-        actions.push(Action::CheckProposal {
-            tab,
-            id: id.clone(),
-            digest: digest.clone(),
-            checked: !ticked,
-        });
-    }
-    // 2. Approve and save, at the right: the next Tab stop.
+    let box_width = Text::one(look, widgets::body(look), &words, palette.text)
+        .layout(ui.ctx())
+        .width()
+        + 32.0;
     let approve_words = gettext(locale, "Approve and save");
     let reason = if !ticked {
         style.t(msgid("Tick the box first"))
@@ -923,12 +1020,76 @@ fn footer_view(
         false => states::button(&approve_words, look).quiet().label(&unready),
     };
     let approve_width = approve.width(ui, look);
+    let reject_words = gettext(locale, "Reject");
+    let reject = states::button(&reject_words, look);
+    let reject_width = reject.width(ui, look);
+    let buttons_width = approve_width + 8.0 + reject_width;
+    let not_taken = state.not_taken.map(|why| not_taken_words(why, style));
+    let said = not_taken.as_ref().map(|words| {
+        Text::one(look, widgets::secondary(look), words, palette.danger).layout(ui.ctx())
+    });
+    let said_width = said.as_ref().map_or(0.0, |laid| laid.width() + 12.0);
+    let one_line = box_width + 16.0 + said_width + buttons_width <= inner_width;
+    let said = match (one_line, not_taken.as_ref()) {
+        (false, Some(words)) => Some(
+            Text::one(look, widgets::secondary(look), words, palette.danger)
+                .wrap(inner_width)
+                .layout(ui.ctx()),
+        ),
+        _ => said,
+    };
+    // Stacked, the box's words wrap within the width.
+    let box_height = match one_line {
+        true => 24.0,
+        false => {
+            let laid = Text::one(look, widgets::body(look), &words, palette.text)
+                .wrap(inner_width - 32.0)
+                .layout(ui.ctx());
+            laid.height().max(24.0)
+        }
+    };
+    let height = match one_line {
+        true => FOOTER,
+        false => {
+            let said_height = said.as_ref().map_or(0.0, |laid| 8.0 + laid.height());
+            12.0 + box_height + 8.0 + 30.0 + said_height + 12.0
+        }
+    };
+    let rect = ground(ui, height);
+    // Where each goes: on one line, the box at the left and the buttons
+    // at the right; else the box, then the buttons, then the words.
+    let (box_top, buttons_top) = match one_line {
+        true => (rect.center().y - 12.0, rect.center().y - 15.0),
+        false => (rect.top() + 12.0, rect.top() + 12.0 + box_height + 8.0),
+    };
+    // 1. The box: the first Tab stop.
+    let box_rect = Rect::from_min_size(
+        pos2(rect.left(), box_top),
+        vec2(box_width.min(rect.width()), box_height),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(box_rect));
+    let mut shown = ticked;
+    let wrap = match one_line {
+        true => f32::INFINITY,
+        false => rect.width() - 32.0,
+    };
+    let response = widgets::checkbox_within(&mut child, &mut shown, &words, wrap, look, palette);
+    let layout = crate::keymap::Layout::of(look);
+    if focus::deliberate(ui, &response, layout) {
+        actions.push(Action::CheckProposal {
+            tab,
+            id: id.clone(),
+            digest: digest.clone(),
+            checked: !ticked,
+        });
+    }
+    // 2. Approve and save, at the right: the next Tab stop.
     let approve_at = Rect::from_min_size(
-        pos2(rect.right() - approve_width, rect.center().y - 15.0),
+        pos2(rect.right() - approve_width, buttons_top),
         vec2(approve_width, 30.0),
     );
     let response = approve.show_at(ui, approve_at, look, palette);
-    if armed && focus::deliberate(ui, &response) {
+    if armed && focus::deliberate(ui, &response, layout) {
         actions.push(Action::ApproveProposal {
             tab,
             id: id.clone(),
@@ -936,32 +1097,31 @@ fn footer_view(
         });
     }
     // Reject, beside it at its left.
-    let reject_words = gettext(locale, "Reject");
-    let reject = states::button(&reject_words, look);
-    let reject_width = reject.width(ui, look);
     let reject_at = Rect::from_min_size(
         pos2(approve_at.left() - 8.0 - reject_width, approve_at.top()),
         vec2(reject_width, 30.0),
     );
     let response = reject.show_at(ui, reject_at, look, palette);
-    if focus::deliberate(ui, &response) {
+    if focus::deliberate(ui, &response, layout) {
         actions.push(Action::RejectProposal {
             tab,
             id: id.clone(),
             digest: digest.clone(),
         });
     }
-    if let Some(why) = state.not_taken {
-        let words = not_taken_words(why, style);
-        let laid =
-            Text::one(look, widgets::secondary(look), &words, palette.danger).layout(ui.ctx());
-        let at = pos2(
-            reject_at.left() - 12.0 - laid.width(),
-            rect.center().y - laid.height() / 2.0,
-        );
+    if let (Some(words), Some(laid)) = (not_taken, said) {
+        let at = match one_line {
+            true => pos2(
+                reject_at.left() - 12.0 - laid.width(),
+                rect.center().y - laid.height() / 2.0,
+            ),
+            false => pos2(rect.left(), approve_at.bottom() + 8.0),
+        };
+        let size = laid.size();
         laid.paint(ui.painter(), at);
-        widgets::announce_polite(ui, Rect::from_min_size(at, laid.size()), &words);
+        widgets::announce_polite(ui, Rect::from_min_size(at, size), &words);
     }
+    rect.top()
 }
 
 /// What came of a proposal that is not pending, or why an answer was not

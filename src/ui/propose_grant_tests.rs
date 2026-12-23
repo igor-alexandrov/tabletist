@@ -155,9 +155,13 @@ fn without_the_keyring_nothing_is_kept() {
         "Proposed changes need the system keyring, which did not answer at the start. Nothing is kept."
     ));
     assert!(!harness.has("Let programs propose"));
+    let token = match &harness.app.dialog {
+        Some(Dialog::ConfirmProposals(confirm)) => confirm.token,
+        _ => panic!("no confirmation"),
+    };
     harness.app.apply(Action::GrantProposals {
         id: id.clone(),
-        proposals: orders(),
+        token,
     });
     assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
 }
@@ -298,4 +302,225 @@ fn a_table_without_its_schema_or_an_operation_is_refused_on_save() {
         form.message.as_deref(),
         Some("Tick at least one operation for each table programs may propose changes to.")
     );
+}
+
+/// The token of the confirmation on screen.
+fn token(harness: &Harness) -> u64 {
+    match &harness.app.dialog {
+        Some(Dialog::ConfirmProposals(confirm)) => confirm.token,
+        _ => panic!("no confirmation"),
+    }
+}
+
+#[test]
+fn the_confirmation_shows_what_it_reaches_and_what_it_hides() {
+    let (mut harness, id) = readable(Look::macos());
+    let mut saved = harness.app.connections.get(&id).unwrap().clone();
+    saved.agents.masked = vec!["customers.email".parse().unwrap()];
+    harness.app.connections.upsert(saved);
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    harness.settle();
+    let tree = harness.settle();
+    let said = crate::testing::labels(&tree).join("\n");
+    assert!(said.contains("/tmp/fixture.db"), "{said}");
+    assert!(said.contains("email"), "{said}");
+}
+
+#[test]
+fn a_connection_pointed_elsewhere_since_it_was_shown_is_granted_nothing() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        harness.app.apply(Action::ConfirmProposals(id.clone()));
+        harness.settle();
+        let shown = token(&harness);
+        // The same id, the same tables, another file.
+        let mut saved = harness.app.connections.get(&id).unwrap().clone();
+        saved.spec = tabletist_db::ConnectSpec::sqlite("/tmp/elsewhere.db");
+        harness.app.connections.upsert(saved);
+        harness.app.apply(Action::GrantProposals {
+            id: id.clone(),
+            token: shown,
+        });
+        harness.settle();
+        assert!(
+            !harness.app.approvals.record.proposals.contains_key(&id.0),
+            "{name}"
+        );
+        // Shown again, as it is now, under another token.
+        assert_ne!(token(&harness), shown, "{name}");
+        assert!(
+            harness.has("What it binds changed since it was shown, and nothing was kept. This is it as it is now."),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_changed_since_it_was_shown_is_granted_nothing() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    let shown = token(&harness);
+    let mut saved = harness.app.connections.get(&id).unwrap().clone();
+    saved.agents.masked = vec!["customers.email".parse().unwrap()];
+    harness.app.connections.upsert(saved);
+    harness.app.apply(Action::GrantProposals {
+        id: id.clone(),
+        token: shown,
+    });
+    assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
+    assert_ne!(token(&harness), shown);
+}
+
+#[test]
+fn a_showing_replaced_by_another_is_refused() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    let first = token(&harness);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    let second = token(&harness);
+    assert_ne!(first, second);
+    harness.app.apply(Action::GrantProposals {
+        id: id.clone(),
+        token: first,
+    });
+    assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
+    // Closed, no showing is granted.
+    harness.app.apply(Action::CloseDialog);
+    harness.app.apply(Action::GrantProposals {
+        id: id.clone(),
+        token: second,
+    });
+    assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
+}
+
+#[test]
+fn enter_grants_nothing() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        harness.app.apply(Action::ConfirmProposals(id.clone()));
+        harness.settle();
+        for _ in 0..3 {
+            harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+        }
+        assert!(
+            !harness.app.approvals.record.proposals.contains_key(&id.0),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_hundred_tables_scroll_and_the_buttons_stay_within_a_small_window() {
+    for look in looks() {
+        let name = look.name;
+        let mut harness = Harness::with_size(egui::vec2(640.0, 420.0));
+        harness.set_look(look);
+        let mut saved = crate::testing::fixture_connection();
+        saved.read_only = Some(false);
+        saved.agents.access = AgentAccess::Read;
+        let id = saved.id.clone();
+        harness.app.connections.upsert(saved);
+        harness.app.settings.mcp_enabled = true;
+        harness.app.check_agents();
+        harness.app.serve_agents();
+        let held = harness.app.held_shown();
+        harness.app.apply(Action::KeepAgentChanges(held));
+        let mut saved = harness.app.connections.get(&id).unwrap().clone();
+        saved.agents.proposals = Some(Proposals {
+            tables: (0..100)
+                .map(|at| AllowedTable {
+                    table: format!("main.t{at:03}").parse().unwrap(),
+                    operations: vec![Operation::Update],
+                })
+                .collect(),
+            limits: Limits::default(),
+        });
+        harness.app.connections.upsert(saved);
+        harness.app.check_agents();
+        harness.app.apply(Action::ConfirmProposals(id.clone()));
+        let tree = harness.settle();
+        let button =
+            crate::testing::bounds(&tree, "Let programs propose", egui::accesskit::Role::Button)
+                .unwrap_or_else(|| panic!("{name}: no button"));
+        assert!(
+            button.bottom() <= 420.0 && button.top() >= 0.0,
+            "{name}: {button:?}"
+        );
+        harness.click("Let programs propose");
+        harness.settle();
+        let grant = harness.app.approvals.record.proposals.get(&id.0).cloned();
+        assert_eq!(
+            grant.map(|grant| grant.proposals.tables.len()),
+            Some(100),
+            "{name}"
+        );
+    }
+}
+
+/// Read and proposals in one Save: the confirmation waits for Read's
+/// approval to be written to the keyring, and opens once it is, instead
+/// of saying programs may not read.
+#[test]
+fn a_save_that_grants_read_too_confirms_once_read_is_written() {
+    for look in looks() {
+        let name = look.name;
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let mut saved = crate::testing::fixture_connection();
+        saved.read_only = Some(false);
+        let id = saved.id.clone();
+        harness.app.connections.upsert(saved);
+        harness.app.settings.mcp_enabled = true;
+        harness.app.check_agents();
+        harness.app.serve_agents();
+        harness.settle();
+        harness.app.apply(Action::EditAgents {
+            conn: id.clone(),
+            allow: false,
+        });
+        harness.settle();
+        harness
+            .app
+            .apply(Action::SetFormAgentAccess(AgentAccess::Read));
+        let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+            panic!("{name}: no editor");
+        };
+        form.proposals.on = true;
+        form.proposals.typed = "main.orders".into();
+        harness.settle();
+        harness.click(&look.label("Add table"));
+        harness.settle();
+        harness.click("main.orders update");
+        harness.settle();
+        // The keyring answers when the test says.
+        let mut anchor = harness.app.backend.anchor.take().unwrap();
+        harness.app.apply(Action::SaveConnection { connect: false });
+        harness.settle();
+        assert!(
+            !matches!(harness.app.dialog, Some(Dialog::ConfirmProposals(_))),
+            "{name}: shown before Read was written"
+        );
+        for event in harness.app.backend.answer_stored(&mut anchor) {
+            harness.app.apply(Action::Backend(event));
+        }
+        harness.app.backend.anchor = Some(anchor);
+        harness.settle();
+        let Some(Dialog::ConfirmProposals(confirm)) = &harness.app.dialog else {
+            panic!(
+                "{name}: {:?}",
+                harness.app.dialog.as_ref().map(std::mem::discriminant)
+            );
+        };
+        assert_eq!(confirm.refused, None, "{name}");
+        harness.click("Let programs propose");
+        harness.settle();
+        assert!(proposable(&harness, &id).is_some(), "{name}");
+    }
 }
