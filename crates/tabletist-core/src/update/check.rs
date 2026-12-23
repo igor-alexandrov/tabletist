@@ -282,17 +282,19 @@ pub(crate) mod tests {
 
     #[test]
     fn no_server_is_unreachable() {
-        // A port nothing listens on.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // A port nothing listens on: bound, so no other test's server can
+        // take it meanwhile, and kept so, never listening. A port bound
+        // and let go could be another test's server, whose one connection
+        // this would take.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = held.local_addr().unwrap().port();
         let url = format!("http://127.0.0.1:{port}/releases/latest");
         assert_eq!(
             latest(&url, "Tabletist/0.3.0", TIMEOUT),
             Err(Failed::Unreachable)
         );
+        drop(held);
     }
 
     #[test]
