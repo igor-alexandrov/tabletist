@@ -295,11 +295,13 @@ under the lock at execution (`stale`). No write runs to find out.
   still moves its counter, which a rollback does not put back). Inserts
   name every column, so no default is used; PostgreSQL sequences are not
   touched by an explicit key.
-- **Executable effects in the table's definition**: on PostgreSQL a
-  check constraint, index expression, partial index predicate, exclusion
-  constraint, column type, domain, collation, operator or operator class
-  not in `pg_catalog`; on MySQL and MariaDB a functional index; on SQLite
-  an expression or partial index. (A function of the user's can do
+- **Executable effects in the table's definition**: on PostgreSQL any
+  check constraint (departure 57), and an index expression, partial
+  index predicate, exclusion constraint, column type, domain, collation,
+  operator or operator class not in `pg_catalog`; on MySQL and MariaDB a
+  functional index, and a check that calls anything but the built-ins
+  list; on SQLite an expression or partial index, `foreign_keys` off or
+  `ignore_check_constraints` on (departure 58). (A function of the user's can do
   anything; a built-in one cannot write.)
 - **SQLite conflict resolution**: every statement says `OR ABORT`
   (`INSERT OR ABORT`, `UPDATE OR ABORT`), so a table's `ON CONFLICT
@@ -330,7 +332,7 @@ or database each test makes for itself):
 | `DELETE FROM orders WHERE id = $1` | `side_effects` (`order_items` cascades) |
 | `INSERT INTO customers (id, name, email) VALUES …` | `not_allowed` (a column left out) |
 | update `book_covers` (PostgreSQL, SQLite) | `side_effects` (trigger) |
-| `UPDATE orders SET phone = '1'` … | `not_allowed` (literal) |
+| `UPDATE orders SET phone = '1'` … | `invalid_statement` (literal; departure 63) |
 | `UPDATE orders SET phone = NULL WHERE id > $1` over the rows limit | `too_many_rows` |
 
 ### 8. Lifecycle and status
@@ -972,3 +974,31 @@ anywhere but the desktop.
     subset or not taking its values is `invalid_statement` (exit 2); a
     change the table does not take is `not_allowed`. None repeats a value,
     a name or the statement.
+64. **Doctor counts the connections that take proposals** (batch 5):
+    `Response::Status` carries `proposals`, a count, from revision 4
+    only; a session below it is told nothing of proposals. Never which
+    connections.
+65. **Every status but `committed` has a line on standard error**, not
+    only `pending`: nothing was written (rejected, expired, revoked,
+    stale, failed), being saved (executing, committing), or may have
+    been saved and is not to be proposed again (uncertain). The
+    status's JSON is unchanged.
+66. **Expiry keeps time from the backend's first command**: the
+    proposals actor the backend's worker makes, off its runtime, starts
+    its timer on the runtime once, at the first command. Before, a
+    proposal in the running app never expired (found by the end to end
+    tests).
+67. **The endpoint's lock is waited for off the runtime, holding
+    nothing**: a start waits up to 2 s for a lock a process being
+    spawned still holds, on a blocking thread, without the server's
+    mutex; a stop during the wait has the last word, and the start then
+    ends silently.
+68. **Programmatic access turned off revokes**; while the app runs, the
+    program is told `revoked` once access is back. Only a restart of the
+    app forgets (`unknown_proposal`). After a connection edit that
+    leaves it served otherwise (its read-only state, target,
+    environment, level or what it hides), the program is told
+    `unknown_proposal`, as §10 says, and the desktop `revoked`.
+69. **The agent instructions name `propose` and `proposal`**, so
+    **Copy agent instructions** teaches them; `capabilities` says
+    nothing of proposals, and a program learns from `proposals_off`.

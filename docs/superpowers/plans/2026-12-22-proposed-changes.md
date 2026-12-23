@@ -64,14 +64,14 @@ report lists it. Each status lists engines run, skipped and compiled only.
 
 Nothing reachable by programs.
 
-- [ ] **1.1 Files**: `Agents.propose` with tables, operations and limits
+- [x] **1.1 Files**: `Agents.propose` with tables, operations and limits
   (`connections.rs`, `connections/file.rs`); version 14 only when used.
   Tests: 13 reads as off; 14 written only with a grant; without one the
   file is 13 byte for byte; 15 refused.
-- [ ] **1.2 Administrator**: `proposals = false`, `proposal_rows_max`,
+- [x] **1.2 Administrator**: `proposals = false`, `proposal_rows_max`,
   `proposal_pending_max` (`managed.rs`); `proposals = true` refused (a
   policy only forbids). Tests: each key, bounds, least of rules.
-- [ ] **1.3 Record**: `ProposeGrant { environment, writable, tables,
+- [x] **1.3 Record**: `ProposeGrant { environment, writable, tables,
   rows, bytes, pending, expiry_s }` on `Granted`; record version 2 only
   with a grant; `Edit::Propose` (off lowers at once, on only from its own
   confirmation); every other `Edit` copies the record's `propose`.
@@ -80,34 +80,34 @@ Nothing reachable by programs.
   held bar's Keep leave `Held::Propose` held; a level edit with the files
   asking for a grant keeps the record's (none); an environment or
   writable change drops the grant from what is in force.
-- [ ] **1.4 Effective decision** `approvals::proposable(...)`: every row
+- [x] **1.4 Effective decision** `approvals::proposable(...)`: every row
   of the spec's §2 table, exhaustive matches, anchored record required
   (session-only kept state never proposes). One table-driven test over
   the whole matrix; `tests/agent_access.rs` covers the new files.
-- [ ] **1.5 Lifecycle model** (`tabletist-core/src/proposals.rs`, no
+- [x] **1.5 Lifecycle model** (`tabletist-core/src/proposals.rs`, no
   I/O): `State` (pending, executing, committing, committed, rejected,
   expired, revoked, stale, failed, uncertain), `step(state, event)`,
   every pair tested; ids `prop_` + 128 random bits; `Debug` counts only.
-- [ ] **1.6 Store and epochs**: in-memory store, bounds (pending per
+- [x] **1.6 Store and epochs**: in-memory store, bounds (pending per
   connection and 50 in all, 16 MB of plans, 1 executing and 4 queued per
   connection, 8 in all), finished ones for an hour (500), monotonic
   expiry on `tokio::time::Instant` (tests pause time); per-connection
   policy epoch raised on every change of the effective grant. Tests:
   bounds; A to B to A raises the epoch twice.
-- [ ] **1.7 Audit events** in the log of calls (no schema change):
+- [x] **1.7 Audit events** in the log of calls (no schema change):
   event rows with id, connection id, operation kind, counts, state, code;
   `sql`, `params` NULL. Tests: a row holds no SQL, binding, reason,
   table or column name, key or digest (built from a proposal full of
   marker strings and searched); nothing reads these rows for a status.
-- [ ] Checks; status. **Gate.**
+- [x] Checks; status. **Gate.**
 
 ## Batch 2: vertical slice, structured keyed updates
 
-- [ ] **2.1 `ChangePlan`**: types, the plan's `statements` built from
+- [x] **2.1 `ChangePlan`**: types, the plan's `statements` built from
   `Dialect` builders with bound values, canonical JSON digest, `Debug`
   counts only. Tests: digest stable, changes with any value or
   statement; statements hold no value in their text.
-- [ ] **2.2 Consistent preview and pins** per engine
+- [x] **2.2 Consistent preview and pins** per engine
   (`proposal/{pg,mysql,sqlite}.rs`): one read-only snapshot transaction;
   schema-qualified catalog functions; resolution rules (no `pg_temp`, no
   temporary table, `main` only); the §6 pins (database and table OIDs;
@@ -117,10 +117,10 @@ Nothing reachable by programs.
   temporary table of the same name does not resolve (PostgreSQL); every
   §7 refusal the engine can make; MySQL without `TRIGGER` and without
   `PROCESS` refused (`metadata_not_visible`).
-- [ ] **2.3 Structured reader** (strict JSON, the wire's duplicate-key
+- [x] **2.3 Structured reader** (strict JSON, the wire's duplicate-key
   reader; one table; key = primary key; integer and text values). Tests:
   every structured refusal, by code, no value in a sentence.
-- [ ] **2.4 Execution** `Connection::apply_plan(plan, admit, stop,
+- [x] **2.4 Execution** `Connection::apply_plan(plan, admit, stop,
   hooks)` for updates: lock first (PostgreSQL `SHARE ROW EXCLUSIVE`;
   MySQL session RR verified inside the transaction, table hold, `FORCE
   INDEX (PRIMARY) … FOR UPDATE`; SQLite `BEGIN IMMEDIATE`, `OR ABORT`),
@@ -132,7 +132,7 @@ Nothing reachable by programs.
   stale on DDL and on drop and remake), equal-count key substitution,
   a change in an unset column, a later row's failure rolling back the
   earlier, `uncertain` after a dropped `COMMIT`.
-- [ ] **2.5 Actor** `backend/proposals.rs`: submit (bounded preview on
+- [x] **2.5 Actor** `backend/proposals.rs`: submit (bounded preview on
   the gateway's read-only session, released before answering), status
   (gated as §10), approve (digest compare and swap), per-connection
   queue, four admissions under a mutex never held across I/O, expiry
@@ -142,7 +142,7 @@ Nothing reachable by programs.
   it); a lowering while step 3 waits on a lock takes effect at once; A to
   B to A; two approvals of overlapping proposals at once (one commits,
   one stale).
-- [ ] **2.6 Wire and service**: `REVISION = 4`, `Request::Propose`,
+- [x] **2.6 Wire and service**: `REVISION = 4`, `Request::Propose`,
   `Request::Proposal`, codes, `Gateway` default methods (MCP proposes
   nothing). The service's revision check made general (`request.revision()
   > session revision`). Tests: direct lines at revision 3 (the in-process
@@ -150,11 +150,11 @@ Nothing reachable by programs.
   unread; strictness; status gating (another connection, a changed target
   or environment, a table now hidden: `unknown_proposal`); nothing told
   holds §13's items.
-- [ ] **2.7 CLI**: `propose --json-stdin`, `proposal <id>`, help, help
+- [x] **2.7 CLI**: `propose --json-stdin`, `proposal <id>`, help, help
   JSON, completion, `app_too_old`. Tests (`tests/cli.rs`, real binary,
   SQLite): submit writes nothing; status from a later invocation; exit
   codes.
-- [ ] Checks with every engine available; status. **Gate.**
+- [x] Checks with every engine available; status. **Gate.**
 
 ## Batch 3: desktop inbox and review
 
@@ -181,7 +181,7 @@ Nothing reachable by programs.
   in Review programmatic access and never kept by Keep all. Tests: Keep
   all leaves it held; the confirmation writes it; off revokes pending at
   once.
-- [ ] i18n; checks; status with headless shots looked at by eye, kept
+- [x] i18n; checks; status with headless shots looked at by eye, kept
   local. **Gate.**
 
 ## Batch 4: inserts, deletes, multi-row, custom SQL
@@ -204,19 +204,19 @@ Nothing reachable by programs.
   refused; As sent and What will run both in the plan.
 - [x] **4.5 Review** each engine and operation separately; gaps fail
   closed and are listed in the status.
-- [ ] Checks with every engine; status. **Gate.**
+- [x] Checks with every engine; status. **Gate.**
 
 ## Batch 5: diagnostics, guidance, docs, translations, end to end
 
-- [ ] **5.1** `doctor` reports whether the app proposes; help examples.
-- [ ] **5.2** `skills/tabletist/SKILL.md` "Proposing a change" (spec
+- [x] **5.1** `doctor` reports whether the app proposes; help examples.
+- [x] **5.2** `skills/tabletist/SKILL.md` "Proposing a change" (spec
   §14); `tests/skill.rs`.
-- [ ] **5.3** Docs: `proposed-changes.md` (new, sidebar), `agents.md`
+- [x] **5.3** Docs: `proposed-changes.md` (new, sidebar), `agents.md`
   (with the trust limits), `command-line.md`, `editing-data.md`,
   `administrator-policy.md`, `connections-file.md`,
   `keyboard-shortcuts.md`; quoted output as the binary printed it.
 - [ ] **5.4** Translations: `update.sh`, `--check`.
-- [ ] **5.5** End to end: both forms through the real binary, approved in
+- [x] **5.5** End to end: both forms through the real binary, approved in
   the headless desktop, `proposal` reads `committed`; data unchanged
   after reject, expiry, revocation and a connection edit; restart gives
   `unknown_proposal`. SQLite in process; servers where up.
