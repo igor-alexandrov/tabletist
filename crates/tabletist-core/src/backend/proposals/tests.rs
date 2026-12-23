@@ -964,8 +964,10 @@ async fn each_operation_of_a_batch_is_granted_on_its_own_and_written_together() 
     assert_eq!(phone, None);
 }
 
-/// The log's entries of `id`'s steps once there are `steps` of them, the
-/// oldest first: each one's event and its counts of each kind.
+/// The log's entries of `id`'s steps once there are `steps` of them, by
+/// their events' names: each one's event and its counts of each kind.
+/// Each step is written to the log on a task of its own, so the log's
+/// order is not the steps'.
 async fn logged_counts(
     log: &tabletist_access::Log,
     id: &ProposalId,
@@ -991,7 +993,7 @@ async fn logged_counts(
             })
             .collect();
         if steps_of.len() >= steps || tokio::time::Instant::now() > deadline {
-            steps_of.reverse();
+            steps_of.sort_by(|a, b| a.0.cmp(&b.0));
             return steps_of;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1031,8 +1033,8 @@ async fn a_delete_is_logged_as_a_delete_at_every_step() {
     assert_eq!(
         logged_counts(&log, &id, 2).await,
         [
-            ("submitted".to_owned(), deleting.clone()),
-            ("rejected".to_owned(), deleting),
+            ("rejected".to_owned(), deleting.clone()),
+            ("submitted".to_owned(), deleting),
         ]
     );
 }
@@ -1080,9 +1082,9 @@ async fn a_mixed_batch_is_logged_by_kind_through_its_commit() {
     assert_eq!(
         logged_counts(&log, &id, 3).await,
         [
-            ("submitted".to_owned(), counts.clone()),
             ("approved".to_owned(), counts.clone()),
-            ("committed".to_owned(), counts),
+            ("committed".to_owned(), counts.clone()),
+            ("submitted".to_owned(), counts),
         ]
     );
     let left: i64 = rusqlite::Connection::open(&path)
