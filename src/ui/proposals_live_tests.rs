@@ -141,7 +141,7 @@ fn built_in(exe: &Path) -> Result<Built, String> {
 /// Builds the program into `built`'s profile through the cargo running
 /// this test: whether one runs it.
 fn build(built: &Built) -> Result<bool, String> {
-    let Some(cargo) = std::env::var_os("CARGO") else {
+    let Some(cargo) = cargo(std::env::var_os("CARGO"), option_env!("CARGO")) else {
         return Ok(false);
     };
     let output = std::process::Command::new(cargo)
@@ -155,6 +155,31 @@ fn build(built: &Built) -> Result<bool, String> {
         true => Ok(true),
         false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
     }
+}
+
+/// The cargo to build with: the one running the test (`cargo test` says
+/// it at run time), or else the one that compiled it, where it is still
+/// there; none for a test binary run on its own from elsewhere.
+fn cargo(running: Option<std::ffi::OsString>, compiled: Option<&str>) -> Option<PathBuf> {
+    running
+        .map(PathBuf::from)
+        .or_else(|| compiled.map(PathBuf::from).filter(|cargo| cargo.is_file()))
+}
+
+#[test]
+fn the_cargo_that_builds_is_the_one_running_or_else_the_one_that_compiled() {
+    let dir = tempfile::tempdir().unwrap();
+    let compiled = dir.path().join("cargo");
+    std::fs::write(&compiled, b"").unwrap();
+    let compiled = compiled.to_str().unwrap();
+    assert_eq!(
+        cargo(Some("/run/cargo".into()), Some(compiled)),
+        Some(PathBuf::from("/run/cargo"))
+    );
+    assert_eq!(cargo(None, Some(compiled)), Some(PathBuf::from(compiled)));
+    let gone = dir.path().join("gone");
+    assert_eq!(cargo(None, gone.to_str()), None);
+    assert_eq!(cargo(None, None), None);
 }
 
 #[test]
