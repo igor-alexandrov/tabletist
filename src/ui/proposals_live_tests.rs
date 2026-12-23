@@ -6,8 +6,9 @@
 //! request approves, and nothing here reaches past what the app does
 //! (spec §2, §9, §12 and the plan's 5.5).
 //!
-//! SQLite, in a file of the test's own; the servers' timelines are in
-//! `tabletist-db`'s `proposals` tests and `tests/cli.rs`.
+//! SQLite, in a file of the test's own, always; PostgreSQL, MySQL and
+//! MariaDB where TABLETIST_TEST_PG_URL or TABLETIST_TEST_MYSQL_URL names a
+//! server of the tests' own (a table `orders_e2e` is made there afresh).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -49,14 +50,18 @@ struct Live {
     harness: Harness,
     tab: ConnTabId,
     id: ConnectionId,
+    /// The SQLite file, where it is one.
     database: PathBuf,
+    /// The table proposed on.
+    schema: String,
+    table: String,
     _dir: tempfile::TempDir,
 }
 
-fn grant(operations: &[Operation], expiry_secs: u32) -> Proposals {
+fn grant(table: &str, operations: &[Operation], expiry_secs: u32) -> Proposals {
     Proposals {
         tables: vec![AllowedTable {
-            table: "main.orders".parse().unwrap(),
+            table: table.parse().unwrap(),
             operations: operations.to_vec(),
         }],
         limits: Limits {
@@ -76,20 +81,58 @@ impl Live {
     /// As [`Live::start`], a new app over the file in `dir` as it is.
     fn start_on(dir: tempfile::TempDir, operations: &[Operation], expiry_secs: u32) -> Self {
         let database = dir.path().join("shop.db");
-        let backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let spec = tabletist_db::ConnectSpec::sqlite(&database);
+        let mut live = Self::open(dir, spec, None, "main.orders", operations, expiry_secs);
+        live.database = database;
+        live
+    }
+
+    /// The app over `spec`, its password in the keyring, with programs
+    /// let to propose `operations` on `table` ("schema.table").
+    fn open(
+        dir: tempfile::TempDir,
+        spec: tabletist_db::ConnectSpec,
+        password: Option<String>,
+        table: &str,
+        operations: &[Operation],
+        expiry_secs: u32,
+    ) -> Self {
+        let keyring = Keyring::memory();
+        let id = ConnectionId("shop".into());
+        if let Some(password) = password {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(
+                    keyring
+                        .write(
+                            &crate::secrets::password_account(&id),
+                            crate::secrets::SecretString(password),
+                        )
+                        .wait(),
+                )
+                .unwrap();
+        }
+        let saved_password = match spec.driver {
+            tabletist_db::Driver::Sqlite => PasswordMode::None,
+            _ => PasswordMode::Keyring,
+        };
+        let backend = Backend::start_with(Waker::default(), keyring);
         let mut harness = Harness::with_backend(egui::vec2(1280.0, 800.0), backend);
         harness.set_look(crate::theme::Look::macos());
-        let id = ConnectionId("shop".into());
+        let (schema, name) = table.split_once('.').unwrap();
+        let (schema, name) = (schema.to_owned(), name.to_owned());
         let mut saved = SavedConnection {
             id: id.clone(),
             name: "Bookshop".into(),
             group: None,
             environment: crate::env::Environment::Dev,
             read_only: Some(false),
-            password: PasswordMode::None,
+            password: saved_password,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
-            spec: tabletist_db::ConnectSpec::sqlite(&database),
+            spec,
             agents: Agents {
                 access: AgentAccess::Read,
                 ..Agents::default()
@@ -107,16 +150,18 @@ impl Live {
             harness,
             tab: ConnTabId(0),
             id,
-            database,
+            database: PathBuf::new(),
+            schema,
+            table: name,
             _dir: dir,
         };
         // Before any grant: Read alone proposes nothing.
         live.until_served(0);
-        let refused = live.propose_json(&phone_of(12, "+1 555 0112"));
+        let refused = live.propose_json(&live.phone_of(12, "+1 555 0112"));
         assert_eq!(refused.0, Some(5), "{}", refused.2);
         assert_eq!(error_code(&refused.2), "proposals_off");
         // The files ask; the person confirms it in the app.
-        saved.agents.proposals = Some(grant(operations, expiry_secs));
+        saved.agents.proposals = Some(grant(table, operations, expiry_secs));
         live.harness.app.connections.upsert(saved);
         live.harness.app.check_agents();
         live.harness.settle();
@@ -133,8 +178,10 @@ impl Live {
             conn: live.id.clone(),
         });
         let connected = live.harness.run_until(WAIT, |app| {
-            app.workspace(tab)
-                .is_some_and(|workspace| !workspace.waits())
+            app.workspace(tab).is_some_and(|workspace| {
+                matches!(workspace.status, crate::model::SessionStatus::Connected)
+                    && !workspace.waits()
+            })
         });
         assert!(connected, "the Bookshop opens");
         live.tab = tab;
@@ -369,17 +416,20 @@ fn error_code(stderr: &str) -> String {
         .to_owned()
 }
 
-fn phone_of(order: i64, phone: &str) -> Value {
-    serde_json::json!({
-        "reason": "The customer gave a new number",
-        "changes": [{
-            "op": "update",
-            "schema": "main",
-            "table": "orders",
-            "key": {"id": order},
-            "set": {"phone": phone}
-        }]
-    })
+impl Live {
+    /// A structured proposal of `order`'s phone.
+    fn phone_of(&self, order: i64, phone: &str) -> Value {
+        serde_json::json!({
+            "reason": "The customer gave a new number",
+            "changes": [{
+                "op": "update",
+                "schema": self.schema,
+                "table": self.table,
+                "key": {"id": order},
+                "set": {"phone": phone}
+            }]
+        })
+    }
 }
 
 const MULTIROW: &str = "UPDATE orders SET phone = ? WHERE id IN (?, ?) OR (id >= ? AND id <= ?)";
@@ -481,7 +531,7 @@ fn both_forms_are_written_once_after_the_persons_approval_and_never_before() {
 
 /// A structured proposal of `order`'s phone, submitted.
 fn submit(live: &mut Live, order: i64, phone: &str) -> ProposalId {
-    let said = live.propose_json(&phone_of(order, phone));
+    let said = live.propose_json(&live.phone_of(order, phone));
     live.submitted(said)
 }
 
@@ -646,7 +696,7 @@ fn a_submission_stopped_while_it_waits_holds_nothing() {
         .stdin
         .take()
         .unwrap()
-        .write_all(phone_of(12, "+1 555 0112").to_string().as_bytes())
+        .write_all(live.phone_of(12, "+1 555 0112").to_string().as_bytes())
         .unwrap();
     // It reaches the app, and waits for the file.
     let started = Instant::now();
@@ -674,4 +724,228 @@ fn a_submission_stopped_while_it_waits_holds_nothing() {
     assert_eq!(live.harness.app.agents.proposals.len(), 1);
     assert_eq!(live.status(id.as_str())["status"], "pending");
     assert_eq!(live.file(), file);
+}
+
+/// A server of the tests' own, as its URL names it.
+struct Server {
+    url: String,
+    postgres: bool,
+}
+
+/// The servers set for this run.
+fn servers() -> Vec<Server> {
+    let set = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+    };
+    let mut found = Vec::new();
+    if let Some(url) = set("TABLETIST_TEST_PG_URL") {
+        found.push(Server {
+            url,
+            postgres: true,
+        });
+    }
+    if let Some(url) = set("TABLETIST_TEST_MYSQL_URL") {
+        found.push(Server {
+            url,
+            postgres: false,
+        });
+    }
+    if found.is_empty() {
+        eprintln!("skipped: no server URL is set");
+    }
+    found
+}
+
+impl Server {
+    fn spec(&self) -> (tabletist_db::ConnectSpec, tabletist_db::Secrets) {
+        let (mut spec, secrets) = tabletist_db::ConnectSpec::from_url(&self.url).unwrap();
+        spec.tls = tabletist_db::TlsMode::Disable;
+        (spec, secrets)
+    }
+
+    /// The schema of the table: its own on PostgreSQL, the URL's database
+    /// on MySQL and MariaDB.
+    fn schema(&self) -> String {
+        match self.postgres {
+            true => "proposals_e2e".to_owned(),
+            false => self.spec().0.database.clone(),
+        }
+    }
+
+    fn dialect(&self) -> tabletist_db::Dialect {
+        match self.postgres {
+            true => tabletist_db::Dialect::Postgres,
+            false => tabletist_db::Dialect::MySql,
+        }
+    }
+
+    /// Runs `script` as the tests' own user, in a session of its own:
+    /// what each statement read.
+    fn run(&self, script: &str) -> Vec<Vec<Vec<tabletist_db::Value>>> {
+        let (spec, secrets) = self.spec();
+        let statements = tabletist_db::sql::statements(self.dialect(), script);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let admin = tabletist_db::Connection::connect_with(
+                    &spec,
+                    &secrets,
+                    &tabletist_db::HostKeys::default(),
+                    tabletist_db::Access::Writable,
+                )
+                .await
+                .unwrap();
+                let outcome = admin
+                    .run_script(
+                        &statements,
+                        100,
+                        tabletist_db::ScriptMode::Write,
+                        &tabletist_db::StopFlag::new(),
+                    )
+                    .await
+                    .unwrap();
+                let _ = admin.close().await;
+                outcome
+            })
+            .results
+            .into_iter()
+            .filter_map(|result| match result.outcome {
+                tabletist_db::StatementOutcome::Rows { rows, .. } => Some(rows),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The table made again, rows 1 to 12, and none of what proposals do
+    /// not take.
+    fn table(&self) {
+        let schema = self.schema();
+        let script = match self.postgres {
+            true => format!(
+                "CREATE SCHEMA IF NOT EXISTS {schema};
+                 DROP TABLE IF EXISTS {schema}.orders_e2e;
+                 CREATE TABLE {schema}.orders_e2e (id integer PRIMARY KEY, phone text);"
+            ),
+            false => "DROP TABLE IF EXISTS orders_e2e;
+                 CREATE TABLE orders_e2e (id INT PRIMARY KEY, phone TEXT) ENGINE = InnoDB;"
+                .to_owned(),
+        };
+        self.run(&script);
+        let rows: Vec<String> = (1..=12)
+            .map(|id| format!("({id}, '+1 555 01{id:02}')"))
+            .collect();
+        self.run(&format!(
+            "INSERT INTO {schema}.orders_e2e (id, phone) VALUES {}",
+            rows.join(", ")
+        ));
+    }
+
+    /// Every row, and on PostgreSQL the transaction that wrote it last: a
+    /// write of any kind changes it.
+    fn rows(&self) -> Vec<Vec<tabletist_db::Value>> {
+        let schema = self.schema();
+        let select = match self.postgres {
+            true => format!("SELECT xmin::text, id, phone FROM {schema}.orders_e2e ORDER BY id"),
+            false => format!("SELECT id, phone FROM {schema}.orders_e2e ORDER BY id"),
+        };
+        self.run(&select).remove(0)
+    }
+
+    fn drop_table(&self) {
+        self.run(&format!(
+            "DROP TABLE IF EXISTS {}.orders_e2e",
+            self.schema()
+        ));
+    }
+}
+
+/// On each server set: a statement over several rows approved and
+/// written once; a structured change rejected; one whose row changed
+/// behind it stale. Nothing written but what was approved.
+#[test]
+fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
+    for server in servers() {
+        let engine = match server.postgres {
+            true => "PostgreSQL",
+            false => "MySQL or MariaDB",
+        };
+        server.table();
+        let (spec, secrets) = server.spec();
+        let schema = server.schema();
+        let mut live = Live::open(
+            tempfile::tempdir().unwrap(),
+            spec,
+            secrets.password,
+            &format!("{schema}.orders_e2e"),
+            &[Operation::Update],
+            900,
+        );
+        let before = server.rows();
+        let statement = match server.postgres {
+            true => format!(
+                "UPDATE {schema}.orders_e2e SET phone = $1 WHERE id IN ($2, $3) OR (id >= $4 AND id <= $5)"
+            ),
+            false => "UPDATE orders_e2e SET phone = ? WHERE id IN (?, ?) OR (id >= ? AND id <= ?)"
+                .to_owned(),
+        };
+        let said = live.propose_sql(
+            &statement,
+            &serde_json::json!(["+1 555 0100", 1, 2, 10, 11]),
+            "Numbers moved to the new exchange",
+        );
+        let id = live.submitted(said);
+        assert_eq!(server.rows(), before, "{engine}: nothing written before");
+        live.review(&id);
+        live.shows(&[&statement, "Numbers moved to the new exchange"]);
+        assert_eq!(
+            server.rows(),
+            before,
+            "{engine}: nothing written by the review"
+        );
+        live.approve(4);
+        live.until(&id, Status::Committed);
+        let told = live.status(id.as_str());
+        assert_eq!(told["status"], "committed", "{engine}: {told}");
+        assert_eq!(told["outcome"]["rows_written"], 4, "{engine}: {told}");
+        let after = server.rows();
+        let phone = |row: &Vec<tabletist_db::Value>| row.last().cloned();
+        let id_of = |row: &Vec<tabletist_db::Value>| format!("{:?}", row[row.len() - 2]);
+        for (was, is) in before.iter().zip(&after) {
+            let changed = ["1", "2", "10", "11"]
+                .iter()
+                .any(|key| id_of(was).contains(&format!("({key})")));
+            match changed {
+                true => assert_eq!(
+                    phone(is),
+                    Some(tabletist_db::Value::Text("+1 555 0100".into())),
+                    "{engine}: {is:?}"
+                ),
+                false => assert_eq!(was, is, "{engine}"),
+            }
+        }
+        // Rejected: nothing written.
+        let id = submit(&mut live, 12, "+1 555 0112");
+        live.review(&id);
+        live.reject();
+        live.until(&id, Status::Rejected);
+        assert_eq!(live.status(id.as_str())["status"], "rejected");
+        assert_eq!(server.rows(), after, "{engine}");
+        // Changed behind it: stale, and only that change is there.
+        let id = submit(&mut live, 3, "+1 555 0003");
+        live.review(&id);
+        server.run(&format!(
+            "UPDATE {schema}.orders_e2e SET phone = 'changed by hand' WHERE id = 3"
+        ));
+        let behind = server.rows();
+        live.approve(1);
+        live.until(&id, Status::Stale);
+        assert_eq!(live.status(id.as_str())["status"], "stale");
+        assert_eq!(server.rows(), behind, "{engine}");
+        drop(live);
+        server.drop_table();
+    }
 }
