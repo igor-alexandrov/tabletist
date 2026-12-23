@@ -6964,6 +6964,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
+ "same-file",
  "serde",
  "serde_json",
  "sqlparser",

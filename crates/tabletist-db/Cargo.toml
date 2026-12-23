@@ -64,6 +64,11 @@ mysql_async = { version = "0.37", default-features = false, features = ["default
 # run. Moves with mysql_async; mysql.rs fails to compile if the two drift apart.
 mysql_common = { version = "0.37", default-features = false }
 
+# A SQLite file's identity (device and inode, or volume and file index on
+# Windows), which a proposed change is pinned to: a file replaced at the same
+# path is another file. Already in the tree through walkdir.
+same-file = "1"
+
 # The plans PostgreSQL and MySQL give in JSON, read for the tables an
 # agent's statement would scan (`agent`'s hidden tables). Already in the
 # tree through the app and mysql_async.

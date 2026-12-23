@@ -158,7 +158,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
@@ -185,7 +185,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
 
@@ -219,7 +219,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
 

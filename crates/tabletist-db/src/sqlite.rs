@@ -40,6 +40,11 @@ pub(crate) struct Conn {
     /// `main`'s journal mode as the session found it, which a save puts
     /// back.
     journal_mode: String,
+    /// The file the session opened, where the path named one file before
+    /// and after the open and its first reads; `None` where it did not, or
+    /// the file's identity cannot be had. A proposed change pins it (see
+    /// `proposal`).
+    pub(crate) identity: Option<Arc<same_file::Handle>>,
 }
 
 /// What a failure with this extended result `code` and `message` is of.
@@ -998,7 +1003,13 @@ impl Conn {
     /// (`PRAGMA query_only`, see `set_session_pragmas`).
     pub async fn open(path: &Path, access: Access) -> Result<Self> {
         let path = path.to_path_buf();
-        let opened = move || -> Result<(rusqlite::Connection, Fences, String)> {
+        type Opened = (
+            rusqlite::Connection,
+            Fences,
+            String,
+            Option<Arc<same_file::Handle>>,
+        );
+        let opened = move || -> Result<Opened> {
             if !path.is_file() {
                 return Err(Error::Connect(format!("{} does not exist", path.display())));
             }
@@ -1008,6 +1019,7 @@ impl Conn {
                 Access::Writable => OpenFlags::SQLITE_OPEN_READ_WRITE,
             };
             let flags = mode | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let before = same_file::Handle::from_path(&path).ok();
             let connection = rusqlite::Connection::open_with_flags(plain_file_name(&path), flags)
                 .map_err(map_error)?;
             // A double-quoted name that matches no column is an error, not a
@@ -1037,15 +1049,22 @@ impl Conn {
                     row.get::<_, String>(0)
                 })
                 .map_err(map_error)?;
+            // The file read is the one the path named before the open, if
+            // it names it still.
+            let after = same_file::Handle::from_path(&path).ok();
+            let identity = match (before, after) {
+                (Some(before), Some(after)) if before == after => Some(Arc::new(after)),
+                _ => None,
+            };
             // From here on SQLite asks before it prepares anything: what
             // it may do depends on whose text it is (see `Fence`).
             let fences = Fences::default();
             let asked = fences.clone();
             tabletist_sqlite_ffi::set_authorizer(&connection, move |action| asked.ask(action))
                 .map_err(map_error)?;
-            Ok((connection, fences, journal_mode))
+            Ok((connection, fences, journal_mode, identity))
         };
-        let (connection, fences, journal_mode) = tokio::task::spawn_blocking(opened)
+        let (connection, fences, journal_mode, identity) = tokio::task::spawn_blocking(opened)
             .await
             .map_err(|error| Error::Io(error.to_string()))??;
         let interrupt = Arc::new(connection.get_interrupt_handle());
@@ -1054,6 +1073,7 @@ impl Conn {
             interrupt,
             fences,
             journal_mode,
+            identity,
         })
     }
 
