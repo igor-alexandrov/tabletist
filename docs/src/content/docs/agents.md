@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: Let scripts and coding agents such as Claude Code, Codex and Cursor read the databases you choose, or run only the queries you published, through the tabletist command line, and see and stop what they do.
+description: Let scripts and coding agents such as Claude Code, Codex and Cursor read the databases you choose, run only the queries you published, or propose changes you approve, through the tabletist command line, and see and stop what they do.
 ---
 
 Tabletist can let scripts and coding agents, such as Claude Code, Codex
@@ -77,7 +77,12 @@ includes a view made to give a user rows from tables it may not read
 itself: agents cannot read it. Grant the user `SELECT` on what the view
 reads, or make the view `SQL SECURITY INVOKER`, and agents can read it.
 
-Agents cannot write in this version.
+Agents never write. Where you let them, they can propose a change to the
+rows of a table you chose, with `tabletist propose`, and `tabletist
+proposal` says where it stands: nothing is written until you approve it
+in Tabletist, and nothing but you approves it. Proposals are off on
+every connection until you turn them on for it. See
+[Proposed changes](/tabletist/proposed-changes/).
 
 ## Access levels
 
@@ -160,7 +165,8 @@ which says how to move an agent to the command line.
 
 Over MCP an agent has three tools: `list_connections` (as `tabletist
 connections`), `describe_schema` (as `tabletist tables` and `tabletist
-describe`) and `run_query` (as `tabletist query`). To set one up still:
+describe`) and `run_query` (as `tabletist query`). MCP proposes no
+changes: only the command line does. To set one up still:
 
 - **Claude Code**: `claude mcp add tabletist -- tabletist mcp`
 - **Cursor**: an entry under `mcpServers` in `~/.cursor/mcp.json`, or in
@@ -497,6 +503,15 @@ or a database user that can read only what it may.
 
 Nothing is guessed from where a command comes from: a terminal, a
 client's name, a project or an environment variable gives it nothing more.
+
+What lets programs propose changes is kept in the record too, and only
+its own confirmation, **Let programs propose changes to these tables**,
+keeps it: **Keep all** and **Keep** do not. A file that asks for
+proposals gets none until you confirm it, and without a keyring
+proposals are off. The record does not stop a program with your rights,
+nor a change to the table between your review and saving, which
+Tabletist finds and writes nothing:
+[What it protects against](/tabletist/proposed-changes/#what-it-protects-against).
 
 ## Changes made outside Tabletist
 

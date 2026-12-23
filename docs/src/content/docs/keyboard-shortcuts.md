@@ -122,6 +122,8 @@ In the connection dialog:
 | Mod+B | Show or hide the sidebar |
 | Mod+Alt+A | Show the Agents tab |
 | Mod+Alt+Shift+A | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| Mod+Alt+Shift+P | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | Mod+Y | Show the [History tab](/tabletist/sql-editor/#history). Not while you type in a text field, where it is redo |
 | Mod+W | Close the tab |
 | Mod+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
@@ -338,6 +340,7 @@ second Esc gives the keyboard back.
 | `:agents` | Show the Agents tab |
 | `:agents log` | Show the Agents tab's log |
 | `:review` | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| `:proposals` | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
 | `:history` | Show the [History tab](/tabletist/sql-editor/#history) |
 | `:history clear` | Clear this connection's history, once you answer `y` |
 | `:keys default` | Open every key in force in your editor, as `settings.toml` spells them, commented: a file to copy lines from, written again each time and never read |
@@ -507,6 +510,8 @@ With the search open, the matches replace the start lists:
 | `s` | Settings › Agents, while access is off or no agent is here |
 | `e` | Allow agents on this connection, while their access is off |
 | `j` / `k` | Move among the agents' sessions: those here, then those elsewhere |
+| `p` | Show the changes programs proposed |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | `S` | Stop the selected session, wherever it works |
 | `X` | Stop every agent here, and turn this connection's access off |
 | Enter | Show the window of the connection the selected agent works on |

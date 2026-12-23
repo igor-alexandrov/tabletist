@@ -248,6 +248,8 @@ fn every_example_in_the_skill_parses() {
         "search",
         "describe",
         "query",
+        "propose",
+        "proposal",
     ] {
         assert!(
             commands
@@ -276,13 +278,14 @@ fn the_agent_instructions_name_commands_that_parse() {
             .replace("<table>", "orders")
             .replace("<query>", "monthly_revenue")
             .replace("<token>", "pub_7Qx2mT9a")
-            .replace("<json array>", "[1]");
+            .replace("<json array>", "[1]")
+            .replace("<id>", "prop_0123456789abcdef0123456789abcdef");
         if let Err(error) = Cli::try_parse_from(words(&filled)) {
             panic!("{span}: {error}");
         }
         found += 1;
     }
-    assert_eq!(found, 8);
+    assert_eq!(found, 10);
 }
 
 #[test]
@@ -368,4 +371,52 @@ fn the_skill_puts_published_queries_first_and_respects_their_refusals() {
         .unwrap();
     let run = workflow.find("tabletist run").unwrap();
     assert!(read < run);
+}
+
+/// Proposing is taught as spec §14 has it: read first, values on
+/// standard input, nothing written until the person approves, a status
+/// asked for and never resent, and a refusal taken as the answer.
+#[test]
+fn the_skill_proposes_only_what_was_asked_and_never_resends() {
+    let (_, proposing) = SKILL.split_once("## Proposing a change").unwrap();
+    let (proposing, _) = proposing.split_once("## Workflow").unwrap();
+    for taught in [
+        "Propose only what the person asked",
+        "Read first",
+        "--json-stdin",
+        "--sql-stdin",
+        "--stdin",
+        "Nothing has been written. A person must approve it in Tabletist.",
+        "tabletist proposal",
+        "Never in a loop",
+        "uncertain",
+        "Never propose it again",
+        "unknown_proposal",
+        "never send the change again",
+        "stale",
+        "propose anew only if the person still wants it",
+        "proposals_off",
+        "never look for another way to write",
+        "invalid_statement",
+        "side_effects",
+        "The statement itself never runs",
+    ] {
+        assert!(flat(proposing).contains(&flat(taught)), "{taught}");
+    }
+    // The pending note is the program's own.
+    assert!(flat(proposing).contains(tabletist::cli::output::NOTHING_WRITTEN));
+    // Each status the program can read is in the table.
+    for status in tabletist_access::proposals::Status::ALL {
+        assert!(
+            proposing.contains(&format!("`{}`", status.key())),
+            "{}",
+            status.key()
+        );
+    }
+}
+
+/// `text` with every run of white space one space: a phrase found whatever
+/// line it was wrapped at.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

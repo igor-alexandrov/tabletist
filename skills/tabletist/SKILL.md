@@ -1,6 +1,6 @@
 ---
 name: tabletist
-description: Read the databases a person opened to programmatic access in Tabletist, through the tabletist command line. Use it to list their connections, find tables and columns, describe a table and run one read-only query, when the person asks about data in a database Tabletist connects to.
+description: Read the databases a person opened to programmatic access in Tabletist, through the tabletist command line, and propose a change for them to approve. Use it to list their connections, find tables and columns, describe a table and run one read-only query, or to propose rows to change where they let programs, when the person asks about data in a database Tabletist connects to.
 license: MIT
 ---
 
@@ -12,6 +12,10 @@ running app opens each connection with its saved login and runs what you
 ask with read-only rights, the limits the person set, and their hidden
 tables and masked columns kept from you. You never see a password, and you
 need none.
+
+You never write. Where the person let programs propose changes on a
+connection, you can submit one change for them to approve in Tabletist;
+nothing is written until they do, and no command approves it.
 
 ## Rules
 
@@ -40,6 +44,81 @@ need none.
   complete.
 - Use `--format json` and read the JSON. Put values in `--params`, never
   in the SQL text. Prefer `--stdin` for a statement longer than a line.
+
+## Proposing a change
+
+Propose only what the person asked you to change. Read first: find the
+rows with `query`, and name each by its primary key. Whether programs may
+propose on a connection is the person's to set in Tabletist; where they
+have not, the answer is `proposals_off`.
+
+1. Send the change as JSON on standard input, which keeps its values out
+   of the process list. Keyed changes:
+
+   ```sh
+   tabletist propose "Bookshop · dev" --json-stdin --format json <<'JSON'
+   {"reason": "The customer gave a new number",
+    "changes": [{"op": "update", "table": "orders",
+                 "key": {"id": 12}, "set": {"phone": "+1 555 0112"}}]}
+   JSON
+   ```
+
+   Or one statement, its values apart as typed JSON, never in the SQL:
+
+   ```sh
+   tabletist propose "Bookshop · dev" --json-stdin --format json <<'JSON'
+   {"reason": "Drop the phones of a customer's early orders",
+    "sql": "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?",
+    "params": [3, 7]}
+   JSON
+   ```
+
+   `--sql-stdin` (or its alias `--stdin`) reads the statement alone, with
+   `--reason` and `--params`, but its values are then in the process
+   list. A statement is one `INSERT … VALUES`, `UPDATE … SET … WHERE` or
+   `DELETE … WHERE` on one table, every value a placeholder (`$1` on
+   PostgreSQL, `?` elsewhere) or `NULL`: no literal, function, subquery,
+   join, `LIMIT` or comment. An integer column takes a JSON integer and a
+   text column a JSON string, exactly. The statement itself never runs:
+   the rows it finds now are written one by one, by their keys, once the
+   person approves.
+
+2. The answer is `"status": "pending"`, with the proposal's id, and on
+   standard error: "Nothing has been written. A person must approve it in
+   Tabletist." Tell the person it waits for them in Tabletist, with the
+   id. Do not say it is done.
+
+3. Ask where it stands only when the person asks you to, or once they say
+   they answered. Never in a loop:
+
+   ```sh
+   tabletist proposal prop_c98deec1b62c4be7a5cbe889602166c4 --format json
+   ```
+
+   | `status` | What it means | What you do |
+   | --- | --- | --- |
+   | `pending` | Waiting for the person | Nothing |
+   | `executing`, `committing` | Approved, being saved | Ask again later |
+   | `committed` | Saved: `outcome.rows_written` rows | Tell the person |
+   | `rejected`, `expired`, `revoked` | Nothing was written | Tell the person; do not send it again |
+   | `stale` | The rows changed since; nothing was written | Read them again; propose anew only if the person still wants it |
+   | `failed` | The database did not take it; nothing was written | Tell the person `outcome.code` |
+   | `uncertain` | It may have been saved | Never propose it again. Ask the person to check the data |
+
+   `unknown_proposal` (exit 4) means Tabletist does not know the id now:
+   it restarted, an hour passed since the proposal ended, or the
+   connection changed. Never take that for a rejection, and never send
+   the change again because of it: ask the person.
+
+Refusals, all with nothing written: `proposals_off` (exit 5) means the
+person has not let programs propose this change here: ask them, never
+look for another way to write. `invalid_statement` (exit 2) means the
+statement is outside what a proposal takes. `side_effects` (exit 5)
+means the table has a trigger, a cascade, a generated value, a check
+Tabletist cannot rule out, or another effect beyond the rows named.
+`not_allowed`, `too_many_rows`, `too_large` and `queue_full` say what is
+over the limits. Say what was refused; do not split the change or
+rephrase it to get past a refusal.
 
 ## Workflow
 
@@ -139,7 +218,9 @@ need none.
    PostgreSQL's placeholders are `$1`, `$2`; the other engines' are `?`.
    `capabilities` says which.
 
-6. When you are unsure of a command's arguments, read its help as JSON:
+6. To change rows, see [Proposing a change](#proposing-a-change).
+
+7. When you are unsure of a command's arguments, read its help as JSON:
 
    ```sh
    tabletist help query --json
@@ -153,7 +234,7 @@ need none.
 | 1 | Tabletist's answer could not be read |
 | 2 | Invalid arguments |
 | 3 | Tabletist is not running, programmatic access is off, or it could not be reached |
-| 4 | No connection, schema, table or published query of that name that you may use |
+| 4 | No connection, schema, table, published query, row or proposal of that name that you may use |
 | 5 | Refused by the person's settings or policy, or the query changed since you read it: do not work around it |
 | 6 | The database refused the statement |
 | 7 | The statement ran past its time |
@@ -189,6 +270,11 @@ Tabletist's limits.
 - `tabletist query <connection> --stdin --params '<json array>' --format json`
   runs one read-only statement from standard input. Put values in
   `--params`, never in the SQL.
+- `tabletist propose <connection> --json-stdin --format json` proposes a
+  change the person asked for, where they let programs propose: nothing is
+  written until they approve it in Tabletist.
+- `tabletist proposal <id> --format json` says where a proposal stands.
+  Never send one again that is `uncertain` or unknown: ask the person.
 
 A refused command (exit code 5) is the answer: do not work around it.
 `operations_only` means only the published queries are allowed: ask the

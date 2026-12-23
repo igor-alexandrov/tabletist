@@ -255,7 +255,39 @@ If a column that `masked` names is renamed or dropped, agents may not use
 the connection at all until you take it out of the list or put the right
 one in.
 
-A file in which a connection's `access` is `published` says `version =
+The table also asks for what programs may
+[propose](/tabletist/proposed-changes/) on the connection:
+
+```toml
+[connections.agents]
+access              = "read"
+rows                = 500
+timeout_secs        = 10
+propose             = [{ table = "main.orders", operations = ["update", "delete"] }, { table = "main.notes", operations = ["insert"] }]
+propose_rows        = 20
+propose_bytes       = 262144
+propose_pending     = 10
+propose_expiry_secs = 900
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `propose` | The tables programs may propose changes to, each a `schema.table` name with its `operations`: `insert`, `update`, `delete`. At most 100 tables | Programs propose nothing |
+| `propose_rows` | The most rows one proposal changes, 1 to 100 | 100 |
+| `propose_bytes` | The most bytes of one proposal's values and of the rows it reads, 1 to 1048576 | 262144 |
+| `propose_pending` | The most proposals waiting at once on the connection, 1 to 10 | 10 |
+| `propose_expiry_secs` | How long one waits for you, 60 to 3600 | 900 |
+
+The file only asks. Programs propose nothing until you confirm **Let
+programs propose changes to these tables** in Tabletist, which the file
+cannot do: a `propose` written here, by you or by a program, is held
+until then, and **Keep** does not keep it. A connection that is
+read-only, at **Production** or with no environment, or not at `read`,
+takes no proposal whatever the file says.
+
+A file in which a connection has `propose` says `version = 14`: an older
+Tabletist refuses it rather than drop what it asks. Otherwise, a file in
+which a connection's `access` is `published` says `version =
 13`: an older Tabletist refuses it rather than read that level as another.
 Otherwise, a file with a Redis connection says `version = 12`, and
 otherwise a file in
@@ -285,6 +317,11 @@ columns back as they were, and leaves your other settings and connections
 as they are. While a name taken out of `masked` is held, a column put into
 it at the same time is masked at once. A change that
 lets agents do less applies at once.
+
+A `propose` added or widened here (a table, an operation, a larger
+limit) is never kept by that bar: only its own confirmation keeps it. A
+`propose` narrowed or taken out applies at once, and revokes what waits
+on the tables it no longer names.
 
 Turning agents on in Tabletist itself, with **Turn on** in a connection's
 Agents tab or the switch in **Settings › Agents**, is never held. What you
