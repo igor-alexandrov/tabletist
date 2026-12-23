@@ -1013,7 +1013,13 @@ anywhere but the desktop.
 71. **The end to end tests build the program they run** through the
     cargo running them, once a run, so `cargo test --lib` neither misses
     it nor runs an older one; a test binary run without cargo needs
-    `cargo build --locked -p tabletist --bin tabletist` first.
+    `cargo build --locked -p tabletist --bin tabletist` first. The
+    profile is read from where cargo put the test, in either layout
+    (`<target>/<profile>/deps/`, or `<target>/<profile>/build/<package>/<hash>/out/`
+    where intermediate files are kept apart by hash); anywhere else the
+    test says so rather than guess. `TABLETIST_TEST_PROGRAM`, a full path,
+    names a program already built instead: the rpm's `%check` gives the
+    one its `%build` made, so release-check builds no second one.
 72. **`expired` covers an approved proposal whose time ran out while it
     was written** (the store's check at each admission), and `failed` a
     write cancelled, out of time, or without a session or lock before

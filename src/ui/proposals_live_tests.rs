@@ -29,54 +29,197 @@ use crate::testing::{Harness, bounds, labels};
 
 const WAIT: Duration = Duration::from_secs(30);
 
-/// The `tabletist` program of this checkout, beside the test's own. It is
-/// built once a run through the cargo running the tests, so a run of the
-/// library's tests alone (`cargo test --lib`) neither misses it nor runs
-/// an older one. A test binary run without cargo takes the program there:
-/// build it first with `cargo build --locked -p tabletist --bin tabletist`.
+/// A program already built, given whole: the test runs it and builds
+/// nothing. The rpm's `%check` gives the one its `%build` made.
+const PROGRAM_VARIABLE: &str = "TABLETIST_TEST_PROGRAM";
+
+/// The `tabletist` program the tests run: the one [`PROGRAM_VARIABLE`]
+/// names, or else this checkout's, in the profile the test was built in.
+/// That one is built once a run through the cargo running the tests, so a
+/// run of the library's tests alone (`cargo test --lib`) neither misses it
+/// nor runs an older one. A test binary run without cargo takes the
+/// program there: build it first with `cargo build --locked -p tabletist
+/// --bin tabletist` and the test's profile.
 fn program() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<bool, String>> = std::sync::OnceLock::new();
+    if let Some(given) = std::env::var_os(PROGRAM_VARIABLE) {
+        return match given_program(Path::new(&given)) {
+            Ok(program) => program,
+            Err(why) => panic!("{PROGRAM_VARIABLE}: {why}"),
+        };
+    }
     let exe = std::env::current_exe().unwrap();
-    let profile = exe.parent().and_then(Path::parent).unwrap();
-    let program = profile.join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
-    match BUILT.get_or_init(|| build(profile)) {
+    let built = match built_in(&exe) {
+        Ok(built) => built,
+        Err(why) => panic!("{why}; name the program in {PROGRAM_VARIABLE}"),
+    };
+    let program = built
+        .dir
+        .join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
+    match BUILT.get_or_init(|| build(&built)) {
         Ok(true) => {}
         Ok(false) => assert!(
             program.exists(),
             "{} is not built, and no cargo runs this test to build it: \
-             cargo build --locked -p tabletist --bin tabletist",
-            program.display()
+             cargo build --locked -p tabletist --bin tabletist --profile {}",
+            program.display(),
+            built.profile
         ),
         Err(why) => panic!("the tabletist program did not build: {why}"),
     }
     program
 }
 
-/// Builds the program into `profile` (a target directory's `debug` or
-/// `release`) through the cargo running this test: whether one runs it.
-fn build(profile: &Path) -> Result<bool, String> {
+/// The program [`PROGRAM_VARIABLE`] names: a full path, to a file there.
+fn given_program(given: &Path) -> Result<PathBuf, String> {
+    if !given.is_absolute() {
+        return Err(format!("{} is not a full path", given.display()));
+    }
+    if !given.is_file() {
+        return Err(format!("{} is not a file", given.display()));
+    }
+    Ok(given.to_owned())
+}
+
+/// Where cargo put a test's program, and so the program it builds.
+#[derive(Debug, PartialEq, Eq)]
+struct Built {
+    /// The target directory.
+    target: PathBuf,
+    /// The profile's folder in it, where its programs are.
+    dir: PathBuf,
+    /// The profile, as `--profile` names it.
+    profile: String,
+}
+
+/// The target directory and profile of the test program at `exe`, in
+/// either of cargo's layouts: `<target>/<profile>/deps/<test>`, or
+/// `<target>/<profile>/build/<package>/<hash>/out/<test>` where the
+/// intermediate files are kept apart by hash. The folder's name is not
+/// the profile's for `dev` (`debug`).
+fn built_in(exe: &Path) -> Result<Built, String> {
+    let up = |path: &Path, steps: usize| {
+        let mut at = Some(path);
+        for _ in 0..steps {
+            at = at.and_then(Path::parent);
+        }
+        at.map(Path::to_owned)
+    };
+    let name = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+    };
+    let parent = up(exe, 1);
+    let dir = match parent.as_deref().and_then(name).as_deref() {
+        Some("deps") => up(exe, 2),
+        Some("out") if up(exe, 4).as_deref().and_then(name).as_deref() == Some("build") => {
+            up(exe, 5)
+        }
+        _ => None,
+    }
+    .ok_or_else(|| {
+        format!(
+            "{} is in no layout of cargo's this test knows",
+            exe.display()
+        )
+    })?;
+    let profile = match name(&dir).as_deref() {
+        Some("debug") => "dev".to_owned(),
+        Some(profile) => profile.to_owned(),
+        None => return Err(format!("no profile in {}", dir.display())),
+    };
+    let target =
+        up(&dir, 1).ok_or_else(|| format!("no target directory above {}", dir.display()))?;
+    Ok(Built {
+        target,
+        dir,
+        profile,
+    })
+}
+
+/// Builds the program into `built`'s profile through the cargo running
+/// this test: whether one runs it.
+fn build(built: &Built) -> Result<bool, String> {
     let Some(cargo) = std::env::var_os("CARGO") else {
         return Ok(false);
     };
-    let name = match profile.file_name().and_then(|name| name.to_str()) {
-        Some("debug") => "dev",
-        Some(name) => name,
-        None => return Err(format!("no profile in {}", profile.display())),
-    };
-    let target = profile
-        .parent()
-        .ok_or_else(|| format!("no target directory above {}", profile.display()))?;
-    let built = std::process::Command::new(cargo)
+    let output = std::process::Command::new(cargo)
         .args(["build", "--locked", "-p", "tabletist", "--bin", "tabletist"])
-        .args(["--profile", name, "--target-dir"])
-        .arg(target)
+        .args(["--profile", &built.profile, "--target-dir"])
+        .arg(&built.target)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .map_err(|error| error.to_string())?;
-    match built.status.success() {
+    match output.status.success() {
         true => Ok(true),
-        false => Err(String::from_utf8_lossy(&built.stderr).into_owned()),
+        false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
     }
+}
+
+#[test]
+fn the_program_is_found_beside_a_test_in_either_of_cargos_layouts() {
+    let root = std::env::temp_dir().join("target");
+    let built = |profile: &str, dir: &str| Built {
+        target: root.clone(),
+        dir: root.join(dir),
+        profile: profile.into(),
+    };
+    let test = format!("tabletist-bf873ef292ca7625{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(
+        built_in(&root.join("debug").join("deps").join(&test)),
+        Ok(built("dev", "debug"))
+    );
+    assert_eq!(
+        built_in(&root.join("release").join("deps").join(&test)),
+        Ok(built("release", "release"))
+    );
+    // As the rpm's %check runs it: the hash is no profile.
+    let hashed = root
+        .join("release-check")
+        .join("build")
+        .join("tabletist")
+        .join("bf873ef292ca7625")
+        .join("out")
+        .join(&test);
+    assert_eq!(
+        built_in(&hashed),
+        Ok(built("release-check", "release-check"))
+    );
+    let deep = root
+        .join("debug")
+        .join("build")
+        .join("tabletist")
+        .join("h")
+        .join("out")
+        .join(&test);
+    assert_eq!(built_in(&deep), Ok(built("dev", "debug")));
+    // Anywhere else, it is said, not guessed.
+    for elsewhere in [
+        root.join("debug").join(&test),
+        root.join("debug").join("out").join(&test),
+        root.join("release-check")
+            .join("x")
+            .join("tabletist")
+            .join("h")
+            .join("out")
+            .join(&test),
+    ] {
+        assert!(built_in(&elsewhere).is_err(), "{}", elsewhere.display());
+    }
+}
+
+#[test]
+fn a_program_given_is_taken_only_whole_and_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir
+        .path()
+        .join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(given_program(&file), Ok(file.clone()));
+    assert!(given_program(Path::new("tabletist")).is_err());
+    assert!(given_program(&dir.path().join("missing")).is_err());
+    assert!(given_program(dir.path()).is_err());
 }
 
 /// The app with programmatic access on, the Bookshop at Read, and

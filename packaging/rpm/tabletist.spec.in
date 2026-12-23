@@ -82,6 +82,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/dev.tabletist.Tableti
 # Fedora's RUSTFLAGS would put those back, with full debug information.
 unset RUSTFLAGS
 export CARGO_TARGET_DIR=target
+# The end to end tests run the program %build made, by its full path,
+# rather than build it again in release-check.
+export TABLETIST_TEST_PROGRAM="$PWD/target/release/tabletist"
 cargo test --frozen --profile release-check --lib -p tabletist -p tabletist-core
 
 %files

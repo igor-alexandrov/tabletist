@@ -234,7 +234,10 @@ Nothing reachable by programs.
 - [x] **5.8** PR #501 follow-up (departures 74 and 75): the proposals
   schema made by the tests' first connection; a restart or stop revokes
   proposals before the old listener stops, and a failed restart serves
-  none; MySQL's partial revokes count no global `TRIGGER`.
+  none; MySQL's partial revokes count no global `TRIGGER`. Then CI's
+  Windows path (the confirmation's file as the grant binds it, escaped),
+  the rpm's end to end tests (`TABLETIST_TEST_PROGRAM`, and either of
+  cargo's layouts), and skip notices that say what the user lacks.
 - [ ] Full checks; final status with the supported SQL and engine
   matrix, defaults, evidence, commits and limitations. **Gate:** review
   of the whole diff against `750e4e59`.
