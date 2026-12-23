@@ -647,6 +647,11 @@ impl Agents {
                         .await
                         .unwrap_or(true)
                     {
+                        // A stop or a later start came while it waited:
+                        // theirs is the last word.
+                        if overtaken() {
+                            return;
+                        }
                         log::error!(
                             "the access service did not start: another Tabletist serves programmatic access"
                         );
@@ -683,20 +688,45 @@ impl Agents {
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
                     );
+                    // The server before it lets its endpoint go first.
+                    {
+                        let mut running = lock(&running);
+                        // A stop came while the log was opening.
+                        if overtaken() {
+                            return;
+                        }
+                        if let Some(before) = running.take() {
+                            before.stop();
+                        }
+                    }
+                    // Its lock is taken off the runtime, nothing held: one
+                    // let go a moment ago may be held for a moment still
+                    // by a process being started (`listen::LOCK_GRACE`).
+                    let dir = endpoint.clone();
+                    let locked = tokio::task::spawn_blocking(move || locking(dir.as_deref()))
+                        .await
+                        .unwrap_or_else(|_| Err("taking the folder's lock failed".to_owned()));
                     let mut running = lock(&running);
-                    // A stop came while the log was opening.
+                    // A stop, or a later start, came meanwhile: the lock
+                    // goes with this start.
                     if overtaken() {
+                        server.stop();
                         return;
                     }
-                    if let Some(before) = running.take() {
-                        before.stop();
-                    }
+                    let locked = match locked {
+                        Ok(locked) => locked,
+                        Err(error) => {
+                            log::error!("the access service did not start: {error}");
+                            server.stop();
+                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            return;
+                        }
+                    };
                     // Before it listens: no session opens unseen, and no
                     // call ends untold.
                     let changes = server.changes();
                     let calls = server.calls();
-                    // Once the server before it has let its socket go.
-                    let listening = match listening(endpoint.as_deref(), &server) {
+                    let listening = match listening(endpoint.as_deref(), locked, &server) {
                         Ok(listening) => listening,
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
@@ -761,11 +791,27 @@ impl Running {
 #[cfg(any(unix, windows))]
 fn listening(
     endpoint: Option<&std::path::Path>,
+    locked: Option<std::fs::File>,
     server: &tabletist_access::Service<AppGateway>,
 ) -> Result<Option<listen::Listening>, String> {
-    endpoint
-        .map(|dir| listen::listen(dir, server.clone()))
-        .transpose()
+    match (endpoint, locked) {
+        (Some(dir), Some(locked)) => listen::listen_locked(dir, locked, server.clone()).map(Some),
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err("the folder's lock was not taken".to_owned()),
+    }
+}
+
+/// The lock of `endpoint`, where there is one. Blocks: see
+/// [`listen::lock_dir`].
+#[cfg(any(unix, windows))]
+fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<std::fs::File>, String> {
+    endpoint.map(listen::lock_dir).transpose()
+}
+
+/// Nothing to lock here (`endpoint::AVAILABLE`).
+#[cfg(not(any(unix, windows)))]
+fn locking(_endpoint: Option<&std::path::Path>) -> Result<(), String> {
+    Ok(())
 }
 
 /// Whether another Tabletist serves agents in `dir`.
@@ -784,6 +830,7 @@ fn served_by_another(_dir: &std::path::Path) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn listening(
     endpoint: Option<&std::path::Path>,
+    _locked: (),
     _server: &tabletist_access::Service<AppGateway>,
 ) -> Result<(), String> {
     match endpoint {
@@ -3132,6 +3179,91 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A restart meets the endpoint's lock still held a moment, as a
+    /// process being started holds it: the start waits it out and starts.
+    /// A stop sent while it waits is answered at once, nothing being held
+    /// meanwhile, and the start it overtook leaves nothing listening.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_waits_out_a_lock_held_a_moment_and_a_stop_meanwhile_is_answered_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("run");
+        let path = dir.path().join("agents.sqlite3");
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let start = |backend: &mut Backend| {
+            backend.send(Command::Agents(AgentsCommand::Start {
+                log: path.clone(),
+                log_days: 30,
+                endpoint: Some(at.clone()),
+            }));
+        };
+        start(&mut backend);
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Started { .. }))
+        ));
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        let hold = || {
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(at.join(crate::endpoint::LOCK))
+                .unwrap();
+            // As the app takes it: other tests start processes meanwhile.
+            let deadline = Instant::now() + WAIT;
+            while held.try_lock().is_err() {
+                assert!(Instant::now() < deadline, "the lock was never let go");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            held
+        };
+        // Let go after 300 ms: started.
+        let held = hold();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        start(&mut backend);
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Started { .. }))
+        ));
+        letting_go.join().unwrap();
+        assert!(at.join(crate::endpoint::KEY).exists());
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        // Held all along: a stop sent during the wait is answered well
+        // within the grace.
+        let held = hold();
+        start(&mut backend);
+        std::thread::sleep(Duration::from_millis(200));
+        let asked = Instant::now();
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        assert!(
+            asked.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            asked.elapsed()
+        );
+        // The overtaken start says nothing, and listens nowhere.
+        let after = told(&mut backend, Duration::from_secs(3));
+        assert!(after.is_none(), "{after:?}");
+        drop(held);
+        assert!(!at.join(crate::endpoint::KEY).exists());
+        assert!(!at.join(crate::endpoint::SOCKET).exists());
+        assert!(!listen::served_by_another(&at));
     }
 
     /// Another Tabletist serves agents: this one's server does not start,

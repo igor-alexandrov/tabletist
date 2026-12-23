@@ -126,10 +126,19 @@ pub(super) fn served_by_another(dir: &Path) -> bool {
         })
 }
 
-/// Listens in `dir` for `server`: makes the directory private, a new key,
-/// and the socket, or on Windows the pipe. Why it could not, for the
-/// person.
+/// Listens in `dir` for `server`: [`lock_dir`], then [`listen_locked`].
+/// Blocks while a lock found held is waited on.
+#[cfg(test)]
 pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listening, String> {
+    let locked = lock_dir(dir)?;
+    listen_locked(dir, locked, server)
+}
+
+/// The directory `dir`, made private, and its lock, taken: held for as long
+/// as a server listens there. Blocks for up to [`LOCK_GRACE`] while the lock
+/// is held, so it runs off the runtime and holds nothing else meanwhile.
+/// Why it could not, for the person.
+pub(super) fn lock_dir(dir: &Path) -> Result<std::fs::File, String> {
     let shown = dir.display();
     crate::util::create_private_dir(dir)
         .map_err(|error| format!("could not make the folder {shown}: {error}"))?;
@@ -158,6 +167,16 @@ pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listenin
             ));
         }
     }
+    Ok(locked)
+}
+
+/// Listens in `dir`, whose lock [`lock_dir`] took, for `server`: a new key,
+/// and the socket, or on Windows the pipe. Waits for nothing.
+pub(super) fn listen_locked(
+    dir: &Path,
+    locked: std::fs::File,
+    server: Service<AppGateway>,
+) -> Result<Listening, String> {
     #[cfg(unix)]
     return listen_on_socket(dir, locked, server);
     #[cfg(windows)]
