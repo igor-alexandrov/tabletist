@@ -530,7 +530,8 @@ Response::Proposal { proposal: ProposalStatus }
   words.
 - New codes: `proposals_off` (exit 5), `unknown_proposal` (4),
   `unknown_row` (4), `queue_full` (5), `too_many_rows` (5),
-  `side_effects` (5), `metadata_not_visible` (5).
+  `side_effects` (5), `metadata_not_visible` (5),
+  `invalid_statement` (2), `not_allowed` (5).
 
 ### 11. Command line
 
@@ -605,16 +606,17 @@ Pages: a new `proposed-changes.md`, `agents.md`, `command-line.md`,
 | No grant, no keyring, record not verified | `proposals_off` | nothing |
 | Published, Off, read-only, production, no environment, admin | `operations_only`, `unknown_connection`, `proposals_off` | nothing |
 | Files, BigQuery, Redis | `not_supported` | nothing |
-| Table or operation not granted | `not_allowed` | nothing |
-| Outside the subset (§4), literal, comment, expression | `not_parsed`, `too_many_statements`, `not_allowed` | nothing |
+| Table or operation not granted | `proposals_off` | nothing |
+| Outside the subset (§4), literal, comment, expression, values that do not fit the statement | `invalid_statement` | nothing |
+| Not the primary key, a value of another kind, an operation the database user may not run | `not_allowed` | nothing |
 | Hidden table, masked column | `table_hidden`, `not_supported` | nothing |
-| Trigger, cascade, generated, auto increment insert, user function in the definition, virtual, journal off | `side_effects` | nothing |
+| Trigger, cascade, generated, auto increment insert, user function in the definition, a check (any on PostgreSQL; outside the built-ins list on MySQL and MariaDB), references or checks not enforced, virtual, journal off | `side_effects` | nothing |
 | Triggers, references or identity not visible | `metadata_not_visible` | nothing |
 | Over the limits | `too_many_rows`, `too_large`, `queue_full` | nothing |
 | Pending | `pending` | indicator and inbox |
 | Rejected, expired, revoked | that status | the inbox's recent list |
 | Rows, table, target or policy differ at approval | `stale` | what differed |
-| Timeout, lock wait, constraint, cancel | `failed` | code and words |
+| Timeout, lock wait, constraint (a deferred one refused at `COMMIT` too), cancel | `failed` | code and words |
 | No answer to `COMMIT` | `uncertain` | "may have been saved" |
 | App restarted | `unknown_proposal` | nothing pending |
 
@@ -936,3 +938,37 @@ anywhere but the desktop.
     updated, deleted (every column, "deleted") or inserted (every
     column, "new"). A batch's card says "Change n rows", its operations
     counted each.
+57. **A check constraint runs on every row written**: on PostgreSQL any
+    check, validated or not, safe or not, refuses the table before a row
+    is read; what its expression calls is never read from the catalog's
+    node text. On MySQL and MariaDB a check's clause may call only a
+    short list of built-ins that read their arguments alone
+    (`CHAR_LENGTH`, `LOWER`, `ABS` …), never one named after a schema;
+    anything else, a variable or a comment that runs, refuses the table.
+    Neither server takes a sequence in a check.
+58. **SQLite's references and checks are read, never assumed**: the
+    session turns `foreign_keys` on and `ignore_check_constraints` off,
+    and the plan pins both, before the preview and again under the lock;
+    either otherwise refuses the table (`side_effects`).
+59. **A constraint the database checks at `COMMIT` and refuses is
+    `failed`**, with its code (PostgreSQL's SQLSTATE class 23, SQLite's
+    `SQLITE_CONSTRAINT` codes), and SQLite's transaction is rolled back.
+    `uncertain` is kept for a `COMMIT` whose answer did not come.
+60. **A statement's SET counts once for every row it finds**: its values
+    times the rows found count against the grant's bytes, and what the
+    plan would hold (its values three times a row, its names, the table,
+    JSON's escapes at their widest) against the plan's size, after the
+    count and before a row is read or a value copied; the rows read are
+    measured again the same way before the plan is made.
+61. **A placeholder is never part of an operator**: `id>=?` is `>=` and
+    `?`. On MySQL and MariaDB `NOT` goes only before parentheses, since
+    `HIGH_NOT_PRECEDENCE` reads `NOT c = ?` as `(NOT c) = ?`; elsewhere
+    it binds as the standard says.
+62. **"What will run" writes placeholders as the engine does**: `$1` on
+    PostgreSQL, `? #1` (the first `?`) on MySQL, MariaDB and SQLite.
+    Integers are bare, text is quoted, `NULL` is a word.
+63. **Refusals say which kind they are**: not granted stays
+    `proposals_off`, as in the earlier batches; a statement outside the
+    subset or not taking its values is `invalid_statement` (exit 2); a
+    change the table does not take is `not_allowed`. None repeats a value,
+    a name or the statement.

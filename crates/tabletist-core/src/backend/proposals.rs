@@ -231,8 +231,16 @@ fn rfc3339(at: SystemTime) -> String {
 /// The refusal a program is told for a preview's.
 pub(super) fn refused_of(refused: plan::Refused) -> Refused {
     match refused {
-        plan::Refused::NotAllowed(why) => Refused::new(
+        plan::Refused::NotGranted => Refused::new(
             code::PROPOSALS_OFF,
+            "Programs may not propose this operation on this table.",
+        ),
+        plan::Refused::InvalidStatement(why) => Refused::new(
+            code::INVALID_STATEMENT,
+            format!("The statement is not one a proposal takes: {why}."),
+        ),
+        plan::Refused::NotAllowed(why) => Refused::new(
+            code::NOT_ALLOWED,
             format!("This proposal is not one programs may make here: {why}."),
         ),
         plan::Refused::TableHidden => {
@@ -1196,6 +1204,13 @@ fn reviewed(card: Card, held: &Held) -> Review {
         rows,
         sent,
         sql,
+        placeholders: match plan.dialect {
+            tabletist_db::Dialect::Postgres => review::Placeholders::Numbered,
+            tabletist_db::Dialect::MySql
+            | tabletist_db::Dialect::Sqlite
+            | tabletist_db::Dialect::BigQuery
+            | tabletist_db::Dialect::DuckDb => review::Placeholders::Positional,
+        },
         statements: ordered,
     }
 }

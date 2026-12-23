@@ -110,6 +110,21 @@ pub(super) async fn pins(
             "INNODB_FOREIGN_COLS",
         ),
     };
+    // MariaDB lists each check with its table, column checks too; MySQL by
+    // the constraint's name, which is the schema's own.
+    let checks = match mariadb(session) {
+        true => {
+            "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+             WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME"
+        }
+        false => {
+            "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS AS c \
+             JOIN information_schema.TABLE_CONSTRAINTS AS t \
+               ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME \
+             WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? AND t.CONSTRAINT_TYPE = 'CHECK' \
+             ORDER BY c.CONSTRAINT_NAME"
+        }
+    };
     let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
                    SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
     Ok(vec![
@@ -184,7 +199,88 @@ pub(super) async fn pins(
             ),
             vec![innodb(), innodb()],
         ),
+        // 9: its check constraints, as the server keeps them.
+        sql(checks, both()),
     ])
+}
+
+/// What a check's clause may call: built-ins that read their arguments
+/// alone and write nothing. Any other call, a variable, a sequence or a
+/// comment that runs refuses the table.
+const CHECK_CALLS: &[&str] = &[
+    "ABS",
+    "AND",
+    "CAST",
+    "CEIL",
+    "CEILING",
+    "CHAR_LENGTH",
+    "CHARACTER_LENGTH",
+    "COALESCE",
+    "CONCAT",
+    "FLOOR",
+    "GREATEST",
+    "IFNULL",
+    "IN",
+    "LCASE",
+    "LEAST",
+    "LEFT",
+    "LENGTH",
+    "LOWER",
+    "LTRIM",
+    "MOD",
+    "NOT",
+    "NULLIF",
+    "OCTET_LENGTH",
+    "OR",
+    "RIGHT",
+    "ROUND",
+    "RTRIM",
+    "SIGN",
+    "SUBSTR",
+    "SUBSTRING",
+    "TRIM",
+    "UCASE",
+    "UPPER",
+];
+
+/// Whether a check's clause holds only what [`CHECK_CALLS`] allows.
+fn plain_check(clause: &str) -> bool {
+    use crate::sql::TokenKind;
+    if clause.contains('@') {
+        return false;
+    }
+    let tokens = crate::sql::tokenize(crate::Dialect::MySql, clause);
+    let code: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind != TokenKind::Whitespace)
+        .collect();
+    let called = |at: usize| {
+        code.get(at + 1)
+            .is_some_and(|next| &clause[next.range.clone()] == "(")
+    };
+    code.iter().enumerate().all(|(at, token)| match token.kind {
+        TokenKind::Comment | TokenKind::ExecutableComment | TokenKind::Semicolon => false,
+        TokenKind::Keyword | TokenKind::Identifier => {
+            let upper = clause[token.range.clone()].to_ascii_uppercase();
+            // MariaDB's sequences and a query, whatever follows them.
+            let reads_elsewhere = ["NEXTVAL", "LASTVAL", "SETVAL", "NEXT", "PREVIOUS", "SELECT"]
+                .contains(&upper.as_str());
+            // A name after a dot is a schema's: a stored function, even
+            // one spelled as a built-in.
+            let qualified = at
+                .checked_sub(1)
+                .and_then(|before| code.get(before))
+                .is_some_and(|before| &clause[before.range.clone()] == ".");
+            !reads_elsewhere
+                && (!called(at) || (!qualified && CHECK_CALLS.contains(&upper.as_str())))
+        }
+        TokenKind::QuotedIdentifier => !called(at),
+        TokenKind::String
+        | TokenKind::Number
+        | TokenKind::Operator
+        | TokenKind::Punctuation
+        | TokenKind::Whitespace => true,
+    })
 }
 
 /// The kind a column's type reads as, where the plan supports it.
@@ -300,6 +396,16 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         .unwrap_or_default();
     // An explicit key moves the counter past it, and a rollback does not
     // put it back: no insert into such a table.
+    // A check runs on every row written: one that could call anything but
+    // a plain built-in refuses the table.
+    if !rows(9)
+        .iter()
+        .all(|row| text(row.get(1)).is_some_and(plain_check))
+    {
+        return Err(Refused::SideEffects(
+            "a check constraint calls a function Tabletist cannot rule out",
+        ));
+    }
     let refuse_insert = (!auto_increment.is_empty())
         .then_some("an auto-increment counter moves with an insert, and a rollback keeps it moved");
     let mut refuse_set: Vec<(String, &'static str)> = auto_increment
@@ -334,4 +440,44 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         // A privilege the user lacks fails the write, which rolls back.
         refuse_operation: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::plain_check;
+
+    #[test]
+    fn a_check_is_taken_only_if_it_calls_plain_built_ins() {
+        // As MySQL and MariaDB print them.
+        for taken in [
+            "(`n` > 0)",
+            "(char_length(`note`) < 6)",
+            "((`n` > 0) and (`n` in (1,2,3)) and (abs(`n`) < 10))",
+            "(`status` in (_utf8mb4'a',_utf8mb4'b'))",
+            "char_length(`note`) < 6",
+            "`n` between 1 and 10 and lower(`name`) <> 'x'",
+            "(cast(`n` as char charset utf8mb4) <> _utf8mb4'')",
+        ] {
+            assert!(plain_check(taken), "{taken}");
+        }
+        for refused in [
+            "(hex(`n`) <> '')",
+            "(nextval(`s`) > 0)",
+            "next value for `s` > 0",
+            "(`n` > @limit)",
+            "(`f`(`n`) > 0)",
+            "(`db`.`f`(`n`) > 0)",
+            "(n > 0) /*! or sleep(1) */",
+            "(n > 0) -- x",
+            "(n > (select 1))",
+            "(rand() > 0)",
+            "(`db`.lower(`n`) <> '')",
+            "(db.abs(n) > 0)",
+            "(`db`.`abs`(`n`) > 0)",
+            "(db . abs (n) > 0)",
+            "(soundex(`n`) <> '')",
+        ] {
+            assert!(!plain_check(refused), "{refused}");
+        }
+    }
 }

@@ -1289,21 +1289,23 @@ mod command_line {
                 "{params}"
             );
         }
-        // The app reads the statement: a literal, or no WHERE, is not taken.
+        // The app reads the statement: a literal, no WHERE or a second
+        // statement is malformed, by a code of its own, never repeated.
         for refused in [
             "UPDATE orders SET phone = '1' WHERE id = 12",
             "DELETE FROM orders",
             "UPDATE orders SET phone = NULL WHERE id = 12; DELETE FROM orders WHERE id = 1",
         ] {
+            let output = propose_sql(&served, refused, &["--sql-stdin", "--reason", "zzreason"]);
             assert_eq!(
-                code_of(&propose_sql(
-                    &served,
-                    refused,
-                    &["--sql-stdin", "--reason", "x"]
-                )),
-                (Some(5), "proposals_off".to_owned()),
+                code_of(&output),
+                (Some(2), "invalid_statement".to_owned()),
                 "{refused}"
             );
+            let said = String::from_utf8_lossy(&output.stderr);
+            for never in ["orders", "phone", "'1'", "zzreason"] {
+                assert!(!said.contains(never), "{never}: {said}");
+            }
         }
         // A reason goes with a statement; the two inputs do not go together.
         let without = propose_sql(&served, statement, &["--sql-stdin"]);
@@ -1426,8 +1428,12 @@ mod command_line {
         let deadline = Instant::now() + WAIT;
         'started: loop {
             for event in served.backend.poll() {
-                if let Event::Agents(AgentsEvent::Started { .. }) = event {
-                    break 'started;
+                match event {
+                    Event::Agents(AgentsEvent::Started { .. }) => break 'started,
+                    Event::Agents(AgentsEvent::Failed(why)) => {
+                        panic!("the server did not start again: {why}")
+                    }
+                    _ => {}
                 }
             }
             assert!(Instant::now() < deadline, "the server did not start again");

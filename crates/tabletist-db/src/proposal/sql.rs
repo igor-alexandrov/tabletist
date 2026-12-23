@@ -139,7 +139,7 @@ pub struct Parsed {
 }
 
 fn not_allowed(why: &'static str) -> Refused {
-    Refused::NotAllowed(why)
+    Refused::InvalidStatement(why)
 }
 
 /// Reads `text` as the one statement `dialect` would run, or says why not,
@@ -496,14 +496,20 @@ impl Reader<'_> {
 
     fn read_operator(&mut self) -> Option<String> {
         let first = self.tokens.get(self.at)?;
-        if first.kind != TokenKind::Operator {
+        // An operator's characters, never a placeholder's: `id>=?` is `>=`
+        // and `?`.
+        let part = |token: &Token| {
+            token.kind == TokenKind::Operator
+                && !is_placeholder(self.dialect, &self.text[token.range.clone()], token.kind)
+        };
+        if !part(first) {
             return None;
         }
         let mut text = self.text[first.range.clone()].to_owned();
         let mut end = first.range.end;
         let mut next = self.at + 1;
         while let Some(token) = self.tokens.get(next)
-            && token.kind == TokenKind::Operator
+            && part(token)
             && token.range.start == end
             && text.len() < 2
         {
@@ -513,7 +519,7 @@ impl Reader<'_> {
         }
         // An operator token right after, unspaced, makes another operator.
         if let Some(token) = self.tokens.get(next)
-            && token.kind == TokenKind::Operator
+            && part(token)
             && token.range.start == end
         {
             return None;
@@ -636,6 +642,21 @@ impl Reader<'_> {
         }
         if self.is_word("NOT") {
             self.at += 1;
+            // MySQL's HIGH_NOT_PRECEDENCE reads `NOT c = ?` as
+            // `(NOT c) = ?`: there, NOT goes before parentheses only, which
+            // every mode reads alike.
+            match self.dialect {
+                Dialect::MySql if !self.is_punct("(") => {
+                    return Err(not_allowed(
+                        "on MySQL and MariaDB, NOT is followed by a condition in parentheses",
+                    ));
+                }
+                Dialect::MySql
+                | Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb => {}
+            }
             return Ok(Pred::Not(Box::new(self.term(depth + 1)?)));
         }
         if self.is_punct("(") {
@@ -921,7 +942,9 @@ mod tests {
         // NUL, and a text beyond the bound, before anything is read.
         assert_eq!(
             lite("DELETE FROM t WHERE id = ?\0"),
-            Err(Refused::NotAllowed("the statement holds a NUL character"))
+            Err(Refused::InvalidStatement(
+                "the statement holds a NUL character"
+            ))
         );
         let long = format!("DELETE FROM t WHERE id = ?{}", " ".repeat(MAX_SQL_BYTES));
         assert_eq!(lite(&long), Err(Refused::TooLarge));
@@ -960,6 +983,58 @@ mod tests {
             lite(&format!("DELETE FROM t WHERE {conditions}")),
             Err(Refused::TooLarge)
         );
+    }
+
+    #[test]
+    fn a_placeholder_right_after_an_operator_is_a_placeholder() {
+        for text in [
+            "UPDATE t SET a=? WHERE id>=?",
+            "UPDATE t SET a=?,b=? WHERE id<>? AND n<=?",
+            "DELETE FROM t WHERE id!=? OR n<?",
+            "DELETE FROM t WHERE id IN(?,?)",
+        ] {
+            for dialect in [Dialect::MySql, Dialect::Sqlite] {
+                let parsed = parse(dialect, text)
+                    .unwrap_or_else(|refused| panic!("{dialect:?} {text}: {refused:?}"));
+                assert_eq!(parsed.params, parsed.uses.len(), "{text}");
+            }
+        }
+        let parsed = lite("UPDATE t SET a=? WHERE id>=?").unwrap();
+        let Kind::Update { filter, .. } = parsed.kind else {
+            panic!("an update");
+        };
+        assert_eq!(
+            filter,
+            Pred::Compare {
+                column: "id".into(),
+                op: Op::GtEq,
+                value: Slot::Param(1)
+            }
+        );
+        // PostgreSQL's numbered ones, unspaced, too.
+        assert!(pg("UPDATE t SET a=$1 WHERE id>=$2").is_ok());
+        // An operator still never runs into another.
+        assert!(refused(lite("DELETE FROM t WHERE id<=>?")));
+        assert!(refused(lite("DELETE FROM t WHERE id=<?")));
+    }
+
+    #[test]
+    fn mysql_takes_not_only_before_parentheses() {
+        // HIGH_NOT_PRECEDENCE would read this as `(NOT id) = ?`.
+        assert!(refused(my("DELETE FROM t WHERE NOT id = ?")));
+        assert!(refused(my("DELETE FROM t WHERE NOT NOT (id = ?)")));
+        let parsed = my("DELETE FROM t WHERE NOT (id = ?)").unwrap();
+        assert!(matches!(
+            parsed.kind,
+            Kind::Delete {
+                filter: Pred::Not(_)
+            }
+        ));
+        // `c NOT IN` and `c NOT BETWEEN` read alike in every mode.
+        assert!(my("DELETE FROM t WHERE id NOT IN (?, ?) AND id NOT BETWEEN ? AND ?").is_ok());
+        // Elsewhere NOT binds as the standard says.
+        assert!(lite("DELETE FROM t WHERE NOT id = ?").is_ok());
+        assert!(pg("DELETE FROM t WHERE NOT id = $1").is_ok());
     }
 
     #[test]

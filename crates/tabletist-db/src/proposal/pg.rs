@@ -192,6 +192,14 @@ pub(super) fn pins(resolved: &Resolved) -> Vec<Sql> {
                     AS pg_catalog.text)",
             oid(),
         ),
+        // 9: its check constraints, validated or not. Their expressions are
+        // never read: any one refuses the table.
+        sql(
+            "SELECT CAST(c.oid AS pg_catalog.text), CAST(c.convalidated AS pg_catalog.text) \
+             FROM pg_catalog.pg_constraint AS c \
+             WHERE CAST(c.conrelid AS pg_catalog.text) = $1 AND c.contype = 'c' ORDER BY c.oid",
+            oid(),
+        ),
     ]
 }
 
@@ -342,6 +350,13 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
     if text(rows(7).first().and_then(|row| row.first())) != Some("0") {
         return Err(Refused::SideEffects(
             "a function, operator, type or collation of a user's in the table's definition",
+        ));
+    }
+    // A check runs on every row written, and what its expression may call
+    // is not read here: a table with any, validated or not, is refused.
+    if !rows(9).is_empty() {
+        return Err(Refused::SideEffects(
+            "a check constraint, which proposals do not take on PostgreSQL",
         ));
     }
     let privileges = rows(8).first();

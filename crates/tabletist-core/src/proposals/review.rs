@@ -121,6 +121,15 @@ pub enum Step {
     ReadBack,
 }
 
+/// How the engine's statements write their placeholders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placeholders {
+    /// `$1`, `$2`: PostgreSQL.
+    Numbered,
+    /// `?`, bound in order: MySQL, MariaDB, SQLite.
+    Positional,
+}
+
 /// A statement the write runs, with the values bound to its placeholders.
 #[derive(Clone, PartialEq)]
 pub struct Statement {
@@ -154,6 +163,8 @@ pub struct Review {
     pub sent: Vec<Sent>,
     /// The statement as the program sent it; `None` for keyed changes.
     pub sql: Option<AsSent>,
+    /// How [`Review::statements`] write their placeholders.
+    pub placeholders: Placeholders,
     pub statements: Vec<Statement>,
 }
 

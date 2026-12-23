@@ -14,7 +14,7 @@ use crate::backend::{AgentsCommand, AgentsEvent, Answered, Command, Event, NotAp
 use crate::model::{Action, AgentsView, ConnTabId};
 use crate::proposals::Operation;
 use crate::proposals::review::{
-    AsSent, Card, Claimed, Column, Review, Row, Sent, Statement, Step, Target,
+    AsSent, Card, Claimed, Column, Placeholders, Review, Row, Sent, Statement, Step, Target,
 };
 use crate::testing::{Harness, bounds, labels};
 use crate::theme::Look;
@@ -103,6 +103,7 @@ fn review(card: &Card) -> Review {
             },
         ],
         sql: None,
+        placeholders: Placeholders::Positional,
         statements: vec![
             Statement {
                 step: Step::Begin,
@@ -111,7 +112,7 @@ fn review(card: &Card) -> Review {
             },
             Statement {
                 step: Step::Write,
-                text: "UPDATE \"main\".\"orders\" SET \"status\" = ?1 WHERE \"id\" = ?2".into(),
+                text: "UPDATE \"main\".\"orders\" SET \"status\" = ? WHERE \"id\" = ?".into(),
                 params: vec![text("cancelled"), Value::Int(12)],
             },
         ],
@@ -339,9 +340,9 @@ fn the_review_shows_where_who_why_the_rows_and_what_will_run() {
             // The override written out, never obeyed.
             "billing\\u{202E}gnillib",
             "'pending'  →  changes to  'cancelled'",
-            "UPDATE \"main\".\"orders\" SET \"status\" = ?1 WHERE \"id\" = ?2",
-            "$1 = 'cancelled'",
-            "$2 = 12",
+            "UPDATE \"main\".\"orders\" SET \"status\" = ? WHERE \"id\" = ?",
+            "? #1 = 'cancelled'",
+            "? #2 = 12",
         ] {
             assert!(said.contains(part), "{name}: {part:?} in {said}");
         }
@@ -512,7 +513,7 @@ fn a_change_of_the_proposal_unticks_and_ends_the_controls() {
             "{name}: {said}"
         );
         assert!(
-            !said.contains("$1 = 'cancelled'"),
+            !said.contains("? #1 = 'cancelled'"),
             "{name}: the statements are not kept"
         );
     }
@@ -1111,7 +1112,7 @@ fn a_statement_is_shown_exactly_as_sent_with_each_value_and_its_column() {
             // A hidden character in a value is written out, never obeyed.
             "Value 3: 'x\\u{202E}y', for note",
             // What runs is still each row by its key.
-            "UPDATE \"main\".\"orders\" SET \"status\" = ?1 WHERE \"id\" = ?2",
+            "UPDATE \"main\".\"orders\" SET \"status\" = ? WHERE \"id\" = ?",
         ] {
             assert!(said.contains(part), "{name}: {part:?} in {said}");
         }
@@ -1182,6 +1183,45 @@ fn inserted_and_deleted_rows_are_shown_whole_and_said_as_such() {
             "I have checked the 3 rows above",
         ] {
             assert!(said.contains(part), "{name}: {part:?} in {said}");
+        }
+    }
+}
+
+/// Each value bound in What will run reads as what it is, to a screen
+/// reader too: an integer bare, text quoted, NULL a word, the text NULL
+/// quoted; and placeholders as the engine writes them.
+#[test]
+fn what_will_run_tells_integers_text_and_null_apart_as_the_engine_writes_them() {
+    let made = |placeholders: Placeholders| {
+        move |card: &Card| {
+            let mut review = review(card);
+            review.placeholders = placeholders;
+            review.statements = vec![Statement {
+                step: Step::Write,
+                text: "UPDATE t SET a = ?, b = ?, c = ?, d = ?".into(),
+                params: vec![
+                    Value::Int(12),
+                    Value::Text("12".into()),
+                    Value::Null,
+                    Value::Text("NULL".into()),
+                ],
+            }];
+            review
+        }
+    };
+    for look in looks() {
+        let name = look.name;
+        for (placeholders, written) in [
+            (Placeholders::Positional, ["? #1", "? #2", "? #3", "? #4"]),
+            (Placeholders::Numbered, ["$1", "$2", "$3", "$4"]),
+        ] {
+            let (mut harness, _tab, _id) = reviewing_this(look, |_| {}, made(placeholders));
+            let tree = harness.settle();
+            let said = labels(&tree);
+            for (placeholder, value) in written.iter().zip(["12", "'12'", "NULL", "'NULL'"]) {
+                let line = format!("{placeholder} = {value}");
+                assert!(said.contains(&line), "{name}: {line:?} in {said:?}");
+            }
         }
     }
 }

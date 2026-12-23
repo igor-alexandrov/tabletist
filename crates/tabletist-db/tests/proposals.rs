@@ -179,7 +179,8 @@ impl Server {
     }
 
     /// `table` made again: `id`, then `label` text, `n` bigint, `note`
-    /// short text, `at` a time and `amount` a decimal, with rows 1 to 3.
+    /// unique text (checked short on MySQL; PostgreSQL refuses a table
+    /// with any check), `at` a time and `amount` a decimal, with rows 1 to 3.
     async fn table(&self, admin: &mut Admin, table: &str) {
         if self.kind == Kind::Postgres {
             SCHEMA
@@ -193,11 +194,11 @@ impl Server {
         let create = match self.kind {
             Kind::Postgres => format!(
                 "CREATE TABLE {named} (id integer PRIMARY KEY, label text, n bigint, \
-                 note varchar(20) CHECK (length(note) < 6), at timestamp, amount numeric(10,2))"
+                 note varchar(20) UNIQUE, at timestamp, amount numeric(10,2))"
             ),
             Kind::MySql => format!(
                 "CREATE TABLE {named} (id INT PRIMARY KEY, label TEXT, n BIGINT, \
-                 note VARCHAR(20) CHECK (CHAR_LENGTH(note) < 6), at DATETIME, \
+                 note VARCHAR(20) UNIQUE CHECK (CHAR_LENGTH(note) < 6), at DATETIME, \
                  amount DECIMAL(10,2)) ENGINE=InnoDB"
             ),
         };
@@ -458,16 +459,38 @@ async fn a_later_rows_failure_rolls_the_earlier_back() {
         let request = server.request(
             table,
             vec![
-                update(1, &[("note", text("ok"))]),
-                update(3, &[("note", text("far too long"))]),
+                update(1, &[("note", text("z"))]),
+                update(3, &[("note", text("z"))]),
             ],
         );
         let plan = previewed(&server, &request).await.unwrap();
         let before = dump(&server, &mut admin, table).await;
-        match applied(&server, &plan).await {
-            Applied::Failed(Failure::Database(Some(_))) => {}
-            other => panic!("{:?}: {other:?}", server.kind),
-        }
+        // Row 1 is written, then row 3 meets its note: unique_violation,
+        // or MySQL's duplicate entry. Row 1 goes back with it.
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hooks = Hooks::new({
+            let seen = Arc::clone(&seen);
+            move |step| {
+                seen.lock().unwrap().push(step);
+                Box::pin(async { HookAction::Go })
+            }
+        });
+        let conn = server.connect(Access::Writable).await;
+        let duplicate = match server.kind {
+            Kind::Postgres => "23505",
+            Kind::MySql => "1062",
+        };
+        assert_eq!(
+            apply(&conn, &plan, &|_| true, &hooks).await,
+            Applied::Failed(Failure::Database(Some(duplicate.into()))),
+            "{:?}",
+            server.kind
+        );
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen.contains(&Step::Reread) && !seen.contains(&Step::Changed),
+            "{seen:?}"
+        );
         assert_eq!(dump(&server, &mut admin, table).await, before);
     }
 }
@@ -621,9 +644,7 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
             )
             .await
             .err(),
-            Some(Refused::NotAllowed(
-                "the table or the operation is not granted"
-            ))
+            Some(Refused::NotGranted)
         );
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked.len(), 1);
@@ -988,9 +1009,26 @@ async fn a_mysql_user_who_cannot_see_triggers_or_innodb_is_told_so() {
 impl Admin {
     /// Runs one statement and says whether the server took it.
     async fn tries(&mut self, statement: &str) -> bool {
+        self.attempt(statement).await.is_ok()
+    }
+
+    /// The statement run, or the code the server refused it by: the
+    /// SQLSTATE on PostgreSQL, the error number on MySQL and MariaDB.
+    async fn attempt(&mut self, statement: &str) -> Result<(), String> {
         match self {
-            Self::Postgres(client) => client.batch_execute(statement).await.is_ok(),
-            Self::MySql(conn) => conn.query_drop(statement).await.is_ok(),
+            Self::Postgres(client) => client.batch_execute(statement).await.map_err(|error| {
+                error
+                    .code()
+                    .map(|code| code.code().to_owned())
+                    .unwrap_or_else(|| "none".into())
+            }),
+            Self::MySql(conn) => conn
+                .query_drop(statement)
+                .await
+                .map_err(|error| match error {
+                    mysql_async::Error::Server(error) => error.code.to_string(),
+                    _ => "none".into(),
+                }),
         }
     }
 }
@@ -1319,7 +1357,7 @@ async fn once_the_rows_are_read_under_the_lock_no_writer_moves_into_them() {
                     };
                     admin.exec(&[wait]).await;
                     let took = admin
-                        .tries(&format!(
+                        .attempt(&format!(
                             "INSERT INTO {named} VALUES (9, 'Nine', 'nine@example.com', NULL, 99)"
                         ))
                         .await;
@@ -1335,10 +1373,35 @@ async fn once_the_rows_are_read_under_the_lock_no_writer_moves_into_them() {
             "{:?}",
             server.kind
         );
-        assert_eq!(*held.lock().unwrap(), [false], "{:?}", server.kind);
+        // Held off by the lock, and told so: PostgreSQL's lock_not_available,
+        // InnoDB's lock wait timeout. Never another failure.
+        let timed_out = match server.kind {
+            Kind::Postgres => "55P03",
+            Kind::MySql => "1205",
+        };
+        assert_eq!(
+            *held.lock().unwrap(),
+            [Err(timed_out.to_owned())],
+            "{:?}",
+            server.kind
+        );
         assert_eq!(
             ids(&people_dump(&server, &mut admin, table).await),
             ["1", "2"]
+        );
+        // Once the write is over, the same writer's insert goes in.
+        let named = server.named(table);
+        assert_eq!(
+            admin
+                .attempt(&format!(
+                    "INSERT INTO {named} VALUES (9, 'Nine', 'nine@example.com', NULL, 99)"
+                ))
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            ids(&people_dump(&server, &mut admin, table).await),
+            ["1", "2", "9"]
         );
     }
 }
@@ -1513,7 +1576,7 @@ async fn what_a_statement_may_not_do_on_a_server_is_refused() {
                         BOUNDS
                     )
                     .await,
-                    Err(Refused::NotAllowed(_))
+                    Err(Refused::NotAllowed(_) | Refused::InvalidStatement(_))
                 ),
                 "{:?} {text_of}",
                 server.kind
@@ -1532,7 +1595,7 @@ async fn what_a_statement_may_not_do_on_a_server_is_refused() {
                 )
                 .await
                 .err(),
-                Some(Refused::NotAllowed(
+                Some(Refused::InvalidStatement(
                     "a placeholder stands for columns of different kinds"
                 ))
             );
@@ -1712,7 +1775,38 @@ async fn a_reference_from_a_table_the_user_cannot_read_still_refuses_a_delete() 
         )
         .await
         .err();
+        // The user may not insert: PostgreSQL says so before the write,
+        // for that operation alone; an update is still taken.
+        let insert = preview(
+            &conn,
+            &Proposal::Changes(server.request(table, vec![person(10, "ten", Scalar::Null)])),
+            &hidden,
+            &any_table,
+            BOUNDS,
+        )
+        .await
+        .err();
+        let update = preview(
+            &conn,
+            &Proposal::Changes(server.request(table, vec![update(1, &[("phone", Scalar::Null)])])),
+            &hidden,
+            &any_table,
+            BOUNDS,
+        )
+        .await;
         drop(conn);
+        match server.kind {
+            Kind::Postgres => assert_eq!(
+                insert,
+                Some(Refused::NotAllowed(
+                    "the connection's user may not insert into the table"
+                ))
+            ),
+            // Not read ahead on MySQL and MariaDB: the write fails and
+            // rolls back.
+            Kind::MySql => assert_eq!(insert, None),
+        }
+        assert!(update.is_ok(), "{:?}: {:?}", server.kind, update.err());
         assert_eq!(
             refused,
             Some(Refused::SideEffects(
@@ -1728,5 +1822,265 @@ async fn a_reference_from_a_table_the_user_cannot_read_still_refuses_a_delete() 
             }
             Kind::MySql => admin.exec(&[&format!("DROP USER '{user}'@'%'")]).await,
         }
+    }
+}
+
+/// A check constraint runs on every row written. One that calls only what
+/// cannot write is taken; one whose expression could (a sequence, a
+/// volatile function), or that is not yet validated, refuses the table
+/// before anything is written, and the sequence it names stays where it
+/// was.
+#[tokio::test]
+async fn a_check_constraint_that_could_write_refuses_the_table() {
+    for server in servers() {
+        let mut admin = server.admin().await;
+        if !server.sees_metadata(&mut admin).await {
+            continue;
+        }
+        let safe = server.named("p_checked");
+        let unsafe_ = server.named("p_counting");
+        let (made, refused): (Vec<String>, Vec<(String, &str)>) = match server.kind {
+            Kind::Postgres => {
+                let sequence = server.named("p_counting_seq");
+                let unvalidated = server.named("p_unvalidated");
+                (
+                    vec![
+                        format!("DROP TABLE IF EXISTS {safe}, {unsafe_}, {unvalidated}"),
+                        format!("DROP SEQUENCE IF EXISTS {sequence}"),
+                        format!("CREATE SEQUENCE {sequence}"),
+                        format!(
+                            "CREATE TABLE {safe} (id integer PRIMARY KEY, n integer \
+                             CHECK (n > 0 AND n IN (1, 2, 3, 4) AND abs(n) < 10), \
+                             name text CHECK (length(name) < 20 AND lower(name) <> 'x'))"
+                        ),
+                        format!(
+                            "CREATE TABLE {unsafe_} (id integer PRIMARY KEY, n integer \
+                             CHECK (nextval('{sequence}') > 0))"
+                        ),
+                        format!("CREATE TABLE {unvalidated} (id integer PRIMARY KEY, n integer)"),
+                        format!("INSERT INTO {unvalidated} VALUES (1, -1)"),
+                        format!(
+                            "ALTER TABLE {unvalidated} ADD CONSTRAINT p_positive \
+                             CHECK (n > 0) NOT VALID"
+                        ),
+                    ],
+                    ["p_checked", "p_counting", "p_unvalidated"]
+                        .map(|table| {
+                            (
+                                table.to_owned(),
+                                "a check constraint, which proposals do not take on PostgreSQL",
+                            )
+                        })
+                        .to_vec(),
+                )
+            }
+            Kind::MySql => (
+                vec![
+                    format!("DROP TABLE IF EXISTS {safe}, {unsafe_}"),
+                    format!(
+                        "CREATE TABLE {safe} (id INT PRIMARY KEY, n INT \
+                         CHECK (n > 0 AND n IN (1, 2, 3, 4) AND ABS(n) < 10), \
+                         name VARCHAR(30) CHECK (CHAR_LENGTH(name) < 20 AND LOWER(name) <> 'x')) \
+                         ENGINE=InnoDB"
+                    ),
+                    // Deterministic, but not one the app knows to read only
+                    // its argument: refused, not guessed at.
+                    format!(
+                        "CREATE TABLE {unsafe_} (id INT PRIMARY KEY, n INT \
+                         CHECK (HEX(n) <> '')) ENGINE=InnoDB"
+                    ),
+                ],
+                vec![(
+                    "p_counting".to_owned(),
+                    "a check constraint calls a function Tabletist cannot rule out",
+                )],
+            ),
+        };
+        let made: Vec<&str> = made.iter().map(String::as_str).collect();
+        admin.exec(&made).await;
+        let mut refused = refused;
+        // MariaDB's sequences, where its check takes one.
+        if server.kind == Kind::MySql {
+            let sequence = server.named("p_counting_seq");
+            let counted = server.named("p_nextval");
+            admin
+                .exec(&[&format!("DROP TABLE IF EXISTS {counted}")])
+                .await;
+            let _ = admin
+                .attempt(&format!("DROP SEQUENCE IF EXISTS {sequence}"))
+                .await;
+            let made = admin
+                .attempt(&format!("CREATE SEQUENCE {sequence}"))
+                .await
+                .is_ok()
+                && admin
+                    .attempt(&format!(
+                        "CREATE TABLE {counted} (id INT PRIMARY KEY, n INT \
+                         CHECK (NEXTVAL({sequence}) > 0)) ENGINE=InnoDB"
+                    ))
+                    .await
+                    .is_ok();
+            eprintln!(
+                "a sequence in a check: {}",
+                if made { "taken" } else { "not taken" }
+            );
+            if made {
+                refused.push((
+                    "p_nextval".to_owned(),
+                    "a check constraint calls a function Tabletist cannot rule out",
+                ));
+            }
+        }
+        admin
+            .exec(&[&format!(
+                "INSERT INTO {safe} VALUES (1, 1, 'one'), (2, 2, 'two')"
+            )])
+            .await;
+        // On MySQL and MariaDB the safe table takes a statement, and its
+        // write commits; PostgreSQL refuses it below with the others.
+        if server.kind == Kind::MySql {
+            let proposal = statement(
+                server.statement("UPDATE {t} SET n = $1 WHERE id = $2", "p_checked"),
+                vec![Scalar::Int(3), Scalar::Int(1)],
+            );
+            let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+            assert_eq!(
+                applied(&server, &plan).await,
+                Applied::Committed { rows: 1 }
+            );
+            // Its check still refuses a row it does not take, and the write
+            // rolls back whole.
+            let breaking = Proposal::Changes(server.request(
+                "p_checked",
+                vec![
+                    update(1, &[("n", Scalar::Int(4))]),
+                    update(2, &[("n", Scalar::Int(-5))]),
+                ],
+            ));
+            let plan = proposed(&server, &breaking, BOUNDS).await.unwrap();
+            assert!(
+                matches!(applied(&server, &plan).await, Applied::Failed(_)),
+                "{:?}",
+                server.kind
+            );
+            assert_eq!(
+                admin
+                    .rows(&format!("SELECT id, n FROM {safe} ORDER BY id"))
+                    .await,
+                [
+                    vec![Some("1".to_owned()), Some("3".to_owned())],
+                    vec![Some("2".to_owned()), Some("2".to_owned())]
+                ]
+            );
+        }
+        let rows_before = admin
+            .rows(&format!("SELECT id, n FROM {safe} ORDER BY id"))
+            .await;
+        for (table, why) in refused {
+            let sequence_before = match server.kind {
+                Kind::Postgres if table == "p_counting" => Some(
+                    admin
+                        .rows(&format!(
+                            "SELECT last_value, is_called FROM {}",
+                            server.named("p_counting_seq")
+                        ))
+                        .await,
+                ),
+                Kind::Postgres | Kind::MySql => None,
+            };
+            let proposal = Proposal::Changes(
+                server.request(&table, vec![update(1, &[("n", Scalar::Int(2))])]),
+            );
+            assert_eq!(
+                proposed(&server, &proposal, BOUNDS).await.err(),
+                Some(Refused::SideEffects(why)),
+                "{:?} {table}",
+                server.kind
+            );
+            if let Some(before) = sequence_before {
+                assert_eq!(
+                    admin
+                        .rows(&format!(
+                            "SELECT last_value, is_called FROM {}",
+                            server.named("p_counting_seq")
+                        ))
+                        .await,
+                    before
+                );
+            }
+            // A statement is refused alike: the table's checks are read
+            // before any of its rows (p_counting has none, and the answer
+            // is still the check's, never unknown_row).
+            let deleting = statement(
+                server.statement("DELETE FROM {t} WHERE id = $1", &table),
+                vec![Scalar::Int(1)],
+            );
+            assert_eq!(
+                proposed(&server, &deleting, BOUNDS).await.err(),
+                Some(Refused::SideEffects(why)),
+                "{:?} {table}",
+                server.kind
+            );
+        }
+        assert_eq!(
+            admin
+                .rows(&format!("SELECT id, n FROM {safe} ORDER BY id"))
+                .await,
+            rows_before
+        );
+    }
+}
+
+/// A reference PostgreSQL checks only at `COMMIT` refuses the delete
+/// there: the answer is a failure with its SQLSTATE, never uncertain, and
+/// nothing is written. A lost answer to `COMMIT` stays uncertain.
+#[tokio::test]
+async fn a_deferred_reference_refused_at_commit_is_a_failure() {
+    for server in servers() {
+        if server.kind != Kind::Postgres {
+            // MySQL and MariaDB check references at once.
+            continue;
+        }
+        let table = "p_deferred";
+        let Some(mut admin) = server
+            .people_ready(table, Some("NO ACTION DEFERRABLE INITIALLY DEFERRED"))
+            .await
+        else {
+            continue;
+        };
+        let before = people_dump(&server, &mut admin, table).await;
+        let proposal = Proposal::Changes(server.request(table, vec![gone(4)]));
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hooks = Hooks::new({
+            let seen = Arc::clone(&seen);
+            move |step| {
+                seen.lock().unwrap().push(step);
+                Box::pin(async { HookAction::Go })
+            }
+        });
+        let conn = server.connect(Access::Writable).await;
+        assert_eq!(
+            apply(&conn, &plan, &|_| true, &hooks).await,
+            // foreign_key_violation
+            Applied::Failed(Failure::Database(Some("23503".into())))
+        );
+        assert!(seen.lock().unwrap().contains(&Step::Committing));
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
+        // The same plan, its answer lost: uncertain, as any lost commit.
+        let lose = Hooks::new(|step| {
+            Box::pin(async move {
+                match step {
+                    Step::Committing => HookAction::LoseCommitAnswer,
+                    Step::Locked | Step::Reread | Step::Changed => HookAction::Go,
+                }
+            })
+        });
+        let conn = server.connect(Access::Writable).await;
+        assert_eq!(
+            apply(&conn, &plan, &|_| true, &lose).await,
+            Applied::Uncertain
+        );
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
     }
 }

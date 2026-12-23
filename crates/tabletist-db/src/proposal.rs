@@ -254,9 +254,14 @@ pub struct Bounds {
 /// table, column, key or value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// Outside what may be proposed: the table or operation not granted,
-    /// a key that is not the primary key, a column set twice, a value of
-    /// the wrong kind, a statement outside the subset.
+    /// The grant in force allows no such operation on the table.
+    NotGranted,
+    /// A statement that is not one of the subset, or that does not take
+    /// the values sent: as written, whatever the table.
+    InvalidStatement(&'static str),
+    /// Outside what may be proposed of this table: a key that is not the
+    /// primary key, a column set twice, a value of the wrong kind, an
+    /// operation the session's user may not run.
     NotAllowed(&'static str),
     /// The table is hidden from programs.
     TableHidden,
@@ -933,9 +938,7 @@ pub async fn preview(
         .into_iter()
         .all(|operation| allows(&named.object, operation))
     {
-        return Err(Refused::NotAllowed(
-            "the table or the operation is not granted",
-        ));
+        return Err(Refused::NotGranted);
     }
     let object = &named.object;
     if hidden.hides(&object.schema, &object.name) {
@@ -1114,7 +1117,7 @@ async fn check_sql(
         .await
         .map_err(|_| Refused::Failed(Failure::Cancelled))??;
     if parsed.params != request.params.len() {
-        return Err(Refused::NotAllowed(
+        return Err(Refused::InvalidStatement(
             "the statement takes as many values as are sent",
         ));
     }
@@ -1382,7 +1385,7 @@ impl Bound<'_> {
                 .iter()
                 .any(|(other, kind)| other == at && kind != integer)
         }) {
-            return Err(Refused::NotAllowed(
+            return Err(Refused::InvalidStatement(
                 "a placeholder stands for columns of different kinds",
             ));
         }
@@ -1672,6 +1675,20 @@ async fn plan(
         if bytes > u64::from(bounds.bytes) {
             return Err(Refused::TooLarge);
         }
+        // A statement's SET is written into every row it finds: the values
+        // count once per row, against the grant and against what the plan
+        // may hold, before a row is read or a value copied.
+        if let Found::Filter { set: Some(set), .. } = &found {
+            let each: u64 = set.iter().map(|(_, value)| value.bytes() as u64).sum();
+            let written = each.saturating_mul(found_count).saturating_add(bytes);
+            if written > u64::from(bounds.bytes) {
+                return Err(Refused::TooLarge);
+            }
+            let held = (update_cost(engine, &reads, set) as u64).saturating_mul(found_count);
+            if held > MAX_PLAN_BYTES as u64 {
+                return Err(Refused::TooLarge);
+            }
+        }
         rows = session
             .rows(&reads.read_now(condition, params, found_count))
             .await
@@ -1745,6 +1762,22 @@ async fn plan(
         return Err(Refused::TooManyRows);
     }
     no_key_twice(&read, &inserts)?;
+    // What the plan will hold, as its canonical JSON writes it, escapes
+    // included, before the after images, the changes and the statements
+    // are made: each row read twice (before, and after), each update's
+    // values and names as often as the plan repeats them.
+    let mut held = 0usize;
+    for (row, keyed) in rows.iter().zip(&read) {
+        let cells: usize = row.iter().map(|cell| value_json_len(cell) + 1).sum();
+        held = held.saturating_add(cells.saturating_mul(2));
+        held = held.saturating_add(match &keyed.change {
+            Change::Update { set, .. } => update_cost(engine, &reads, set),
+            Change::Delete { .. } | Change::Insert { .. } => 2 * (reads.table.len() * 6 + 64),
+        });
+        if held > MAX_PLAN_BYTES {
+            return Err(Refused::TooLarge);
+        }
+    }
     // The keys to insert are no row's now.
     if !inserts.is_empty() {
         let mut params = Vec::new();
@@ -1823,6 +1856,56 @@ async fn plan(
         return Err(Refused::TooLarge);
     }
     Ok(plan)
+}
+
+/// The most one row's update adds to the plan's canonical JSON beyond the
+/// row itself: its values three times (the change, the after image, the
+/// statement's parameters), its names in the change and, quoted, in the
+/// statement, and the table named by the statement and its read back. A
+/// character JSON escapes counts as the six it may take.
+fn update_cost(engine: Engine, reads: &Reads<'_>, set: &[(String, Scalar)]) -> usize {
+    let values: usize = set
+        .iter()
+        .map(|(_, value)| {
+            let read = value_json_len(&engine.read_form(value));
+            let sent = value_json_len(&value.value());
+            read + 2 * sent + 2
+        })
+        .sum();
+    let names: usize = set
+        .iter()
+        .map(|(column, _)| str_json_len(column) + str_json_len(&reads.quote(column)) + 16)
+        .sum();
+    values
+        .saturating_add(names)
+        .saturating_add(2 * str_json_len(reads.table))
+        .saturating_add(256)
+}
+
+/// The bytes `value_json(value)` takes, written.
+fn value_json_len(value: &Value) -> usize {
+    match value {
+        Value::Null => 4,
+        Value::Bool(_) => 14,
+        // `{"int":` and a sign and 19 digits.
+        Value::Int(_) => 29,
+        Value::Float(_) => 34,
+        Value::Text(text) => 9 + str_json_len(text),
+        Value::Bytes(bytes) => 12 + 2 * bytes.len(),
+    }
+}
+
+/// The bytes a string takes as JSON, quotes and escapes included: as
+/// `serde_json` writes it.
+fn str_json_len(text: &str) -> usize {
+    2 + text
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+            c if (c as u32) < 0x20 => 6,
+            c => c.len_utf8(),
+        })
+        .sum::<usize>()
 }
 
 fn value_bytes(value: &Value) -> usize {
@@ -2327,9 +2410,31 @@ async fn run(
     let committed = session.batch("COMMIT").await;
     match (committed, lose) {
         (Ok(()), HookAction::Go) => Applied::Committed { rows: written },
+        // The database answered that a constraint checked at the commit
+        // refused it: nothing was written, and the caller rolls back what
+        // SQLite keeps open.
+        (Err(failure), HookAction::Go) if refused_at_commit(plan.dialect, &failure) => {
+            Applied::Failed(failure)
+        }
         (Ok(()) | Err(_), HookAction::LoseCommitAnswer) | (Err(_), HookAction::Go) => {
             Applied::Uncertain
         }
+    }
+}
+
+/// Whether `COMMIT`'s failure is the database's own answer that a
+/// deferred constraint refused the transaction, which it then does not
+/// keep: PostgreSQL's integrity class (SQLSTATE 23), SQLite's
+/// `SQLITE_CONSTRAINT` and its extended codes. Anything else, a lost
+/// session above all, may have come after the commit took.
+fn refused_at_commit(dialect: Dialect, failure: &Failure) -> bool {
+    let Failure::Database(Some(code)) = failure else {
+        return false;
+    };
+    match dialect {
+        Dialect::Postgres => code.len() == 5 && code.starts_with("23"),
+        Dialect::Sqlite => code.parse::<i64>().is_ok_and(|code| code & 0xff == 19),
+        Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
     }
 }
 

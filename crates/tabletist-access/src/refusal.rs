@@ -45,9 +45,16 @@ pub mod code {
     /// The publication no longer passes the checks it was approved by,
     /// or answers other columns than were approved (revision 3).
     pub const OPERATIONS_PAUSED: &str = "operations_paused";
-    /// Programs may not propose changes on the connection now (revision
-    /// 4).
+    /// Programs may not propose changes on the connection now, or not this
+    /// operation on this table (revision 4).
     pub const PROPOSALS_OFF: &str = "proposals_off";
+    /// A proposed statement is not one of the subset as written, or does
+    /// not take the values sent (revision 4).
+    pub const INVALID_STATEMENT: &str = "invalid_statement";
+    /// A proposed change this table does not take: a key that is not its
+    /// primary key, a value of another kind, an operation its user may not
+    /// run (revision 4).
+    pub const NOT_ALLOWED: &str = "not_allowed";
     /// No proposal of that id that the caller may be told of (revision 4).
     pub const UNKNOWN_PROPOSAL: &str = "unknown_proposal";
     /// A change names a row the table does not have (revision 4).

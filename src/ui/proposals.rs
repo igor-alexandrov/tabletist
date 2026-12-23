@@ -20,7 +20,7 @@ use tabletist_db::Value;
 
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
 use crate::model::{APPROVE_ARMS_AFTER, Action, ConnTabId, ProposalsShown};
-use crate::proposals::review::{Card, Review, Sent, Step};
+use crate::proposals::review::{Card, Placeholders, Review, Sent, Step};
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
 use crate::ui::{focus, states, widgets};
@@ -822,8 +822,12 @@ fn build_blocks(
         );
         push_text(&mut blocks, ctx, width, sql, 16.0, 4.0);
         for (number, param) in statement.params.iter().enumerate() {
-            let mut line =
-                Text::new(look).add(code, &format!("${} = ", number + 1), palette.secondary);
+            // As the engine writes it: `$n`, or the n-th `?`.
+            let placeholder = match review.placeholders {
+                Placeholders::Numbered => format!("${} = ", number + 1),
+                Placeholders::Positional => format!("? #{} = ", number + 1),
+            };
+            let mut line = Text::new(look).add(code, &placeholder, palette.secondary);
             line = value_into(line, look, palette, code, param, true);
             push_text(&mut blocks, ctx, width, line, 32.0, 2.0);
         }

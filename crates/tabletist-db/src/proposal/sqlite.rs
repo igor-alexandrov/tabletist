@@ -105,6 +105,8 @@ pub(super) fn pins(resolved: &Resolved) -> Vec<Sql> {
         // 7, 8: whether references are enforced, and the journal.
         sql("PRAGMA foreign_keys", Vec::new()),
         sql("PRAGMA main.journal_mode", Vec::new()),
+        // 9: whether check constraints are enforced.
+        sql("PRAGMA ignore_check_constraints", Vec::new()),
     ]
 }
 
@@ -184,6 +186,20 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
     if !integer_key {
         return Err(Refused::NotSupported(
             "the table's primary key is not of integer columns",
+        ));
+    }
+    // A delete or a key a reference names may leave rows that point at
+    // nothing where references are not enforced; and an unenforced check
+    // lets a row in that the table does not take. The session turns both
+    // on, and this is read again under the lock: never assumed.
+    if int(rows(7).first().and_then(|row| row.first())) != Some(1) {
+        return Err(Refused::SideEffects(
+            "the file's references are not enforced on this connection",
+        ));
+    }
+    if int(rows(9).first().and_then(|row| row.first())) != Some(0) {
+        return Err(Refused::SideEffects(
+            "the file's check constraints are not enforced on this connection",
         ));
     }
     for row in rows(4) {

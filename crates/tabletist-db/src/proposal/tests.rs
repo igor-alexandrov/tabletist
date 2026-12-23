@@ -499,9 +499,7 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
         )
         .await
         .err(),
-        Some(Refused::NotAllowed(
-            "the table or the operation is not granted"
-        ))
+        Some(Refused::NotGranted)
     );
     assert_eq!(*asked.lock().unwrap(), [ObjectRef::new("main", "orders")]);
     let hidden = guards(&conn, &["orders"], &[]).await;
@@ -1271,7 +1269,7 @@ async fn what_a_statement_may_not_do_is_refused_by_its_code() {
         (
             "UPDATE orders SET phone = '1' WHERE id = ?",
             vec![Scalar::Int(1)],
-            Refused::NotAllowed(
+            Refused::InvalidStatement(
                 "a value is written into the statement: send it as a placeholder's value",
             ),
         ),
@@ -1300,7 +1298,7 @@ async fn what_a_statement_may_not_do_is_refused_by_its_code() {
         (
             "UPDATE orders SET phone = ? WHERE id = ?",
             vec![text("a")],
-            Refused::NotAllowed("the statement takes as many values as are sent"),
+            Refused::InvalidStatement("the statement takes as many values as are sent"),
         ),
         (
             "INSERT INTO customers (id, name, email, phone) VALUES (?, ?, ?, NULL), (?, ?, ?, NULL)",
@@ -1342,9 +1340,7 @@ async fn every_operation_is_granted_on_its_own() {
         previewed_as(&path, &mixed, &updates_only, BOUNDS)
             .await
             .err(),
-        Some(Refused::NotAllowed(
-            "the table or the operation is not granted"
-        ))
+        Some(Refused::NotGranted)
     );
     assert_eq!(
         *asked.lock().unwrap(),
@@ -1354,16 +1350,38 @@ async fn every_operation_is_granted_on_its_own() {
         "INSERT INTO customers (id, name, email, phone) VALUES (?, ?, ?, ?)",
         vec![Scalar::Int(80), text("a"), text("b"), Scalar::Null],
     );
-    assert!(
+    assert_eq!(
         previewed_as(&path, &insert, &updates_only, BOUNDS)
             .await
-            .is_err()
+            .err(),
+        Some(Refused::NotGranted)
     );
     assert!(
         previewed_as(&path, &insert, &any_table, BOUNDS)
             .await
             .is_ok()
     );
+    // A statement's own operation, a delete, asked of the grant alone.
+    let deleting = sql("DELETE FROM customers WHERE id = ?", vec![Scalar::Int(21)]);
+    assert_eq!(
+        previewed_as(&path, &deleting, &updates_only, BOUNDS)
+            .await
+            .err(),
+        Some(Refused::NotGranted)
+    );
+    // A malformed statement is told so whatever is granted, and its
+    // refusal repeats nothing of it.
+    let nothing = |_: &ObjectRef, _: Operation| false;
+    let malformed = sql("DELETE FROM customers WHERE id = 21", Vec::new());
+    let refused = previewed_as(&path, &malformed, &nothing, BOUNDS)
+        .await
+        .err();
+    assert!(
+        matches!(refused, Some(Refused::InvalidStatement(_))),
+        "{refused:?}"
+    );
+    assert!(!format!("{refused:?}").contains("21"));
+    assert!(!format!("{refused:?}").contains("customers"));
 }
 
 #[tokio::test]
@@ -1497,4 +1515,291 @@ fn name_of(path: &Path, id: i64) -> Option<String> {
             row.get(0)
         })
         .ok()
+}
+
+/// A file whose `child` references `parent`: deferred, so the database
+/// checks it at `COMMIT`, or at once.
+fn family(deferred: bool) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("family.sqlite3");
+    let when = match deferred {
+        true => " DEFERRABLE INITIALLY DEFERRED",
+        false => "",
+    };
+    other(
+        &path,
+        &format!(
+            "PRAGMA journal_mode = DELETE; \
+             CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT); \
+             CREATE TABLE child (id INTEGER PRIMARY KEY, \
+                                 parent_id INTEGER REFERENCES parent (id){when}); \
+             INSERT INTO parent VALUES (1, 'one'), (2, 'two'); \
+             INSERT INTO child VALUES (1, 1);"
+        ),
+    );
+    (dir, path)
+}
+
+/// The references SQLite enforces are read, never assumed: where the
+/// session would not enforce them, or would let a check go, the table is
+/// refused.
+#[tokio::test]
+async fn unenforced_references_or_checks_refuse_the_table() {
+    let (_dir, path) = family(false);
+    let plan = previewed(
+        &path,
+        &request(
+            "parent",
+            vec![update(2, &[("name", Scalar::Text("deux".into()))])],
+        ),
+    )
+    .await
+    .unwrap();
+    let pinned = plan.statements.pinned.clone();
+    assert_eq!(pinned[7], [vec![Value::Int(1)]]);
+    assert_eq!(pinned[9], [vec![Value::Int(0)]]);
+    let mut off = pinned.clone();
+    off[7] = vec![vec![Value::Int(0)]];
+    assert_eq!(
+        super::sqlite::facts(&off).err(),
+        Some(Refused::SideEffects(
+            "the file's references are not enforced on this connection"
+        ))
+    );
+    let mut ignored = pinned;
+    ignored[9] = vec![vec![Value::Int(1)]];
+    assert_eq!(
+        super::sqlite::facts(&ignored).err(),
+        Some(Refused::SideEffects(
+            "the file's check constraints are not enforced on this connection"
+        ))
+    );
+}
+
+/// Deleting a row another references with NO ACTION is taken, and the
+/// database's refusal fails the write: at the statement where the
+/// reference is checked at once, at `COMMIT` where it is deferred. Either
+/// way nothing is written, nothing is left orphaned, the file is not left
+/// held, and the answer is a failure, never uncertain.
+#[tokio::test]
+async fn a_reference_refusing_a_delete_fails_it_at_once_or_at_commit() {
+    for deferred in [false, true] {
+        let (_dir, path) = family(deferred);
+        let before = dump(&path, "parent");
+        let plan = previewed(
+            &path,
+            &request(
+                "parent",
+                vec![Change::Delete {
+                    key: vec![("id".into(), Scalar::Int(1))],
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+        let mut steps = Vec::new();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hooks = Hooks::new({
+            let seen = Arc::clone(&seen);
+            move |step| {
+                seen.lock().unwrap().push(step);
+                Box::pin(async { HookAction::Go })
+            }
+        });
+        let conn = open(&path, Access::Writable).await;
+        let answer = apply(&conn, &plan, &|_| true, &hooks).await;
+        // SQLITE_CONSTRAINT_FOREIGNKEY.
+        assert_eq!(
+            answer,
+            Applied::Failed(Failure::Database(Some("787".into()))),
+            "deferred: {deferred}"
+        );
+        steps.extend(seen.lock().unwrap().iter().copied());
+        assert_eq!(
+            steps.contains(&Step::Committing),
+            deferred,
+            "only a deferred reference gets as far as COMMIT: {steps:?}"
+        );
+        assert_eq!(dump(&path, "parent"), before);
+        // Not held: another writes at once.
+        other(&path, "UPDATE parent SET name = 'deux' WHERE id = 2");
+        // And the plan's other rows are still there to delete.
+        let free = previewed(
+            &path,
+            &request(
+                "parent",
+                vec![Change::Delete {
+                    key: vec![("id".into(), Scalar::Int(2))],
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(applied(&path, &free).await, Applied::Committed { rows: 1 });
+    }
+}
+
+/// Customers 100 to 129, each with a short phone.
+fn thirty_more(path: &Path) {
+    let rows: Vec<String> = (100..130)
+        .map(|id| format!("({id}, 'C{id}', 'c{id}@example.com', '+1 555 0{id}')"))
+        .collect();
+    other(
+        path,
+        &format!("INSERT INTO customers VALUES {};", rows.join(", ")),
+    );
+}
+
+/// One SET a statement writes into every row it finds counts once per
+/// row: against the grant's bytes, and against what a plan may hold, with
+/// JSON's escapes; a shared SET never multiplies past either.
+#[tokio::test]
+async fn a_statements_set_counts_once_for_every_row_it_writes() {
+    let (_dir, path) = shop();
+    thirty_more(&path);
+    let range = |phone: String, last: i64| {
+        sql(
+            "UPDATE customers SET phone = ? WHERE id >= ? AND id <= ?",
+            vec![Scalar::Text(phone), Scalar::Int(100), Scalar::Int(last)],
+        )
+    };
+    // The grant: 30 kB into 5 rows is in it; into 20 rows it is not,
+    // though each row read is small.
+    let grant = Bounds {
+        rows: 100,
+        bytes: 256 * 1024,
+    };
+    let wide = "a".repeat(30 * 1024);
+    let taken = previewed_as(&path, &range(wide.clone(), 104), &any_table, grant)
+        .await
+        .unwrap();
+    assert_eq!(taken.row_count(), 5);
+    assert_eq!(
+        previewed_as(&path, &range(wide, 119), &any_table, grant)
+            .await
+            .err(),
+        Some(Refused::TooLarge)
+    );
+    // What a plan holds: with a grant that would take it, 200 kB into 10
+    // rows fits, and the same bytes that JSON writes six times each do
+    // not.
+    let open_grant = Bounds {
+        rows: 100,
+        bytes: u32::MAX,
+    };
+    let plain = previewed_as(
+        &path,
+        &range("a".repeat(200 * 1024), 109),
+        &any_table,
+        open_grant,
+    )
+    .await
+    .unwrap();
+    assert_eq!(plain.row_count(), 10);
+    let held = serde_json::to_vec(&plain.canonical()).unwrap().len();
+    assert!(held <= MAX_PLAN_BYTES, "{held}");
+    assert_eq!(
+        previewed_as(
+            &path,
+            &range("\u{1}".repeat(200 * 1024), 109),
+            &any_table,
+            open_grant
+        )
+        .await
+        .err(),
+        Some(Refused::TooLarge)
+    );
+    // A megabyte into 30 rows is refused before a row is copied.
+    assert_eq!(
+        previewed_as(
+            &path,
+            &range("a".repeat(1024 * 1024), 129),
+            &any_table,
+            open_grant
+        )
+        .await
+        .err(),
+        Some(Refused::TooLarge)
+    );
+}
+
+/// The projection never says less than the plan's JSON takes.
+#[tokio::test]
+async fn the_projected_size_is_never_below_the_plans() {
+    let (_dir, path) = shop();
+    thirty_more(&path);
+    for phone in [
+        "plain".to_owned(),
+        "\"quoted\\\" and \\\\ back".to_owned(),
+        "\u{1}\u{2}\n\t\r\u{8}\u{c}".repeat(50),
+        "ünïcødé ✓".repeat(30),
+    ] {
+        let plan = previewed_as(
+            &path,
+            &sql(
+                "UPDATE customers SET phone = ?, name = ? WHERE id >= ? AND id <= ?",
+                vec![
+                    Scalar::Text(phone.clone()),
+                    Scalar::Text(phone.clone()),
+                    Scalar::Int(100),
+                    Scalar::Int(129),
+                ],
+            ),
+            &any_table,
+            Bounds {
+                rows: 100,
+                bytes: u32::MAX,
+            },
+        )
+        .await
+        .unwrap();
+        let engine = engine(plan.dialect).unwrap();
+        let facts_columns = plan.columns.len();
+        assert_eq!(facts_columns, 4);
+        let mut projected = 0usize;
+        for (row, change) in plan.rows.iter().zip(&plan.changes) {
+            projected += 2 * row
+                .iter()
+                .map(|cell| value_json_len(cell) + 1)
+                .sum::<usize>();
+            let Change::Update { set, .. } = change else {
+                panic!("an update");
+            };
+            let quoted = |name: &str| engine.dialect().quote_ident(name);
+            let names: usize = set
+                .iter()
+                .map(|(column, _)| str_json_len(column) + str_json_len(&quoted(column)) + 16)
+                .sum();
+            let values: usize = set
+                .iter()
+                .map(|(_, value)| {
+                    value_json_len(&engine.read_form(value))
+                        + 2 * value_json_len(&value.value())
+                        + 2
+                })
+                .sum();
+            projected += values + names + 2 * str_json_len("\"main\".\"customers\"") + 256;
+        }
+        // What the rows and their updates take in the plan, written.
+        let canonical = plan.canonical();
+        let part = |name: &str| serde_json::to_vec(&canonical[name]).unwrap().len();
+        let statements = |name: &str| {
+            serde_json::to_vec(&canonical["statements"][name])
+                .unwrap()
+                .len()
+        };
+        let actual = part("rows")
+            + part("after")
+            + part("changes")
+            + statements("changes")
+            + statements("readback");
+        assert!(projected >= actual, "{phone:?}: {projected} < {actual}");
+        // Exact on a string, as serde_json writes it.
+        assert_eq!(
+            str_json_len(&phone),
+            serde_json::to_vec(&serde_json::Value::String(phone.clone()))
+                .unwrap()
+                .len()
+        );
+    }
 }

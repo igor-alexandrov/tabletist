@@ -118,7 +118,8 @@ pub mod exit {
 pub fn exit_code(code: &str) -> u8 {
     match code {
         "transport" | "internal" => exit::INTERNAL,
-        "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
+        "invalid_arguments" | "invalid_params" | "invalid_statement" | "too_large"
+        | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
         "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query"

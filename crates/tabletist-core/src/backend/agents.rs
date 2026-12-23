@@ -637,8 +637,15 @@ impl Agents {
                     }
                     // Before the log: another Tabletist's server has it open,
                     // and one of another version would set it aside.
-                    if lock(&running).is_none()
-                        && endpoint.as_deref().is_some_and(served_by_another)
+                    let asked = endpoint.clone();
+                    let idle = lock(&running).is_none();
+                    // Off the runtime: a lock found held is waited on.
+                    if idle
+                        && tokio::task::spawn_blocking(move || {
+                            asked.as_deref().is_some_and(served_by_another)
+                        })
+                        .await
+                        .unwrap_or(true)
                     {
                         log::error!(
                             "the access service did not start: another Tabletist serves programmatic access"
