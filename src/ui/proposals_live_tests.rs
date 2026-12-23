@@ -152,7 +152,12 @@ impl Live {
         }
         let saved_password = match spec.driver {
             tabletist_db::Driver::Sqlite => PasswordMode::None,
-            _ => PasswordMode::Keyring,
+            tabletist_db::Driver::Postgres | tabletist_db::Driver::MySql => PasswordMode::Keyring,
+            tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Redis
+            | tabletist_db::Driver::Files => {
+                unreachable!("proposals are only on PostgreSQL, MySQL and SQLite")
+            }
         };
         let backend = Backend::start_with(Waker::default(), keyring);
         let mut harness = Harness::with_backend(egui::vec2(1280.0, 800.0), backend);

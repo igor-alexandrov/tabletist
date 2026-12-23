@@ -1268,8 +1268,6 @@ fn home_tilde(path: &Path) -> PathBuf {
     }
 }
 
-/// Tables or columns as a list of TOML strings, each written as the person
-/// writes it.
 /// The tables programs may propose changes to, as an array of inline
 /// tables: `[{ table = "public.orders", operations = ["update"] }]`.
 fn proposed_tables(tables: &[crate::proposals::AllowedTable]) -> String {
@@ -1291,6 +1289,8 @@ fn proposed_tables(tables: &[crate::proposals::AllowedTable]) -> String {
     format!("[{}]", written.join(", "))
 }
 
+/// Tables or columns as a list of TOML strings, each written as the person
+/// writes it.
 fn entries<T: std::fmt::Display>(names: &[T]) -> String {
     let written: Vec<String> = names
         .iter()
