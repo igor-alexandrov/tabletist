@@ -956,7 +956,7 @@ impl Actor {
         let Some(log) = lock(&self.shared.log).clone() else {
             return;
         };
-        let (connection_id, connection, rows) = {
+        let (connection_id, connection, counts) = {
             let state = lock(&self.shared.state);
             let Some(entry) = state.store.get(id) else {
                 return;
@@ -965,7 +965,7 @@ impl Actor {
             (
                 entry.connection.clone(),
                 kept.map(|kept| kept.connection.clone()).unwrap_or_default(),
-                kept.map_or(0, |kept| kept.rows),
+                kept.map_or_else(Counts::default, |kept| counts_of(&kept.operations)),
             )
         };
         let event = Event {
@@ -975,11 +975,7 @@ impl Actor {
             connection_id,
             connection,
             happened,
-            counts: Counts {
-                insert: 0,
-                update: u32::try_from(rows).unwrap_or(u32::MAX),
-                delete: 0,
-            },
+            counts,
             rows_written,
             outcome,
         };
@@ -1295,6 +1291,21 @@ impl Actor {
     ) -> Result<Previewing, Refused> {
         self.start_preview(agentable, proposals)
     }
+}
+
+/// The rows of each kind a proposal changes, as its log events say them.
+fn counts_of(operations: &[(crate::proposals::Operation, u64)]) -> Counts {
+    let mut counts = Counts::default();
+    for &(operation, rows) in operations {
+        let rows = u32::try_from(rows).unwrap_or(u32::MAX);
+        let kind = match operation {
+            crate::proposals::Operation::Insert => &mut counts.insert,
+            crate::proposals::Operation::Update => &mut counts.update,
+            crate::proposals::Operation::Delete => &mut counts.delete,
+        };
+        *kind = kind.saturating_add(rows);
+    }
+    counts
 }
 
 #[cfg(test)]

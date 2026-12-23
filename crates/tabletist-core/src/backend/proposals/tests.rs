@@ -963,3 +963,133 @@ async fn each_operation_of_a_batch_is_granted_on_its_own_and_written_together() 
         .unwrap();
     assert_eq!(phone, None);
 }
+
+/// The log's entries of `id`'s steps once there are `steps` of them, the
+/// oldest first: each one's event and its counts of each kind.
+async fn logged_counts(
+    log: &tabletist_access::Log,
+    id: &ProposalId,
+    steps: usize,
+) -> Vec<(String, serde_json::Value)> {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut steps_of: Vec<(String, serde_json::Value)> = log
+            .latest(50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.tool == tabletist_access::proposals::EVENT_TOOL)
+            .filter_map(|entry| {
+                let request: serde_json::Value =
+                    serde_json::from_str(entry.request.as_deref()?).ok()?;
+                (request["proposal"] == id.as_str()).then(|| {
+                    (
+                        request["event"].as_str().unwrap().to_owned(),
+                        request["operations"].clone(),
+                    )
+                })
+            })
+            .collect();
+        if steps_of.len() >= steps || tokio::time::Instant::now() > deadline {
+            steps_of.reverse();
+            return steps_of;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A customer no order names, so a delete of it is taken.
+fn lone_customer(path: &Path, id: i64) {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "INSERT INTO customers (id, name, email, phone) VALUES (?1, 'Lone', 'lone@example.com', NULL)",
+            [id],
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_is_logged_as_a_delete_at_every_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    lone_customer(&path, 50);
+    let log = tabletist_access::Log::open_to_write(&dir.path().join("calls.sqlite3")).unwrap();
+    let gateway = gateway(&customers_granted(&path, &[Operation::Delete]));
+    gateway.proposals().set_log(Some(log.clone()));
+    let delete = Change::Delete {
+        key: vec![("id".into(), Scalar::Int(50))],
+    };
+    let told = propose_as(&gateway, &customers(vec![delete]))
+        .await
+        .unwrap();
+    assert_eq!(told.impact.operation, "delete");
+    let id = id_of(&told);
+    let digest = digest_of(&gateway, &id);
+    gateway.proposals().reject(&id, &digest).unwrap();
+    let deleting = serde_json::json!({"insert": 0, "update": 0, "delete": 1});
+    assert_eq!(
+        logged_counts(&log, &id, 2).await,
+        [
+            ("submitted".to_owned(), deleting.clone()),
+            ("rejected".to_owned(), deleting),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mixed_batch_is_logged_by_kind_through_its_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    lone_customer(&path, 50);
+    let log = tabletist_access::Log::open_to_write(&dir.path().join("calls.sqlite3")).unwrap();
+    let gateway = gateway(&customers_granted(
+        &path,
+        &[Operation::Insert, Operation::Update, Operation::Delete],
+    ));
+    gateway.proposals().set_log(Some(log.clone()));
+    let batch = customers(vec![
+        Change::Insert {
+            values: vec![
+                ("id".into(), Scalar::Int(40)),
+                ("name".into(), Scalar::Text("Forty".into())),
+                ("email".into(), Scalar::Text("forty@example.com".into())),
+                ("phone".into(), Scalar::Null),
+            ],
+        },
+        Change::Update {
+            key: vec![("id".into(), Scalar::Int(2))],
+            set: vec![("phone".into(), Scalar::Null)],
+        },
+        Change::Update {
+            key: vec![("id".into(), Scalar::Int(3))],
+            set: vec![("phone".into(), Scalar::Null)],
+        },
+        Change::Delete {
+            key: vec![("id".into(), Scalar::Int(50))],
+        },
+    ]);
+    let told = propose_as(&gateway, &batch).await.unwrap();
+    assert_eq!(told.impact.operation, "mixed");
+    assert_eq!(told.impact.rows, 4);
+    let id = id_of(&told);
+    let digest = digest_of(&gateway, &id);
+    gateway.approve_proposal(&id, &digest).unwrap();
+    assert_eq!(finished(&gateway, &id).await, Status::Committed);
+    let counts = serde_json::json!({"insert": 1, "update": 2, "delete": 1});
+    assert_eq!(
+        logged_counts(&log, &id, 3).await,
+        [
+            ("submitted".to_owned(), counts.clone()),
+            ("approved".to_owned(), counts.clone()),
+            ("committed".to_owned(), counts),
+        ]
+    );
+    let left: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM customers WHERE id = 50", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}
