@@ -27,7 +27,7 @@ use tabletist_access::proposals::{
 use tabletist_access::proposed::{Impact, OutcomeTold, ProposalStatus};
 use tabletist_access::{Log, Refused, code};
 use tabletist_db::proposal::{self as plan, Applied, ChangePlan, Hooks};
-use tabletist_db::{Connection, ObjectRef};
+use tabletist_db::{Connection, HostKeys, ObjectRef};
 use tokio_util::sync::CancellationToken;
 
 use super::agents::Agentable;
@@ -56,14 +56,23 @@ pub struct Grant {
     served: Served,
     sources: tabletist_db::agent::Sources,
     proposals: Option<Proposals>,
+    /// Whether its environment takes proposals (`Environment::takes_proposals`).
+    takes_proposals: bool,
+    /// Its effective limits: rows and the statements' time.
+    limits: tabletist_db::agent::Limits,
+    /// The SSH host keys trusted, where it goes through SSH.
+    ssh_trust: Option<HostKeys>,
 }
 
 impl Grant {
-    pub fn of(agentable: &Agentable) -> Self {
+    pub fn of(agentable: &Agentable, host_keys: &HostKeys) -> Self {
         Self {
             served: Served::of(agentable),
             sources: agentable.sources.clone(),
             proposals: agentable.proposals.clone(),
+            takes_proposals: agentable.takes_proposals,
+            limits: agentable.limits,
+            ssh_trust: agentable.spec.ssh.as_ref().map(|_| host_keys.clone()),
         }
     }
 }
@@ -145,6 +154,10 @@ struct State {
     running: HashMap<ProposalId, CancellationToken>,
     /// The writes told to stop: admitted no further.
     stopped: HashSet<ProposalId>,
+    /// Whether programmatic access is on: while it is off no connection is
+    /// granted, so turning it off revokes everything not yet committing,
+    /// and nothing is previewed, approved, admitted or told.
+    serving: bool,
 }
 
 struct Shared {
@@ -335,15 +348,45 @@ impl Actor {
     /// changed in any way, back to one it had before included, has its
     /// epoch raised, its proposals not yet committing revoked, and their
     /// writes stopped at once.
-    pub fn set_grants(&self, connections: &[Agentable]) {
+    ///
+    /// Called under the gateway's policy lock, with the policy as it is now.
+    pub fn set_grants(&self, connections: &[Agentable], host_keys: &HostKeys) {
+        self.granted(connections, host_keys, None);
+    }
+
+    /// Programmatic access turned on or off, under the gateway's policy
+    /// lock, with the policy as it is now: off, no connection is granted.
+    pub fn set_serving(&self, on: bool, connections: &[Agentable], host_keys: &HostKeys) {
+        self.granted(connections, host_keys, Some(on));
+    }
+
+    /// Whether a preview begun at `epoch` on `connection` may still be
+    /// answered: access on, and the connection's grant unchanged since.
+    pub fn still(&self, connection: &str, epoch: u64) -> bool {
+        let state = lock(&self.shared.state);
+        state.serving && state.store.epoch(connection) == epoch
+    }
+
+    /// Whether programmatic access is on, as the actor was last told.
+    pub fn serving(&self) -> bool {
+        lock(&self.shared.state).serving
+    }
+
+    fn granted(&self, connections: &[Agentable], host_keys: &HostKeys, serving: Option<bool>) {
         let now = Instant::now();
-        let served: HashMap<String, Grant> = connections
-            .iter()
-            .map(|agentable| (agentable.id.0.clone(), Grant::of(agentable)))
-            .collect();
         let mut events = Vec::new();
         {
             let mut state = lock(&self.shared.state);
+            if let Some(serving) = serving {
+                state.serving = serving;
+            }
+            let served: HashMap<String, Grant> = match state.serving {
+                true => connections
+                    .iter()
+                    .map(|agentable| (agentable.id.0.clone(), Grant::of(agentable, host_keys)))
+                    .collect(),
+                false => HashMap::new(),
+            };
             let mut ids: HashSet<String> = state.grants.keys().cloned().collect();
             ids.extend(served.keys().cloned());
             for id in ids {
@@ -465,6 +508,9 @@ impl Actor {
         let unknown = tabletist_access::proposed::unknown_proposal;
         let (connection, kept) = {
             let state = lock(&self.shared.state);
+            if !state.serving {
+                return Err(unknown());
+            }
             let entry = state.store.get(id).ok_or_else(unknown)?;
             let kept = state.kept.get(id).cloned().ok_or_else(unknown)?;
             (entry.connection.clone(), kept)
@@ -541,6 +587,10 @@ impl Actor {
         let stop = CancellationToken::new();
         let held = {
             let mut state = lock(&self.shared.state);
+            // Off, nothing is approved: what was pending was revoked.
+            if !state.serving {
+                return Err(NotApproved::NotNow);
+            }
             match state.store.approve(id, digest, Instant::now()) {
                 Ok(held) => {
                     state.running.insert(id.clone(), stop.clone());
@@ -592,7 +642,7 @@ impl Actor {
     /// for this alone.
     fn admit(&self, id: &ProposalId, at: Admission) -> Result<(), Option<Happened>> {
         let mut state = lock(&self.shared.state);
-        if state.stopped.contains(id) {
+        if state.stopped.contains(id) || !state.serving {
             return Err(None);
         }
         state

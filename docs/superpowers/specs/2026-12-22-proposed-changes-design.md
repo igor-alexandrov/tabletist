@@ -797,3 +797,22 @@ anywhere but the desktop.
 33. **Same logical state**: a row deleted and inserted again with the
     same key and the same values between the preview and the write reads
     the same and is written; it is the same state the person reviewed.
+34. **Programmatic access off is a change of every grant**: the gateway
+    tells the actor when the service starts and stops, under the policy's
+    lock. Off, no connection is granted (a policy refreshed while off
+    included): everything not yet committing is revoked and its write
+    stopped, and nothing is previewed, approved, admitted or told. On
+    again, connections are granted under new epochs, so what was made
+    before stays revoked.
+35. **A grant also binds** the environment's rule as the backend reads it
+    from the saved connection (`takes_proposals`, checked before any
+    preview whatever grant the app gives), the effective limits, and the
+    trusted SSH host keys of a connection that goes through SSH.
+36. **A preview is bounded whole**: its session opens within the
+    connection's open time; the guards' catalog read and the preview
+    within the connection's statement time, never past 30 s; a stop or
+    timeout cancels them and waits for them to end. Its answer is checked
+    for a stop and for the epoch first: one a change overtook says only
+    `proposals_off` (or `cancelled`), never what it read. Status is decided
+    under the policy's lock. A proposal session that does not open is
+    logged by a code alone, never by its words.

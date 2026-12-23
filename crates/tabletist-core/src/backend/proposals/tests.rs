@@ -65,9 +65,12 @@ fn served(path: &Path) -> Agentable {
     served
 }
 
+/// A gateway serving `served`, programmatic access on (as the service's
+/// start turns it on).
 fn gateway(served: &Agentable) -> AppGateway {
     let gateway = AppGateway::new(Keyring::memory());
     gateway.set_policy(vec![served.clone()], HostKeys::default());
+    gateway.set_serving(true);
     gateway
 }
 
@@ -536,4 +539,218 @@ async fn a_write_past_its_time_is_never_admitted_to_commit() {
         "timeout"
     );
     assert_eq!(phones(&path), before);
+}
+
+/// Programmatic access turned off: every proposal not yet committing is
+/// revoked, a write blocked on its lock stopped and rolled back, and
+/// nothing is made, approved or told while it is off, a policy refreshed
+/// meanwhile included. Turned on again, what was made before stays
+/// revoked (off and on is a change, as A to B to A is), and a new one is
+/// made.
+#[tokio::test(flavor = "multi_thread")]
+async fn access_turned_off_revokes_and_refuses_until_it_is_on_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let served = served(&path);
+    let gateway = gateway(&served);
+    let before = phones(&path);
+    let pending = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let writing = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let digest = digest_of(&gateway, &writing);
+    let waiting = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let waiting_digest = digest_of(&gateway, &waiting);
+    let pending_digest = digest_of(&gateway, &pending);
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    gateway.approve_proposal(&writing, &digest).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        gateway.proposals().status_now(&writing),
+        Some(Status::Executing)
+    );
+    // Approved, behind the blocked write in its connection's turn.
+    gateway.approve_proposal(&waiting, &waiting_digest).unwrap();
+    let waits = gateway.proposals().status_now(&waiting);
+    let stopped = std::time::Instant::now();
+    gateway.set_serving(false);
+    assert_eq!(
+        gateway.proposals().status_now(&waiting),
+        Some(Status::Revoked),
+        "{waits:?}"
+    );
+    assert_eq!(
+        gateway.proposals().status_now(&pending),
+        Some(Status::Revoked)
+    );
+    assert_eq!(
+        gateway.proposals().status_now(&writing),
+        Some(Status::Revoked)
+    );
+    assert_eq!(finished(&gateway, &writing).await, Status::Revoked);
+    assert_eq!(finished(&gateway, &waiting).await, Status::Revoked);
+    assert!(stopped.elapsed() < Duration::from_secs(4));
+    holder.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(phones(&path), before);
+    // Off: a policy refreshed grants nothing.
+    gateway.set_policy(vec![served.clone()], HostKeys::default());
+    assert_eq!(
+        propose(&gateway, &phones_off()).await.unwrap_err().code,
+        code::PROPOSALS_OFF
+    );
+    assert_eq!(
+        gateway.proposal(&pending).unwrap_err().code,
+        code::UNKNOWN_PROPOSAL
+    );
+    assert_eq!(
+        gateway.approve_proposal(&pending, &pending_digest),
+        Err(NotApproved::NotNow)
+    );
+    // On again: the old ones are told as revoked, never approved.
+    gateway.set_serving(true);
+    assert_eq!(gateway.proposal(&pending).unwrap().status, "revoked");
+    assert_eq!(
+        gateway.approve_proposal(&pending, &pending_digest),
+        Err(NotApproved::NotNow)
+    );
+    let fresh = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let fresh_digest = digest_of(&gateway, &fresh);
+    gateway.approve_proposal(&fresh, &fresh_digest).unwrap();
+    assert_eq!(finished(&gateway, &fresh).await, Status::Committed);
+}
+
+/// A preview under way while access is turned off and on again is never
+/// held, nor told what it read: its epoch is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_overtaken_by_a_restart_is_refused() {
+    // One that would be held, and one that would be told a row it read is
+    // not there: both are told only that proposals are off.
+    let unknown_row = Request {
+        changes: vec![Change::Update {
+            key: vec![("id".into(), Scalar::Int(999_999))],
+            set: vec![("phone".into(), Scalar::Null)],
+        }],
+        ..phones_off()
+    };
+    for request in [phones_off(), unknown_row] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = bookshop(dir.path());
+        let gateway = gateway(&served(&path));
+        // Readers wait while another holds the file whole.
+        let holder = rusqlite::Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let proposing = tokio::spawn({
+            let gateway = gateway.clone();
+            async move { propose(&gateway, &request).await }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        gateway.set_serving(false);
+        gateway.set_serving(true);
+        holder.execute_batch("ROLLBACK").unwrap();
+        let answer = proposing.await.unwrap().unwrap_err();
+        assert_eq!(answer.code, code::PROPOSALS_OFF, "{}", answer.message);
+        assert!(lock(&gateway.proposals().shared.state).kept.is_empty());
+    }
+}
+
+/// The environment as the backend reads it from the saved connection:
+/// one that takes no proposals is refused, whatever grant it is given.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_environment_that_takes_no_proposals_is_refused_in_the_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let saved = SavedConnection {
+        id: ConnectionId("shop".into()),
+        name: "Shop".into(),
+        group: None,
+        environment: Environment::Production,
+        read_only: Some(false),
+        password: PasswordMode::None,
+        ssh_secret: PasswordMode::None,
+        password_command: Vec::new(),
+        spec: ConnectSpec::sqlite(&path),
+        agents: AgentSettings {
+            access: AgentAccess::Read,
+            ..AgentSettings::default()
+        },
+    };
+    let mut production = agentable(&[saved]).pop().unwrap();
+    assert!(!production.takes_proposals);
+    production.proposals = Some(grant(Limits::default()));
+    production.writable = true;
+    let gateway = gateway(&production);
+    assert_eq!(
+        propose(&gateway, &phones_off()).await.unwrap_err().code,
+        code::PROPOSALS_OFF
+    );
+}
+
+/// The connection's effective limits are part of what its proposals are
+/// bound to; so is the SSH trust of one that goes through SSH.
+#[tokio::test(flavor = "multi_thread")]
+async fn limits_and_ssh_trust_are_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let served = served(&path);
+    let gateway = gateway(&served);
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let mut slower = served.clone();
+    slower.limits.timeout += Duration::from_secs(1);
+    gateway.set_policy(vec![slower], HostKeys::default());
+    assert_eq!(gateway.proposals().status_now(&id), Some(Status::Revoked));
+    // Trust changes nothing of a connection with no SSH; everything of
+    // one with it.
+    let mut trusted = HostKeys::default();
+    trusted.trust("bastion.example", 22, "SHA256:abc");
+    assert_eq!(
+        Grant::of(&served, &HostKeys::default()),
+        Grant::of(&served, &trusted)
+    );
+    let mut tunnelled = served.clone();
+    tunnelled.spec.ssh = Some(tabletist_db::SshSpec {
+        host: "bastion.example".into(),
+        port: None,
+        user: "me".into(),
+        auth: tabletist_db::SshAuth::Agent,
+    });
+    assert_ne!(
+        Grant::of(&tunnelled, &HostKeys::default()),
+        Grant::of(&tunnelled, &trusted)
+    );
+}
+
+/// Every component of what a connection reaches moves its target's
+/// digest; nothing of it is lost in the spec's serialization.
+#[test]
+fn each_part_of_the_target_moves_its_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = served(&dir.path().join("a.sqlite3"));
+    let digest = |agentable: &Agentable| Served::of(agentable).target;
+    let mut changed = Vec::new();
+    let mut each = |change: &dyn Fn(&mut Agentable)| {
+        let mut other = base.clone();
+        change(&mut other);
+        changed.push(digest(&other));
+    };
+    each(&|a| a.spec.host = "elsewhere".into());
+    each(&|a| a.spec.port = 6543);
+    each(&|a| a.spec.user = "other".into());
+    each(&|a| a.spec.database = "other".into());
+    each(&|a| a.spec.sqlite_path = Some("/elsewhere.db".into()));
+    each(&|a| a.spec.ca_file = Some("/ca.pem".into()));
+    each(&|a| {
+        a.spec.ssh = Some(tabletist_db::SshSpec {
+            host: "bastion.example".into(),
+            port: None,
+            user: "me".into(),
+            auth: tabletist_db::SshAuth::Agent,
+        })
+    });
+    each(&|a| a.password = PasswordMode::Keyring);
+    each(&|a| a.ssh_secret = PasswordMode::Keyring);
+    each(&|a| a.password_command = vec!["pass".into()]);
+    for one in &changed {
+        assert_ne!(*one, digest(&base));
+    }
+    let base_digest = digest(&base);
+    assert!(!base_digest.contains("a.sqlite3"));
 }

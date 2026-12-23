@@ -1301,6 +1301,42 @@ mod command_line {
         assert_eq!(orders(&database), before);
     }
 
+    /// Access turned off and on again through the app's commands: what was
+    /// proposed before is told as revoked, a new proposal is made, and
+    /// reading goes on as before.
+    #[test]
+    fn a_proposal_made_before_access_was_turned_off_is_revoked() {
+        let (mut served, database) = proposing();
+        let before = orders(&database);
+        let told = json_of(&propose(&served, PHONE, "json"));
+        let id = told["proposal"].as_str().unwrap().to_owned();
+        served.backend.send(Command::Agents(AgentsCommand::Stop));
+        served.backend.send(Command::Agents(AgentsCommand::Start {
+            log: served.dir.path().join("agents.sqlite3"),
+            log_days: 30,
+            endpoint: Some(served.dir.path().join("run")),
+        }));
+        let deadline = Instant::now() + WAIT;
+        'started: loop {
+            for event in served.backend.poll() {
+                if let Event::Agents(AgentsEvent::Started { .. }) = event {
+                    break 'started;
+                }
+            }
+            assert!(Instant::now() < deadline, "the server did not start again");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let later = json_of(&served.run(&["proposal", &id, "--format", "json"]));
+        assert_eq!(later["status"], "revoked");
+        assert_eq!(later["outcome"]["code"], "policy_changed");
+        let again = json_of(&propose(&served, PHONE, "json"));
+        assert_eq!(again["status"], "pending");
+        assert_ne!(again["proposal"], told["proposal"]);
+        let read = json_of(&served.run(&["connections", "--format", "json"]));
+        assert!(read.to_string().contains("Bookshop"), "{read}");
+        assert_eq!(orders(&database), before);
+    }
+
     /// A connection the person reads but grants no proposals on: refused.
     #[test]
     fn a_connection_without_proposals_refuses_them() {
