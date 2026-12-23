@@ -136,3 +136,32 @@ async fn a_gateway_that_holds_no_proposals_refuses_each_and_logs_none_of_it() {
     }
     assert!(logged.contains("propose_changes"), "{logged}");
 }
+
+/// No request approves: a program that writes an approval of its own on
+/// the wire, in any spelling the desktop's command has, is refused unread
+/// at every revision, and nothing of it is logged as a call.
+#[tokio::test]
+async fn no_line_on_the_wire_approves_or_rejects_a_proposal() {
+    let shop = Shop::new();
+    let (server, log) = service(&shop);
+    let id = "prop_0123456789abcdef0123456789abcdef";
+    let digest = "0".repeat(64);
+    for crafted in [
+        format!(r#"{{"op":"approve","id":"{id}","digest":"{digest}"}}"#),
+        format!(r#"{{"op":"approve_proposal","id":"{id}","digest":"{digest}"}}"#),
+        format!(r#"{{"op":"ApproveProposal","id":"{id}","digest":"{digest}"}}"#),
+        format!(r#"{{"op":"reject_proposal","id":"{id}"}}"#),
+        format!(r#"{{"op":"proposal","id":"{id}","approve":true}}"#),
+        format!(r#"{{"op":"proposal","id":"{id}","status":"committed"}}"#),
+    ] {
+        for revision in [3, 4] {
+            let answer = line(&server, &crafted, revision).await;
+            assert_eq!(
+                answer["code"],
+                code::INVALID_ARGUMENTS,
+                "{revision}: {crafted}: {answer}"
+            );
+        }
+    }
+    assert!(entries(&log).await.is_empty());
+}

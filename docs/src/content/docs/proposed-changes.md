@@ -147,8 +147,9 @@ Opening one shows its review:
 - **Where it writes**: the connection, its engine, the database, schema
   and table, its environment, and the user it writes as.
 - **Reason, in the program's words**: quoted, never as Tabletist's.
-- **As sent**: the statement exactly as the program sent it, with each
-  value beside its placeholder, or "A structured change".
+- **As sent**: the statement exactly as the program sent it, each value
+  with the column it stands for, or the keyed changes. The statement
+  itself never runs.
 - **Rows**: each row it changes, every column before and, for an update,
   after. A changed value says so in words as well as in colour.
 - **What will run, in one transaction**: every statement Tabletist will

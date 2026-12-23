@@ -381,6 +381,21 @@ impl Live {
             .collect()
     }
 
+    /// What the app keeps on disk of programs' calls and of the SQL run:
+    /// the log of calls and the history, with their journals, as text.
+    fn kept(&self) -> String {
+        let dirs = &self.harness.app.dirs;
+        let mut kept = Vec::new();
+        for file in [dirs.agents_log_file(), dirs.history_file()] {
+            for suffix in ["", "-wal", "-journal"] {
+                let mut name = file.clone().into_os_string();
+                name.push(suffix);
+                kept.extend(std::fs::read(name).unwrap_or_default());
+            }
+        }
+        String::from_utf8_lossy(&kept).into_owned()
+    }
+
     fn phones(&self) -> Vec<(i64, Option<String>)> {
         let connection = rusqlite::Connection::open(&self.database).unwrap();
         let mut statement = connection
@@ -526,6 +541,31 @@ fn both_forms_are_written_once_after_the_persons_approval_and_never_before() {
             1 | 2 | 10 | 11 => assert_eq!(is.1.as_deref(), Some("+1 555 0100")),
             _ => assert_eq!(*was, is),
         }
+    }
+    // The log of calls and the SQL history hold neither form's values,
+    // words, statement or names: the review showed them, nothing kept
+    // them.
+    std::thread::sleep(Duration::from_millis(500));
+    live.harness.settle();
+    let kept = live.kept();
+    assert!(
+        kept.contains("proposal"),
+        "the log has the proposals' events"
+    );
+    assert!(
+        kept.contains("Approved a proposed change (4 rows)"),
+        "the history has the approvals"
+    );
+    for never in [
+        "+1 555 0112",
+        "+1 555 0100",
+        "The customer gave a new number",
+        "Numbers moved to the new exchange",
+        "UPDATE",
+        "phone",
+        "45 55 50 01 05",
+    ] {
+        assert!(!kept.contains(never), "{never} is kept");
     }
 }
 
