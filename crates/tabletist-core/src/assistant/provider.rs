@@ -111,13 +111,104 @@ pub(super) fn sendable(key: &str) -> bool {
 /// What every request to the provider is made with: a status is an answer
 /// to read, and the whole of it has `timeout`.
 pub(super) fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         // The key goes to the provider's address and no other.
         .max_redirects(0)
         .timeout_global(Some(timeout))
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(
+        config,
+        Resumed(ureq::unversioned::transport::DefaultConnector::new()),
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    )
+}
+
+/// ureq's own connector, its connections' waits for the provider resumed
+/// when a signal interrupts them: a socket read under a timeout returns
+/// `EINTR` on Linux whenever a handler runs (one tokio installs for child
+/// processes, say), and ureq gives that up as an error, which would read
+/// as "unreachable" though the provider was reached and is answering.
+#[derive(Debug)]
+struct Resumed<C>(C);
+
+impl<C: ureq::unversioned::transport::Connector> ureq::unversioned::transport::Connector
+    for Resumed<C>
+{
+    type Out = Resuming<C::Out>;
+
+    fn connect(
+        &self,
+        details: &ureq::unversioned::transport::ConnectionDetails,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        Ok(self.0.connect(details, chained)?.map(Resuming))
+    }
+}
+
+/// A connection whose wait for input is resumed after an interruption,
+/// within the time it had left; everything else is the connection's own.
+/// What it writes is written whole already (`write_all` resumes itself).
+#[derive(Debug)]
+struct Resuming<T>(T);
+
+impl<T: ureq::unversioned::transport::Transport> ureq::unversioned::transport::Transport
+    for Resuming<T>
+{
+    fn buffers(&mut self) -> &mut dyn ureq::unversioned::transport::Buffers {
+        self.0.buffers()
+    }
+
+    fn transmit_output(
+        &mut self,
+        amount: usize,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<(), ureq::Error> {
+        self.0.transmit_output(amount, timeout)
+    }
+
+    fn await_input(
+        &mut self,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<bool, ureq::Error> {
+        resumed(timeout, std::time::Instant::now(), |left| {
+            self.0.await_input(left)
+        })
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.0.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        self.0.is_tls()
+    }
+}
+
+/// `wait` asked again each time a signal interrupts it, given what is left
+/// of `timeout` since `started`; out of time, a timeout, as ureq says one.
+fn resumed<R>(
+    timeout: ureq::unversioned::transport::NextTimeout,
+    started: std::time::Instant,
+    mut wait: impl FnMut(ureq::unversioned::transport::NextTimeout) -> Result<R, ureq::Error>,
+) -> Result<R, ureq::Error> {
+    use ureq::unversioned::transport::time::Duration as Left;
+    loop {
+        let after = match timeout.after {
+            Left::Exact(after) => match after.checked_sub(started.elapsed()) {
+                Some(left) if !left.is_zero() => Left::Exact(left),
+                _ => return Err(ureq::Error::Timeout(timeout.reason)),
+            },
+            Left::NotHappening => Left::NotHappening,
+        };
+        match wait(ureq::unversioned::transport::NextTimeout {
+            after,
+            reason: timeout.reason,
+        }) {
+            Err(ureq::Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            answered => return answered,
+        }
+    }
 }
 
 /// Why a request brought no response.
@@ -213,6 +304,70 @@ pub(crate) mod tests {
     /// The server's address without `serve_once`'s GitHub path.
     pub(crate) fn base(url: &str) -> String {
         url.split("/repos/").next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_wait_a_signal_interrupts_is_resumed_within_the_time_it_had() {
+        use ureq::unversioned::transport::NextTimeout;
+        use ureq::unversioned::transport::time::Duration as Left;
+        let interrupted = || ureq::Error::Io(std::io::ErrorKind::Interrupted.into());
+        let timeout = NextTimeout {
+            after: Left::Exact(Duration::from_secs(10)),
+            reason: ureq::Timeout::Global,
+        };
+        // Interrupted twice, then answered: the answer, each wait given less.
+        let mut given = Vec::new();
+        let answered = super::resumed(timeout, std::time::Instant::now(), |left| {
+            given.push(left.after);
+            match given.len() {
+                1 | 2 => Err(interrupted()),
+                _ => Ok(7),
+            }
+        });
+        assert!(matches!(answered, Ok(7)));
+        assert_eq!(given.len(), 3);
+        assert!(
+            given
+                .iter()
+                .all(|left| matches!(left, Left::Exact(left) if *left <= Duration::from_secs(10)))
+        );
+        // Out of time: a timeout, not asked again.
+        let long_ago = std::time::Instant::now() - Duration::from_secs(11);
+        let mut asked = 0;
+        let late = super::resumed(timeout, long_ago, |_| {
+            asked += 1;
+            Err::<(), _>(interrupted())
+        });
+        assert!(matches!(
+            late,
+            Err(ureq::Error::Timeout(ureq::Timeout::Global))
+        ));
+        assert_eq!(asked, 0);
+        // Any other failure is the wait's own, at once.
+        let mut asked = 0;
+        let refused = super::resumed(timeout, std::time::Instant::now(), |_| {
+            asked += 1;
+            Err::<(), _>(ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into()))
+        });
+        assert!(
+            matches!(refused, Err(ureq::Error::Io(error)) if error.kind() == std::io::ErrorKind::ConnectionReset)
+        );
+        assert_eq!(asked, 1);
+        // With no timeout, none is made up.
+        let mut asked = 0;
+        let unbounded = NextTimeout {
+            after: Left::NotHappening,
+            reason: ureq::Timeout::Global,
+        };
+        let answered = super::resumed(unbounded, long_ago, |left| {
+            asked += 1;
+            assert!(matches!(left.after, Left::NotHappening));
+            match asked {
+                1 => Err(interrupted()),
+                _ => Ok(()),
+            }
+        });
+        assert!(answered.is_ok());
     }
 
     #[test]
