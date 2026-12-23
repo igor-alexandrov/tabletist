@@ -32,8 +32,9 @@ pub enum Status {
     /// The rows, the table or the target were not what was reviewed:
     /// rolled back.
     Stale,
-    /// The database refused, a lock was not had in time, or it was
-    /// cancelled: rolled back.
+    /// Not saved: cancelled, out of time, no session or no lock had, or
+    /// the database refused. Nothing written; rolled back where a
+    /// transaction had begun.
     Failed,
     /// Admitted to commit, and no answer came: it may have been written.
     /// Never sent again.

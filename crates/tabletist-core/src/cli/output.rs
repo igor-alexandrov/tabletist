@@ -99,16 +99,18 @@ pub fn proposal_note(status: &str) -> Option<&'static str> {
         ),
         Status::Committed => None,
         Status::Rejected => Some("The person rejected it. Nothing was written."),
-        Status::Expired => Some("No one approved it in time. Nothing was written."),
+        Status::Expired => Some(
+            "Its time ran out before it was saved, whether it was approved or not. Nothing was written.",
+        ),
         Status::Revoked => Some(
             "What programs may propose on this connection changed after it was proposed. Nothing was written.",
         ),
         Status::Stale => Some(
             "The rows or the table were not as they were when it was proposed. Nothing was written. Read them again, and propose it anew only if the person still wants it.",
         ),
-        Status::Failed => {
-            Some("The database did not take it, and it was rolled back. Nothing was written.")
-        }
+        Status::Failed => Some(
+            "It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.",
+        ),
         Status::Uncertain => Some(
             "It may have been saved: the database did not answer as it was saved. Do not propose it again. Ask the person to check the data in Tabletist.",
         ),
@@ -2084,12 +2086,18 @@ mod tests {
                     assert!(!nothing, "{note}");
                 }
                 Status::Executing | Status::Committing => assert!(!nothing, "{note:?}"),
-                Status::Pending
-                | Status::Rejected
-                | Status::Expired
-                | Status::Revoked
-                | Status::Stale
-                | Status::Failed => assert!(nothing, "{status:?}: {note:?}"),
+                // Expired as it was written, after the approval; failed
+                // before any transaction as well as in one.
+                Status::Expired | Status::Failed => {
+                    let note = note.unwrap();
+                    assert!(nothing, "{note}");
+                    for never in ["approved in time", "rolled back", "did not take"] {
+                        assert!(!note.contains(never), "{note}");
+                    }
+                }
+                Status::Pending | Status::Rejected | Status::Revoked | Status::Stale => {
+                    assert!(nothing, "{status:?}: {note:?}")
+                }
             }
         }
         assert_eq!(proposal_note("written by a later app"), None);

@@ -186,6 +186,8 @@ fn expiry_is_by_the_monotonic_time_given() {
         store.admit(&id, Admission::PreDml, now + wait),
         Err(Refused::Expired)
     );
+    // Approved, and expired as it was written: nothing was.
+    assert_eq!(store.get(&id).unwrap().status, Status::Expired);
 }
 
 #[test]

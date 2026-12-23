@@ -20,13 +20,14 @@ pub enum Step {
     /// Rolled back: the rows, the table or the target were not those
     /// reviewed.
     Stale,
-    /// Rolled back: the database refused, a lock or the time ran out, or
-    /// it was cancelled. Also a `COMMIT` the database answered with a
+    /// Nothing written: the database refused, a lock or the time ran out,
+    /// no session was had, or it was cancelled; rolled back where a
+    /// transaction had begun. Also a `COMMIT` the database answered with a
     /// refusal, which leaves nothing written.
     Fail,
     /// `COMMIT` answered.
     Commit,
-    /// `COMMIT` was sent and no answer came.
+    /// Admitted to `COMMIT`, and no answer came: it may have been written.
     LoseAnswer,
 }
 

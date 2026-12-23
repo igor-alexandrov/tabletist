@@ -536,6 +536,47 @@ fn a_stale_proposal_offers_no_overwrite() {
     }
 }
 
+/// A write that ran out of time or was stopped says only that nothing was
+/// written: an approved proposal can expire as it is written, and a
+/// failure before any transaction rolled nothing back.
+#[test]
+fn an_approved_proposal_that_expired_or_failed_says_nothing_was_saved() {
+    use tabletist_access::proposals::Outcome;
+    for look in looks() {
+        let name = look.name;
+        for (status, outcome, says) in [
+            (
+                Status::Expired,
+                None,
+                "Expired before it was saved. Nothing was written.",
+            ),
+            (
+                Status::Failed,
+                Some(Outcome::Cancelled),
+                "Not saved (cancelled). Nothing was written.",
+            ),
+            (
+                Status::Failed,
+                Some(Outcome::Timeout),
+                "Not saved (timeout). Nothing was written.",
+            ),
+        ] {
+            let (mut harness, tab, id) = reviewing(look);
+            let mut executing = card(&harness, tab, &id, Status::Executing);
+            told(&mut harness, vec![executing.clone()]);
+            harness.settle();
+            executing.status = status;
+            executing.outcome = outcome;
+            told(&mut harness, vec![executing]);
+            let said = labels(&harness.settle()).join("\n");
+            assert!(said.contains(says), "{name}: {said}");
+            for never in ["before it was approved", "rolled back", "Saved:"] {
+                assert!(!said.contains(never), "{name}: {never}: {said}");
+            }
+        }
+    }
+}
+
 #[test]
 fn reject_sends_the_proposal_shown_and_nothing_else() {
     for look in looks() {

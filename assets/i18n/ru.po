@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 11:24-0500\n"
+"POT-Creation-Date: 2026-12-23 13:44-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10730,8 +10730,8 @@ msgid "Expired"
 msgstr "Истекло"
 
 #: src/ui/proposals.rs
-msgid "Expired before it was approved. Nothing was written."
-msgstr "Истекло до одобрения. Ничего не записано."
+msgid "Expired before it was saved. Nothing was written."
+msgstr "Истекло до сохранения. Ничего не записано."
 
 #: src/ui/proposals.rs
 msgid "Finds no row with a key it inserts"
@@ -10799,8 +10799,8 @@ msgstr "Нет предложенных изменений"
 
 #: src/ui/proposals.rs
 #, rust-format
-msgid "Not saved ({code}). Everything was rolled back."
-msgstr "Не сохранено ({code}). Всё откачено."
+msgid "Not saved ({code}). Nothing was written."
+msgstr "Не сохранено ({code}). Ничего не записано."
 
 #: src/ui/proposals.rs
 msgid "Not saved: changed since"

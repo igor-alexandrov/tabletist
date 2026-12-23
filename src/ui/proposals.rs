@@ -1281,7 +1281,7 @@ fn outcome_words(card: &Card, state: &ProposalsShown, style: &Style<'_>) -> (Str
             )
         }
         Status::Rejected => (style.t(msgid("Rejected. Nothing was written.")), palette.secondary),
-        Status::Expired => (style.t(msgid("Expired before it was approved. Nothing was written.")), palette.secondary),
+        Status::Expired => (style.t(msgid("Expired before it was saved. Nothing was written.")), palette.secondary),
         Status::Revoked => (
             style.t(msgid("Revoked: what programs may do on this connection changed. Nothing was written.")),
             palette.secondary,
@@ -1294,7 +1294,7 @@ fn outcome_words(card: &Card, state: &ProposalsShown, style: &Style<'_>) -> (Str
         ),
         Status::Failed => (
             style
-                .t(msgid("Not saved ({code}). Everything was rolled back."))
+                .t(msgid("Not saved ({code}). Nothing was written."))
                 .replace("{code}", code(card)),
             palette.danger,
         ),
