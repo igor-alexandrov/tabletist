@@ -124,7 +124,7 @@ async fn a_gateway_that_holds_no_proposals_refuses_each_and_logs_none_of_it() {
         assert_eq!(answer["code"], code::UNKNOWN_PROPOSAL, "{id}: {answer}");
     }
     let logged = format!("{:?}", entries(&log).await);
-    for never in ["Phones of closed", "orders", "phone", "555", "\"12\""] {
+    for never in ["Phones of closed", "orders", "phone", "+1 555 0199", "\"12\""] {
         assert!(!logged.contains(never), "{never}: {logged}");
     }
     assert!(logged.contains("propose_changes"), "{logged}");

@@ -6,8 +6,6 @@
 //! client's and the MySQL session's locks are taken once, so nothing else
 //! of the app's runs on them in between.
 
-use std::sync::Arc;
-
 use super::Failure;
 use crate::{Sql, Value};
 
@@ -80,10 +78,31 @@ impl<'a> Session<'a> {
 
     /// The identity of the SQLite file the session opened; `None` on the
     /// servers. A session whose file was not told apart takes no proposal.
-    pub(super) fn file_identity(&self) -> Result<Option<Arc<same_file::Handle>>, Failure> {
+    pub(super) fn file_identity(
+        &self,
+    ) -> Result<Option<crate::sqlite::file_id::OpenedFile>, Failure> {
         match self {
             Self::Sqlite(conn) => conn.identity.clone().map(Some).ok_or(Failure::Lost),
             Self::Postgres(_) | Self::MySql { .. } => Ok(None),
+        }
+    }
+
+    /// Whether the file the session has open is still `file`, at its path:
+    /// asked under the write's lock and before its `COMMIT`. Always on
+    /// the servers.
+    pub(super) async fn file_still(
+        &mut self,
+        file: Option<&crate::sqlite::file_id::OpenedFile>,
+    ) -> Result<bool, Failure> {
+        match (self, file) {
+            (Self::Sqlite(conn), Some(file)) => {
+                let file = file.clone();
+                conn.run(move |connection| Ok(file.still(connection)))
+                    .await
+                    .map_err(crate_failure)
+            }
+            (Self::Sqlite(_), None) => Ok(false),
+            (Self::Postgres(_) | Self::MySql { .. }, _) => Ok(true),
         }
     }
 
@@ -259,9 +278,11 @@ fn sqlite_rows(connection: &rusqlite::Connection, sql: &Sql) -> Result<Vec<Vec<V
                 ValueRef::Null => Value::Null,
                 ValueRef::Integer(number) => Value::Int(number),
                 ValueRef::Real(number) => Value::Float(number),
+                // Never as bytes: a BLOB of the same bytes would read the
+                // same, and a change of one to the other go unseen.
                 ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
                     Ok(text) => Value::Text(text.into()),
-                    Err(_) => Value::Bytes(bytes.into()),
+                    Err(_) => return Err(Failure::UnexpectedEffect),
                 },
                 ValueRef::Blob(bytes) => Value::Bytes(bytes.into()),
             };
@@ -338,7 +359,9 @@ fn mysql_failure(error: mysql_async::Error) -> Failure {
     match error {
         mysql_async::Error::Server(server) => match server.code {
             // Lock wait timeout, deadlock, metadata lock wait.
-            1205 | 1213 => Failure::Busy,
+            // Lock wait, deadlock, a definition changed since the
+            // snapshot.
+            1205 | 1213 | 1412 => Failure::Busy,
             // max_execution_time, a query interrupted.
             3024 => Failure::Timeout,
             1317 => Failure::Cancelled,

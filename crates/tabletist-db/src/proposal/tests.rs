@@ -616,3 +616,154 @@ async fn a_write_waiting_for_sqlites_lock_asks_whether_to_go_on() {
     drop(conn);
     assert_eq!(dump(&path, "orders"), before);
 }
+
+/// Where the lock probe child writes what it found.
+const PROBE: &str = "TABLETIST_TEST_LOCK_PROBE";
+
+/// Run as a child process by [`locks_of_this_process_survive_its_opens`]:
+/// tries SQLite's write lock on the file at `$PROBE` without waiting, and
+/// writes `busy` or `took` beside it. Does nothing in an ordinary run.
+#[test]
+fn lock_probe_child() {
+    let Some(path) = std::env::var_os(PROBE) else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let found = match connection.execute_batch("BEGIN IMMEDIATE; ROLLBACK") {
+        Ok(()) => "took",
+        Err(_) => "busy",
+    };
+    let mut answer = path.into_os_string();
+    answer.push(".probe");
+    std::fs::write(answer, found).unwrap();
+}
+
+/// What another process finds of the write lock on `path`.
+#[cfg(unix)]
+fn probe(path: &Path) -> String {
+    let mut answer = path.as_os_str().to_owned();
+    answer.push(".probe");
+    let _ = std::fs::remove_file(&answer);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "proposal::tests::lock_probe_child",
+            "--test-threads=1",
+            "--quiet",
+        ])
+        .env(PROBE, path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::read_to_string(answer).unwrap()
+}
+
+/// A lock this process holds on a SQLite file (POSIX record locks belong
+/// to the process, and any descriptor's close lets go of them) survives
+/// Tabletist opening the file again, previewing on it, and dropping those
+/// sessions; and a file put at the path in its place is another file,
+/// with the same contents too. Unix: Windows renames no file over one
+/// that is open, and its locks belong to handles, not the process.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn locks_of_this_process_survive_its_opens() {
+    let (dir, path) = shop();
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(probe(&path), "took");
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(probe(&path), "busy");
+    for access in [Access::ReadOnly, Access::Writable] {
+        drop(open(&path, access).await);
+        assert_eq!(probe(&path), "busy", "{access:?}");
+    }
+    let plan = previewed(&path, &phones_off()).await.unwrap();
+    assert_eq!(probe(&path), "busy");
+    holder.execute_batch("ROLLBACK").unwrap();
+    // The same bytes, another file at the path.
+    let copy = dir.path().join("copy.sqlite3");
+    std::fs::copy(&path, &copy).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::rename(&copy, &path).unwrap();
+    // The replaced file's lock is held still, by the session that has it
+    // open; the new one's is free; the plan is of the old one.
+    assert_eq!(probe(&path), "took");
+    let before = dump(&path, "orders");
+    assert_eq!(applied(&path, &plan).await, Applied::Stale { table: true });
+    assert_eq!(dump(&path, "orders"), before);
+    holder.execute_batch("ROLLBACK").unwrap();
+    drop(plan);
+    assert_eq!(probe(&path), "took");
+}
+
+/// A file replaced at the path after the write took its lock: under the
+/// lock the session's file is no longer the path's, and nothing is
+/// committed. Unix, as above.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_replaced_under_the_write_is_not_committed() {
+    let (dir, path) = shop();
+    let plan = previewed(&path, &phones_off()).await.unwrap();
+    let copy = dir.path().join("copy.sqlite3");
+    std::fs::copy(&path, &copy).unwrap();
+    let conn = open(&path, Access::Writable).await;
+    let (moving, moved) = (path.clone(), copy.clone());
+    let hooks = Hooks::new(move |at| {
+        if at == Step::Reread {
+            std::fs::rename(&moved, &moving).unwrap();
+        }
+        Box::pin(async { HookAction::Go })
+    });
+    // Refused by the check under the lock, or by SQLite itself, which
+    // writes no file that moved (SQLITE_READONLY_DBMOVED): never committed.
+    let applied = apply(&conn, &plan, &|_| true, &hooks).await;
+    assert!(matches!(applied, Applied::Failed(_)), "{applied:?}");
+    drop(conn);
+    let fresh = previewed(&path, &phones_off()).await.unwrap();
+    assert_eq!(fresh.rows, plan.rows, "the file at the path is as it was");
+}
+
+/// Text SQLite holds that is not UTF-8 is refused, never read as the
+/// bytes a BLOB of the same bytes reads as.
+#[tokio::test]
+async fn text_that_is_not_utf8_is_refused() {
+    let (_dir, path) = shop();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("UPDATE orders SET phone = CAST(X'FF00FE' AS TEXT) WHERE id = 12")
+        .unwrap();
+    assert!(matches!(
+        previewed(&path, &phones_off()).await,
+        Err(Refused::NotSupported(_))
+    ));
+}
+
+/// What a request names is bounded before anything is read: names longer
+/// than any engine keeps, and changes naming too many columns.
+#[tokio::test]
+async fn names_and_columns_are_bounded() {
+    let (_dir, path) = shop();
+    let long = "x".repeat(MAX_NAME_BYTES + 1);
+    let named_long = [
+        request(&long, vec![update(12, &[("phone", Scalar::Null)])]),
+        request("orders", vec![update(12, &[(long.as_str(), Scalar::Null)])]),
+    ];
+    for asked in named_long {
+        assert!(matches!(
+            previewed(&path, &asked).await,
+            Err(Refused::NotAllowed(_))
+        ));
+    }
+    let many: Vec<String> = (0..MAX_COLUMNS_PER_CHANGE)
+        .map(|at| format!("c{at}"))
+        .collect();
+    let set: Vec<(&str, Scalar)> = many
+        .iter()
+        .map(|name| (name.as_str(), Scalar::Null))
+        .collect();
+    assert!(matches!(
+        previewed(&path, &request("orders", vec![update(12, &set)])).await,
+        Err(Refused::NotAllowed("a change names too many columns"))
+    ));
+}

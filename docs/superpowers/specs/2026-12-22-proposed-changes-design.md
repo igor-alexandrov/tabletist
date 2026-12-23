@@ -757,11 +757,43 @@ anywhere but the desktop.
 24. **MySQL and MariaDB need `PROCESS`** (the InnoDB table id, pin 2)
     and must see the table's triggers (the `TRIGGER` privilege): otherwise
     `metadata_not_visible`, never a plan that may miss a trigger.
-25. **Status is gated on the whole grant**: the connection's target,
-    environment, writable state, guards and proposal grant as they were
-    when it was made, and the table neither hidden nor masked now; the
-    connection is told by its listed name.
+25. **Status is gated** as §10 says: the connection served at Read now,
+    on the same target (a SHA-256 of its spec and where its passwords come
+    from, never a credential), environment and writable state, its table
+    neither hidden nor masked; the connection told by its listed name. A
+    grant withdrawn or narrowed, or guards changed that leave the table
+    visible, revoke the proposal, and it is told as `revoked`.
 26. **A stopped write** has its statement cancelled and 10 s to roll
     back before its session is let go of; a stop after the commit
     admission is not taken, and one past the grace is `uncertain` only
     if it was committing, otherwise `failed` as `cancelled` or `timeout`.
+27. **SQLite file identity** is the device and inode the path names, read
+    with `stat` on Unix: nothing is opened beside SQLite's own descriptor,
+    since closing any descriptor of a file lets go of every POSIX lock the
+    process holds on it. It is compared before and after the open, and
+    under the write's lock and after its readback together with SQLite's
+    `HAS_MOVED`. Windows keeps a handle's volume and file index (a lock
+    there is the handle's, and an open file cannot be renamed). Limits: the
+    identity is not held, so an inode reused by a new file at the path
+    reads as the same file; its metadata and rows are then compared whole,
+    and only the same logical state is written. A rename after the last
+    check and before `COMMIT` commits to the file the session holds, which
+    SQLite refuses where it can (`SQLITE_READONLY_DBMOVED`).
+28. **Bounds before reads**: names at most 256 bytes, at most 256 columns
+    named by one change; metadata counts every row and cell (16 bytes a
+    row, at least 1 a cell) toward its 1 MiB; a plan's canonical JSON at
+    most 8 MiB (`too_large`).
+29. **SQLite text that is not UTF-8** is refused (`not_supported`), never
+    read as bytes, which a BLOB of the same bytes would read as.
+30. **MySQL and MariaDB previews hold the table's definition** from
+    before the catalog is read (`SELECT 1 FROM t LIMIT 0`, its metadata
+    lock held to the end, 5 s to take it); a definition changed since the
+    snapshot (1412) is `busy`.
+31. **An `AUTO_INCREMENT` column that is not the key** is never set
+    (`side_effects`): a value past the counter moves it.
+32. **The commit admission checks the write's deadline itself**, so a
+    write never commits past its 60 s whichever of the timer and its last
+    step is seen first.
+33. **Same logical state**: a row deleted and inserted again with the
+    same key and the same values between the preview and the write reads
+    the same and is written; it is the same state the person reviewed.

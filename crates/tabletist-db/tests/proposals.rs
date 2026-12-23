@@ -779,6 +779,17 @@ async fn what_may_not_be_proposed_is_refused_by_its_code() {
                     ],
                     "p_parent", "label", side,
                 ));
+                // A counter that is not the key: setting it moves the
+                // table's AUTO_INCREMENT.
+                cases.push((
+                    vec![format!(
+                        "CREATE TABLE {} (id INT PRIMARY KEY, label INT AUTO_INCREMENT, UNIQUE KEY (label)) ENGINE=InnoDB",
+                        n("p_auto")
+                    )],
+                    "p_auto",
+                    "label",
+                    side,
+                ));
                 cases.push((
                     vec![format!(
                         "CREATE TABLE {} (id INT UNSIGNED PRIMARY KEY, label TEXT) ENGINE=InnoDB",

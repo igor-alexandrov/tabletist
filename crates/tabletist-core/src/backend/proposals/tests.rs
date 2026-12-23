@@ -363,11 +363,58 @@ async fn status_is_told_only_while_the_connection_is_served_as_it_was() {
     };
     gateway.set_policy(vec![elsewhere], HostKeys::default());
     assert_eq!(unknown(&gateway), code::UNKNOWN_PROPOSAL);
+    // No longer writable, or another password command: the same.
+    let read_only = Agentable {
+        writable: false,
+        ..served.clone()
+    };
+    gateway.set_policy(vec![read_only], HostKeys::default());
+    assert_eq!(unknown(&gateway), code::UNKNOWN_PROPOSAL);
+    let commanded = Agentable {
+        password: PasswordMode::Command,
+        password_command: vec!["pass".into(), "show".into(), "shop".into()],
+        ..served.clone()
+    };
+    gateway.set_policy(vec![commanded], HostKeys::default());
+    assert_eq!(unknown(&gateway), code::UNKNOWN_PROPOSAL);
+    // Served as it was again: told, revoked by the changes between.
+    gateway.set_policy(vec![served.clone()], HostKeys::default());
+    assert_eq!(gateway.proposal(&id).unwrap().status, "revoked");
     // An id that is no proposal's is told the same.
     assert_eq!(
         gateway.proposal(&ProposalId::new()).unwrap_err().code,
         code::UNKNOWN_PROPOSAL
     );
+}
+
+/// The grant withdrawn, or the guards changed with the table still
+/// visible: the connection is the same one, the proposal is revoked, and a
+/// program that may read the connection is told so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawn_grant_is_told_as_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let served = served(&path);
+    let gateway = gateway(&served);
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let withdrawn = Agentable {
+        proposals: None,
+        ..served.clone()
+    };
+    gateway.set_policy(vec![withdrawn], HostKeys::default());
+    let told = gateway.proposal(&id).unwrap();
+    assert_eq!(told.status, "revoked");
+    assert_eq!(told.outcome.unwrap().code, "policy_changed");
+    // Granted again, then another table hidden: orders is visible still.
+    gateway.set_policy(vec![served.clone()], HostKeys::default());
+    let other = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let mut guarded = served.clone();
+    guarded.sources = tabletist_db::agent::Sources::person(
+        Tables::AllExcept(vec!["customers".parse().unwrap()]),
+        Vec::new(),
+    );
+    gateway.set_policy(vec![guarded], HostKeys::default());
+    assert_eq!(gateway.proposal(&other).unwrap().status, "revoked");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -460,4 +507,33 @@ async fn a_write_stopped_while_it_waits_for_its_lock_rolls_back_at_once() {
     assert_eq!(phones(&path), before);
     let told = gateway.proposal(&id).unwrap();
     assert_eq!(told.outcome.unwrap().code, "cancelled");
+}
+
+/// A write out of its time before its commit is admitted: never
+/// committed, even where its last step and its timer end together.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_past_its_time_is_never_admitted_to_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let gateway = gateway(&served(&path));
+    let before = phones(&path);
+    gateway
+        .proposals()
+        .set_write_time(Duration::from_millis(300));
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let digest = digest_of(&gateway, &id);
+    gateway.proposals().set_hooks(Hooks::new(|at| {
+        // Blocks its thread: the timer and the step are ready at once.
+        if at == Step::Changed {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Box::pin(async { HookAction::Go })
+    }));
+    gateway.approve_proposal(&id, &digest).unwrap();
+    assert_eq!(finished(&gateway, &id).await, Status::Failed);
+    assert_eq!(
+        gateway.proposal(&id).unwrap().outcome.unwrap().code,
+        "timeout"
+    );
+    assert_eq!(phones(&path), before);
 }

@@ -239,6 +239,7 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         return Err(Refused::SideEffects("a trigger"));
     }
     let mut columns = Vec::new();
+    let mut auto_increment = Vec::new();
     for row in rows(3) {
         let name = text(row.first()).unwrap_or_default().to_owned();
         let data_type = text(row.get(2)).unwrap_or_default();
@@ -255,6 +256,10 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         }
         if extra.contains("on update") {
             return Err(Refused::SideEffects("a column set on every update"));
+        }
+        // Setting one moves the table's counter when the value is past it.
+        if extra.contains("auto_increment") {
+            auto_increment.push(name.clone());
         }
         let kind = kind_of(data_type, column_type)
             .ok_or(Refused::NotSupported("a column's type is not supported"))?;
@@ -293,7 +298,10 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         .zip(text(rows(0).first().and_then(|row| row.get(1))))
         .map(|(schema, name)| format!("{schema}/{name}"))
         .unwrap_or_default();
-    let mut refuse_set = Vec::new();
+    let mut refuse_set: Vec<(String, &'static str)> = auto_increment
+        .into_iter()
+        .map(|name| (name, "an auto-increment column moves the table's counter"))
+        .collect();
     for row in rows(8) {
         let to_this = text(row.get(2)).is_some_and(|name| name.eq_ignore_ascii_case(&innodb_name));
         let flags: u32 = text(row.get(3))

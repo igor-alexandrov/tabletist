@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod fence;
+pub(crate) mod file_id;
 mod write;
 
 use fence::{Fence, Fences};
@@ -43,8 +44,8 @@ pub(crate) struct Conn {
     /// The file the session opened, where the path named one file before
     /// and after the open and its first reads; `None` where it did not, or
     /// the file's identity cannot be had. A proposed change pins it (see
-    /// `proposal`).
-    pub(crate) identity: Option<Arc<same_file::Handle>>,
+    /// `proposal` and [`file_id`]).
+    pub(crate) identity: Option<file_id::OpenedFile>,
 }
 
 /// What a failure with this extended result `code` and `message` is of.
@@ -1007,7 +1008,7 @@ impl Conn {
             rusqlite::Connection,
             Fences,
             String,
-            Option<Arc<same_file::Handle>>,
+            Option<file_id::OpenedFile>,
         );
         let opened = move || -> Result<Opened> {
             if !path.is_file() {
@@ -1019,7 +1020,9 @@ impl Conn {
                 Access::Writable => OpenFlags::SQLITE_OPEN_READ_WRITE,
             };
             let flags = mode | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let before = same_file::Handle::from_path(&path).ok();
+            // Read without opening the file (see `file_id`): a descriptor
+            // of this process closed would let go of its sessions' locks.
+            let before = file_id::FileId::of(&path);
             let connection = rusqlite::Connection::open_with_flags(plain_file_name(&path), flags)
                 .map_err(map_error)?;
             // A double-quoted name that matches no column is an error, not a
@@ -1051,11 +1054,7 @@ impl Conn {
                 .map_err(map_error)?;
             // The file read is the one the path named before the open, if
             // it names it still.
-            let after = same_file::Handle::from_path(&path).ok();
-            let identity = match (before, after) {
-                (Some(before), Some(after)) if before == after => Some(Arc::new(after)),
-                _ => None,
-            };
+            let identity = file_id::OpenedFile::of(&path, before, &connection);
             // From here on SQLite asks before it prepares anything: what
             // it may do depends on whose text it is (see `Fence`).
             let fences = Fences::default();

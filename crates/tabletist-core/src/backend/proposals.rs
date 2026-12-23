@@ -27,7 +27,7 @@ use tabletist_access::proposals::{
 use tabletist_access::proposed::{Impact, OutcomeTold, ProposalStatus};
 use tabletist_access::{Log, Refused, code};
 use tabletist_db::proposal::{self as plan, Applied, ChangePlan, Hooks};
-use tabletist_db::{ConnectSpec, Connection, ObjectRef};
+use tabletist_db::{Connection, ObjectRef};
 use tokio_util::sync::CancellationToken;
 
 use super::agents::Agentable;
@@ -53,9 +53,7 @@ const TICK_EVERY: Duration = Duration::from_secs(1);
 /// change of what may be proposed, and raises its epoch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grant {
-    spec: ConnectSpec,
-    environment: Option<String>,
-    writable: bool,
+    served: Served,
     sources: tabletist_db::agent::Sources,
     proposals: Option<Proposals>,
 }
@@ -63,13 +61,56 @@ pub struct Grant {
 impl Grant {
     pub fn of(agentable: &Agentable) -> Self {
         Self {
-            spec: agentable.spec.clone(),
-            environment: agentable.environment.clone(),
-            writable: agentable.writable,
+            served: Served::of(agentable),
             sources: agentable.sources.clone(),
             proposals: agentable.proposals.clone(),
         }
     }
+}
+
+/// What a proposal's status is told under (spec §10): the connection's
+/// target, environment and writable state as it was made. Its guards and
+/// its grant may change (the proposal is then revoked, and told so); a
+/// change of these makes it another connection's, never told. Holds no
+/// credential: the target is a digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Served {
+    target: String,
+    environment: Option<String>,
+    writable: bool,
+}
+
+impl Served {
+    fn of(agentable: &Agentable) -> Self {
+        Self {
+            target: target_digest(agentable),
+            environment: agentable.environment.clone(),
+            writable: agentable.writable,
+        }
+    }
+}
+
+/// SHA-256, in hex, of what the connection reaches and as whom: its spec
+/// (no secrets), where its passwords come from, and the password command's
+/// digest, which may hold one.
+fn target_digest(agentable: &Agentable) -> String {
+    use sha2::Digest;
+    let hex = |bytes: &[u8]| -> String {
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let command = hex(serde_json::to_string(&agentable.password_command)
+        .unwrap_or_default()
+        .as_bytes());
+    let whole = serde_json::json!({
+        "spec": agentable.spec,
+        "password": agentable.password,
+        "ssh_secret": agentable.ssh_secret,
+        "password_command": command,
+    });
+    hex(whole.to_string().as_bytes())
 }
 
 /// A proposal while its plan is held.
@@ -87,7 +128,7 @@ pub struct Held {
 #[derive(Debug, Clone)]
 struct Kept {
     connection: String,
-    grant: Grant,
+    served: Served,
     table: ObjectRef,
     created: SystemTime,
     expires: SystemTime,
@@ -112,6 +153,8 @@ struct Shared {
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     log: Mutex<Option<Log>>,
     hooks: Mutex<Hooks>,
+    /// [`WRITE_TIME`], or a test's.
+    write_time: Mutex<Duration>,
 }
 
 /// The proposals actor. A clone is the same actor.
@@ -127,6 +170,7 @@ impl Default for Actor {
             turns: Mutex::default(),
             log: Mutex::default(),
             hooks: Mutex::default(),
+            write_time: Mutex::new(WRITE_TIME),
         });
         // Expiry, as time passes, wherever there is a runtime to keep it.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -276,6 +320,12 @@ impl Actor {
         *lock(&self.shared.hooks) = hooks;
     }
 
+    /// A write's time, for a test that runs out of it.
+    #[cfg(test)]
+    pub fn set_write_time(&self, time: Duration) {
+        *lock(&self.shared.write_time) = time;
+    }
+
     /// The connection's policy epoch now.
     pub fn epoch(&self, connection: &str) -> u64 {
         lock(&self.shared.state).store.epoch(connection)
@@ -368,7 +418,7 @@ impl Actor {
         let created = SystemTime::now();
         let kept = Kept {
             connection: held.opened_for.name.clone(),
-            grant: Grant::of(&held.opened_for),
+            served: Served::of(&held.opened_for),
             table: held.plan.table.clone(),
             created,
             expires: created + Duration::from_secs(u64::from(limits.expiry_secs)),
@@ -433,7 +483,11 @@ impl Actor {
                         .as_ref()
                         .is_none_or(|schema| schema.eq_ignore_ascii_case(&table.schema))
             });
-        if Grant::of(now) != kept.grant || now.proposals.is_none() || !visible {
+        // Served at Read (only such connections are in `served`), on the
+        // same target, environment and writable state, its table visible.
+        // A grant withdrawn or narrowed, or guards changed that leave the
+        // table visible, revoke the proposal and it is told so.
+        if Served::of(now) != kept.served || !visible {
             return Err(unknown());
         }
         self.told(id).ok_or_else(unknown)
@@ -623,11 +677,13 @@ impl Actor {
         if let Err(happened) = self.admit(id, Admission::Start) {
             return self.not_admitted(id, happened);
         }
+        let write_time = *lock(&self.shared.write_time);
         let started = tokio::time::Instant::now();
+        let deadline = started + write_time;
         let opened = tokio::select! {
             biased;
             () = stop.cancelled() => return self.stopped_before_commit(id, Outcome::Cancelled),
-            () = tokio::time::sleep(WRITE_TIME) => return self.stopped_before_commit(id, Outcome::Timeout),
+            () = tokio::time::sleep_until(deadline) => return self.stopped_before_commit(id, Outcome::Timeout),
             opened = open(held.opened_for.clone()) => opened,
         };
         let Some(conn) = opened else {
@@ -635,7 +691,14 @@ impl Actor {
         };
         let cancel = conn.cancel_handle();
         let hooks = lock(&self.shared.hooks).clone();
+        // Past its deadline nothing is admitted, whichever of the timer and
+        // the write the select below sees first.
+        let late = std::sync::atomic::AtomicBool::new(false);
         let admit = |at: plan::Admission| {
+            if tokio::time::Instant::now() >= deadline {
+                late.store(true, std::sync::atomic::Ordering::SeqCst);
+                return false;
+            }
             let at = match at {
                 // Still current, as before the first change: nothing moves.
                 plan::Admission::Waiting | plan::Admission::PreDml => Admission::PreDml,
@@ -644,15 +707,17 @@ impl Actor {
             self.admit(id, at).is_ok()
         };
         let mut applying = Box::pin(plan::apply(&conn, &held.plan, &admit, &hooks));
-        let left = WRITE_TIME.saturating_sub(started.elapsed());
         let mut why_stopped = None;
+        // The write's own step first: where it and the timer are ready at
+        // once, the commit admission's deadline decides (see `admit`).
         let applied = tokio::select! {
+            biased;
             applied = &mut applying => Some(applied),
             () = stop.cancelled() => {
                 why_stopped = Some(Outcome::Cancelled);
                 None
             }
-            () = tokio::time::sleep(left) => {
+            () = tokio::time::sleep_until(deadline) => {
                 why_stopped = Some(Outcome::Timeout);
                 None
             }
@@ -718,6 +783,9 @@ impl Actor {
             ),
             Applied::NotAdmitted => match why_stopped {
                 Some(outcome) => Ended::Done(Step::Fail, Some(outcome), None),
+                None if late.load(std::sync::atomic::Ordering::SeqCst) => {
+                    Ended::Done(Step::Fail, Some(Outcome::Timeout), None)
+                }
                 // Expired or revoked at an admission: told already by
                 // its status, or stopped by the person.
                 None => {

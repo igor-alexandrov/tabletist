@@ -37,6 +37,14 @@ pub(crate) use session::Session;
 
 /// The most changes one proposal names.
 pub const MAX_CHANGES: usize = 100;
+/// The longest name a request may give a schema, table or column, in
+/// bytes: longer than any the three engines keep (63, 64), with room.
+pub const MAX_NAME_BYTES: usize = 256;
+/// The most columns one change may name, key and set together.
+pub const MAX_COLUMNS_PER_CHANGE: usize = 256;
+/// The most a whole plan may hold, statements, values and rows, as its
+/// canonical JSON (what is digested and shown).
+pub const MAX_PLAN_BYTES: usize = 8 * 1024 * 1024;
 
 /// A value a program sends: JSON's `null`, an integer, or a string.
 #[derive(Clone, PartialEq, Eq)]
@@ -246,8 +254,8 @@ pub struct ChangePlan {
     pub after: Vec<Vec<Value>>,
     pub statements: Statements,
     /// SQLite: the file the preview read, which the write must find at
-    /// the same path. Held open, so its identity is not reused.
-    file: Option<Arc<same_file::Handle>>,
+    /// the same path (see `sqlite::file_id` for what it cannot tell).
+    file: Option<crate::sqlite::file_id::OpenedFile>,
 }
 
 impl std::fmt::Debug for ChangePlan {
@@ -530,9 +538,17 @@ impl Engine {
                 "SET LOCAL statement_timeout = '30s'".to_owned(),
                 format!("LOCK TABLE ONLY {table} IN ACCESS SHARE MODE"),
             ],
-            // MySQL holds what a transaction has read until its end, and
+            // MySQL holds a table's definition (its metadata lock) from
+            // the transaction's first use of it to its end: taken before
+            // the catalog is read, so no DDL lands between the pins and
+            // the rows. A definition changed since the snapshot fails the
+            // read (1412, busy). Waits for that lock end in 5 s.
+            Self::MySql => vec![
+                "SET SESSION lock_wait_timeout = 5".to_owned(),
+                format!("SELECT 1 FROM {table} LIMIT 0"),
+            ],
             // SQLite's read transaction holds the whole file.
-            Self::MySql | Self::Sqlite => Vec::new(),
+            Self::Sqlite => Vec::new(),
         }
     }
 
@@ -636,7 +652,13 @@ pub async fn preview(
             // Dropped, renamed or made again in between.
             return Err(Refused::Failed(Failure::Busy));
         }
-        plan(session, engine, request, &resolved, bounds).await
+        let plan = plan(session, engine, request, &resolved, bounds).await?;
+        // The rows read are the file's at the path still.
+        match session.file_still(file.as_ref()).await {
+            Ok(true) => Ok(plan),
+            Ok(false) => Err(Refused::Failed(Failure::Busy)),
+            Err(failure) => Err(Refused::Failed(failure)),
+        }
     })
     .await?;
     plan.file = file;
@@ -705,6 +727,10 @@ fn check_request(request: &Request, bounds: Bounds) -> Result<(), Refused> {
     if request.table.is_empty() || request.schema.as_deref() == Some("") {
         return Err(Refused::NotAllowed("a table is named by its name"));
     }
+    let too_long = |name: &str| name.len() > MAX_NAME_BYTES;
+    if too_long(&request.table) || request.schema.as_deref().is_some_and(too_long) {
+        return Err(Refused::NotAllowed("a name is longer than any table's"));
+    }
     let mut bytes = 0usize;
     for change in &request.changes {
         match change {
@@ -713,6 +739,12 @@ fn check_request(request: &Request, bounds: Bounds) -> Result<(), Refused> {
                     return Err(Refused::NotAllowed(
                         "an update names its row's key and at least one column to set",
                     ));
+                }
+                if key.len() + set.len() > MAX_COLUMNS_PER_CHANGE {
+                    return Err(Refused::NotAllowed("a change names too many columns"));
+                }
+                if key.iter().chain(set).any(|(name, _)| too_long(name)) {
+                    return Err(Refused::NotAllowed("a name is longer than any column's"));
                 }
                 for (_, value) in key.iter().chain(set) {
                     if let Scalar::Text(text) = value
@@ -759,7 +791,17 @@ async fn plan(
             },
             Engine::Postgres | Engine::Sqlite => Refused::Failed(failure),
         })?;
-        metadata += rows.iter().flatten().map(value_bytes).sum::<usize>();
+        // Each row and each cell counts, NULLs too: a pin of many empty
+        // rows is no smaller than it reads.
+        metadata += rows
+            .iter()
+            .map(|row| {
+                16 + row
+                    .iter()
+                    .map(|cell| value_bytes(cell).max(1))
+                    .sum::<usize>()
+            })
+            .sum::<usize>();
         if metadata > MAX_METADATA_BYTES {
             return Err(Refused::TooLarge);
         }
@@ -791,7 +833,13 @@ async fn plan(
     let rows = session
         .rows(&statements.read_now)
         .await
-        .map_err(Refused::Failed)?;
+        .map_err(|failure| match failure {
+            // SQLite text that is not UTF-8 (see `session::sqlite_rows`).
+            Failure::UnexpectedEffect => {
+                Refused::NotSupported("a cell holds text that is not UTF-8")
+            }
+            other => Refused::Failed(other),
+        })?;
     if rows.len() != updates.len() {
         return Err(Refused::UnknownRow);
     }
@@ -829,7 +877,7 @@ async fn plan(
     if bytes > bounds.bytes as usize {
         return Err(Refused::TooLarge);
     }
-    Ok(ChangePlan {
+    let plan = ChangePlan {
         dialect: engine.dialect(),
         table: resolved.object.clone(),
         columns: facts.columns.clone(),
@@ -845,7 +893,14 @@ async fn plan(
         after,
         statements: statements.plan,
         file: None,
-    })
+    };
+    // Its statements repeat names and values; what is held, digested and
+    // shown is bounded whole.
+    let held = serde_json::to_vec(&plan.canonical()).map_or(usize::MAX, |bytes| bytes.len());
+    if held > MAX_PLAN_BYTES {
+        return Err(Refused::TooLarge);
+    }
+    Ok(plan)
 }
 
 fn value_bytes(value: &Value) -> usize {
@@ -1178,7 +1233,7 @@ async fn run(
     match session.file_identity() {
         Ok(found) => {
             let same = match (&found, &plan.file) {
-                (Some(found), Some(planned)) => **found == **planned,
+                (Some(found), Some(planned)) => found.same(planned),
                 (None, None) => true,
                 (Some(_), None) | (None, Some(_)) => false,
             };
@@ -1218,6 +1273,12 @@ async fn run(
                 Err(failure) => return Applied::Failed(failure),
             }
         }
+    }
+    // Under the lock: the file held is the one previewed, at its path.
+    match session.file_still(plan.file.as_ref()).await {
+        Ok(true) => {}
+        Ok(false) => return Applied::Stale { table: true },
+        Err(failure) => return Applied::Failed(failure),
     }
     let _ = hooks.at(Step::Locked).await;
     for (sql, expected) in statements.pins.iter().zip(&statements.pinned) {
@@ -1266,6 +1327,13 @@ async fn run(
             Ok(_) => return Applied::Failed(Failure::UnexpectedEffect),
             Err(failure) => return Applied::Failed(failure),
         }
+    }
+    // And still, once every row is changed and read back: then the commit
+    // is asked for.
+    match session.file_still(plan.file.as_ref()).await {
+        Ok(true) => {}
+        Ok(false) => return Applied::Failed(Failure::UnexpectedEffect),
+        Err(failure) => return Applied::Failed(failure),
     }
     let _ = hooks.at(Step::Changed).await;
     if !admit(Admission::Commit) {
