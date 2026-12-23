@@ -691,7 +691,10 @@ impl Agents {
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
                     );
-                    // The server before it lets its endpoint go first.
+                    // The server before it lets its endpoint go first. Until
+                    // this one listens nothing is served: proposals are
+                    // revoked, and none approved, before the old listener
+                    // stops, and stay so if this start fails from here on.
                     {
                         let mut running = lock(&running);
                         // A stop came while the log was opening.
@@ -699,7 +702,10 @@ impl Agents {
                             return;
                         }
                         if let Some(before) = running.take() {
+                            gateway.set_serving(false);
+                            gateway.proposals().set_log(None);
                             before.stop();
+                            gateway.close_all();
                         }
                     }
                     // Its lock is taken off the runtime, nothing held: one
@@ -764,12 +770,14 @@ impl Agents {
             AgentsCommand::Stop => {
                 *lock(&self.turn) += 1;
                 let mut running = lock(&self.running);
+                // Revoked before the listener stops: no proposal is
+                // approved meanwhile.
+                self.gateway.set_serving(false);
+                self.gateway.proposals().set_log(None);
                 if let Some(running) = running.take() {
                     running.stop();
                 }
                 self.gateway.close_all();
-                self.gateway.set_serving(false);
-                self.gateway.proposals().set_log(None);
                 log::info!("the access service stopped");
                 outbox.emit(super::Event::Agents(AgentsEvent::Stopped));
             }
@@ -3283,6 +3291,204 @@ mod tests {
         assert!(!at.join(crate::endpoint::KEY).exists());
         assert!(!at.join(crate::endpoint::SOCKET).exists());
         assert!(!listen::served_by_another(&at));
+    }
+
+    /// The worker's next word of the server, by `handle`'s own outbox:
+    /// sessions, calls and proposals are said beside it.
+    async fn worker_said(
+        events: &std::sync::mpsc::Receiver<Event>,
+        wait: Duration,
+    ) -> Option<AgentsEvent> {
+        let deadline = Instant::now() + wait;
+        loop {
+            while let Ok(event) = events.try_recv() {
+                if let Event::Agents(
+                    event @ (AgentsEvent::Started { .. }
+                    | AgentsEvent::Failed(_)
+                    | AgentsEvent::Stopped),
+                ) = event
+                {
+                    return Some(event);
+                }
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A restart replaces a running server: proposals are revoked before
+    /// the old listener stops, nothing is approved while the new one waits
+    /// for its folder's lock, and nothing after it fails to get it. Only
+    /// a start that listens serves them again; a stop revokes them first.
+    #[cfg(any(unix, windows))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_restart_serves_no_proposal_and_a_stop_revokes_before_it_stops() {
+        use tabletist_access::Gateway;
+        use tabletist_access::proposals::{By, ProposalId, Status};
+        use tabletist_db::proposal::{Change, Proposal, Request, Scalar};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = bookshop(dir.path(), "shop.sqlite3");
+        let mut served = agentable(&[saved(
+            "shop",
+            "Shop",
+            Environment::Dev,
+            ConnectSpec::sqlite(&path),
+        )])
+        .pop()
+        .unwrap();
+        served.proposals = Some(crate::proposals::Proposals {
+            tables: vec![crate::proposals::AllowedTable {
+                table: tabletist_db::agent::TableName {
+                    schema: Some("main".into()),
+                    name: "orders".into(),
+                },
+                operations: vec![crate::proposals::Operation::Update],
+            }],
+            limits: crate::proposals::Limits::default(),
+        });
+        served.writable = true;
+        let mut agents = Agents::new(Keyring::memory());
+        agents.gateway.set_policy(vec![served], HostKeys::default());
+        let gateway = agents.gateway.clone();
+        let (sender, events) = std::sync::mpsc::channel();
+        let outbox = crate::backend::Outbox {
+            events: sender,
+            waker: Waker::default(),
+        };
+        let log = dir.path().join("agents.sqlite3");
+        let at = dir.path().join("run");
+        let start = |agents: &mut Agents, endpoint: &Path| {
+            agents.handle(
+                AgentsCommand::Start {
+                    log: log.clone(),
+                    log_days: 30,
+                    endpoint: Some(endpoint.to_owned()),
+                },
+                &outbox,
+            );
+        };
+        let propose = || async {
+            let listed = gateway.connections().pop().unwrap();
+            let request = Request {
+                schema: None,
+                table: "orders".into(),
+                changes: vec![Change::Update {
+                    key: vec![("id".into(), Scalar::Int(12))],
+                    set: vec![("phone".into(), Scalar::Null)],
+                }],
+            };
+            let by = By::Program {
+                session: "s1".into(),
+                agent: "test".into(),
+                project: None,
+                transport: "cli".into(),
+            };
+            gateway
+                .propose(
+                    &listed,
+                    "Phone of a closed order",
+                    &Proposal::Changes(request),
+                    &by,
+                    &CancellationToken::new(),
+                )
+                .await
+        };
+        let waiting = || async {
+            let id = ProposalId::parse(&propose().await.unwrap().proposal).unwrap();
+            let digest = gateway.proposals().review(&id).unwrap().1;
+            (id, digest)
+        };
+        let phones = || {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let mut statement = connection
+                .prepare("SELECT phone FROM orders ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, Option<String>>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>()
+        };
+        let before = phones();
+
+        start(&mut agents, &at);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Started { .. })
+        ));
+        assert!(gateway.proposals().serving());
+        let (pending, digest) = waiting().await;
+
+        // Another holds the new folder's lock: the restart waits for it,
+        // the old server already let go.
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let held = std::fs::File::create(other.join(crate::endpoint::LOCK)).unwrap();
+        held.lock().unwrap();
+        start(&mut agents, &other);
+        let deadline = Instant::now() + WAIT;
+        while gateway.proposals().serving() {
+            assert!(Instant::now() < deadline, "still served while restarting");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            gateway.proposals().status_now(&pending),
+            Some(Status::Revoked)
+        );
+        match worker_said(&events, WAIT).await {
+            Some(AgentsEvent::Failed(why)) => assert_eq!(why, crate::endpoint::ANOTHER_SERVES),
+            other => panic!("{other:?}"),
+        }
+        // Failed: nothing listens, and nothing is served or approved.
+        assert!(!gateway.proposals().serving());
+        assert!(!at.join(crate::endpoint::SOCKET).exists());
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            propose().await.unwrap_err().code,
+            tabletist_access::code::PROPOSALS_OFF
+        );
+        assert_eq!(phones(), before);
+        drop(held);
+
+        // A start that listens serves proposals again: new ones only.
+        start(&mut agents, &at);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Started { .. })
+        ));
+        assert!(gateway.proposals().serving());
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        let (fresh, fresh_digest) = waiting().await;
+
+        // A stop revokes before it stops: the one waiting is never written.
+        agents.handle(AgentsCommand::Stop, &outbox);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Stopped)
+        ));
+        assert!(!gateway.proposals().serving());
+        assert_eq!(
+            gateway.approve_proposal(&fresh, &fresh_digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            gateway.proposals().status_now(&fresh),
+            Some(Status::Revoked)
+        );
+        assert_eq!(phones(), before);
     }
 
     /// Another Tabletist serves agents: this one's server does not start,
