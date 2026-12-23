@@ -6968,6 +6968,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlparser",
+ "tabletist-db",
  "tabletist-sqlite-ffi",
  "tempfile",
  "thiserror 2.0.21",

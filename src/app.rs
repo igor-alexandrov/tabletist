@@ -7114,9 +7114,15 @@ impl App {
             .collect();
         let mut connections = crate::backend::agentable(&shown);
         // A rule's tables and columns, which the checks take beside the
-        // person's.
+        // person's; and what programs may propose, as in force (see
+        // `within_approval`), on a connection the person may write to.
         for agentable in &mut connections {
             agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
+            if let Some(now) = shown.iter().find(|saved| saved.id == agentable.id) {
+                agentable.writable =
+                    !(now.read_only() || self.managed.forces_read_only(&now.spec, home));
+                agentable.proposals = now.agents.proposals.clone().filter(|_| agentable.writable);
+            }
         }
         (shown, connections)
     }

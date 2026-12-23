@@ -88,6 +88,15 @@ impl<'a> Session<'a> {
     }
 
     /// Runs `text`, which binds nothing and answers no rows.
+    /// Whether the session is SQLite's, whose lock waits are tried again
+    /// rather than waited for (see [`super::Admission::Waiting`]).
+    pub(super) fn is_sqlite(&self) -> bool {
+        match self {
+            Self::Sqlite(_) => true,
+            Self::Postgres(_) | Self::MySql { .. } => false,
+        }
+    }
+
     pub(super) async fn batch(&mut self, text: &str) -> Result<(), Failure> {
         match self {
             Self::Sqlite(conn) => {

@@ -577,3 +577,42 @@ async fn a_change_that_was_made_already_by_another_is_stale_not_written_twice() 
     first.store(true, Ordering::SeqCst);
     assert_eq!(applied(&path, &plan).await, Applied::Stale { table: false });
 }
+
+/// SQLite's lock held by another connection: the write tries it again,
+/// asking each time whether it may go on waiting; told no, it ends at
+/// once; never told no, it ends busy once the lock's time is out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_waiting_for_sqlites_lock_asks_whether_to_go_on() {
+    let (_dir, path) = shop();
+    let plan = previewed(&path, &phones_off()).await.unwrap();
+    let before = dump(&path, "orders");
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let conn = open(&path, Access::Writable).await;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let stop_at_three = move |at: Admission| match at {
+        Admission::Waiting => counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2,
+        Admission::PreDml | Admission::Commit => true,
+    };
+    let started = std::time::Instant::now();
+    assert_eq!(
+        apply(&conn, &plan, &stop_at_three, &Hooks::default()).await,
+        Applied::NotAdmitted
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        apply(&conn, &plan, &|_| true, &Hooks::default()).await,
+        Applied::Failed(Failure::Busy)
+    );
+    let waited = started.elapsed();
+    assert!(
+        waited >= LOCK_WAIT && waited < LOCK_WAIT + std::time::Duration::from_secs(2),
+        "{waited:?}"
+    );
+    holder.execute_batch("ROLLBACK").unwrap();
+    drop(conn);
+    assert_eq!(dump(&path, "orders"), before);
+}

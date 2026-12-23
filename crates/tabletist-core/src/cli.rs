@@ -121,9 +121,8 @@ pub fn exit_code(code: &str) -> u8 {
         "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
-        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query" => {
-            exit::UNKNOWN
-        }
+        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query"
+        | "unknown_proposal" | "unknown_row" => exit::UNKNOWN,
         "query_changed" | "operations_only" => exit::REFUSED,
         "query_failed" => exit::QUERY_FAILED,
         "timeout" => exit::TIMEOUT,
@@ -272,6 +271,26 @@ impl Failed {
             message: message.into(),
         }
     }
+}
+
+/// What `tabletist propose --json-stdin` reads: one proposal of at most
+/// [`tabletist_access::proposed::MAX_PROPOSAL_BYTES`], read and checked
+/// as the app reads and checks it, before anything is sent. What it holds
+/// is never said back.
+pub fn proposal(
+    stdin: &mut dyn std::io::Read,
+) -> Result<tabletist_access::proposed::Proposed, Failed> {
+    use std::io::Read;
+    use tabletist_access::proposed::{MAX_PROPOSAL_BYTES, read_proposed};
+    let mut bytes = Vec::new();
+    stdin
+        .take(MAX_PROPOSAL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "Standard input could not be read."))?;
+    let refused = |refused: tabletist_access::Refused| Failed::new(refused.code, refused.message);
+    let proposed = read_proposed(&bytes).map_err(refused)?;
+    proposed.check().map_err(refused)?;
+    Ok(proposed)
 }
 
 /// Where `tabletist query` takes its statement from: one of them.

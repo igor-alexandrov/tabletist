@@ -428,11 +428,9 @@ impl<G: Gateway> Service<G> {
                 // Asks no database and reads nothing of one: not a call,
                 // and not in the log.
                 // What a client of this revision cannot send is a line it
-                // did not send: refused as one that does not read.
-                Ok(request)
-                    if request.revision() >= wire::OPERATIONS_REVISION
-                        && revision < wire::OPERATIONS_REVISION =>
-                {
+                // did not send: refused as one that does not read, whatever
+                // the two numbers.
+                Ok(request) if request.revision() > revision => {
                     let refused = crate::requests::unreadable();
                     Some(wire::Response::Refused {
                         code: refused.code.to_owned(),
@@ -696,6 +694,14 @@ impl<G: Gateway> Service<G> {
         if revision >= wire::OPERATIONS_REVISION {
             self.published_named(live, request.connection());
         }
+        // Who a proposal is by: the session, and what its client called
+        // itself, which is a label, not an identity.
+        let by = crate::proposals::By::Program {
+            session: live.id.clone(),
+            agent: live.agent.get().map_or(UNNAMED, String::as_str).to_owned(),
+            project: live.origin.project.clone(),
+            transport: live.origin.transport.as_str().to_owned(),
+        };
         let called = self
             .call(
                 live,
@@ -705,7 +711,7 @@ impl<G: Gateway> Service<G> {
                 size,
                 async |gateway, stop| {
                     let (answer, note) =
-                        crate::requests::run(gateway, &stop, request, revision).await;
+                        crate::requests::run_by(gateway, &stop, request, revision, &by).await;
                     Ok::<_, std::convert::Infallible>(Done { answer, note })
                 },
             )

@@ -343,11 +343,21 @@ fn value_json(value: &Value) -> serde_json::Value {
 /// A point at which a write asks whether it may go on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
+    /// SQLite's write lock is held by another connection: may the write go
+    /// on waiting for it? Asked every [`LOCK_RETRY`] for up to
+    /// [`LOCK_WAIT`], since a wait inside SQLite's busy handler cannot be
+    /// interrupted. The servers' waits are cancelled by their sessions.
+    Waiting,
     /// The rows were read again and match; the first change goes next.
     PreDml,
     /// `COMMIT` goes next. Admitted, nothing stops it.
     Commit,
 }
+
+/// How long a write waits for a lock (spec §9).
+pub const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often a write waiting for SQLite's lock tries it again.
+pub const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// A step of [`apply`], at which a test hook may pause it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -378,6 +388,8 @@ type HookFn = dyn Fn(Step) -> Pin<Box<dyn Future<Output = HookAction> + Send>> +
 pub struct Hooks(Option<Arc<HookFn>>);
 
 impl Hooks {
+    /// For tests alone: an app's write has no pauses.
+    #[cfg(any(test, feature = "testing"))]
     pub fn new(
         hook: impl Fn(Step) -> Pin<Box<dyn Future<Output = HookAction> + Send>> + Send + Sync + 'static,
     ) -> Self {
@@ -1085,8 +1097,9 @@ fn statements(
         Engine::Sqlite => vec![
             "PRAGMA query_only = 0".to_owned(),
             "PRAGMA recursive_triggers = 0".to_owned(),
-            "PRAGMA busy_timeout = 5000".to_owned(),
-            "BEGIN IMMEDIATE".to_owned(),
+            // Never a wait in SQLite's busy handler, which nothing
+            // interrupts: `apply` tries the lock again (`LOCK_RETRY`).
+            "PRAGMA busy_timeout = 0".to_owned(),
         ],
     };
     let lock = match engine {
@@ -1101,7 +1114,10 @@ fn statements(
             params: Vec::new(),
         }],
         // `BEGIN IMMEDIATE` holds the file.
-        Engine::Sqlite => Vec::new(),
+        Engine::Sqlite => vec![Sql {
+            text: "BEGIN IMMEDIATE".to_owned(),
+            params: Vec::new(),
+        }],
     };
     Built {
         plan: Statements {
@@ -1184,9 +1200,23 @@ async fn run(
             Err(failure) => return Applied::Failed(failure),
         }
     }
+    let waiting_since = std::time::Instant::now();
     for sql in &statements.lock {
-        if let Err(failure) = session.rows(sql).await {
-            return Applied::Failed(failure);
+        loop {
+            match session.rows(sql).await {
+                Ok(_) => break,
+                // SQLite's lock, held by another: tried again while the
+                // write may wait, never from inside SQLite's busy handler.
+                Err(Failure::Busy)
+                    if session.is_sqlite() && waiting_since.elapsed() < LOCK_WAIT =>
+                {
+                    if !admit(Admission::Waiting) {
+                        return Applied::NotAdmitted;
+                    }
+                    tokio::time::sleep(LOCK_RETRY).await;
+                }
+                Err(failure) => return Applied::Failed(failure),
+            }
         }
     }
     let _ = hooks.at(Step::Locked).await;

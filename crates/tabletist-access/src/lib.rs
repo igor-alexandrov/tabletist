@@ -23,6 +23,7 @@ mod log;
 pub mod notes;
 pub mod operations;
 pub mod proposals;
+pub mod proposed;
 pub mod published;
 mod refusal;
 pub mod requests;

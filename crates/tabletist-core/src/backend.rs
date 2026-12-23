@@ -25,6 +25,7 @@ pub mod attach;
 pub mod export;
 mod history;
 pub mod library;
+mod proposals;
 mod redis;
 mod stored;
 mod updates;

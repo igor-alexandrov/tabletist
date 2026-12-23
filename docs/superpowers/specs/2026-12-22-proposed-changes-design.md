@@ -725,3 +725,43 @@ anywhere but the desktop.
     `Anchored` only where the record was read, verified at the start
     (`why` none), not session-only and its anchor known now; a grant being
     written is not in the record until its write lasts.
+17. **A greeting with no revision** is served as revision 2, not 1: the
+    command line of the apps before 2026-12-21 sends none and reads
+    published queries. Each request names the revision that first had it,
+    and the service refuses one above the session's unread.
+18. **A grant entry names its schema**, as batch 1 requires; the
+    preview matches the catalog's exact names. An entry without one
+    (none can be written) would match only a request that names no
+    schema, in the session's own.
+19. **A preview is two read-only transactions**: the first resolves the
+    names the program gave to the catalog's; the grant and the hidden and
+    masked guards are checked on those; the second pins the metadata,
+    resolves again (a different answer is `busy`), and reads the rows. On
+    PostgreSQL the second takes `ACCESS SHARE` on the table first, under
+    `search_path = pg_catalog, pg_temp` and the 5 s and 30 s timeouts.
+20. **Sizes before rows**: the preview and the write read the rows'
+    count and bytes before the rows (a count that differs is
+    `unknown_row`; bytes over the grant `too_large`); metadata pins are
+    capped at 1 MiB.
+21. **Previews are bounded**: 2 reading at once on a connection and 4 in
+    all, each counted as pending while it reads (`queue_full`). A write
+    revoked or expired keeps its place until its worker ends.
+22. **SQLite's lock is tried again**, every 20 ms for up to 5 s, with
+    `busy_timeout = 0`: a wait in SQLite's busy handler cannot be
+    interrupted. Each try asks `Admission::Waiting` (still current, as
+    before the first change), so a stop or a lowering ends it at once.
+    The servers' lock waits end by their cancels.
+23. **Exit codes** of a proposal read wrong before it is sent:
+    `invalid_arguments`, `too_large` and `not_supported` exit 2, as
+    `query`'s do; the app's refusals as §10 says.
+24. **MySQL and MariaDB need `PROCESS`** (the InnoDB table id, pin 2)
+    and must see the table's triggers (the `TRIGGER` privilege): otherwise
+    `metadata_not_visible`, never a plan that may miss a trigger.
+25. **Status is gated on the whole grant**: the connection's target,
+    environment, writable state, guards and proposal grant as they were
+    when it was made, and the table neither hidden nor masked now; the
+    connection is told by its listed name.
+26. **A stopped write** has its statement cancelled and 10 s to roll
+    back before its session is let go of; a stop after the commit
+    admission is not taken, and one past the grace is `uncertain` only
+    if it was committing, otherwise `failed` as `cancelled` or `timeout`.

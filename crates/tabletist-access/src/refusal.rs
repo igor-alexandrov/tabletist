@@ -45,6 +45,24 @@ pub mod code {
     /// The publication no longer passes the checks it was approved by,
     /// or answers other columns than were approved (revision 3).
     pub const OPERATIONS_PAUSED: &str = "operations_paused";
+    /// Programs may not propose changes on the connection now (revision
+    /// 4).
+    pub const PROPOSALS_OFF: &str = "proposals_off";
+    /// No proposal of that id that the caller may be told of (revision 4).
+    pub const UNKNOWN_PROPOSAL: &str = "unknown_proposal";
+    /// A change names a row the table does not have (revision 4).
+    pub const UNKNOWN_ROW: &str = "unknown_row";
+    /// Too many proposals wait or are being written (revision 4).
+    pub const QUEUE_FULL: &str = "queue_full";
+    /// More rows than the grant or a proposal allows (revision 4).
+    pub const TOO_MANY_ROWS: &str = "too_many_rows";
+    /// The change would do more than it says: a trigger, a rule, a
+    /// reference's action, an index or column the app cannot account for
+    /// (revision 4).
+    pub const SIDE_EFFECTS: &str = "side_effects";
+    /// What rules side effects out is not visible to the connection's user
+    /// (revision 4).
+    pub const METADATA_NOT_VISIBLE: &str = "metadata_not_visible";
 }
 
 /// A call that was not answered.

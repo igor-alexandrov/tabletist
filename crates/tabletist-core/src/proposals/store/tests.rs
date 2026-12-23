@@ -12,6 +12,7 @@ fn submitted(connection: &str, digest: &str, bytes: usize) -> Submitted<()> {
         digest: digest.to_owned(),
         bytes,
         limits: Limits::default(),
+        epoch: 0,
         plan: (),
     }
 }
@@ -153,8 +154,16 @@ fn a_grant_changed_and_changed_back_still_revokes() {
     store.policy_changed("c1", now);
     assert_eq!(store.epoch("c1"), before + 2);
     assert_eq!(store.get(&id).unwrap().status, Status::Revoked);
-    // One made after both is taken under the new epoch.
-    let later = store.submit(submitted("c1", "d2", 1), now).unwrap();
+    // One read after both is taken under the new epoch.
+    let later = store
+        .submit(
+            Submitted {
+                epoch: before + 2,
+                ..submitted("c1", "d2", 1)
+            },
+            now,
+        )
+        .unwrap();
     assert!(store.approve(&later, "d2", now).is_ok());
     // Another connection's changes are its own.
     store.policy_changed("c2", now);
@@ -341,4 +350,127 @@ fn a_write_can_only_end_by_a_writes_steps() {
     // Committed needs the admission first.
     assert!(store.finish(&id, Step::Commit, None, None, now).is_err());
     assert_eq!(store.get(&id).unwrap().status, Status::Executing);
+}
+
+#[test]
+fn a_proposal_read_under_another_epoch_is_not_taken() {
+    let now = Instant::now();
+    let mut store: Store<()> = Store::default();
+    // Read before the grant changed, held after: refused.
+    let read_under = store.epoch("c1");
+    store.policy_changed("c1", now);
+    assert_eq!(
+        store.submit(
+            Submitted {
+                epoch: read_under,
+                ..submitted("c1", "d", 1)
+            },
+            now
+        ),
+        Err(Full::PolicyChanged)
+    );
+    // And back again (A, B, A): still another epoch.
+    store.policy_changed("c1", now);
+    assert_eq!(
+        store.submit(
+            Submitted {
+                epoch: read_under + 1,
+                ..submitted("c1", "d", 1)
+            },
+            now
+        ),
+        Err(Full::PolicyChanged)
+    );
+    let epoch = store.epoch("c1");
+    assert!(
+        store
+            .submit(
+                Submitted {
+                    epoch,
+                    ..submitted("c1", "d", 1)
+                },
+                now
+            )
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_revoked_write_holds_its_place_until_its_worker_ends() {
+    let now = Instant::now();
+    let mut store: Store<()> = Store::default();
+    let limits = Limits {
+        pending: crate::proposals::MAX_PENDING,
+        ..Limits::default()
+    };
+    let ids: Vec<ProposalId> = (0..=MAX_EXECUTING_PER_CONNECTION)
+        .map(|_| {
+            store
+                .submit(
+                    Submitted {
+                        limits,
+                        ..submitted("c1", "d", 1)
+                    },
+                    now,
+                )
+                .unwrap()
+        })
+        .collect();
+    for id in &ids[..MAX_EXECUTING_PER_CONNECTION] {
+        store.approve(id, "d", now).unwrap();
+    }
+    let last = ids[MAX_EXECUTING_PER_CONNECTION].clone();
+    // Every write revoked: their workers still roll back.
+    store.policy_changed("c1", now);
+    let epoch = store.epoch("c1");
+    let fresh = store
+        .submit(
+            Submitted {
+                limits,
+                epoch,
+                ..submitted("c1", "d", 1)
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(store.get(&last).unwrap().status, Status::Revoked);
+    assert_eq!(store.approve(&fresh, "d", now), Err(Refused::Queue));
+    store.worker_ended("c1");
+    assert!(store.approve(&fresh, "d", now).is_ok());
+}
+
+#[test]
+fn previews_reading_are_bounded_and_counted_as_pending() {
+    let now = Instant::now();
+    let mut store: Store<()> = Store::default();
+    let limits = Limits {
+        pending: 2,
+        ..Limits::default()
+    };
+    store.start_preview("c1", limits).unwrap();
+    store.start_preview("c1", limits).unwrap();
+    assert_eq!(store.start_preview("c1", limits), Err(Full::Previews));
+    store.end_preview("c1");
+    // One pending and one reading fill a limit of two.
+    store
+        .submit(
+            Submitted {
+                limits,
+                ..submitted("c1", "d", 1)
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(store.start_preview("c1", limits), Err(Full::Connection));
+    store.end_preview("c1");
+    store.start_preview("c1", limits).unwrap();
+    for at in 0..MAX_PREVIEWS_ALL - 1 {
+        store
+            .start_preview(&format!("o{at}"), Limits::default())
+            .unwrap();
+    }
+    assert_eq!(
+        store.start_preview("another", Limits::default()),
+        Err(Full::Previews)
+    );
 }

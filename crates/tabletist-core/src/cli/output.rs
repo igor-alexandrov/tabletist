@@ -73,9 +73,64 @@ pub fn write(
             out,
             &json!({ "version": version, "connections": connections }),
         ),
+        Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
     }
+}
+
+/// What a pending proposal's answer says beside its status.
+pub const NOTHING_WRITTEN: &str =
+    "Nothing has been written. A person must approve it in Tabletist.";
+
+/// A proposal's status: its JSON as the wire has it, or its facts. While
+/// it is pending, `notes` says nothing has been written.
+fn proposal_out(
+    proposal: &tabletist_access::proposed::ProposalStatus,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let json = serde_json::to_value(proposal).unwrap_or_default();
+    match format {
+        Format::Json => document(out, &json)?,
+        Format::Jsonl => line(out, &json)?,
+        Format::Csv | Format::Table => {
+            let outcome = proposal.outcome.as_ref();
+            let facts: Vec<(String, String)> = vec![
+                ("proposal".into(), proposal.proposal.clone()),
+                ("connection".into(), proposal.connection.clone()),
+                ("status".into(), proposal.status.clone()),
+                ("created_at".into(), proposal.created_at.clone()),
+                ("expires_at".into(), proposal.expires_at.clone()),
+                ("operation".into(), proposal.impact.operation.clone()),
+                ("rows".into(), proposal.impact.rows.to_string()),
+                (
+                    "outcome".into(),
+                    outcome.map(|told| told.code.clone()).unwrap_or_default(),
+                ),
+                (
+                    "rows_written".into(),
+                    outcome
+                        .and_then(|told| told.rows_written)
+                        .map(|rows| rows.to_string())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "database_code".into(),
+                    outcome
+                        .and_then(|told| told.database_code.clone())
+                        .unwrap_or_default(),
+                ),
+            ];
+            facts_out(&facts, format, style, out)?;
+        }
+    }
+    if proposal.status == tabletist_access::proposals::Status::Pending.key() {
+        writeln!(notes, "{NOTHING_WRITTEN}")?;
+    }
+    Ok(())
 }
 
 /// One JSON value, on a line of its own.

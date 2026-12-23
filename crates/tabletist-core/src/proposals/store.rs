@@ -10,6 +10,14 @@
 //! admitted at each step only while that is the epoch still
 //! ([`Store::approve`], [`Store::admit`]).
 //!
+//! A proposal is taken only under the epoch its preview read before it
+//! began ([`Submitted::epoch`]): a change of what may be proposed while it
+//! was read makes it refused, not held under the new grant. The work in
+//! flight is bounded apart from statuses: previews while they read
+//! ([`Store::start_preview`]), and writes until their worker ends
+//! ([`Store::worker_ended`]), a revoked one's included, since it may still
+//! be rolling back.
+//!
 //! Time is a monotonic [`Instant`] the caller gives, so a clock set back
 //! or forward never revives or expires anything, and tests choose it.
 
@@ -31,6 +39,10 @@ pub const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EXECUTING_PER_CONNECTION: usize = 5;
 /// The most approved and not finished on every connection together.
 pub const MAX_EXECUTING_ALL: usize = 8;
+/// The most previews reading at once on one connection, and on every
+/// connection together.
+pub const MAX_PREVIEWS_PER_CONNECTION: usize = 2;
+pub const MAX_PREVIEWS_ALL: usize = 4;
 /// How long a finished proposal is still told, and how many are.
 pub const KEEP_FINISHED: Duration = Duration::from_secs(60 * 60);
 pub const MAX_FINISHED: usize = 500;
@@ -66,6 +78,8 @@ pub struct Submitted<P> {
     pub bytes: usize,
     /// The connection's limits in force for proposals.
     pub limits: Limits,
+    /// The connection's policy epoch read before its preview began.
+    pub epoch: u64,
     pub plan: P,
 }
 
@@ -80,6 +94,10 @@ pub enum Full {
     TooLarge,
     /// Holding it would pass [`MAX_HELD_BYTES`].
     Bytes,
+    /// What its connection may propose changed while it was read.
+    PolicyChanged,
+    /// As many previews read now as may at once.
+    Previews,
 }
 
 /// Why a step was not taken.
@@ -119,6 +137,10 @@ pub struct Store<P> {
     proposals: HashMap<ProposalId, Entry<P>>,
     epochs: HashMap<String, u64>,
     held_bytes: usize,
+    /// The previews reading now, by connection.
+    previews: HashMap<String, usize>,
+    /// The writes whose worker has not ended, by connection.
+    workers: HashMap<String, usize>,
 }
 
 impl<P> Default for Store<P> {
@@ -127,6 +149,25 @@ impl<P> Default for Store<P> {
             proposals: HashMap::new(),
             epochs: HashMap::new(),
             held_bytes: 0,
+            previews: HashMap::new(),
+            workers: HashMap::new(),
+        }
+    }
+}
+
+/// `counts`' count for `connection`, or of all where `None`.
+fn counted(counts: &HashMap<String, usize>, connection: Option<&str>) -> usize {
+    match connection {
+        Some(connection) => counts.get(connection).copied().unwrap_or(0),
+        None => counts.values().sum(),
+    }
+}
+
+fn count_down(counts: &mut HashMap<String, usize>, connection: &str) {
+    if let Some(count) = counts.get_mut(connection) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            counts.remove(connection);
         }
     }
 }
@@ -142,22 +183,60 @@ impl<P> Store<P> {
         self.proposals.get(id)
     }
 
-    /// Holds `submitted` as pending, under its connection's epoch now.
+    /// How many are pending on `connection`, or on all where `None`.
+    fn pending(&self, connection: Option<&str>) -> usize {
+        self.proposals
+            .values()
+            .filter(|entry| entry.status == Status::Pending)
+            .filter(|entry| connection.is_none_or(|id| entry.connection == id))
+            .count()
+    }
+
+    /// Counts a preview on `connection` as reading, where one more may:
+    /// within the previews' own bounds, and with each one reading counted
+    /// as pending already, within the pending ones' (`limits`). Ended by
+    /// [`Store::end_preview`], whatever it came to.
+    pub fn start_preview(&mut self, connection: &str, limits: Limits) -> Result<(), Full> {
+        let reading = counted(&self.previews, Some(connection));
+        if reading >= MAX_PREVIEWS_PER_CONNECTION
+            || counted(&self.previews, None) >= MAX_PREVIEWS_ALL
+        {
+            return Err(Full::Previews);
+        }
+        if self.pending(Some(connection)) + reading >= limits.pending as usize {
+            return Err(Full::Connection);
+        }
+        if self.pending(None) + counted(&self.previews, None) >= MAX_PENDING_ALL {
+            return Err(Full::All);
+        }
+        *self.previews.entry(connection.to_owned()).or_insert(0) += 1;
+        Ok(())
+    }
+
+    /// A preview counted by [`Store::start_preview`] ended.
+    pub fn end_preview(&mut self, connection: &str) {
+        count_down(&mut self.previews, connection);
+    }
+
+    /// An approved proposal's worker on `connection` ended: its write is
+    /// over, committed, rolled back or given up.
+    pub fn worker_ended(&mut self, connection: &str) {
+        count_down(&mut self.workers, connection);
+    }
+
+    /// Holds `submitted` as pending, where it was read under its
+    /// connection's epoch now.
     pub fn submit(&mut self, submitted: Submitted<P>, now: Instant) -> Result<ProposalId, Full> {
+        if submitted.epoch != self.epoch(&submitted.connection) {
+            return Err(Full::PolicyChanged);
+        }
         if submitted.bytes > submitted.limits.bytes as usize {
             return Err(Full::TooLarge);
         }
-        let pending = |connection: Option<&str>| {
-            self.proposals
-                .values()
-                .filter(|entry| entry.status == Status::Pending)
-                .filter(|entry| connection.is_none_or(|id| entry.connection == id))
-                .count()
-        };
-        if pending(Some(&submitted.connection)) >= submitted.limits.pending as usize {
+        if self.pending(Some(&submitted.connection)) >= submitted.limits.pending as usize {
             return Err(Full::Connection);
         }
-        if pending(None) >= MAX_PENDING_ALL {
+        if self.pending(None) >= MAX_PENDING_ALL {
             return Err(Full::All);
         }
         if self.held_bytes.saturating_add(submitted.bytes) > MAX_HELD_BYTES {
@@ -167,7 +246,7 @@ impl<P> Store<P> {
         let wait = Duration::from_secs(u64::from(submitted.limits.expiry_secs));
         let entry = Entry {
             id: id.clone(),
-            epoch: self.epoch(&submitted.connection),
+            epoch: submitted.epoch,
             connection: submitted.connection,
             status: Status::Pending,
             digest: submitted.digest,
@@ -188,7 +267,8 @@ impl<P> Store<P> {
     }
 
     /// Takes the proposal from pending to executing, once, for the plan
-    /// whose digest the person was shown. Gives the plan to write.
+    /// whose digest the person was shown. Gives the plan to write, and
+    /// counts its worker until [`Store::worker_ended`].
     pub fn approve(
         &mut self,
         id: &ProposalId,
@@ -224,30 +304,16 @@ impl<P> Store<P> {
                 .map_err(Refused::NotNow)?;
             return Err(Refused::Revoked);
         }
-        let executing = |connection: Option<&str>| {
-            self.proposals
-                .values()
-                .filter(|entry| match entry.status {
-                    Status::Executing | Status::Committing => true,
-                    Status::Pending
-                    | Status::Committed
-                    | Status::Rejected
-                    | Status::Expired
-                    | Status::Revoked
-                    | Status::Stale
-                    | Status::Failed
-                    | Status::Uncertain => false,
-                })
-                .filter(|entry| connection.is_none_or(|id| entry.connection == id))
-                .count()
-        };
-        if executing(Some(&connection)) >= MAX_EXECUTING_PER_CONNECTION
-            || executing(None) >= MAX_EXECUTING_ALL
+        // Workers, not statuses: a write revoked or ended by its
+        // admission may still be rolling back on its session.
+        if counted(&self.workers, Some(&connection)) >= MAX_EXECUTING_PER_CONNECTION
+            || counted(&self.workers, None) >= MAX_EXECUTING_ALL
         {
             return Err(Refused::Queue);
         }
         self.take(id, Step::Approve, None, None, now)
             .map_err(Refused::NotNow)?;
+        *self.workers.entry(connection).or_insert(0) += 1;
         self.proposals
             .get(id)
             .and_then(|entry| entry.plan.clone())

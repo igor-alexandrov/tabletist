@@ -538,7 +538,10 @@ async fn a_search_of_descriptions_finds_what_describe_would_tell() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, code::INVALID_ARGUMENTS);
-    assert_eq!(search_descriptions("vat").revision(), REVISION);
+    assert_eq!(
+        search_descriptions("vat").revision(),
+        tabletist_access::wire::OPERATIONS_REVISION
+    );
 }
 
 #[tokio::test]

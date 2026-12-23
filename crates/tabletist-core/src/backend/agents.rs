@@ -62,6 +62,13 @@ pub struct Agentable {
     /// attaches, those whose own setting lets agents read them whole (see
     /// [`reaching`]). Empty for any other connection.
     pub attach: Vec<AttachTo>,
+    /// What programs may propose on it now: what its files ask and the
+    /// approvals record grants, both. `None` from [`agentable`]: the app
+    /// gives it.
+    pub proposals: Option<crate::proposals::Proposals>,
+    /// Whether the person may write to it: not read-only by its own
+    /// setting nor the administrator's. `false` from [`agentable`].
+    pub writable: bool,
 }
 
 /// A connection programs may run published queries on, as the app gives
@@ -180,6 +187,8 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             },
             sources: Sources::person(saved.agents.tables.clone(), saved.agents.masked.clone()),
             attach: Vec::new(),
+            proposals: None,
+            writable: false,
         })
         .collect()
 }
@@ -613,6 +622,7 @@ impl Agents {
                     };
                     #[cfg(not(any(unix, windows)))]
                     let () = listening;
+                    gateway.proposals().set_log(Some(opened.log.clone()));
                     let chores = tokio::spawn(chores(opened.log, gateway, log_days));
                     let watching = tokio::spawn(sessions(server.clone(), changes, outbox.clone()));
                     let telling = tokio::spawn(called(calls, outbox.clone()));
@@ -639,6 +649,7 @@ impl Agents {
                     running.stop();
                 }
                 self.gateway.close_all();
+                self.gateway.proposals().set_log(None);
                 log::info!("the access service stopped");
                 outbox.emit(super::Event::Agents(AgentsEvent::Stopped));
             }
@@ -975,6 +986,8 @@ struct Inner {
     /// passed the checks it is offered on: parsed once, off the app's
     /// interface, and again only where the statement differs.
     checked: Mutex<HashMap<String, (Checked, bool)>>,
+    /// Every proposed change, and its writes.
+    proposals: super::proposals::Actor,
 }
 
 /// What a publication's checks read: its statement as it is offered.
@@ -1121,8 +1134,46 @@ impl AppGateway {
                 epoch: std::sync::atomic::AtomicU64::new(0),
                 holding: Mutex::default(),
                 checked: Mutex::default(),
+                proposals: super::proposals::Actor::default(),
             }),
         }
+    }
+
+    /// The proposals actor.
+    pub fn proposals(&self) -> &super::proposals::Actor {
+        &self.inner.proposals
+    }
+
+    /// The person approved, in the app, the plan of `id` whose digest they
+    /// were shown: it is written on a writable session opened for it
+    /// alone, its secrets read quietly. Never reached by a program: no
+    /// request approves.
+    pub fn approve_proposal(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+    ) -> Result<(), super::proposals::NotApproved> {
+        let keyring = self.inner.keyring.clone();
+        let host_keys = lock(&self.inner.policy).host_keys.clone();
+        let open: super::proposals::Opener = Box::new(move |agentable: Agentable| {
+            Box::pin(async move {
+                let opening = open_quietly(
+                    &keyring,
+                    &agentable,
+                    &host_keys,
+                    tabletist_db::Access::Writable,
+                );
+                match tokio::time::timeout(open_time(&agentable), opening).await {
+                    Ok(Ok(connection)) => Some(connection),
+                    Ok(Err(why)) => {
+                        log::warn!("an approved proposal's session did not open: {why}");
+                        None
+                    }
+                    Err(_) => None,
+                }
+            })
+        });
+        self.inner.proposals.approve(id, digest, open)
     }
 
     /// `offered` with each operation whose statement does not pass its
@@ -1183,12 +1234,19 @@ impl AppGateway {
             .into_iter()
             .map(|(id, notes)| (id, Arc::new((*notes).clone())))
             .collect();
-        *lock(&self.inner.policy) = Policy {
-            connections,
-            offered,
-            host_keys,
-            notes,
-        };
+        {
+            let mut policy = lock(&self.inner.policy);
+            *policy = Policy {
+                connections,
+                offered,
+                host_keys,
+                notes,
+            };
+            // Under the policy's lock: a proposal reads its connection and
+            // its epoch under it too, so a preview never pairs an epoch
+            // with a grant of another.
+            self.inner.proposals.set_grants(&policy.connections);
+        }
         self.close_free(|open| !self.inner.keeps(&open.opened_for, open.epoch));
         // A call on a connection agents may not use any more, or not as it
         // was, is ended: what it reads was revoked.
@@ -1308,6 +1366,127 @@ impl Gateway for AppGateway {
         stop: &CancellationToken,
     ) -> Result<AppSession, Failure> {
         self.open_as(id, Some(publication), stop).await
+    }
+
+    async fn propose(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        request: &tabletist_db::proposal::Request,
+        by: &tabletist_access::proposals::By,
+        stop: &CancellationToken,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        self.propose_on(listed, reason, request, by, stop).await
+    }
+
+    fn proposal(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        let served = lock(&self.inner.policy).connections.clone();
+        self.inner.proposals.tick();
+        self.inner.proposals.status(id, &served)
+    }
+}
+
+impl AppGateway {
+    /// A program's proposal on `listed`: previewed on a read-only session
+    /// opened for it alone and closed before it is answered, then held for
+    /// the person. The connection and its policy epoch are read together,
+    /// under the policy's lock, before the preview: a change of either
+    /// while it reads makes it refused, never held under the new grant.
+    async fn propose_on(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        request: &tabletist_db::proposal::Request,
+        by: &tabletist_access::proposals::By,
+        stop: &CancellationToken,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        use super::proposals::{
+            GRACE_PREVIEW, Held, PREVIEW_TIME, failure_refused, proposals_off, refused_of,
+        };
+        use tabletist_access::{Refused, code};
+        let unavailable = || {
+            Refused::new(
+                code::CONNECTION_UNAVAILABLE,
+                "Tabletist could not open the connection for the proposal.",
+            )
+        };
+        let (agentable, host_keys, epoch) = {
+            let policy = lock(&self.inner.policy);
+            let agentable = policy
+                .connections
+                .iter()
+                .find(|agentable| agentable.id.0 == listed.id)
+                .filter(|agentable| listed_of(agentable).as_ref() == Some(listed))
+                .cloned()
+                .ok_or_else(unavailable)?;
+            let epoch = self.inner.proposals.epoch(&agentable.id.0);
+            (agentable, policy.host_keys.clone(), epoch)
+        };
+        let Some(proposals) = agentable.proposals.clone() else {
+            return Err(proposals_off());
+        };
+        match agentable.spec.driver {
+            Driver::Sqlite | Driver::Postgres | Driver::MySql if agentable.writable => {}
+            Driver::Sqlite
+            | Driver::Postgres
+            | Driver::MySql
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files => return Err(proposals_off()),
+        }
+        let _previewing = self.inner.proposals.previewing(&agentable, &proposals)?;
+        let conn = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Err(failure_refused(tabletist_db::proposal::Failure::Cancelled)),
+            conn = connect(&self.inner.keyring, &agentable, &host_keys) => conn.map_err(|_| unavailable())?,
+        };
+        let hidden = conn
+            .agent_hidden(&agentable.sources)
+            .await
+            .map_err(|_| unavailable())?;
+        let home = request.schema.is_none();
+        let allows = |object: &tabletist_db::ObjectRef| {
+            proposals.allows_resolved(object, home, crate::proposals::Operation::Update)
+        };
+        let bounds = tabletist_db::proposal::Bounds {
+            rows: proposals.limits.rows,
+            bytes: proposals.limits.bytes,
+        };
+        let cancel = conn.cancel_handle();
+        let mut previewing = Box::pin(tabletist_db::proposal::preview(
+            &conn, request, &hidden, &allows, bounds,
+        ));
+        let stopped = tokio::select! {
+            previewed = &mut previewing => Ok(previewed),
+            () = stop.cancelled() => Err(tabletist_db::proposal::Failure::Cancelled),
+            () = tokio::time::sleep(PREVIEW_TIME) => Err(tabletist_db::proposal::Failure::Timeout),
+        };
+        let previewed = match stopped {
+            Ok(previewed) => previewed,
+            Err(why) => {
+                // Its statement stopped, and its read-only transaction given
+                // its time to end, before the session goes.
+                let _ = cancel.cancel().await;
+                let _ = tokio::time::timeout(GRACE_PREVIEW, &mut previewing).await;
+                return Err(failure_refused(why));
+            }
+        };
+        // Closed before the answer: nothing of the preview stays open.
+        drop(previewing);
+        drop(conn);
+        let plan = previewed.map_err(refused_of)?;
+        self.inner.proposals.submit(
+            Held {
+                plan,
+                reason: reason.to_owned(),
+                by: by.clone(),
+                opened_for: agentable,
+            },
+            epoch,
+        )
     }
 }
 
@@ -1476,7 +1655,7 @@ async fn opened(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
-    open_read_only(keyring, agentable, host_keys)
+    open_quietly(keyring, agentable, host_keys, Access::ReadOnly)
         .await
         .map_err(|why| unavailable(&why.to_string()))
 }
@@ -1513,6 +1692,17 @@ pub(super) async fn open_read_only(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, OpenFailure> {
+    open_quietly(keyring, agentable, host_keys, Access::ReadOnly).await
+}
+
+/// [`open_read_only`], with `access`: writable only for an approved
+/// proposal's write, opened for it alone.
+async fn open_quietly(
+    keyring: &Keyring,
+    agentable: &Agentable,
+    host_keys: &HostKeys,
+    access: Access,
+) -> Result<Connection, OpenFailure> {
     let other = |error: &dyn std::fmt::Display| OpenFailure::Other(error.to_string());
     // A Files connection keeps no secret of its own: those of the saved
     // connections its agents' session attaches, quietly as the rest.
@@ -1521,15 +1711,9 @@ pub(super) async fn open_read_only(
             let attaching = super::attach::attaching_quietly(agentable.attach.clone(), keyring)
                 .await
                 .map_err(|error| other(&error))?;
-            return Connection::connect_files(
-                &agentable.spec,
-                &attaching,
-                host_keys,
-                tabletist_db::Access::ReadOnly,
-                None,
-            )
-            .await
-            .map_err(|error| other(&error));
+            return Connection::connect_files(&agentable.spec, &attaching, host_keys, access, None)
+                .await
+                .map_err(|error| other(&error));
         }
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
@@ -1573,7 +1757,7 @@ pub(super) async fn open_read_only(
             }
         }
     }
-    Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
+    Connection::connect_with(&agentable.spec, &secrets, host_keys, access)
         .await
         .map_err(|error| other(&error))
 }

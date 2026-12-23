@@ -198,6 +198,25 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// Propose changes to a connection's rows, read as JSON from standard
+    /// input: nothing is written until a person approves them in Tabletist.
+    #[command(after_help = help::PROPOSE_EXAMPLES)]
+    Propose {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// Read the proposal as one JSON object from standard input.
+        #[arg(long, required = true)]
+        json_stdin: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show where a proposal stands: pending, approved and written, or why not.
+    Proposal {
+        /// The proposal's id, as `tabletist propose` gave it.
+        id: String,
+        #[command(flatten)]
+        common: Common,
+    },
     /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
     #[command(after_help = help::DOCTOR_AFTER)]
     Doctor {
@@ -496,6 +515,31 @@ fn command(sub: Sub) -> std::process::ExitCode {
             invocation.pins = pins;
             invocation
         }
+        Sub::Propose {
+            connection,
+            json_stdin: _,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            let proposal = match crate::cli::proposal(&mut std::io::stdin().lock()) {
+                Ok(proposal) => proposal,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            invocation(
+                Request::Propose(tabletist_access::proposed::ProposeAsked {
+                    connection,
+                    proposal,
+                }),
+                common,
+            )
+        }
+        Sub::Proposal { id, common } => invocation(
+            Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
+            common,
+        ),
         Sub::Capabilities { connection, common } => {
             invocation(Request::Capabilities { connection }, common)
         }

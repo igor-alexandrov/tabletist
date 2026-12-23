@@ -66,6 +66,21 @@ Examples:
   tabletist run \"Bookshop · dev\" monthly_revenue --params-json '{\"month\": \"2026-12-01\"}' --format json
   tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json";
 
+pub const PROPOSE_EXAMPLES: &str = "The proposal is one JSON object: a reason for the person, \
+and up to 100 changes to one table, each an update of one row named by its key. Tabletist \
+reads the rows as they are now and keeps the proposal for the person, who approves or rejects \
+it in the app: nothing is written before that, and no command approves it. Only a table the \
+connection lets programs propose changes to, with an integer key and integer and text \
+columns, can be proposed now. `tabletist proposal ID` says where it stands later. A proposal:
+
+  {\"reason\": \"Clear the phone of closed orders\",
+   \"changes\": [{\"op\": \"update\", \"table\": \"orders\",
+                \"key\": {\"id\": 12}, \"set\": {\"phone\": null}}]}
+
+Examples:
+  tabletist propose \"Bookshop · dev\" --json-stdin < proposal.json
+  tabletist proposal prop_0123456789abcdef0123456789abcdef --format json";
+
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \
 settings and asks the running Tabletist how many connections you may use. Exit codes: 0 \
 ready, 3 Tabletist unavailable (not running, or programmatic access off), 4 no connection \

@@ -237,7 +237,12 @@ impl Server {
 
 /// A refusal case: the statements that make its table, the table, the
 /// column set, and what the refusal must be.
-type Case = (Vec<String>, &'static str, &'static str, fn(&Refused) -> bool);
+type Case = (
+    Vec<String>,
+    &'static str,
+    &'static str,
+    fn(&Refused) -> bool,
+);
 
 const BOUNDS: Bounds = Bounds {
     rows: 100,

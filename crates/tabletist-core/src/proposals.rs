@@ -222,6 +222,28 @@ impl Proposals {
             .is_some_and(|allowed| allowed.allows(operation))
     }
 
+    /// Whether `operation` may be proposed on `object`, a table as the
+    /// catalog names it. An entry with its schema names that schema
+    /// exactly; one without names the table a request found in the
+    /// connection's own schema (`home`, where the request named none), and
+    /// no other. Names are the catalog's, compared exactly: an entry in
+    /// other letters allows nothing.
+    pub fn allows_resolved(
+        &self,
+        object: &tabletist_db::ObjectRef,
+        home: bool,
+        operation: Operation,
+    ) -> bool {
+        self.tables.iter().any(|allowed| {
+            allowed.allows(operation)
+                && allowed.table.name == object.name
+                && match &allowed.table.schema {
+                    Some(schema) => *schema == object.schema,
+                    None => home,
+                }
+        })
+    }
+
     /// Whether these ask nothing `other` does not give: each table's
     /// operations among its operations there, and each limit no higher.
     pub fn within(&self, other: &Self) -> bool {

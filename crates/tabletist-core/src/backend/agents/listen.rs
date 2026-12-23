@@ -444,7 +444,10 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         // app names MCP's crate, which a later release removes.
         endpoint::Client::Mcp => Box::pin(tabletist_mcp::serve(server, stream, origin)).await,
         endpoint::Client::Cli => {
-            let revision = reply.revision.unwrap_or(1);
+            // A greeting said its revision from revision 3 on: one that
+            // says none is of revision 2 at most, which asks for
+            // `status` and `search`, and is served as 2.
+            let revision = reply.revision.unwrap_or(2);
             Box::pin(server.serve_cli_at(stream, origin, revision)).await;
         }
     }

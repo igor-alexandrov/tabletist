@@ -611,6 +611,8 @@ fn the_commands_are_listed_and_query_says_its_inputs() {
         "mcp",
         "queries",
         "run",
+        "propose",
+        "proposal",
     ] {
         assert!(said.contains(command), "{command}: {said}");
     }
@@ -712,7 +714,9 @@ fn help_as_json_needs_no_app() {
         .iter()
         .map(|command| command["name"].as_str().unwrap())
         .collect();
-    for name in ["search", "doctor", "query", "mcp", "queries", "run"] {
+    for name in [
+        "search", "doctor", "query", "mcp", "queries", "run", "propose", "proposal",
+    ] {
         assert!(names.contains(&name), "{names:?}");
     }
     let run = help["commands"]
@@ -736,7 +740,21 @@ fn help_as_json_needs_no_app() {
             .unwrap()
             .starts_with("tabletist run")
     );
-    for command in ["query", "describe", "search", "queries", "run"] {
+    let propose = help["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "propose")
+        .unwrap();
+    assert!(
+        propose["examples"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("tabletist propose")
+    );
+    for command in [
+        "query", "describe", "search", "queries", "run", "propose", "proposal",
+    ] {
         let output = tabletist()
             .args(["help", command, "--json"])
             .output()
@@ -911,7 +929,7 @@ fn each_shell_gets_its_completions() {
         let script = String::from_utf8_lossy(&output.stdout);
         assert!(script.contains(says), "{shell}");
         assert!(script.contains("query"), "{shell}");
-        for command in ["queries", "run", "params-stdin"] {
+        for command in ["queries", "run", "params-stdin", "propose", "json-stdin"] {
             assert!(script.contains(command), "{shell}: {command}");
         }
     }
@@ -1119,6 +1137,180 @@ mod command_line {
         }
     }
 
+    /// The app serving a Bookshop on which programs may propose updates
+    /// to `orders`, and the database's file.
+    fn proposing() -> (Served, PathBuf) {
+        use tabletist::proposals::{AllowedTable, Limits, Operation, Proposals};
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("shop.db");
+        tabletist_db::fixtures::write_sqlite_bookshop(&database).unwrap();
+        let connection = SavedConnection {
+            id: ConnectionId("shop".into()),
+            name: "Bookshop".into(),
+            group: None,
+            environment: Environment::Dev,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: ConnectSpec::sqlite(&database),
+            agents: Agents {
+                access: AgentAccess::Read,
+                ..Agents::default()
+            },
+        };
+        let mut connections = agentable(&[connection]);
+        connections[0].writable = true;
+        connections[0].proposals = Some(Proposals {
+            tables: vec![AllowedTable {
+                table: "main.orders".parse().unwrap(),
+                operations: vec![Operation::Update],
+            }],
+            limits: Limits::default(),
+        });
+        (
+            Served::serving(dir, connections, Vec::new(), Default::default()),
+            database,
+        )
+    }
+
+    /// The database's file, and any journal beside it, byte for byte: a
+    /// write of any kind changes it.
+    fn orders(database: &std::path::Path) -> Vec<Option<Vec<u8>>> {
+        ["", "-journal", "-wal"]
+            .iter()
+            .map(|suffix| {
+                let mut name = database.as_os_str().to_owned();
+                name.push(suffix);
+                std::fs::read(PathBuf::from(name)).ok()
+            })
+            .collect()
+    }
+
+    fn propose(served: &Served, proposal: &str, format: &str) -> Output {
+        let mut child = served
+            .command(&[
+                "propose",
+                "Bookshop · dev",
+                "--json-stdin",
+                "--format",
+                format,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(proposal.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    const PHONE: &str = r#"{"reason": "Clear the phone of order 12",
+        "changes": [{"op": "update", "table": "orders", "key": {"id": 12}, "set": {"phone": null}}]}"#;
+
+    /// A proposal sent by the command line writes nothing, waits for the
+    /// person, and is told by a later invocation as it stands.
+    #[test]
+    fn a_proposal_writes_nothing_and_is_told_by_a_later_command() {
+        let (served, database) = proposing();
+        let before = orders(&database);
+        let output = propose(&served, PHONE, "json");
+        let told = json_of(&output);
+        assert_eq!(told["status"], "pending");
+        assert_eq!(told["connection"], "Bookshop · dev");
+        assert_eq!(told["impact"], json!({"operation": "update", "rows": 1}));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            said.contains(tabletist::cli::output::NOTHING_WRITTEN),
+            "{said}"
+        );
+        assert_eq!(orders(&database), before);
+        let id = told["proposal"].as_str().unwrap();
+        assert!(id.starts_with("prop_"), "{id}");
+        let later = json_of(&served.run(&["proposal", id, "--format", "json"]));
+        assert_eq!(later["proposal"], id);
+        assert_eq!(later["status"], "pending");
+        assert_eq!(later["created_at"], told["created_at"]);
+        // As a line for a person, too.
+        let table = served.run(&["proposal", id, "--format", "table"]);
+        assert!(table.status.success());
+        assert!(String::from_utf8_lossy(&table.stdout).contains("pending"));
+        assert_eq!(orders(&database), before);
+        // Nothing of what was proposed is in the log.
+        let logged = format!("{:?}", served.logged(2));
+        for never in ["Clear the phone", "orders", "phone", "\"12\""] {
+            assert!(!logged.contains(never), "{never}: {logged}");
+        }
+    }
+
+    /// Each refusal ends with its code: a mistake in the proposal before
+    /// anything is sent, the app's refusals as it says them.
+    #[test]
+    fn a_refused_proposal_ends_with_its_code() {
+        let (served, database) = proposing();
+        let before = orders(&database);
+        let code_of = |output: &Output| {
+            let error: Value = serde_json::from_slice(&output.stderr)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+            (
+                output.status.code(),
+                error["error"]["code"].as_str().unwrap().to_owned(),
+            )
+        };
+        // Read and checked here: never sent.
+        for (proposal, exit, code) in [
+            ("not json", 2, "invalid_arguments"),
+            (r#"{"reason": "", "changes": []}"#, 2, "invalid_arguments"),
+            (
+                r#"{"reason": "x", "sql": "UPDATE orders SET phone = NULL"}"#,
+                2,
+                "not_supported",
+            ),
+        ] {
+            let output = propose(&served, proposal, "json");
+            assert_eq!(
+                code_of(&output),
+                (Some(exit), code.to_owned()),
+                "{proposal}"
+            );
+            assert!(output.stdout.is_empty());
+        }
+        // The app's.
+        let unknown_row = PHONE.replace("12", "999999");
+        assert_eq!(
+            code_of(&propose(&served, &unknown_row, "json")),
+            (Some(4), "unknown_row".to_owned())
+        );
+        let customers = PHONE.replace("\"orders\"", "\"customers\"");
+        assert_eq!(
+            code_of(&propose(&served, &customers, "json")),
+            (Some(5), "proposals_off".to_owned())
+        );
+        let unknown = served.run(&[
+            "proposal",
+            "prop_0123456789abcdef0123456789abcdef",
+            "--format",
+            "json",
+        ]);
+        assert_eq!(code_of(&unknown), (Some(4), "unknown_proposal".to_owned()));
+        assert_eq!(orders(&database), before);
+    }
+
+    /// A connection the person reads but grants no proposals on: refused.
+    #[test]
+    fn a_connection_without_proposals_refuses_them() {
+        let served = Served::start();
+        let output = propose(&served, PHONE, "json");
+        assert_eq!(output.status.code(), Some(5));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "proposals_off");
+    }
+
     fn json_of(output: &Output) -> Value {
         assert!(
             output.status.success(),
@@ -1304,7 +1496,11 @@ mod command_line {
         assert_eq!(report["status"], "ready", "{report}");
         assert_eq!(report["app"]["connections"], 1);
         assert_eq!(report["app"]["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(report["revision"], 3, "published queries came at 3");
+        assert_eq!(
+            report["revision"],
+            tabletist_access::wire::REVISION,
+            "the protocol's revision now"
+        );
         assert!(report["actions"].as_array().unwrap().is_empty());
         std::thread::sleep(Duration::from_millis(200));
         let path = served.dir.path().join("agents.sqlite3");
@@ -2230,7 +2426,7 @@ mod command_line {
             // The doctor counts both, for this command line.
             let doctor = json_of(&served.run(&["doctor", "--format", "json"]));
             assert_eq!(doctor["app"]["connections"], 2, "{doctor}");
-            assert_eq!(doctor["revision"], 3);
+            assert_eq!(doctor["revision"], tabletist_access::wire::REVISION);
         }
 
         #[test]
