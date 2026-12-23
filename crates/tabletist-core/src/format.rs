@@ -242,6 +242,12 @@ fn is_hidden(character: char) -> bool {
         )
 }
 
+/// Whether `character` draws nothing, or changes how the text around it
+/// is drawn: what [`escape_hidden`] writes out.
+pub fn is_hidden_char(character: char) -> bool {
+    is_hidden(character)
+}
+
 fn push_escaped(out: &mut String, character: char) {
     let _ = write!(out, "<U+{:04X}>", u32::from(character));
 }

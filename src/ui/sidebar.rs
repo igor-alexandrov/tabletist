@@ -210,6 +210,9 @@ pub struct Around {
     pub show_system: bool,
     /// What the Agents entry says, where it has one.
     pub agents: Option<AgentsHere>,
+    /// How many proposed changes wait for the person: said by the Agents
+    /// entry before anything else, never by taking the keyboard.
+    pub waiting: usize,
     /// Quick open shows: the find button is lit.
     pub quick_open: bool,
     /// The connection's saved queries, listed under the tree: none where
@@ -236,6 +239,7 @@ pub fn show(
     let Around {
         show_system,
         agents,
+        waiting,
         quick_open,
         queries,
     } = around;
@@ -596,7 +600,7 @@ pub fn show(
                         ui,
                         full,
                         tab,
-                        (here, key, agents_front, above),
+                        (here, key, agents_front, above, waiting),
                         skin,
                         &mut actions,
                     );
@@ -605,7 +609,8 @@ pub fn show(
                 let keys = (&sql_key, &history_key, history_front);
                 sql_button(ui, full, tab, keys, skin, &mut actions);
                 if let Some((here, key)) = &agents {
-                    agents_button(ui, full, tab, (here, key, agents_front), skin, &mut actions);
+                    let entry = (here, key, agents_front, waiting);
+                    agents_button(ui, full, tab, entry, skin, &mut actions);
                 }
             }
             if lit {
@@ -769,6 +774,20 @@ pub(super) fn agents_said(
     (said, color, matches!(here, AgentsHere::Connected { .. }))
 }
 
+/// What the Agents entry says while proposed changes wait: their count,
+/// in the warning colour, before whoever is here.
+fn waiting_said(
+    waiting: usize,
+    palette: &Palette,
+    locale: Locale,
+) -> Option<(String, egui::Color32, bool)> {
+    (waiting > 0).then(|| {
+        let said = crate::i18n::ngettext(locale, "{n} waiting", "{n} waiting", waiting)
+            .replace("{n}", &waiting.to_string());
+        (said, palette.warning, true)
+    })
+}
+
 /// The dot that leads an agent's name: painted, as not every face has
 /// the glyph. Its right edge at `right`.
 fn agent_dot(ui: &egui::Ui, right: f32, y: f32, color: egui::Color32) {
@@ -782,7 +801,7 @@ fn agents_button(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front): (&crate::model::AgentsHere, &Written, bool),
+    (here, key, front, waiting): (&crate::model::AgentsHere, &Written, bool, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
@@ -792,7 +811,8 @@ fn agents_button(
         vec2(full.width() - 24.0, 34.0),
     );
     let label = gettext(locale, "Agents");
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let read = format!("{label}, {said}");
     let response = ButtonSpec::new(&label)
         .label(&read)
@@ -836,7 +856,7 @@ fn agents_line(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front, above): (&crate::model::AgentsHere, &Written, bool, f32),
+    (here, key, front, above, waiting): (&crate::model::AgentsHere, &Written, bool, f32, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
@@ -846,7 +866,8 @@ fn agents_line(
         vec2(full.width() - 16.0, 22.0),
     );
     let label = look.label(&gettext(locale, "Agents"));
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let response = ui.interact(rect, Id::unique(("agents-entry", tab.0)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}, {said}")));
     let fill = if front || response.hovered() {

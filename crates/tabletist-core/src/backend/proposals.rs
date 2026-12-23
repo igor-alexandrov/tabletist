@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use super::agents::Agentable;
 use super::lock;
 use crate::proposals::Proposals;
+use crate::proposals::review::{self, Card, Claimed, Review};
 use crate::proposals::state::Step;
 use crate::proposals::store::{Admission, Full, Refused as StoreRefused, Store, Submitted};
 
@@ -142,6 +143,8 @@ struct Kept {
     created: SystemTime,
     expires: SystemTime,
     rows: u64,
+    /// What the program called itself, for the person.
+    by: Option<Claimed>,
 }
 
 #[derive(Default)]
@@ -168,6 +171,9 @@ struct Shared {
     hooks: Mutex<Hooks>,
     /// [`WRITE_TIME`], or a test's.
     write_time: Mutex<Duration>,
+    /// Counted up by every step of any proposal's life: what the app's
+    /// inbox is told anew on.
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 /// The proposals actor. A clone is the same actor.
@@ -184,6 +190,7 @@ impl Default for Actor {
             log: Mutex::default(),
             hooks: Mutex::default(),
             write_time: Mutex::new(WRITE_TIME),
+            changes: tokio::sync::watch::channel(0).0,
         });
         // Expiry, as time passes, wherever there is a runtime to keep it.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -466,6 +473,13 @@ impl Actor {
             created,
             expires: created + Duration::from_secs(u64::from(limits.expiry_secs)),
             rows: held.plan.row_count() as u64,
+            by: match &held.by {
+                By::Program { agent, project, .. } => Some(Claimed {
+                    agent: agent.clone(),
+                    project: project.clone(),
+                }),
+                By::Desktop => None,
+            },
         };
         let by = held.by.clone();
         let connection = held.opened_for.id.0.clone();
@@ -570,12 +584,23 @@ impl Actor {
         })
     }
 
-    /// The person rejected it.
-    pub fn reject(&self, id: &ProposalId) -> Result<(), NotApproved> {
-        lock(&self.shared.state)
-            .store
-            .reject(id, Instant::now())
-            .map_err(not_approved)?;
+    /// The person rejected the proposal whose plan's digest they were
+    /// shown.
+    pub fn reject(&self, id: &ProposalId, digest: &str) -> Result<(), NotApproved> {
+        {
+            let mut state = lock(&self.shared.state);
+            if state
+                .store
+                .get(id)
+                .is_some_and(|entry| entry.digest != digest)
+            {
+                return Err(NotApproved::NotNow);
+            }
+            state
+                .store
+                .reject(id, Instant::now())
+                .map_err(not_approved)?;
+        }
         self.event(id, By::Desktop, Happened::Rejected, None, None);
         Ok(())
     }
@@ -888,6 +913,7 @@ impl Actor {
         rows_written: Option<u64>,
         outcome: Option<Outcome>,
     ) {
+        self.shared.changes.send_modify(|count| *count += 1);
         let Some(log) = lock(&self.shared.log).clone() else {
             return;
         };
@@ -943,12 +969,175 @@ impl Actor {
         Some((entry.plan.clone()?, entry.digest.clone()))
     }
 
+    /// Told of each step of any proposal's life, from now on.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.changes.subscribe()
+    }
+
+    /// Every proposal kept, the newest first, as the inbox lists them:
+    /// no value, no SQL.
+    pub fn cards(&self) -> Vec<Card> {
+        let state = lock(&self.shared.state);
+        let mut cards: Vec<Card> = state
+            .store
+            .entries()
+            .filter_map(|entry| card(entry, state.kept.get(&entry.id)?))
+            .collect();
+        cards.sort_by(|a, b| {
+            b.created
+                .cmp(&a.created)
+                .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+        });
+        cards
+    }
+
+    /// A pending proposal, whole, for the person to check: a copy, with
+    /// nothing of the connection but its name, its engine, the database
+    /// and role its preview read as, and its table. `None` once it is no
+    /// longer pending.
+    pub fn review_of(&self, id: &ProposalId) -> Option<Review> {
+        let (card, held) = {
+            let state = lock(&self.shared.state);
+            let entry = state.store.get(id)?;
+            if entry.status != Status::Pending {
+                return None;
+            }
+            (card(entry, state.kept.get(id)?)?, entry.plan.clone()?)
+        };
+        Some(reviewed(card, &held))
+    }
+
     /// Where `id` stands, for the app.
     pub fn status_now(&self, id: &ProposalId) -> Option<Status> {
         lock(&self.shared.state)
             .store
             .get(id)
             .map(|entry| entry.status)
+    }
+}
+
+/// The inbox's card of a proposal kept.
+fn card(entry: &crate::proposals::store::Entry<Held>, kept: &Kept) -> Option<Card> {
+    Some(Card {
+        id: entry.id.clone(),
+        digest: entry.digest.clone(),
+        connection: entry.connection.clone(),
+        connection_name: kept.connection.clone(),
+        environment: kept.served.environment.clone(),
+        table: kept.table.clone(),
+        operation: crate::proposals::Operation::Update,
+        rows: kept.rows,
+        status: entry.status,
+        outcome: entry.outcome.clone(),
+        rows_written: entry.rows_written,
+        created: kept.created,
+        expires: kept.expires,
+        by: kept.by.clone(),
+    })
+}
+
+/// The person's copy of `held`'s plan.
+fn reviewed(card: Card, held: &Held) -> Review {
+    let plan = &held.plan;
+    let seen = plan.seen();
+    let columns = plan
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(at, column)| review::Column {
+            name: column.name.clone(),
+            key: plan.key.contains(&column.name),
+            changed: plan
+                .rows
+                .iter()
+                .zip(&plan.after)
+                .any(|(before, after)| before.get(at) != after.get(at)),
+        })
+        .collect();
+    let rows = plan
+        .rows
+        .iter()
+        .zip(&plan.after)
+        .map(|(before, after)| review::Row {
+            before: before.clone(),
+            after: after.clone(),
+        })
+        .collect();
+    let value = |scalar: &plan::Scalar| match scalar {
+        plan::Scalar::Null => tabletist_db::Value::Null,
+        plan::Scalar::Int(number) => tabletist_db::Value::Int(*number),
+        plan::Scalar::Text(text) => tabletist_db::Value::Text(text.as_str().into()),
+    };
+    let pairs = |pairs: &[(String, plan::Scalar)]| {
+        pairs
+            .iter()
+            .map(|(column, scalar)| (column.clone(), value(scalar)))
+            .collect()
+    };
+    let sent = plan
+        .changes
+        .iter()
+        .map(|change| match change {
+            plan::Change::Update { key, set } => review::Sent {
+                key: pairs(key),
+                set: pairs(set),
+            },
+        })
+        .collect();
+    let statements = &plan.statements;
+    let of = |step: review::Step, sql: &tabletist_db::Sql| review::Statement {
+        step,
+        text: sql.text.clone(),
+        params: sql.params.clone(),
+    };
+    let mut ordered: Vec<review::Statement> = statements
+        .begin
+        .iter()
+        .map(|text| review::Statement {
+            step: review::Step::Begin,
+            text: text.clone(),
+            params: Vec::new(),
+        })
+        .collect();
+    ordered.extend(
+        statements
+            .lock
+            .iter()
+            .map(|sql| of(review::Step::Lock, sql)),
+    );
+    ordered.extend(
+        statements
+            .pins
+            .iter()
+            .map(|sql| of(review::Step::Check, sql)),
+    );
+    ordered.push(of(review::Step::Check, &statements.size));
+    ordered.push(of(review::Step::Reread, &statements.reread));
+    ordered.extend(
+        statements
+            .changes
+            .iter()
+            .map(|sql| of(review::Step::Write, sql)),
+    );
+    ordered.extend(
+        statements
+            .readback
+            .iter()
+            .map(|sql| of(review::Step::ReadBack, sql)),
+    );
+    Review {
+        target: review::Target {
+            engine: seen.engine.to_owned(),
+            database: seen.database,
+            role: seen.role,
+            table: plan.table.clone(),
+        },
+        card,
+        reason: held.reason.clone(),
+        columns,
+        rows,
+        sent,
+        statements: ordered,
     }
 }
 

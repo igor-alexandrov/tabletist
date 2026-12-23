@@ -57,6 +57,21 @@ fn servers() -> Vec<Server> {
     found
 }
 
+/// The user and the database a fixture's URL names.
+fn url_parts(url: &str) -> (String, String) {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (credentials, place) = rest.rsplit_once('@').unwrap_or(("", rest));
+    let user = credentials.split(':').next().unwrap_or_default().to_owned();
+    let database = place
+        .split_once('/')
+        .map_or("", |(_, path)| path)
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    (user, database)
+}
+
 enum Admin {
     Postgres(tokio_postgres::Client),
     MySql(mysql_async::Conn),
@@ -336,6 +351,26 @@ async fn a_preview_writes_nothing_and_an_approval_writes_exactly_what_was_review
         assert_eq!(dump(&server, &mut admin, table).await, before);
         assert_eq!(plan.row_count(), 2);
         assert_eq!(plan.table.name, table);
+        // What the review says it writes to: the database and the role
+        // the server named as it previewed, never what the URL claims.
+        let seen = plan.seen();
+        let (user, database) = url_parts(&server.url);
+        assert_eq!(
+            seen.database.as_deref(),
+            Some(database.as_str()),
+            "{:?}",
+            server.kind
+        );
+        let role = seen.role.unwrap_or_default();
+        assert!(role.starts_with(&user), "{:?}", server.kind);
+        match server.kind {
+            Kind::Postgres => assert_eq!(seen.engine, "PostgreSQL"),
+            Kind::MySql => assert!(
+                matches!(seen.engine, "MySQL" | "MariaDB"),
+                "{}",
+                seen.engine
+            ),
+        }
         for sql in &plan.statements.changes {
             assert!(
                 !sql.text.contains("deux") && !sql.text.contains("un'"),

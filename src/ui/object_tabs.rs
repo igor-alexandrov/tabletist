@@ -3,7 +3,7 @@
 
 use egui::{CornerRadius, Frame, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 
-use crate::i18n::gettext;
+use crate::i18n::{gettext, ngettext};
 use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{self, Action, ConnTabId, TabId, Workspace};
 use crate::style::Icon;
@@ -39,6 +39,7 @@ pub fn show(
     tab: ConnTabId,
     workspace: &Workspace,
     keymap: &Keymap,
+    waiting: usize,
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -74,9 +75,19 @@ pub fn show(
                 Kind::Sql,
                 false,
             ),
+            // With proposed changes waiting, how many: said, never raised.
             model::Tab::Agents(agents) => (
                 agents.id,
-                gettext(locale, "Agents").to_string(),
+                match waiting {
+                    0 => gettext(locale, "Agents").to_string(),
+                    _ => ngettext(
+                        locale,
+                        "Agents ({n} waiting)",
+                        "Agents ({n} waiting)",
+                        waiting,
+                    )
+                    .replace("{n}", &waiting.to_string()),
+                },
                 true,
                 Kind::Agents,
                 false,

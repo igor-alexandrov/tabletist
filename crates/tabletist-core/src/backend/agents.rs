@@ -377,6 +377,22 @@ pub enum AgentsCommand {
     /// Tells the person an agent connected, where the desktop takes a
     /// notification (Linux). Its Review is [`AgentsEvent::Reviewed`].
     Notify { summary: String, body: String },
+    /// The person opened the review of a pending proposal. Answered with
+    /// [`AgentsEvent::ProposalReview`].
+    ReviewProposal(tabletist_access::proposals::ProposalId),
+    /// The person approved, in the app, the plan of `id` whose digest
+    /// they were shown. No request a program sends becomes this. Answered
+    /// with [`AgentsEvent::ProposalAnswered`].
+    ApproveProposal {
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
+    /// The person rejected the proposal whose plan's digest they were
+    /// shown. Answered with [`AgentsEvent::ProposalAnswered`].
+    RejectProposal {
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
     /// Stops it: every session ends, and the connections are closed.
     /// Answered with [`AgentsEvent::Stopped`].
     Stop,
@@ -420,6 +436,29 @@ pub enum AgentsEvent {
         tested: CliTested,
         asked: u64,
     },
+    /// Every proposal kept, the newest first: said at the backend's start
+    /// and after each step of any one's life.
+    Proposals(Vec<crate::proposals::review::Card>),
+    /// The review of `id`; `None` where it is no longer pending.
+    ProposalReview {
+        id: tabletist_access::proposals::ProposalId,
+        review: Option<Box<crate::proposals::review::Review>>,
+    },
+    /// What came of the person's approval or rejection of `id`.
+    ProposalAnswered {
+        id: tabletist_access::proposals::ProposalId,
+        answer: Answered,
+    },
+}
+
+/// What the person's answer to a proposal came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// Approved: its write goes on.
+    Approved,
+    Rejected,
+    /// Not taken, and why.
+    NotTaken(super::proposals::NotApproved),
 }
 
 /// How many calls a page of the log holds.
@@ -465,6 +504,8 @@ pub(super) struct Agents {
     starting: Arc<tokio::sync::Mutex<()>>,
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
+    /// Tells the app of proposals as they change, from the first command.
+    proposals_told: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Agents {
@@ -475,11 +516,43 @@ impl Agents {
             turn: Arc::default(),
             starting: Arc::default(),
             log_days: Arc::default(),
+            proposals_told: None,
         }
     }
 
     pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
+        if self.proposals_told.is_none() {
+            let actor = self.gateway.proposals().clone();
+            self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
+        }
         match command {
+            AgentsCommand::ReviewProposal(id) => {
+                let review = self.gateway.proposals().review_of(&id).map(Box::new);
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalReview {
+                    id,
+                    review,
+                }));
+            }
+            AgentsCommand::ApproveProposal { id, digest } => {
+                let answer = match self.gateway.approve_proposal(&id, &digest) {
+                    Ok(()) => Answered::Approved,
+                    Err(why) => Answered::NotTaken(why),
+                };
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
+                    id,
+                    answer,
+                }));
+            }
+            AgentsCommand::RejectProposal { id, digest } => {
+                let answer = match self.gateway.proposals().reject(&id, &digest) {
+                    Ok(()) => Answered::Rejected,
+                    Err(why) => Answered::NotTaken(why),
+                };
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
+                    id,
+                    answer,
+                }));
+            }
             AgentsCommand::Policy {
                 connections,
                 offered,
@@ -709,6 +782,26 @@ fn listening(
     match endpoint {
         Some(_) => Err("agents cannot reach Tabletist on this system".into()),
         None => Ok(()),
+    }
+}
+
+/// Tells the app of every proposal kept, now and after each step of any
+/// one's life, for as long as the backend runs.
+async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
+    let mut changes = actor.changes();
+    // None at the start is what the app knows already: nothing is said
+    // until there is something, and from then on each change.
+    let mut told = false;
+    loop {
+        changes.mark_unchanged();
+        let cards = actor.cards();
+        if told || !cards.is_empty() {
+            told = true;
+            outbox.emit(super::Event::Agents(AgentsEvent::Proposals(cards)));
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
     }
 }
 

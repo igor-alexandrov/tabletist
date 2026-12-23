@@ -261,6 +261,70 @@ pub fn limits(locale: crate::i18n::Locale, rows: u64, secs: u64) -> String {
         .replace("{secs}", &crate::i18n::number(locale, secs))
 }
 
+/// The connections whose files ask programs to propose more than was
+/// confirmed: each says so, and its Review… opens the confirmation that
+/// alone keeps it. Keep all and Turn off leave them as they are.
+fn proposals_rows(
+    ui: &mut egui::Ui,
+    proposals: &[ConnectionId],
+    saved: &[SavedConnection],
+    skin: Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let Skin {
+        look,
+        palette,
+        locale,
+    } = skin;
+    let names = crate::backend::agent_names(saved);
+    for id in proposals {
+        let Some((saved, name)) = saved.iter().zip(&names).find(|(saved, _)| saved.id == *id)
+        else {
+            continue;
+        };
+        let Some(asked) = &saved.agents.proposals else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            let room = (ui.available_width() - KEEP_ROOM).max(80.0);
+            let title = gettext(locale, "{name} · Proposed changes").replace("{name}", name);
+            Text::one(look, widgets::body(look), &title, palette.text)
+                .wrap(room)
+                .layout(ui.ctx())
+                .label(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let review = gettext(locale, "Review…");
+                if widgets::button(ui, &review, look)
+                    .on_hover_text(gettext(
+                        locale,
+                        "Programs may propose changes only once you confirm them here.",
+                    ))
+                    .clicked()
+                {
+                    actions.push(Action::ConfirmProposals(id.clone()));
+                }
+            });
+        });
+        let small = widgets::secondary(look);
+        let mut lines = crate::ui::propose_confirm::table_lines(locale, asked);
+        lines.push(crate::ui::propose_confirm::limits_line(locale, asked));
+        lines.push(
+            gettext(
+                locale,
+                "Needs its own confirmation: Keep all does not keep it.",
+            )
+            .into_owned(),
+        );
+        for line in lines {
+            Text::one(look, small, &line, palette.secondary)
+                .wrap(ui.available_width())
+                .layout(ui.ctx())
+                .label(ui);
+        }
+        ui.add_space(10.0);
+    }
+}
+
 /// What a row's Keep button takes of its width, with its gap.
 const KEEP_ROOM: f32 = 96.0;
 
@@ -271,6 +335,7 @@ pub fn show(
     held: &[Raised],
     saved: &[SavedConnection],
     record: &crate::approvals::Record,
+    proposals: &[ConnectionId],
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -291,7 +356,8 @@ pub fn show(
         widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
         ui.add_space(8.0);
         let width = ui.available_width();
-        let lead = if held.is_empty() {
+        let nothing = held.is_empty() && proposals.is_empty();
+        let lead = if nothing {
             gettext(locale, "Nothing is waiting for your approval.")
         } else {
             gettext(
@@ -381,6 +447,7 @@ pub fn show(
                     }
                     ui.add_space(10.0);
                 }
+                proposals_rows(ui, proposals, saved, skin, &mut actions);
             });
         ui.add_space(12.0);
         let (later, off, all) = (
@@ -388,7 +455,7 @@ pub fn show(
             gettext(locale, "Turn off"),
             gettext(locale, "Keep all"),
         );
-        let buttons = if held.is_empty() {
+        let buttons = if nothing {
             vec![ButtonSpec::new(&later).primary()]
         } else {
             vec![

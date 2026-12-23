@@ -754,3 +754,72 @@ fn each_part_of_the_target_moves_its_digest() {
     let base_digest = digest(&base);
     assert!(!base_digest.contains("a.sqlite3"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_desktop_is_told_each_change_and_reviews_only_what_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let served = served(&path);
+    let gateway = gateway(&served);
+    let actor = gateway.proposals();
+    let mut changes = actor.changes();
+    let told = propose(&gateway, &phones_off()).await.unwrap();
+    let id = id_of(&told);
+    assert!(changes.has_changed().unwrap(), "an arrival is told");
+    changes.borrow_and_update();
+    let cards = actor.cards();
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card.id, id);
+    assert_eq!(card.rows, 2);
+    assert_eq!(card.status, Status::Pending);
+    assert_eq!(card.table.name, "orders");
+    // Its Debug says counts, never a value or the reason.
+    let debug = format!("{card:?}");
+    assert!(
+        !debug.contains("orders") && !debug.contains("Phones"),
+        "{debug}"
+    );
+    let review = actor
+        .review_of(&id)
+        .expect("a pending proposal is reviewed");
+    assert_eq!(review.card.digest, digest_of(&gateway, &id));
+    assert_eq!(review.reason, "Phones of closed orders");
+    assert_eq!(review.target.engine, "SQLite");
+    assert_eq!(
+        review.target.database.as_deref(),
+        Some(path.to_str().unwrap())
+    );
+    assert_eq!(review.rows.len(), 2);
+    assert_eq!(review.sent.len(), 2);
+    // What will run, in order, each statement with its values.
+    let writes: Vec<_> = review
+        .statements
+        .iter()
+        .filter(|statement| statement.step == crate::proposals::review::Step::Write)
+        .collect();
+    assert_eq!(writes.len(), 2);
+    assert!(writes.iter().all(|write| write.text.starts_with("UPDATE")));
+    assert!(writes.iter().all(|write| !write.params.is_empty()));
+    let debug = format!("{review:?}");
+    assert!(
+        !debug.contains("Phones") && !debug.contains("UPDATE"),
+        "{debug}"
+    );
+    // A rejection of another plan than the one shown takes nothing.
+    assert_eq!(
+        actor.reject(&id, "not the plan shown"),
+        Err(NotApproved::NotNow)
+    );
+    assert_eq!(actor.status_now(&id), Some(Status::Pending));
+    actor.reject(&id, &review.card.digest).unwrap();
+    assert!(changes.has_changed().unwrap(), "a rejection is told");
+    assert_eq!(actor.status_now(&id), Some(Status::Rejected));
+    assert_eq!(actor.cards()[0].status, Status::Rejected);
+    // Finished, its rows and statements are no longer given.
+    assert!(actor.review_of(&id).is_none());
+    assert_eq!(
+        phones(&path),
+        phones(&bookshop(tempfile::tempdir().unwrap().path()))
+    );
+}

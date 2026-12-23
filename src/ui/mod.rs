@@ -9,12 +9,18 @@ pub mod agent_access;
 pub mod agents;
 pub mod ask;
 pub mod notes;
+pub mod proposals;
+pub mod propose_confirm;
 pub mod queries;
 // Where agents can reach the app: elsewhere nothing of them shows, which
 // the last test of `agents` holds.
 #[cfg(test)]
 #[cfg(any(unix, windows))]
 mod agents_tests;
+#[cfg(test)]
+mod proposals_tests;
+#[cfg(test)]
+mod propose_grant_tests;
 // Settings › Agents, which is listed where agents can reach the app.
 #[cfg(test)]
 mod access_review_tests;
@@ -425,13 +431,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if matches!(app.dialog, Some(Dialog::AccessReview)) {
         let held = app.held_shown();
         let pinned = app.review_connections();
+        let proposals = app.proposals_held();
         let asked = access_review::show(
             &ui.ctx().clone(),
             paint,
             &held,
             &pinned,
             &app.approvals.record,
+            &proposals,
         );
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ConfirmProposals(confirm)) = &app.dialog {
+        let asked = propose_confirm::show(&ui.ctx().clone(), paint, confirm);
         app.actions.extend(asked);
     }
     settings::show(app, &ui.ctx().clone());

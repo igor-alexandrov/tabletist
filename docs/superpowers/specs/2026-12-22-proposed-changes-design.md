@@ -816,3 +816,49 @@ anywhere but the desktop.
     `proposals_off` (or `cancelled`), never what it read. Status is decided
     under the policy's lock. A proposal session that does not open is
     logged by a code alone, never by its words.
+37. **The inbox is a Proposals view in the Agents tab** (Activity,
+    Proposals, Log), not Settings › Agents › Proposals: the review needs
+    the room of a tab, and the Agents tab is where programs' work is
+    shown already. The keymap's Show proposals opens it in both looks
+    (⌥⇧⌘P, `:proposals`, and `p` in the Agents tab). The actions carry the
+    tab they act in: `OpenProposal { tab, id }` (no id for the list),
+    `CheckProposal`, `ApproveProposal` and `RejectProposal`, each with the
+    id and the digest shown.
+38. **The indicator is the Agents tab's title and the sidebar's Agents
+    line**: "Agents (1 waiting)" on the tab and "1 waiting" beside the
+    sidebar's Agents, in both looks, stand for the status-bar line. The
+    status bar says the keys of the tab in front, which a fixed line would
+    crowd. Nothing is raised, focused or notified.
+39. **Rows are read as a list, one block a row**, not as a grid: each
+    block names the row's key and, column by column, its value before,
+    "→ changes to" and its value after, or "(unchanged)"; changed cells
+    are marked by those words as well as by colour. A screen reader reads
+    each block as one label, in order. Every hidden or control character
+    is written out (`<U+202E>`), NULL is a word and text is quoted, and
+    nothing is cut.
+40. **Approve stays focusable while it waits**, saying why in its name
+    ("Approve and save. Tick the box first"), so that Tab goes box,
+    Approve, Reject in that order every time; pressed while it waits, it
+    does nothing. A screen reader's press counts as a deliberate press of
+    the box and of Approve (Approve still needs the box ticked and its
+    second); Enter, a held Space, typing and a press that began elsewhere
+    never do.
+41. **What the database said is shown by its code**, never its words: the
+    words can carry values from other rows.
+42. **The grant is edited in the connection editor** (Agents › Proposed
+    changes: tables typed with their schema, each operation ticked, none
+    by default, and the rows, waiting and expiry limits). Saving asks the
+    files for it and opens the confirmation; Cancel there leaves it held.
+    Review programmatic access lists a held ask with Review…, which opens
+    the same confirmation; Keep all and Turn off leave it as it is. The
+    byte limit is not edited: the confirmation shows it.
+43. **A save that asks less lowers the grant at once**: none asked
+    removes it (`Unpropose`), fewer tables or operations or lower limits
+    narrow it (`NarrowPropose`), so asking again needs the confirmation
+    again. The policy programs get drops it in the same frame, and the
+    actor revokes what was waiting under it.
+44. **The confirmation checks what it showed**: its button keeps exactly
+    the tables, operations and limits shown, and only while the files,
+    the environment and the writable state are still those; otherwise it
+    keeps nothing and shows them as they are now. Without the keyring it
+    says so and offers only Cancel.

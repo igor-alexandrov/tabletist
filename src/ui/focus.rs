@@ -640,6 +640,48 @@ fn halo_of(color: Color32) -> Color32 {
     color.gamma_multiply(0.25)
 }
 
+/// Whether the control of `response` was pressed on purpose this frame: a
+/// click of the pointer's primary button on it; Space, pressed anew (not
+/// a repeat) with no modifier, while it has the keyboard; or a screen
+/// reader's press of it. Enter never presses it, nor a held Space, nor a
+/// press that began elsewhere: for the controls that approve a write
+/// (spec §12 of the proposed changes). egui presses a focused control
+/// for Enter and Space itself, as a click with no pointer; such a click
+/// in a frame that has either key is the keyboard's, and only the fresh
+/// Space above counts.
+pub fn deliberate(ui: &Ui, response: &Response) -> bool {
+    if response.clicked_by(egui::PointerButton::Primary) {
+        return true;
+    }
+    let (enter, space, fresh_space) = ui.input(|input| {
+        let mut keys = (false, false, false);
+        for event in &input.events {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            {
+                match key {
+                    Key::Enter => keys.0 = true,
+                    Key::Space => {
+                        keys.1 = true;
+                        keys.2 |= !repeat && modifiers.is_none();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        keys
+    });
+    if response.has_focus() && fresh_space {
+        return true;
+    }
+    response.clicked() && !enter && !space
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

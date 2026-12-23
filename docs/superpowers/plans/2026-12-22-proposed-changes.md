@@ -158,24 +158,24 @@ Nothing reachable by programs.
 
 ## Batch 3: desktop inbox and review
 
-- [ ] **3.1 State and actions**: `App.proposals` from backend events;
+- [x] **3.1 State and actions**: `App.proposals` from backend events;
   `Action::OpenProposals`, `OpenProposal(id)`, `ApproveProposal { id,
   digest }`, `RejectProposal { id }`; views push actions only.
-- [ ] **3.2 Indicator** without focus. Test: arrival while the SQL editor
+- [x] **3.2 Indicator** without focus. Test: arrival while the SQL editor
   types leaves focus and caret.
-- [ ] **3.3 Inbox and review** (`src/ui/proposals.rs`, both looks): As
+- [x] **3.3 Inbox and review** (`src/ui/proposals.rs`, both looks): As
   sent, Rows (accessible read-only grid, before and after), What will run
   (the plan's own statements and values), target, reason quoted. Through
   `TextRole`s, `focus.rs`, gettext, keymap.
-- [ ] **3.4 Two deliberate acts**: the "I have checked the N rows above"
+- [x] **3.4 Two deliberate acts**: the "I have checked the N rows above"
   box, then Approve, armed one second after the last change; any change
   unticks; nothing focused on open; no Enter activation; no approving
   key. Tests: Enter does nothing; Approve disabled until ticked and
   armed; a status change unticks; Tab, Space, Tab, Space approves; typing
   elsewhere approves nothing.
-- [ ] **3.5 Outcomes** in place; stale offers no overwrite; history line
+- [x] **3.5 Outcomes** in place; stale offers no overwrite; history line
   without table, SQL or value.
-- [ ] **3.6 Grant confirmation**: the connection's Agents row and the
+- [x] **3.6 Grant confirmation**: the connection's Agents row and the
   "Let programs propose changes to these tables" confirmation (tables,
   operations, limits, environment, writable state); `Held::Propose` shown
   in Review programmatic access and never kept by Keep all. Tests: Keep

@@ -1,0 +1,301 @@
+//! Letting programs propose changes, from the desktop: the connection
+//! editor asks for it, its own confirmation alone keeps it, Keep all in
+//! Review programmatic access never does, and turning it off takes it
+//! from programs at once (spec §2, §3 and §12). In both looks.
+
+use crate::backend::{AgentsCommand, Command};
+use crate::connections::{AgentAccess, ConnectionId};
+use crate::model::{Action, Dialog};
+use crate::proposals::{AllowedTable, Limits, Operation, Proposals};
+use crate::testing::Harness;
+use crate::theme::Look;
+
+fn looks() -> [Look; 2] {
+    [Look::macos(), Look::omarchy()]
+}
+
+/// A writable dev SQLite connection programs may read, approved, in
+/// `look`: nothing proposed yet.
+fn readable(look: Look) -> (Harness, ConnectionId) {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    let mut saved = crate::testing::fixture_connection();
+    saved.read_only = Some(false);
+    saved.agents.access = AgentAccess::Read;
+    let id = saved.id.clone();
+    harness.app.connections.upsert(saved);
+    harness.app.settings.mcp_enabled = true;
+    harness.app.check_agents();
+    harness.app.serve_agents();
+    harness.settle();
+    let held = harness.app.held_shown();
+    harness.app.apply(Action::KeepAgentChanges(held));
+    harness.settle();
+    assert!(harness.app.held_shown().is_empty());
+    assert_eq!(
+        harness.app.approvals.authority(),
+        crate::approvals::Authority::Anchored
+    );
+    (harness, id)
+}
+
+fn orders() -> Proposals {
+    Proposals {
+        tables: vec![AllowedTable {
+            table: "main.orders".parse().unwrap(),
+            operations: vec![Operation::Update, Operation::Delete],
+        }],
+        limits: Limits::default(),
+    }
+}
+
+/// What programs may propose on `id` now, as the policy gives it.
+fn proposable(harness: &Harness, id: &ConnectionId) -> Option<Proposals> {
+    let (_, connections) = harness.app.agents_connections();
+    connections
+        .into_iter()
+        .find(|each| each.id == *id)
+        .and_then(|each| each.proposals)
+}
+
+/// The files ask for proposals on `id`, as a hand or a sync might.
+fn asked_outside(harness: &mut Harness, id: &ConnectionId) {
+    let mut saved = harness.app.connections.get(id).unwrap().clone();
+    saved.agents.proposals = Some(orders());
+    harness.app.connections.upsert(saved);
+    harness.app.check_agents();
+    harness.settle();
+}
+
+#[test]
+fn keep_all_never_keeps_what_programs_may_propose() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        assert_eq!(harness.app.proposals_held(), vec![id.clone()], "{name}");
+        assert_eq!(proposable(&harness, &id), None, "{name}");
+        harness.app.apply(Action::ReviewAccess);
+        harness.settle();
+        assert!(harness.has("Fixture · dev · Proposed changes"), "{name}");
+        assert!(harness.has("main.orders: update, delete"), "{name}");
+        assert!(
+            harness.has("Needs its own confirmation: Keep all does not keep it."),
+            "{name}"
+        );
+        harness.click("Keep all");
+        harness.settle();
+        assert_eq!(harness.app.proposals_held(), vec![id.clone()], "{name}");
+        assert_eq!(proposable(&harness, &id), None, "{name}");
+        assert!(
+            !harness.app.approvals.record.proposals.contains_key(&id.0),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_confirmation_lists_it_and_keeps_exactly_that() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        harness.app.apply(Action::ReviewAccess);
+        harness.click("Review…");
+        harness.settle();
+        assert!(
+            matches!(harness.app.dialog, Some(Dialog::ConfirmProposals(_))),
+            "{name}"
+        );
+        for said in [
+            "Let programs propose changes to these tables",
+            "Fixture · dev",
+            "dev",
+            "Yes: the connection is not read-only",
+            "main.orders: update, delete",
+            "At most 100 rows and 256 KB a proposal, 10 waiting at once, each expiring after 15 min",
+        ] {
+            assert!(harness.has(said), "{name}: {said}");
+        }
+        harness.click("Let programs propose");
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{name}");
+        let grant = harness.app.approvals.record.proposals.get(&id.0).cloned();
+        assert_eq!(grant.map(|grant| grant.proposals), Some(orders()), "{name}");
+        assert!(harness.app.proposals_held().is_empty(), "{name}");
+        assert_eq!(proposable(&harness, &id), Some(orders()), "{name}");
+    }
+}
+
+#[test]
+fn a_confirmation_of_what_changed_since_it_was_shown_keeps_nothing() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    // The files ask for inserts too while it is open.
+    let mut saved = harness.app.connections.get(&id).unwrap().clone();
+    saved.agents.proposals.as_mut().unwrap().tables[0].operations =
+        vec![Operation::Insert, Operation::Update, Operation::Delete];
+    harness.app.connections.upsert(saved);
+    harness.click("Let programs propose");
+    harness.settle();
+    assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
+    // Shown again as it is now, to be confirmed or not.
+    assert!(harness.has("main.orders: insert, update, delete"));
+}
+
+#[test]
+fn without_the_keyring_nothing_is_kept() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.approvals.session_only = true;
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    harness.settle();
+    assert!(harness.has(
+        "Proposed changes need the system keyring, which did not answer at the start. Nothing is kept."
+    ));
+    assert!(!harness.has("Let programs propose"));
+    harness.app.apply(Action::GrantProposals {
+        id: id.clone(),
+        proposals: orders(),
+    });
+    assert!(!harness.app.approvals.record.proposals.contains_key(&id.0));
+}
+
+#[test]
+fn the_editor_asks_for_it_and_save_opens_the_confirmation() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        harness.app.apply(Action::EditAgents {
+            conn: id.clone(),
+            allow: false,
+        });
+        harness.settle();
+        harness.click(&look.label("Let programs propose changes to these tables"));
+        harness.settle();
+        let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+            panic!("{name}: no editor");
+        };
+        assert!(form.proposals.on, "{name}");
+        form.proposals.typed = "main.orders".into();
+        harness.click(&look.label("Add table"));
+        harness.settle();
+        // Each operation is chosen, none is given by default.
+        harness.click("main.orders update");
+        harness.settle();
+        let Some(Dialog::Connection(form)) = &harness.app.dialog else {
+            panic!("{name}: no editor");
+        };
+        assert_eq!(
+            form.proposals.tables[0].operations,
+            vec![Operation::Update],
+            "{name}"
+        );
+        harness.app.apply(Action::SaveConnection { connect: false });
+        harness.settle();
+        assert!(
+            matches!(harness.app.dialog, Some(Dialog::ConfirmProposals(_))),
+            "{name}: {:?}",
+            harness.app.dialog.as_ref().map(std::mem::discriminant)
+        );
+        assert_eq!(
+            proposable(&harness, &id),
+            None,
+            "{name}: not until confirmed"
+        );
+        assert!(harness.has("main.orders: update"), "{name}");
+        harness.click("Let programs propose");
+        harness.settle();
+        let proposals = proposable(&harness, &id).expect("granted");
+        assert_eq!(
+            proposals.tables[0].operations,
+            vec![Operation::Update],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn turning_it_off_takes_it_from_programs_at_once() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        harness.app.apply(Action::ConfirmProposals(id.clone()));
+        harness.click("Let programs propose");
+        harness.settle();
+        assert!(proposable(&harness, &id).is_some(), "{name}");
+        harness.app.backend.sent.clear();
+        harness.app.apply(Action::EditAgents {
+            conn: id.clone(),
+            allow: false,
+        });
+        harness.settle();
+        harness.click(&look.label("Let programs propose changes to these tables"));
+        harness.settle();
+        harness.app.apply(Action::SaveConnection { connect: false });
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{name}");
+        assert_eq!(proposable(&harness, &id), None, "{name}");
+        assert!(
+            !harness.app.approvals.record.proposals.contains_key(&id.0),
+            "{name}"
+        );
+        // The policy programs get says so straight away: the backend
+        // revokes what waits on it.
+        let policy = harness
+            .app
+            .backend
+            .sent
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::Agents(AgentsCommand::Policy { connections, .. }) => {
+                    Some(connections.clone())
+                }
+                _ => None,
+            });
+        let policy = policy.expect("a policy was sent");
+        let it = policy
+            .iter()
+            .find(|each| each.id == id)
+            .expect("still readable");
+        assert!(it.proposals.is_none(), "{name}");
+        // Asked again, it needs its confirmation again.
+        asked_outside(&mut harness, &id);
+        assert_eq!(harness.app.proposals_held(), vec![id.clone()], "{name}");
+    }
+}
+
+#[test]
+fn a_table_without_its_schema_or_an_operation_is_refused_on_save() {
+    let (mut harness, id) = readable(Look::macos());
+    harness.app.apply(Action::EditAgents {
+        conn: id.clone(),
+        allow: false,
+    });
+    harness.settle();
+    let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+        panic!("no editor");
+    };
+    form.proposals.on = true;
+    form.proposals.typed = "orders".into();
+    harness.app.apply(Action::SaveConnection { connect: false });
+    let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+        panic!("the editor stays");
+    };
+    assert_eq!(
+        form.message.as_deref(),
+        Some("Name the table with its schema, as in public.orders.")
+    );
+    form.proposals.typed = "main.orders".into();
+    harness.app.apply(Action::SaveConnection { connect: false });
+    let Some(Dialog::Connection(form)) = &harness.app.dialog else {
+        panic!("the editor stays");
+    };
+    assert_eq!(
+        form.message.as_deref(),
+        Some("Tick at least one operation for each table programs may propose changes to.")
+    );
+}

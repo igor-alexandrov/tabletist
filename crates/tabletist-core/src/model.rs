@@ -954,6 +954,33 @@ pub enum Action {
         tab: ConnTabId,
         view: AgentsView,
     },
+    /// The Proposals view: open a proposal's review, or go back to the
+    /// list (`None`). Nothing is checked when a review opens.
+    OpenProposal {
+        tab: ConnTabId,
+        id: Option<tabletist_access::proposals::ProposalId>,
+    },
+    /// The open review's "I have checked the rows above", ticked or not,
+    /// for the plan whose digest the review shows.
+    CheckProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+        checked: bool,
+    },
+    /// Approve and save: taken only where the review of `id` with this
+    /// digest is open in `tab`, ticked, and armed.
+    ApproveProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
+    /// Reject the pending proposal shown with this digest.
+    RejectProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
     /// The Log view: every connection's calls, or this one's again.
     ToggleAgentsLogScope(ConnTabId),
     /// The Log view: read the page after the last call shown.
@@ -1077,6 +1104,13 @@ pub enum Action {
     KeepAgentChangesFromBar(Vec<crate::agents_shown::Raised>),
     /// Open Review programmatic access.
     ReviewAccess,
+    /// Opens the proposals confirmation of a connection.
+    ConfirmProposals(ConnectionId),
+    /// Keeps the proposals grant of `id`, exactly `proposals` as shown.
+    GrantProposals {
+        id: ConnectionId,
+        proposals: crate::proposals::Proposals,
+    },
     /// Save as query from the editor `id` of `tab`.
     SaveQueryAs(ConnTabId, TabId),
     /// Open the library query `query` of `tab`'s connection in an editor.
@@ -2476,6 +2510,8 @@ pub struct ConnectionForm {
     pub agents_loaded: Option<LoadedTables>,
     /// The table of Add table…'s list the keyboard is on, by its place.
     pub agents_table_pick: Option<usize>,
+    /// What programs may propose, as the person edits it here.
+    pub proposals: ProposalsEdit,
     /// Rows per answer, as typed.
     pub agents_rows: String,
     /// The statement's timeout in seconds, as typed.
@@ -2833,6 +2869,7 @@ impl Default for ConnectionForm {
             agents_table_focus: None,
             agents_loaded: None,
             agents_table_pick: None,
+            proposals: ProposalsEdit::of(None),
             agents_rows: crate::connections::Agents::default().rows.to_string(),
             agents_timeout: crate::connections::Agents::default()
                 .timeout_secs
@@ -3211,6 +3248,7 @@ impl ConnectionForm {
             agents_table_focus: None,
             agents_loaded: None,
             agents_table_pick: None,
+            proposals: ProposalsEdit::of(saved.agents.proposals.as_ref()),
             agents_rows: saved.agents.rows.to_string(),
             agents_timeout: saved.agents.timeout_secs.to_string(),
             show_agents: false,
@@ -3968,14 +4006,166 @@ impl ConnectionForm {
                 | Driver::BigQuery
                 | Driver::Redis => self.agents_masked.clone(),
             },
-            // The form does not edit them: what the connection asked is
-            // kept, on an engine that takes proposals, and dropped on one
-            // that takes none.
+            // As the person set them, on an engine that takes proposals;
+            // none on one that takes none.
             proposals: match self.driver {
-                Driver::Postgres | Driver::MySql | Driver::Sqlite => self.agents.proposals.clone(),
+                Driver::Postgres | Driver::MySql | Driver::Sqlite => self
+                    .proposals
+                    .to_saved()
+                    .map_err(|why| why.english().to_owned())?,
                 Driver::BigQuery | Driver::Files | Driver::Redis => None,
             },
         })
+    }
+}
+
+/// The connection editor's Proposed changes: whether programs may propose
+/// changes, to which tables, by which operations, within which limits.
+/// Saving it asks the files for it; programs get none of it until the
+/// person confirms it in its own dialog (spec §2 and §3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalsEdit {
+    pub on: bool,
+    /// Each with its operations, as ticked: none ticked is refused on save.
+    pub tables: Vec<crate::proposals::AllowedTable>,
+    /// The name being typed after Add table.
+    pub typed: String,
+    /// Why the name typed was not added.
+    pub error: Option<String>,
+    /// The limits, as typed.
+    pub rows: String,
+    pub pending: String,
+    pub expiry_minutes: String,
+    /// What the file asked when the dialog opened: the same on save keeps
+    /// what the file says then.
+    pub opened: Option<crate::proposals::Proposals>,
+}
+
+impl ProposalsEdit {
+    pub fn of(asked: Option<&crate::proposals::Proposals>) -> Self {
+        let limits = asked.map(|asked| asked.limits).unwrap_or_default();
+        Self {
+            on: asked.is_some(),
+            tables: asked.map(|asked| asked.tables.clone()).unwrap_or_default(),
+            typed: String::new(),
+            error: None,
+            rows: limits.rows.to_string(),
+            pending: limits.pending.to_string(),
+            expiry_minutes: (limits.expiry_secs / 60).to_string(),
+            opened: asked.cloned(),
+        }
+    }
+
+    /// Adds the table typed, with no operation ticked yet. `Err` says why
+    /// not, and keeps the name typed.
+    pub fn add_typed(&mut self) -> Result<(), String> {
+        let typed = self.typed.trim();
+        if typed.is_empty() {
+            return Ok(());
+        }
+        let table: tabletist_db::agent::TableName = match typed.parse() {
+            Ok(table) => table,
+            Err(why) => {
+                let why = format!("The table's name {why}.");
+                self.error = Some(why.clone());
+                return Err(why);
+            }
+        };
+        let why = if table.schema.is_none() {
+            Some(format!(
+                "Name the table with its schema, as in public.{}.",
+                table.name
+            ))
+        } else if self.tables.iter().any(|allowed| allowed.table == table) {
+            Some(format!("{table} is listed already."))
+        } else if self.tables.len() >= crate::proposals::MAX_TABLES {
+            Some(format!(
+                "Programs may propose changes to at most {} tables.",
+                crate::proposals::MAX_TABLES
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.error = Some(why.clone());
+            return Err(why);
+        }
+        self.tables.push(crate::proposals::AllowedTable {
+            table,
+            operations: Vec::new(),
+        });
+        self.typed.clear();
+        self.error = None;
+        Ok(())
+    }
+
+    /// Ticks or unticks `operation` on the table at `at`, keeping the
+    /// operations in their order.
+    pub fn set(&mut self, at: usize, operation: crate::proposals::Operation, on: bool) {
+        if let Some(allowed) = self.tables.get_mut(at) {
+            allowed.operations.retain(|each| *each != operation);
+            if on {
+                allowed.operations.push(operation);
+                allowed.operations.sort();
+            }
+        }
+    }
+
+    /// What the files are to ask: `None` while it is off.
+    pub fn to_saved(&self) -> Result<Option<crate::proposals::Proposals>, crate::i18n::Msgid> {
+        use crate::i18n::msgid;
+        use crate::proposals::{Limits, MAX_EXPIRY_SECS, MAX_PENDING, MAX_ROWS, MIN_EXPIRY_SECS};
+        if !self.on {
+            return Ok(None);
+        }
+        if self.tables.is_empty() {
+            return Err(msgid(
+                "Add a table programs may propose changes to, or turn proposed changes off.",
+            ));
+        }
+        if self
+            .tables
+            .iter()
+            .any(|allowed| allowed.operations.is_empty())
+        {
+            return Err(msgid(
+                "Tick at least one operation for each table programs may propose changes to.",
+            ));
+        }
+        let within = |text: &str, least: u32, most: u32| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|number| (least..=most).contains(number))
+        };
+        let rows = within(&self.rows, 1, MAX_ROWS)
+            .ok_or(msgid("Rows per proposal is a number from 1 to 100."))?;
+        let pending = within(&self.pending, 1, MAX_PENDING)
+            .ok_or(msgid("Waiting at once is a number from 1 to 10."))?;
+        let minutes = within(
+            &self.expiry_minutes,
+            MIN_EXPIRY_SECS / 60,
+            MAX_EXPIRY_SECS / 60,
+        )
+        .ok_or(msgid("Expires after is a number of minutes from 1 to 60."))?;
+        let limits = Limits {
+            rows,
+            pending,
+            expiry_secs: minutes * 60,
+            ..self
+                .opened
+                .as_ref()
+                .map(|opened| opened.limits)
+                .unwrap_or_default()
+        };
+        let proposals = crate::proposals::Proposals {
+            tables: self.tables.clone(),
+            limits,
+        };
+        proposals.check().map_err(|_| {
+            msgid("Programs may propose changes to these tables only as the rules allow.")
+        })?;
+        Ok(Some(proposals))
     }
 }
 
@@ -4061,6 +4251,33 @@ pub struct PasswordPrompt {
     pub message: Option<String>,
 }
 
+/// What the proposals confirmation shows, as it was when it opened: the
+/// grant written is exactly this, or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalsConfirm {
+    pub id: ConnectionId,
+    /// As programs name it: "Bookshop · dev".
+    pub name: String,
+    pub environment: crate::env::Environment,
+    pub writable: bool,
+    pub proposals: crate::proposals::Proposals,
+    /// Why it cannot be kept now, where it cannot: said instead of the
+    /// button that keeps it.
+    pub refused: Option<ProposalsRefused>,
+}
+
+/// Why a proposals grant cannot be kept now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProposalsRefused {
+    /// The approvals are not anchored in the system keyring.
+    Keyring,
+    /// Programs may not read this connection (Read, approved), or not on
+    /// this engine.
+    NotRead,
+    /// Read-only, or labelled production.
+    NotWritable,
+}
+
 #[derive(Debug)]
 pub enum Dialog {
     Connection(Box<ConnectionForm>),
@@ -4074,6 +4291,9 @@ pub enum Dialog {
     /// Review programmatic access: what the files give programs that is
     /// not approved, to keep or turn off.
     AccessReview,
+    /// "Let programs propose changes to these tables": the one way a
+    /// proposals grant is kept (spec §3).
+    ConfirmProposals(Box<ProposalsConfirm>),
     /// Save as query, or a saved query's name, words and parameters.
     QueryDetails(Box<crate::queries::desk::QueryDetails>),
     /// A saved query's run form.
@@ -6569,9 +6789,11 @@ pub struct AgentsTab {
     /// and `enter` shows. Kept by id, since the list puts the session that
     /// called last first: a key lands on the session the person saw.
     pub selected: Option<String>,
-    /// Which of its two views shows.
+    /// Which of its views shows.
     pub view: AgentsView,
     pub log: AgentsLog,
+    /// The Proposals view's review.
+    pub proposals: ProposalsShown,
 }
 
 impl AgentsTab {
@@ -6581,16 +6803,69 @@ impl AgentsTab {
             selected: None,
             view: AgentsView::default(),
             log: AgentsLog::default(),
+            proposals: ProposalsShown::default(),
         }
     }
 }
 
-/// The Agents tab's two views: what agents do now, and what they did.
+/// The Agents tab's views: what agents do now, the changes programs
+/// propose, and what agents did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentsView {
     #[default]
     Activity,
+    Proposals,
     Log,
+}
+
+/// How long Approve and save waits after the review last changed (spec
+/// §12): a click meant for what was there before lands on nothing.
+pub const APPROVE_ARMS_AFTER: Duration = Duration::from_secs(1);
+
+/// The Proposals view of one Agents tab: which review is open, and what
+/// the person did in it. Everything is tied to the proposal's id and its
+/// plan's digest; any change of what the review shows unticks the box.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProposalsShown {
+    /// The review open, by id; `None`: the list.
+    pub open: Option<tabletist_access::proposals::ProposalId>,
+    /// The plan whose box is ticked: `(id, digest)`.
+    pub checked: Option<(tabletist_access::proposals::ProposalId, String)>,
+    /// When what the review shows last changed: opened, its status, the
+    /// review arriving, the box. Approve is armed [`APPROVE_ARMS_AFTER`]
+    /// later.
+    pub changed: Option<std::time::Instant>,
+    /// The open proposal's status as the review last showed it.
+    pub status: Option<tabletist_access::proposals::Status>,
+    /// What came of the person's last answer here, where it was not taken.
+    pub not_taken: Option<crate::backend::NotApproved>,
+}
+
+impl ProposalsShown {
+    /// Whether Approve and save may act for `(id, digest)` at `now`.
+    pub fn armed(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+        now: std::time::Instant,
+    ) -> bool {
+        let ticked = self
+            .checked
+            .as_ref()
+            .is_some_and(|(checked, shown)| checked == id && shown == digest);
+        ticked
+            && self.open.as_ref() == Some(id)
+            && self
+                .changed
+                .is_some_and(|changed| now.saturating_duration_since(changed) >= APPROVE_ARMS_AFTER)
+    }
+
+    /// What the review shows changed: the box unticks, and Approve waits
+    /// again.
+    pub fn changed(&mut self, now: std::time::Instant) {
+        self.checked = None;
+        self.changed = Some(now);
+    }
 }
 
 /// One of the Log view's filters, set.
@@ -6707,6 +6982,25 @@ pub struct AgentsState {
     /// The open sessions the person was told of: one notification for
     /// each session, not for each call.
     pub told: std::collections::BTreeSet<String>,
+    /// Every proposal the backend keeps, the newest first: no value, no
+    /// SQL.
+    pub proposals: Vec<crate::proposals::review::Card>,
+    /// The reviews the person opened, of pending proposals only: dropped
+    /// as each one stops pending.
+    pub reviews: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        Arc<crate::proposals::review::Review>,
+    >,
+}
+
+impl AgentsState {
+    /// How many proposals wait for the person.
+    pub fn waiting(&self) -> usize {
+        self.proposals
+            .iter()
+            .filter(|card| card.status == tabletist_access::proposals::Status::Pending)
+            .count()
+    }
 }
 
 /// How many calls the app keeps for the feed.

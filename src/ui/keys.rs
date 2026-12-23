@@ -1046,6 +1046,17 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if on(input, Command::ReviewAccess, Scope::Global).count > 0 {
             actions.push(Action::ReviewAccess);
         }
+        // The changes programs proposed, in the Agents tab: the key shows
+        // them and takes the keyboard nowhere near Approve.
+        if in_workspace
+            && crate::endpoint::AVAILABLE
+            && on(input, Command::ShowProposals, Scope::Global).count > 0
+        {
+            actions.push(Action::OpenProposal {
+                tab: active,
+                id: None,
+            });
+        }
         // Where agents can reach the app: nothing of them shows elsewhere.
         if in_workspace
             && crate::endpoint::AVAILABLE
@@ -4055,6 +4066,9 @@ fn letters(
             (Some(Command::OpenExportFolder), _) => actions.push(Action::RevealExport(None)),
             (Some(Command::ShowAgents), _) if crate::endpoint::AVAILABLE => {
                 actions.push(Action::ShowAgents(tab));
+            }
+            (Some(Command::ShowProposals), _) if crate::endpoint::AVAILABLE => {
+                actions.push(Action::OpenProposal { tab, id: None });
             }
             // The Agents tab's own letters, by the state it shows.
             (Some(Command::CopyAgentCommand), _) if agents_shows(app, tab, false) => {

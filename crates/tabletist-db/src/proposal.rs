@@ -275,10 +275,69 @@ impl PartialEq for ChangePlan {
     }
 }
 
+/// Where a plan writes, as its preview's session found it: what the
+/// person is shown as the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// The engine's name, as its makers write it.
+    pub engine: &'static str,
+    /// PostgreSQL's database, MySQL's (the table's schema), or the path
+    /// of SQLite's file.
+    pub database: Option<String>,
+    /// The role or account the write runs as; SQLite has none.
+    pub role: Option<String>,
+}
+
 impl ChangePlan {
     /// How many rows it writes.
     pub fn row_count(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The database and the role the preview read as, from the pins that
+    /// the write reads again and compares whole.
+    pub fn seen(&self) -> Seen {
+        let pinned = |at: usize, column: usize| -> Option<String> {
+            match self.statements.pinned.get(at)?.first()?.get(column)? {
+                Value::Text(text) => Some(text.to_string()),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Int(_)
+                | Value::Float(_)
+                | Value::Bytes(_) => None,
+            }
+        };
+        match self.dialect {
+            // 1: current_user, the database's OID, its name.
+            Dialect::Postgres => Seen {
+                engine: "PostgreSQL",
+                database: pinned(1, 2),
+                role: pinned(1, 0),
+            },
+            // 1: CURRENT_USER() first, then MySQL's server UUID, or
+            // MariaDB's server id and host name.
+            Dialect::MySql => Seen {
+                engine: match self.statements.pinned.get(1).and_then(|rows| rows.first()) {
+                    Some(row) if row.len() == 3 => "MariaDB",
+                    Some(_) | None => "MySQL",
+                },
+                database: Some(self.table.schema.clone()),
+                role: pinned(1, 0),
+            },
+            Dialect::Sqlite => Seen {
+                engine: "SQLite",
+                database: self
+                    .file
+                    .as_ref()
+                    .map(|file| file.path().display().to_string()),
+                role: None,
+            },
+            Dialect::BigQuery | Dialect::DuckDb => Seen {
+                engine: "",
+                database: None,
+                role: None,
+            },
+        }
     }
 
     /// The plan as canonical JSON, statements and values included: what

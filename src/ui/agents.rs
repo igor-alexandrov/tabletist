@@ -72,6 +72,15 @@ const SEGMENT: f32 = 64.0;
 const HEADER: f32 = 40.0;
 const STATUS: f32 = 33.0;
 
+/// The Proposals view of a tab not open yet: the list.
+static NONE_SHOWN: crate::model::ProposalsShown = crate::model::ProposalsShown {
+    open: None,
+    checked: None,
+    changed: None,
+    status: None,
+    not_taken: None,
+};
+
 /// What the Agents tab asks of the app, answered by its caller.
 pub struct Asked {
     /// Which state the tab shows.
@@ -91,6 +100,12 @@ pub struct Asked {
     pub selected: Option<String>,
     /// How many days the log keeps.
     pub log_days: u32,
+    /// Every proposal kept, and the reviews opened of pending ones.
+    pub proposals: Vec<crate::proposals::review::Card>,
+    pub reviews: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        std::sync::Arc<crate::proposals::review::Review>,
+    >,
 }
 
 /// Draws the Agents tab of the workspace `tab`, and returns what it asks
@@ -119,6 +134,8 @@ pub fn show(
         calls,
         selected,
         log_days,
+        proposals,
+        reviews,
     } = asked;
     let conn = workspace.conn_id.clone();
     // As the saved connection is, which the agent's session is opened as:
@@ -237,22 +254,40 @@ pub fn show(
             // look has `l`.
             let mut left = full.left() + 16.0;
             if !look.terminal {
-                let names = [gettext(locale, "Activity"), gettext(locale, "Log")];
+                let waiting = proposals
+                    .iter()
+                    .filter(|card| card.status == tabletist_access::proposals::Status::Pending)
+                    .count();
+                let proposals_name = match waiting {
+                    0 => gettext(locale, "Proposals").into_owned(),
+                    n => gettext(locale, "Proposals ({n})").replace("{n}", &n.to_string()),
+                };
+                let names = [
+                    gettext(locale, "Activity").into_owned(),
+                    proposals_name,
+                    gettext(locale, "Log").into_owned(),
+                ];
                 let parts = [
                     widgets::Segment::Text(&names[0]),
                     widgets::Segment::Text(&names[1]),
+                    widgets::Segment::Text(&names[2]),
                 ];
-                let chosen = usize::from(view == AgentsView::Log);
+                let chosen = match view {
+                    AgentsView::Activity => 0,
+                    AgentsView::Proposals => 1,
+                    AgentsView::Log => 2,
+                };
                 let place = Rect::from_min_size(
                     pos2(left, full.center().y - 12.0),
-                    vec2(2.0 * SEGMENT, 24.0),
+                    vec2(3.0 * SEGMENT + 20.0, 24.0),
                 );
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
                 let segment = vec2(SEGMENT, 24.0);
                 if let Some(index) =
                     widgets::segmented(&mut child, &parts, chosen, segment, None, &look, &palette)
                 {
-                    let view = [AgentsView::Activity, AgentsView::Log][index];
+                    let view =
+                        [AgentsView::Activity, AgentsView::Proposals, AgentsView::Log][index];
                     actions.push(Action::ShowAgentsView { tab, view });
                 }
                 left = child.min_rect().right().max(place.right()) + 12.0;
@@ -296,6 +331,16 @@ pub fn show(
             let rect = ui.max_rect();
             // The log, whatever the state: past calls stay readable with
             // the server off and access Off.
+            if view == AgentsView::Proposals {
+                let shown = super::proposals::Shown {
+                    cards: &proposals,
+                    reviews: &reviews,
+                    state: agents_tab.map_or(&NONE_SHOWN, |agents| &agents.proposals),
+                };
+                let asked = super::proposals::show(ui, rect, tab, &shown, (&look, &palette, locale));
+                actions.extend(asked);
+                return;
+            }
             if view == AgentsView::Log {
                 let days = log_days;
                 let keys = LogKeys {

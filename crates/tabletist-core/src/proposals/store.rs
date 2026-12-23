@@ -178,6 +178,11 @@ impl<P> Store<P> {
         self.epochs.get(connection).copied().unwrap_or(0)
     }
 
+    /// Every proposal kept, in no order.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry<P>> {
+        self.proposals.values()
+    }
+
     /// The proposal, while it is kept.
     pub fn get(&self, id: &ProposalId) -> Option<&Entry<P>> {
         self.proposals.get(id)

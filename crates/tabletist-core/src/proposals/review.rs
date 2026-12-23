@@ -1,0 +1,164 @@
+//! What the app is given of proposals (spec §12): copies made by the
+//! backend for the person's inbox and review, bounded, with no connection
+//! spec, secret, command line or held plan in them. A [`Card`] holds no
+//! value and no SQL; a [`Review`] holds what the person checks, and the app
+//! drops it once the proposal ends. `Debug` prints counts only.
+
+use std::time::SystemTime;
+
+use tabletist_access::proposals::{Outcome, ProposalId, Status};
+use tabletist_db::{ObjectRef, Value};
+
+use super::Operation;
+
+/// What a program said it is, never checked: shown as claimed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Claimed {
+    pub agent: String,
+    pub project: Option<String>,
+}
+
+impl std::fmt::Debug for Claimed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Claimed").finish_non_exhaustive()
+    }
+}
+
+/// One proposal, as the inbox lists it.
+#[derive(Clone, PartialEq)]
+pub struct Card {
+    pub id: ProposalId,
+    /// The digest of the plan the person is shown, and approves.
+    pub digest: String,
+    /// The saved connection's id.
+    pub connection: String,
+    /// The connection as programs call it.
+    pub connection_name: String,
+    /// Its environment's word, where it has one.
+    pub environment: Option<String>,
+    pub table: ObjectRef,
+    pub operation: Operation,
+    pub rows: u64,
+    pub status: Status,
+    pub outcome: Option<Outcome>,
+    pub rows_written: Option<u64>,
+    pub created: SystemTime,
+    pub expires: SystemTime,
+    /// `None`: no program's words are kept for it.
+    pub by: Option<Claimed>,
+}
+
+impl std::fmt::Debug for Card {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Card")
+            .field("status", &self.status)
+            .field("rows", &self.rows)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A column of the reviewed table.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    /// Part of the primary key.
+    pub key: bool,
+    /// Some row's value in it changes.
+    pub changed: bool,
+}
+
+/// One row: every column before, and after the change.
+#[derive(Clone, PartialEq)]
+pub struct Row {
+    pub before: Vec<Value>,
+    pub after: Vec<Value>,
+}
+
+/// One change as the program sent it.
+#[derive(Clone, PartialEq)]
+pub struct Sent {
+    pub key: Vec<(String, Value)>,
+    pub set: Vec<(String, Value)>,
+}
+
+/// What a statement of the plan is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Opens the transaction and sets its limits.
+    Begin,
+    /// Holds the table.
+    Lock,
+    /// Reads the table's identity and shape again, to compare.
+    Check,
+    /// Reads the rows again, to compare.
+    Reread,
+    /// Writes one row.
+    Write,
+    /// Reads a written row back.
+    ReadBack,
+}
+
+/// A statement the write runs, with the values bound to its placeholders.
+#[derive(Clone, PartialEq)]
+pub struct Statement {
+    pub step: Step,
+    pub text: String,
+    pub params: Vec<Value>,
+}
+
+/// Where the change is written.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Target {
+    /// The engine's name: PostgreSQL, MySQL or MariaDB, SQLite.
+    pub engine: String,
+    /// The database the preview read, as its session named it.
+    pub database: Option<String>,
+    /// The role or account it writes as.
+    pub role: Option<String>,
+    pub table: ObjectRef,
+}
+
+/// A pending proposal, whole, for the person to check.
+#[derive(Clone, PartialEq)]
+pub struct Review {
+    pub card: Card,
+    /// The program's words.
+    pub reason: String,
+    pub target: Target,
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+    pub sent: Vec<Sent>,
+    pub statements: Vec<Statement>,
+}
+
+impl std::fmt::Debug for Review {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Review")
+            .field("card", &self.card)
+            .field("columns", &self.columns.len())
+            .field("rows", &self.rows.len())
+            .field("statements", &self.statements.len())
+            .finish_non_exhaustive()
+    }
+}
+
+// Events that carry these compare whole; a float that is not a number is
+// the database's, and compares unequal, as it reads.
+impl Eq for Card {}
+impl Eq for Review {}
+
+impl Review {
+    /// How many cells change, in all rows.
+    pub fn changed_cells(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|row| {
+                row.before
+                    .iter()
+                    .zip(&row.after)
+                    .filter(|(before, after)| before != after)
+                    .count()
+            })
+            .sum()
+    }
+}

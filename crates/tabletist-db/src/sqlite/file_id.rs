@@ -71,6 +71,11 @@ pub(crate) struct OpenedFile {
 }
 
 impl OpenedFile {
+    /// The path it was opened at.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The file `path` named before and after `connection` opened it and
     /// read from it, where it was the same one.
     pub(crate) fn of(

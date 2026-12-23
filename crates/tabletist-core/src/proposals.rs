@@ -13,6 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use tabletist_db::agent::TableName;
 
+pub mod review;
 pub mod state;
 pub mod store;
 

@@ -87,9 +87,10 @@ pub(super) fn pins(resolved: &Resolved) -> Vec<Sql> {
     vec![
         // 0: the name still resolves to the same table.
         sql(RESOLVE, by_name),
-        // 1: the session: its user and its database.
+        // 1: the session: its user and its database, by OID and name.
         sql(
-            "SELECT CAST(current_user AS pg_catalog.text), CAST(d.oid AS pg_catalog.text) \
+            "SELECT CAST(current_user AS pg_catalog.text), CAST(d.oid AS pg_catalog.text), \
+                    CAST(d.datname AS pg_catalog.text) \
              FROM pg_catalog.pg_database AS d WHERE d.datname = pg_catalog.current_database()",
             Vec::new(),
         ),
