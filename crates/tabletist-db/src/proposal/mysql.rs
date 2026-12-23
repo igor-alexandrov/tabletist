@@ -128,8 +128,15 @@ pub(super) async fn pins(
              ORDER BY c.CONSTRAINT_NAME"
         }
     };
-    let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
-                   SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
+    // The account as the grant lists name it, `'user'@'host'`, made by the
+    // server from CURRENT_USER(): split at its last `@`, since a host holds
+    // none and a user may. Compared byte for byte, as are the names below:
+    // the lists compare without regard to case, and a grant on `Orders`
+    // is not one on `orders`.
+    let grantee = "CAST(CONCAT('''', \
+                     SUBSTRING(CURRENT_USER(), 1, CHAR_LENGTH(CURRENT_USER()) \
+                       - CHAR_LENGTH(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)) - 1), \
+                     '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS BINARY)";
     // Whether a global grant may be revoked on one database: MySQL's
     // partial revokes, which it will not turn off while any account has
     // one. MariaDB has none.
@@ -190,13 +197,15 @@ pub(super) async fn pins(
             &format!(
                 "SELECT CAST(COUNT(*) AS CHAR), CAST({partial} AS CHAR) FROM ( \
                  SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
-                   WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                   WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
                      AND {partial} = 0 \
                  UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
-                   WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' AND TABLE_SCHEMA = ? \
+                   WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                     AND CAST(TABLE_SCHEMA AS BINARY) = CAST(? AS BINARY) \
                  UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
-                   WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
-                     AND TABLE_SCHEMA = ? AND TABLE_NAME = ?) AS g"
+                   WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                     AND CAST(TABLE_SCHEMA AS BINARY) = CAST(? AS BINARY) \
+                     AND CAST(TABLE_NAME AS BINARY) = CAST(? AS BINARY)) AS g"
             ),
             vec![schema(), schema(), name()],
         ),

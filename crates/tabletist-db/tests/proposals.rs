@@ -238,56 +238,76 @@ impl Server {
         }
     }
 
-    /// Whether the URL's user may see what a write needs: see
-    /// [`Server::unseen`].
-    async fn sees_metadata(&self, admin: &mut Admin) -> bool {
-        self.unseen(admin).await.is_none()
+    /// Whether the URL's user may see what a write on each of `tables`
+    /// needs: see [`Server::unseen`].
+    async fn sees_metadata(&self, admin: &mut Admin, tables: &[&str]) -> bool {
+        self.unseen(admin, tables).await.is_none()
     }
 
-    /// What keeps the URL's user from seeing what a write needs, as the
-    /// preview's refusal says it, where anything does: InnoDB's lists
-    /// without `PROCESS`; on a MySQL server with partial revokes on, the
-    /// database's triggers without `TRIGGER` on it (a global grant does
-    /// not count there). Nothing on PostgreSQL.
-    async fn unseen(&self, admin: &mut Admin) -> Option<&'static str> {
-        const GRANTEE: &str = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
-                               SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
+    /// What keeps the URL's user from seeing what a write on one of
+    /// `tables` (of the URL's database) needs, as the preview's refusal
+    /// says it, where anything does: InnoDB's lists without `PROCESS`; a
+    /// table's triggers without `TRIGGER` held directly on it, its
+    /// database or everything, the last not counting on a MySQL server
+    /// with partial revokes on. Asked as the preview's pin asks it: the
+    /// account split at its last `@`, and every name compared byte for
+    /// byte. Nothing on PostgreSQL.
+    async fn unseen(&self, admin: &mut Admin, tables: &[&str]) -> Option<&'static str> {
+        const GRANTEE: &str = "CAST(CONCAT('''', \
+             SUBSTRING(CURRENT_USER(), 1, CHAR_LENGTH(CURRENT_USER()) \
+               - CHAR_LENGTH(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)) - 1), \
+             '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS BINARY)";
         match self.kind {
             Kind::Postgres => None,
             Kind::MySql => {
                 let process = admin
                     .rows(&format!(
                         "SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES \
-                         WHERE PRIVILEGE_TYPE = 'PROCESS' AND GRANTEE = {GRANTEE}"
+                         WHERE PRIVILEGE_TYPE = 'PROCESS' AND CAST(GRANTEE AS BINARY) = {GRANTEE}"
                     ))
                     .await;
                 if process[0][0].as_deref() == Some("0") {
                     return Some("the table's identity and references need the PROCESS privilege");
                 }
                 let version = admin.rows("SELECT VERSION()").await;
-                if version[0][0]
+                let mariadb = version[0][0]
                     .as_deref()
-                    .is_some_and(|v| v.contains("MariaDB"))
-                {
-                    return None;
+                    .is_some_and(|version| version.contains("MariaDB"));
+                let partial = match mariadb {
+                    true => "0",
+                    false => "@@global.partial_revokes",
+                };
+                for table in tables {
+                    let held = admin
+                        .rows(&format!(
+                            "SELECT CAST(COUNT(*) AS CHAR), CAST({partial} AS CHAR) FROM ( \
+                             SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
+                               WHERE CAST(GRANTEE AS BINARY) = {GRANTEE} \
+                                 AND PRIVILEGE_TYPE = 'TRIGGER' AND {partial} = 0 \
+                             UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
+                               WHERE CAST(GRANTEE AS BINARY) = {GRANTEE} \
+                                 AND PRIVILEGE_TYPE = 'TRIGGER' \
+                                 AND CAST(TABLE_SCHEMA AS BINARY) = CAST(DATABASE() AS BINARY) \
+                             UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
+                               WHERE CAST(GRANTEE AS BINARY) = {GRANTEE} \
+                                 AND PRIVILEGE_TYPE = 'TRIGGER' \
+                                 AND CAST(TABLE_SCHEMA AS BINARY) = CAST(DATABASE() AS BINARY) \
+                                 AND CAST(TABLE_NAME AS BINARY) = CAST('{table}' AS BINARY)) AS g"
+                        ))
+                        .await;
+                    if held[0][0].as_deref() == Some("0") {
+                        return Some(match held[0][1].as_deref() {
+                            Some("0") => {
+                                "the table's triggers need the TRIGGER privilege to be seen"
+                            }
+                            _ => {
+                                "with partial revokes on, the table's triggers are seen only with \
+                                 TRIGGER granted on its database or on the table"
+                            }
+                        });
+                    }
                 }
-                let partial = admin
-                    .rows("SELECT CAST(@@global.partial_revokes AS CHAR)")
-                    .await;
-                if partial[0][0].as_deref() == Some("0") {
-                    return None;
-                }
-                let schema = admin
-                    .rows(&format!(
-                        "SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES \
-                         WHERE PRIVILEGE_TYPE = 'TRIGGER' AND GRANTEE = {GRANTEE} \
-                         AND TABLE_SCHEMA = DATABASE()"
-                    ))
-                    .await;
-                (schema[0][0].as_deref() == Some("0")).then_some(
-                    "with partial revokes on, the table's triggers are seen only with TRIGGER \
-                     granted on its database or on the table",
-                )
+                None
             }
         }
     }
@@ -375,7 +395,7 @@ async fn dump(server: &Server, admin: &mut Admin, table: &str) -> Vec<Vec<Option
 async fn ready(server: &Server, table: &str) -> Option<Admin> {
     let mut admin = server.admin().await;
     server.table(&mut admin, table).await;
-    let Some(unseen) = server.unseen(&mut admin).await else {
+    let Some(unseen) = server.unseen(&mut admin, &[table]).await else {
         return Some(admin);
     };
     assert_eq!(
@@ -1046,6 +1066,101 @@ async fn a_mysql_user_who_cannot_see_triggers_or_innodb_is_told_so() {
     }
 }
 
+/// The grant lists compare without regard to case, and a user's name may
+/// hold `@`: a `TRIGGER` granted on another table whose name differs only
+/// in case is not one on this table, and an account `'a@b'@'%'` is found
+/// by its whole name (`CURRENT_USER()` split at its last `@`).
+#[tokio::test]
+async fn a_trigger_grant_is_the_table_s_own_and_the_account_s_whole_name_s() {
+    for server in servers() {
+        if server.kind != Kind::MySql {
+            continue;
+        }
+        let table = "p_case";
+        let Some(mut admin) = ready(&server, table).await else {
+            continue;
+        };
+        let database = admin.rows("SELECT DATABASE()").await[0][0].clone().unwrap();
+        let (scheme, rest) = server.url.split_once("://").unwrap();
+        let (_, host) = rest.split_once('@').unwrap();
+        let preview_as = async |url: &str| {
+            let conn = server.connect_at(url, Access::ReadOnly).await;
+            let hidden = conn
+                .agent_hidden(&Sources::person(Tables::All, Vec::new()))
+                .await
+                .unwrap();
+            preview(
+                &conn,
+                &Proposal::Changes(relabel(&server, table)),
+                &hidden,
+                &any_table,
+                BOUNDS,
+            )
+            .await
+            .err()
+        };
+        // Names differ only in case only where the server keeps them as
+        // written.
+        let kept_as_written = admin
+            .rows("SELECT CAST(@@lower_case_table_names AS CHAR)")
+            .await[0][0]
+            .as_deref()
+            == Some("0");
+        if kept_as_written {
+            let other = "P_CASE";
+            admin
+                .exec(&[
+                    &format!("DROP TABLE IF EXISTS `{other}`"),
+                    &format!("CREATE TABLE `{other}` (id INT PRIMARY KEY) ENGINE=InnoDB"),
+                    "DROP USER IF EXISTS 'tt_prop_case'@'%'",
+                    "CREATE USER 'tt_prop_case'@'%' IDENTIFIED BY 'tt_prop_case'",
+                    "GRANT PROCESS ON *.* TO 'tt_prop_case'@'%'",
+                    &format!("GRANT SELECT, UPDATE ON `{database}`.* TO 'tt_prop_case'@'%'"),
+                    &format!("GRANT TRIGGER ON `{database}`.`{other}` TO 'tt_prop_case'@'%'"),
+                ])
+                .await;
+            let case = format!("{scheme}://tt_prop_case:tt_prop_case@{host}");
+            assert_eq!(
+                preview_as(&case).await,
+                Some(Refused::MetadataNotVisible(
+                    "the table's triggers need the TRIGGER privilege to be seen"
+                )),
+                "a grant on {other} is not one on {table}"
+            );
+            admin
+                .exec(&[&format!(
+                    "GRANT TRIGGER ON `{database}`.`{table}` TO 'tt_prop_case'@'%'"
+                )])
+                .await;
+            assert_eq!(preview_as(&case).await, None);
+            admin
+                .exec(&[
+                    "DROP USER 'tt_prop_case'@'%'",
+                    &format!("DROP TABLE `{other}`"),
+                ])
+                .await;
+        } else {
+            eprintln!(
+                "{:?}: table names are not kept as written here; the case of grants is not tried",
+                server.kind
+            );
+        }
+        // `tt_prop@at`, in a URL `tt_prop%40at`.
+        admin
+            .exec(&[
+                "DROP USER IF EXISTS 'tt_prop@at'@'%'",
+                "CREATE USER 'tt_prop@at'@'%' IDENTIFIED BY 'tt_prop_at'",
+                "GRANT PROCESS ON *.* TO 'tt_prop@at'@'%'",
+                &format!("GRANT SELECT, UPDATE ON `{database}`.* TO 'tt_prop@at'@'%'"),
+                &format!("GRANT TRIGGER ON `{database}`.`{table}` TO 'tt_prop@at'@'%'"),
+            ])
+            .await;
+        let at = format!("{scheme}://tt_prop%40at:tt_prop_at@{host}");
+        assert_eq!(preview_as(&at).await, None, "the account is found whole");
+        admin.exec(&["DROP USER 'tt_prop@at'@'%'"]).await;
+    }
+}
+
 // Inserts, deletes and statements as sent (batch 4).
 
 impl Admin {
@@ -1158,7 +1273,9 @@ impl Server {
     async fn people_ready(&self, table: &str, child: Option<&str>) -> Option<Admin> {
         let mut admin = self.admin().await;
         self.people(&mut admin, table, child).await;
-        self.sees_metadata(&mut admin).await.then_some(admin)
+        self.sees_metadata(&mut admin, &[table])
+            .await
+            .then_some(admin)
     }
 }
 
@@ -1658,7 +1775,7 @@ async fn an_auto_increment_table_takes_updates_but_no_insert() {
             continue;
         }
         let mut admin = server.admin().await;
-        if !server.sees_metadata(&mut admin).await {
+        if !server.sees_metadata(&mut admin, &["p_counted"]).await {
             continue;
         }
         admin
@@ -1868,7 +1985,10 @@ async fn a_reference_from_a_table_the_user_cannot_read_still_refuses_a_delete() 
 async fn a_check_constraint_that_could_write_refuses_the_table() {
     for server in servers() {
         let mut admin = server.admin().await;
-        if !server.sees_metadata(&mut admin).await {
+        if !server
+            .sees_metadata(&mut admin, &["p_checked", "p_counting", "p_nextval"])
+            .await
+        {
             continue;
         }
         let safe = server.named("p_checked");

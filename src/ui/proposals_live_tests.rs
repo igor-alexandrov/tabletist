@@ -1114,8 +1114,12 @@ impl Server {
         if self.postgres {
             return None;
         }
-        let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
-                       SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
+        // As the preview's pin asks it: the account split at its last
+        // `@`, and every name compared byte for byte.
+        let grantee = "CAST(CONCAT('''', \
+             SUBSTRING(CURRENT_USER(), 1, CHAR_LENGTH(CURRENT_USER()) \
+               - CHAR_LENGTH(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)) - 1), \
+             '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS BINARY)";
         let schema = self.schema();
         // A global grant counts only where MySQL's partial revokes cannot
         // take it from one database; MariaDB has none.
@@ -1130,16 +1134,17 @@ impl Server {
         };
         let read = self.run(&format!(
             "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.USER_PRIVILEGES \
-               WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'PROCESS';
+               WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'PROCESS';
              SELECT CAST(COUNT(*) AS CHAR) FROM ( \
                SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
-                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' AND {partial} = 0 \
+                 WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' AND {partial} = 0 \
                UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
-                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
-                   AND TABLE_SCHEMA = '{schema}' \
+                 WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                   AND CAST(TABLE_SCHEMA AS BINARY) = CAST('{schema}' AS BINARY) \
                UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
-                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
-                   AND TABLE_SCHEMA = '{schema}' AND TABLE_NAME = 'orders_e2e') AS g;
+                 WHERE CAST(GRANTEE AS BINARY) = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                   AND CAST(TABLE_SCHEMA AS BINARY) = CAST('{schema}' AS BINARY) \
+                   AND CAST(TABLE_NAME AS BINARY) = CAST('orders_e2e' AS BINARY)) AS g;
              SELECT CAST({partial} AS CHAR);"
         ));
         assert_eq!(read.len(), 3, "both grants and partial revokes read");
