@@ -453,6 +453,10 @@ impl<G: Gateway> Service<G> {
                                 .count(),
                             false => 0,
                         },
+                    proposals: match revision >= wire::PROPOSALS_REVISION {
+                        true => Some(self.inner.gateway.proposable()),
+                        false => None,
+                    },
                 }),
                 Ok(request) => {
                     // Its end, or anything more it sends, is that it is gone.

@@ -119,6 +119,7 @@ mod tests {
                 reached: connections.is_some(),
                 version: connections.map(|_| version.to_owned()),
                 connections,
+                proposals: None,
                 problem: None,
             },
             actions: Vec::new(),

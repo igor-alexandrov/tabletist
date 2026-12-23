@@ -176,6 +176,8 @@ struct Shared {
     /// Counted up by every step of any proposal's life: what the app's
     /// inbox is told anew on.
     changes: tokio::sync::watch::Sender<u64>,
+    /// Whether expiry keeps time on a runtime already: once.
+    ticking: std::sync::atomic::AtomicBool,
 }
 
 /// The proposals actor. A clone is the same actor.
@@ -193,12 +195,30 @@ impl Default for Actor {
             hooks: Mutex::default(),
             write_time: Mutex::new(WRITE_TIME),
             changes: tokio::sync::watch::channel(0).0,
+            ticking: std::sync::atomic::AtomicBool::new(false),
         });
-        // Expiry, as time passes, wherever there is a runtime to keep it.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(ticking(Arc::downgrade(&shared)));
+        let actor = Self { shared };
+        // Made on a runtime: it keeps time from now. Made off one, as the
+        // backend's worker makes it, it does from [`Actor::keep_time`].
+        if tokio::runtime::Handle::try_current().is_ok() {
+            actor.keep_time();
         }
-        Self { shared }
+        actor
+    }
+}
+
+impl Actor {
+    /// Expires each proposal as its time runs out, from now on, on the
+    /// runtime this is called on: once, whoever calls it again.
+    pub fn keep_time(&self) {
+        if self
+            .shared
+            .ticking
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        tokio::spawn(ticking(Arc::downgrade(&self.shared)));
     }
 }
 

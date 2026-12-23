@@ -1,0 +1,677 @@
+//! Proposed changes end to end: the `tabletist` program a test built,
+//! run as a process against the app's own endpoint; the app headless, with
+//! its real backend and access server; programs let to propose by the
+//! person's own confirmation in the app; and each approval made as the
+//! person makes it, the box ticked and Approve clicked once it arms. No
+//! request approves, and nothing here reaches past what the app does
+//! (spec §2, §9, §12 and the plan's 5.5).
+//!
+//! SQLite, in a file of the test's own; the servers' timelines are in
+//! `tabletist-db`'s `proposals` tests and `tests/cli.rs`.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use egui::Modifiers;
+use egui::accesskit::Role;
+use serde_json::Value;
+use tabletist_access::proposals::{ProposalId, Status};
+
+use crate::backend::{Backend, Waker};
+use crate::connections::{AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection};
+use crate::model::{Action, ConnTabId};
+use crate::proposals::{AllowedTable, Limits, Operation, Proposals};
+use crate::secrets::Keyring;
+use crate::testing::{Harness, bounds, labels};
+
+const WAIT: Duration = Duration::from_secs(30);
+
+/// The `tabletist` program this test run built, beside the test's own.
+fn program() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let debug = exe.parent().and_then(Path::parent).unwrap();
+    let program = debug.join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        program.exists(),
+        "{} is not built: cargo test builds it with the tests that run it \
+         (--all-targets), or cargo build",
+        program.display()
+    );
+    program
+}
+
+/// The app with programmatic access on, the Bookshop at Read, and
+/// programs let to propose `operations` on `main.orders`, confirmed in
+/// the app; a workspace open on it.
+struct Live {
+    harness: Harness,
+    tab: ConnTabId,
+    id: ConnectionId,
+    database: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn grant(operations: &[Operation], expiry_secs: u32) -> Proposals {
+    Proposals {
+        tables: vec![AllowedTable {
+            table: "main.orders".parse().unwrap(),
+            operations: operations.to_vec(),
+        }],
+        limits: Limits {
+            expiry_secs,
+            ..Limits::default()
+        },
+    }
+}
+
+impl Live {
+    fn start(operations: &[Operation], expiry_secs: u32) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_sqlite_bookshop(&dir.path().join("shop.db")).unwrap();
+        Self::start_on(dir, operations, expiry_secs)
+    }
+
+    /// As [`Live::start`], a new app over the file in `dir` as it is.
+    fn start_on(dir: tempfile::TempDir, operations: &[Operation], expiry_secs: u32) -> Self {
+        let database = dir.path().join("shop.db");
+        let backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let mut harness = Harness::with_backend(egui::vec2(1280.0, 800.0), backend);
+        harness.set_look(crate::theme::Look::macos());
+        let id = ConnectionId("shop".into());
+        let mut saved = SavedConnection {
+            id: id.clone(),
+            name: "Bookshop".into(),
+            group: None,
+            environment: crate::env::Environment::Dev,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: tabletist_db::ConnectSpec::sqlite(&database),
+            agents: Agents {
+                access: AgentAccess::Read,
+                ..Agents::default()
+            },
+        };
+        harness.app.connections.upsert(saved.clone());
+        harness.app.settings.mcp_enabled = true;
+        harness.app.check_agents();
+        harness.app.serve_agents();
+        harness.settle();
+        let held = harness.app.held_shown();
+        harness.app.apply(Action::KeepAgentChanges(held));
+        harness.settle();
+        let mut live = Self {
+            harness,
+            tab: ConnTabId(0),
+            id,
+            database,
+            _dir: dir,
+        };
+        // Before any grant: Read alone proposes nothing.
+        live.until_served(0);
+        let refused = live.propose_json(&phone_of(12, "+1 555 0112"));
+        assert_eq!(refused.0, Some(5), "{}", refused.2);
+        assert_eq!(error_code(&refused.2), "proposals_off");
+        // The files ask; the person confirms it in the app.
+        saved.agents.proposals = Some(grant(operations, expiry_secs));
+        live.harness.app.connections.upsert(saved);
+        live.harness.app.check_agents();
+        live.harness.settle();
+        live.harness.app.apply(Action::ReviewAccess);
+        live.harness.click("Review…");
+        live.harness.settle();
+        live.harness.click("Let programs propose");
+        live.harness.settle();
+        live.until_served(1);
+        // A workspace, whose Agents tab holds the inbox.
+        let tab = live.harness.app.active_tab_id();
+        live.harness.app.apply(Action::Connect {
+            tab,
+            conn: live.id.clone(),
+        });
+        let connected = live.harness.run_until(WAIT, |app| {
+            app.workspace(tab)
+                .is_some_and(|workspace| !workspace.waits())
+        });
+        assert!(connected, "the Bookshop opens");
+        live.tab = tab;
+        live
+    }
+
+    fn endpoint(&self) -> PathBuf {
+        self.harness.app.dirs.agents_dir()
+    }
+
+    fn command(&self, arguments: &[&str]) -> Process {
+        let mut command = Process::new(program());
+        command
+            .args(arguments)
+            .arg("--endpoint")
+            .arg(self.endpoint())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// Runs `tabletist` with `input` on its standard input, the app kept
+    /// drawing meanwhile: (exit code, stdout, stderr).
+    fn run(&mut self, arguments: &[&str], input: &str) -> (Option<i32>, String, String) {
+        let mut child = self.command(arguments).spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let waiting = std::thread::spawn(move || child.wait_with_output().unwrap());
+        let deadline = Instant::now() + WAIT;
+        while !waiting.is_finished() {
+            assert!(Instant::now() < deadline, "tabletist did not end");
+            self.harness.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let Output {
+            status,
+            stdout,
+            stderr,
+        } = waiting.join().unwrap();
+        (
+            status.code(),
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    }
+
+    fn propose_json(&mut self, proposal: &Value) -> (Option<i32>, String, String) {
+        self.run(
+            &[
+                "propose",
+                "Bookshop · dev",
+                "--json-stdin",
+                "--format",
+                "json",
+            ],
+            &proposal.to_string(),
+        )
+    }
+
+    fn propose_sql(
+        &mut self,
+        statement: &str,
+        params: &Value,
+        reason: &str,
+    ) -> (Option<i32>, String, String) {
+        let params = params.to_string();
+        self.run(
+            &[
+                "propose",
+                "Bookshop · dev",
+                "--stdin",
+                "--params",
+                &params,
+                "--reason",
+                reason,
+                "--format",
+                "json",
+            ],
+            statement,
+        )
+    }
+
+    /// What `tabletist proposal` says of `id` now.
+    fn status(&mut self, id: &str) -> Value {
+        let (code, stdout, stderr) = self.run(&["proposal", id, "--format", "json"], "");
+        assert_eq!(code, Some(0), "{stderr}");
+        serde_json::from_str(&stdout).unwrap()
+    }
+
+    /// `tabletist proposal` is told it knows no such proposal.
+    fn unknown(&mut self, id: &ProposalId) {
+        let (code, _, stderr) = self.run(&["proposal", id.as_str(), "--format", "json"], "");
+        assert_eq!(code, Some(4), "{stderr}");
+        assert_eq!(error_code(&stderr), "unknown_proposal");
+    }
+
+    /// Until `tabletist doctor` says programs may propose on `count`
+    /// connections.
+    fn until_served(&mut self, count: u64) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let (_, stdout, _) = self.run(&["doctor", "--format", "json"], "");
+            let report: Value = serde_json::from_str(&stdout).unwrap_or_default();
+            if report["status"] == "ready" && report["app"]["proposals"] == count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "doctor: {report}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A proposal submitted: its id, pending.
+    fn submitted(&mut self, said: (Option<i32>, String, String)) -> ProposalId {
+        let (code, stdout, stderr) = said;
+        assert_eq!(code, Some(0), "{stderr}");
+        let told: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(told["status"], "pending", "{told}");
+        let id = told["proposal"].as_str().unwrap();
+        let id = ProposalId::parse(id).unwrap();
+        // The desktop is told of it.
+        let shown = self.harness.run_until(WAIT, |app| {
+            app.agents
+                .proposals
+                .iter()
+                .any(|card| card.id == id && card.status == Status::Pending)
+        });
+        assert!(shown, "the inbox shows it");
+        id
+    }
+
+    /// Opens `id`'s review in the workspace, as its row in the inbox does.
+    fn review(&mut self, id: &ProposalId) {
+        self.harness.app.apply(Action::OpenProposal {
+            tab: self.tab,
+            id: Some(id.clone()),
+        });
+        let reviewed = self
+            .harness
+            .run_until(WAIT, |app| app.agents.reviews.contains_key(id));
+        assert!(reviewed, "the review arrives");
+        self.harness.settle();
+    }
+
+    /// Ticks the box and clicks Approve once it arms, as the person does.
+    fn approve(&mut self, rows: usize) {
+        let checked = match rows {
+            1 => "I have checked the 1 row above".to_owned(),
+            rows => format!("I have checked the {rows} rows above"),
+        };
+        self.harness.click_as(&checked, Role::CheckBox);
+        // Armed a second after the box is ticked: waited, not skipped.
+        std::thread::sleep(crate::model::APPROVE_ARMS_AFTER + Duration::from_millis(200));
+        let tree = self.harness.settle();
+        let at = bounds(&tree, "Approve and save", Role::Button)
+            .unwrap_or_else(|| panic!("no armed Approve: {:?}", labels(&tree)))
+            .center();
+        click_at(&mut self.harness, at);
+    }
+
+    /// Each of `parts` is in what the app shows now.
+    fn shows(&mut self, parts: &[&str]) {
+        let tree = self.harness.settle();
+        let said = labels(&tree).join("\n");
+        for part in parts {
+            assert!(said.contains(part), "{part:?} in {said}");
+        }
+    }
+
+    fn reject(&mut self) {
+        self.harness.click_as("Reject", Role::Button);
+    }
+
+    /// Until the desktop's card of `id` says `status`.
+    fn until(&mut self, id: &ProposalId, status: Status) {
+        let reached = self.harness.run_until(WAIT, |app| {
+            app.agents
+                .proposals
+                .iter()
+                .any(|card| card.id == *id && card.status == status)
+        });
+        assert!(reached, "{status:?}");
+    }
+
+    fn file(&self) -> Vec<Option<Vec<u8>>> {
+        ["", "-journal", "-wal"]
+            .iter()
+            .map(|suffix| {
+                let mut path = self.database.clone().into_os_string();
+                path.push(suffix);
+                std::fs::read(path).ok()
+            })
+            .collect()
+    }
+
+    fn phones(&self) -> Vec<(i64, Option<String>)> {
+        let connection = rusqlite::Connection::open(&self.database).unwrap();
+        let mut statement = connection
+            .prepare("SELECT id, phone FROM orders ORDER BY id")
+            .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+}
+
+fn click_at(harness: &mut Harness, at: egui::Pos2) {
+    harness.frame(vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        harness.frame(vec![egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    harness.settle();
+}
+
+fn error_code(stderr: &str) -> String {
+    let told: Value =
+        serde_json::from_str(stderr.lines().last().unwrap_or_default()).unwrap_or_default();
+    told["error"]["code"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn phone_of(order: i64, phone: &str) -> Value {
+    serde_json::json!({
+        "reason": "The customer gave a new number",
+        "changes": [{
+            "op": "update",
+            "schema": "main",
+            "table": "orders",
+            "key": {"id": order},
+            "set": {"phone": phone}
+        }]
+    })
+}
+
+const MULTIROW: &str = "UPDATE orders SET phone = ? WHERE id IN (?, ?) OR (id >= ? AND id <= ?)";
+
+/// Both forms, each approved in the app: written once, as reviewed, and
+/// read back by a later `tabletist proposal` as committed; nothing
+/// written before.
+#[test]
+fn both_forms_are_written_once_after_the_persons_approval_and_never_before() {
+    let mut live = Live::start(&[Operation::Update], 900);
+    let before = live.phones();
+    let file = live.file();
+    // Structured.
+    let id = submit(&mut live, 12, "+1 555 0112");
+    assert_eq!(live.file(), file, "nothing written by the submission");
+    let told = live.status(id.as_str());
+    assert_eq!(told["status"], "pending");
+    live.review(&id);
+    live.shows(&[
+        "Update 1 row in main.orders",
+        "Bookshop · dev",
+        "The customer gave a new number",
+        "'+1 555 0112'",
+    ]);
+    assert_eq!(live.file(), file, "nothing written by the review");
+    live.approve(1);
+    live.until(&id, Status::Committed);
+    let told = live.status(id.as_str());
+    assert_eq!(told["status"], "committed", "{told}");
+    assert_eq!(told["outcome"]["rows_written"], 1, "{told}");
+    let after = live.phones();
+    for (was, is) in before.iter().zip(&after) {
+        match was.0 {
+            12 => assert_eq!(is.1.as_deref(), Some("+1 555 0112")),
+            _ => assert_eq!(was, is),
+        }
+    }
+    // Approved again, as a second click sent before the first was
+    // answered would: written once only, and still committed.
+    let written = live.file();
+    let digest = live
+        .harness
+        .app
+        .agents
+        .proposals
+        .iter()
+        .find(|card| card.id == id)
+        .unwrap()
+        .digest
+        .clone();
+    live.harness
+        .app
+        .backend
+        .send(crate::backend::Command::Agents(
+            crate::backend::AgentsCommand::ApproveProposal {
+                id: id.clone(),
+                digest,
+            },
+        ));
+    std::thread::sleep(Duration::from_millis(300));
+    live.harness.settle();
+    assert_eq!(live.file(), written);
+    assert_eq!(live.status(id.as_str())["status"], "committed");
+    live.harness.app.apply(Action::OpenProposal {
+        tab: live.tab,
+        id: Some(id.clone()),
+    });
+    live.harness.settle();
+    assert!(!live.harness.has("Approve and save"));
+    // A statement over several rows, its values typed.
+    let before = live.phones();
+    let said = live.propose_sql(
+        MULTIROW,
+        &serde_json::json!(["+1 555 0100", 1, 2, 10, 11]),
+        "Numbers moved to the new exchange",
+    );
+    let id = live.submitted(said);
+    assert_eq!(live.file(), written, "nothing written by the submission");
+    live.review(&id);
+    // The statement as sent, and what will run.
+    live.shows(&[
+        "Update 4 rows in main.orders",
+        "Numbers moved to the new exchange",
+        MULTIROW,
+        "? #1 = '+1 555 0100'",
+    ]);
+    live.approve(4);
+    live.until(&id, Status::Committed);
+    let told = live.status(id.as_str());
+    assert_eq!(told["status"], "committed", "{told}");
+    assert_eq!(told["outcome"]["rows_written"], 4, "{told}");
+    for (was, is) in before.iter().zip(live.phones()) {
+        match was.0 {
+            1 | 2 | 10 | 11 => assert_eq!(is.1.as_deref(), Some("+1 555 0100")),
+            _ => assert_eq!(*was, is),
+        }
+    }
+}
+
+/// A structured proposal of `order`'s phone, submitted.
+fn submit(live: &mut Live, order: i64, phone: &str) -> ProposalId {
+    let said = live.propose_json(&phone_of(order, phone));
+    live.submitted(said)
+}
+
+/// Rejected, changed under it, its connection edited, its grant taken
+/// back, or the access server restarted: nothing written, each told as it
+/// ended, never as saved.
+#[test]
+fn what_is_not_approved_writes_nothing_and_says_how_it_ended() {
+    let mut live = Live::start(&[Operation::Update], 900);
+    let file = live.file();
+    // Rejected.
+    let id = submit(&mut live, 12, "+1 555 0112");
+    live.review(&id);
+    live.reject();
+    live.until(&id, Status::Rejected);
+    assert_eq!(live.status(id.as_str())["status"], "rejected");
+    assert_eq!(live.file(), file);
+    // Stale: the row changed after the preview; approving writes nothing.
+    let id = submit(&mut live, 11, "+1 555 0111");
+    live.review(&id);
+    rusqlite::Connection::open(&live.database)
+        .unwrap()
+        .execute_batch("UPDATE orders SET phone = 'changed by hand' WHERE id = 11")
+        .unwrap();
+    let file = live.file();
+    live.approve(1);
+    live.until(&id, Status::Stale);
+    let told = live.status(id.as_str());
+    assert_eq!(told["status"], "stale", "{told}");
+    assert_eq!(live.file(), file);
+    assert_eq!(
+        live.phones()
+            .iter()
+            .find(|(id, _)| *id == 11)
+            .unwrap()
+            .1
+            .as_deref(),
+        Some("changed by hand")
+    );
+    // The grant taken back in the connection's editor.
+    let id = submit(&mut live, 12, "+1 555 0112");
+    let look = crate::theme::Look::macos();
+    live.harness.app.apply(Action::EditAgents {
+        conn: live.id.clone(),
+        allow: false,
+    });
+    live.harness.settle();
+    live.harness
+        .click(&look.label("Let programs propose changes to these tables"));
+    live.harness.settle();
+    live.harness
+        .app
+        .apply(Action::SaveConnection { connect: false });
+    live.harness.settle();
+    live.until(&id, Status::Revoked);
+    assert_eq!(live.status(id.as_str())["status"], "revoked");
+    assert_eq!(live.file(), file);
+    live.until_served(0);
+}
+
+/// A connection edited to read-only while a proposal waits: revoked, and
+/// nothing written.
+#[test]
+fn a_connection_edited_while_a_proposal_waits_revokes_it() {
+    let mut live = Live::start(&[Operation::Update], 900);
+    let file = live.file();
+    let id = submit(&mut live, 12, "+1 555 0112");
+    let mut saved = live.harness.app.connections.get(&live.id).unwrap().clone();
+    saved.read_only = Some(true);
+    live.harness.app.connections.upsert(saved);
+    live.harness.app.check_agents();
+    live.harness.app.send_agents_policy();
+    live.until(&id, Status::Revoked);
+    // The program is told nothing of it under what the connection is now.
+    live.unknown(&id);
+    assert_eq!(live.file(), file);
+    live.until_served(0);
+}
+
+/// Programmatic access turned off: what was pending is revoked. The app
+/// started anew over the same file knows no proposal of before. Neither
+/// writes anything.
+#[test]
+fn access_turned_off_revokes_and_a_restart_forgets_and_neither_writes() {
+    let mut live = Live::start(&[Operation::Update], 900);
+    let file = live.file();
+    let id = submit(&mut live, 12, "+1 555 0112");
+    let switch = |live: &mut Live, on| {
+        live.harness
+            .app
+            .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+                on,
+            )));
+        live.harness.settle();
+    };
+    switch(&mut live, false);
+    let (code, _, _) = live.run(&["doctor", "--format", "json"], "");
+    assert_eq!(code, Some(3), "access is off");
+    live.until(&id, Status::Revoked);
+    switch(&mut live, true);
+    live.until_served(1);
+    assert_eq!(live.status(id.as_str())["status"], "revoked");
+    assert_eq!(live.file(), file);
+    // Pending when the app ends, and asked of the next one.
+    let id = submit(&mut live, 12, "+1 555 0112");
+    let Live { harness, _dir, .. } = live;
+    drop(harness);
+    let mut live = Live::start_on(_dir, &[Operation::Update], 900);
+    let (code, _, stderr) = live.run(&["proposal", id.as_str(), "--format", "json"], "");
+    assert_eq!(code, Some(4), "{stderr}");
+    assert_eq!(error_code(&stderr), "unknown_proposal");
+    assert!(live.harness.app.agents.proposals.is_empty());
+    assert_eq!(live.file(), file);
+}
+
+/// Left past its time: expired, as the next `tabletist proposal` says,
+/// and never written. The shortest expiry a grant takes is a minute.
+#[test]
+fn a_proposal_left_past_its_time_expires_and_writes_nothing() {
+    let mut live = Live::start(&[Operation::Update], 60);
+    let file = live.file();
+    let id = submit(&mut live, 12, "+1 555 0112");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        live.harness.frame(Vec::new());
+        if live
+            .harness
+            .app
+            .agents
+            .proposals
+            .iter()
+            .any(|card| card.id == id && card.status == Status::Expired)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never expired");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(live.status(id.as_str())["status"], "expired");
+    assert_eq!(live.file(), file);
+}
+
+/// A submission stopped while its preview waits for the file: nothing is
+/// held, nothing shown, and nothing written.
+#[test]
+fn a_submission_stopped_while_it_waits_holds_nothing() {
+    let mut live = Live::start(&[Operation::Update], 900);
+    let file = live.file();
+    let holder = rusqlite::Connection::open(&live.database).unwrap();
+    holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let mut child = live
+        .command(&[
+            "propose",
+            "Bookshop · dev",
+            "--json-stdin",
+            "--format",
+            "json",
+        ])
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(phone_of(12, "+1 555 0112").to_string().as_bytes())
+        .unwrap();
+    // It reaches the app, and waits for the file.
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(800) {
+        live.harness.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "still waiting for the file when stopped"
+    );
+    child.kill().unwrap();
+    let _ = child.wait();
+    holder.execute_batch("ROLLBACK").unwrap();
+    drop(holder);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        live.harness.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(live.harness.app.agents.proposals.is_empty());
+    assert_eq!(live.file(), file);
+    // Nothing of it is left in the way of the next one.
+    let id = submit(&mut live, 12, "+1 555 0112");
+    assert_eq!(live.harness.app.agents.proposals.len(), 1);
+    assert_eq!(live.status(id.as_str())["status"], "pending");
+    assert_eq!(live.file(), file);
+}

@@ -6863,6 +6863,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "ring",
+ "rusqlite",
  "serde",
  "serde_json",
  "skrifa 0.44.0",

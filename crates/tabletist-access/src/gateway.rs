@@ -122,6 +122,14 @@ pub trait Gateway: Send + Sync + 'static {
         std::future::ready(Err(Failure::Unavailable))
     }
 
+    /// How many connections programs may propose changes on now: granted,
+    /// writable, in an environment that takes proposals, of an engine that
+    /// does, while proposals are served. None from a gateway that holds no
+    /// proposals (the MCP server's).
+    fn proposable(&self) -> usize {
+        0
+    }
+
     /// Previews `proposal`, a program's proposal on the connection `listed`
     /// names, made by `by` for `reason`, and holds it for the person to
     /// approve or reject in the app. Nothing is written: no request ever

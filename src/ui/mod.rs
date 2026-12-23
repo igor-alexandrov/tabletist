@@ -19,6 +19,11 @@ pub mod queries;
 mod agents_tests;
 #[cfg(test)]
 mod proposals_tests;
+// Proposed changes end to end, through the program and the app's own
+// endpoint, which only these systems have.
+#[cfg(test)]
+#[cfg(any(unix, windows))]
+mod proposals_live_tests;
 #[cfg(test)]
 mod propose_grant_tests;
 // Settings › Agents, which is listed where agents can reach the app.

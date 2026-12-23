@@ -525,6 +525,7 @@ async fn answer<G: Gateway>(
         Request::Status => Ok(Response::Status {
             version: String::new(),
             connections: gateway.connections().len(),
+            proposals: None,
         }),
         Request::Queries(_)
         | Request::Inspect(_)

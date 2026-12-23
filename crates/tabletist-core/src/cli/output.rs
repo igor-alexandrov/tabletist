@@ -69,9 +69,10 @@ pub fn write(
         Response::Status {
             version,
             connections,
+            proposals,
         } => document(
             out,
-            &json!({ "version": version, "connections": connections }),
+            &json!({ "version": version, "connections": connections, "proposals": proposals }),
         ),
         Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.

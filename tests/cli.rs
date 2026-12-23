@@ -1181,6 +1181,27 @@ mod command_line {
         )
     }
 
+    /// Doctor says how many connections take proposals, never which, in
+    /// both of its forms.
+    #[test]
+    fn the_doctor_counts_the_connections_that_take_proposals() {
+        let (served, _database) = proposing();
+        let report = json_of(&served.run(&["doctor", "--format", "json"]));
+        assert_eq!(report["status"], "ready", "{report}");
+        assert_eq!(report["app"]["proposals"], 1, "{report}");
+        let text = served.run(&["doctor", "--format", "table"]);
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line.split_whitespace().eq(["proposals", "1"])),
+            "{text}"
+        );
+        assert!(
+            !text.contains("orders") && !text.contains("Bookshop"),
+            "{text}"
+        );
+    }
+
     /// The database's file, and any journal beside it, byte for byte: a
     /// write of any kind changes it.
     fn orders(database: &std::path::Path) -> Vec<Option<Vec<u8>>> {
@@ -1644,6 +1665,8 @@ mod command_line {
         let report = json_of(&output);
         assert_eq!(report["status"], "ready", "{report}");
         assert_eq!(report["app"]["connections"], 1);
+        // Nothing granted: no connection takes proposals.
+        assert_eq!(report["app"]["proposals"], 0, "{report}");
         assert_eq!(report["app"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             report["revision"],

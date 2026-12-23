@@ -7107,7 +7107,7 @@ impl App {
     /// Tells the backend which connections agents may use, and the SSH host
     /// keys the person trusts. Sent while the server is off too: it keeps
     /// them for when it starts.
-    fn send_agents_policy(&mut self) {
+    pub(crate) fn send_agents_policy(&mut self) {
         if !self.serves_agents {
             return;
         }

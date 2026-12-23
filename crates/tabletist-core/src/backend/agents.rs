@@ -523,6 +523,9 @@ impl Agents {
     pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
+            // The worker made the actor off the runtime: its expiry keeps
+            // time from the first command, on it.
+            actor.keep_time();
             self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
         }
         match command {
@@ -837,6 +840,19 @@ fn listening(
         Some(_) => Err("agents cannot reach Tabletist on this system".into()),
         None => Ok(()),
     }
+}
+
+/// Whether programs may propose changes on `agentable` as the policy
+/// serves it: granted, in an environment that takes proposals, writable,
+/// of an engine that takes them. What a proposal is checked against
+/// first; the grant's tables and operations come after.
+fn proposes(agentable: &Agentable) -> bool {
+    agentable.proposals.is_some()
+        && agentable.takes_proposals
+        && match agentable.spec.driver {
+            Driver::Sqlite | Driver::Postgres | Driver::MySql => agentable.writable,
+            Driver::BigQuery | Driver::Redis | Driver::Files => false,
+        }
 }
 
 /// Tells the app of every proposal kept, now and after each step of any
@@ -1488,6 +1504,18 @@ impl Gateway for AppGateway {
         policy.notes.get(&listed.id).cloned()
     }
 
+    fn proposable(&self) -> usize {
+        if !self.inner.proposals.serving() {
+            return 0;
+        }
+        let policy = lock(&self.inner.policy);
+        policy
+            .connections
+            .iter()
+            .filter(|agentable| proposes(agentable))
+            .count()
+    }
+
     fn offered(&self) -> Vec<tabletist_access::Offered> {
         let policy = lock(&self.inner.policy);
         policy
@@ -1587,23 +1615,14 @@ impl AppGateway {
             let epoch = actor.epoch(&agentable.id.0);
             (agentable, policy.host_keys.clone(), epoch)
         };
+        // The grant, the environment as the backend read it from the saved
+        // connection whatever the app's grant says, writable, the engine.
+        if !proposes(&agentable) {
+            return Err(proposals_off());
+        }
         let Some(proposals) = agentable.proposals.clone() else {
             return Err(proposals_off());
         };
-        // The environment as the backend read it from the saved
-        // connection, whatever the app's grant says.
-        if !agentable.takes_proposals {
-            return Err(proposals_off());
-        }
-        match agentable.spec.driver {
-            Driver::Sqlite | Driver::Postgres | Driver::MySql if agentable.writable => {}
-            Driver::Sqlite
-            | Driver::Postgres
-            | Driver::MySql
-            | Driver::BigQuery
-            | Driver::Redis
-            | Driver::Files => return Err(proposals_off()),
-        }
         let _previewing = actor.previewing(&agentable, &proposals)?;
         // What an answer may say once the preview ends: a stop, then a grant
         // changed or access turned off meanwhile, before anything it read.

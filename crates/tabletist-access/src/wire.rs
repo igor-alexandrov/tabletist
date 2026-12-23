@@ -302,6 +302,10 @@ pub enum Response {
         version: String,
         /// How many connections the caller may use.
         connections: usize,
+        /// How many of them programs may propose changes on now: from
+        /// revision 4. A count, never which.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proposals: Option<usize>,
     },
     /// Why there is no answer: a code that does not change, and a sentence
     /// the caller can act on.
