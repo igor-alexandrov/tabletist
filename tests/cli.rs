@@ -929,7 +929,14 @@ fn each_shell_gets_its_completions() {
         let script = String::from_utf8_lossy(&output.stdout);
         assert!(script.contains(says), "{shell}");
         assert!(script.contains("query"), "{shell}");
-        for command in ["queries", "run", "params-stdin", "propose", "json-stdin"] {
+        for command in [
+            "queries",
+            "run",
+            "params-stdin",
+            "propose",
+            "json-stdin",
+            "sql-stdin",
+        ] {
             assert!(script.contains(command), "{shell}: {command}");
         }
     }
@@ -1210,6 +1217,106 @@ mod command_line {
         child.wait_with_output().unwrap()
     }
 
+    /// `propose --sql-stdin` with `extra` arguments, the statement on its
+    /// standard input.
+    fn propose_sql(served: &Served, statement: &str, extra: &[&str]) -> Output {
+        let mut arguments = vec!["propose", "Bookshop · dev", "--format", "json"];
+        arguments.extend_from_slice(extra);
+        let mut child = served
+            .command(&arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(statement.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// One statement, by `--sql-stdin` (or `--stdin`) with its values and
+    /// reason, or inside the JSON of `--json-stdin`: held, nothing written,
+    /// and never in the log.
+    #[test]
+    fn a_statement_is_proposed_from_standard_input_or_inside_json() {
+        let (served, database) = proposing();
+        let before = orders(&database);
+        let statement = "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?";
+        for flag in ["--sql-stdin", "--stdin"] {
+            let output = propose_sql(
+                &served,
+                statement,
+                &[flag, "--reason", "Drop early phones", "--params", "[8, 12]"],
+            );
+            let told = json_of(&output);
+            assert_eq!(told["status"], "pending", "{flag}");
+            assert_eq!(told["impact"], json!({"operation": "update", "rows": 2}));
+        }
+        let envelope = json!({
+            "reason": "Drop early phones",
+            "sql": statement,
+            "params": [8, 12],
+        })
+        .to_string();
+        let told = json_of(&propose(&served, &envelope, "json"));
+        assert_eq!(told["impact"], json!({"operation": "update", "rows": 2}));
+        assert_eq!(orders(&database), before);
+        let logged = format!("{:?}", served.logged(3));
+        for never in ["Drop early", "orders", "phone", "customer_id"] {
+            assert!(!logged.contains(never), "{never}: {logged}");
+        }
+        let code_of = |output: &Output| {
+            let error: Value = serde_json::from_slice(&output.stderr)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+            (
+                output.status.code(),
+                error["error"]["code"].as_str().unwrap().to_owned(),
+            )
+        };
+        // Values that are not one JSON list of integers, strings or null.
+        for params in ["{\"a\": 1}", "[1.5, 2]", "[[1], 2]", "not json"] {
+            assert_eq!(
+                code_of(&propose_sql(
+                    &served,
+                    statement,
+                    &["--sql-stdin", "--reason", "x", "--params", params],
+                )),
+                (Some(2), "invalid_arguments".to_owned()),
+                "{params}"
+            );
+        }
+        // The app reads the statement: a literal, or no WHERE, is not taken.
+        for refused in [
+            "UPDATE orders SET phone = '1' WHERE id = 12",
+            "DELETE FROM orders",
+            "UPDATE orders SET phone = NULL WHERE id = 12; DELETE FROM orders WHERE id = 1",
+        ] {
+            assert_eq!(
+                code_of(&propose_sql(
+                    &served,
+                    refused,
+                    &["--sql-stdin", "--reason", "x"]
+                )),
+                (Some(5), "proposals_off".to_owned()),
+                "{refused}"
+            );
+        }
+        // A reason goes with a statement; the two inputs do not go together.
+        let without = propose_sql(&served, statement, &["--sql-stdin"]);
+        assert_eq!(without.status.code(), Some(2));
+        let both = propose_sql(
+            &served,
+            statement,
+            &["--sql-stdin", "--json-stdin", "--reason", "x"],
+        );
+        assert_eq!(both.status.code(), Some(2));
+        assert_eq!(orders(&database), before);
+    }
+
     const PHONE: &str = r#"{"reason": "Clear the phone of order 12",
         "changes": [{"op": "update", "table": "orders", "key": {"id": 12}, "set": {"phone": null}}]}"#;
 
@@ -1267,9 +1374,9 @@ mod command_line {
             ("not json", 2, "invalid_arguments"),
             (r#"{"reason": "", "changes": []}"#, 2, "invalid_arguments"),
             (
-                r#"{"reason": "x", "sql": "UPDATE orders SET phone = NULL"}"#,
+                r#"{"reason": "x", "sql": "UPDATE orders SET phone = ? WHERE id = ?", "params": [true, 1]}"#,
                 2,
-                "not_supported",
+                "invalid_arguments",
             ),
         ] {
             let output = propose(&served, proposal, "json");

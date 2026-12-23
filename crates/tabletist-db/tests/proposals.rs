@@ -1641,3 +1641,92 @@ async fn a_statements_rollback_and_lost_commit_on_every_server() {
         );
     }
 }
+
+/// A user who may read and delete from the parent table alone: the
+/// reference from a table it cannot read is found all the same, and the
+/// delete refused, never left to cascade unseen.
+#[tokio::test]
+async fn a_reference_from_a_table_the_user_cannot_read_still_refuses_a_delete() {
+    for server in servers() {
+        let table = "p_unseen";
+        let Some(mut admin) = server.people_ready(table, Some("CASCADE")).await else {
+            continue;
+        };
+        let (scheme, rest) = server.url.split_once("://").unwrap();
+        let (_, host) = rest.split_once('@').unwrap();
+        let user = "tt_prop_unseen";
+        let made = match server.kind {
+            Kind::Postgres => {
+                admin.tries(&format!("DROP OWNED BY {user}")).await;
+                admin.tries(&format!("DROP ROLE IF EXISTS {user}")).await;
+                admin
+                    .tries(&format!("CREATE ROLE {user} LOGIN PASSWORD '{user}'"))
+                    .await
+                    && admin
+                        .tries(&format!("GRANT USAGE ON SCHEMA proposals TO {user}"))
+                        .await
+                    && admin
+                        .tries(&format!(
+                            "GRANT SELECT, UPDATE, DELETE ON {} TO {user}",
+                            server.named(table)
+                        ))
+                        .await
+            }
+            Kind::MySql => {
+                let database = admin.rows("SELECT DATABASE()").await[0][0].clone().unwrap();
+                admin
+                    .tries(&format!("DROP USER IF EXISTS '{user}'@'%'"))
+                    .await;
+                admin
+                    .tries(&format!("CREATE USER '{user}'@'%' IDENTIFIED BY '{user}'"))
+                    .await
+                    && admin
+                        .tries(&format!(
+                            "GRANT SELECT, UPDATE, DELETE, TRIGGER ON `{database}`.`{table}` TO '{user}'@'%'"
+                        ))
+                        .await
+                    && admin
+                        .tries(&format!("GRANT PROCESS ON *.* TO '{user}'@'%'"))
+                        .await
+            }
+        };
+        if !made {
+            eprintln!(
+                "{:?}: skipped: the fixture user cannot create users",
+                server.kind
+            );
+            continue;
+        }
+        let limited = format!("{scheme}://{user}:{user}@{host}");
+        let conn = server.connect_at(&limited, Access::ReadOnly).await;
+        let hidden = conn
+            .agent_hidden(&Sources::person(Tables::All, Vec::new()))
+            .await
+            .unwrap();
+        let refused = preview(
+            &conn,
+            &Proposal::Changes(server.request(table, vec![gone(1)])),
+            &hidden,
+            &any_table,
+            BOUNDS,
+        )
+        .await
+        .err();
+        drop(conn);
+        assert_eq!(
+            refused,
+            Some(Refused::SideEffects(
+                "a reference deletes or changes other rows"
+            )),
+            "{:?}",
+            server.kind
+        );
+        match server.kind {
+            Kind::Postgres => {
+                admin.exec(&[&format!("DROP OWNED BY {user}")]).await;
+                admin.exec(&[&format!("DROP ROLE {user}")]).await;
+            }
+            Kind::MySql => admin.exec(&[&format!("DROP USER '{user}'@'%'")]).await,
+        }
+    }
+}

@@ -293,6 +293,53 @@ pub fn proposal(
     Ok(proposed)
 }
 
+/// What `tabletist propose --sql-stdin` reads: one statement from `stdin`,
+/// its values from `params` (one JSON list) and why from `reason`, checked
+/// as the app checks them before anything is sent. What it holds is never
+/// said back.
+pub fn sql_proposal(
+    stdin: &mut dyn std::io::Read,
+    reason: String,
+    params: Option<&str>,
+) -> Result<tabletist_access::proposed::Proposed, Failed> {
+    use std::io::Read;
+    use tabletist_db::proposal::sql::MAX_SQL_BYTES;
+    let mut bytes = Vec::new();
+    stdin
+        .take(MAX_SQL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "Standard input could not be read."))?;
+    if bytes.len() > MAX_SQL_BYTES {
+        return Err(Failed::new(
+            "too_large",
+            "A proposal's statement is at most 20 kB.",
+        ));
+    }
+    let sql = String::from_utf8(bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "The statement is not UTF-8 text."))?;
+    let params = match params {
+        None => None,
+        // An object in the list is refused by the check, whatever its keys.
+        Some(text) => {
+            Some(serde_json::from_str::<Vec<serde_json::Value>>(text).map_err(|_| {
+                Failed::new(
+                    "invalid_arguments",
+                    "--params is one JSON list of the statement's values: integers, strings or null.",
+                )
+            })?)
+        }
+    };
+    let proposed = tabletist_access::proposed::Proposed {
+        reason,
+        changes: None,
+        sql: Some(sql),
+        params,
+    };
+    let refused = |refused: tabletist_access::Refused| Failed::new(refused.code, refused.message);
+    proposed.check().map_err(refused)?;
+    Ok(proposed)
+}
+
 /// Where `tabletist query` takes its statement from: one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {

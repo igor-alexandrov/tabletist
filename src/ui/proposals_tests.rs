@@ -13,7 +13,9 @@ use tabletist_db::{ObjectRef, Value};
 use crate::backend::{AgentsCommand, AgentsEvent, Answered, Command, Event, NotApproved};
 use crate::model::{Action, AgentsView, ConnTabId};
 use crate::proposals::Operation;
-use crate::proposals::review::{Card, Claimed, Column, Review, Row, Sent, Statement, Step, Target};
+use crate::proposals::review::{
+    AsSent, Card, Claimed, Column, Review, Row, Sent, Statement, Step, Target,
+};
 use crate::testing::{Harness, bounds, labels};
 use crate::theme::Look;
 
@@ -1040,4 +1042,146 @@ fn a_space_typed_from_another_key_presses_nothing() {
     }]);
     harness.settle();
     assert!(!ticked(&harness, tab));
+}
+
+/// The inbox's one proposal, `shaped` as a test needs, with its review
+/// `made` from its card, opened and read.
+fn reviewing_this(
+    look: Look,
+    shaped: impl Fn(&mut Card),
+    made: impl Fn(&Card) -> Review,
+) -> (Harness, ConnTabId, ProposalId) {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    let tab = harness.connect_fake();
+    let id = ProposalId::new();
+    let mut card = card(&harness, tab, &id, Status::Pending);
+    shaped(&mut card);
+    told(&mut harness, vec![card.clone()]);
+    harness.settle();
+    harness.app.apply(Action::OpenProposal {
+        tab,
+        id: Some(id.clone()),
+    });
+    harness.app.apply(Action::Backend(Event::Agents(
+        AgentsEvent::ProposalReview {
+            id: id.clone(),
+            review: Some(Box::new(made(&card))),
+        },
+    )));
+    harness.settle();
+    (harness, tab, id)
+}
+
+/// A statement as a program sent it: one value used twice, a NULL, and a
+/// value that holds a right-to-left override.
+fn statement_review(card: &Card) -> Review {
+    let text = |text: &str| Value::Text(text.into());
+    Review {
+        sql: Some(AsSent {
+            text:
+                "UPDATE orders SET status = $1 WHERE status = $2 AND (note IS NULL OR note <> $3)"
+                    .into(),
+            params: vec![
+                (text("cancelled"), vec!["status".into()]),
+                (text("pending"), vec!["status".into()]),
+                (text("x\u{202E}y"), vec!["note".into()]),
+            ],
+        }),
+        ..review(card)
+    }
+}
+
+#[test]
+fn a_statement_is_shown_exactly_as_sent_with_each_value_and_its_column() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, _tab, _id) = reviewing_this(look, |_| {}, statement_review);
+        let tree = harness.settle();
+        let said = labels(&tree).join("\n");
+        // A section's label is in capitals in one look.
+        let lower = said.to_lowercase();
+        assert!(lower.contains("as sent: one statement"), "{name}");
+        assert!(!lower.contains("as sent: a structured change"), "{name}");
+        for part in [
+            "It never runs",
+            "UPDATE orders SET status = $1 WHERE status = $2 AND (note IS NULL OR note <> $3)",
+            "Value 1: 'cancelled', for status",
+            "Value 2: 'pending', for status",
+            // A hidden character in a value is written out, never obeyed.
+            "Value 3: 'x\\u{202E}y', for note",
+            // What runs is still each row by its key.
+            "UPDATE \"main\".\"orders\" SET \"status\" = ?1 WHERE \"id\" = ?2",
+        ] {
+            assert!(said.contains(part), "{name}: {part:?} in {said}");
+        }
+        assert!(!said.contains('\u{202E}'), "{name}");
+    }
+}
+
+#[test]
+fn inserted_and_deleted_rows_are_shown_whole_and_said_as_such() {
+    for look in looks() {
+        let name = look.name;
+        let mixed = |card: &mut Card| {
+            card.operations = vec![
+                (Operation::Insert, 1),
+                (Operation::Update, 1),
+                (Operation::Delete, 1),
+            ];
+            card.rows = 3;
+        };
+        let made = |card: &Card| {
+            let text = |text: &str| Value::Text(text.into());
+            let base = review(card);
+            Review {
+                rows: vec![
+                    base.rows[0].clone(),
+                    Row {
+                        operation: Operation::Delete,
+                        before: Some(vec![Value::Int(14), text("void"), Value::Null]),
+                        after: None,
+                    },
+                    Row {
+                        operation: Operation::Insert,
+                        before: None,
+                        after: Some(vec![Value::Int(20), text("new"), text("gift")]),
+                    },
+                ],
+                sent: vec![
+                    base.sent[0].clone(),
+                    Sent::Delete {
+                        key: vec![("id".into(), Value::Int(14))],
+                    },
+                    Sent::Insert {
+                        values: vec![
+                            ("id".into(), Value::Int(20)),
+                            ("status".into(), text("new")),
+                            ("note".into(), text("gift")),
+                        ],
+                    },
+                ],
+                ..base
+            }
+        };
+        let (mut harness, _tab, _id) = reviewing_this(look, mixed, made);
+        let tree = harness.settle();
+        let said = labels(&tree).join("\n");
+        for part in [
+            "Change 3 rows in main.orders",
+            "Insert 1 row, Update 1 row, Delete 1 row",
+            "Row 1, updated",
+            "Row 2, deleted",
+            "Row 3, inserted",
+            "status:  'void'  (deleted)",
+            "note:  NULL  (deleted)",
+            "status:  'new'  (new)",
+            "note:  'gift'  (new)",
+            "the row where id = 14, deleted",
+            "a new row: id = 20, status = 'new', note = 'gift'",
+            "I have checked the 3 rows above",
+        ] {
+            assert!(said.contains(part), "{name}: {part:?} in {said}");
+        }
+    }
 }

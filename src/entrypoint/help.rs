@@ -66,19 +66,30 @@ Examples:
   tabletist run \"Bookshop · dev\" monthly_revenue --params-json '{\"month\": \"2026-12-01\"}' --format json
   tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json";
 
-pub const PROPOSE_EXAMPLES: &str = "The proposal is one JSON object: a reason for the person, \
-and up to 100 changes to one table, each an update of one row named by its key. Tabletist \
-reads the rows as they are now and keeps the proposal for the person, who approves or rejects \
-it in the app: nothing is written before that, and no command approves it. Only a table the \
-connection lets programs propose changes to, with an integer key and integer and text \
-columns, can be proposed now. `tabletist proposal ID` says where it stands later. A proposal:
+pub const PROPOSE_EXAMPLES: &str = "A proposal changes one table: keyed changes (up to 100 \
+inserts, updates and deletes, each row named by its primary key; an insert names every \
+column), or one INSERT … VALUES, UPDATE … SET … WHERE or DELETE … WHERE whose values are \
+placeholders ($1, $2 on PostgreSQL; ? on MySQL, MariaDB and SQLite) or NULL. Tabletist reads \
+the rows as they are now and keeps the proposal for the person, who approves or rejects it in \
+the app: nothing is written before that, and no command approves it. The statement itself \
+never runs: the rows it finds are written one by one, by their keys. Only a table the \
+connection lets programs propose each operation on, with an integer key, can be proposed; \
+values are written to and compared with integer and text columns. `tabletist proposal ID` \
+says where it stands later. --params puts the values in the process list; a JSON proposal \
+read with --json-stdin keeps them out of it. Proposals as JSON:
 
   {\"reason\": \"Clear the phone of closed orders\",
    \"changes\": [{\"op\": \"update\", \"table\": \"orders\",
-                \"key\": {\"id\": 12}, \"set\": {\"phone\": null}}]}
+                \"key\": {\"id\": 12}, \"set\": {\"phone\": null}},
+               {\"op\": \"delete\", \"table\": \"orders\", \"key\": {\"id\": 13}}]}
+
+  {\"reason\": \"Drop the phones of a customer's early orders\",
+   \"sql\": \"UPDATE orders SET phone = NULL WHERE customer_id = $1 AND id < $2\",
+   \"params\": [3, 7]}
 
 Examples:
   tabletist propose \"Bookshop · dev\" --json-stdin < proposal.json
+  tabletist propose \"Bookshop · dev\" --sql-stdin --reason \"Drop early phones\" --params '[3, 7]' < change.sql
   tabletist proposal prop_0123456789abcdef0123456789abcdef --format json";
 
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 10:39-0500\n"
+"POT-Creation-Date: 2026-12-23 11:24-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6329,8 +6329,8 @@ msgstr ""
 msgid "Test"
 msgstr ""
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/proposals.rs
-#: src/ui/queries.rs src/ui/row_panel.rs src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr ""
 
@@ -10141,6 +10141,13 @@ msgstr ""
 
 #: src/ui/proposals.rs
 #, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
 msgid "Update {n} row in {table}"
 msgid_plural "Update {n} rows in {table}"
 msgstr[0] ""
@@ -10258,12 +10265,25 @@ msgid "Schema"
 msgstr ""
 
 #: src/ui/proposals.rs
-msgid "Insert"
-msgstr ""
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/proposals.rs
-msgid "Update"
-msgstr ""
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/proposals.rs
 msgid "From"
@@ -10286,15 +10306,6 @@ msgid "Reason, in the program's words"
 msgstr ""
 
 #: src/ui/proposals.rs
-msgid "As sent: a structured change"
-msgstr ""
-
-#: src/ui/proposals.rs
-#, rust-format
-msgid "the row where {key}, set {changes}"
-msgstr ""
-
-#: src/ui/proposals.rs
 #, rust-format
 msgid "Rows: {n} row, before and after"
 msgid_plural "Rows: {n} rows, before and after"
@@ -10308,14 +10319,34 @@ msgid_plural "{n} values change."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/proposals.rs src/ui/row_panel.rs
+#: src/ui/proposals.rs
 #, rust-format
-msgid "Row {n}"
+msgid "Row {n}, updated"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, deleted"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
 msgstr ""
 
 #: src/ui/proposals.rs
 #, rust-format
 msgid "{column} (key)"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
 msgstr ""
 
 #: src/ui/proposals.rs
@@ -10355,6 +10386,10 @@ msgid "Reads the rows again, to compare"
 msgstr ""
 
 #: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr ""
+
+#: src/ui/proposals.rs
 msgid "Writes a row"
 msgstr ""
 
@@ -10367,6 +10402,40 @@ msgid ""
 "Every name and value is shown whole. A hidden character is written as "
 "\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
 "name that is not plain letters is in double quotes."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "As sent: a structured change"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, set {changes}"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
 msgstr ""
 
 #: src/ui/proposals.rs
@@ -11401,6 +11470,11 @@ msgstr ""
 #: src/ui/row_panel.rs
 #, rust-format
 msgid "Row · {key} {value}"
+msgstr ""
+
+#: src/ui/row_panel.rs
+#, rust-format
+msgid "Row {n}"
 msgstr ""
 
 #: src/ui/row_panel.rs

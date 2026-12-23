@@ -186,23 +186,23 @@ Nothing reachable by programs.
 
 ## Batch 4: inserts, deletes, multi-row, custom SQL
 
-- [ ] **4.1 Structured insert and delete**: every column named, `absent`
+- [x] **4.1 Structured insert and delete**: every column named, `absent`
   keys, cascades and `ON UPDATE` references refused, MySQL
   `AUTO_INCREMENT` refused for inserts, invisible references refused.
   Tests per engine, a reference from a table the restricted user cannot
   see included.
-- [ ] **4.2 Mixed structured** changes on one table, one transaction,
+- [x] **4.2 Mixed structured** changes on one table, one transaction,
   rollback on any failure.
-- [ ] **4.3 SQL subset parser** (`proposal/sql.rs`): sqlparser, positive
+- [x] **4.3 SQL subset parser** (`proposal/sql.rs`): sqlparser, positive
   walk, tokenizer cross-check, comments, literals and casts refused,
   placeholders typed by column, bounds. Table-driven tests per dialect
   for every row of the spec's §4 table.
-- [ ] **4.4 SQL preview and execution** for all three families on every
+- [x] **4.4 SQL preview and execution** for all three families on every
   engine: the predicate built by `Dialect::predicate` with bound values;
   multi-row predicates (`IN`, `BETWEEN`, `OR`, `IS NULL`) over integer
   and text columns; the §9 timelines with SQL predicates; over-limit
   refused; As sent and What will run both in the plan.
-- [ ] **4.5 Review** each engine and operation separately; gaps fail
+- [x] **4.5 Review** each engine and operation separately; gaps fail
   closed and are listed in the status.
 - [ ] Checks with every engine; status. **Gate.**
 

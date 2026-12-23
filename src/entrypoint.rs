@@ -198,15 +198,30 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
-    /// Propose changes to a connection's rows, read as JSON from standard
-    /// input: nothing is written until a person approves them in Tabletist.
-    #[command(after_help = help::PROPOSE_EXAMPLES)]
+    /// Propose changes to a connection's rows, or one statement, read from
+    /// standard input: nothing is written until a person approves them in Tabletist.
+    #[command(
+        group(ArgGroup::new("input").required(true).args(["json_stdin", "sql_stdin"])),
+        after_help = help::PROPOSE_EXAMPLES
+    )]
     Propose {
         /// The connection's name, as `tabletist connections` lists it.
         connection: String,
-        /// Read the proposal as one JSON object from standard input.
-        #[arg(long, required = true)]
+        /// Read the proposal as one JSON object from standard input: keyed
+        /// changes, or a statement with its values.
+        #[arg(long)]
         json_stdin: bool,
+        /// Read one INSERT, UPDATE or DELETE from standard input, its values
+        /// with --params and why with --reason.
+        #[arg(long, visible_alias = "stdin", requires = "reason")]
+        sql_stdin: bool,
+        /// Why, for the person who approves it: with --sql-stdin.
+        #[arg(long, value_name = "TEXT", requires = "sql_stdin")]
+        reason: Option<String>,
+        /// The statement's values as one JSON list: '[3, "x", null]'. They
+        /// are in the process list: --json-stdin keeps them out of it.
+        #[arg(long, value_name = "JSON", requires = "sql_stdin")]
+        params: Option<String>,
         #[command(flatten)]
         common: Common,
     },
@@ -518,13 +533,22 @@ fn command(sub: Sub) -> std::process::ExitCode {
         Sub::Propose {
             connection,
             json_stdin: _,
+            sql_stdin,
+            reason,
+            params,
             common,
         } => {
             let format = common.format.map(Into::into).unwrap_or_else(|| {
                 use std::io::IsTerminal;
                 crate::cli::Format::default_for(std::io::stdout().is_terminal())
             });
-            let proposal = match crate::cli::proposal(&mut std::io::stdin().lock()) {
+            let stdin = &mut std::io::stdin().lock();
+            let read = match (sql_stdin, reason) {
+                (true, Some(reason)) => crate::cli::sql_proposal(stdin, reason, params.as_deref()),
+                // clap asks for the reason beside --sql-stdin.
+                (true, None) | (false, _) => crate::cli::proposal(stdin),
+            };
+            let proposal = match read {
                 Ok(proposal) => proposal,
                 Err(failed) => return crate::cli::failed(format, &failed),
             };

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 10:39-0500\n"
+"POT-Creation-Date: 2026-12-23 11:24-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6406,8 +6406,8 @@ msgstr "URL de conexão"
 msgid "Default credentials when empty"
 msgstr "Credenciais padrão quando vazio"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/proposals.rs
-#: src/ui/queries.rs src/ui/row_panel.rs src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr "Excluir"
 
@@ -10540,6 +10540,17 @@ msgid "As sent: a structured change"
 msgstr "Como enviado: uma alteração estruturada"
 
 #: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr "Como enviado: uma instrução"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] "Alterar {n} linha em {table}"
+msgstr[1] "Alterar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
 msgid "Checks the table is the one reviewed"
 msgstr "Verifica se a tabela é a revisada"
 
@@ -10550,6 +10561,13 @@ msgstr "Confirmando…"
 #: src/ui/proposals.rs
 msgid "Committing… Nothing stops it now."
 msgstr "Confirmando… Nada a interrompe agora."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] "Excluir {n} linha"
+msgstr[1] "Excluir {n} linhas"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10582,12 +10600,24 @@ msgstr ""
 "duplas."
 
 #: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+"Exatamente como o programa a enviou. Ela nunca é executada: o Tabletist lê "
+"as linhas que ela encontra e grava cada uma pela sua chave, abaixo."
+
+#: src/ui/proposals.rs
 msgid "Expired"
 msgstr "Expirada"
 
 #: src/ui/proposals.rs
 msgid "Expired before it was approved. Nothing was written."
 msgstr "Expirou antes de ser aprovada. Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr "Confirma que nenhuma linha tem uma chave que ele insere"
 
 #: src/ui/proposals.rs
 msgid "From"
@@ -10605,8 +10635,11 @@ msgstr[0] "Conferi a {n} linha acima"
 msgstr[1] "Conferi as {n} linhas acima"
 
 #: src/ui/proposals.rs
-msgid "Insert"
-msgstr "Inserção"
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] "Inserir {n} linha"
+msgstr[1] "Inserir {n} linhas"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10718,10 +10751,20 @@ msgstr ""
 "Revogada: mudou o que os programas podem fazer nesta conexão. Nada foi "
 "gravado."
 
-#: src/ui/proposals.rs src/ui/row_panel.rs
+#: src/ui/proposals.rs
 #, rust-format
-msgid "Row {n}"
-msgstr "Linha {n}"
+msgid "Row {n}, deleted"
+msgstr "Linha {n}, excluída"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
+msgstr "Linha {n}, inserida"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, updated"
+msgstr "Linha {n}, atualizada"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10796,8 +10839,11 @@ msgid "Too many writes are under way. Approve it again in a moment."
 msgstr "Há gravações demais em andamento. Aprove de novo em um momento."
 
 #: src/ui/proposals.rs
-msgid "Update"
-msgstr "Atualização"
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] "Atualizar {n} linha"
+msgstr[1] "Atualizar {n} linhas"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10805,6 +10851,11 @@ msgid "Update {n} row in {table}"
 msgid_plural "Update {n} rows in {table}"
 msgstr[0] "Atualizar {n} linha em {table}"
 msgstr[1] "Atualizar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr "Valor {n}: {value}, para {columns}"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10838,8 +10889,18 @@ msgid "Writes as"
 msgstr "Grava como"
 
 #: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
+msgstr "uma nova linha: {values}"
+
+#: src/ui/proposals.rs
 msgid "the file's owner (SQLite has no roles)"
 msgstr "o dono do arquivo (o SQLite não tem papéis)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr "a linha em que {key}, excluir"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10850,6 +10911,16 @@ msgstr "a linha em que {key}, definir {changes}"
 #, rust-format
 msgid "{column} (key)"
 msgstr "{column} (chave)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
+msgstr "{column}:  {after}  (novo)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr "{column}:  {before}  (excluído)"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -11841,6 +11912,11 @@ msgstr "Restaurar"
 #: src/ui/row_panel.rs
 msgid "Revert"
 msgstr "Reverter"
+
+#: src/ui/row_panel.rs
+#, rust-format
+msgid "Row {n}"
+msgstr "Linha {n}"
 
 #: src/ui/row_panel.rs
 #, rust-format

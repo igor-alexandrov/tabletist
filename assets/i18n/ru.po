@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 10:39-0500\n"
+"POT-Creation-Date: 2026-12-23 11:24-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6449,8 +6449,8 @@ msgstr "URL подключения"
 msgid "Default credentials when empty"
 msgstr "Учётные данные по умолчанию, если пусто"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/proposals.rs
-#: src/ui/queries.rs src/ui/row_panel.rs src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr "Удалить"
 
@@ -10656,6 +10656,18 @@ msgid "As sent: a structured change"
 msgstr "Как отправлено: структурированное изменение"
 
 #: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr "Как отправлено: одна инструкция"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] "Изменить {n} строку в {table}"
+msgstr[1] "Изменить {n} строки в {table}"
+msgstr[2] "Изменить {n} строк в {table}"
+
+#: src/ui/proposals.rs
 msgid "Checks the table is the one reviewed"
 msgstr "Проверяет, что таблица та же, что при проверке"
 
@@ -10666,6 +10678,14 @@ msgstr "Фиксация…"
 #: src/ui/proposals.rs
 msgid "Committing… Nothing stops it now."
 msgstr "Фиксация… Теперь её ничто не остановит."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] "Удалить {n} строку"
+msgstr[1] "Удалить {n} строки"
+msgstr[2] "Удалить {n} строк"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10698,12 +10718,24 @@ msgstr ""
 "косой черты; имя не только из букв взято в двойные кавычки."
 
 #: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+"В точности как её отправила программа. Сама она не выполняется: Tabletist "
+"читает строки, которые она находит, и записывает каждую по её ключу (ниже)."
+
+#: src/ui/proposals.rs
 msgid "Expired"
 msgstr "Истекло"
 
 #: src/ui/proposals.rs
 msgid "Expired before it was approved. Nothing was written."
 msgstr "Истекло до одобрения. Ничего не записано."
+
+#: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr "Проверяет, что строк с вставляемыми ключами нет"
 
 #: src/ui/proposals.rs
 msgid "From"
@@ -10722,8 +10754,12 @@ msgstr[1] "Я проверил(а) {n} строки выше"
 msgstr[2] "Я проверил(а) {n} строк выше"
 
 #: src/ui/proposals.rs
-msgid "Insert"
-msgstr "Вставка"
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] "Вставить {n} строку"
+msgstr[1] "Вставить {n} строки"
+msgstr[2] "Вставить {n} строк"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10837,10 +10873,20 @@ msgstr ""
 "Отозвано: изменилось то, что программам можно на этом подключении. Ничего не "
 "записано."
 
-#: src/ui/proposals.rs src/ui/row_panel.rs
+#: src/ui/proposals.rs
 #, rust-format
-msgid "Row {n}"
-msgstr "Строка {n}"
+msgid "Row {n}, deleted"
+msgstr "Строка {n}, удаляется"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
+msgstr "Строка {n}, вставляется"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, updated"
+msgstr "Строка {n}, изменяется"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10917,8 +10963,12 @@ msgid "Too many writes are under way. Approve it again in a moment."
 msgstr "Выполняется слишком много записей. Одобрите снова чуть позже."
 
 #: src/ui/proposals.rs
-msgid "Update"
-msgstr "Изменение"
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] "Изменить {n} строку"
+msgstr[1] "Изменить {n} строки"
+msgstr[2] "Изменить {n} строк"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10927,6 +10977,11 @@ msgid_plural "Update {n} rows in {table}"
 msgstr[0] "Изменить {n} строку в {table}"
 msgstr[1] "Изменить {n} строки в {table}"
 msgstr[2] "Изменить {n} строк в {table}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr "Значение {n}: {value}, для {columns}"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10961,8 +11016,18 @@ msgid "Writes as"
 msgstr "Пишет от имени"
 
 #: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
+msgstr "новая строка: {values}"
+
+#: src/ui/proposals.rs
 msgid "the file's owner (SQLite has no roles)"
 msgstr "владелец файла (в SQLite нет ролей)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr "строка, где {key}: удалить"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -10973,6 +11038,16 @@ msgstr "строка, где {key}: задать {changes}"
 #, rust-format
 msgid "{column} (key)"
 msgstr "{column} (ключ)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
+msgstr "{column}:  {after}  (новое)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr "{column}:  {before}  (удаляется)"
 
 #: src/ui/proposals.rs
 #, rust-format
@@ -11993,6 +12068,11 @@ msgstr "Восстановить"
 #: src/ui/row_panel.rs
 msgid "Revert"
 msgstr "Вернуть"
+
+#: src/ui/row_panel.rs
+#, rust-format
+msgid "Row {n}"
+msgstr "Строка {n}"
 
 #: src/ui/row_panel.rs
 #, rust-format

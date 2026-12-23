@@ -889,3 +889,50 @@ anywhere but the desktop.
     it is answered.
 47. **A save that grants Read and asks for proposals together** opens the
     confirmation once Read's approval is written, not before.
+48. **The statement is read by a grammar of its own first** (batch 4):
+    a recursive descent over the app's tokenizer that asks for each
+    token where it stands, bounded in depth (16), conditions (100), list
+    and `VALUES` rows (100) and placeholders (100) before it keeps
+    anything; sqlparser's dialect must then read the same text as one
+    statement of the same kind, on a deep stack off the async runtime.
+    The order is the reverse of §4's; both must agree, and the plan is
+    built from the grammar's tree. The predicate is written by the plan
+    (`proposal.rs`) from that tree, every name quoted, every value a
+    placeholder of its own, every part in parentheses, not by a new
+    `Dialect::predicate`.
+49. **Names are read as the engine reads them, or refused**: quoted only
+    with the dialect's quote (backticks on MySQL and MariaDB, double
+    quotes on PostgreSQL and SQLite); unquoted only plain ASCII, folded
+    to lower case on PostgreSQL; a word the engine reads as a value
+    without parentheses (`user`, `current_date`, `utc_date` and the
+    like) refused unquoted. A name is compared exactly with the
+    catalog's, so on MySQL and SQLite a column named in other letters is
+    refused rather than matched.
+50. **`NULL` is written only where it is written to**: in `SET` and
+    `VALUES`. A condition says `IS [NOT] NULL`; a placeholder whose value
+    is `null` compares with nothing, as the engine compares it.
+51. **A placeholder stands for one kind**: a PostgreSQL `$n` used for an
+    integer and a text column (in `SET`, `WHERE` or `VALUES`) is
+    refused, typed `null` included. Its bytes count each time it is used.
+52. **Inserts go only into tables of integer and text columns**: an
+    insert names every column, and a column of another kind is never
+    written. SQLite `AUTOINCREMENT` refuses inserts too (it writes
+    `sqlite_sequence`), as MySQL's `AUTO_INCREMENT` does.
+53. **A statement's rows are counted before they are read**: the count
+    and the bytes of the rows its condition finds come first, in the
+    snapshot and again under the lock (compared whole); none found is
+    `unknown_row`, more than the grant's rows `too_many_rows`, before a
+    cell is read.
+54. **A plan runs its updates and deletes in key order, then its inserts
+    in key order**; a key named twice, by any two operations, is
+    refused. A status's `impact.operation` is `insert`, `update`,
+    `delete`, or `mixed` for a batch of more than one.
+55. **The command line takes `--sql-stdin`, also spelled `--stdin`**,
+    with `--reason` (required) and `--params`, one JSON list. The help
+    says `--params` is in the process list and `--json-stdin` with
+    `sql` and `params` keeps the values out of it.
+56. **The review shows each value of a statement with the columns it
+    stands for** ("Value 2: 'pending', for status"), and each row as
+    updated, deleted (every column, "deleted") or inserted (every
+    column, "new"). A batch's card says "Change n rows", its operations
+    counted each.
