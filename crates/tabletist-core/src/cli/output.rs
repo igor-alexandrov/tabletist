@@ -84,6 +84,37 @@ pub fn write(
 pub const NOTHING_WRITTEN: &str =
     "Nothing has been written. A person must approve it in Tabletist.";
 
+/// What a proposal's answer says beside its status, on standard error,
+/// for a program that reads only the words: whether anything was written,
+/// and what to do. A status this command line does not know says nothing.
+pub fn proposal_note(status: &str) -> Option<&'static str> {
+    use tabletist_access::proposals::Status;
+    let status = Status::ALL
+        .into_iter()
+        .find(|known| known.key() == status)?;
+    match status {
+        Status::Pending => Some(NOTHING_WRITTEN),
+        Status::Executing | Status::Committing => Some(
+            "A person approved it, and Tabletist is saving it now. Ask again with `tabletist proposal`.",
+        ),
+        Status::Committed => None,
+        Status::Rejected => Some("The person rejected it. Nothing was written."),
+        Status::Expired => Some("No one approved it in time. Nothing was written."),
+        Status::Revoked => Some(
+            "What programs may propose on this connection changed after it was proposed. Nothing was written.",
+        ),
+        Status::Stale => Some(
+            "The rows or the table were not as they were when it was proposed. Nothing was written. Read them again, and propose it anew only if the person still wants it.",
+        ),
+        Status::Failed => {
+            Some("The database did not take it, and it was rolled back. Nothing was written.")
+        }
+        Status::Uncertain => Some(
+            "It may have been saved: the database did not answer as it was saved. Do not propose it again. Ask the person to check the data in Tabletist.",
+        ),
+    }
+}
+
 /// A proposal's status: its JSON as the wire has it, or its facts. While
 /// it is pending, `notes` says nothing has been written.
 fn proposal_out(
@@ -128,8 +159,8 @@ fn proposal_out(
             facts_out(&facts, format, style, out)?;
         }
     }
-    if proposal.status == tabletist_access::proposals::Status::Pending.key() {
-        writeln!(notes, "{NOTHING_WRITTEN}")?;
+    if let Some(note) = proposal_note(&proposal.status) {
+        writeln!(notes, "{note}")?;
     }
     Ok(())
 }
@@ -2033,5 +2064,34 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// Each status's note says whether anything was written: never for
+    /// one that may have been, and nothing beside a commit, whose answer
+    /// says so itself.
+    #[test]
+    fn each_proposal_status_says_whether_anything_was_written() {
+        use tabletist_access::proposals::Status;
+        for status in Status::ALL {
+            let note = proposal_note(status.key());
+            let nothing = note.is_some_and(|note| note.contains("Nothing"));
+            match status {
+                Status::Committed => assert_eq!(note, None),
+                Status::Uncertain => {
+                    let note = note.unwrap();
+                    assert!(note.contains("may have been saved"), "{note}");
+                    assert!(note.contains("Do not propose it again"), "{note}");
+                    assert!(!nothing, "{note}");
+                }
+                Status::Executing | Status::Committing => assert!(!nothing, "{note:?}"),
+                Status::Pending
+                | Status::Rejected
+                | Status::Expired
+                | Status::Revoked
+                | Status::Stale
+                | Status::Failed => assert!(nothing, "{status:?}: {note:?}"),
+            }
+        }
+        assert_eq!(proposal_note("written by a later app"), None);
     }
 }
