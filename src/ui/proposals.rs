@@ -1074,8 +1074,7 @@ fn footer_view(
         false => rect.width() - 32.0,
     };
     let response = widgets::checkbox_within(&mut child, &mut shown, &words, wrap, look, palette);
-    let layout = crate::keymap::Layout::of(look);
-    if focus::deliberate(ui, &response, layout) {
+    if focus::deliberate(ui, &response) {
         actions.push(Action::CheckProposal {
             tab,
             id: id.clone(),
@@ -1089,7 +1088,7 @@ fn footer_view(
         vec2(approve_width, 30.0),
     );
     let response = approve.show_at(ui, approve_at, look, palette);
-    if armed && focus::deliberate(ui, &response, layout) {
+    if armed && focus::deliberate(ui, &response) {
         actions.push(Action::ApproveProposal {
             tab,
             id: id.clone(),
@@ -1102,7 +1101,7 @@ fn footer_view(
         vec2(reject_width, 30.0),
     );
     let response = reject.show_at(ui, reject_at, look, palette);
-    if focus::deliberate(ui, &response, layout) {
+    if focus::deliberate(ui, &response) {
         actions.push(Action::RejectProposal {
             tab,
             id: id.clone(),

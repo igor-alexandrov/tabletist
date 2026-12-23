@@ -3881,6 +3881,10 @@ impl App {
                 }
             }
             Action::CloseDialog => {
+                // What a proposals confirmation pinned goes with it.
+                if matches!(self.dialog, Some(Dialog::ConfirmProposals(_))) {
+                    self.proposals_pinned = None;
+                }
                 // The question before Explain analyze of a write closes as
                 // its Cancel does.
                 if matches!(self.dialog, Some(Dialog::ExplainWrite(_))) {

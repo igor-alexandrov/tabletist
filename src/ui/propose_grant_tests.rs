@@ -524,3 +524,15 @@ fn a_save_that_grants_read_too_confirms_once_read_is_written() {
         assert!(proposable(&harness, &id).is_some(), "{name}");
     }
 }
+
+/// Closed, the confirmation's pin goes with it.
+#[test]
+fn closing_the_confirmation_lets_go_of_what_it_pinned() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    assert!(harness.app.proposals_pinned.is_some());
+    harness.app.apply(Action::CloseDialog);
+    assert!(harness.app.proposals_pinned.is_none());
+    assert!(harness.app.dialog.is_none());
+}

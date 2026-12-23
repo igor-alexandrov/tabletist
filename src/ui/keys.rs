@@ -227,25 +227,35 @@ pub(crate) fn presses(input: &mut egui::InputState, layout: Layout, keys: &'stat
     pressed
 }
 
-/// How `command` was pressed in `scope` this frame, by any of the chords
-/// it has there, leaving the events for the controls that read them.
-pub(crate) fn pressed_now(
-    input: &egui::InputState,
-    keymap: &Keymap,
-    layout: Layout,
-    command: Command,
-    scope: Scope,
-) -> Presses {
-    let mut all = Presses::default();
-    for keys in keymap.chords_now(layout, command, scope, true) {
-        for event in &input.events {
-            if let Some(fresh) = press_of(layout, input.modifiers, event, keys) {
-                all.fresh |= fresh;
-                all.count += 1;
-            }
+/// Space as what presses a control that approves a write: how often a
+/// Space with no modifier went down this frame, whether one of those was
+/// a press of its own (not a repeat), and how many keys went down in all.
+/// Fixed, whatever the keymap's file says: no other key, and no Space held
+/// with a modifier, is ever such a press (spec §12 of the proposed
+/// changes). A key event that names its physical key must name Space there
+/// too: a layout that types a space from another key does not count.
+pub(crate) fn approving_space(input: &egui::InputState) -> (Presses, usize) {
+    let mut space = Presses::default();
+    let mut down = 0;
+    for event in &input.events {
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            repeat,
+            modifiers,
+        } = event
+        else {
+            continue;
+        };
+        down += 1;
+        let physical = physical_key.is_none_or(|physical| physical == Key::Space);
+        if *key == Key::Space && physical && modifiers.is_none() {
+            space.fresh |= !repeat;
+            space.count += 1;
         }
     }
-    all
+    (space, down)
 }
 
 /// How `command` was asked for in `scope` this frame, by any of the chords

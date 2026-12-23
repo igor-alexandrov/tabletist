@@ -968,3 +968,73 @@ fn a_click_begun_before_the_proposal_changed_approves_nothing() {
     harness.settle();
     assert_eq!(approvals(&harness), 0);
 }
+
+/// No line of the keymap's file gives what approves a write another key:
+/// a file that binds Enter or a letter to it is refused, and Enter and
+/// typing press nothing in the review whatever the keymap says.
+#[test]
+fn no_keymap_file_gives_approval_another_key() {
+    use crate::keymap::{Bind, Command as KeyCommand, Keymap, Layout, Overrides, Scope};
+    for (look, layout) in [
+        (Look::macos(), Layout::Mac),
+        (Look::omarchy(), Layout::Omarchy),
+    ] {
+        let name = look.name;
+        for keys in ["enter", "a", "y"] {
+            let overrides = Overrides {
+                binds: vec![Bind {
+                    scope: Scope::Agents,
+                    table: Scope::Agents.table(layout),
+                    keys,
+                    command: KeyCommand::PressProposalControl,
+                    note: None,
+                }],
+                unbinds: Vec::new(),
+            };
+            let (keymap, refused) = Keymap::with(layout, &overrides);
+            assert_eq!(refused.len(), 1, "{name}: {keys}");
+            let (mut harness, tab, _id) = reviewing(look);
+            harness.app.keymap = std::sync::Arc::new(keymap);
+            tab_to_the_box(&mut harness);
+            harness.press(Key::Enter, Modifiers::NONE);
+            harness.press(Key::A, Modifiers::NONE);
+            harness.press(Key::Y, Modifiers::NONE);
+            harness.press(Key::Space, Modifiers::SHIFT);
+            harness.press(Key::Space, Modifiers::CTRL);
+            harness.frame(vec![egui::Event::Text("y".into())]);
+            harness.settle();
+            assert!(!ticked(&harness, tab), "{name}: {keys}");
+        }
+        // Unbinding Space leaves it what presses.
+        let overrides = Overrides {
+            binds: Vec::new(),
+            unbinds: vec![crate::keymap::Unbind {
+                scope: Scope::Agents,
+                table: Scope::Agents.table(layout),
+                keys: "space",
+            }],
+        };
+        let (keymap, _) = Keymap::with(layout, &overrides);
+        let (mut harness, tab, _id) = reviewing(look);
+        harness.app.keymap = std::sync::Arc::new(keymap);
+        tab_to_the_box(&mut harness);
+        harness.press(Key::Space, Modifiers::NONE);
+        assert!(ticked(&harness, tab), "{name}");
+    }
+}
+
+/// A key typed as a space from another physical key is no Space.
+#[test]
+fn a_space_typed_from_another_key_presses_nothing() {
+    let (mut harness, tab, _id) = reviewing(Look::macos());
+    tab_to_the_box(&mut harness);
+    harness.frame(vec![egui::Event::Key {
+        key: Key::Space,
+        physical_key: Some(Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    harness.settle();
+    assert!(!ticked(&harness, tab));
+}

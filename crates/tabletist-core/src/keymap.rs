@@ -4794,7 +4794,15 @@ const DIRECTIONS: [Command; 13] = [
 ];
 
 /// The commands read where nothing asks the keymap for another key.
-const OWN: [Command; 3] = [Command::Help, Command::LeaveEditor, Command::LeaveFilter];
+const OWN: [Command; 5] = [
+    Command::Help,
+    Command::LeaveEditor,
+    Command::LeaveFilter,
+    // What approves a write is Space alone, and its review's Esc: no
+    // file gives them another key (spec §12 of the proposed changes).
+    Command::PressProposalControl,
+    Command::CloseProposalsConfirm,
+];
 
 /// The rows with no key in one look whose chords the key handler reads in
 /// every look: there a chord can be given them. Any other row with no key

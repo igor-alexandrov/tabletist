@@ -850,7 +850,9 @@ anywhere but the desktop.
     second); Enter, a held Space, typing and a press that began elsewhere
     never do. Space presses only with the keyboard on the control since
     the frame before and no other key in its frame (Space with Tab, or
-    twice, presses nothing); its key is the keymap's Press for proposals.
+    twice, presses nothing). That Space is fixed: a physical Space with no
+    modifier, whatever the keymap's file says; no file can bind or unbind
+    it, nor the confirmation's Esc.
     Where the box, the buttons and what was not taken do not fit on one
     line, each gets a line of its own.
 41. **What the database said is shown by its code**, never its words: the
