@@ -192,6 +192,32 @@ jobs:
       - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
+      # The tests' user holds no PROCESS, so above a proposal's preview is
+      # checked to say so, and its write is not tried. Here, as the
+      # compose's root (its credentials are the compose's, public), every
+      # proposal test runs, and one that would stop short fails.
+      - name: Proposals as an administrator
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      # Partial revokes on, for this server's last step: a global TRIGGER no
+      # longer counts, so the suite runs as an account of CI's own with its
+      # privileges granted on the tests' database, and root runs the test
+      # of a revoke on that database alone.
+      - name: Turn partial revokes on, with an account for it
+        run: |
+          docker compose exec -T mysql mysql -uroot -ptabletist-root -e "
+            SET GLOBAL partial_revokes = ON;
+            CREATE USER 'tt_ci_partial'@'%' IDENTIFIED BY 'tt_ci_partial';
+            GRANT PROCESS, CREATE USER ON *.* TO 'tt_ci_partial'@'%' WITH GRANT OPTION;
+            GRANT ALL ON tabletist.* TO 'tt_ci_partial'@'%' WITH GRANT OPTION;"
+      - name: Proposals with partial revokes on
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://tt_ci_partial:tt_ci_partial@localhost:53306/tabletist
+          TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
 
   # The MySQL tests again, against MariaDB.
   mariadb:
@@ -226,6 +252,12 @@ jobs:
       - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
+      # As in the mysql job: every proposal test, as the compose's root.
+      - name: Proposals as an administrator
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
 
   ssh:
     name: ssh integration

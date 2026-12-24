@@ -5,7 +5,9 @@
 //!
 //! On MySQL a write needs the `PROCESS` privilege to see InnoDB's lists:
 //! where the URL's user lacks it, the tests check that the preview says
-//! so, and stop there.
+//! so, and stop there. With TABLETIST_TEST_PROPOSALS_STRICT set, as CI
+//! sets it where the URL's user is an administrator, a test that would
+//! stop or skip so fails instead.
 
 #![allow(clippy::unwrap_used)]
 
@@ -20,6 +22,39 @@ use tabletist_db::proposal::{
 };
 use tabletist_db::{Access, ConnectSpec, Connection, HostKeys, ObjectRef, TlsMode};
 use tokio::sync::{Notify, OnceCell};
+
+/// Set where the URL's user may do all the tests ask: none may skip.
+const STRICT: &str = "TABLETIST_TEST_PROPOSALS_STRICT";
+
+/// Says why a test stops short, or fails for it where [`STRICT`] is set.
+fn skipped(why: &str) {
+    let strict = std::env::var_os(STRICT).is_some_and(|set| !set.is_empty());
+    assert!(!strict, "{STRICT} is set, and a test would skip: {why}");
+    eprintln!("{why}");
+}
+
+/// The preview's refusal of a table whose triggers its user cannot see
+/// for want of `TRIGGER` on it: with MySQL's partial revokes on it says
+/// what does count.
+async fn no_trigger_privilege(admin: &mut Admin) -> Refused {
+    let version = admin.rows("SELECT VERSION()").await;
+    let mariadb = version[0][0]
+        .as_deref()
+        .is_some_and(|version| version.contains("MariaDB"));
+    let partial = !mariadb
+        && admin
+            .rows("SELECT CAST(@@global.partial_revokes AS CHAR)")
+            .await[0][0]
+            .as_deref()
+            == Some("1");
+    Refused::MetadataNotVisible(match partial {
+        false => "the table's triggers need the TRIGGER privilege to be seen",
+        true => {
+            "with partial revokes on, the table's triggers are seen only with TRIGGER granted \
+             on its database or on the table"
+        }
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -52,7 +87,7 @@ fn servers() -> Vec<Server> {
         });
     }
     if found.is_empty() {
-        eprintln!("skipped: no server URL is set");
+        skipped("skipped: no server URL is set");
     }
     found
 }
@@ -241,7 +276,13 @@ impl Server {
     /// Whether the URL's user may see what a write on each of `tables`
     /// needs: see [`Server::unseen`].
     async fn sees_metadata(&self, admin: &mut Admin, tables: &[&str]) -> bool {
-        self.unseen(admin, tables).await.is_none()
+        match self.unseen(admin, tables).await {
+            None => true,
+            Some(unseen) => {
+                skipped(&format!("{:?}: {unseen}; skipped", self.kind));
+                false
+            }
+        }
     }
 
     /// What keeps the URL's user from seeing what a write on one of
@@ -402,10 +443,10 @@ async fn ready(server: &Server, table: &str) -> Option<Admin> {
         previewed(server, &relabel(server, table)).await.err(),
         Some(Refused::MetadataNotVisible(unseen))
     );
-    eprintln!(
+    skipped(&format!(
         "{:?}: the preview is refused, as it should be: {unseen}; skipped",
         server.kind
-    );
+    ));
     None
 }
 
@@ -1052,9 +1093,7 @@ async fn a_mysql_user_who_cannot_see_triggers_or_innodb_is_told_so() {
             .await;
         assert_eq!(
             preview_as(&limited).await,
-            Some(Refused::MetadataNotVisible(
-                "the table's triggers need the TRIGGER privilege to be seen"
-            ))
+            Some(no_trigger_privilege(&mut admin).await)
         );
         admin
             .exec(&[&format!(
@@ -1122,9 +1161,7 @@ async fn a_trigger_grant_is_the_table_s_own_and_the_account_s_whole_name_s() {
             let case = format!("{scheme}://tt_prop_case:tt_prop_case@{host}");
             assert_eq!(
                 preview_as(&case).await,
-                Some(Refused::MetadataNotVisible(
-                    "the table's triggers need the TRIGGER privilege to be seen"
-                )),
+                Some(no_trigger_privilege(&mut admin).await),
                 "a grant on {other} is not one on {table}"
             );
             admin
@@ -1140,10 +1177,10 @@ async fn a_trigger_grant_is_the_table_s_own_and_the_account_s_whole_name_s() {
                 ])
                 .await;
         } else {
-            eprintln!(
+            skipped(&format!(
                 "{:?}: table names are not kept as written here; the case of grants is not tried",
                 server.kind
-            );
+            ));
         }
         // `tt_prop@at`, in a URL `tt_prop%40at`.
         admin
@@ -1905,10 +1942,10 @@ async fn a_reference_from_a_table_the_user_cannot_read_still_refuses_a_delete() 
             }
         };
         if !made {
-            eprintln!(
+            skipped(&format!(
                 "{:?}: skipped: the fixture user cannot create users",
                 server.kind
-            );
+            ));
             continue;
         }
         let limited = format!("{scheme}://{user}:{user}@{host}");
