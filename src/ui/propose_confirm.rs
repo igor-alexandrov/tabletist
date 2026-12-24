@@ -42,10 +42,14 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
                 .iter()
                 .map(|operation| operation_word(locale, *operation))
                 .collect();
-            msgid("{table}: {operations}")
-                .say(locale)
-                .replace("{table}", &review_text(&allowed.table.to_string(), &[]))
-                .replace("{operations}", &operations.join(", "))
+            // In one pass: a table named `{operations}` is shown as named.
+            crate::i18n::fill(
+                &msgid("{table}: {operations}").say(locale),
+                &[
+                    ("{table}", &review_text(&allowed.table.to_string(), &[])),
+                    ("{operations}", &operations.join(", ")),
+                ],
+            )
         })
         .collect()
 }

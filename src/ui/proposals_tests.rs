@@ -1266,3 +1266,50 @@ fn what_will_run_tells_integers_text_and_null_apart_as_the_engine_writes_them() 
         }
     }
 }
+
+/// What a program says of itself and the table's name are put in as
+/// they are: a program calling itself like a placeholder fills nothing,
+/// and a name in letters that only look Latin shows each as its code
+/// point, in the inbox and in the review.
+#[test]
+fn names_are_shown_as_they_are_never_filled_nor_passed_for_others() {
+    for look in looks() {
+        let name = look.name;
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake();
+        let id = ProposalId::new();
+        let mut card = card(&harness, tab, &id, Status::Pending);
+        card.table = ObjectRef::new("main", "p\u{0430}yments");
+        card.by = Some(Claimed {
+            agent: "{project}".into(),
+            project: Some("bookshop".into()),
+        });
+        told(&mut harness, vec![card.clone()]);
+        harness.settle();
+        let lookalike = "Update 2 rows in main.\"p\\u{0430}yments\"";
+        harness.app.apply(Action::OpenProposal {
+            tab,
+            id: Some(id.clone()),
+        });
+        harness.app.apply(Action::Backend(Event::Agents(
+            AgentsEvent::ProposalReview {
+                id: id.clone(),
+                review: Some(Box::new(review(&card))),
+            },
+        )));
+        harness.settle();
+        let said = labels(&harness.settle()).join("\n");
+        for part in [
+            lookalike,
+            "It calls itself “{project}”, in the project “bookshop”: Tabletist cannot check either.",
+        ] {
+            assert!(said.contains(part), "{name}: {part:?} in {said}");
+        }
+        assert!(!said.contains('\u{0430}'), "{name}");
+        harness.click_as("All proposals", Role::Button);
+        let said = labels(&harness.settle()).join("\n");
+        assert!(said.contains(lookalike), "{name}: the inbox: {said}");
+        assert!(!said.contains('\u{0430}'), "{name}");
+    }
+}

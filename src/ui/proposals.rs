@@ -88,18 +88,23 @@ impl Style<'_> {
 /// How the inbox and the review name an operation.
 fn operation_words(card: &Card, style: &Style<'_>) -> String {
     let table = crate::format::review_qualified(&card.table.schema, &card.table.name);
+    // In one pass: a table named `{n}` is shown as named.
+    let filled = |said: std::borrow::Cow<'_, str>| {
+        crate::i18n::fill(
+            &said,
+            &[("{n}", &card.rows.to_string()), ("{table}", &table)],
+        )
+    };
     let [(operation, _)] = card.operations.as_slice() else {
         // Inserts, updates and deletes together, in one transaction.
-        return ngettext(
+        return filled(ngettext(
             style.locale,
             "Change {n} row in {table}",
             "Change {n} rows in {table}",
             card.rows,
-        )
-        .replace("{n}", &card.rows.to_string())
-        .replace("{table}", &table);
+        ));
     };
-    match operation {
+    let said = match operation {
         crate::proposals::Operation::Update => ngettext(
             style.locale,
             "Update {n} row in {table}",
@@ -118,9 +123,8 @@ fn operation_words(card: &Card, style: &Style<'_>) -> String {
             "Delete {n} rows from {table}",
             card.rows,
         ),
-    }
-    .replace("{n}", &card.rows.to_string())
-    .replace("{table}", &table)
+    };
+    filled(said)
 }
 
 /// Where a proposal stands, in words.
@@ -157,13 +161,15 @@ fn origin_words(card: &Card, style: &Style<'_>) -> String {
         Some(claimed) => {
             let agent = crate::format::review_text(&claimed.agent, &['“', '”']);
             match &claimed.project {
-                Some(project) => style
-                    .t(msgid("Sent by a program through the command line. It calls itself “{agent}”, in the project “{project}”: Tabletist cannot check either."))
-                    .replace("{agent}", &agent)
-                    .replace(
-                        "{project}",
-                        &crate::format::review_text(project, &['“', '”']),
-                    ),
+                // In one pass: a program calling itself `{project}` is
+                // shown as it calls itself.
+                Some(project) => crate::i18n::fill(
+                    &style.t(msgid("Sent by a program through the command line. It calls itself “{agent}”, in the project “{project}”: Tabletist cannot check either.")),
+                    &[
+                        ("{agent}", &agent),
+                        ("{project}", &crate::format::review_text(project, &['“', '”'])),
+                    ],
+                ),
                 None => style
                     .t(msgid("Sent by a program through the command line. It calls itself “{agent}”: Tabletist cannot check this."))
                     .replace("{agent}", &agent),

@@ -285,19 +285,31 @@ pub fn review_pieces(text: &str, quotes: &[char]) -> Vec<Shown> {
 }
 
 /// A schema, table or column name as the review writes it: as it is
-/// where it is letters, digits and underscores, otherwise in double
-/// quotes, escaped as [`review_pieces`] has it. No name can pass for two,
-/// nor for a name and the dot after it.
+/// where it is ASCII letters, digits and underscores, otherwise in double
+/// quotes, a backslash before each `\` and `"`, and each character but
+/// ASCII's printable ones written as its code point (`\u{0430}`). No name
+/// can pass for two, nor for a name and the dot after it, nor for another
+/// that only looks like it: a Cyrillic `а` is never drawn as a Latin `a`,
+/// nor as a Greek `α`.
 pub fn review_ident(name: &str) -> String {
     let plain = !name.is_empty()
         && name
-            .chars()
-            .all(|character| character.is_alphanumeric() || character == '_')
-        && !name.chars().any(is_hidden);
-    match plain {
-        true => name.to_owned(),
-        false => format!("\"{}\"", review_text(name, &['"'])),
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if plain {
+        return name.to_owned();
     }
+    let mut shown = String::from('"');
+    for character in name.chars() {
+        match character {
+            '\\' => shown.push_str("\\\\"),
+            '"' => shown.push_str("\\\""),
+            ' '..='~' => shown.push(character),
+            _ => shown.push_str(&format!("\\u{{{:04X}}}", u32::from(character))),
+        }
+    }
+    shown.push('"');
+    shown
 }
 
 /// `schema.table`, each part as [`review_ident`] writes it.
@@ -1090,6 +1102,35 @@ pub fn for_display(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A name is bare only in ASCII letters, digits and `_`; any other is
+    /// quoted, with each character past printable ASCII as its code point,
+    /// so that names that look alike, Latin, Cyrillic or Greek, two of
+    /// them not ASCII, never read the same.
+    #[test]
+    fn a_name_that_only_looks_like_another_never_reads_like_it() {
+        use super::{review_ident, review_qualified};
+        assert_eq!(review_ident("orders_2"), "orders_2");
+        assert_eq!(review_ident("p\u{0430}yments"), "\"p\\u{0430}yments\"");
+        let (cyrillic, greek) = (review_ident("\u{0430}b"), review_ident("\u{03B1}b"));
+        assert_eq!(cyrillic, "\"\\u{0430}b\"");
+        assert_eq!(greek, "\"\\u{03B1}b\"");
+        assert_ne!(cyrillic, greek);
+        assert_eq!(
+            review_ident("\u{0417}\u{0430}\u{043A}\u{0430}\u{0437}"),
+            "\"\\u{0417}\\u{0430}\\u{043A}\\u{0430}\\u{0437}\""
+        );
+        assert_eq!(review_ident("caf\u{00E9}"), review_ident("caf\u{00E9}"));
+        assert_ne!(review_ident("caf\u{00E9}"), review_ident("cafe\u{0301}"));
+        // Quotes, backslashes and dots cannot make one name pass for two.
+        assert_eq!(review_ident("a\"b"), "\"a\\\"b\"");
+        assert_eq!(review_ident("a\\u{0430}"), "\"a\\\\u{0430}\"");
+        assert_ne!(review_ident("a\\u{0430}"), review_ident("a\u{0430}"));
+        assert_eq!(review_qualified("a.b", "c"), "\"a.b\".c");
+        assert_eq!(review_ident(""), "\"\"");
+        assert_eq!(review_ident("a\tb"), "\"a\\u{0009}b\"");
+        assert_eq!(review_ident("x\u{202E}y"), "\"x\\u{202E}y\"");
+    }
+
     #[test]
     fn a_refused_write_is_told_from_other_errors() {
         use super::refuses_writes;

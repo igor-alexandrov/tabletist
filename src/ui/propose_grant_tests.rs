@@ -545,3 +545,21 @@ fn closing_the_confirmation_lets_go_of_what_it_pinned() {
     assert!(harness.app.proposals_pinned.is_none());
     assert!(harness.app.dialog.is_none());
 }
+
+/// A table's name is put in as it is: one named like a placeholder
+/// fills nothing.
+#[test]
+fn a_table_named_like_a_placeholder_is_shown_as_named() {
+    let proposals = Proposals {
+        tables: vec![AllowedTable {
+            table: tabletist_db::agent::TableName {
+                schema: Some("main".into()),
+                name: "{operations}".into(),
+            },
+            operations: vec![Operation::Update],
+        }],
+        limits: Limits::default(),
+    };
+    let lines = crate::ui::propose_confirm::table_lines(crate::i18n::Locale::default(), &proposals);
+    assert_eq!(lines, ["main.{operations}: update"]);
+}
