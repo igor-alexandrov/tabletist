@@ -27,7 +27,10 @@ tabletist-db = { path = "../tabletist-db" }
 # desktop binary builds.
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
-serde = { version = "1", features = ["derive"] }
+# The JSON a command reads (`--params`, `--params-stdin`) and writes
+# (`--format json`/`jsonl`, `help --json`, a request's line to the app):
+# the version tabletist-access builds already. The types it writes derive
+# their serde there, so serde itself is not named here.
 serde_json = "1"
 # A command runs on a runtime of one thread, and hears Ctrl+C. The features
 # tabletist-core builds already.

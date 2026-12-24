@@ -6909,7 +6909,6 @@ version = "0.11.1"
 dependencies = [
  "clap",
  "clap_complete",
- "serde",
  "serde_json",
  "tabletist-access",
  "tabletist-db",
