@@ -1202,3 +1202,34 @@ async fn a_commit_under_way_when_access_stops_is_logged_to_its_own_log() {
     drop(state);
     assert_eq!(phones(&path)[11], None);
 }
+
+/// A step that is not a proposal's last never takes its log, though the
+/// proposal has ended by the time it is told (as where a step's telling
+/// was overtaken): its last step, told after it, is still logged, and
+/// lets the log go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_told_after_its_proposal_ended_leaves_the_log_to_its_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let log = tabletist_access::Log::open_to_write(&dir.path().join("log.sqlite3")).unwrap();
+    let gateway = gateway(&served(&path));
+    let actor = gateway.proposals().clone();
+    actor.set_log(Some(log.clone()));
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    // Ended in the store, its last step not yet told.
+    lock(&actor.shared.state)
+        .store
+        .reject(&id, std::time::Instant::now())
+        .unwrap();
+    actor.event(&id, By::Desktop, Happened::Approved, None, None);
+    assert!(
+        lock(&actor.shared.state).kept[&id].log.is_some(),
+        "a step not its last keeps the log for it"
+    );
+    actor.event(&id, By::Desktop, Happened::Rejected, None, None);
+    assert!(lock(&actor.shared.state).kept[&id].log.is_none());
+    assert_eq!(
+        logged_in_order(&log, &id, 3).await,
+        ["submitted", "approved", "rejected"]
+    );
+}

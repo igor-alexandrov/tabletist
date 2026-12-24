@@ -554,9 +554,9 @@ impl Actor {
                     Full::Connection | Full::All | Full::Bytes | Full::Previews => queue_full(),
                 })?;
             state.kept.insert(id.clone(), kept);
+            self.event_in(&mut state, &id, by, Happened::Submitted, None, None);
             id
         };
-        self.event(&id, by, Happened::Submitted, None, None);
         self.told(&id)
             .ok_or_else(tabletist_access::proposed::unknown_proposal)
     }
@@ -668,6 +668,7 @@ impl Actor {
             match state.store.approve(id, digest, Instant::now()) {
                 Ok(held) => {
                     state.running.insert(id.clone(), stop.clone());
+                    self.event_in(&mut state, id, By::Desktop, Happened::Approved, None, None);
                     held
                 }
                 Err(refused) => {
@@ -689,7 +690,6 @@ impl Actor {
                 }
             }
         };
-        self.event(id, By::Desktop, Happened::Approved, None, None);
         let actor = self.clone();
         let id = id.clone();
         tokio::spawn(async move {
@@ -962,32 +962,51 @@ impl Actor {
         rows_written: Option<u64>,
         outcome: Option<Outcome>,
     ) {
+        let mut state = lock(&self.shared.state);
+        self.event_in(&mut state, id, by, happened, rows_written, outcome);
+    }
+
+    /// [`Actor::event`] under the state's mutex, held already: called in
+    /// the step's own hold of it, the step is queued for its log before
+    /// any step after it can be. Nothing waits on the disk here.
+    fn event_in(
+        &self,
+        state: &mut State,
+        id: &ProposalId,
+        by: By,
+        happened: Happened,
+        rows_written: Option<u64>,
+        outcome: Option<Outcome>,
+    ) {
         self.shared.changes.send_modify(|count| *count += 1);
-        let (log, connection_id, connection, counts) = {
-            let mut state = lock(&self.shared.state);
-            let Some(entry) = state.store.get(id) else {
-                return;
-            };
-            let connection_id = entry.connection.clone();
-            let last = entry.status.finished();
-            let Some(kept) = state.kept.get_mut(id) else {
-                return;
-            };
-            // Its own log, to its last step, and then no longer held.
-            let log = match last {
-                true => kept.log.take(),
-                false => kept.log.clone(),
-            };
-            let Some(log) = log else {
-                return;
-            };
-            (
-                log,
-                connection_id,
-                kept.connection.clone(),
-                counts_of(&kept.operations),
-            )
+        let Some(entry) = state.store.get(id) else {
+            return;
         };
+        let connection_id = entry.connection.clone();
+        let Some(kept) = state.kept.get_mut(id) else {
+            return;
+        };
+        // Its own log, to its last step, and then no longer held: the last
+        // by what this step is, not by where the proposal stands now,
+        // which a step after it may have moved already.
+        let last = match happened {
+            Happened::Submitted | Happened::Approved => false,
+            Happened::Rejected
+            | Happened::Expired
+            | Happened::Revoked
+            | Happened::Stale
+            | Happened::Failed
+            | Happened::Committed
+            | Happened::Uncertain => true,
+        };
+        let log = match last {
+            true => kept.log.take(),
+            false => kept.log.clone(),
+        };
+        let Some(log) = log else {
+            return;
+        };
+        let (connection, counts) = (kept.connection.clone(), counts_of(&kept.operations));
         let event = Event {
             at_ms: now_ms(SystemTime::now()),
             by,
