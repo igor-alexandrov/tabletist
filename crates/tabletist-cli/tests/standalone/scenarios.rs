@@ -195,6 +195,14 @@ fn a_published_connection_offers_its_queries_alone() {
     );
     assert_eq!(refused(&paused), (Some(9), "operations_paused".into()));
     assert!(paused.stdout.is_empty());
+    // Standalone's words: the profile is corrected, not published in an app.
+    let said = String::from_utf8_lossy(&paused.stderr);
+    assert!(
+        said.contains("Ask your administrator to correct it in the profile"),
+        "{said}"
+    );
+    assert!(!said.contains("in Tabletist"), "{said}");
+    assert!(!said.contains("published again"), "{said}");
     let unknown = jail.run(
         program,
         &args(
@@ -1061,6 +1069,39 @@ fn a_mistaken_run_never_says_its_values_back() {
         assert!(!said.contains(SENTINEL), "{ask:?}: {said}");
     }
     let _ = jail.logged("bookshop");
+}
+
+/// A profile that hides a table the connection's user cannot see makes the
+/// connection unavailable, as in the app, and says what the administrator
+/// corrects in the profile, not "looked at in Tabletist".
+#[test]
+fn a_hidden_table_the_user_cannot_see_sends_the_reader_to_the_administrator() {
+    jailed!();
+    let jail = bookshop();
+    jail.profile(
+        "bookshop",
+        &bookshop_profile("").replacen(
+            "hidden = [\"customers\"]",
+            "hidden = [\"customers\", \"no_such_table\"]",
+            1,
+        ),
+    );
+    let output = jail.run(
+        PROGRAM,
+        &args("bookshop", &["tables", "shop", "--format", "json"]),
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        refused(&output),
+        (Some(9), "connection_unavailable".into()),
+        "{said}"
+    );
+    assert!(
+        said.contains("your administrator corrects the profile's hidden and masked lists"),
+        "{said}"
+    );
+    assert!(said.contains("no_such_table"), "{said}");
+    assert!(!said.contains("in Tabletist"), "{said}");
 }
 
 /// The asks whose answers both programs must give byte for byte: what the

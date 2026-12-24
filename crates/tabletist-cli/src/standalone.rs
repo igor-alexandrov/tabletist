@@ -279,25 +279,81 @@ mod linux {
         crate::front::main(invocation, asker)
     }
 
-    /// A `connection_unavailable` refusal with the gateway's reason: the
-    /// connection's key and the kind of problem, never a secret or a
-    /// server's words (the gateway keeps neither).
-    fn said_why(response: Response, unopened: Option<Unopened>) -> Response {
-        match (response, unopened) {
-            (Response::Refused { code, .. }, Some(unopened))
-                if code == tabletist_access::code::CONNECTION_UNAVAILABLE =>
-            {
-                Response::Refused {
-                    message: format!(
-                        "Tabletist could not open {}: {}. The profile's doctor says what \
-                         to fix.",
-                        unopened.connection, unopened.why
-                    ),
-                    code,
-                }
-            }
-            (response, _) => response,
+    /// A refusal as standalone mode says it. The code is the shared one
+    /// and is never changed; only the words that send the reader to the
+    /// app are: here a person fixes things in the profile, which the
+    /// administrator writes, and `doctor` says what to check.
+    ///
+    /// `connection_unavailable` says the gateway's reason where it has one
+    /// (the connection's key and the kind of problem, never a secret or a
+    /// server's words: the gateway keeps neither); in place of the app's
+    /// "open it in Tabletist" or "looked at in Tabletist", it says what the
+    /// administrator corrects. `operations_paused` says the query waits for
+    /// the profile, not for a publication in the app.
+    pub(crate) fn standalone_words(
+        response: Response,
+        unopened: Option<Unopened>,
+        request: &Request,
+    ) -> Response {
+        let Response::Refused { code, message } = response else {
+            return response;
+        };
+        let message = match code.as_str() {
+            tabletist_access::code::CONNECTION_UNAVAILABLE => match unopened {
+                Some(unopened) => format!(
+                    "Tabletist could not open {}: {}. The profile's doctor says what to fix.",
+                    unopened.connection, unopened.why
+                ),
+                None => unavailable_words(message),
+            },
+            tabletist_access::code::OPERATIONS_PAUSED => paused_words(&message, request),
+            _ => message,
+        };
+        Response::Refused { code, message }
+    }
+
+    /// The app's `connection_unavailable` words, where they send the reader
+    /// to the app, as the profile's.
+    fn unavailable_words(message: String) -> String {
+        if let Some((_, detail)) = message.split_once("looked at in Tabletist: ") {
+            return format!(
+                "This connection is not served until your administrator corrects the profile's \
+                 hidden and masked lists for it: {detail}"
+            );
         }
+        if let Some(opened) = message.strip_suffix(" Open it in Tabletist to see why.") {
+            return format!(
+                "{opened} The profile's doctor says what to check; otherwise ask your \
+                 administrator."
+            );
+        }
+        if message.contains("in Tabletist") {
+            return "Tabletist could not open the connection. The profile's doctor says what to \
+                    check; otherwise ask your administrator."
+                .to_owned();
+        }
+        message
+    }
+
+    /// `operations_paused` as the profile's: the query is named only as the
+    /// profile names it (a run that was refused before its query was found
+    /// is never paused), and it runs again once the administrator corrects
+    /// the profile.
+    fn paused_words(message: &str, request: &Request) -> String {
+        let name = match request {
+            Request::Run(run) if tabletist_access::contract::valid_name(&run.query) => {
+                run.query.clone()
+            }
+            _ => "The query".to_owned(),
+        };
+        let why = match message.starts_with("The result's columns changed") {
+            true => "its answer's columns are no longer the ones the profile names",
+            false => "it no longer passes Tabletist's checks on this connection",
+        };
+        format!(
+            "{name} is paused: {why}. Ask your administrator to correct it in the profile; it \
+             runs again at the next command after that."
+        )
     }
 
     /// Says once, on stderr, that a call is not in the audit log, where the
@@ -371,7 +427,7 @@ mod linux {
                     }
                     (false, _) => response,
                 };
-                let response = said_why(response, unopened.take());
+                let response = standalone_words(response, unopened.take(), &request);
                 audit::prune(&log, days).await;
                 let _ = answered.send(response);
                 let _ = ended.send(true);
@@ -453,6 +509,134 @@ mod linux {
             Ok(()) => ExitCode::from(code),
             Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(code),
             Err(_) => ExitCode::from(crate::front::exit::INTERNAL),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use tabletist_access::wire::RunAsked;
+
+        use super::*;
+
+        fn refused(code: &str, message: &str) -> Response {
+            Response::Refused {
+                code: code.to_owned(),
+                message: message.to_owned(),
+            }
+        }
+
+        fn run(query: &str) -> Request {
+            Request::Run(RunAsked {
+                connection: "reports".into(),
+                query: query.into(),
+                publication: "p".into(),
+                values: Default::default(),
+                asked: Default::default(),
+            })
+        }
+
+        fn said(response: Response) -> (String, String) {
+            match response {
+                Response::Refused { code, message } => (code, message),
+                _ => panic!("not a refusal"),
+            }
+        }
+
+        /// The app's words that send a person to it are said as the
+        /// profile's, with the same code; nothing else is touched.
+        #[test]
+        fn a_refusal_sends_the_reader_to_the_profile_not_the_app() {
+            use tabletist_access::code::{CONNECTION_UNAVAILABLE, OPERATIONS_PAUSED, TABLE_HIDDEN};
+            // As `tabletist_db::agent::Refusal` writes it.
+            let settings = tabletist_db::agent::Refusal::SettingsNeedALook {
+                tables: vec!["billing.invoices".into()],
+                columns: Vec::new(),
+            }
+            .to_string();
+            let cases = [
+                (
+                    CONNECTION_UNAVAILABLE,
+                    settings.as_str(),
+                    "This connection is not served until your administrator corrects the \
+                     profile's hidden and masked lists for it: they hide billing.invoices, and \
+                     its user can see no table of that name.",
+                ),
+                (
+                    CONNECTION_UNAVAILABLE,
+                    "Tabletist could not open db. Open it in Tabletist to see why.",
+                    "Tabletist could not open db. The profile's doctor says what to check; \
+                     otherwise ask your administrator.",
+                ),
+                (
+                    OPERATIONS_PAUSED,
+                    "The result's columns changed since paused was published: it is paused \
+                     until it is published again in Tabletist.",
+                    "paused is paused: its answer's columns are no longer the ones the profile \
+                     names. Ask your administrator to correct it in the profile; it runs again \
+                     at the next command after that.",
+                ),
+                (
+                    OPERATIONS_PAUSED,
+                    "paused is paused: it no longer passes Tabletist's checks on this \
+                     connection. It runs again once it is published again.",
+                    "paused is paused: it no longer passes Tabletist's checks on this \
+                     connection. Ask your administrator to correct it in the profile; it runs \
+                     again at the next command after that.",
+                ),
+            ];
+            for (code, app, standalone) in cases {
+                let (now, message) =
+                    said(standalone_words(refused(code, app), None, &run("paused")));
+                assert_eq!(now, code);
+                assert_eq!(message, standalone);
+                assert!(!message.contains("in Tabletist"), "{message}");
+                assert!(!message.contains("published again"), "{message}");
+            }
+            // A query the run named that is no profile's name is not said.
+            let (_, message) = said(standalone_words(
+                refused(
+                    OPERATIONS_PAUSED,
+                    "The query no longer passes Tabletist's checks on this connection: it is paused until it is published again.",
+                ),
+                None,
+                &run("zz SENTINEL"),
+            ));
+            assert!(message.starts_with("The query is paused:"), "{message}");
+            assert!(!message.contains("SENTINEL"), "{message}");
+            // The gateway's reason, where it has one.
+            let (_, message) = said(standalone_words(
+                refused(
+                    CONNECTION_UNAVAILABLE,
+                    "Tabletist could not open db. Open it in Tabletist to see why.",
+                ),
+                Some(Unopened {
+                    connection: "db".into(),
+                    why: "the password file /etc/x is empty".into(),
+                }),
+                &run("q"),
+            ));
+            assert_eq!(
+                message,
+                "Tabletist could not open db: the password file /etc/x is empty. The profile's \
+                 doctor says what to fix."
+            );
+            // Any other refusal, and an answer, are as they were.
+            let other = refused(TABLE_HIDDEN, "orders is hidden.");
+            assert_eq!(
+                said(standalone_words(other, None, &run("q"))).1,
+                "orders is hidden."
+            );
+            let changed =
+                "What agents may read on db changed while the call waited for it. Call again.";
+            assert_eq!(
+                said(standalone_words(
+                    refused(CONNECTION_UNAVAILABLE, changed),
+                    None,
+                    &run("q")
+                ))
+                .1,
+                changed
+            );
         }
     }
 }

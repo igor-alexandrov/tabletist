@@ -567,10 +567,27 @@ its regression test.
    other commands' mistakes may repeat an argument (`query`'s SQL is
    logged anyway).
 
-Not changed: other refusals from `tabletist-access` that speak of the app
-in standalone mode (`operations_paused`'s "published again in
-Tabletist", a hidden table the role cannot see, "looked at in
-Tabletist") are shared with the app's endpoint; left for a later batch.
+5. **Refusals say the profile, not the app (05c).** Standalone mode
+   presents two codes in its own words, in tabletist-cli
+   (`standalone::linux::standalone_words`), leaving the code, the exit
+   and the shared `tabletist-access` text the app's endpoint says
+   untouched: `operations_paused` names the query as the profile does
+   and asks the administrator to correct it in the profile (no
+   "published again in Tabletist"); `connection_unavailable` says the
+   gateway's reason where it has one, and otherwise sends the reader to
+   the profile's doctor and the administrator ("its agent settings are
+   looked at in Tabletist" becomes the profile's hidden and masked lists;
+   "Open it in Tabletist to see why" becomes the doctor). Every other code
+   is said as it was. Tests: the unit test
+   `a_refusal_sends_the_reader_to_the_profile_not_the_app`; jailed, for
+   both programs, the paused run's words and
+   `a_hidden_table_the_user_cannot_see_sends_the_reader_to_the_administrator`;
+   the app's words pinned over its own gateway in
+   `crates/tabletist-access/tests/published.rs`
+   (`columns_that_changed_pause_the_query`,
+   `what_is_hidden_or_masked_holds_for_a_publication_too`) beside the
+   existing pins of "Open it in Tabletist" (`refusal.rs`,
+   `tabletist-mcp/tests`).
 
 ## Risks
 
