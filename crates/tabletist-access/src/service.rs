@@ -868,6 +868,20 @@ fn count(count: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// A line of [`super::MAX_MESSAGE_BYTES`] and its end is read; one
+    /// byte longer is not: what the command line checks before it sends.
+    #[tokio::test]
+    async fn a_line_is_read_up_to_the_most_bytes_before_its_end() {
+        let most = vec![b'x'; super::MAX_MESSAGE_BYTES];
+        let mut sent = most.clone();
+        sent.push(b'\n');
+        let read = super::read_line(&mut sent.as_slice()).await.unwrap();
+        assert_eq!(read, Some(most));
+        let mut over = vec![b'x'; super::MAX_MESSAGE_BYTES + 1];
+        over.push(b'\n');
+        assert!(super::read_line(&mut over.as_slice()).await.is_err());
+    }
+
     #[test]
     fn a_request_is_told_on_one_line_and_cut() {
         assert_eq!(

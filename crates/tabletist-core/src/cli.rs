@@ -613,6 +613,11 @@ async fn asked(dir: &Path, invocation: &Invocation) -> Outcome {
 #[cfg(any(unix, windows))]
 async fn ask(dir: &Path, request: &Request) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    // Too long for the app to read: said before anything is sent.
+    let line = match line(request) {
+        Ok(line) => line,
+        Err(failed) => return Outcome::Failed(failed),
+    };
     let (stream, answer) = match crate::endpoint::reach::greet_telling(
         dir,
         Some(crate::endpoint::Client::Cli),
@@ -662,11 +667,6 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
             format!("The connection to Tabletist {what}."),
         ))
     };
-    // A request is a line of JSON: serde escapes every line end in it.
-    let Ok(mut line) = serde_json::to_vec(request) else {
-        return lost("could not be written to");
-    };
-    line.push(b'\n');
     if writer.write_all(&line).await.is_err() || writer.flush().await.is_err() {
         return lost("closed before the request was sent");
     }
@@ -690,6 +690,24 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     }
 }
 
+/// `request` as the line it is sent on: its JSON, in which serde escapes
+/// every line end, and `\n`. The app reads at most
+/// [`tabletist_access::MAX_MESSAGE_BYTES`] before the line's end: a
+/// longer request is `too_large`, never sent.
+fn line(request: &Request) -> Result<Vec<u8>, Failed> {
+    let mut line = serde_json::to_vec(request)
+        .map_err(|_| Failed::new("internal", "The request could not be written."))?;
+    if line.len() > tabletist_access::MAX_MESSAGE_BYTES {
+        return Err(Failed::new(
+            "too_large",
+            "The request is larger than Tabletist reads, 1 MB as sent: propose fewer or \
+             smaller changes.",
+        ));
+    }
+    line.push(b'\n');
+    Ok(line)
+}
+
 /// Nothing to reach here (`endpoint::AVAILABLE`).
 #[cfg(not(any(unix, windows)))]
 async fn ask(_dir: &Path, _request: &Request) -> Outcome {
@@ -703,6 +721,33 @@ async fn ask(_dir: &Path, _request: &Request) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request is sent whole up to the most the app reads before the
+    /// line's end, and one byte more is `too_large`, not a broken
+    /// connection.
+    #[test]
+    fn a_request_longer_than_the_app_reads_is_too_large_and_never_sent() {
+        use tabletist_access::proposed::{ProposeAsked, Proposed};
+        let request = |statement: usize| {
+            Request::Propose(ProposeAsked {
+                connection: "Shop".into(),
+                proposal: Proposed {
+                    reason: "x".into(),
+                    changes: None,
+                    sql: Some("x".repeat(statement)),
+                    params: None,
+                },
+            })
+        };
+        let around = serde_json::to_vec(&request(0)).unwrap().len();
+        let most = tabletist_access::MAX_MESSAGE_BYTES - around;
+        let sent = line(&request(most)).unwrap();
+        assert_eq!(sent.len(), tabletist_access::MAX_MESSAGE_BYTES + 1);
+        assert_eq!(sent.last(), Some(&b'\n'));
+        let over = line(&request(most + 1)).unwrap_err();
+        assert_eq!(over.code, "too_large");
+        assert_eq!(exit_code(&over.code), exit::USAGE);
+    }
 
     #[test]
     fn the_agent_instructions_name_the_program_as_a_shell_finds_it() {

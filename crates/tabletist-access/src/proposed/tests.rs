@@ -268,6 +268,14 @@ fn a_statement_reads_as_sent_with_its_typed_values() {
             .unwrap()
     );
     assert!(!printed.contains("zz"), "{printed}");
+    // And checked, the reason with them.
+    for proposed in [
+        r#"{"reason": "zzreason", "sql": "DELETE FROM zztable WHERE id = ?", "params": ["zzvalue"]}"#,
+        r#"{"reason": "zzreason", "changes": [{"op": "update", "table": "zztable", "key": {"zzkey": 1}, "set": {"zzcolumn": "zzvalue"}}]}"#,
+    ] {
+        let printed = format!("{:?}", read(proposed).unwrap());
+        assert!(!printed.contains("zz"), "{printed}");
+    }
 }
 
 #[test]

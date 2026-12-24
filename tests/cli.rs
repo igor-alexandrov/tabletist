@@ -23,6 +23,35 @@ fn version_prints_the_package_version() {
     );
 }
 
+/// A proposal given where `propose` takes none, or anything after an
+/// id, is never said back: the mistake is said by kind. Help is clap's.
+#[test]
+fn a_proposal_s_mistaken_arguments_are_never_said_back() {
+    let secret = r#"{"reason": "zzsecret", "changes": []}"#;
+    for asked in [
+        vec!["propose", "Shop", secret, "--json-stdin"],
+        vec!["proposal", "pr_1", "zzsecret"],
+    ] {
+        let output = tabletist()
+            .args(&asked)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run tabletist");
+        assert_eq!(output.status.code(), Some(2), "{asked:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!said.contains("zzsecret"), "{said}");
+        assert!(said.contains("(invalid_arguments)"), "{said}");
+    }
+    for command in ["propose", "proposal"] {
+        let output = tabletist().args([command, "--help"]).output().unwrap();
+        assert!(output.status.success(), "{command}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("Usage"),
+            "{command}"
+        );
+    }
+}
+
 #[test]
 fn demo_flags_require_demo() {
     let output = tabletist()
@@ -1329,13 +1358,19 @@ mod command_line {
             }
         }
         // A reason goes with a statement; the two inputs do not go together.
-        let without = propose_sql(&served, statement, &["--sql-stdin"]);
-        assert_eq!(without.status.code(), Some(2));
-        let both = propose_sql(
-            &served,
-            statement,
-            &["--sql-stdin", "--json-stdin", "--reason", "x"],
-        );
+        // Refused before standard input is read: none is given, so that a
+        // write to a program that has ended fails nothing.
+        let refused = |extra: &[&str]| {
+            let mut arguments = vec!["propose", "Bookshop · dev", "--format", "json"];
+            arguments.extend_from_slice(extra);
+            served
+                .command(&arguments)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        assert_eq!(refused(&["--sql-stdin"]).status.code(), Some(2));
+        let both = refused(&["--sql-stdin", "--json-stdin", "--reason", "x"]);
         assert_eq!(both.status.code(), Some(2));
         assert_eq!(orders(&database), before);
     }

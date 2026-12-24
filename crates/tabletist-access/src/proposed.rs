@@ -129,10 +129,21 @@ impl StructuredChange {
 }
 
 /// A proposal as checked: what the app previews.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Checked {
     pub reason: String,
     pub proposal: Proposal,
+}
+
+/// The reason's length, never its words; the proposal as it prints
+/// itself, counts alone.
+impl std::fmt::Debug for Checked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Checked")
+            .field("reason_chars", &self.reason.chars().count())
+            .field("proposal", &self.proposal)
+            .finish()
+    }
 }
 
 fn invalid(message: &str) -> Refused {
