@@ -24,8 +24,7 @@ tls = "verify-full"            # verify-full | disable (literal loopback only)
 ca_file = "ca/bookshop-ca.pem"                # root:root 0644
 rows = 500                     # at most 5000
 timeout_secs = 10              # at most 60
-hidden = ["customers", "billing.invoices"]
-masked = ["orders.email"]
+masked = ["orders.email"]       # said as •••
 
 [[connections.bookshop.queries]]
 name = "monthly_revenue"
@@ -33,7 +32,7 @@ revision = 3
 title = "Orders and revenue in a month"
 description = "Orders placed in the calendar month that starts on `month`, and their total."
 sql = """
-SELECT count(*) AS orders, sum(total) AS revenue
+SELECT count(*) AS order_count, sum(total) AS revenue
 FROM orders
 WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'
 """
@@ -42,39 +41,47 @@ parameters = [
 ]
 slots = [0]
 columns = [
-  { name = "orders", kind = "numeric" },
+  { name = "order_count", kind = "int8" }, # count(*) is a bigint
   { name = "revenue", kind = "numeric" },
 ]
 
 # Descriptions for programs: provisioned here, never imported from a
-# desktop. Each carries the shape it was written for.
+# desktop. Each carries the shape it was written for, as the catalog gives
+# it, and none is sent for a table with a masked column (orders, here).
 [[connections.bookshop.tables]]
 schema = "public"
-table = "orders"
-text = "One row per checkout."
+table = "books"
+text = "One row per title in the catalogue."
 shape = [
-  { name = "id", kind = "integer" }, { name = "placed_at", kind = "timestamp with time zone" },
-  { name = "total", kind = "numeric" }, { name = "email", kind = "text" },
+  { name = "id", kind = "integer" }, { name = "title", kind = "text" },
+  { name = "author_id", kind = "integer" }, { name = "publisher_id", kind = "integer" },
+  { name = "price", kind = "numeric(8,2)" }, { name = "published", kind = "date" },
+  { name = "in_print", kind = "boolean" },
 ]
-columns = [{ name = "total", kind = "numeric", text = "Gross, with VAT, in EUR" }]
+columns = [{ name = "price", kind = "numeric(8,2)", text = "List price, in EUR, with VAT" }]
 
 [[connections.bookshop.guidance]]
-title = "Revenue"
-text = "Revenue is the sum of orders.total by placed_at."
+title = "In print"
+text = "A book is on sale while in_print is true."
 about = [
-  { schema = "public", table = "orders", column = "total", shape = [{ name = "total", kind = "numeric" }] },
+  { schema = "public", table = "books", column = "in_print", shape = [{ name = "in_print", kind = "boolean" }] },
 ]
 
 [connections.shop]
 engine = "sqlite"
 access = "published"
-path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:root 0644, chain root's
+path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:tabletist-ci 0640, chain root's
 
 [[connections.shop.queries]]
 name = "books_by_author"
 revision = 1
 title = "Books by an author"
-sql = "SELECT title, year FROM books WHERE author = ? ORDER BY year"
+sql = """
+SELECT b.title, b.published
+FROM books AS b JOIN authors AS a ON a.id = b.author_id
+WHERE a.name = ?
+ORDER BY b.published
+"""
 parameters = [{ name = "author", type = "text" }]
 slots = [0]
-columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" }]
+columns = [{ name = "title", kind = "text" }, { name = "published", kind = "date" }]

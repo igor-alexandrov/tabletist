@@ -7,8 +7,11 @@ running as an ordinary Linux user then reads what that profile serves,
 with the same commands and answers as `tabletist`. Every call goes into an
 audit log.
 
-Linux only (x86_64 and aarch64, glibc). It reads PostgreSQL, MySQL,
-MariaDB and SQLite snapshots. It writes nothing: no proposals, no MCP.
+Linux only: x86_64 and aarch64, glibc 2.39 or newer (built on Ubuntu
+24.04; Debian 13 and Fedora 40 or later have it, `ldd --version` says
+yours), with the C library, libm, libgcc_s and libstdc++. It does not
+start on an older glibc or on musl. It reads PostgreSQL, MySQL, MariaDB
+and SQLite snapshots. It writes nothing: no proposals, no MCP.
 
 The full guide is
 https://igor.works/tabletist/standalone-command-line/. Read its trust model
@@ -32,9 +35,11 @@ with that credential (a container, systemd sandboxing).
 ## Install
 
 ```sh
-tar xzf tabletist-cli-<tag>-<target>.tar.gz
+TAG=vX.Y.Z                           # the release's tag
+TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
+tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
 sudo install -m 0755 -o root -g root \
-  tabletist-cli-<tag>-<target>/tabletist-cli /usr/local/bin/
+  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
 tabletist-cli --version
 ```
 
@@ -49,8 +54,14 @@ and audit logs stay where they are.
 ```sh
 tabletist-cli --profile ci doctor
 tabletist-cli --profile ci connections
-tabletist-cli --profile ci run shop books_by_author --param author=1 --format json
+tabletist-cli --profile ci run shop books_by_author --param author='Mei Arakawa' --format json
 ```
+
+`doctor` checks the profile, the policy, each served connection's files
+and the audit folder on this computer alone: it opens no database and
+reads no password. A password file or snapshot must be root's and
+readable by the workload: `root`, the workload's group, `0640`. One that
+is `root:root 0600` is root's alone, and the workload cannot read it.
 
 There is always a `--profile`, and it is only a name: profiles live in
 `/etc/tabletist/standalone/profiles/<name>.toml`, root's alone. A refusal
@@ -68,9 +79,16 @@ state in common, so both can be installed. `tabletist --standalone
 
 0 answered; 1 internal; 2 usage, including a command standalone does not
 serve; 3 the profile, the administrator's policy or a required audit log
-refused (or `doctor` found the profile unusable); 4 no connection, table or
+refused (or `doctor` found the profile, or a served connection's files,
+unusable); 4 no connection, table or
 query of that name you may use (or `doctor` found nothing served); 5
 refused by the profile's rules; 6 the database refused the statement; 7
 timeout; 8 cancelled; 9 the database could not be reached; 130 Ctrl+C.
 With `--format json` every error is one JSON object on stderr carrying its
-`code`.
+`code`, except a command line that does not parse (an unknown option, a
+missing argument): that is clap's text and exit 2, and for `run` it is
+said without the values.
+
+The audit log is required by default. A profile with `required = false`
+under `[audit]` answers without it, and says once on stderr that the call
+is not in the log.

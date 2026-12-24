@@ -354,7 +354,152 @@ fn postgres_is_read_through_a_profile_and_only_read() {
     );
     std::thread::sleep(Duration::from_secs(1));
     verify_full(&certs, "postgres", server.port);
+    the_websites_example_runs(&server, &bookshop, &certs);
     refusals_of(&jail);
+}
+
+/// The website's standalone page, whose example is run here as written.
+const PAGE: &str = include_str!("../../../../docs/src/content/docs/standalone-command-line.md");
+
+/// The first fenced block of `language` in the page that holds `marker`.
+fn block(language: &str, marker: &str) -> &'static str {
+    PAGE.split(&format!("```{language}\n"))
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|block| block.contains(marker))
+        .unwrap_or_else(|| panic!("no {language} block with {marker}"))
+}
+
+/// The words of a shell line, single and double quotes taken off; what
+/// it writes to is left off.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut quote = None;
+    for character in line.chars() {
+        match (quote, character) {
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if character == open => quote = None,
+            (None, ' ') => words.push(String::new()),
+            (None, '>') => break,
+            (_, character) => words.last_mut().unwrap().push(character),
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// The website's profile, role grant and permissions, laid out as its
+/// operator steps say, with the test's server, CA and uid in place of the
+/// page's host, CA file and `id -u ci`: every standalone example on the
+/// page runs, as written, and answers. `monthly_revenue` answers the
+/// Bookshop's two December orders; the descriptions match the table's
+/// shape, so they are sent.
+fn the_websites_example_runs(server: &Container, bookshop: &[&str], certs: &tempfile::TempDir) {
+    let grants = block("sql", "GRANT SELECT").replace("tabletist_ci", "tabletist_web");
+    let grants = grants.replace("'…'", &format!("'{SENTINEL}'"));
+    server.must(bookshop, &grants);
+    let profile = block("toml", "# /etc/tabletist/standalone/profiles/ci.toml")
+        .replace("allowed_uids = [997]", &format!("allowed_uids = [{UID}]"))
+        .replace("host = \"db.internal.example\"", "host = \"127.0.0.1\"")
+        .replace("port = 5432", &format!("port = {}", server.port))
+        .replace("user = \"tabletist_ci\"", "user = \"tabletist_web\"");
+    let mut jail = Jail::new();
+    jail.profile("ci", &profile);
+    jail.put(
+        "/etc/tabletist/standalone/ca/bookshop-ca.pem",
+        std::fs::read(certs.path().join("ca.pem")).unwrap(),
+        0o644,
+    );
+    // root, the workload's group, 0640, as the page provisions them.
+    jail.put(
+        "/etc/tabletist/standalone/secrets/bookshop.password",
+        SENTINEL,
+        0o640,
+    );
+    jail.bookshop("/srv/tabletist/snapshots/shop.sqlite3");
+    std::fs::set_permissions(
+        jail.real("/srv/tabletist/snapshots/shop.sqlite3"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o640),
+    )
+    .unwrap();
+    jail.as_root(&format!(
+        "chgrp {UID} \"$JAIL/etc/tabletist/standalone/secrets/bookshop.password\" \
+         \"$JAIL/srv/tabletist/snapshots/shop.sqlite3\""
+    ));
+    jail.audit("ci");
+    let mut ran = 0;
+    for line in PAGE.lines() {
+        let words = shell_words(line);
+        let rest = match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["tabletist-cli", ..] => &words[1..],
+            ["tabletist", "--standalone", ..] => &words[2..],
+            _ => continue,
+        };
+        if rest.first().map(String::as_str) != Some("--profile") {
+            continue;
+        }
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        let output = jail.run(PROGRAM, &rest);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{line}: {said}");
+        assert!(!said.contains(SENTINEL), "{line}: {said}");
+        ran += 1;
+    }
+    assert!(ran >= 11, "{ran}");
+    let ask = |rest: &[&str]| json(&jail.run(PROGRAM, &args("ci", rest)));
+    let revenue = ask(&[
+        "run",
+        "bookshop",
+        "monthly_revenue",
+        "--param",
+        "month=2026-12-01",
+        "--format",
+        "json",
+    ]);
+    let row: Vec<String> = revenue["rows"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.to_string().trim_matches('"').to_owned())
+        .collect();
+    assert_eq!(row, ["2", "170.92"], "{revenue}");
+    assert_eq!(revenue["columns"][0]["name"], "order_count", "{revenue}");
+    let books = ask(&["describe", "bookshop", "public.books", "--format", "json"]).to_string();
+    assert!(
+        books.contains("One row per title in the catalogue."),
+        "{books}"
+    );
+    assert!(books.contains("List price, in EUR, with VAT"), "{books}");
+    let guidance = ask(&["describe", "bookshop", "--guidance", "--format", "json"]).to_string();
+    assert!(
+        guidance.contains("A book is on sale while in_print is true."),
+        "{guidance}"
+    );
+    let masked = ask(&[
+        "query",
+        "bookshop",
+        "SELECT email FROM orders ORDER BY id LIMIT 1",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(masked["rows"][0][0], "•••", "{masked}");
+    let titles = ask(&[
+        "run",
+        "shop",
+        "books_by_author",
+        "--param",
+        "author=Mei Arakawa",
+        "--format",
+        "json",
+    ]);
+    assert!(!titles["rows"].as_array().unwrap().is_empty(), "{titles}");
+    let doctor = ask(&["doctor", "--format", "json"]);
+    assert_eq!(doctor["ready"], true, "{doctor}");
+    let _ = jail.logged("ci");
 }
 
 /// A CA of the test's and a server certificate it signed for 127.0.0.1,

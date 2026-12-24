@@ -420,6 +420,37 @@ fn every_standalone_example_names_a_profile() {
     assert!(standalone >= 12, "{standalone}");
 }
 
+/// The website's example profile serves `shop` published: its queries
+/// alone. No standalone example asks it for SQL of its own or its
+/// catalogue, which would be refused with `operations_only`.
+#[test]
+fn no_standalone_example_asks_a_published_connection_for_more_than_its_queries() {
+    let mut checked = 0;
+    for (page, text) in PAGES
+        .iter()
+        .map(|(page, text)| (*page, *text))
+        .chain([("SKILL.md", SKILL)])
+    {
+        for command in commands_in(text) {
+            let words = words(&command);
+            if !(words[0] == "tabletist-cli" || words.iter().any(|word| word == "--standalone")) {
+                continue;
+            }
+            for (at, word) in words.iter().enumerate() {
+                if ["query", "tables", "describe", "search", "schemas"].contains(&word.as_str()) {
+                    assert_ne!(
+                        words.get(at + 1).map(String::as_str),
+                        Some("shop"),
+                        "{page}: {command}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked >= 4, "{checked}");
+}
+
 /// The skill's standalone section, as spec §13 has it: a provisioned
 /// profile is used as it is, never as a way around a refusal, and its
 /// files are never read.
@@ -437,9 +468,16 @@ fn the_skill_uses_a_profile_only_as_provisioned() {
         "Treat a profile's refusal as final",
         "Never read, copy or edit a profile, a password file",
         "not_in_standalone",
+        "chose it for this task and told you the profile's name",
+        "`doctor` included",
+        "Never guess a name",
+        "not that you may use them",
+        "operations_only",
     ] {
         assert!(flat(section).contains(&flat(taught)), "{taught}");
     }
+    // A ready `doctor` is never permission to use a profile.
+    assert!(!flat(section).contains("doctor` shows it ready"));
     // The instructions Settings copies stay the app's.
     let (_, rest) = SKILL
         .split_once("<!-- agent-instructions:start -->")

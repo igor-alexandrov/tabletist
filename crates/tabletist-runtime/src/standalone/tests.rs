@@ -214,6 +214,50 @@ fn a_password_file_others_may_read_is_refused() {
     assert!(read(&tree, "/etc/x/secret", Kind::Secret).is_ok());
 }
 
+/// `doctor`'s look at a password file finds what reading it would: one
+/// this user cannot open, and one with nothing in it, are refused; the
+/// error names the path and the kind of problem, never what the file
+/// holds; a usable one passes, and is not read.
+#[test]
+fn a_password_file_this_user_cannot_read_or_that_is_empty_fails_the_look() {
+    let tree = Tree::new();
+    let look = |logical: &str| tree.trust().look(Path::new(logical), Kind::Secret);
+    tree.put("/etc/x/fine", "zz-sentinel-look", 0o640);
+    assert_eq!(look("/etc/x/fine"), Ok(()));
+    chmod(&tree.real("/etc/x/fine"), 0o600);
+    assert_eq!(look("/etc/x/fine"), Ok(()));
+    tree.put("/etc/x/empty", "", 0o640);
+    let empty = look("/etc/x/empty").unwrap_err();
+    assert_eq!(empty, Untrusted::Empty("/etc/x/empty".into()));
+    assert_eq!(empty.to_string(), "the password file /etc/x/empty is empty");
+    // Its owner's, but closed to everyone: the owner is not root here, so
+    // the system refuses to open it, as it refuses the workload a file
+    // that is root's and 0600.
+    tree.put("/etc/x/closed", "zz-sentinel-look", 0o000);
+    if rustix::process::geteuid().is_root() {
+        eprintln!("as root every file opens: the closed file is the jailed tests' to check");
+    } else {
+        let closed = look("/etc/x/closed").unwrap_err();
+        assert!(
+            matches!(&closed, Untrusted::Unreadable(path, _) if path == Path::new("/etc/x/closed")),
+            "{closed:?}"
+        );
+        assert!(!closed.to_string().contains("zz-sentinel"), "{closed}");
+    }
+    // The look reads nothing: the file's access time is as it was.
+    let before = std::fs::metadata(tree.real("/etc/x/fine"))
+        .unwrap()
+        .accessed()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(look("/etc/x/fine"), Ok(()));
+    let after = std::fs::metadata(tree.real("/etc/x/fine"))
+        .unwrap()
+        .accessed()
+        .unwrap();
+    assert_eq!(before, after);
+}
+
 #[test]
 fn only_a_plain_absolute_path_is_walked() {
     let tree = Tree::new();
@@ -432,9 +476,19 @@ fn a_profile_out_of_its_schema_is_refused_whole() {
         ),
         (good.replace("slots = [0]", "slots = []"), "placeholder"),
         (good.replace("revision = 1", "revision = 0"), "revision"),
+        // A column's kind is the database's word for its type: any, but
+        // not empty, not long and with no control character.
+        (good.replace("kind = \"numeric\"", "kind = \"\""), "kind"),
         (
-            good.replace("kind = \"numeric\"", "kind = \"money\""),
-            "cannot have",
+            good.replace(
+                "kind = \"numeric\"",
+                &format!("kind = \"{}\"", "x".repeat(65)),
+            ),
+            "kind",
+        ),
+        (
+            good.replace("kind = \"numeric\"", "kind = \"int\\u0007\""),
+            "kind",
         ),
         (
             good.replace(
@@ -1237,15 +1291,38 @@ async fn pruning_keeps_the_days_the_profile_keeps() {
 fn doctor_says_ready_unavailable_or_nothing_served() {
     use super::doctor::{Verdict, examine};
     let tree = audit_tree();
-    let ready = examine(&tree.trust(), "bookshop", tree.uid);
-    assert_eq!(ready.verdict, Verdict::Ready, "{:?}", ready.checks);
-    // The reports CA in the tree is not a certificate: said, not refused.
-    let reports = ready
+    // The reports CA in the tree is not a certificate, and its password
+    // file is not there: its call would fail, so the profile is not ready,
+    // and the action names the connection.
+    let broken = examine(&tree.trust(), "bookshop", tree.uid);
+    assert_eq!(broken.verdict, Verdict::Unavailable, "{:?}", broken.checks);
+    let reports = broken
         .checks
         .iter()
-        .find(|c| c.name.contains("reports"))
+        .find(|c| c.name == "connection reports")
         .unwrap();
     assert!(!reports.ok, "{reports:?}");
+    assert!(
+        broken
+            .actions
+            .iter()
+            .any(|action| action.contains("reports")),
+        "{:?}",
+        broken.actions
+    );
+    // With that connection off, every served one is usable: ready.
+    let shop_alone = sqlite_profile(tree.uid).replace(
+        "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"published\"",
+        "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"off\"",
+    );
+    tree.profile("bookshop", &shop_alone);
+    let ready = examine(&tree.trust(), "bookshop", tree.uid);
+    assert_eq!(ready.verdict, Verdict::Ready, "{:?}", ready.checks);
+    assert!(
+        ready.checks.iter().all(|check| check.ok),
+        "{:?}",
+        ready.checks
+    );
     // The audit log required and not usable.
     let missing = shop_tree();
     let unavailable = examine(&missing.trust(), "bookshop", missing.uid);

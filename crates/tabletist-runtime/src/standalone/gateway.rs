@@ -34,11 +34,22 @@ pub struct Unopened {
     pub why: String,
 }
 
+/// A gateway's [`Unopened`], held apart from it.
+#[derive(Clone)]
+pub struct UnopenedReasons(Arc<Mutex<Option<Unopened>>>);
+
+impl UnopenedReasons {
+    /// The last reason, which it no longer keeps.
+    pub fn take(&self) -> Option<Unopened> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
 /// The gateway over one profile's effective policy.
 pub struct StandaloneGateway {
     trust: Trust,
     effective: Arc<Effective>,
-    unopened: Mutex<Option<Unopened>>,
+    unopened: Arc<Mutex<Option<Unopened>>>,
 }
 
 impl StandaloneGateway {
@@ -46,7 +57,7 @@ impl StandaloneGateway {
         Self {
             trust,
             effective: Arc::new(effective),
-            unopened: Mutex::default(),
+            unopened: Arc::default(),
         }
     }
 
@@ -60,6 +71,12 @@ impl StandaloneGateway {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Where the gateway keeps [`Self::unopened`], for whoever holds it
+    /// once a service owns the gateway.
+    pub fn unopened_reasons(&self) -> UnopenedReasons {
+        UnopenedReasons(self.unopened.clone())
     }
 
     async fn open_served(

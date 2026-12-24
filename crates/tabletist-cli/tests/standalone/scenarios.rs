@@ -860,6 +860,209 @@ fn doctor_says_what_is_served_and_names_nothing_else() {
     assert_eq!(none.status.code(), Some(3));
 }
 
+/// `doctor` tries a password file as the call will, as the workload's own
+/// uid, without reading it: root's and 0600 (which the workload cannot
+/// open) and empty are not ready (3), and the call agrees, unavailable
+/// (9) for the same file; root's, 0640 and the workload's group is ready.
+/// No database is reached, and nothing the file holds is ever said.
+#[test]
+fn doctor_finds_a_password_file_the_workload_cannot_use() {
+    jailed!();
+    let mut jail = Jail::new();
+    jail.profile(
+        "server",
+        &format!(
+            r#"version = 1
+allowed_uids = [{UID}]
+
+[connections.db]
+engine = "postgres"
+host = "127.0.0.1"
+port = 9
+database = "bookshop"
+user = "tabletist_ci"
+password_file = "secrets/db"
+tls = "disable"
+access = "read"
+"#
+        ),
+    );
+    jail.audit("server");
+    let secret = "/etc/tabletist/standalone/secrets/db";
+    jail.folder("/etc/tabletist/standalone/secrets");
+    let doctor = |jail: &Jail| {
+        let output = jail.run(PROGRAM, &args("server", &["doctor", "--format", "json"]));
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!said.contains(SENTINEL), "{said}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report)
+    };
+    let call = |jail: &Jail| {
+        let output = jail.run(
+            PROGRAM,
+            &args("server", &["query", "db", "SELECT 1", "--format", "json"]),
+        );
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!said.contains(SENTINEL), "{said}");
+        assert!(output.stdout.is_empty());
+        (refused(&output), said)
+    };
+    let connection = |report: &serde_json::Value| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["name"] == "connection db")
+            .cloned()
+            .unwrap()
+    };
+
+    // Root's, 0600: the workload's uid cannot open it.
+    jail.put(secret, SENTINEL, 0o600);
+    let (code, report) = doctor(&jail);
+    assert_eq!(code, Some(3), "{report}");
+    assert_eq!(report["ready"], false, "{report}");
+    let check = connection(&report);
+    assert_eq!(check["ok"], false, "{check}");
+    assert!(
+        check["detail"].as_str().unwrap().contains("cannot be read"),
+        "{check}"
+    );
+    assert!(report["actions"].to_string().contains("db"), "{report}");
+    let ((exit, code), said) = call(&jail);
+    assert_eq!(
+        (exit, code.as_str()),
+        (Some(9), "connection_unavailable"),
+        "{said}"
+    );
+    assert!(said.contains("cannot be read"), "{said}");
+
+    // Empty, 0640 and the workload's group: openable, and still unusable.
+    jail.put(secret, "", 0o640);
+    jail.as_root(&format!("chgrp {UID} \"$JAIL{secret}\""));
+    let (code, report) = doctor(&jail);
+    assert_eq!(code, Some(3), "{report}");
+    assert!(
+        connection(&report)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("is empty"),
+        "{report}"
+    );
+    let ((exit, code), _) = call(&jail);
+    assert_eq!((exit, code.as_str()), (Some(9), "connection_unavailable"));
+
+    // Root's, 0640 and the workload's group, with a password: ready. The
+    // call goes on to the database, which is not there.
+    jail.put(secret, SENTINEL, 0o640);
+    jail.as_root(&format!("chgrp {UID} \"$JAIL{secret}\""));
+    let (code, report) = doctor(&jail);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["ready"], true, "{report}");
+    assert_eq!(connection(&report)["ok"], true, "{report}");
+    let ((exit, code), said) = call(&jail);
+    assert_eq!(
+        (exit, code.as_str()),
+        (Some(9), "connection_unavailable"),
+        "{said}"
+    );
+    assert!(!said.contains("cannot be read"), "{said}");
+}
+
+/// A mistaken `run`, whose values may be the caller's to keep: clap's
+/// words for the mistake are said redacted, with or without
+/// `--format json`; a value that parses but does not fit its parameter is
+/// refused without being said; and the audit log keeps none of them
+/// (`logged` checks its bytes).
+#[test]
+fn a_mistaken_run_never_says_its_values_back() {
+    jailed!();
+    let jail = bookshop();
+    let value = format!("author={SENTINEL}");
+    let asks: &[&[&str]] = &[
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--param",
+            &value,
+            "--bogus",
+        ],
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--param",
+            &value,
+            "--format",
+            "json",
+            "--bogus",
+        ],
+        &["run", "shop", "books_by_author", SENTINEL],
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--params-json",
+            SENTINEL,
+            "--param",
+            &value,
+        ],
+        &["run", "shop", "books_by_author", "--limit", SENTINEL],
+        &[
+            "--format",
+            "json",
+            "run",
+            "shop",
+            "books_by_author",
+            &format!("--{SENTINEL}"),
+        ],
+    ];
+    for ask in asks {
+        let output = jail.run(PROGRAM, &args("bookshop", ask));
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(2), "{ask:?}: {said}");
+        assert!(!said.contains(SENTINEL), "{ask:?}: {said}");
+        assert!(said.contains("invalid_arguments"), "{ask:?}: {said}");
+    }
+    // Parsed, and not the integer the parameter takes.
+    for ask in [
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--param",
+            &value,
+            "--format",
+            "json",
+        ][..],
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--params-json",
+            &format!(r#"{{"author":"{SENTINEL}"}}"#),
+            "--format",
+            "json",
+        ],
+    ] {
+        let output = jail.run(PROGRAM, &args("bookshop", ask));
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "{ask:?}: {said}");
+        assert!(output.stdout.is_empty(), "{ask:?}");
+        assert!(!said.contains(SENTINEL), "{ask:?}: {said}");
+    }
+    let _ = jail.logged("bookshop");
+}
+
 /// The asks whose answers both programs must give byte for byte: what the
 /// transcript at `tests/fixtures/standalone-transcript.txt` holds.
 const TRANSCRIPT_ASKS: &[&[&str]] = &[

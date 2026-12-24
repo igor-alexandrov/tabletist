@@ -70,6 +70,11 @@ fn the_websites_profiles_are_read() {
             .trim_end_matches(".toml");
         let profile = profile::read(name, text).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(!profile.connections.is_empty(), "{name}");
+        // The fixture the server tests run end to end is the page's.
+        if name == "ci" {
+            let fixture = std::fs::read_to_string(fixtures().join("ci.toml")).unwrap();
+            assert_eq!(fixture, text, "ci.toml is not the website's profile");
+        }
         read += 1;
     }
     assert!(read >= 1);

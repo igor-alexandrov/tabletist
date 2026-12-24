@@ -504,6 +504,74 @@ Codex reads the whole diff, reruns the checks and the server suites,
 requests corrections through Rex; each correction is its own commit with
 its regression test.
 
+### Batch 5 review corrections (on 4773db1d)
+
+1. **Help teaches the program that is running.** `help::standalone_command`
+   rewrites the shared clap tree for standalone mode: abouts, notes and
+   examples of its own (`tabletist-cli --profile ci …` or
+   `tabletist --standalone --profile ci …`, connections `bookshop` and
+   `shop`), a local-only `doctor`, refused commands marked
+   `Not available in standalone mode` with no examples. `--help`,
+   `help CMD`, `help --json` and `help CMD --json` of both programs use
+   it; plain `tabletist` is as it was. Tests:
+   `crates/tabletist-cli/tests/help.rs` (both clap paths, JSON, every
+   example parses, completions), `help::tests`, and
+   `entrypoint::tests::the_standalone_help_teaches_standalone_mode`.
+   Deviation: `tabletist --standalone completions SHELL` still writes the
+   desktop program's script, which serves both of its modes; the
+   standalone program's own script is standalone's.
+2. **doctor proves a password file usable.** `Trust::look` refuses an
+   empty password file (`Untrusted::Empty`) and opens the file read-only
+   through the walk, as the call will, then closes it unread (no byte is
+   read; the access time is unchanged). A served connection whose check
+   fails makes the verdict unavailable (3), with an action naming it.
+   The call's own `connection_unavailable` now says the gateway's reason
+   (`Tabletist could not open db: … cannot be read (…)`) in place of the
+   app's "open it in Tabletist". Tests: a unit test of `look`, the doctor
+   verdict test, and the jailed
+   `doctor_finds_a_password_file_the_workload_cannot_use` (root:root 0600
+   and empty refused as uid 1000; root:1000 0640 ready); `smoke.sh` repeats
+   it with `setpriv` on Debian.
+3. **The website's example runs.** `servers.rs` runs every standalone
+   command line on the page, as written, against the page's own profile,
+   its `GRANT` and its permissions (password file and snapshot
+   root:group 0640) on PostgreSQL 17 with verify-full; `monthly_revenue`
+   answers the Bookshop's December (2 orders, 170.92); the descriptions
+   and guidance are sent. `ci.toml` is the page's block, byte for byte.
+   What running it found and changed:
+   - A query column's `kind` is the database's type word (`int8`,
+     `numeric`, `text`, `date`), as the app's publications record it and
+     the run compares; the `tabletist_access::Kind` words could never
+     match `count(*)` or a SQLite `DATE`. Deviation from spec §5, which
+     now says so.
+   - `AS orders` beside the table `orders` reads to the masking guard as
+     the table's whole row: the example says `AS order_count`.
+   - `hidden` named tables the page's least-privilege role cannot see,
+     which makes the connection unavailable: dropped from the example.
+   - Descriptions are never sent for a table with a masked column: the
+     example describes `books`, not the masked `orders`.
+   - The SQLite query joins `authors` (the Bookshop has no `author` or
+     `year` column); the GRANT names `orders, books, authors`.
+   Docs: glibc 2.39 (Ubuntu 24.04) and no musl; install snippets with
+   `TAG`/`TARGET` variables; why the workload needs read access, and that
+   root:root 0600 is unreadable to it; the optional audit log; clap's
+   parse errors are text, not JSON. The skill: standalone mode only when
+   the person or administrator chose it and named the profile, before any
+   command, `doctor` included; never guess, never switch; no ad hoc SQL
+   on the published `shop`.
+4. **Redaction.** The jailed `a_mistaken_run_never_says_its_values_back`
+   sends a sentinel through `run`'s mistakes (unknown flags, an extra
+   word, a bad `--limit`, malformed and mistyped values), with and
+   without `--format json`, to both programs: exit 2 or a refusal, never
+   the sentinel, and none in the audit log. As designed, clap's words for
+   other commands' mistakes may repeat an argument (`query`'s SQL is
+   logged anyway).
+
+Not changed: other refusals from `tabletist-access` that speak of the app
+in standalone mode (`operations_paused`'s "published again in
+Tabletist", a hidden table the role cannot see, "looked at in
+Tabletist") are shared with the app's endpoint; left for a later batch.
+
 ## Risks
 
 - Moving `managed.rs` touches the desktop's policy code: the re-exports

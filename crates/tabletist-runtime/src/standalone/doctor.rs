@@ -175,7 +175,19 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         },
     ));
     let served = effective.served.len();
-    let verdict = if !audit_ok && required {
+    // A served connection whose files would fail its call: not ready.
+    let failing: Vec<String> = checks
+        .iter()
+        .filter(|check| !check.ok && check.name.starts_with("connection "))
+        .map(|check| check.name.trim_start_matches("connection ").to_owned())
+        .collect();
+    let verdict = if !failing.is_empty() {
+        actions.push(format!(
+            "Ask your administrator to fix the files of {}: the check says what is wrong.",
+            failing.join(", ")
+        ));
+        Verdict::Unavailable
+    } else if !audit_ok && required {
         actions
             .push("Ask your administrator to lay out the audit log's folder for this user.".into());
         Verdict::Unavailable

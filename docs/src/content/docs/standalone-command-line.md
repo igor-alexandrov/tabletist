@@ -10,7 +10,8 @@ script or a coding agent running as an ordinary Linux user then reads
 what the profile serves, with the same commands and answers as
 `tabletist`, and every call goes into an audit log.
 
-- **Linux only**, x86_64 and aarch64 with glibc. On macOS and Windows
+- **Linux only**, x86_64 and aarch64 with glibc 2.39 or newer (see
+  [Install](#install)). On macOS and Windows
   `tabletist-cli` starts, says its version and help, and refuses every
   command with `not_supported`.
 - **PostgreSQL, MySQL, MariaDB and SQLite snapshots.** Files (DuckDB),
@@ -53,20 +54,26 @@ profile it read until it ends (see [Revocation](#revocation)).
 
 ## Install
 
-Download `tabletist-cli-<tag>-<target>.tar.gz` and `checksums.txt` from
-the [releases](https://github.com/igor-alexandrov/tabletist/releases),
-check the archive, and install the program as root's:
+Download the archive for your release and architecture, and
+`checksums.txt`, from the
+[releases](https://github.com/igor-alexandrov/tabletist/releases), check
+the archive, and install the program as root's:
 
 ```sh
+TAG=vX.Y.Z                           # the release's tag, from its page
+TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
 sha256sum --check --ignore-missing checksums.txt
-tar xzf tabletist-cli-<tag>-x86_64-unknown-linux-gnu.tar.gz
+tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
 sudo install -m 0755 -o root -g root \
-  tabletist-cli-<tag>-x86_64-unknown-linux-gnu/tabletist-cli /usr/local/bin/
+  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
 tabletist-cli --version
 ```
 
-It needs only the C and C++ runtime libraries every Linux has, and no
-GUI library. It has no updater: to update, install the next release's
+It is built on Ubuntu 24.04 and needs glibc 2.39 or newer (Ubuntu 24.04,
+Debian 13, Fedora 40 or later: `ldd --version` says yours), with the C
+library, libm, libgcc_s and libstdc++, and no GUI library. On an older
+glibc, or on musl (Alpine), it does not start: build it from source
+there, as below. It has no updater: to update, install the next release's
 archive the same way. Profiles, secrets and audit logs stay where they
 are.
 
@@ -113,10 +120,11 @@ sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" ci.toml > ci.toml.ready
 sudo install -m 0644 -o root -g root ci.toml.ready /etc/tabletist/standalone/profiles/ci.toml.new
 sudo mv /etc/tabletist/standalone/profiles/ci.toml.new /etc/tabletist/standalone/profiles/ci.toml
 
-# A SQLite snapshot with a rollback journal (not WAL), root's.
+# A SQLite snapshot with a rollback journal (not WAL), root's, readable by
+# the workload's group alone.
 sudo install -d -m 0755 -o root -g root /srv/tabletist /srv/tabletist/snapshots
 sqlite3 shop.sqlite3 'PRAGMA journal_mode = DELETE;'
-sudo install -m 0644 -o root -g root shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
+sudo install -m 0640 -o root -g tabletist-ci shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
 sudo mv /srv/tabletist/snapshots/shop.sqlite3.new /srv/tabletist/snapshots/shop.sqlite3
 
 # The audit folder: root's parents, and a folder of the workload's own.
@@ -131,15 +139,25 @@ sudo -u ci tabletist-cli --profile ci doctor
 Every folder from `/` to a profile, a CA file, a password file or a
 SQLite snapshot must be root's, with no symbolic link on the way, and
 writable by nobody else. The files must be root's and not writable by
-group or others. A password file must also give others no access at all:
-`0640` with the workload's group, or `0600`. Anything else is refused,
-never repaired.
+group or others. Anything else is refused, never repaired.
+
+The workload must also be able to read each file, since it runs as
+itself and not as root. A password file and a snapshot are `root`, the
+workload's group, `0640`: root writes them, the group reads them, and
+others have no access. A password file others may read is refused. One
+that is `root:root 0600` is root's alone, so the workload cannot open it:
+`doctor` says the file cannot be read, and so does every call that opens
+the connection. The profile and the CA file hold no secret, and are
+`0644`. Keep a snapshot of data the workload should not see out of its
+group, as you would the database it was made from.
 
 ### The password file
 
-The whole file is the password, with one trailing line break taken off.
-It is read only when a command opens that connection, never by `doctor`,
-and never written to a log, an error or a command line. Write it from
+The whole file is the password, with one trailing line break taken off,
+and an empty file is refused. It is read only when a command opens that
+connection, and never written to a log, an error or a command line.
+`doctor` opens it as the workload, to see that it can, and closes it
+without reading a byte. Write it from
 standard input as above, never with the password as an argument
 (`echo secret > file` puts it in your shell's history). Use a password
 made for this role alone, and change it by writing a new file and
@@ -151,12 +169,16 @@ Give the profile a role that can do no more than the profile allows:
 
 ```sql
 CREATE ROLE tabletist_ci LOGIN PASSWORD '…';
-GRANT SELECT ON orders_report, books TO tabletist_ci;
+GRANT SELECT ON orders, books, authors TO tabletist_ci;
 ALTER ROLE tabletist_ci SET statement_timeout = '10s';
 ALTER ROLE tabletist_ci SET default_transaction_read_only = on;
 ```
 
-On MySQL and MariaDB, `GRANT SELECT ON bookshop.orders_report TO …`.
+On MySQL and MariaDB, `GRANT SELECT ON bookshop.orders TO …`, one table
+at a time. Grant only the tables and views the profile's connection
+should read: here not `customers`. A table the role cannot read needs no
+`hidden`, and may not be named there: a hidden table the role cannot see
+makes the connection unavailable, as in the app.
 No superuser, no ownership of what it reads, and a read-only replica
 where you have one. Tabletist runs every command in a read-only
 transaction with a timeout too, but the role is the limit that holds
@@ -195,8 +217,7 @@ tls = "verify-full"            # verify-full | disable (literal loopback only)
 ca_file = "ca/bookshop-ca.pem"                # root:root 0644
 rows = 500                     # at most 5000
 timeout_secs = 10              # at most 60
-hidden = ["customers", "billing.invoices"]
-masked = ["orders.email"]
+masked = ["orders.email"]       # said as •••
 
 [[connections.bookshop.queries]]
 name = "monthly_revenue"
@@ -204,7 +225,7 @@ revision = 3
 title = "Orders and revenue in a month"
 description = "Orders placed in the calendar month that starts on `month`, and their total."
 sql = """
-SELECT count(*) AS orders, sum(total) AS revenue
+SELECT count(*) AS order_count, sum(total) AS revenue
 FROM orders
 WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'
 """
@@ -213,42 +234,50 @@ parameters = [
 ]
 slots = [0]
 columns = [
-  { name = "orders", kind = "numeric" },
+  { name = "order_count", kind = "int8" }, # count(*) is a bigint
   { name = "revenue", kind = "numeric" },
 ]
 
 # Descriptions for programs: provisioned here, never imported from a
-# desktop. Each carries the shape it was written for.
+# desktop. Each carries the shape it was written for, as the catalog gives
+# it, and none is sent for a table with a masked column (orders, here).
 [[connections.bookshop.tables]]
 schema = "public"
-table = "orders"
-text = "One row per checkout."
+table = "books"
+text = "One row per title in the catalogue."
 shape = [
-  { name = "id", kind = "integer" }, { name = "placed_at", kind = "timestamp with time zone" },
-  { name = "total", kind = "numeric" }, { name = "email", kind = "text" },
+  { name = "id", kind = "integer" }, { name = "title", kind = "text" },
+  { name = "author_id", kind = "integer" }, { name = "publisher_id", kind = "integer" },
+  { name = "price", kind = "numeric(8,2)" }, { name = "published", kind = "date" },
+  { name = "in_print", kind = "boolean" },
 ]
-columns = [{ name = "total", kind = "numeric", text = "Gross, with VAT, in EUR" }]
+columns = [{ name = "price", kind = "numeric(8,2)", text = "List price, in EUR, with VAT" }]
 
 [[connections.bookshop.guidance]]
-title = "Revenue"
-text = "Revenue is the sum of orders.total by placed_at."
+title = "In print"
+text = "A book is on sale while in_print is true."
 about = [
-  { schema = "public", table = "orders", column = "total", shape = [{ name = "total", kind = "numeric" }] },
+  { schema = "public", table = "books", column = "in_print", shape = [{ name = "in_print", kind = "boolean" }] },
 ]
 
 [connections.shop]
 engine = "sqlite"
 access = "published"
-path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:root 0644, chain root's
+path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:tabletist-ci 0640, chain root's
 
 [[connections.shop.queries]]
 name = "books_by_author"
 revision = 1
 title = "Books by an author"
-sql = "SELECT title, year FROM books WHERE author = ? ORDER BY year"
+sql = """
+SELECT b.title, b.published
+FROM books AS b JOIN authors AS a ON a.id = b.author_id
+WHERE a.name = ?
+ORDER BY b.published
+"""
 parameters = [{ name = "author", type = "text" }]
 slots = [0]
-columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" }]
+columns = [{ name = "title", kind = "text" }, { name = "published", kind = "date" }]
 ```
 
 Tabletist reads a profile strictly: a key it does not know, a key
@@ -274,8 +303,12 @@ query does too: a profile is approved whole or not at all.
 - **Queries** are published queries, as in
   [Saved queries](/tabletist/saved-queries/): a name, a title, the SQL,
   typed parameters, the slots that place them, and the columns the answer
-  must have. Raise `revision` with each change, for people: the query's
-  token changes by itself with anything it binds.
+  must have: each column's name and the database's word for its type, as
+  `query --format json` shows it (`int8` for a PostgreSQL `count(*)`,
+  `numeric`, `text`, a SQLite column's declared `date`). An answer whose
+  columns differ is refused with `operations_paused`. Raise `revision`
+  with each change, for people: the query's token changes by itself with
+  anything it binds.
 - **Limits** only lower: rows and the timeout are the least of the
   profile's, the [administrator's policy](/tabletist/administrator-policy/),
   Tabletist's own ceiling (5,000 rows, 60 seconds) and the command's
@@ -284,8 +317,9 @@ query does too: a profile is approved whole or not at all.
   [hidden tables](/tabletist/agents/#hide-tables) and
   [masked columns](/tabletist/agents/#mask-columns) do.
 - **Descriptions and guidance** are written in the profile, each with the
-  shape it describes, and only for a `read` connection. A stale one is not
-  sent. Nothing is imported from the app's `descriptions.json`.
+  shape it describes (the column names and types `describe` shows), and
+  only for a `read` connection. A stale one is not sent, and neither is
+  one about a hidden table or a table with a masked column. Nothing is imported from the app's `descriptions.json`.
 
 ## Run it
 
@@ -296,11 +330,11 @@ profile, and no variable or file that names one.
 tabletist-cli --profile ci doctor
 tabletist-cli --profile ci connections
 tabletist-cli --profile ci tables bookshop --schema public
-tabletist-cli --profile ci describe bookshop public.orders
+tabletist-cli --profile ci describe bookshop public.books
 tabletist-cli --profile ci search bookshop revenue
 tabletist-cli --profile ci query bookshop 'SELECT count(*) FROM orders' --format json
 tabletist-cli --profile ci queries shop
-tabletist-cli --profile ci run shop books_by_author --param author='Ada Byron' --format csv
+tabletist-cli --profile ci run shop books_by_author --param author='Mei Arakawa' --format csv
 tabletist-cli --profile ci run bookshop monthly_revenue --param month=2026-12-01 --format json
 tabletist --standalone --profile ci connections
 ```
@@ -313,10 +347,13 @@ program's own name (`tabletist-cli:`). A refusal is final: a program
 should stop and say so, not try another way in.
 
 `doctor` checks the profile folder, the profile, the administrator's
-policy, each connection's files and the audit folder, without opening a
-database or reading a password. It ends 0 when ready, 3 when the profile,
-the policy or the audit log cannot be used, and 4 when the profile serves
-nothing to this user.
+policy, each served connection's files and the audit folder, on this
+computer alone: it opens no database, reads no password and asks no app.
+It ends 0 when ready; 3 when the profile, the policy, a required audit
+log, or a served connection's CA file, password file or snapshot cannot
+be used; and 4 when the profile serves nothing to this user. Ready says
+the files are in order, not that the database answers: the first call
+does that.
 
 ### In CI
 
@@ -333,8 +370,9 @@ job as another user, with the audit folder on a volume that outlives the
 container if you keep its log. A [coding agent](/tabletist/agents/) on
 the runner uses the same commands: the
 [skill](https://github.com/igor-alexandrov/tabletist/tree/main/skills/tabletist)
-tells it to use `tabletist-cli --profile <name>` where an administrator
-provisioned one.
+tells it to use `tabletist-cli` only where you chose standalone mode for
+it and named the profile, and never to guess a profile or switch modes on
+its own.
 
 ## The audit log
 
@@ -354,7 +392,9 @@ error text.
 - **Required**: with `required = true`, the default, a call is refused
   with `audit_unavailable` when the log cannot be opened, and a call
   whose entry cannot be written gives no rows. With `required = false`
-  the call is answered, and the program says once that the log failed.
+  the log is optional: the call is answered without it, the program says
+  once on stderr that the call is not in the log, and `doctor` says the
+  folder's problem and is still ready.
 - **Retention**: each command deletes, from its own log, calls older than
   the profile's `audit.days` (default 30), or the administrator's
   `log_days_min` when that is longer. One profile's retention never
@@ -394,7 +434,11 @@ there is no policy.
 ## When it is refused
 
 With `--format json`, an error is one JSON object on stderr, with a
-`code`:
+`code`. One kind of mistake is not: a command line that does not parse
+(an unknown option, a missing argument, an option's value that is not one
+of its choices) gets clap's text on stderr and exit 2, before any profile
+is read, whatever `--format` says. A mistake in a `run`, whose values may
+be secret, is said without them.
 
 | Code | Exit | What it means |
 | --- | --- | --- |
@@ -411,7 +455,7 @@ With `--format json`, an error is one JSON object on stderr, with a
 | `operations_only` | 5 | The connection serves its published queries alone |
 | `table_hidden` | 5 | The profile or the policy hides that table |
 | `query_changed` | 5 | The published query changed since its token was read |
-| `connection_unavailable` | 9 | The database cannot be reached, its CA or password file is not as it must be, or a SQLite snapshot is in WAL mode or has a journal beside it |
+| `connection_unavailable` | 9 | The database cannot be reached, its CA or password file is not as it must be or cannot be read, or a SQLite snapshot cannot be read, is in WAL mode or has a journal beside it. The message names the connection and the kind of problem |
 
 `tabletist-cli --profile ci doctor` names the check that failed and what
 to do about it.

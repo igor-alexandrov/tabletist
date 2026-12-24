@@ -427,8 +427,7 @@ tls = "verify-full"            # verify-full | disable (literal loopback only)
 ca_file = "ca/bookshop-ca.pem"                # root:root 0644
 rows = 500                     # at most 5000
 timeout_secs = 10              # at most 60
-hidden = ["customers", "billing.invoices"]
-masked = ["orders.email"]
+masked = ["orders.email"]       # said as •••
 
 [[connections.bookshop.queries]]
 name = "monthly_revenue"
@@ -436,7 +435,7 @@ revision = 3
 title = "Orders and revenue in a month"
 description = "Orders placed in the calendar month that starts on `month`, and their total."
 sql = """
-SELECT count(*) AS orders, sum(total) AS revenue
+SELECT count(*) AS order_count, sum(total) AS revenue
 FROM orders
 WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'
 """
@@ -445,42 +444,50 @@ parameters = [
 ]
 slots = [0]
 columns = [
-  { name = "orders", kind = "numeric" },
+  { name = "order_count", kind = "int8" }, # count(*) is a bigint
   { name = "revenue", kind = "numeric" },
 ]
 
 # Descriptions for programs: provisioned here, never imported from a
-# desktop. Each carries the shape it was written for.
+# desktop. Each carries the shape it was written for, as the catalog gives
+# it, and none is sent for a table with a masked column (orders, here).
 [[connections.bookshop.tables]]
 schema = "public"
-table = "orders"
-text = "One row per checkout."
+table = "books"
+text = "One row per title in the catalogue."
 shape = [
-  { name = "id", kind = "integer" }, { name = "placed_at", kind = "timestamp with time zone" },
-  { name = "total", kind = "numeric" }, { name = "email", kind = "text" },
+  { name = "id", kind = "integer" }, { name = "title", kind = "text" },
+  { name = "author_id", kind = "integer" }, { name = "publisher_id", kind = "integer" },
+  { name = "price", kind = "numeric(8,2)" }, { name = "published", kind = "date" },
+  { name = "in_print", kind = "boolean" },
 ]
-columns = [{ name = "total", kind = "numeric", text = "Gross, with VAT, in EUR" }]
+columns = [{ name = "price", kind = "numeric(8,2)", text = "List price, in EUR, with VAT" }]
 
 [[connections.bookshop.guidance]]
-title = "Revenue"
-text = "Revenue is the sum of orders.total by placed_at."
+title = "In print"
+text = "A book is on sale while in_print is true."
 about = [
-  { schema = "public", table = "orders", column = "total", shape = [{ name = "total", kind = "numeric" }] },
+  { schema = "public", table = "books", column = "in_print", shape = [{ name = "in_print", kind = "boolean" }] },
 ]
 
 [connections.shop]
 engine = "sqlite"
 access = "published"
-path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:root 0644, chain root's
+path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:tabletist-ci 0640, chain root's
 
 [[connections.shop.queries]]
 name = "books_by_author"
 revision = 1
 title = "Books by an author"
-sql = "SELECT title, year FROM books WHERE author = ? ORDER BY year"
+sql = """
+SELECT b.title, b.published
+FROM books AS b JOIN authors AS a ON a.id = b.author_id
+WHERE a.name = ?
+ORDER BY b.published
+"""
 parameters = [{ name = "author", type = "text" }]
 slots = [0]
-columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" }]
+columns = [{ name = "title", kind = "text" }, { name = "published", kind = "date" }]
 ```
 
 - `version` other than 1 is refused (`profile_invalid`): a later version
@@ -497,8 +504,12 @@ columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" 
   `bigquery`, `redis` engines and every `ssh*` key are refused
   (`profile_invalid`, §6).
 - Queries: the library's rules (`contract::check_contract`, `valid_name`,
-  `choices`), `sql` inline, `revision` 1 to 2^53, `columns` with
-  `tabletist_access::Kind` words, names unique per connection.
+  `choices`), `sql` inline, `revision` 1 to 2^53, `columns` with the
+  database's word for each column's type, as a run's answer and the app's
+  publication record it (`int8`, `numeric`, `text`, a SQLite `date`;
+  compared lowercased; 1 to 64 characters, no control character), names
+  unique per connection. (Batch 5: the `tabletist_access::Kind` words
+  could never match a typed column such as `count(*)`.)
 - Descriptions: `tables` (a table's text and shape, its columns' texts and
   kinds) and `guidance` (title, text, 1 to 20 `about` places with shapes),
   as `notes::Notes` holds them; texts at most 2,000 characters.
@@ -521,8 +532,9 @@ columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" 
   a trusted path (§4), others without access, at most 4 KiB, the whole
   file the password, one trailing `\n` (or `\r\n`) removed, UTF-8, no NUL,
   not empty. Read only when the named connection is opened for a call,
-  never at load, never by `doctor` (which only `fstat`s it through the
-  walk), never logged, never in argv, never in an error. A missing,
+  never at load, never by `doctor` (which opens it through the walk as
+  the workload, read-only, to prove it can, checks it is not empty, and
+  closes it unread), never logged, never in argv, never in an error. A missing,
   untrusted or unreadable secret is `connection_unavailable`, exit 9, with
   the connection's name and the kind of problem.
 - **Refused methods**: the keyring, a password asked each time, a password
@@ -770,18 +782,19 @@ with its own checks:
 | root | the trusted root exists and is root-held |
 | profile | found, trusted, parsed (or the key path and bound that failed); this uid allowed |
 | administrator | none, allows, forbids (with the kind: untrusted, unreadable, not allowed) |
-| connection, each served one | engine; transport rules; CA file trusted; secret file present, trusted and others-denied (`fstat` only); SQLite snapshot root-held, not WAL, no journal beside it; its level after the policy |
+| connection, each served one | engine; transport rules; CA file trusted; secret file present, trusted, others-denied, not empty and openable by this uid (opened read-only and closed unread); SQLite snapshot root-held, not WAL, no journal beside it; its level after the policy |
 | publications, each served connection | how many in force |
 | audit | the `<uid>` folder is there, the uid's, 0700; existing files 0600; required or not |
 
 It opens no database, makes no network connection, reads no secret's
-contents, runs nothing, contacts no desktop. Connections that are Off or
+contents, runs nothing, contacts no desktop. A served connection whose
+check fails makes the verdict unavailable (3): its call would fail. Connections that are Off or
 held Off by the administrator are not named and not counted: the report
 says how many connections are served and nothing about the others. A
 profile that does not parse is reported by its key path (the workload can
 read the file; nothing else about it is said). Verdict and exit: ready 0,
-no connection served 4, unavailable (root, profile, administrator, audit)
-3, internal 1. Without `--standalone`, `doctor` is the desktop doctor as
+no connection served 4, unavailable (root, profile, administrator, a
+required audit log, a served connection's files) 3, internal 1. Without `--standalone`, `doctor` is the desktop doctor as
 today.
 
 ### 13. Help, completions, version, skill
@@ -911,9 +924,10 @@ learns them; nothing existing changes.
 
 ```sh
 # 1. Install (CLI only; no GUI libraries needed).
-tar xzf tabletist-cli-v0.12.0-x86_64-unknown-linux-gnu.tar.gz
+TAG=vX.Y.Z; TARGET=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu
+tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
 sudo install -m 0755 -o root -g root \
-  tabletist-cli-v0.12.0-x86_64-unknown-linux-gnu/tabletist-cli /usr/local/bin/
+  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
 
 # 2. The workload's user and group, and its uid for the profile.
 sudo groupadd --system tabletist-ci
@@ -937,10 +951,10 @@ sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" ci.toml > ci.toml.ready
 sudo install -m 0644 -o root -g root ci.toml.ready /etc/tabletist/standalone/profiles/ci.toml.new
 sudo mv /etc/tabletist/standalone/profiles/ci.toml.new /etc/tabletist/standalone/profiles/ci.toml
 
-# 6. A SQLite snapshot (rollback journal, not WAL), root's.
+# 6. A SQLite snapshot (rollback journal, not WAL), root's, the group's to read.
 sudo install -d -m 0755 -o root -g root /srv/tabletist /srv/tabletist/snapshots
 sqlite3 shop.sqlite3 'PRAGMA journal_mode = DELETE;'
-sudo install -m 0644 -o root -g root shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
+sudo install -m 0640 -o root -g tabletist-ci shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
 sudo mv /srv/tabletist/snapshots/shop.sqlite3.new /srv/tabletist/snapshots/shop.sqlite3
 
 # 7. The audit folder: root's parents, the workload's own leaf.

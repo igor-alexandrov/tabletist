@@ -54,8 +54,33 @@ pub use tabletist_cli::commands::{Common, FormatArg, KindArg, ReportFormat, Sub}
 /// `--param`), and a value is the caller's to keep. Help, a version and
 /// every other command's mistakes are clap's own words.
 pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
+    parse_with(Cli::command(), arguments)
+}
+
+/// The desktop's clap command as standalone mode says it, for
+/// `tabletist --standalone`'s help and help as JSON: the commands teach
+/// `tabletist --standalone --profile`, the refused ones say so, and the
+/// window's flags, which it refuses, are not shown.
+pub fn standalone_command() -> clap::Command {
+    let mut command = help::standalone_command(Cli::command(), &help::invocation("tabletist"))
+        .after_help(tabletist_cli::standalone::after_help());
+    for flag in ["demo", "demo_shot", "demo_size", "verbose"] {
+        command = command.mut_arg(flag, |arg| arg.hide(true));
+    }
+    command
+}
+
+/// [`parse`] with the clap command `program`: the desktop's, or its
+/// standalone mode's ([`standalone_command`]), which take the same
+/// arguments.
+fn parse_with(program: clap::Command, arguments: &[std::ffi::OsString]) -> Cli {
+    use clap::FromArgMatches;
     use clap::error::ErrorKind;
-    let error = match Cli::try_parse_from(arguments) {
+    let error = match program
+        .clone()
+        .try_get_matches_from(arguments)
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
         Ok(cli) => return cli,
         Err(error) => error,
     };
@@ -66,7 +91,7 @@ pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
             | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     );
     let Some(command) =
-        tabletist_cli::commands::keeps_values(&Cli::command(), arguments).filter(|_| !said_by_clap)
+        tabletist_cli::commands::keeps_values(&program, arguments).filter(|_| !said_by_clap)
     else {
         error.exit();
     };
@@ -140,7 +165,7 @@ fn standalone(cli: Cli) -> std::process::ExitCode {
         ("--verbose", cli.verbose),
     ];
     if let Some((flag, _)) = window.iter().find(|(_, given)| *given) {
-        Cli::command()
+        standalone_command()
             .error(
                 ErrorKind::ArgumentConflict,
                 format!("the argument '--standalone' cannot be used with '{flag}'"),
@@ -148,7 +173,7 @@ fn standalone(cli: Cli) -> std::process::ExitCode {
             .exit();
     }
     let Some(sub) = cli.command else {
-        Cli::command()
+        standalone_command()
             .error(
                 ErrorKind::MissingSubcommand,
                 "--standalone needs a command: it never opens the window",
@@ -156,13 +181,17 @@ fn standalone(cli: Cli) -> std::process::ExitCode {
             .exit();
     };
     match sub {
-        Sub::Help { command, json } => help::main(Cli::command(), command.as_deref(), json),
+        Sub::Help { command, json } => {
+            help::main_in(standalone_command(), command.as_deref(), json, true)
+        }
+        // The program's own script, which serves both its modes: the
+        // desktop's commands, and `--standalone` among its options.
         Sub::Completions { shell } => {
             let mut stdout = std::io::stdout();
             clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
             std::process::ExitCode::SUCCESS
         }
-        sub => tabletist_cli::standalone::serve(Cli::command(), cli.profile, sub),
+        sub => tabletist_cli::standalone::serve(standalone_command(), cli.profile, sub),
     }
 }
 
@@ -195,7 +224,7 @@ pub fn run() -> std::process::ExitCode {
     // argument clap does not know (design §2).
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if asks_standalone(&arguments) {
-        return standalone(parse(&arguments));
+        return standalone(parse_with(standalone_command(), &arguments));
     }
     // First of all: `--apply-update <job>` makes this process an update's
     // helper, which installs it and exits. Otherwise the receipt or the
@@ -230,10 +259,10 @@ pub fn run() -> std::process::ExitCode {
 /// arguments. `--help` and `--version` are clap's, and print here.
 pub fn run_in_console() -> std::process::ExitCode {
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let cli = parse(&arguments);
-    if cli.standalone {
-        return standalone(cli);
+    if asks_standalone(&arguments) {
+        return standalone(parse_with(standalone_command(), &arguments));
     }
+    let cli = parse(&arguments);
     match cli.command {
         Some(sub) => command(sub),
         None => open_the_window(arguments.get(1..).unwrap_or_default()),
@@ -793,6 +822,87 @@ mod tests {
     }
 
     use super::*;
+
+    /// `tabletist --standalone`'s help, on each path: its examples begin
+    /// `tabletist --standalone --profile` and parse, the commands it
+    /// refuses say so, its doctor runs here alone, and the window's flags,
+    /// which it refuses, are not shown. Plain `tabletist` keeps its own
+    /// (the test above).
+    #[test]
+    fn the_standalone_help_teaches_standalone_mode() {
+        let mut command = standalone_command();
+        command.build();
+        let top = command.render_long_help().to_string();
+        for hidden in ["--demo", "--verbose"] {
+            assert!(!top.contains(hidden), "{hidden}");
+        }
+        assert!(
+            top.contains("3 profile, policy or audit log unavailable"),
+            "{top}"
+        );
+        assert!(!top.contains("opens its window"), "{top}");
+        let json = help::program_json_in(&command, true);
+        let mut examples = 0;
+        for entry in json["commands"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let text = entry.to_string();
+            assert!(!text.contains("running Tabletist"), "{name}: {text}");
+            assert!(!text.contains("Bookshop · "), "{name}: {text}");
+            if ["mcp", "propose", "proposal"].contains(&name) {
+                assert!(entry["examples"].as_array().unwrap().is_empty(), "{name}");
+                continue;
+            }
+            for example in entry["examples"].as_array().unwrap() {
+                let example = example.as_str().unwrap();
+                assert!(
+                    example.starts_with(&format!("tabletist --standalone --profile ci {name}")),
+                    "{example}"
+                );
+                let line = example.split(" < ").next().unwrap();
+                let words = shell_words(line);
+                if let Err(error) = standalone_command().try_get_matches_from(&words) {
+                    panic!("{example}: {error}");
+                }
+                examples += 1;
+            }
+        }
+        assert!(examples >= 20, "{examples}");
+        let doctor = command
+            .find_subcommand_mut("doctor")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(doctor.contains("asks no app"), "{doctor}");
+        // The same arguments parse as the desktop's.
+        let cli = parse_with(
+            standalone_command(),
+            &[
+                "tabletist",
+                "--standalone",
+                "--profile",
+                "ci",
+                "connections",
+            ]
+            .map(Into::into),
+        );
+        assert!(cli.standalone);
+        assert_eq!(cli.profile.as_deref(), Some("ci"));
+    }
+
+    /// The words of an example: single quotes, nothing else.
+    fn shell_words(line: &str) -> Vec<String> {
+        let mut words = vec![String::new()];
+        let mut quoted = false;
+        for c in line.chars() {
+            match c {
+                '\'' => quoted = !quoted,
+                ' ' if !quoted => words.push(String::new()),
+                c => words.last_mut().unwrap().push(c),
+            }
+        }
+        words.retain(|word| !word.is_empty());
+        words
+    }
 
     #[test]
     fn a_run_is_found_past_options_and_their_values() {

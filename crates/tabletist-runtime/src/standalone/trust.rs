@@ -76,6 +76,8 @@ pub enum Untrusted {
     NotAFile(PathBuf),
     /// Others may read a password file.
     OthersMayRead(PathBuf),
+    /// A password file with nothing in it.
+    Empty(PathBuf),
     TooLarge(PathBuf),
     /// Replaced between the walk and the read.
     Replaced(PathBuf),
@@ -108,6 +110,7 @@ impl std::fmt::Display for Untrusted {
             Self::OthersMayRead(path) => {
                 write!(f, "others may read the password file {}", path.display())
             }
+            Self::Empty(path) => write!(f, "the password file {} is empty", path.display()),
             Self::TooLarge(path) => write!(f, "{} is larger than it may be", path.display()),
             Self::Replaced(path) => write!(f, "{} was replaced while it was read", path.display()),
             Self::Unreadable(path, why) => write!(f, "{} cannot be read ({why})", path.display()),
@@ -226,9 +229,11 @@ impl Trust {
         })
     }
 
-    /// Checks the file at `logical` as [`Self::read`] would, without
-    /// opening it for reading: for `doctor`, which says whether a password
-    /// file is there and trusted and never reads it.
+    /// Checks the file at `logical` as [`Self::read`] would, and opens it
+    /// for reading as this process, as the call will, without reading a
+    /// byte of it: for `doctor`, which says whether a password file can be
+    /// used and never reads what it holds. An empty password file is
+    /// refused, as reading it would be.
     pub fn look(&self, logical: &Path, kind: Kind) -> Result<(), Untrusted> {
         normal(logical)?;
         let (folder, leaf) = self.folder_of(logical)?;
@@ -238,6 +243,27 @@ impl Trust {
         }
         if kind == Kind::Secret && seen.st_mode & 0o007 != 0 {
             return Err(Untrusted::OthersMayRead(logical.to_path_buf()));
+        }
+        if kind == Kind::Secret && seen.st_size == 0 {
+            return Err(Untrusted::Empty(logical.to_path_buf()));
+        }
+        let unreadable =
+            |error: Errno| Untrusted::Unreadable(logical.to_path_buf(), error.to_string());
+        // Opened as `read` opens it, so a file this user may not read is
+        // found here; closed unread.
+        let opened = rustix::fs::openat(
+            &folder,
+            leaf.as_os_str(),
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| match error {
+            Errno::LOOP => Untrusted::Link(logical.to_path_buf()),
+            error => unreadable(error),
+        })?;
+        let now = rustix::fs::fstat(&opened).map_err(unreadable)?;
+        if (now.st_dev, now.st_ino) != (seen.st_dev, seen.st_ino) {
+            return Err(Untrusted::Replaced(logical.to_path_buf()));
         }
         Ok(())
     }

@@ -122,7 +122,8 @@ sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" ci.toml > ci.toml.ready
 install -m 0644 -o root -g root ci.toml.ready /etc/tabletist/standalone/profiles/ci.toml.new
 mv /etc/tabletist/standalone/profiles/ci.toml.new /etc/tabletist/standalone/profiles/ci.toml
 
-# 6. A SQLite snapshot (rollback journal, not WAL), root's.
+# 6. A SQLite snapshot (rollback journal, not WAL), root's, readable by the
+# workload's group alone.
 echo "== 6. the snapshot"
 install -d -m 0755 -o root -g root /srv/tabletist /srv/tabletist/snapshots
 sqlite3 shop.sqlite3 <<'SQL'
@@ -134,7 +135,7 @@ INSERT INTO authors VALUES (1, 'Ada Byron'), (2, 'Charles Babbage');
 INSERT INTO books VALUES (1, 'Notes on the Engine', 1), (2, 'Passages from a Life', 2), (3, 'Sketch of the Engine', 1);
 INSERT INTO customers VALUES (1, 'Reader One', 'reader@example.com');
 SQL
-install -m 0644 -o root -g root shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
+install -m 0640 -o root -g tabletist-ci shop.sqlite3 /srv/tabletist/snapshots/shop.sqlite3.new
 mv /srv/tabletist/snapshots/shop.sqlite3.new /srv/tabletist/snapshots/shop.sqlite3
 
 # 7. The audit folder: root's parents, the workload's own leaf.
@@ -204,6 +205,41 @@ expect 2 "not_in_standalone" -- as_ci "$cli" --profile ci mcp
 expect 2 -- as_ci "$cli" --profile ci
 expect 3 "unknown_profile" -- as_ci "$cli" --profile nightly connections --format json
 expect 3 "profile_not_allowed" -- "$cli" --profile ci connections --format json
+
+echo "== a server's password file, as ci: doctor opens it as ci, reads none of it"
+cat > secret.toml <<'TOML'
+version = 1
+allowed_uids = [0]
+
+[connections.db]
+engine = "postgres"
+access = "read"
+host = "127.0.0.1"
+port = 9
+database = "bookshop"
+user = "tabletist_ci"
+password_file = "secrets/db.password"
+tls = "disable"
+TOML
+sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" secret.toml > secret.toml.ready
+install -m 0644 -o root -g root secret.toml.ready /etc/tabletist/standalone/profiles/secret.toml
+install -d -m 0755 -o root -g root /var/lib/tabletist/standalone/audit/secret
+install -d -m 0700 -o ci -g tabletist-ci "/var/lib/tabletist/standalone/audit/secret/$CI_UID"
+secret=/etc/tabletist/standalone/secrets/db.password
+# Root's alone (root:root 0600): ci cannot open it.
+install -m 0600 -o root -g root /dev/null "$secret"
+printf '%s' 'smoke-only-not-a-password' > "$secret"
+expect 3 "cannot be read" -- as_ci "$cli" --profile secret doctor --format json
+expect 9 "cannot be read" -- as_ci "$cli" --profile secret query db "SELECT 1" --format json
+# The workload's group may read it, and it is empty.
+install -m 0640 -o root -g tabletist-ci /dev/null "$secret"
+expect 3 "is empty" -- as_ci "$cli" --profile secret doctor --format json
+# The workload's group may read it, and it holds a password: ready.
+printf '%s' 'smoke-only-not-a-password' > "$secret"
+expect 0 '"ready":true' -- as_ci "$cli" --profile secret doctor --format json
+if as_ci "$cli" --profile secret doctor --format json 2>&1 | grep -q -F 'smoke-only-not-a-password'; then
+  fail "doctor said the password"
+fi
 
 echo "== revocation, at the next command"
 sed "s/^allowed_uids = .*/allowed_uids = [65000]/" ci.toml > revoked.toml

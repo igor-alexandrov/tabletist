@@ -10,13 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use tabletist_access::ApprovedColumn;
 use tabletist_access::contract::{
     MAX_CHOICES, MAX_PARAMETERS, Parameter, check_contract, valid_name,
 };
 use tabletist_access::notes::{
     ColumnNote, GuidanceNote, Notes, Place, Said, ShapeColumn, TableNote,
 };
-use tabletist_access::{ApprovedColumn, Kind};
 use tabletist_db::agent::{ColumnName, TableName, Tables};
 use tabletist_db::{Dialect, Driver};
 
@@ -24,6 +24,9 @@ use crate::access::{
     AgentAccess, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS, MAX_LOG_DAYS, MIN_LOG_DAYS,
 };
 use crate::problem::{Problem, line_of, without_values};
+
+/// The longest word a published query's column may name as its kind.
+const MAX_KIND_CHARS: usize = 64;
 
 /// The version of the profile this one reads.
 pub const VERSION: u32 = 1;
@@ -267,7 +270,9 @@ struct QueryTable {
 #[serde(deny_unknown_fields)]
 struct ColumnTable {
     name: String,
-    kind: Kind,
+    /// The database's word for the column's type, as the app's
+    /// publication records it: what a run's answer is compared with.
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -631,6 +636,15 @@ fn query(table: QueryTable, dialect: Dialect, totals: &mut Totals) -> Result<Que
         .map_err(|_| "its sql does not read as one statement of its engine".to_owned())?;
     check_contract(&table.parameters, &table.slots, analysis.placeholders.count)
         .map_err(|fault| fault.to_string())?;
+    if table.columns.iter().any(|column| {
+        column.kind.trim().is_empty()
+            || column.kind.chars().count() > MAX_KIND_CHARS
+            || column.kind.chars().any(char::is_control)
+    }) {
+        return Err(format!(
+            "a column's kind is empty, longer than {MAX_KIND_CHARS} characters or holds a control character"
+        ));
+    }
     if table.columns.is_empty() || table.columns.len() > bound::SHAPE_COLUMNS {
         return Err(format!(
             "columns names 1 to {} columns",
@@ -650,7 +664,7 @@ fn query(table: QueryTable, dialect: Dialect, totals: &mut Totals) -> Result<Que
             .into_iter()
             .map(|column| ApprovedColumn {
                 name: column.name,
-                kind: column.kind.as_str().to_owned(),
+                kind: column.kind.to_lowercase(),
             })
             .collect(),
     })

@@ -13,7 +13,7 @@
 
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, FromArgMatches, Parser};
 
 use crate::commands::Sub;
 #[cfg(target_os = "linux")]
@@ -52,13 +52,23 @@ pub struct Cli {
 pub fn after_help() -> String {
     let codes: Vec<String> = crate::front::exit::ALL
         .iter()
-        .map(|(code, meaning)| format!("{code} {meaning}"))
+        .map(|(code, meaning)| {
+            format!("{code} {}", crate::help::exit_meaning(*code, meaning, true))
+        })
         .collect();
     format!(
         "Each command reads one profile your administrator provisioned under \
-         /etc/tabletist/standalone, and needs no running Tabletist. Exit codes: {}.",
+         /etc/tabletist/standalone, and needs no running Tabletist and never asks one. \
+         mcp, propose and proposal are refused. Exit codes: {}.",
         codes.join(", ")
     )
+}
+
+/// The program's clap command as standalone mode says it: its help, its
+/// help as JSON and its completions teach `tabletist-cli --profile`, and
+/// mark the commands it refuses.
+pub fn command() -> clap::Command {
+    crate::help::standalone_command(Cli::command(), &crate::help::invocation(PROGRAM))
 }
 
 /// Runs the program with `arguments`, as the process got them.
@@ -66,13 +76,15 @@ pub fn main(arguments: &[std::ffi::OsString]) -> ExitCode {
     crate::front::set_program(PROGRAM);
     let cli = parse(arguments);
     match cli.command {
-        Sub::Help { command, json } => crate::help::main(Cli::command(), command.as_deref(), json),
+        Sub::Help {
+            command: name,
+            json,
+        } => crate::help::main_in(command(), name.as_deref(), json, true),
         Sub::Completions { shell } => {
-            let mut command = Cli::command();
-            clap_complete::generate(shell, &mut command, PROGRAM, &mut std::io::stdout());
+            clap_complete::generate(shell, &mut command(), PROGRAM, &mut std::io::stdout());
             ExitCode::SUCCESS
         }
-        sub => serve(Cli::command(), cli.profile, sub),
+        sub => serve(command(), cli.profile, sub),
     }
 }
 
@@ -111,11 +123,12 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
 
 /// What a command that needs the app says in standalone mode.
 pub fn not_in_standalone(sub: &Sub) -> Failed {
-    let (name, why) = match sub {
-        Sub::Mcp { .. } => ("mcp", "MCP is served by the Tabletist app"),
-        Sub::Propose { .. } => ("propose", "proposals are approved by a person in the app"),
-        _ => ("proposal", "proposals are approved by a person in the app"),
+    let name = match sub {
+        Sub::Mcp { .. } => "mcp",
+        Sub::Propose { .. } => "propose",
+        _ => "proposal",
     };
+    let why = crate::help::refused_because(name).unwrap_or("it needs the app");
     Failed::new(
         "not_in_standalone",
         format!(
@@ -130,7 +143,10 @@ pub fn not_in_standalone(sub: &Sub) -> Failed {
 /// `proposal` are never repeated in what a mistake says.
 fn parse(arguments: &[std::ffi::OsString]) -> Cli {
     use clap::error::ErrorKind;
-    let error = match Cli::try_parse_from(arguments) {
+    let error = match command()
+        .try_get_matches_from(arguments)
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
         Ok(cli) => return cli,
         Err(error) => error,
     };
@@ -141,7 +157,7 @@ fn parse(arguments: &[std::ffi::OsString]) -> Cli {
             | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     );
     let Some(command) =
-        crate::commands::keeps_values(&Cli::command(), arguments).filter(|_| !said_by_clap)
+        crate::commands::keeps_values(&command(), arguments).filter(|_| !said_by_clap)
     else {
         error.exit();
     };
@@ -173,7 +189,7 @@ mod linux {
 
     use tabletist_access::wire::{self, Request, Response};
     use tabletist_access::{Log, Origin, Service, Transport};
-    use tabletist_runtime::standalone::gateway::StandaloneGateway;
+    use tabletist_runtime::standalone::gateway::{StandaloneGateway, Unopened, UnopenedReasons};
     use tabletist_runtime::standalone::trust::Trust;
     use tabletist_runtime::standalone::{self as runtime, audit, doctor};
     use tokio::sync::{oneshot, watch};
@@ -246,6 +262,7 @@ mod linux {
             }
         };
         let gateway = StandaloneGateway::new(trust.clone(), effective);
+        let unopened = gateway.unopened_reasons();
         let service = Service::new(gateway, log.clone(), env!("CARGO_PKG_VERSION"));
         let asker = StandaloneAsker {
             service: Arc::new(service),
@@ -257,8 +274,30 @@ mod linux {
                 .and_then(|cwd| tabletist_access::project(&cwd.to_string_lossy())),
             cancel: CancellationToken::new(),
             running: Mutex::default(),
+            unopened,
         };
         crate::front::main(invocation, asker)
+    }
+
+    /// A `connection_unavailable` refusal with the gateway's reason: the
+    /// connection's key and the kind of problem, never a secret or a
+    /// server's words (the gateway keeps neither).
+    fn said_why(response: Response, unopened: Option<Unopened>) -> Response {
+        match (response, unopened) {
+            (Response::Refused { code, .. }, Some(unopened))
+                if code == tabletist_access::code::CONNECTION_UNAVAILABLE =>
+            {
+                Response::Refused {
+                    message: format!(
+                        "Tabletist could not open {}: {}. The profile's doctor says what \
+                         to fix.",
+                        unopened.connection, unopened.why
+                    ),
+                    code,
+                }
+            }
+            (response, _) => response,
+        }
     }
 
     /// Says once, on stderr, that a call is not in the audit log, where the
@@ -288,6 +327,9 @@ mod linux {
         cancel: CancellationToken,
         /// Told when the call in flight has ended and been recorded.
         running: Mutex<Option<watch::Receiver<bool>>>,
+        /// Why a connection did not open: said in place of the app's
+        /// "open it in Tabletist", which here has no app to open it in.
+        unopened: UnopenedReasons,
     }
 
     impl Asker for StandaloneAsker {
@@ -300,6 +342,7 @@ mod linux {
             let cancel = self.cancel.clone();
             let log = self.log.clone();
             let (days, required) = (self.days, self.required);
+            let unopened = self.unopened.clone();
             let origin = Origin {
                 transport: Transport::Standalone,
                 project: self.project.clone(),
@@ -328,6 +371,7 @@ mod linux {
                     }
                     (false, _) => response,
                 };
+                let response = said_why(response, unopened.take());
                 audit::prune(&log, days).await;
                 let _ = answered.send(response);
                 let _ = ended.send(true);
