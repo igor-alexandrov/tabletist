@@ -77,7 +77,8 @@ window connects with the password this one connected with, so nothing is
 asked again, and this one keeps its tables, editors and edits. Do it on
 the database you are on for a second window on it. The chips tell the
 windows apart by their database. The next time Tabletist starts, each
-window opens again on its own database, with its own tables where
+window opens again on its own database, with its own tables and SQL
+editors where
 **Restore tabs and filters** is on.
 
 ## Fields
@@ -123,6 +124,8 @@ MariaDB is not MySQL:
 A Files connection opens data files as tables: CSV, TSV, Parquet, JSON
 (an array), NDJSON (`.ndjson`, `.jsonl`), Excel (`.xlsx`, its first sheet)
 and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
+Try [querying a CSV](/tabletist/csv-sql/), [joining one to PostgreSQL](/tabletist/join-csv-postgres/)
+or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
 
 - **Source** is a **Folder** or **Files**. Every supported file directly
   in a folder becomes a table; subfolders, hidden files and other files
@@ -557,12 +560,16 @@ Tabletist's log.
 
 ## Agents
 
-What AI agents may do on a connection, through `tabletist mcp`. Every
+What scripts and AI agents may do on a connection, through the
+[command line](/tabletist/command-line/) (or `tabletist mcp`, the
+deprecated MCP server). Every
 connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
 production.
-**Read** lets them read it, in read-only transactions, while the agent
-server is on.
+**Read** lets them read it, in read-only transactions, while
+programmatic access is on. **Published queries** lets them run only the
+[queries you published](/tabletist/saved-queries/) on it: see
+[access levels](/tabletist/agents/#access-levels).
 
 - In the picker, the **Agents** column says each connection's access, and
   its "…" menu changes it. Its **Tables, columns and limits…** opens the

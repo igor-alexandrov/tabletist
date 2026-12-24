@@ -242,6 +242,97 @@ fn is_hidden(character: char) -> bool {
         )
 }
 
+/// A piece of text as a review of a proposed change shows it: as it is,
+/// or an escape drawn on a mark of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    Plain(String),
+    Escape(String),
+}
+
+/// `text` as the review of a proposed change shows it, whole: nothing
+/// cut, a backslash doubled (`\\`), each hidden character written
+/// `\u{202E}`, and each of `quotes` after a backslash. No text can pass for
+/// an escape or a closing quote: what text holds that looks like one
+/// shows with its backslash doubled.
+pub fn review_pieces(text: &str, quotes: &[char]) -> Vec<Shown> {
+    let mut pieces = Vec::new();
+    let mut plain = String::new();
+    for character in text.chars() {
+        let escape = if character == '\\' {
+            Some("\\\\".to_owned())
+        } else if quotes.contains(&character) {
+            Some(format!("\\{character}"))
+        } else if is_hidden(character) {
+            Some(format!("\\u{{{:04X}}}", u32::from(character)))
+        } else {
+            None
+        };
+        match escape {
+            Some(escape) => {
+                if !plain.is_empty() {
+                    pieces.push(Shown::Plain(std::mem::take(&mut plain)));
+                }
+                pieces.push(Shown::Escape(escape));
+            }
+            None => plain.push(character),
+        }
+    }
+    if !plain.is_empty() {
+        pieces.push(Shown::Plain(plain));
+    }
+    pieces
+}
+
+/// A schema, table or column name as the review writes it: as it is
+/// where it is ASCII letters, digits and underscores, otherwise in double
+/// quotes, a backslash before each `\` and `"`, and each character but
+/// ASCII's printable ones written as its code point (`\u{0430}`). No name
+/// can pass for two, nor for a name and the dot after it, nor for another
+/// that only looks like it: a Cyrillic `а` is never drawn as a Latin `a`,
+/// nor as a Greek `α`.
+pub fn review_ident(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if plain {
+        return name.to_owned();
+    }
+    let mut shown = String::from('"');
+    for character in name.chars() {
+        match character {
+            '\\' => shown.push_str("\\\\"),
+            '"' => shown.push_str("\\\""),
+            ' '..='~' => shown.push(character),
+            _ => shown.push_str(&format!("\\u{{{:04X}}}", u32::from(character))),
+        }
+    }
+    shown.push('"');
+    shown
+}
+
+/// `schema.table`, each part as [`review_ident`] writes it.
+pub fn review_qualified(schema: &str, table: &str) -> String {
+    format!("{}.{}", review_ident(schema), review_ident(table))
+}
+
+/// [`review_pieces`] as one string: what a screen reader reads.
+pub fn review_text(text: &str, quotes: &[char]) -> String {
+    review_pieces(text, quotes)
+        .into_iter()
+        .map(|piece| match piece {
+            Shown::Plain(text) | Shown::Escape(text) => text,
+        })
+        .collect()
+}
+
+/// Whether `character` draws nothing, or changes how the text around it
+/// is drawn: what [`escape_hidden`] writes out.
+pub fn is_hidden_char(character: char) -> bool {
+    is_hidden(character)
+}
+
 fn push_escaped(out: &mut String, character: char) {
     let _ = write!(out, "<U+{:04X}>", u32::from(character));
 }
@@ -367,26 +458,6 @@ pub fn array_items(text: &str) -> Option<ArrayItems<'_>> {
             Some(_) => return None,
         }
     }
-}
-
-/// The colour a `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` value names, as
-/// red, green, blue and alpha (opaque when the value has none).
-pub fn hex_color(text: &str) -> Option<[u8; 4]> {
-    let digits = text.strip_prefix('#')?;
-    if !matches!(digits.len(), 3 | 4 | 6 | 8)
-        || !digits.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    // `#f80` is `#ff8800`: a short form's digits each stand for two.
-    let (len, scale) = if digits.len() <= 4 { (1, 17) } else { (2, 1) };
-    let channel = |index: usize| {
-        let at = index * len;
-        digits.get(at..at + len).map_or(Some(255), |hex| {
-            Some(u8::from_str_radix(hex, 16).ok()? * scale)
-        })
-    };
-    Some([channel(0)?, channel(1)?, channel(2)?, channel(3)?])
 }
 
 /// A timestamp or time shown to the second: `2026-01-12 09:14:03.482915`
@@ -905,6 +976,33 @@ pub fn capped(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// What DuckDB says of a write on a Files connection, in the bundled
+/// version, by how its message starts and ends: in the script's read-only
+/// transaction; on a `.duckdb` file, which is attached read-only; and on a
+/// file's view, which INSERT, UPDATE and DELETE cannot change (the typo is
+/// DuckDB's). The whole message is held to the shape, not searched for the
+/// words: an error about something else can echo a name that holds them,
+/// a table or a column called "attached in read-only mode".
+const FILES_REFUSALS: [(&str, &str); 5] = [
+    (
+        "TransactionContext Error: Cannot write to database ",
+        " - transaction is launched in read-only mode",
+    ),
+    (
+        "Invalid Input Error: Cannot execute statement of type ",
+        " which is attached in read-only mode!",
+    ),
+    ("Catalog Error: ", " is not an table"),
+    (
+        "Binder Error: Can only update base table",
+        "Binder Error: Can only update base table",
+    ),
+    (
+        "Binder Error: Can only delete from base table",
+        "Binder Error: Can only delete from base table",
+    ),
+];
+
 /// Whether `error` is a write the database refused: on a read-only
 /// session or, on a writable one, in the script's read-only transaction
 /// (SQLite's `query_only`). PostgreSQL and MySQL say SQLSTATE 25006; SQLite
@@ -913,7 +1011,8 @@ pub fn capped(text: &str) -> Cow<'_, str> {
 /// lock or a directory it cannot have, which a SELECT can meet. What
 /// Tabletist's own guard refuses (`Error::Refused`) is none either: that
 /// list is about the run's transaction, not about writing, and its
-/// sentence says so.
+/// sentence says so. DuckDB, on a Files connection, gives no code: its
+/// words are `FILES_REFUSALS`.
 pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver) -> bool {
     use tabletist_db::{Driver, Error};
     match error {
@@ -924,7 +1023,12 @@ pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver)
             // never written to.
             Driver::BigQuery | Driver::Redis => false,
             // DuckDB gives no code: its own words, which no setting changes.
-            Driver::Files => message.contains("transaction is launched in read-only mode"),
+            Driver::Files => {
+                let message = message.trim_end();
+                FILES_REFUSALS
+                    .iter()
+                    .any(|(starts, ends)| message.starts_with(starts) && message.ends_with(ends))
+            }
         },
         _ => false,
     }
@@ -998,6 +1102,37 @@ pub fn for_display(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A name is bare only in ASCII letters, digits and `_`; any other is
+    /// quoted, with each character past printable ASCII as its code point,
+    /// so that names that look alike, Latin, Cyrillic or Greek, two of
+    /// them not ASCII, never read the same.
+    #[test]
+    fn a_name_that_only_looks_like_another_never_reads_like_it() {
+        use super::{review_ident, review_qualified};
+        assert_eq!(review_ident("orders_2"), "orders_2");
+        assert_eq!(review_ident("p\u{0430}yments"), "\"p\\u{0430}yments\"");
+        let (cyrillic, greek) = (review_ident("\u{0430}b"), review_ident("\u{03B1}b"));
+        assert_eq!(cyrillic, "\"\\u{0430}b\"");
+        assert_eq!(greek, "\"\\u{03B1}b\"");
+        assert_ne!(cyrillic, greek);
+        assert_eq!(
+            review_ident("\u{0417}\u{0430}\u{043A}\u{0430}\u{0437}"),
+            "\"\\u{0417}\\u{0430}\\u{043A}\\u{0430}\\u{0437}\""
+        );
+        // One é, and e with a combining accent: alike on screen, apart here.
+        assert_eq!(review_ident("caf\u{00E9}"), "\"caf\\u{00E9}\"");
+        assert_eq!(review_ident("cafe\u{0301}"), "\"cafe\\u{0301}\"");
+        assert_ne!(review_ident("caf\u{00E9}"), review_ident("cafe\u{0301}"));
+        // Quotes, backslashes and dots cannot make one name pass for two.
+        assert_eq!(review_ident("a\"b"), "\"a\\\"b\"");
+        assert_eq!(review_ident("a\\u{0430}"), "\"a\\\\u{0430}\"");
+        assert_ne!(review_ident("a\\u{0430}"), review_ident("a\u{0430}"));
+        assert_eq!(review_qualified("a.b", "c"), "\"a.b\".c");
+        assert_eq!(review_ident(""), "\"\"");
+        assert_eq!(review_ident("a\tb"), "\"a\\u{0009}b\"");
+        assert_eq!(review_ident("x\u{202E}y"), "\"x\\u{202E}y\"");
+    }
+
     #[test]
     fn a_refused_write_is_told_from_other_errors() {
         use super::refuses_writes;
@@ -1040,6 +1175,153 @@ mod tests {
     }
 
     #[test]
+    fn a_write_files_refuse_is_told_by_duckdbs_words() {
+        use super::refuses_writes;
+        use tabletist_db::{Driver, Error};
+        let said = |message: &str| Error::Query {
+            code: None,
+            message: message.into(),
+            detail: None,
+            hint: None,
+            named: Box::default(),
+        };
+        for message in [
+            "TransactionContext Error: Cannot write to database \"memory\" - \
+             transaction is launched in read-only mode",
+            "Invalid Input Error: Cannot execute statement of type \"EXECUTE\" on \
+             database \"bookshop\" which is attached in read-only mode!",
+            "Catalog Error: orders is not an table",
+            "Binder Error: Can only update base table",
+            "Binder Error: Can only delete from base table",
+        ] {
+            assert!(refuses_writes(&said(message), Driver::Files), "{message}");
+            // DuckDB's words, which no other database says this way.
+            for driver in [Driver::Postgres, Driver::MySql, Driver::Sqlite] {
+                assert!(!refuses_writes(&said(message), driver), "{message}");
+            }
+        }
+        for message in [
+            "Catalog Error: Table with name nosuch does not exist!",
+            "Binder Error: Referenced column \"nosuch\" not found in FROM clause!",
+            "Parser Error: syntax error at or near \"UPDATE\"",
+            // Another error that echoes a name holding the words.
+            "Catalog Error: Table with name attached in read-only mode does not exist!",
+            "Catalog Error: Table with name x is not an table does not exist!\n\
+             Did you mean \"orders\"?",
+            "Binder Error: Referenced column \"Can only update base table\" not found \
+             in FROM clause!",
+            "Binder Error: Values list \"orders\" does not have a column named \
+             \"Can only delete from base table\"",
+        ] {
+            assert!(!refuses_writes(&said(message), Driver::Files), "{message}");
+        }
+    }
+
+    /// Every write a Files connection's script can try, on the Bookshop's
+    /// exports, in a session that may save edits and one that may not:
+    /// DuckDB's own words, as the bundled version says them.
+    #[tokio::test]
+    async fn every_write_a_files_script_tries_is_a_refused_write() {
+        use super::refuses_writes;
+        use tabletist_db::files::Source;
+        use tabletist_db::{
+            Access, ConnectSpec, Connection, Dialect, Driver, HostKeys, ScriptMode, Secrets,
+            StatementOutcome, StopFlag, sql,
+        };
+        for access in [Access::ReadOnly, Access::Writable] {
+            let dir = tempfile::tempdir().unwrap();
+            tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+            let connection = Connection::connect_with(
+                &ConnectSpec::files(Source::Folder(dir.path().to_owned())),
+                &Secrets::default(),
+                &HostKeys::default(),
+                access,
+            )
+            .await
+            .unwrap();
+            for (text, says) in [
+                // The script's read-only transaction.
+                ("CREATE TABLE notes (id INTEGER)", "transaction is launched"),
+                // A `.duckdb` file, attached read-only.
+                (
+                    "INSERT INTO bookshop.book_covers SELECT * FROM bookshop.book_covers",
+                    "attached in read-only mode",
+                ),
+                (
+                    "UPDATE bookshop.order_items SET id = id",
+                    "attached in read-only mode",
+                ),
+                (
+                    "DELETE FROM bookshop.order_items",
+                    "attached in read-only mode",
+                ),
+                // A file's view.
+                ("INSERT INTO orders SELECT * FROM orders", "is not an table"),
+                ("UPDATE orders SET id = id", "Can only update base table"),
+                ("DELETE FROM orders", "Can only delete from base table"),
+                // And Explain analyze of each, which the Explain button sends.
+                (
+                    "EXPLAIN ANALYZE UPDATE bookshop.order_items SET id = id",
+                    "attached in read-only mode",
+                ),
+                (
+                    "EXPLAIN ANALYZE UPDATE orders SET id = id",
+                    "Can only update base table",
+                ),
+                (
+                    "EXPLAIN ANALYZE DELETE FROM orders",
+                    "Can only delete from base table",
+                ),
+                (
+                    "EXPLAIN ANALYZE INSERT INTO orders SELECT * FROM orders",
+                    "is not an table",
+                ),
+            ] {
+                let statements = sql::statements(Dialect::DuckDb, text);
+                let outcome = connection
+                    .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
+                    .await
+                    .unwrap();
+                let error = match &outcome.results[0].outcome {
+                    StatementOutcome::Error { error, .. } => error,
+                    other => panic!("{access:?} {text} ran: {other:?}"),
+                };
+                assert!(
+                    error.to_string().contains(says),
+                    "{access:?} {text}: {error}"
+                );
+                assert!(
+                    refuses_writes(error, Driver::Files),
+                    "{access:?} {text}: {error}"
+                );
+            }
+            // A mistake in a write is not a refused one, nor a read whose
+            // error echoes a name that holds the words.
+            for text in [
+                "UPDATE nosuch SET id = 1",
+                "SELECT * FROM \"attached in read-only mode\"",
+                "SELECT * FROM \"x is not an table\"",
+                "SELECT orders.\"Can only update base table\" FROM orders",
+                "SELECT \"Can only delete from base table\" FROM orders",
+                "SELECT * FROM \"transaction is launched in read-only mode\"",
+            ] {
+                let statements = sql::statements(Dialect::DuckDb, text);
+                let outcome = connection
+                    .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
+                    .await
+                    .unwrap();
+                match &outcome.results[0].outcome {
+                    StatementOutcome::Error { error, .. } => {
+                        assert!(!refuses_writes(error, Driver::Files), "{text}: {error}");
+                    }
+                    other => panic!("{text} ran: {other:?}"),
+                }
+            }
+            connection.close().await.unwrap();
+        }
+    }
+
+    #[test]
     fn a_message_is_cut_where_a_database_says_too_much() {
         use super::{MESSAGE_MAX_CHARS, capped};
         assert_eq!(capped("no such column: x"), "no such column: x");
@@ -1064,31 +1346,6 @@ mod tests {
         assert_eq!(to_the_second("09:14:03.5"), "09:14:03");
         assert_eq!(to_the_second("2026-01-12"), "2026-01-12");
         assert_eq!(to_the_second("3.14"), "3.14");
-    }
-
-    #[test]
-    fn hex_colours_are_recognised_in_every_length() {
-        use super::hex_color;
-        assert_eq!(hex_color("#3a7bd5"), Some([0x3a, 0x7b, 0xd5, 255]));
-        assert_eq!(hex_color("#3a7bd580"), Some([0x3a, 0x7b, 0xd5, 0x80]));
-        assert_eq!(hex_color("#FFF"), Some([255, 255, 255, 255]));
-        assert_eq!(hex_color("#f80"), Some([0xff, 0x88, 0x00, 255]));
-        assert_eq!(hex_color("#f808"), Some([0xff, 0x88, 0x00, 0x88]));
-        for not in [
-            "",
-            "#",
-            "3a7bd5",
-            "#3a",
-            "#3a7bd",
-            "#3a7bd5f",
-            "#3a7bd5ff0",
-            "#ggg",
-            " #fff",
-            "#fff ",
-            "#é12",
-        ] {
-            assert_eq!(hex_color(not), None, "{not:?}");
-        }
     }
 
     #[test]

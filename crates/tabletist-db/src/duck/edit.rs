@@ -1487,6 +1487,7 @@ mod tests {
                     (POSITION.to_owned(), Value::Int(0)),
                     (FILE_COPY.to_owned(), Value::Int(copy)),
                 ],
+                expected: None,
             }],
         };
         let hooked = hook(&REPLACE_HIDDEN, &path);
@@ -1534,6 +1535,7 @@ mod tests {
                     (POSITION.to_owned(), Value::Int(0)),
                     (FILE_COPY.to_owned(), Value::Int(copy)),
                 ],
+                expected: None,
             }],
         };
         let hooked = hook(&REPLACE_HIDDEN, &path);
@@ -1577,6 +1579,7 @@ mod tests {
                     (POSITION.to_owned(), Value::Int(0)),
                     (FILE_COPY.to_owned(), Value::Int(copy)),
                 ],
+                expected: None,
             }],
         };
         let hooked = hook(&REPLACE_HIDDEN, &path);
@@ -1623,6 +1626,7 @@ mod tests {
                     (POSITION.to_owned(), Value::Int(0)),
                     (FILE_COPY.to_owned(), Value::Int(copy)),
                 ],
+                expected: None,
             }],
         };
         let hooked = hook(&WRITE_HIDDEN, &path);
@@ -1673,7 +1677,10 @@ mod tests {
             object: query.object.clone(),
             inserts: Vec::new(),
             rows: Vec::new(),
-            deletes: vec![crate::RowDelete { key: key(at) }],
+            deletes: vec![crate::RowDelete {
+                key: key(at),
+                expected: None,
+            }],
         };
         let hooked = hook(&FAIL_AFTER_RENAME, &dir.path().join("orders.csv"));
         let outcome = conn.write(&delete(0), &StopFlag::new()).await;

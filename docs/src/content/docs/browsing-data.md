@@ -20,7 +20,7 @@ also list them flat, with full names.
 
 Quick open (:key[Mod+P]{omarchy="Ctrl+P"}) finds any
 table or view by name without the sidebar, in this connection or in every
-open one. :look[On macOS and Windows the sidebar's "Find any object…" field opens it, and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list.]{all}:look[The sidebar's "Find any object…" field opens it, and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list.]{omarchy}
+open one. :look[On macOS and Windows the magnifier beside the sidebar's schema opens it (with the key beside it where there is room; a very narrow sidebar drops the magnifier too, and the key still opens it), and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list, and the first line of the key hints under the tree names quick open's key.]{all}:look[The magnifier beside the sidebar's schema opens it (with the key beside it where there is room; a very narrow sidebar drops the magnifier too, and the key still opens it), and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list, and the first line of the key hints under the tree names quick open's key.]{omarchy}
 
 System schemas such as `pg_catalog` and `information_schema` are hidden.
 [A setting](/tabletist/settings-file/)
@@ -28,9 +28,27 @@ shows them.
 
 ## The data grid
 
-A table opens on its data. The grid marks primary keys and foreign keys,
+A table opens on its data, with the keyboard on its rows, whether you
+click it in the sidebar or press :key[Enter] on it. The grid marks primary keys and foreign keys,
 shows JSON at a glance, and draws enum, CHECK and boolean values as colored
 tags.
+
+A text value that is a color has a swatch of it beside the text, here and
+in the row panel, in place of a tag where its column would give it one. It
+reads hex (`#3a7bd5`, with three, four, six or eight digits), `rgb()` and
+`rgba()`, `hsl()` and `hsla()`, and `oklch()`, with commas or spaces as CSS
+allows. The whole value has to be the color, and a name such as `red` gets
+no swatch. The text itself stays as it is stored.
+
+A UUIDv7 or a ULID holds the moment it was made. Hold the pointer over one,
+in a table or a SQL result, to read it: `Created 13 Dec 2026, 09:30 · 3 days
+ago`. The [row panel](#the-row-panel) says the same under the value, without
+the pointer. The time is in the zone of the
+[Time zone for timestamptz](/tabletist/settings-window/#time-zone-for-timestamptz)
+setting, on every database. A UUIDv7 is recognized in a UUID column, as text
+with its hyphens, and as 16 bytes. A ULID is recognized as text of 26
+characters whose time is 2016 or later. UUIDs of other versions say nothing:
+the older ones that hold a time, versions 1 and 6, are not read.
 
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
@@ -73,6 +91,26 @@ id > 10 AND name LIKE 'A%'
 
 On MySQL, a raw WHERE reads `"..."` as a string, and names take backticks.
 
+### Filter by a cell's value
+
+Right-click a cell and pick **Filter by** to filter the table by what it
+holds. The menu writes out the two conditions it can add: equal to the value
+(`kind = print`) or not equal to it (`kind ≠ print`), and for a NULL
+`is NULL` or `is not NULL`. From the keyboard,
+:key[Mod+Shift+F]{omarchy="`gf`"} filters by the selected cell's value and
+:key[Mod+Alt+F]{omarchy="`gF`"} leaves that value out.
+
+The condition joins the ones you have set, and the filter bar opens with it,
+so you can change it or remove it there. It takes the value as the database
+holds it: a timestamp with its fraction, though the grid shows it to the
+second. `≠` leaves out the rows that hold NULL as well.
+
+Some cells cannot be filtered by, and the menu says why: one with a change
+you have not saved, text that is empty or has spaces around it, a value over
+256 KiB, JSON, and types the database cannot compare with text. SQLite's
+`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 1698
+to 2241, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
+
 ## The row panel
 
 Select a row and the panel on the right shows every one of its fields,
@@ -104,6 +142,36 @@ From the keyboard, press :key[Right]{omarchy="`l`"} on a JSON field to go into i
 :look[In the macOS and Windows looks, Shift+F10 opens its menu.]{all}:look[:key[Shift+F10] opens its menu.]{mac win linux}
 
 A foreign key has a link next to it that opens the row it points to.
+
+Under a UUIDv7 or a ULID the panel says when it was made, as
+[the grid](#the-data-grid) does under the pointer.
+
+### What points at a row
+
+Where foreign keys of other tables point at the table, a line at the foot
+of the row panel says how many: **Referenced by 3 tables**. Open it, or press
+:key[Mod+Alt+R]{omarchy="`gr`"}, for a line for each key, with the table, the
+key's columns and the number of rows that point at the selected row. Choose a
+line to open that table filtered to those rows. A key of the table to itself
+is listed too, and a table of another schema is named with it.
+
+Listing the keys asks the database for nothing. The rows are counted only
+while the list is open, once the selection has rested on a row:
+
+- A count stops at 1,000 rows and shows as **1,000+**.
+- A count that takes longer than two seconds is cancelled and shows as
+  **too slow to count**. PostgreSQL makes no index for a foreign key by
+  itself, so this is what a large table without one comes to. The line still
+  opens the rows.
+- Counts wait for everything else. A page you ask for while one runs stops
+  it, and it runs again afterwards. Moving to another row cancels it.
+- A table you have no permission to read says **no permission**.
+
+The first ten keys are listed and counted, and **Show all** lists the rest.
+The list starts closed on every connection, production included, and the
+counts are not kept in the history. It is there on PostgreSQL, MySQL,
+MariaDB and SQLite. A new row, and a row that holds a NULL where a key
+points, has nothing that points at it.
 
 ## Structure
 
@@ -210,6 +278,21 @@ status line says its mode (`-- VISUAL --`, `-- VISUAL BLOCK --`,
 A selection holds the rows loaded on the page. Filtering, sorting,
 reloading and going to another page end it. A SQL result's rows are
 selected the same way.
+
+With two or more numbers selected, the footer also says their sum, their
+average, the smallest and the largest. Decimals and big integers are added
+exactly; only the average is rounded. :look[In the Omarchy look the status line says them while a visual selection is on.]{omarchy all}
+:look[Click one of the numbers to copy it.]{mac win linux all}
+
+- NULLs are skipped, as are text, dates and booleans. When some of the
+  selected cells did not count, the footer says how many did: `3 of 4 cells`.
+- A table's primary key and foreign keys are left out, as a sum of ids says
+  nothing. A SQL result does not say which of its columns are keys, so there
+  every numeric column counts.
+- A change not yet saved counts as it now reads, and a row marked for
+  deletion still counts.
+- In a narrow window the largest goes first, then the smallest, the average
+  and the sum.
 
 ## Copying
 

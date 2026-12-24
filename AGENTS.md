@@ -46,12 +46,30 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
 - Database, network, and disk work runs on the backend runtime
   (`crates/tabletist-core/src/backend.rs`), never on the UI thread.
 - `crates/tabletist-db` has no UI dependencies.
-- `crates/tabletist-mcp`, the MCP server agents use, has none either. It
-  reaches a database only through its `Gateway`, which lists the connections
-  an agent may name and opens one by its id, and never names `ConnectSpec`,
-  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. Only
-  its `protocol` module names the SDK's types.
-- What an agent sent (a statement, a value, a name) goes into the log of
+- `crates/tabletist-access` is programmatic access, shared by the command
+  line and MCP: the requests and answers, the checks, the limits, the
+  sessions, the log of calls, search, and the CLI's wire protocol. It has
+  no UI dependencies and does not depend on `tabletist-mcp` or `rmcp`
+  (`crates/tabletist-core/tests/legacy_mcp.rs` checks). It reaches a
+  database only through its `Gateway`, which lists the connections a
+  caller may name and opens one by its id, and never names `ConnectSpec`,
+  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. The
+  app's backend implements the gateway; credentials are resolved there
+  alone.
+- `crates/tabletist-mcp` is the deprecated MCP server, an adapter over
+  `tabletist-access`: only its `protocol` module names the SDK's types,
+  and its `tests/secrets.rs` keeps it from credentials too. The command
+  line does not depend on it. Taking it out means deleting the crate, the
+  `mcp` command in `src/entrypoint.rs` and the handshake's MCP answer; the
+  spec in `docs/superpowers/specs/2026-12-20-cli-first-access-design.md`
+  lists the rest. Persisted names stay as they are: `[mcp]` in
+  `settings.toml`, `mcp.sock`, `mcp.key`, `mcp.lock` and `mcp.pipe` in
+  the agents folder, and the pipe prefix `tabletist-mcp-`.
+- The `tabletist` command line's commands are clap definitions in
+  `src/entrypoint.rs`; `help --json` and `skills/tabletist/SKILL.md` are
+  checked against them (`tests/skill.rs`), so a changed option fails
+  there. `tabletist doctor` never connects to a database or the network.
+- What a caller sent (a statement, a value, a name) goes into the log of
   calls and nowhere else: not into the app's log, and not into a protocol
   error. And nothing a database holds goes into either log: its error's
   words can quote a row, so the log of calls keeps the error's code. The
@@ -325,7 +343,8 @@ other way round.
 2. On that commit: `git tag -s v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
 3. `release.yml` builds Linux (x86_64, aarch64 `.tar.gz`, and `.AppImage`
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
-   and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
+   and `-setup.exe`, each with `tabletist.com`, the console program the
+   `console` feature builds, beside the windowed `tabletist.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
    builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a
@@ -367,6 +386,8 @@ Optional secrets (each step skips with a notice without its own):
 
 - `AUR_SSH_KEY`: push `tabletist-bin` and `tabletist` to the AUR. The AUR's
   host key is pinned in `release.yml`; update it there if the AUR rotates it.
+  There is no AUR account yet, so `packaging.yml`'s build of the source AUR
+  package is off (`if: false`); remove that line when the key is set.
 - `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
   access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
   The job renders `packaging/homebrew/tabletist-formula.rb.in` with
@@ -398,8 +419,8 @@ Optional secrets (each step skips with a notice without its own):
   the job fails.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
-`packaging.yml` builds and installs the DMG, the Windows installer and the
-source AUR package, builds and runs the AppImage, and builds the Homebrew
+`packaging.yml` builds and installs the DMG and the Windows installer,
+builds and runs the AppImage, and builds the Homebrew
 formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. It also renders the winget manifests for the latest
 release and checks them against winget's schema and the downloads
 (`packaging/winget/check.sh`), and installs the Windows installer with the

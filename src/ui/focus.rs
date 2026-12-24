@@ -82,7 +82,7 @@ fn regions_id() -> Id {
 pub enum Region {
     /// The connection bar: Connections, then a chip for each connection.
     Header,
-    /// The sidebar's filter.
+    /// The sidebar's filter or find button.
     Search,
     /// The object tree.
     Tree,
@@ -638,6 +638,34 @@ pub fn halo(palette: &Palette) -> Color32 {
 /// quarter.
 fn halo_of(color: Color32) -> Color32 {
     color.gamma_multiply(0.25)
+}
+
+/// Whether the control of `response` was pressed on purpose this frame:
+/// for the controls that approve a write (spec §12 of the proposed
+/// changes). It is one of:
+/// - a click of the pointer's primary button that began and ended on it;
+/// - Space with no modifier (`keys::approving_space`, fixed
+///   whatever the keymap's file says), pressed anew and alone this frame,
+///   with the keyboard on the control since a frame before: Space and Tab
+///   in one frame, or a Space held, press nothing;
+/// - a screen reader's press, which comes with no key at all.
+///
+/// egui presses a focused control for Enter and Space itself, as a click
+/// with no pointer: such a click in a frame with any key down is the
+/// keyboard's, and counts only as the Press above.
+pub fn deliberate(ui: &Ui, response: &Response) -> bool {
+    if response.clicked_by(egui::PointerButton::Primary) {
+        return true;
+    }
+    let (press, down) = ui.input(crate::ui::keys::approving_space);
+    if press.count > 0 {
+        return press.fresh
+            && press.count == 1
+            && down == 1
+            && response.has_focus()
+            && !response.gained_focus();
+    }
+    response.clicked() && down == 0
 }
 
 #[cfg(test)]

@@ -63,7 +63,7 @@ its name or its group, or by its keys when you type them (`ctrl+r`) or
 press them in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} held, and **Changed** lists the keys you changed. **Export cheat sheet**
 saves the keys in force as a Markdown file.
 
-A few commands are not built yet, among them Ask AI, Explain and Commit:
+A few commands are not built yet, among them Commit:
 the pane lists them with the keys they will have, marked **Not built
 yet**, and those keys do nothing until the command is built. You can
 still change them. The cheat sheet marks them too.
@@ -121,8 +121,12 @@ In the connection dialog:
 | Mod+Shift+' | Move the keyboard to the newest [export's toast](/tabletist/browsing-data/#exporting). :key[Tab] and :key[Shift+Tab] go round every toast's buttons, :key[Esc] gives the keyboard back.:look[ The Omarchy look has no such key: its status line has no buttons]{all} |
 | Mod+B | Show or hide the sidebar |
 | Mod+Alt+A | Show the Agents tab |
+| Mod+Alt+Shift+A | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| Mod+Alt+Shift+P | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | Mod+Y | Show the [History tab](/tabletist/sql-editor/#history). Not while you type in a text field, where it is redo |
 | Mod+W | Close the tab |
+| Mod+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Mod+Shift+[ and ] | Previous and next tab |
 | F6, Shift+F6 | Next and previous part of the window |
 | Mod+, | Settings |
@@ -150,10 +154,13 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Mod+Left, Mod+Right | First and last column |
 | Mod+Alt+Left and Right | Previous and next page |
 | Mod+F | Filter bar |
+| Mod+Shift+F | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value) |
+| Mod+Alt+F | Filter out the cell's value |
 | Mod+R | Reload |
 | Mod+. | Cancel the running query |
 | Mod+I | Open the row panel, with the keyboard on its fields. :key[Esc] goes back to the rows |
 | Mod+Shift+R | Show or hide the row panel |
+| Mod+Alt+R | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. The arrows move in the list, :key[Enter] opens the rows, :key[Esc] goes back |
 | Mod+C | Copy the selection, or the cell |
 | Mod+Shift+C | Copy the selected rows |
 | :key[Ctrl+Cmd+1, 2, 3]{win="Alt+1, 2, 3"} | Show the rows, the structure, the DDL |
@@ -241,8 +248,21 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+T | New SQL editor |
 | Mod+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Mod+Shift+Enter | Run all |
+| Mod+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Mod+Alt+E | Explain analyze the statement at the cursor: run it, measure it, roll it back |
+| Up, Down; Enter; Esc | In the Explain menu, which the Explain button's ▾ opens: move; run the highlighted mode; close |
+| Enter; Esc | When Explain analyze asks before running a statement that writes: run and roll back (explain without running, where that is all it offers); cancel |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
+| Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
+| Mod+G | In Ask's line: What is sent? |
+| Mod+Shift+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Mod+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
+| Mod+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
+| Up, Down; Enter; Esc | In the list of Ask's **+ table**: move; add the highlighted table; close |
+| Up, Down; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
+| Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
+| Mod+K | With a suggested block showing: [refine it](/tabletist/sql-editor/#ask) |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
 | Mod+Shift+M | Switch between read-only and read-write runs |
 | Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the cells picked in the result, in a format |
@@ -255,6 +275,17 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Esc | Close the completion list |
 | Ctrl+[ | With [vim keybindings](/tabletist/sql-editor/#vim): as :key[Esc] |
 | Ctrl+R | With vim keybindings, in normal mode: redo |
+
+On an `EXPLAIN` [plan](/tabletist/sql-editor/#plans) in Results:
+
+| Keys | Do |
+| --- | --- |
+| Up, Down | Move among the operations |
+| Left, Right | Fold or open an operation, or go to its parent or its first child |
+| Enter | Show the operation's details |
+| :key[Ctrl+Cmd+1]{win="Alt+1"} | Show the plan as a tree |
+| :key[Ctrl+Cmd+2]{win="Alt+2"} | Show the plan as PostgreSQL wrote it (Raw) |
+| Mod+C | Copy the plan: all of it, or the selected text in Raw |
 
 In the [History tab](/tabletist/sql-editor/#history):
 
@@ -295,6 +326,7 @@ second Esc gives the keyboard back.
 | Ctrl+Shift+1 to 9, Ctrl+Tab, Ctrl+Shift+Tab | Switch connection |
 | Ctrl+Shift+W | Close the connection |
 | Ctrl+T | New SQL editor |
+| Ctrl+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Ctrl+Shift+D | Switch database, where the server has another. In its menu Ctrl+Enter opens the database in a new window instead |
 | Alt+1 to 9 | Go to that tab |
 | Ctrl+Shift+[ and ] | Previous and next tab |
@@ -307,6 +339,8 @@ second Esc gives the keyboard back.
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger and smaller text, or back to 13: the whole window, under a dialog too |
 | `:agents` | Show the Agents tab |
 | `:agents log` | Show the Agents tab's log |
+| `:review` | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| `:proposals` | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
 | `:history` | Show the [History tab](/tabletist/sql-editor/#history) |
 | `:history clear` | Clear this connection's history, once you answer `y` |
 | `:keys default` | Open every key in force in your editor, as `settings.toml` spells them, commented: a file to copy lines from, written again each time and never read |
@@ -425,6 +459,7 @@ lights, and Ctrl+H puts it back.
 | `1` to `9` | Open that row |
 | `/` | Search the tables and views; type to filter |
 | `t` | New SQL editor |
+| `u` | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab) |
 | `d` | Switch database, where the server has another |
 | `e` | Edit the connection |
 | `a` | Show the Agents tab |
@@ -447,7 +482,9 @@ With the search open, the matches replace the start lists:
 | Ctrl+Alt+Left and Right | Previous and next page |
 | `/` | Filter with a WHERE line |
 | Ctrl+F | Filter bar |
+| `gf`, `gF` | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value), or filter it out |
 | `gd` | Follow the selected foreign key. On a row whose delete a foreign key refused, open the rows that hold it |
+| `gr` | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. `j`, `k` and the arrows move in the list, Enter opens the rows, Esc goes back |
 | `ga` | Show the Agents tab |
 | `v` then `y` | Copy the cell |
 | `R` | Reload |
@@ -468,11 +505,13 @@ With the search open, the matches replace the start lists:
 
 | Keys | Do |
 | --- | --- |
-| `y` | Copy the command that connects an agent |
-| `o` | Turn the agent server on, while it is off |
-| `s` | Settings › Agents, while the server is off or no agent is here |
+| `y` | Copy the command that tries the command line on this connection |
+| `o` | Turn programmatic access on, while it is off |
+| `s` | Settings › Agents, while access is off or no agent is here |
 | `e` | Allow agents on this connection, while their access is off |
 | `j` / `k` | Move among the agents' sessions: those here, then those elsewhere |
+| `p` | Show the changes programs proposed |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | `S` | Stop the selected session, wherever it works |
 | `X` | Stop every agent here, and turn this connection's access off |
 | Enter | Show the window of the connection the selected agent works on |
@@ -604,12 +643,24 @@ A save can ask you something first. Each question has its own keys:
 | --- | --- |
 | Ctrl+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Ctrl+Shift+Enter | Run all |
+| Ctrl+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Ctrl+Shift+E | Open the Explain menu. The status line says MENU while it is open |
+| `j` `k`; Enter; Esc | In the Explain menu: move; run the highlighted mode; close |
+| Enter; `e`; Esc | When Explain analyze asks before running a statement that writes, and the status line says ASK: run and roll back (explain without running, where that is all it offers); explain without running; cancel |
 | Ctrl+C | Cancel the run, while one runs. With none running it copies |
 | Esc, Ctrl+[ | In insert mode, normal mode. In normal mode, leave the editor: the letters below are read from then on |
 | Ctrl+R | In normal mode: redo |
 | vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL editor guide](/tabletist/sql-editor/#vim) lists them |
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
+| Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes. With a suggested block showing, the `refine>` line refines it |
+| Ctrl+G | In the `ask>` line: what is sent, under it. There `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings, `n` turns [your descriptions and published queries](/tabletist/sql-editor/#your-descriptions-and-published-queries) on or off for the connection, and Esc goes back to the line |
+| Ctrl+Alt+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Ctrl+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
+| Ctrl+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
+| `j` `k`; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
+| Ctrl+N, Ctrl+P; Enter; Esc | In the `add table>` list: move; add the highlighted table; back to what is sent |
+| Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |
 | Tab, Shift+Tab | Indent, outdent, in the text: at the cursor, or every line of the selection |
 | `:ro`, `:rw` | Read-only and read-write runs, from normal mode or with the keyboard out of the text |
@@ -629,6 +680,18 @@ While the completion list is open:
 | Tab | Accept |
 | Enter | Accept, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
 | Esc | Close the list |
+
+On a plan in the results (the status line says PLAN):
+
+| Keys | Do |
+| --- | --- |
+| `j` `k`, `h` `l` | Move among the operations, and fold or open one |
+| `za` | Fold or open the branch |
+| `gg`, `G` | First and last line |
+| Enter | Show the operation's details |
+| `t`, `r` | Show the plan as a tree, or as the text PostgreSQL wrote |
+| `yy` | Copy the plan |
+| Ctrl+K | Give the keyboard back to the script |
 
 On a result, with the keyboard out of the editor:
 
@@ -669,18 +732,20 @@ stopped a run, `t` runs it again without one. Times read "45s", "1m" and
 | Keys | Do |
 | --- | --- |
 | `j` `k` | Move |
-| `h` `l` | Change the option. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
+| `h` `l` | Change the option; on the AI assistant pane's model row, the model before or after. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
 | Space | Toggle the option |
-| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, Agents, Updates |
-| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row. On the Editor pane's keep row: show the History tab |
-| `y` | On the Agents pane: copy the command that connects Claude Code. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
+| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, AI assistant, Agents, Updates |
+| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row; test the command line from its row, and open the migration guide from the legacy row. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
+| `y` | On the Agents pane: copy the agent instructions. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
+| `t` | On the AI assistant pane: test the API key |
+| `x` | On the AI assistant pane: forget the key the keyring keeps |
 | `c` | On the Updates pane: check for a newer version now |
 | `n` | On the Updates pane, while a version is offered: its release notes in `$PAGER` (`less` without one), in a terminal; where none can be started, its page in the browser |
 | `S` | On the Updates pane: skip the version offered |
 | `U` | On the Updates pane: download and install the version offered; once it is ready, restart into it; with work open, restart when it is done, or, pressed again, don't; after a download or an install that failed, download it again |
 | Ctrl+C | On the Updates pane: cancel the download |
 | Ctrl+E | Open `settings.toml` in your editor |
-| `R` | Reset the option. The agent server's switch is left as it is |
+| `R` | Reset the option; on the AI assistant pane's model row, back to the provider's default. The programmatic access switch is left as it is |
 | `D`, `n` | On the Editor pane, once keep is set to don't keep: delete the history kept, or keep it |
 | Esc | Close |
 

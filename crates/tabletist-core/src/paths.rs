@@ -146,6 +146,12 @@ impl AppDirs {
         self.state.join("table_lists.json")
     }
 
+    /// The readings each saved connection's person picked when the
+    /// assistant asked, by its id. Of this computer, as the table lists.
+    pub fn assistant_readings_file(&self) -> PathBuf {
+        self.state.join("assistant_readings.json")
+    }
+
     /// When each saved connection last connected. Of this computer, and
     /// written at every connect: kept with the state, so that the file of
     /// connections is written only when one of them changes.
@@ -166,6 +172,14 @@ impl AppDirs {
     /// when a connection is deleted.
     pub fn session_file(&self) -> PathBuf {
         self.state.join("session.json")
+    }
+
+    /// The SQL editors, with their text: those of the windows open, and
+    /// those of the windows closed since their connection last opened.
+    /// Written while the person types and at quit, and deleted where there
+    /// is none to keep.
+    pub fn scripts_file(&self) -> PathBuf {
+        self.state.join("scripts.json")
     }
 
     /// What was opened lately on each saved connection, for the start
@@ -232,6 +246,25 @@ impl AppDirs {
     /// outside the app is held against (`agents_shown`).
     pub fn agents_shown_file(&self) -> PathBuf {
         self.state.join("agents_shown.json")
+    }
+
+    /// Each connection's query library: the person's drafts, which
+    /// authorize nothing (`queries`). A setting, synced with the
+    /// connections it belongs to.
+    pub fn queries_file(&self) -> PathBuf {
+        self.config.join("queries.json")
+    }
+
+    /// The person's descriptions of each connection's tables and columns,
+    /// which authorize nothing either.
+    pub fn descriptions_file(&self) -> PathBuf {
+        self.config.join("descriptions.json")
+    }
+
+    /// What the person approved for programs (`approvals`): of this
+    /// computer, and checked against the OS keyring before it is used.
+    pub fn approvals_file(&self) -> PathBuf {
+        self.state.join("approvals.json")
     }
 
     /// Where DuckDB keeps the readers it installs for Files connections
@@ -332,6 +365,18 @@ mod tests {
         assert_eq!(
             dirs.agents_shown_file(),
             PathBuf::from("/root/state/agents_shown.json")
+        );
+        assert_eq!(
+            dirs.queries_file(),
+            PathBuf::from("/root/config/queries.json")
+        );
+        assert_eq!(
+            dirs.descriptions_file(),
+            PathBuf::from("/root/config/descriptions.json")
+        );
+        assert_eq!(
+            dirs.approvals_file(),
+            PathBuf::from("/root/state/approvals.json")
         );
         // Without a runtime directory, with the state.
         assert_eq!(dirs.agents_dir(), PathBuf::from("/root/state"));

@@ -168,6 +168,7 @@ fn a_sql_result_shows_the_moment_in_the_zone() {
             columns: vec![page.columns[MADE].clone()],
             rows: vec![vec![page.rows[0][MADE].clone()]],
             truncated: false,
+            origins: Vec::new(),
         }])),
         None,
     );

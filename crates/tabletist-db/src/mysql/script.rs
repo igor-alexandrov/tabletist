@@ -12,7 +12,7 @@ use mysql_common::named_params::ParsedNamedParams;
 
 use super::{
     Conn, READ_ONLY, Session, UNKNOWN_SYSTEM_VARIABLE, column_metas, execute, from_row,
-    prepare_session, query_error, row_values, status,
+    prepare_session, query_error, result_origins, row_values, status,
 };
 use crate::agent::{Limits, Param, Read, Sent, count_mismatch};
 use crate::script::{cannot_start, cleanup_failed, retry_cancelled, statement_failed};
@@ -1130,11 +1130,13 @@ pub(super) fn bound(params: &[Param]) -> Params {
         return Params::Empty;
     }
     let value = |param: &Param| match param {
-        Param::Null => MySql::NULL,
+        Param::Null | Param::NullOf(_) => MySql::NULL,
         Param::Bool(flag) => MySql::Int(i64::from(*flag)),
         Param::Int(number) => MySql::Int(*number),
         Param::Float(number) => MySql::Double(*number),
-        Param::Text(text) => MySql::Bytes(text.as_bytes().to_vec()),
+        Param::Text(text) | Param::Decimal(text) | Param::Date(text) | Param::Timestamp(text) => {
+            MySql::Bytes(text.as_bytes().to_vec())
+        }
     };
     Params::Positional(params.iter().map(value).collect())
 }
@@ -1198,6 +1200,7 @@ async fn run_statement(
     // From the result, not the prepared statement: EXPLAIN prepares
     // without columns.
     let columns = column_metas(result.columns_ref());
+    let origins = result_origins(result.columns_ref());
     if columns.is_empty() {
         let affected = result.affected_rows();
         let warnings = result.warnings();
@@ -1230,6 +1233,7 @@ async fn run_statement(
         columns,
         rows,
         truncated,
+        origins,
     })
 }
 

@@ -408,6 +408,8 @@ pub fn show(
     let focus = workspace
         .object_tab(id)
         .and_then(|object| object.focus_field);
+    // And the first line of what points at the row, where it was asked for.
+    let keys = std::mem::take(&mut workspace.references.focus);
     let actions = draw(
         ui,
         paint,
@@ -415,7 +417,7 @@ pub fn show(
         workspace,
         around,
         editor.as_mut(),
-        focus,
+        (focus, keys),
     );
     if let Some(object) = workspace.object_tab_mut(id) {
         row_form::put_editor(object, editor);
@@ -424,7 +426,8 @@ pub fn show(
 }
 
 /// The panel itself. `editor` is the tab's editor where the panel draws
-/// it, and `focus` the column whose field takes the keyboard.
+/// it, and `focus` the column whose field takes the keyboard; with `keys`
+/// the first line of what points at the row does.
 fn draw(
     ui: &mut egui::Ui,
     paint: Paint,
@@ -432,7 +435,7 @@ fn draw(
     workspace: &mut Workspace,
     around: Around<'_>,
     editor: Option<&mut Editor>,
-    focus: Option<usize>,
+    (focus, keys): (Option<usize>, bool),
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -1168,11 +1171,18 @@ fn draw(
             } else {
                 1.0 + 12.0 + 32.0 + 8.0 + note + 12.0
             };
+            let foot =
+                Rect::from_min_max(pos2(full.left(), full.bottom() - footer_height), full.max);
+            // Over the footer, what points at the row; the fields have the
+            // rest.
+            let references = &workspace.references;
+            let pointed = object.map_or(0.0, |object| {
+                super::references::height(references, object, &look, foot.top() - top)
+            });
             let body = Rect::from_min_max(
                 pos2(full.left(), top),
-                pos2(full.right(), full.bottom() - footer_height),
+                pos2(full.right(), foot.top() - pointed),
             );
-            let foot = Rect::from_min_max(pos2(full.left(), body.bottom()), full.max);
             if source.table && fresh.is_some() {
                 let why = locked.as_deref();
                 let (drop, another) = new_row_footer(ui, foot, why, &look, &palette, locale);
@@ -1219,7 +1229,9 @@ fn draw(
                 }
             }
             let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            let created = crate::ui::id_time::Skin::of(workspace, &look, locale);
             let skin = FieldSkin {
+                created: &created,
                 look: &look,
                 palette: &palette,
                 locale,
@@ -1462,6 +1474,13 @@ fn draw(
                         }
                     }
                 });
+            // After the fields, as the keyboard comes to it.
+            if let Some(object) = object.filter(|_| pointed > 0.0) {
+                let place = Rect::from_min_max(body.left_bottom(), foot.right_top());
+                let asked =
+                    super::references::show(ui, paint, tab, object, references, place, keys);
+                actions.extend(asked);
+            }
             ending.append(&mut form.ending);
             // The field that was owed the keyboard was drawn and has it:
             // the reducer forgets the request. A field that was not drawn
@@ -1498,6 +1517,8 @@ struct FieldSkin<'a> {
     fresh: Option<&'a Fresh>,
     /// The engine a document's paths are written for.
     engine: crate::json_part::Engine,
+    /// Says when an identifier was made, under its value.
+    created: &'a crate::ui::id_time::Skin<'a>,
 }
 
 /// What is pending in the column `col` of the row `texts` is of.
@@ -1724,6 +1745,11 @@ fn field(
         );
     }
     if let Some(words) = &info.doubt {
+        said = format!("{said}, {words}");
+    }
+    // When the identifier the field shows was made.
+    let created = skin.created.created(value);
+    if let Some(words) = &created {
         said = format!("{said}, {words}");
     }
     if let Some(reason) = &locked {
@@ -2065,6 +2091,15 @@ fn field(
             )
         }
     };
+    // Not under what stands for the value while the grid edits its cell.
+    if let (Some(words), true) = (&created, part != Part::InGrid) {
+        ui.add_space(if look.terminal { 2.0 } else { 3.0 });
+        let width = ui.available_width();
+        Text::one(look, caption(look), words, palette.dim)
+            .wrap(width)
+            .layout(ui.ctx())
+            .label(ui);
+    }
     // An edit of a locked field was asked for here: it says why, under
     // its value, until the selection moves. Brought into view once. A
     // field that is not locked says what was refused of it: a NULL, where
@@ -2849,11 +2884,14 @@ fn value_of(
             )
         }
     });
-    // A tag's value in its text colour: the grid's chips stay in the grid.
     // A tag's value in its colours. In a field that is one control it is
     // the grid's chip, as the design draws it there; a value that is read,
-    // and the terminal look's, is its text in the tag's colour.
-    let tagged = tag.map(|style| crate::ui::value_tags::style_colors(style, look, palette));
+    // and the terminal look's, is its text in the tag's colour. A colour is
+    // a colour before it is a tag, as in the grid.
+    let swatch = crate::ui::grid::swatch_color(value);
+    let tagged = tag
+        .filter(|_| swatch.is_none())
+        .map(|style| crate::ui::value_tags::style_colors(style, look, palette));
     if let (Some((ink, Some(fill))), true, None) = (tagged, whole && !long, color) {
         ui.add_space(pad);
         let place = tag_chip(ui, read, (ink, fill), role, look);
@@ -2866,7 +2904,7 @@ fn value_of(
     ui.add_space(pad);
     ui.horizontal_top(|ui| {
         // A colour (`#3a7bd5`) leads with a swatch of it, on the first line.
-        if let Some(swatch) = crate::ui::grid::swatch_color(value) {
+        if let Some(swatch) = swatch {
             let (place, _) =
                 ui.allocate_exact_size(vec2(SWATCH, line_of(ui, role, look)), Sense::hover());
             crate::ui::grid::paint_swatch(

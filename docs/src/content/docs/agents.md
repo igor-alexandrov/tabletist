@@ -1,30 +1,50 @@
 ---
 title: Agents
-description: Let coding agents such as Claude Code and Cursor read the databases you choose through Tabletist, over MCP, and see and stop what they do.
+description: Let scripts and coding agents such as Claude Code, Codex and Cursor read the databases you choose, run only the queries you published, or propose changes you approve, through the tabletist command line, and see and stop what they do.
 ---
 
-Tabletist can let coding agents, such as Claude Code and Cursor, read the
-databases you choose. An agent asks Tabletist over the Model Context
-Protocol (MCP), and Tabletist runs the query on your saved connection,
-with that connection's own login and its limits. Passwords stay in the
-system keyring, or come from the connection's
+Tabletist can let scripts and coding agents, such as Claude Code, Codex
+and Cursor, read the databases you choose, or run only the
+[queries you published](/tabletist/saved-queries/) on them. They ask
+Tabletist with the
+[`tabletist` command line](/tabletist/command-line/), and Tabletist runs
+the query on your saved connection, with that connection's own login and
+its limits. Passwords stay in the system keyring, or come from the
+connection's
 [password command](/tabletist/connections/#a-password-from-a-command),
 and never reach the agent.
 
-Agents work on Linux, macOS and Windows.
+Programmatic access works on Linux, macOS and Windows. Agents that were
+set up with Tabletist's MCP server, `tabletist mcp`, keep working: see
+[MCP, the legacy integration](#mcp-the-legacy-integration).
+
+Tabletist cannot tell whether a person or an agent ran a command: it
+gives both the same rights, which are an agent's.
 
 ## What an agent can do
 
-An agent has three tools:
+An agent reads with these commands:
 
-| Tool | What it does |
+| Command | What it does |
 | --- | --- |
-| `list_connections` | Lists the connections you allowed agents, with what each is and its limits |
-| `describe_schema` | Names a connection's tables and views, and describes the columns, keys and comments of those it asks about |
-| `run_query` | Runs one `SELECT`, `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, and returns its rows |
+| `tabletist connections` | Lists the connections open to programmatic access, with what each is and its limits |
+| `tabletist capabilities` | Says what may be done on one connection now |
+| `tabletist schemas`, `tabletist tables` | Name a connection's schemas, and its tables and views |
+| `tabletist describe` | Describes a table's columns, keys and comments |
+| `tabletist search` | Finds tables, views and columns by a piece of their name |
+| `tabletist query` | Runs one `SELECT`, `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, and returns its rows |
+| `tabletist queries` | Lists the queries you published on a connection, or shows one: its parameters, columns and revision |
+| `tabletist run` | Runs a published query with typed values: never a statement of its own |
 
-Every read runs in a read-only transaction that is rolled back, with the
-connection's limits:
+[Command line](/tabletist/command-line/) has each command's options and
+answers.
+
+On PostgreSQL, MySQL, MariaDB, SQLite and Files connections every read
+runs in a read-only transaction that is rolled back; on BigQuery it runs as
+a query job, which has no transaction, is billed as any query is, and has
+no `EXPLAIN`. `tabletist capabilities` says which for each connection
+(`execution`), and what the agent may do on it now. Every
+read keeps to the connection's limits:
 rows per answer and a statement timeout. Tabletist checks each statement
 before it runs. A statement that would write, lock or change the schema is
 refused, and so are several statements at once and `COPY`. An agent sees
@@ -57,37 +77,100 @@ includes a view made to give a user rows from tables it may not read
 itself: agents cannot read it. Grant the user `SELECT` on what the view
 reads, or make the view `SQL SECURITY INVOKER`, and agents can read it.
 
-Agents cannot write in this version.
+Agents never write. Where you let them, they can propose a change to the
+rows of a table you chose, with `tabletist propose`, and `tabletist
+proposal` says where it stands: nothing is written until you approve it
+in Tabletist, and nothing but you approves it. Proposals are off on
+every connection until you turn them on for it. See
+[Proposed changes](/tabletist/proposed-changes/).
+
+## Access levels
+
+Each connection has one of three levels for programs:
+
+| Level | Programs may |
+| --- | --- |
+| **Off** | Nothing: the connection does not exist to them |
+| **Published queries** | See the connection in `tabletist connections`, and list, inspect and run the [queries you published](/tabletist/saved-queries/) on it. Nothing else: no schema, no description, no statement of their own |
+| **Read** | Everything above, and read with statements of their own: list, describe, search and `query` |
+
+Give a connection the least an agent needs. Where it needs a few known
+reports, publish them and set **Published queries**: the agent runs what
+you approved, with typed values, and never writes its own SQL there. A
+command on such a connection that is not about its published queries is
+refused `operations_only`, and the agent is told to ask you rather than
+look for another way.
+
+Only the command line of this version sees a connection at **Published
+queries**. MCP and an older command line see the **Read** connections
+alone, as before, and a **Published queries** one is unknown to them.
+
+A Files connection attaches a saved connection for programs only where
+that one is at **Read** and hides and masks nothing.
+
+A Files or BigQuery connection cannot keep tables hidden or columns
+masked: while its settings or a rule hide or mask anything, agents may not
+query it, and on BigQuery not list or describe it either.
 
 ## Turn it on
 
-The agent server is off until you turn it on, in either place:
+Programmatic access is off until you turn it on, in either place:
 
-- **Settings › Agents**: the **Let agents use Tabletist** switch.
-- A connection's Agents tab, while the server is off: **Turn on**.
+- **Settings › Agents**: the **Allow programmatic access** switch.
+- A connection's Agents tab, while access is off: **Turn on**.
 
-The server runs only while Tabletist is open, and only on this computer:
-an agent reaches it through `tabletist mcp`, a small program it starts,
-which talks to the running app. Turning the switch off ends every agent's
-session until you turn it on again.
+It runs only while Tabletist is open, and only on this computer: a
+command reaches the running app through a socket, or on Windows a named
+pipe, private to your account. Nothing listens on the network. Turning
+the switch off ends every session until you turn it on again.
 
-Turning the server on lets no agent see any connection yet. That is the
-next step.
+Once it is on, commands see the connections set to **Read**.
+[Check access](#allow-a-connection) first, especially for Files
+connections, which usually start with **Read**. Access is configured
+separately for each connection.
 
 ## Connect an agent
 
-**Settings › Agents** shows how, under **Connect an agent**. Choose the
-agent, then **Copy** what it takes:
+**Settings › Agents** has a **Command line** section:
 
-- **Claude Code**: a command to run once in your project:
+- The commands an agent runs, with the program named as your shell finds
+  it: `tabletist`, or its whole path where `tabletist` on your `PATH` is
+  not this app.
+- **Copy agent instructions** copies a few lines to paste into your
+  project's agent instructions (`AGENTS.md`, `CLAUDE.md` or the like).
+  They tell the agent which commands to run, and to respect a refusal.
+- **Test command line** runs `tabletist doctor`, as a terminal would, and
+  says whether the program reached Tabletist and how many connections it
+  can see, or what to do. It runs no query.
 
-  ```sh
-  claude mcp add tabletist -- tabletist mcp
-  ```
+An agent that runs shell commands needs nothing else. To teach it more,
+install the [Tabletist skill](/tabletist/mcp-migration/#the-skill).
 
+On macOS the program is inside the app:
+`/Applications/Tabletist.app/Contents/MacOS/tabletist`. On Windows it is
+`tabletist.com`, beside `tabletist.exe`, where the installer put it, in
+quotes where the path has a space. Copy gives the one your Tabletist
+needs. [Where the program is](/tabletist/command-line/#where-the-program-is)
+has the rest.
+
+:look[In the Omarchy look, `y` on the Agents pane copies the agent instructions, and :key[Enter] on **test command line** tests it.]{omarchy all}
+
+### MCP, the legacy integration
+
+Tabletist's MCP server is deprecated. An agent set up with it keeps
+working, with the same access: it runs `tabletist mcp`, which talks to
+the running app as a command does. **Settings › Agents › Legacy
+integrations** has the [migration guide](/tabletist/mcp-migration/),
+which says how to move an agent to the command line.
+
+Over MCP an agent has three tools: `list_connections` (as `tabletist
+connections`), `describe_schema` (as `tabletist tables` and `tabletist
+describe`) and `run_query` (as `tabletist query`). MCP proposes no
+changes: only the command line does. To set one up still:
+
+- **Claude Code**: `claude mcp add tabletist -- tabletist mcp`
 - **Cursor**: an entry under `mcpServers` in `~/.cursor/mcp.json`, or in
-  `.cursor/mcp.json` in a project. A file that has other servers already
-  takes the `tabletist` entry beside them:
+  `.cursor/mcp.json` in a project:
 
   ```json
   {
@@ -100,20 +183,6 @@ agent, then **Copy** what it takes:
 - **Other**: any agent that starts an MCP server over stdio runs the
   command `tabletist mcp`.
 
-Where `tabletist` on your `PATH` is not the app you run, the command names
-the app by its whole path instead. On macOS that is the program inside the
-app: `/Applications/Tabletist.app/Contents/MacOS/tabletist mcp`. On
-Windows it is where the installer put it, in quotes where the path has a
-space, which the Command Prompt and PowerShell both take:
-
-```sh
-claude mcp add tabletist -- "C:\Users\Ada Lovelace\AppData\Local\Programs\Tabletist\tabletist.exe" mcp
-```
-
-Copy gives the one your Tabletist needs.
-
-:look[In the Omarchy look, `y` on the Agents pane copies Claude Code's command.]{omarchy all}
-
 ## Allow a connection
 
 Every connection starts with agents **Off**: they do not see it at all.
@@ -122,8 +191,9 @@ with **Off** on production. Through a Files connection agents also read
 the saved connections it attaches, but only those whose own access is
 **Read** with no hidden tables and no masked columns, and under the
 least rows per answer and statement timeout of the Files connection's
-and theirs. **Read** lets agents read a connection. Set
-it in any of these places:
+and theirs. **Read** lets agents read a connection, and **Published
+queries** lets them run only what you published on it. Set the level in
+any of these places:
 
 - In Connections: :look[a row's "…" menu, or `a` on a row in the Omarchy look.]{all}:look[a row's "…" menu.]{mac win linux}:look[a row's "…" menu, or `a` on a row.]{omarchy}
 - In the connection's form: its **Agents** section, which also has the
@@ -157,7 +227,8 @@ is not known, and not marked.
 
 What a hidden table hides with it:
 
-- Its rows, and its columns: `describe_schema` leaves it out, and the keys
+- Its rows, and its columns: `tabletist tables`, `describe` and `search`
+  leave it out (`describe_schema` over MCP), and the keys
   that point to it or from it.
 - A view over it, a materialized view, and a partition or a child table of
   it. On MySQL, a view whose tables the server does not list; on MariaDB,
@@ -206,11 +277,13 @@ database**. What the sidebar has not loaded is not known, and not marked.
 
 What agents get of a masked column:
 
-- `describe_schema` gives its name and type, marked masked, and leaves
+- `tabletist describe` (`describe_schema` over MCP) gives its name and
+  type, marked masked, and leaves
   out its default, its comment and the values it may hold. It leaves
   out the comment of the column's table too, and of a view that reads
   it.
-- `run_query` answers `•••` for every value, an empty one too, where a
+- `tabletist query` (`run_query` over MCP) answers `•••` for every
+  value, an empty one too, where a
   query selects the column as it is.
 - A query that filters, joins, sorts, groups or computes on it is
   refused, and so is one that does that to any column of the same name in
@@ -255,7 +328,8 @@ and the taskbar button flashing on Windows.
 
 ## The log
 
-The Agents tab's **Log** view lists every call agents made, on this
+The Agents tab's **Log** view lists every call made from the
+[command line](/tabletist/command-line/) or over MCP, on this
 connection or on all of them, the newest first: the time, the agent, the
 tool, the statement or the tables asked for, how many rows it returned,
 how long it took, and how it ended. Rows themselves are never logged. The
@@ -270,14 +344,36 @@ ran yourself, marked as an agent's. History keeps none of what the agent
 sent: its entry links to the call here, and **Show in Agents Log** opens
 this view with the call selected.
 
+### The assistant's requests
+
+Each request to the AI assistant ([Ask](/tabletist/sql-editor/) in the
+SQL editor) is a row of the log too, under the agent **Assistant** and the
+tool `ask`, however it ended: answered (**ok**), failed, refused by the
+hidden rules, cancelled, or not sent because what it may send changed
+while it waited. Its row shows your words; its details show
+the statement the assistant suggested, the tables whose columns were sent,
+how many other tables' names went beside them, the masked columns, how
+many of your descriptions and published queries went, the tokens, the
+model and how long it took. The editor's script, the schema's text and
+the words of your descriptions are sent with a request but are not
+logged.
+
+### Published queries in the log
+
+A published query's calls are logged as `list_queries`, `inspect_query`
+and `run_query_operation`, with the query's name, revision and
+publication, how it ended and its rows. Never its SQL and never the
+values it ran with: the `sql` and `params` fields are empty. A database's
+error on one reaches the program and the log as its code alone.
+
 ### Filter the calls
 
 The bar narrows the list: **This connection** or **All connections**, one
 agent of those that called or **All agents**, one way a call ended
 (**ok**, **refused**, **failed**, **timed out**, **cancelled**,
 **stopped**) or **All results**, and **Search requests…**, which finds
-the text anywhere in a statement or in the tables `describe_schema` was
-asked for, English letters in either case. The count then says how many
+the text anywhere in a statement, in the tables asked for, or in what
+was searched for, English letters in either case. The count then says how many
 calls match. :look[In the Omarchy look, `L` switches between this connection and all of them, and `/` opens the other filters over the list, with the keyboard in the search: :key[Tab] moves to the agents and the results, :key[Enter] or :key[Space] picks one, and :key[Esc] closes them and keeps them.]{omarchy all} A line under the
 bar says what they are set to.
 
@@ -285,7 +381,8 @@ bar says what they are set to.
 
 A call you select shows its details beside the list: the statement as it
 ran, its values, what it returned, the columns that were masked, how it
-ran and how long it took, or why it was refused or failed. **Open in SQL
+ran and how long it took, or why it was refused or failed, and how it
+came: **Via: command line**, or **Via: MCP (legacy)**. **Open in SQL
 editor** puts the statement in a new SQL editor of its connection, in
 read-only mode and not run, in a window of that connection on its saved
 database: this one for a call on this connection, another that is open,
@@ -306,9 +403,9 @@ column names first. Each call has:
 | Field | What it is |
 |---|---|
 | `at`, `at_ms` | When the call came, as RFC 3339 in UTC and in milliseconds since 1970 |
-| `session`, `agent`, `project`, `transport` | Who called: the session, the agent as it names itself, its project, and how it connected |
+| `session`, `agent`, `project`, `transport` | Who called: the session, the agent as it names itself, its project, and how it connected: `cli` from the command line, `stdio` over MCP, `app` for the assistant |
 | `connection_id`, `connection` | The connection, by its id and by its name then |
-| `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for |
+| `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for. For the assistant's `ask`, `request` is your words, `sql` the suggested statement, and `params` the model, the tables sent, the names beside them and the tokens (as JSON) |
 | `result`, `code`, `message` | How it ended, the refusal's code, and its sentence |
 | `ran_as`, `rows`, `matched`, `columns`, `bytes`, `masked`, `took_ms` | How it ran, what it returned, the columns masked (as JSON), and how long it took |
 
@@ -316,11 +413,113 @@ A field a call has not is empty in CSV and `null` in JSON Lines. The file
 is readable by your account alone, as the log is: its statements and
 values can hold data.
 
+## The approval record
+
+What programs may do is what you approved in Tabletist, and no more.
+Tabletist's settings files say what you *ask* for; a record of what you
+*approved*, `approvals.json`, says what may be done, and programs get the
+least of the two. The record holds programmatic access's switch, each
+connection's level with the target, hidden tables, masked columns and
+limits you approved it with, each publication, each description you
+shared, and Ask's switch for each connection.
+
+Only Tabletist's window writes the record, from what you saw on screen:
+turning access on, a level, a hidden table, a masked column or a limit set
+in the app, publishing, sharing a description, **Keep** in a held-changes
+bar or the review. Each write is anchored in the system keyring (the
+macOS Keychain, Windows' Credential Manager, or the Secret Service on
+Linux): a digest of the record and a count of its writes. Before it
+serves anything, Tabletist checks the record against that anchor. A
+record that does not match, whether edited, restored from a backup,
+copied from another computer or left half written, gives programs
+nothing until you review it.
+
+Taking access away is never held: a lower level, a withdrawn publication
+or a description unshared applies at once, whether or not the record can
+be written then, and is never given back by a later start.
+
+### Review programmatic access
+
+**Review programmatic access** lists what Tabletist's files give programs
+that you have not approved: each connection with its level, its target in
+words (engine, host or file, database, user, the SSH route with its user,
+port and key file's path, and where each password comes from), its hidden tables,
+masked columns and limits, and its publications; and the switch. Keep one,
+**Keep all**, or **Turn off**. It opens by itself at a start that finds
+something waiting for it, and from **Settings › Agents**:look[ (Cmd+Option+Shift+A on macOS, Ctrl+Alt+Shift+A on Windows and Linux, `:review` in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+A])]{mac win linux}:look[ (`:review`)]{omarchy}.
+
+A connection's grants are held, and programs get none of them, where:
+
+- its target changed: the host, port, database, file, user, the SSH
+  host, port, user or key file, where a password comes from, or a
+  connection it attaches;
+- it hides fewer tables or masks fewer columns than you approved;
+- a file turns access on for a connection you have not approved.
+
+Where a file asks for a higher level or larger limits than you approved,
+programs get the approved level and limits until you keep the change.
+
+A SQLite file named by a relative path, such as `shop.db`, is never
+given to programs: which file it opens depends on the folder Tabletist
+started in. Give its full path, then keep it.
+
+### After upgrading
+
+The first start of this version finds no approval record, so nothing is
+approved yet: programs get nothing, and the review opens with every
+connection your files open to agents. Keep what you want; a **Read**
+connection you keep works as it did before. Until you keep it, commands
+are told no connection is open to them.
+
+An older Tabletist opened after this one reads `agents_shown.json`, which
+this version writes from the approved record, and holds what that holds.
+A `connections.toml` with a **Published queries** level says `version =
+13`, which an older Tabletist refuses to read rather than take for
+another level.
+
+### Without a keyring
+
+Where the system keyring does not answer, as on Linux without a Secret
+Service, the record cannot be checked. The review then opens at every
+start with nothing ticked, and what you keep lasts until Tabletist quits.
+Nothing is written, and publishing waits for the keyring.
+
+### What it protects against
+
+The record and its anchor protect against programs and coding agents
+that can write Tabletist's files but cannot reach your keyring (most
+agents' sandboxes keep their writes to a project and reach no keyring),
+against files synced, copied or restored from elsewhere, against files
+left half written, and against mistakes.
+
+They do not protect against a program that runs as you with all your
+rights. On Linux an unlocked Secret Service gives any of your programs
+every item in it; on macOS the item names Tabletist, and another program
+has to ask you first; on Windows the Credential Manager gives your
+programs every item. Such a program can also read the key the command
+line proves itself with, and your saved passwords. That boundary is the
+operating system's: for a program you do not trust, use another account,
+or a database user that can read only what it may.
+
+Nothing is guessed from where a command comes from: a terminal, a
+client's name, a project or an environment variable gives it nothing more.
+
+What lets programs propose changes is kept in the record too, and only
+its own confirmation, **Let programs propose changes to these tables**,
+keeps it: **Keep all** and **Keep** do not. A file that asks for
+proposals gets none until you confirm it, and without a keyring
+proposals are off. The record does not stop a program with your rights,
+nor a change to the table between your review and saving, which
+Tabletist finds and writes nothing:
+[What it protects against](/tabletist/proposed-changes/#what-it-protects-against).
+
 ## Changes made outside Tabletist
 
-Agents cannot change Tabletist's files through MCP. A program that edits
-`settings.toml` or `connections.toml` to let agents do more is held back
-until you answer: see
-[The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist).
+Agents cannot change Tabletist's files through the command line or MCP.
+A program that edits
+`settings.toml` or `connections.toml` to let agents do more gets nothing
+of it until you keep it in Tabletist: see
+[The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist)
+and [the approval record](#the-approval-record).
 
 :look[The Omarchy look's keys for the Agents tab and the Settings screen are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#the-agents-tab).]{omarchy all}

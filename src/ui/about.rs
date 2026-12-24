@@ -19,13 +19,13 @@ const COPYRIGHT: &str = "© 2026 Igor Alexandrov";
 /// The fonts this build bundles, each with its licence as the font's
 /// authors give it: the SIL Open Font License has its notice go with the
 /// font. Linux bundles macOS's faces for its classic look. Windows draws in
-/// fastframe's fonts, and bundles none of its own.
+/// fastframe's fonts, and bundles only the cut of Noto with ✦.
 const FONT_NOTICES: &[&str] = &[
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     include_str!("../../assets/fonts/IBMPlex-OFL.txt"),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     include_str!("../../assets/fonts/JetBrainsMono-OFL.txt"),
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // Its ✦ is drawn on every platform.
     include_str!("../../assets/fonts/NotoSansSymbols2-OFL.txt"),
 ];
 
@@ -265,8 +265,8 @@ mod tests {
         }
     }
 
-    /// Windows bundles no font of its own: it has no link.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    /// Every build bundles the cut of Noto with ✦; macOS and Linux their
+    /// faces too.
     #[test]
     fn about_shows_the_licenses_of_the_fonts_it_bundles() {
         let mut harness = Harness::new();
@@ -278,8 +278,11 @@ mod tests {
         };
         // This build's: JetBrains Mono, with its notice whole, and the
         // faces of macOS's look, which Linux draws as its classic look.
-        assert!(shown(&harness, "The JetBrains Mono Project Authors"));
-        assert!(shown(&harness, "IBM Corp."));
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            assert!(shown(&harness, "The JetBrains Mono Project Authors"));
+            assert!(shown(&harness, "IBM Corp."));
+        }
         assert!(shown(&harness, "The Noto Project Authors"));
         assert!(shown(&harness, "SIL OPEN FONT LICENSE Version 1.1"));
         // A second press folds them, and so does a close.

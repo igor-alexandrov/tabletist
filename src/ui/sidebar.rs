@@ -1,6 +1,6 @@
-//! The sidebar: filter, the schema picker, the shown
-//! schema's objects in prefix groups or one flat list, and the button that
-//! opens a SQL editor.
+//! The sidebar: the terminal look's filter, the schema picker with quick
+//! open's find button (macOS and Windows), the shown schema's objects in
+//! prefix groups or one flat list, and the button that opens a SQL editor.
 
 use egui::{CornerRadius, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use tabletist_db::{ObjectKind, ObjectRef};
@@ -11,7 +11,7 @@ use crate::keymap::{Command, Keymap, Scope, Written};
 use crate::model::{Action, AgentsHere, ConnTabId, TreeNode, TreeRow, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
-use crate::typography::{Text, TextRole};
+use crate::typography::{Laid, Text, TextRole};
 use crate::ui::focus::Link;
 use crate::ui::menu;
 use crate::ui::widgets::{self, ButtonSpec};
@@ -23,79 +23,119 @@ fn default_width(look: &Look) -> f32 {
     if look.terminal { 265.0 } else { 249.0 }
 }
 
-/// Space around the filter field: macOS 12 (8 under), terminal 10 (6).
+/// Space at the sidebar's sides: macOS 12, terminal 10 (also above its
+/// filter field).
 fn margin(look: &Look) -> f32 {
     if look.terminal { 10.0 } else { 12.0 }
 }
 
-/// The filter field's height: the design's 30 and 34 and the 1 pt border it
-/// draws outside them (its boxes are content-box).
-fn field_height(look: &Look) -> f32 {
-    if look.terminal { 32.0 } else { 36.0 }
-}
+/// The terminal look's filter field's height: the design's 30 and the 1 pt
+/// border it draws outside it (its boxes are content-box).
+const FILTER_HEIGHT: f32 = 32.0;
 
-/// Where the macOS and Windows sidebar's search field keeps the keyboard,
+/// Where the macOS and Windows sidebar's find button keeps the keyboard,
 /// by window.
-pub(crate) fn find_field_id(tab: ConnTabId) -> Id {
+pub(crate) fn find_button_id(tab: ConnTabId) -> Id {
     Id::unique(("sidebar-find", tab.0))
 }
 
-/// The macOS and Windows sidebar's search field, which is quick open's
-/// way in: a box like the filter's, with the magnifier, "Find any
-/// object…" and quick open's key at its right. A click, or Space or Enter
-/// while it has the keyboard, opens quick open (the response is clicked);
-/// what is typed while it has the keyboard is returned, for quick open's
-/// field. A button to a screen reader, named as it reads.
-fn find_field(
-    ui: &mut egui::Ui,
+/// The find button's keycap: the key 3 in from its 1 pt border, 16 tall.
+const KEYCAP_PAD: f32 = 3.0;
+const KEYCAP_HEIGHT: f32 = 16.0;
+
+/// The keycap's width: the key in the shortcut text, its padding and its
+/// border.
+fn keycap_width(ui: &egui::Ui, look: &Look, key: &Written) -> f32 {
+    TextRole::Shortcut.width(ui.ctx(), look.faces, key.as_str()) + 2.0 * (KEYCAP_PAD + 1.0)
+}
+
+/// The find button's width: 6, the 14 pt magnifier, 5, the keycap and 4;
+/// or the 28 pt magnifier alone, without the keycap or with no key to
+/// write.
+fn find_width(ui: &egui::Ui, look: &Look, key: &Written, keycap: bool) -> f32 {
+    if keycap && !key.as_str().is_empty() {
+        6.0 + 14.0 + 5.0 + keycap_width(ui, look, key) + 4.0
+    } else {
+        28.0
+    }
+}
+
+/// What the find button draws: quick open's key, whether the keycap
+/// fits, and whether quick open shows (the button is lit).
+#[derive(Clone, Copy)]
+struct Find<'a> {
+    key: &'a Written,
+    keycap: bool,
+    lit: bool,
+}
+
+/// Quick open's way in on macOS and Windows: a magnifier and quick open's
+/// key in the schema header, at `rect`. A click, or Space or Enter while
+/// it has the keyboard, opens quick open (the response is clicked); what
+/// is typed while it has the keyboard is returned, for quick open's field.
+/// Lit while quick open shows, and said as pressed then.
+fn find_button(
+    ui: &egui::Ui,
     tab: ConnTabId,
-    size: egui::Vec2,
-    key: &Written,
-    (look, palette, locale): (&Look, &Palette, Locale),
+    rect: Rect,
+    find: Find<'_>,
+    (locale, look, palette): (Locale, &Look, &Palette),
 ) -> (egui::Response, Option<String>) {
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let response = ui.interact(rect, find_field_id(tab), Sense::click());
-    let name = gettext(locale, "Find any object…");
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    let response = ui.interact(rect, find_button_id(tab), Sense::click());
+    let name = gettext(locale, "Find any object");
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, find.lit, &name));
     focus::region(ui, focus::Region::Search, rect.expand(8.0));
     focus::claim(ui, focus::Region::Search, &response);
-    let corner = CornerRadius::same(look.radius);
-    focus::hint(
-        ui,
-        &response,
-        rect,
-        focus::Ring::Field { radius: corner.nw },
-    );
-    let painter = ui.painter();
-    painter.rect_filled(rect, corner, palette.window);
-    let border = if response.hovered() {
-        palette.outline
+    let fill = if find.lit {
+        Some(palette.selection)
+    } else if response.is_pointer_button_down_on() {
+        Some(palette.surface_active)
+    } else if response.hovered() {
+        Some(palette.surface_hover)
     } else {
-        palette.border
+        None
     };
-    painter.rect_stroke(
-        rect,
-        corner,
-        egui::Stroke::new(widgets::hairline(ui), border),
-        egui::StrokeKind::Inside,
-    );
+    if let Some(fill) = fill {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(look.radius), fill);
+    }
+    let tint = if find.lit {
+        palette.accent
+    } else if response.hovered() {
+        palette.text
+    } else {
+        palette.secondary
+    };
     let y = rect.center().y;
-    let icon = Rect::from_center_size(pos2(rect.left() + 11.0 + 7.0, y), vec2(14.0, 14.0));
-    Icon::Search.image(palette.dim, 14.0).paint_at(ui, icon);
-    let role = TextRole::UiBody;
-    let right = rect.right() - 10.0;
-    let shortcut = || Text::one(look, TextRole::Shortcut, key.as_str(), palette.dim);
-    let key_width = if key.as_str().is_empty() {
-        0.0
+    let keycap = find.keycap && !find.key.as_str().is_empty();
+    let icon_x = if keycap {
+        rect.left() + 6.0 + 7.0
     } else {
-        widgets::paint_text_right(ui, right, y, shortcut()) + 8.0
+        rect.center().x
     };
-    let left = rect.left() + 11.0 + 14.0 + 8.0;
-    let room = (right - key_width - left).max(0.0);
-    let shown = crate::ui::grid::ellipsize(&name, room, false, |text| {
-        role.width(ui.ctx(), look.faces, text)
-    });
-    widgets::paint_text(ui, left, y, Text::one(look, role, &shown, palette.dim));
+    Icon::Search.image(tint, 14.0).paint_at(
+        ui,
+        Rect::from_center_size(pos2(icon_x, y), vec2(14.0, 14.0)),
+    );
+    if keycap {
+        let cap = Rect::from_min_size(
+            pos2(rect.left() + 6.0 + 14.0 + 5.0, y - KEYCAP_HEIGHT / 2.0),
+            vec2(keycap_width(ui, look, find.key), KEYCAP_HEIGHT),
+        );
+        let (line, ink) = if find.lit {
+            (palette.accent, palette.accent)
+        } else {
+            (palette.border, palette.dim)
+        };
+        ui.painter().rect_stroke(
+            cap,
+            CornerRadius::same(4),
+            egui::Stroke::new(widgets::hairline(ui), line),
+            egui::StrokeKind::Inside,
+        );
+        let text = Text::one(look, TextRole::Shortcut, find.key.as_str(), ink);
+        widgets::paint_text(ui, cap.left() + 1.0 + KEYCAP_PAD, y, text);
+    }
     // Space and Enter press it while it has the keyboard, as a button.
     let pressed = response.has_focus()
         && ui.input_mut(|input| {
@@ -120,7 +160,7 @@ fn find_field(
             })
         })
         .filter(|typed| !typed.is_empty());
-    let mut response = response;
+    let mut response = widgets::Tip::keyed(&name, find.key).on(response, look);
     if pressed {
         response.flags |= egui::response::Flags::CLICKED;
     }
@@ -164,25 +204,45 @@ fn kind_tag(locale: Locale, kind: ObjectKind) -> Option<String> {
     }
 }
 
+/// What the sidebar shows besides its workspace.
+pub struct Around {
+    /// The setting that lists the system's schemas.
+    pub show_system: bool,
+    /// What the Agents entry says, where it has one.
+    pub agents: Option<AgentsHere>,
+    /// How many proposed changes wait for the person: said by the Agents
+    /// entry before anything else, never by taking the keyboard.
+    pub waiting: usize,
+    /// Quick open shows: the find button is lit.
+    pub quick_open: bool,
+    /// The connection's saved queries, listed under the tree: none where
+    /// it has none.
+    pub queries: Vec<(String, String, crate::ui::queries::Standing)>,
+}
+
 /// Draws the sidebar of the workspace `tab`, and returns what it asks for.
-/// `show_system` is the setting that lists the system's schemas; `agents`
-/// what the Agents entry says, where it has one. The terminal look's filter
-/// line edits the tree's filter in place, and the sidebar takes the tree's
-/// request to scroll its cursor into view.
+/// The terminal look's filter line edits the tree's filter in place, and
+/// the sidebar takes the tree's request to scroll its cursor into view.
 pub fn show(
     ui: &mut egui::Ui,
     paint: Paint,
     tab: ConnTabId,
     workspace: &mut Workspace,
     keymap: &Keymap,
-    show_system: bool,
-    agents: Option<AgentsHere>,
+    around: Around,
 ) -> Vec<Action> {
     let Paint {
         locale,
         palette,
         look,
     } = paint;
+    let Around {
+        show_system,
+        agents,
+        waiting,
+        quick_open,
+        queries,
+    } = around;
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
     let hints = HINTS.map(|(command, label)| {
@@ -191,6 +251,10 @@ pub fn show(
             label.say(paint.locale).into_owned(),
         )
     });
+    // Quick open's key: on the find button (macOS and Windows), or on the
+    // terminal look's line over the hints.
+    let find_key = keymap.key(layout, Command::FindObject);
+    let find_hint = (find_key.clone(), FIND_HINT.say(paint.locale).into_owned());
     let sql_key = keymap.key(layout, Command::NewSqlTab);
     let history_key = keymap.key(layout, Command::History);
     // The Agents entry, where agents can reach the app: what it says, and
@@ -296,21 +360,14 @@ pub fn show(
             widgets::vline(ui, full.right() + 0.5, full.y_range(), palette.outline);
             let pad = margin(&look);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ui.add_space(pad);
-            ui.horizontal(|ui| {
+            // The terminal look's `/` line filters the tree. macOS and
+            // Windows have none: quick open's way in is in the schema
+            // header.
+            if look.terminal {
                 ui.add_space(pad);
-                let size = vec2(full.width() - 2.0 * pad, field_height(&look));
-                // The macOS and Windows field is quick open's: it opens
-                // it. The terminal look's `/` line filters the tree.
-                if !look.terminal {
-                    let key = crate::ui::keys::written(ui.ctx(), &look, Command::FindObject);
-                    let (field, typed) = find_field(ui, tab, size, &key, (&look, &palette, locale));
-                    if let Some(typed) = typed {
-                        actions.push(Action::QuickOpenTyped(typed));
-                    } else if field.clicked() {
-                        actions.push(Action::OpenQuickOpen);
-                    }
-                } else {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    let size = vec2(full.width() - 2.0 * pad, FILTER_HEIGHT);
                     let hint = gettext(locale, "filter objects");
                     let style = widgets::FieldStyle {
                         fill: Some(palette.window),
@@ -337,9 +394,9 @@ pub fn show(
                     if field.has_focus() && workspace.pane != crate::model::Pane::Tree {
                         actions.push(Action::GiveTreeKeys(tab));
                     }
-                }
-            });
-            ui.add_space(if look.terminal { 6.0 } else { 8.0 });
+                });
+                ui.add_space(6.0);
+            }
             schema_header(
                 ui,
                 tab,
@@ -352,6 +409,7 @@ pub fn show(
                     locale,
                     look: &look,
                     palette: &palette,
+                    find: (!look.terminal).then_some((&find_key, quick_open)),
                 },
                 &mut actions,
             );
@@ -420,8 +478,28 @@ pub fn show(
                     }
                 });
             }
-            let footer = footer_height(&look, agents.is_some());
-            let body = ui.available_height() - footer;
+            // The terminal look's hints, laid out once: the footer is as
+            // tall as they wrap.
+            let terminal_hints = look.terminal.then(|| {
+                terminal_hints(
+                    ui.ctx(),
+                    full.width(),
+                    (&find_hint, &hints, keys),
+                    &look,
+                    &palette,
+                )
+            });
+            let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
+            // The saved queries take a strip under the tree, as tall as
+            // they are and at most a third of the sidebar: they scroll
+            // past it.
+            let listed = match queries.is_empty() {
+                true => 0.0,
+                false => (QUERIES_HEADING + QUERY_ROW * queries.len() as f32)
+                    .min((ui.available_height() - footer) / 3.0)
+                    .max(0.0),
+            };
+            let body = ui.available_height() - footer - listed;
             ui.allocate_ui(vec2(full.width(), body.max(0.0)), |ui| {
                 // The tree is one Tab stop, not one for each row: with the
                 // keyboard on it the arrows move its cursor.
@@ -493,17 +571,46 @@ pub fn show(
                         ui.add_space(8.0);
                     });
             });
+            if listed > 0.0 {
+                ui.allocate_ui(vec2(full.width(), listed), |ui| {
+                    let top = ui.cursor().top();
+                    widgets::hline(ui, full.x_range(), top, palette.outline);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("sidebar-queries-rows", tab.0))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width((full.width() - 2.0 * pad).max(0.0));
+                                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                                    let asked = super::queries::section(ui, paint, tab, &queries);
+                                    actions.extend(asked);
+                                });
+                            });
+                        });
+                });
+            }
             let skin = (locale, &look, &palette);
-            if look.terminal {
-                terminal_footer(ui, full, &hints, &look, &palette);
+            if let Some(laid) = &terminal_hints {
+                terminal_footer(ui, full, laid, &palette);
                 if let Some((here, key)) = &agents {
-                    agents_line(ui, full, tab, (here, key, agents_front), skin, &mut actions);
+                    let above = laid.height();
+                    agents_line(
+                        ui,
+                        full,
+                        tab,
+                        (here, key, agents_front, above, waiting),
+                        skin,
+                        &mut actions,
+                    );
                 }
             } else {
                 let keys = (&sql_key, &history_key, history_front);
                 sql_button(ui, full, tab, keys, skin, &mut actions);
                 if let Some((here, key)) = &agents {
-                    agents_button(ui, full, tab, (here, key, agents_front), skin, &mut actions);
+                    let entry = (here, key, agents_front, waiting);
+                    agents_button(ui, full, tab, entry, skin, &mut actions);
                 }
             }
             if lit {
@@ -537,22 +644,55 @@ const HINTS: [(Command, Msgid); 4] = [
     (Command::Export, msgid("export table")),
 ];
 
-/// The terminal footer's padding (8 above and below, 12 at the sides), and
-/// its height for two lines.
-const FOOTER: f32 = 8.0 + 2.0 * 15.0 + 8.0 + 1.0;
+/// What quick open's key does, on the line over the terminal look's hints.
+const FIND_HINT: Msgid = msgid("find any object");
 
-/// The sidebar's key hints, with a rule above: keys in the text colour,
-/// the rest muted, wrapping as words do.
-fn terminal_footer(
-    ui: &mut egui::Ui,
-    full: Rect,
-    hints: &[(Written, String); 4],
+/// The terminal footer's padding: a rule, 8 above and below the text and
+/// 12 at its sides.
+const FOOTER_PAD: f32 = 1.0 + 8.0 + 8.0;
+
+/// The terminal footer's text keeps room for three lines (quick open's,
+/// then the hints' two) even where it wraps to fewer.
+const FOOTER_LINES: f32 = 3.0 * 15.0;
+
+/// The terminal look's key hints, laid out to the sidebar's width: quick
+/// open's key on a line of its own (none for a command with no key), then
+/// the others.
+struct TerminalHints {
+    first: Option<Laid>,
+    rest: Laid,
+}
+
+impl TerminalHints {
+    /// The footer's height: its padding and the text as it wraps.
+    fn height(&self) -> f32 {
+        let first = self.first.as_ref().map_or(0.0, Laid::height);
+        FOOTER_PAD + (first + self.rest.height()).max(FOOTER_LINES)
+    }
+}
+
+/// The sidebar's key hints, wrapping as words do. Keys in the text colour,
+/// the rest muted; quick open's key in the accent while the tree has the
+/// keys.
+fn terminal_hints(
+    ctx: &egui::Context,
+    width: f32,
+    (find, hints, keys): (&(Written, String), &[(Written, String); 4], bool),
     look: &Look,
     palette: &Palette,
-) {
-    let top = full.bottom() - FOOTER;
-    widgets::hline(ui, full.x_range(), top + 0.5, palette.outline);
+) -> TerminalHints {
     let role = TextRole::OCaption;
+    let width = width - 24.0;
+    let (find_key, find_label) = find;
+    let key_ink = if keys { palette.accent } else { palette.text };
+    let first = (!find_key.as_str().is_empty()).then(|| {
+        Text::new(look)
+            .add(role, find_key, key_ink)
+            .space(role, " ")
+            .add(role, find_label, palette.dim)
+            .wrap(width)
+            .layout(ctx)
+    });
     let mut text = Text::new(look);
     for (index, (key, label)) in hints.iter().enumerate() {
         if index > 0 {
@@ -569,9 +709,20 @@ fn terminal_footer(
             .space(role, " ")
             .add(role, &label, palette.dim);
     }
-    text.wrap(full.width() - 24.0)
-        .layout(ui.ctx())
-        .paint(ui.painter(), pos2(full.left() + 12.0, top + 1.0 + 8.0));
+    let rest = text.wrap(width).layout(ctx);
+    TerminalHints { first, rest }
+}
+
+/// The terminal footer: a rule, then the hints laid out for it.
+fn terminal_footer(ui: &mut egui::Ui, full: Rect, laid: &TerminalHints, palette: &Palette) {
+    let top = full.bottom() - laid.height();
+    widgets::hline(ui, full.x_range(), top + 0.5, palette.outline);
+    let at = pos2(full.left() + 12.0, top + 1.0 + 8.0);
+    let below = laid.first.as_ref().map_or(0.0, |first| {
+        first.paint(ui.painter(), at);
+        first.height()
+    });
+    laid.rest.paint(ui.painter(), pos2(at.x, at.y + below));
 }
 
 /// The room under the tree for the SQL Editor button (macOS and standard):
@@ -583,13 +734,19 @@ const SQL_FOOTER: f32 = 1.0 + 10.0 + 34.0 + 12.0;
 const AGENTS_BUTTON: f32 = 34.0 + 8.0;
 const AGENTS_LINE: f32 = 22.0 + 6.0;
 
-/// The room under the tree, with the Agents entry where it shows.
-fn footer_height(look: &Look, agents: bool) -> f32 {
-    match (look.terminal, agents) {
-        (true, false) => FOOTER,
-        (true, true) => FOOTER + AGENTS_LINE,
-        (false, false) => SQL_FOOTER,
-        (false, true) => SQL_FOOTER + AGENTS_BUTTON,
+/// The room under the tree, with the Agents entry where it shows: the
+/// terminal look's hints as they wrap, or the SQL Editor button.
+/// The Queries heading's height in the sidebar, its space above included,
+/// and each query's row's.
+const QUERIES_HEADING: f32 = 30.0;
+const QUERY_ROW: f32 = 22.0;
+
+fn footer_height(terminal: Option<&TerminalHints>, agents: bool) -> f32 {
+    match (terminal, agents) {
+        (Some(hints), false) => hints.height(),
+        (Some(hints), true) => hints.height() + AGENTS_LINE,
+        (None, false) => SQL_FOOTER,
+        (None, true) => SQL_FOOTER + AGENTS_BUTTON,
     }
 }
 
@@ -617,6 +774,20 @@ pub(super) fn agents_said(
     (said, color, matches!(here, AgentsHere::Connected { .. }))
 }
 
+/// What the Agents entry says while proposed changes wait: their count,
+/// in the warning colour, before whoever is here.
+fn waiting_said(
+    waiting: usize,
+    palette: &Palette,
+    locale: Locale,
+) -> Option<(String, egui::Color32, bool)> {
+    (waiting > 0).then(|| {
+        let said = crate::i18n::ngettext(locale, "{n} waiting", "{n} waiting", waiting)
+            .replace("{n}", &waiting.to_string());
+        (said, palette.warning, true)
+    })
+}
+
 /// The dot that leads an agent's name: painted, as not every face has
 /// the glyph. Its right edge at `right`.
 fn agent_dot(ui: &egui::Ui, right: f32, y: f32, color: egui::Color32) {
@@ -630,7 +801,7 @@ fn agents_button(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front): (&crate::model::AgentsHere, &Written, bool),
+    (here, key, front, waiting): (&crate::model::AgentsHere, &Written, bool, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
@@ -640,7 +811,8 @@ fn agents_button(
         vec2(full.width() - 24.0, 34.0),
     );
     let label = gettext(locale, "Agents");
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let read = format!("{label}, {said}");
     let response = ButtonSpec::new(&label)
         .label(&read)
@@ -684,17 +856,18 @@ fn agents_line(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front): (&crate::model::AgentsHere, &Written, bool),
+    (here, key, front, above, waiting): (&crate::model::AgentsHere, &Written, bool, f32, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
-    let top = full.bottom() - FOOTER - AGENTS_LINE;
+    let top = full.bottom() - above - AGENTS_LINE;
     let rect = Rect::from_min_size(
         pos2(full.left() + 8.0, top + 2.0),
         vec2(full.width() - 16.0, 22.0),
     );
     let label = look.label(&gettext(locale, "Agents"));
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let response = ui.interact(rect, Id::unique(("agents-entry", tab.0)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}, {said}")));
     let fill = if front || response.hovered() {
@@ -851,12 +1024,14 @@ fn sql_button(
     }
 }
 
-/// What the schema header draws with.
+/// What the schema header draws with: on macOS and Windows, also quick
+/// open's key and whether quick open shows, for its find button.
 #[derive(Clone, Copy)]
 struct SchemaHeader<'a> {
     locale: Locale,
     look: &'a Look,
     palette: &'a Palette,
+    find: Option<(&'a Written, bool)>,
 }
 
 /// The schemas a Files tab's session attached, each with its environment
@@ -904,7 +1079,10 @@ pub(crate) fn schema_choices(
         .collect()
 }
 
-/// The schema picker, the tree/flat switch and Refresh.
+/// The schema picker, and from the right Reload, the tree/flat switch and
+/// (macOS and Windows) the find button. The find button gives way before
+/// the schema's name and badge: its key first, then the button itself,
+/// before the name is cut.
 #[allow(clippy::too_many_arguments)] // one call site; the pieces are unrelated
 fn schema_header(
     ui: &mut egui::Ui,
@@ -921,19 +1099,18 @@ fn schema_header(
         locale,
         look,
         palette,
+        find,
     } = skin;
     let width = ui.available_width();
-    // macOS: a rule, then 8 above and 4 below a 28 pt row, 16 in and 8 from
-    // the right. Terminal: 4 above and below a 22 pt row, 12 in and 8.
+    // macOS: the sidebar's first line, 10 above and 6 below a 28 pt row, 16
+    // in and 8 from the right. Terminal: 4 above and below a 22 pt row, 12
+    // in and 8.
     let (above, row, below, left_pad) = if look.terminal {
         (4.0, 22.0, 4.0, 12.0)
     } else {
-        (8.0, 28.0, 4.0, 16.0)
+        (10.0, 28.0, 6.0, 16.0)
     };
     let (band, _) = ui.allocate_exact_size(vec2(width, above + row + below), Sense::hover());
-    if !look.terminal {
-        widgets::hline(ui, band.x_range(), band.top() + 0.5, palette.surface_hover);
-    }
     let rect = Rect::from_min_size(pos2(band.left(), band.top() + above), vec2(width, row));
     let left = rect.left() + left_pad;
     let center = rect.center().y;
@@ -948,34 +1125,58 @@ fn schema_header(
         true => crate::ui::workspace::Badge::Plain,
         false => crate::ui::workspace::Badge::Mac,
     };
+    let (glyph_width, gap) = if look.terminal {
+        (8.0, 4.0)
+    } else {
+        (10.0, 4.0)
+    };
+    let measure = |text: &str| {
+        widgets::section_label(text, look, palette)
+            .layout(ui.ctx())
+            .width()
+    };
+    let wide = |environment| {
+        6.0 + crate::ui::workspace::env_badge_width(ui, environment, badge_style, look)
+    };
+    // The name keeps clear of Reload, the tree/flat switch and the find
+    // button at the right, with its badge and chevron: cut to fit, and
+    // said whole. `beside` is the find button's room, 2 apart. The menu's
+    // hover keeps 8 clear of the switch, and 2 of the find button, as the
+    // header's buttons are apart: the button's own 6 in keeps its
+    // magnifier clear.
+    let reload = if look.terminal { 0.0 } else { 28.0 + 2.0 };
+    let controls = rect.right() - 8.0 - reload - switch_width(ui, look);
+    let free_beside = |beside: Option<f32>| {
+        let taken = beside.map_or(8.0, |width| width + 2.0);
+        controls - taken - left - gap - glyph_width - 6.0
+    };
+    let find_room = |key: &Written, keycap: bool| find_width(ui, look, key, keycap) + 2.0;
+    // The find button gives way before the schema's name and its badge:
+    // its keycap goes where the whole name and the badge would not fit
+    // beside it, and the button goes where not even "…" and the badge fit
+    // beside the magnifier alone (with no schema shown yet, where the
+    // magnifier itself would not fit). Quick open's key still opens it.
+    let keycap = find.and_then(|(key, _)| {
+        // What the menu needs: whole, and at the least.
+        let (whole, least) = shown.map_or((0.0, 0.0), |schema| {
+            let badge = badge_of(schema).map_or(0.0, wide);
+            (measure(&display_safe(schema)) + badge, measure("…") + badge)
+        });
+        if whole <= free_beside(Some(find_room(key, true))) {
+            Some(true)
+        } else if least <= free_beside(Some(find_room(key, false))) {
+            Some(false)
+        } else {
+            None
+        }
+    });
+    let find = find.filter(|_| keycap.is_some());
+    let keycap = keycap.unwrap_or(false);
+    let beside = find.map(|(key, _)| find_room(key, keycap));
     // The schema: a menu of the others.
     if let Some(schema) = shown {
-        let (glyph_width, gap) = if look.terminal {
-            (8.0, 4.0)
-        } else {
-            (10.0, 4.0)
-        };
-        // The name keeps clear of Reload and the tree/flat switch at the
-        // right, with its badge and chevron: cut to fit, and said whole.
-        let reload = if look.terminal { 0.0 } else { 28.0 + 2.0 };
-        let free = rect.right()
-            - 8.0
-            - reload
-            - switch_width(ui, look)
-            - 8.0
-            - left
-            - gap
-            - glyph_width
-            - 6.0;
-        let measure = |text: &str| {
-            widgets::section_label(text, look, palette)
-                .layout(ui.ctx())
-                .width()
-        };
+        let free = free_beside(beside);
         let environment = badge_of(schema);
-        let wide = |environment| {
-            6.0 + crate::ui::workspace::env_badge_width(ui, environment, badge_style, look)
-        };
         // The badge goes where at least an ellipsis of the name fits beside
         // it. In a sidebar narrower than that, the menu's row and a screen
         // reader still say the environment.
@@ -1032,8 +1233,24 @@ fn schema_header(
             });
         }
     }
-    // Right to left, 8 in: Reload (macOS, 28 square), 2 apart, then the
-    // tree/flat switch.
+    // Right to left, 8 in: Reload (macOS, 28 square), 2 apart, the
+    // tree/flat switch, 2 apart, the find button. Tab reaches the find
+    // button after the schema picker, then Reload and the switch, in the
+    // order they are made.
+    if let Some((key, lit)) = find {
+        let width = find_width(ui, look, key, keycap);
+        let at = Rect::from_min_size(
+            pos2(controls - 2.0 - width, center - 14.0),
+            vec2(width, 28.0),
+        );
+        let find = Find { key, keycap, lit };
+        let (response, typed) = find_button(ui, tab, at, find, (locale, look, palette));
+        if let Some(typed) = typed {
+            actions.push(Action::QuickOpenTyped(typed));
+        } else if response.clicked() {
+            actions.push(Action::OpenQuickOpen);
+        }
+    }
     let mut right = rect.right() - 8.0;
     if !look.terminal {
         let refresh = Rect::from_min_size(pos2(right - 28.0, center - 14.0), vec2(28.0, 28.0));
@@ -1442,6 +1659,17 @@ fn tree_row(
         ui.painter()
             .circle_filled(pos2(highlight.right() - 10.0, center), 4.0, palette.danger);
     }
+    // A click puts the keyboard cursor here and gives the tree the arrows,
+    // before the row's own action: a table or view it opens takes them
+    // from the tree, as Enter on it does, so its rows have the keys
+    // (Reload reloads them). A secondary click too: its menu is about
+    // this row, and the tree keeps the arrows.
+    if response.clicked() || response.secondary_clicked() {
+        actions.push(Action::SetTreeCursor {
+            tab,
+            node: row.node.clone(),
+        });
+    }
     match &row.node {
         TreeNode::Group(schema, prefix) if response.clicked() => {
             actions.push(Action::ToggleGroup {
@@ -1468,15 +1696,6 @@ fn tree_row(
             }
         }
         _ => {}
-    }
-    // A click also puts the keyboard cursor here and gives the tree the
-    // arrows (after the row's own action, which may give them to the grid).
-    // A secondary click too: its menu is about this row.
-    if response.clicked() || response.secondary_clicked() {
-        actions.push(Action::SetTreeCursor {
-            tab,
-            node: row.node.clone(),
-        });
     }
     if let TreeNode::Object(object, kind) = &row.node {
         object_menu(&response, (tab, object, *kind), locale, skin, actions);

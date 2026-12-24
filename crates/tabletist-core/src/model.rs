@@ -327,6 +327,20 @@ pub enum Action {
         tab: ConnTabId,
         id: TabId,
     },
+    /// Show the keys that point at the selected row of the tab `id`, in
+    /// the row panel, and put the keyboard on the first.
+    ShowReferences {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// Open or close the row panel's list of the keys that point at its
+    /// row.
+    ToggleReferences(ConnTabId),
+    /// List every key that points at the tab's rows, not the first few.
+    ShowEveryReference {
+        tab: ConnTabId,
+        id: TabId,
+    },
     /// Follow the foreign key of the selected cell's column (`gd`).
     FollowSelectedKey {
         tab: ConnTabId,
@@ -674,6 +688,12 @@ pub enum Action {
         id: TabId,
         by: isize,
     },
+    /// A key or a click in the plan view of a SQL editor tab.
+    PlanKey {
+        tab: ConnTabId,
+        id: TabId,
+        key: crate::plan_view::PlanKey,
+    },
     /// Put that cursor on `line`: a click on it.
     SetStructureCursor {
         tab: ConnTabId,
@@ -906,6 +926,8 @@ pub enum Action {
     CancelQuery(ConnTabId),
     /// Open a SQL editor in the connection tab's workspace and show it.
     NewSqlTab(ConnTabId),
+    /// Bring back the last tab closed in the connection tab's workspace.
+    ReopenClosedTab(ConnTabId),
     /// Show the workspace's Agents tab: open it at the end of the strip
     /// where it is not open yet.
     ShowAgents(ConnTabId),
@@ -931,6 +953,33 @@ pub enum Action {
     ShowAgentsView {
         tab: ConnTabId,
         view: AgentsView,
+    },
+    /// The Proposals view: open a proposal's review, or go back to the
+    /// list (`None`). Nothing is checked when a review opens.
+    OpenProposal {
+        tab: ConnTabId,
+        id: Option<tabletist_access::proposals::ProposalId>,
+    },
+    /// The open review's "I have checked the rows above", ticked or not,
+    /// for the plan whose digest the review shows.
+    CheckProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+        checked: bool,
+    },
+    /// Approve and save: taken only where the review of `id` with this
+    /// digest is open in `tab`, ticked, and armed.
+    ApproveProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
+    /// Reject the pending proposal shown with this digest.
+    RejectProposal {
+        tab: ConnTabId,
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
     },
     /// The Log view: every connection's calls, or this one's again.
     ToggleAgentsLogScope(ConnTabId),
@@ -1050,6 +1099,91 @@ pub enum Action {
     /// Keep what was changed outside the app and lets agents do more: what
     /// the bar said, and only what is still held of it.
     KeepAgentChanges(Vec<crate::agents_shown::Raised>),
+    /// Keep in the held-changes bar: kept at once where the bar says all
+    /// of it, otherwise the detailed review opens to be kept there.
+    KeepAgentChangesFromBar(Vec<crate::agents_shown::Raised>),
+    /// Open Review programmatic access.
+    ReviewAccess,
+    /// Opens the proposals confirmation of a connection.
+    ConfirmProposals(ConnectionId),
+    /// Keeps the proposals grant of `id` exactly as the confirmation
+    /// `token` showed it, where that is still what it shows.
+    GrantProposals {
+        id: ConnectionId,
+        token: u64,
+    },
+    /// Save as query from the editor `id` of `tab`.
+    SaveQueryAs(ConnTabId, TabId),
+    /// Open the library query `query` of `tab`'s connection in an editor.
+    OpenQuery(ConnTabId, String),
+    /// Save the query open in the editor `id` of `tab`.
+    SaveQuery(ConnTabId, TabId),
+    /// Check the query open in the editor as programs' runs check it.
+    ValidateQuery(ConnTabId, TabId),
+    /// Edit the name, words and parameters of the query in the editor.
+    QueryDetails(ConnTabId, TabId),
+    /// Take the details form as it stands.
+    SubmitQueryDetails,
+    /// Add a parameter to the details form, named by no placeholder yet.
+    AddQueryParam,
+    /// Take out the details form's parameter at this index, where no
+    /// placeholder names it.
+    RemoveQueryParam(usize),
+    /// Open the run form of the query in the editor.
+    RunQueryForm(ConnTabId, TabId),
+    /// Run the run form's query with its values.
+    RunQuery,
+    /// Stop the form's run.
+    CancelQueryRun,
+    /// Duplicate the query in the editor.
+    DuplicateQuery(ConnTabId, TabId),
+    /// Ask to delete the query in the editor.
+    DeleteQuery(ConnTabId, TabId),
+    /// Delete it, as asked.
+    ConfirmDeleteQuery,
+    /// Open the publish review of the query in the editor.
+    PublishQuery(ConnTabId, TabId),
+    /// Run the review's preview as programs.
+    PreviewAsPrograms,
+    /// Publish with the preview's receipt.
+    Publish,
+    /// Withdraw the query's publication.
+    Unpublish(ConnTabId, TabId),
+    /// Withdraw the publication of the saved query with this id, from the
+    /// record of approvals alone: what a draft that was removed or broken
+    /// outside the app no longer leads to.
+    UnpublishPublication(String),
+    /// The answer to a save's conflict.
+    AnswerQueryConflict(QueryConflictAnswer),
+    /// Describe the table of the object tab `id` of `tab`.
+    DescribeTable {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// Describe a column of it.
+    DescribeColumn {
+        tab: ConnTabId,
+        id: TabId,
+        column: String,
+    },
+    /// Add guidance about it (`guidance` `None`), or edit one.
+    DescribeGuidance {
+        tab: ConnTabId,
+        id: TabId,
+        guidance: Option<String>,
+    },
+    /// Save the description form as it stands.
+    SubmitDescribe,
+    /// Remove what the description form edits.
+    RemoveDescribed,
+    /// Open the share form of a description of the table of `id`.
+    ShareDescription {
+        tab: ConnTabId,
+        id: TabId,
+        subject: crate::approvals::Subject,
+    },
+    /// Take the share form's boxes as they stand.
+    SubmitShare,
     /// Put back what was changed outside the app: the narrower setting, in
     /// the files. What the bar said, as Keep.
     PutBackAgentChanges(Vec<crate::agents_shown::Raised>),
@@ -1058,6 +1192,29 @@ pub enum Action {
         tab: ConnTabId,
         sql_tab: TabId,
         all: bool,
+    },
+    /// Explain the statement at the editor's caret: as `how` says (⌥⌘E is
+    /// always `Analyze`), or in the mode picked last (⌘E, the button's face).
+    Explain {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        how: Option<tabletist_db::plan::Explain>,
+    },
+    /// Open the Explain button's menu: its ▾, `ctrl+shift+e`.
+    OpenExplainMenu {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Move the menu's keys by this many rows.
+    MoveInExplainMenu(isize),
+    /// Pick a mode in the menu: it closes, the mode is the face's from now
+    /// on, and it runs.
+    PickExplain(tabletist_db::plan::Explain),
+    /// The answer to the question before Explain analyze runs a write.
+    /// With `refocus` the editor gets the keyboard back.
+    AnswerExplain {
+        answer: ExplainAnswer,
+        refocus: bool,
     },
     /// The card of a refused write: run the statements of the editor's
     /// last run again, in a read-write transaction.
@@ -1080,6 +1237,115 @@ pub enum Action {
     /// Format the editor's script, or the statements its selection
     /// overlaps.
     FormatSql {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Ask AI: open the editor's Ask field, where the assistant is on and
+    /// the connection has SQL.
+    AskAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Send the Ask field's line to the assistant.
+    SendAsk {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Close the Ask field; a request it waits for is cancelled.
+    CloseAsk {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// "What is sent?": the session works out what the Ask field's line
+    /// would send, and sends nothing.
+    ShowWhatIsSent {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Turn the Ask switch of `tab`'s connection on or off: with it on,
+    /// a request sends the person's approved descriptions and published
+    /// queries that bear on it. An approval of its own.
+    SetAskNotes {
+        tab: ConnTabId,
+        on: bool,
+    },
+    /// Close "What is sent?".
+    CloseWhatIsSent {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Copy the request body "What is sent?" shows: the body alone, never
+    /// the key.
+    CopyAskPayload {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// "+ table": show the Ask field's list of tables to add, or with
+    /// `open` false close it; the keyboard goes back to the field.
+    PickAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        open: bool,
+    },
+    /// Add `table` to the Ask field's requests: its columns go first.
+    AddAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        table: tabletist_db::ObjectRef,
+    },
+    /// Take `table`, added before, out of the Ask field's requests.
+    RemoveAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        table: tabletist_db::ObjectRef,
+    },
+    /// Point the assistant's question at its next choice, or with `back`
+    /// the one before, wrapping.
+    MoveChoice {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        back: bool,
+    },
+    /// Pick the question's choice `at`, or the one pointed at: it is
+    /// remembered for the connection and the request goes again.
+    Choose {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        at: Option<usize>,
+    },
+    /// Drop the assistant's question: the field keeps its line.
+    DropQuestion {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Forget the reading of `phrase` remembered for the tab's
+    /// connection, or with none all of its readings.
+    ForgetReadings {
+        tab: ConnTabId,
+        phrase: Option<String>,
+    },
+    /// Refine the suggested block: the Ask field opens with the request
+    /// that brought it, and the answer takes its place.
+    RefineAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Keep the suggested block as part of the script, and with `run`,
+    /// run it alone, unless the assistant flagged it as changing data.
+    AcceptAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        run: bool,
+    },
+    /// Take the suggested block out of the script again.
+    DiscardAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// The editor's script is no longer the one its suggested block was
+    /// put under (a letter, an undo, a redo): the block is the script's
+    /// from here on, and no suggestion.
+    SuggestionTypedOver {
         tab: ConnTabId,
         sql_tab: TabId,
     },
@@ -1207,12 +1473,27 @@ pub enum Action {
     /// The sheet has scrolled to the row it was asked for and given its
     /// control the keyboard.
     SettingShown,
-    /// Show how this agent is connected, in Settings › Agents.
-    ChooseAgentSetup(crate::endpoint::Agent),
+    /// Settings › Agents' Test command line: runs the command line's
+    /// doctor in the background, and shows what it found.
+    TestCli,
     /// Ask GitHub for a newer release now: Check now, Try again, the
     /// menu's Check for Updates…, `c`, `:update`. A version the settings
     /// skip is offered by a check asked for.
     CheckForUpdates,
+    /// Keep this API key in the keyring, then test it. Its `Debug` never
+    /// prints the key.
+    SaveAiKey(crate::secrets::SecretString),
+    /// What the API key's field in Settings holds, as it is typed. Its
+    /// `Debug` never prints it.
+    AiKeyTyped(crate::secrets::SecretString),
+    /// Open the Omarchy pane's line the API key is typed on, or close it.
+    AiKeyLine(bool),
+    /// Forget the kept key.
+    ForgetAiKey,
+    /// Ask the provider whether the key works: Test, `t`.
+    TestAiKey,
+    /// The model to ask, none for the provider's default.
+    SetAiModel(Option<String>),
     /// Show Settings › Updates and check there now: the menu's Check for
     /// Updates…, quick open's.
     ShowUpdates,
@@ -1260,6 +1541,10 @@ pub enum Action {
     SelectSettingsRow(usize),
     /// Set an option. Applied and saved at once.
     SetOption(crate::settings::OptionValue),
+    /// Settings › Changed: a row back to its default.
+    ResetChangedRow(crate::changed::ChangedRow),
+    /// Settings › Changed: Undo on a row just reset.
+    UndoChangedRow(crate::changed::ChangedRow),
     /// Open the settings file in the editor.
     EditSettingsFile,
     /// Show the settings file in the file manager.
@@ -1362,6 +1647,15 @@ pub enum Action {
     ApplyFilters {
         tab: ConnTabId,
         object_tab: TabId,
+    },
+    /// Put `condition` into the filter bar, open it, and query with it: a
+    /// cell's value, from the grid's menu or its key. It carries the
+    /// condition, not the cell: it can wait for an answer about pending
+    /// changes, and the page may be another by then.
+    FilterByValue {
+        tab: ConnTabId,
+        object_tab: TabId,
+        condition: FilterRow,
     },
     /// Drop every condition, close the bar, and query everything.
     ClearFilters {
@@ -1532,11 +1826,11 @@ pub struct Workspace {
     pub needs_ssh_prompt: Option<String>,
     /// Where the arrow keys go.
     pub pane: Pane,
-    /// The SQL editors closed in this window that had a script, newest
-    /// first, at most [`crate::recents::KEPT`]: the start screen lists
-    /// them with the tables and views of `recents.json`, which are the
-    /// connection's, and opens one again with its script.
-    pub recent_sql: Vec<ClosedSql>,
+    /// The tabs closed in this window, newest first, at most
+    /// [`CLOSED_KEPT`] of a kind: Reopen closed tab brings back the last,
+    /// and the start screen lists the SQL editors with the tables and
+    /// views of `recents.json`, which are the connection's.
+    pub closed: Vec<ClosedTab>,
     /// What is typed in the start screen's search, while no tab is open:
     /// the field edits it. Empty shows the recents; anything else shows
     /// the tables and views that match (the `⌘P` index), grouped.
@@ -1589,6 +1883,8 @@ pub struct Workspace {
     pub label_refused: Option<(TabId, String, crate::labels::Refused)>,
     /// Fold or unfold the row panel's documents on the next frame (`za`).
     pub fold_documents: Option<TabId>,
+    /// The row panel's list of the keys that point at its row.
+    pub references: crate::references::References,
     /// When the session last connected, in seconds since the Unix epoch
     /// (the connection bar's card says how long ago).
     pub connected_at: Option<u64>,
@@ -2215,6 +2511,8 @@ pub struct ConnectionForm {
     pub agents_loaded: Option<LoadedTables>,
     /// The table of Add table…'s list the keyboard is on, by its place.
     pub agents_table_pick: Option<usize>,
+    /// What programs may propose, as the person edits it here.
+    pub proposals: ProposalsEdit,
     /// Rows per answer, as typed.
     pub agents_rows: String,
     /// The statement's timeout in seconds, as typed.
@@ -2572,6 +2870,7 @@ impl Default for ConnectionForm {
             agents_table_focus: None,
             agents_loaded: None,
             agents_table_pick: None,
+            proposals: ProposalsEdit::of(None),
             agents_rows: crate::connections::Agents::default().rows.to_string(),
             agents_timeout: crate::connections::Agents::default()
                 .timeout_secs
@@ -2950,6 +3249,7 @@ impl ConnectionForm {
             agents_table_focus: None,
             agents_loaded: None,
             agents_table_pick: None,
+            proposals: ProposalsEdit::of(saved.agents.proposals.as_ref()),
             agents_rows: saved.agents.rows.to_string(),
             agents_timeout: saved.agents.timeout_secs.to_string(),
             show_agents: false,
@@ -3666,6 +3966,24 @@ impl ConnectionForm {
         }
     }
 
+    /// Whether the editor shows its Proposed changes: programs may read,
+    /// on an engine that takes proposals. Where it does not, nothing of
+    /// it is saved or asked, a draft left in it included: no grant is
+    /// saved that the person cannot see.
+    pub fn proposals_shown(&self) -> bool {
+        let read = match self.agents.access {
+            crate::connections::AgentAccess::Read => true,
+            crate::connections::AgentAccess::Off | crate::connections::AgentAccess::Published => {
+                false
+            }
+        };
+        let engine = match self.driver {
+            Driver::Postgres | Driver::MySql | Driver::Sqlite => true,
+            Driver::BigQuery | Driver::Files | Driver::Redis => false,
+        };
+        read && engine
+    }
+
     /// What agents may do, as the fields say it: the rows and the timeout
     /// in the ranges a connection may be given.
     pub fn agents_to_saved(&self) -> Result<crate::connections::Agents, String> {
@@ -3707,7 +4025,207 @@ impl ConnectionForm {
                 | Driver::BigQuery
                 | Driver::Redis => self.agents_masked.clone(),
             },
+            // As the person set them, where the editor shows them; none
+            // where it does not (see [`ConnectionForm::proposals_shown`]).
+            proposals: match self.proposals_shown() {
+                true => self
+                    .proposals
+                    .to_saved()
+                    .map_err(|why| why.english().to_owned())?,
+                false => None,
+            },
         })
+    }
+}
+
+/// Why a table typed for proposals was not added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedTableRefused {
+    /// It is no table's name: what the parser said of it.
+    Name(String),
+    /// It has no schema: the table's name.
+    NoSchema(String),
+    /// It is listed already: the table, as written.
+    Listed(String),
+    /// The list holds as many as it may.
+    TooMany,
+}
+
+impl TypedTableRefused {
+    /// In the person's language.
+    pub fn say(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::msgid;
+        match self {
+            TypedTableRefused::Name(why) => msgid("The table's name {why}.")
+                .say(locale)
+                .replace("{why}", why),
+            TypedTableRefused::NoSchema(name) => {
+                msgid("Name the table with its schema, as in public.{name}.")
+                    .say(locale)
+                    .replace("{name}", name)
+            }
+            TypedTableRefused::Listed(table) => msgid("{table} is listed already.")
+                .say(locale)
+                .replace("{table}", table),
+            TypedTableRefused::TooMany => crate::i18n::ngettext(
+                locale,
+                "Programs may propose changes to at most {n} table.",
+                "Programs may propose changes to at most {n} tables.",
+                crate::proposals::MAX_TABLES,
+            )
+            .replace("{n}", &crate::proposals::MAX_TABLES.to_string()),
+        }
+    }
+}
+
+/// The connection editor's Proposed changes: whether programs may propose
+/// changes, to which tables, by which operations, within which limits.
+/// Saving it asks the files for it; programs get none of it until the
+/// person confirms it in its own dialog (spec §2 and §3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalsEdit {
+    pub on: bool,
+    /// Each with its operations, as ticked: none ticked is refused on save.
+    pub tables: Vec<crate::proposals::AllowedTable>,
+    /// The name being typed after Add table.
+    pub typed: String,
+    /// Why the name typed was not added.
+    pub error: Option<TypedTableRefused>,
+    /// The limits, as typed.
+    pub rows: String,
+    pub pending: String,
+    pub expiry_minutes: String,
+    /// What the file asked when the dialog opened: the same on save keeps
+    /// what the file says then.
+    pub opened: Option<crate::proposals::Proposals>,
+}
+
+impl ProposalsEdit {
+    pub fn of(asked: Option<&crate::proposals::Proposals>) -> Self {
+        let limits = asked.map(|asked| asked.limits).unwrap_or_default();
+        Self {
+            on: asked.is_some(),
+            tables: asked.map(|asked| asked.tables.clone()).unwrap_or_default(),
+            typed: String::new(),
+            error: None,
+            rows: limits.rows.to_string(),
+            pending: limits.pending.to_string(),
+            expiry_minutes: (limits.expiry_secs / 60).to_string(),
+            opened: asked.cloned(),
+        }
+    }
+
+    /// Adds the table typed, with no operation ticked yet. `Err` says why
+    /// not, and keeps the name typed.
+    pub fn add_typed(&mut self) -> Result<(), TypedTableRefused> {
+        let typed = self.typed.trim();
+        if typed.is_empty() {
+            return Ok(());
+        }
+        let refused = match typed.parse::<tabletist_db::agent::TableName>() {
+            Err(why) => Err(TypedTableRefused::Name(why.to_string())),
+            Ok(table) if table.schema.is_none() => Err(TypedTableRefused::NoSchema(table.name)),
+            Ok(table) if self.tables.iter().any(|allowed| allowed.table == table) => {
+                Err(TypedTableRefused::Listed(table.to_string()))
+            }
+            Ok(_) if self.tables.len() >= crate::proposals::MAX_TABLES => {
+                Err(TypedTableRefused::TooMany)
+            }
+            Ok(table) => Ok(table),
+        };
+        let table = match refused {
+            Ok(table) => table,
+            Err(why) => {
+                self.error = Some(why.clone());
+                return Err(why);
+            }
+        };
+        self.tables.push(crate::proposals::AllowedTable {
+            table,
+            operations: Vec::new(),
+        });
+        self.typed.clear();
+        self.error = None;
+        Ok(())
+    }
+
+    /// Ticks or unticks `operation` on the table at `at`, keeping the
+    /// operations in their order.
+    pub fn set(&mut self, at: usize, operation: crate::proposals::Operation, on: bool) {
+        if let Some(allowed) = self.tables.get_mut(at) {
+            allowed.operations.retain(|each| *each != operation);
+            if on {
+                allowed.operations.push(operation);
+                allowed.operations.sort();
+            }
+        }
+    }
+
+    /// The file's expiry, in seconds, where it is no whole number of
+    /// minutes and the minutes shown for it are not changed: it is saved
+    /// as the file says it, never rounded to the minutes shown.
+    pub fn expiry_kept(&self) -> Option<u32> {
+        let asked = self.opened.as_ref()?.limits.expiry_secs;
+        (!asked.is_multiple_of(60) && self.expiry_minutes.trim() == (asked / 60).to_string())
+            .then_some(asked)
+    }
+
+    /// What the files are to ask: `None` while it is off.
+    pub fn to_saved(&self) -> Result<Option<crate::proposals::Proposals>, crate::i18n::Msgid> {
+        use crate::i18n::msgid;
+        use crate::proposals::{Limits, MAX_EXPIRY_SECS, MAX_PENDING, MAX_ROWS, MIN_EXPIRY_SECS};
+        if !self.on {
+            return Ok(None);
+        }
+        if self.tables.is_empty() {
+            return Err(msgid(
+                "Add a table programs may propose changes to, or turn proposed changes off.",
+            ));
+        }
+        if self
+            .tables
+            .iter()
+            .any(|allowed| allowed.operations.is_empty())
+        {
+            return Err(msgid(
+                "Tick at least one operation for each table programs may propose changes to.",
+            ));
+        }
+        let within = |text: &str, least: u32, most: u32| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|number| (least..=most).contains(number))
+        };
+        let rows = within(&self.rows, 1, MAX_ROWS)
+            .ok_or(msgid("Rows per proposal is a number from 1 to 100."))?;
+        let pending = within(&self.pending, 1, MAX_PENDING)
+            .ok_or(msgid("Waiting at once is a number from 1 to 10."))?;
+        let minutes = within(
+            &self.expiry_minutes,
+            MIN_EXPIRY_SECS / 60,
+            MAX_EXPIRY_SECS / 60,
+        )
+        .ok_or(msgid("Expires after is a number of minutes from 1 to 60."))?;
+        let limits = Limits {
+            rows,
+            pending,
+            expiry_secs: self.expiry_kept().unwrap_or(minutes * 60),
+            // The size has no field: as the file said it, to the byte.
+            ..self
+                .opened
+                .as_ref()
+                .map(|opened| opened.limits)
+                .unwrap_or_default()
+        };
+        let proposals = crate::proposals::Proposals {
+            tables: self.tables.clone(),
+            limits,
+        };
+        proposals.check().map_err(|_| {
+            msgid("Programs may propose changes to these tables only as the rules allow.")
+        })?;
+        Ok(Some(proposals))
     }
 }
 
@@ -3793,6 +4311,44 @@ pub struct PasswordPrompt {
     pub message: Option<String>,
 }
 
+/// What the proposals confirmation shows, as it was when it opened: the
+/// grant written is exactly this, or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalsConfirm {
+    /// Which showing this is: a grant asked of another is refused.
+    pub token: u64,
+    pub id: ConnectionId,
+    /// As programs name it: "Bookshop · dev".
+    pub name: String,
+    /// What it reaches, in words: the engine, the host or file, the
+    /// database, the user and the route. Never a secret.
+    pub reaches: String,
+    /// The tables programs may not read, and the masked columns, in words.
+    pub hidden: String,
+    pub masked: String,
+    pub environment: crate::env::Environment,
+    pub writable: bool,
+    pub proposals: crate::proposals::Proposals,
+    /// It was shown again because what it binds moved since the last
+    /// showing.
+    pub moved: bool,
+    /// Why it cannot be kept now, where it cannot: said instead of the
+    /// button that keeps it.
+    pub refused: Option<ProposalsRefused>,
+}
+
+/// Why a proposals grant cannot be kept now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProposalsRefused {
+    /// The approvals are not anchored in the system keyring.
+    Keyring,
+    /// Programs may not read this connection (Read, approved), or not on
+    /// this engine.
+    NotRead,
+    /// Read-only, or labelled production.
+    NotWritable,
+}
+
 #[derive(Debug)]
 pub enum Dialog {
     Connection(Box<ConnectionForm>),
@@ -3803,6 +4359,26 @@ pub enum Dialog {
     Help(HelpSearch),
     /// The app's name, version and where it lives.
     About,
+    /// Review programmatic access: what the files give programs that is
+    /// not approved, to keep or turn off.
+    AccessReview,
+    /// "Let programs propose changes to these tables": the one way a
+    /// proposals grant is kept (spec §3).
+    ConfirmProposals(Box<ProposalsConfirm>),
+    /// Save as query, or a saved query's name, words and parameters.
+    QueryDetails(Box<crate::queries::desk::QueryDetails>),
+    /// A saved query's run form.
+    RunQuery(Box<crate::queries::desk::RunForm>),
+    /// Publish a saved query: the review and its preview.
+    PublishQuery(Box<crate::queries::desk::PublishReview>),
+    /// A save found the entry changed on disk: keep mine or take theirs.
+    QueryConflict(Box<QueryConflict>),
+    /// Delete a saved query, which withdraws its publication: asked.
+    DeleteQuery(Box<QueryDelete>),
+    /// Edit a description of a table or a column, or a guidance.
+    Describe(Box<crate::descriptions::desk::DescribeForm>),
+    /// Share a description with programs or Ask, or stop sharing it.
+    ShareDescription(Box<crate::descriptions::desk::ShareForm>),
     /// The Settings window.
     Settings(Box<SettingsDialog>),
     /// Pending changes are about to be dropped: save, discard or stay.
@@ -3820,6 +4396,10 @@ pub enum Dialog {
     GroupList(Box<GroupList>),
     /// The Copy as menu: ⌥⌘C, `gy`, or the row panel's Copy row ▾.
     CopyAs(Box<CopyAsMenu>),
+    /// The Explain button's menu of its two modes.
+    ExplainMenu(Box<ExplainMenu>),
+    /// The question before Explain analyze runs a statement that writes.
+    ExplainWrite(Box<ExplainAsk>),
     /// The Export sheet (the terminal look's float) over a table's tab.
     Export(Box<crate::export_sheet::ExportSheet>),
     /// The terminal look's `:export cancel` with two or more exports
@@ -3915,6 +4495,61 @@ pub struct CopyAsMenu {
     pub lit: usize,
 }
 
+/// The Explain button's menu, open over a SQL editor.
+#[derive(Debug)]
+pub struct ExplainMenu {
+    pub tab: ConnTabId,
+    pub id: TabId,
+    /// The row the keyboard is on, of [`ExplainMenu::ROWS`].
+    pub lit: usize,
+}
+
+impl ExplainMenu {
+    /// The menu's rows, in the boards' order.
+    pub const ROWS: [tabletist_db::plan::Explain; 2] = [
+        tabletist_db::plan::Explain::Analyze,
+        tabletist_db::plan::Explain::Estimate,
+    ];
+}
+
+/// A save of a library query that found the entry changed on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryConflict {
+    pub tab: ConnTabId,
+    pub editor: TabId,
+    /// The draft the save carried.
+    pub mine: crate::queries::Query,
+    /// The entry on disk now; `None` where it was deleted.
+    pub theirs: Option<crate::queries::Query>,
+    /// What was refused was a delete: Keep mine deletes the entry as it
+    /// is now, Take theirs keeps it.
+    pub deleting: bool,
+    /// Why the library did not read again to show theirs: then `theirs`
+    /// is unknown, not gone, and the only answers are Try again and
+    /// Cancel.
+    pub unread: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryConflictAnswer {
+    KeepMine,
+    TakeTheirs,
+    Cancel,
+    /// Read the library again, where it did not read: the conflict waits
+    /// for the answer.
+    Retry,
+}
+
+/// The question before a library query is deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryDelete {
+    pub tab: ConnTabId,
+    pub editor: TabId,
+    pub query: crate::queries::Query,
+    /// Whether it has a publication, which is withdrawn first.
+    pub published: bool,
+}
+
 /// The terminal look's box of what agents may do on a saved connection.
 #[derive(Debug)]
 pub struct AgentAccessBox {
@@ -3964,6 +4599,48 @@ pub struct LeavePrompt {
     /// One of the tabs is saving: only the window's close is asked about
     /// then, and the prompt says what leaving a save comes to.
     pub saving: bool,
+}
+
+/// Asks before Explain analyze runs again, in a write transaction that is
+/// rolled back, a statement PostgreSQL refused as a write in the
+/// read-only one. Nothing is sent before the answer.
+#[derive(Debug)]
+pub struct ExplainAsk {
+    pub tab: ConnTabId,
+    pub id: TabId,
+    /// This question's own number, from `App::next_id`.
+    pub asked: u64,
+    /// Where the run goes: no answer sends anything once the tab is on
+    /// another database.
+    pub on: RanOn,
+    /// The statement, as the editor holds it.
+    pub statement: tabletist_db::sql::Statement,
+    /// The refused run's caps: no row limit, the tab's timeout.
+    pub caps: RunCaps,
+    /// Whether the session can write, or why not: a read-only session,
+    /// or a production connection whose writes are asked about first.
+    pub writes: Result<(), NoWrites>,
+    /// Whose refusal it was: the question's words, and whether Run and
+    /// roll back can be offered at all.
+    pub engine: tabletist_db::plan::Engine,
+}
+
+impl ExplainAsk {
+    /// Whether Run and roll back is offered: the session can write, and
+    /// the engine rolls a write back whole (not MySQL).
+    pub fn runs(&self) -> bool {
+        self.writes.is_ok() && self.engine.rolls_back()
+    }
+}
+
+/// An answer to [`ExplainAsk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainAnswer {
+    /// Run it in a write transaction, and roll it back.
+    RunAndRollBack,
+    /// Plain Explain: the estimates, and nothing runs.
+    WithoutRunning,
+    Cancel,
 }
 
 /// Asks before a run of the SQL editor that writes to every row of a
@@ -4365,8 +5042,10 @@ pub struct SettingsDialog {
     /// `:update` asks whether to install this version and restart: the
     /// Updates pane's footer asks it, as it asks the history's.
     pub update_question: Option<String>,
-    /// The agent Settings › Agents says how to connect.
-    pub agent: crate::endpoint::Agent,
+    /// What Settings › Agents' Test command line found, or that it runs.
+    pub cli_test: CliTest,
+    /// The id of the last test asked: only its answer is shown.
+    pub cli_test_asked: u64,
     /// The option quick open opened the window at: the sheet draws its row
     /// on the selection's ground while its pane shows.
     pub asked: Option<crate::settings::OptionId>,
@@ -4376,6 +5055,26 @@ pub struct SettingsDialog {
     pub reveal: bool,
     /// The Keyboard pane's.
     pub keyboard: KeyboardPage,
+    /// What the AI assistant pane's API key field holds until it is
+    /// saved: emptied then, and gone with the window. Its `Debug` never
+    /// prints it.
+    pub ai_key: crate::secrets::SecretString,
+    /// The Omarchy pane's line the key is typed on is open: it has the
+    /// keys until Enter or Esc.
+    pub ai_key_open: bool,
+    /// The Changed pane's, for the visit it is shown in.
+    pub changed: ChangedPage,
+}
+
+impl SettingsDialog {
+    /// Closes the line the API key is typed on, where it is open, and
+    /// empties it.
+    pub fn leave_ai_key_line(&mut self) {
+        if self.ai_key_open {
+            self.ai_key_open = false;
+            self.ai_key = crate::secrets::SecretString::default();
+        }
+    }
 }
 
 /// The keyboard shortcuts dialog's search.
@@ -4385,6 +5084,23 @@ pub struct HelpSearch {
     pub search: String,
     /// A chord pressed in the field, to list what it does.
     pub found: Option<&'static str>,
+}
+
+/// What a row of Settings › Changed was before its reset: Undo sets it
+/// back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Before {
+    Option(crate::settings::OptionValue),
+    /// Every shortcut line, from which the row's own are taken back.
+    Keys(crate::keymap::Overrides),
+}
+
+/// Settings › Changed, for one visit: the rows listed since it began,
+/// which stay listed once back at their defaults, and what Undo puts back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangedPage {
+    pub kept: Vec<crate::changed::ChangedRow>,
+    pub undo: Vec<(crate::changed::ChangedRow, Before)>,
 }
 
 /// What the Keyboard pane lists, and what it records.
@@ -4456,11 +5172,19 @@ pub enum HistoryQuestion {
     ClearAll,
     /// Don't keep was chosen: delete what is kept?
     Forget,
+    /// Settings › Changed's reset of Keep query history, or its Undo,
+    /// would keep `keep` statements of each connection, fewer than are
+    /// kept: the older ones are deleted, which nothing brings back. Reset
+    /// it, or undo it?
+    Shorten { keep: u32, undo: bool },
 }
 
 /// A pane of the Settings window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsPane {
+    /// Every option and shortcut that differs from its default, from all
+    /// panes. First in the list, over a rule.
+    Changed,
     #[default]
     General,
     /// How the grid and the connection bar are drawn.
@@ -4469,6 +5193,8 @@ pub enum SettingsPane {
     Editor,
     /// Every command's keys, which can be recorded again.
     Keyboard,
+    /// The AI assistant: its provider, key and model.
+    Assistant,
     /// How agents reach the app. Listed where they can.
     Agents,
     /// Whether a newer version is out, and how often to ask.
@@ -4480,31 +5206,48 @@ impl SettingsPane {
     pub fn listed() -> &'static [SettingsPane] {
         if crate::endpoint::AVAILABLE {
             &[
+                Self::Changed,
                 Self::General,
                 Self::Appearance,
                 Self::Editor,
                 Self::Keyboard,
+                Self::Assistant,
                 Self::Agents,
                 Self::Updates,
             ]
         } else {
             &[
+                Self::Changed,
                 Self::General,
                 Self::Appearance,
                 Self::Editor,
                 Self::Keyboard,
+                Self::Assistant,
                 Self::Updates,
             ]
+        }
+    }
+
+    /// The panes `terminal`'s look lists. The Omarchy screen has no
+    /// Changed pane until a later run draws one.
+    pub fn listed_in(terminal: bool) -> &'static [SettingsPane] {
+        let all = Self::listed();
+        if terminal {
+            all.strip_prefix(&[Self::Changed]).unwrap_or(all)
+        } else {
+            all
         }
     }
 
     /// The pane's name, marked: the caller says it.
     pub fn name(self) -> crate::i18n::Msgid {
         match self {
+            Self::Changed => crate::i18n::msgid("Changed"),
             Self::General => crate::i18n::msgid("General"),
             Self::Appearance => crate::i18n::msgid("Appearance"),
             Self::Editor => crate::i18n::msgid("Editor"),
             Self::Keyboard => crate::i18n::msgid("Keyboard"),
+            Self::Assistant => crate::i18n::msgid("AI assistant"),
             Self::Agents => crate::i18n::msgid("Agents"),
             Self::Updates => crate::i18n::msgid("Updates"),
         }
@@ -4516,6 +5259,7 @@ impl SettingsPane {
             Self::General,
             Self::Appearance,
             Self::Editor,
+            Self::Assistant,
             Self::Agents,
             Self::Updates,
         ]
@@ -4525,8 +5269,8 @@ impl SettingsPane {
     }
 
     /// The sections the sheet (macOS, Windows) shows the pane's options
-    /// in, each under its heading (English), in order. The Agents pane
-    /// draws its own, and has none here.
+    /// in, each under its heading (English), in order. The AI assistant
+    /// and Agents panes draw their own, and have none here.
     pub fn sections(self) -> &'static [(crate::i18n::Msgid, &'static [crate::settings::OptionId])] {
         use crate::i18n::{Msgid, msgid};
         use crate::settings::OptionId;
@@ -4558,7 +5302,7 @@ impl SettingsPane {
             Self::General => GENERAL,
             Self::Appearance => APPEARANCE,
             Self::Editor => EDITOR,
-            Self::Keyboard | Self::Agents | Self::Updates => &[],
+            Self::Changed | Self::Keyboard | Self::Assistant | Self::Agents | Self::Updates => &[],
         }
     }
 
@@ -4567,9 +5311,10 @@ impl SettingsPane {
     /// by its title, and its Log section has the other two.
     pub fn sheet_options(self) -> Vec<crate::settings::OptionId> {
         match self {
+            Self::Assistant => crate::settings::OptionId::ASSISTANT.to_vec(),
             Self::Agents => crate::settings::OptionId::AGENTS.to_vec(),
             Self::Updates => crate::settings::OptionId::UPDATES.to_vec(),
-            Self::Keyboard => Vec::new(),
+            Self::Changed | Self::Keyboard => Vec::new(),
             Self::General | Self::Appearance | Self::Editor => self
                 .sections()
                 .iter()
@@ -4581,10 +5326,12 @@ impl SettingsPane {
     /// The pane's options, in order.
     pub fn options(self) -> &'static [crate::settings::OptionId] {
         match self {
+            Self::Changed => &[],
             Self::General => &crate::settings::OptionId::GENERAL,
             Self::Appearance => &crate::settings::OptionId::APPEARANCE,
             Self::Editor => &crate::settings::OptionId::EDITOR,
             Self::Keyboard => &[],
+            Self::Assistant => &crate::settings::OptionId::ASSISTANT,
             Self::Agents => &crate::settings::OptionId::AGENTS,
             Self::Updates => &crate::settings::OptionId::UPDATES,
         }
@@ -4611,7 +5358,9 @@ impl SettingsPane {
                 .map_or(&[], |(_, rest)| rest),
             Self::Editor => &OptionId::EDITOR,
             // Reset all… of its own, which asks first.
-            Self::Keyboard => &[],
+            Self::Changed | Self::Keyboard => &[],
+            // The key and the model are no options: a reset leaves them.
+            Self::Assistant => &OptionId::ASSISTANT,
             Self::Agents => &[OptionId::LogDays, OptionId::AgentsNotify],
             Self::Updates => &OptionId::UPDATES,
         }
@@ -4664,11 +5413,19 @@ impl SettingsPane {
                 SettingsRow::Option(OptionId::HistoryKeep),
             ],
             // The pane has a cursor of its own, by row of the keymap.
-            Self::Keyboard => &[],
+            Self::Changed | Self::Keyboard => &[],
+            Self::Assistant => &[
+                SettingsRow::Option(OptionId::AiEnabled),
+                SettingsRow::Option(OptionId::AiProvider),
+                SettingsRow::AiKey,
+                SettingsRow::AiModel,
+            ],
             Self::Agents => &[
                 SettingsRow::Option(OptionId::AgentsOn),
                 SettingsRow::AgentsStatus,
+                SettingsRow::AgentsTest,
                 SettingsRow::AgentsAccess,
+                SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
                 SettingsRow::Option(OptionId::AgentsNotify),
             ],
@@ -4676,6 +5433,16 @@ impl SettingsPane {
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
         }
     }
+}
+
+/// Settings › Agents' Test command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CliTest {
+    /// Not asked while the window is open.
+    #[default]
+    Untested,
+    Testing,
+    Tested(crate::backend::CliTested),
 }
 
 /// A row of the terminal look's Settings screen that the cursor can be on.
@@ -4687,6 +5454,14 @@ pub enum SettingsRow {
     AgentsStatus,
     /// What agents may do, which is set in Connections: Enter opens them.
     AgentsAccess,
+    /// Test command line: Enter tests.
+    AgentsTest,
+    /// MCP, deprecated: Enter opens the migration guide.
+    AgentsLegacy,
+    /// The provider's API key: kept, tested.
+    AiKey,
+    /// The model asked.
+    AiModel,
 }
 
 impl SettingsRow {
@@ -4694,7 +5469,12 @@ impl SettingsRow {
     pub fn option(self) -> Option<crate::settings::OptionId> {
         match self {
             Self::Option(option) => Some(option),
-            Self::AgentsStatus | Self::AgentsAccess => None,
+            Self::AgentsStatus
+            | Self::AgentsAccess
+            | Self::AgentsTest
+            | Self::AgentsLegacy
+            | Self::AiKey
+            | Self::AiModel => None,
         }
     }
 }
@@ -5192,7 +5972,7 @@ pub enum StartRecent {
     },
     Sql {
         /// Its place in the window's closed editors
-        /// (`Workspace::recent_sql`).
+        /// (`Workspace::closed`).
         closed: usize,
         /// The editor's number: `Query 1`.
         number: u32,
@@ -5202,9 +5982,66 @@ pub enum StartRecent {
     },
 }
 
-/// A SQL editor closed with a script in it, as the start screen offers it
-/// again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How many of the tabs closed in a window are remembered, of the SQL
+/// editors and of the tables each: closing tables pushes no script out.
+pub const CLOSED_KEPT: usize = 20;
+
+/// A tab closed in a window, as Reopen closed tab brings it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedTab {
+    /// The place it had among the window's tabs.
+    pub at: usize,
+    pub what: ClosedWhat,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum ClosedWhat {
+    Sql(ClosedSql),
+    /// A table or a view: its view, its sort and its filter, and the
+    /// database it is in ([`crate::session::database_of`]). Not its edits.
+    Object {
+        kept: Box<crate::session::KeptTab>,
+        database: String,
+    },
+}
+
+// Hand-written so a filter's values never reach logs or panic messages.
+impl std::fmt::Debug for ClosedWhat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sql(sql) => f.debug_tuple("Sql").field(sql).finish(),
+            Self::Object { kept, .. } => f.debug_tuple("Object").field(&kept.name).finish(),
+        }
+    }
+}
+
+impl ClosedTab {
+    /// How a command's row names it.
+    pub fn name(&self) -> TabName {
+        match &self.what {
+            ClosedWhat::Sql(sql) => TabName::Query(sql.number),
+            ClosedWhat::Object { kept, .. } => TabName::Object(kept.name.clone()),
+        }
+    }
+}
+
+/// Keeps the newest [`CLOSED_KEPT`] of each kind in `closed`, which has
+/// the newest first.
+pub fn trim_closed(closed: &mut Vec<ClosedTab>) {
+    let (mut scripts, mut objects) = (0, 0);
+    closed.retain(|closed| {
+        let count = match closed.what {
+            ClosedWhat::Sql(_) => &mut scripts,
+            ClosedWhat::Object { .. } => &mut objects,
+        };
+        *count += 1;
+        *count <= CLOSED_KEPT
+    });
+}
+
+/// A SQL editor closed with a script in it, as the start screen and Reopen
+/// closed tab offer it again.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClosedSql {
     /// The number it had: `Query 1`.
     pub number: u32,
@@ -5214,6 +6051,20 @@ pub struct ClosedSql {
     pub mode: RunMode,
     /// When it was opened, in seconds since the Unix epoch.
     pub opened: u64,
+    /// Clear took it off the start screen's list, and that alone: Reopen
+    /// closed tab still brings it back.
+    pub cleared: bool,
+}
+
+// Hand-written so the SQL text never reaches logs or panic messages.
+impl std::fmt::Debug for ClosedSql {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClosedSql")
+            .field("number", &self.number)
+            .field("text", &format_args!("{} bytes", self.text.len()))
+            .field("mode", &self.mode)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StartRecent {
@@ -5329,6 +6180,8 @@ pub struct ObjectTab {
     pub filter: FilterBar,
     /// The row panel's text for the selected row (see `App::format_rows`).
     pub fields: Option<RowFields>,
+    /// What the numbers selected come to (see [`ObjectTab::refresh_totals`]).
+    pub totals: Option<crate::totals::Kept>,
     /// The column whose field of the row panel gets the keyboard back: an
     /// edit made there was committed or dropped. The panel gives it the
     /// keyboard when it draws that field, and says so
@@ -5429,20 +6282,7 @@ impl FilterBar {
     /// The filters and raw WHERE the bar describes. Rows without a column,
     /// or without a value for an operator that needs one, are skipped.
     pub fn to_query(&self) -> (Vec<Filter>, Option<String>) {
-        let filters = self
-            .rows
-            .iter()
-            .filter(|row| !row.column.is_empty())
-            .filter(|row| {
-                matches!(row.op, FilterOp::IsNull | FilterOp::IsNotNull)
-                    || !row.value.trim().is_empty()
-            })
-            .map(|row| Filter {
-                column: row.column.clone(),
-                op: row.op,
-                value: row.value.trim().to_owned(),
-            })
-            .collect();
+        let filters = self.rows.iter().filter_map(FilterRow::filter).collect();
         let raw = self.raw_text.trim();
         (
             filters,
@@ -5451,7 +6291,60 @@ impl FilterBar {
     }
 }
 
+impl FilterRow {
+    /// A condition the table is filtered by, as the bar shows it.
+    pub fn of(filter: &Filter) -> Self {
+        Self {
+            column: filter.column.clone(),
+            op: filter.op,
+            value: filter.value.clone(),
+        }
+    }
+
+    /// The condition as the query takes it. `None` without a column, or
+    /// without a value for an operator that needs one.
+    pub fn filter(&self) -> Option<Filter> {
+        let value = self.value.trim();
+        let says = !self.op.takes_value() || !value.is_empty();
+        (says && !self.column.is_empty()).then(|| Filter {
+            column: self.column.clone(),
+            op: self.op,
+            value: value.to_owned(),
+        })
+    }
+}
+
 impl ObjectTab {
+    /// The filter bar with `condition` added to it, open. An open bar's
+    /// rows stay as they read, but for those that say nothing. A closed
+    /// one's are what the table is filtered by: what was typed there and
+    /// never applied is out of sight, and must not be applied with it.
+    /// What the bar says already is not said twice.
+    pub fn filtered_by(&self, condition: &FilterRow) -> FilterBar {
+        let mut bar = self.filter.clone();
+        if !bar.open {
+            bar.rows = self.query.filters.iter().map(FilterRow::of).collect();
+            bar.raw = self.query.raw_where.is_some();
+            if let Some(raw) = &self.query.raw_where {
+                bar.raw_text.clone_from(raw);
+            }
+        }
+        bar.rows.retain(|row| row.filter().is_some());
+        let added = condition.filter();
+        if !bar.rows.iter().any(|row| row.filter() == added) {
+            bar.rows.push(condition.clone());
+        }
+        bar.open = true;
+        bar.focus = false;
+        bar
+    }
+
+    /// Whether `bar` asks for other rows than the table is filtered to.
+    pub fn filters_anew(&self, bar: &FilterBar) -> bool {
+        let (filters, raw_where) = bar.to_query();
+        filters != self.query.filters || raw_where != self.query.raw_where
+    }
+
     /// The file a Files table's rows could not be read from, and why, while
     /// that error is on screen: what the partial banner says and mends.
     pub fn file_failure(&self) -> Option<&tabletist_db::files::Failure> {
@@ -5503,6 +6396,25 @@ impl ObjectTab {
     pub fn selected_rows(&self) -> Vec<usize> {
         self.selected()
             .map_or_else(Vec::new, |selected| selected.rows())
+    }
+
+    /// The cells a key that acts on cells acts on (Set NULL, Undo one
+    /// cell): every cell of a rectangle, row by row in the grid's order,
+    /// or the cursor's alone with whole rows or no range. Empty with no
+    /// cursor.
+    pub fn block_cells(&self) -> Vec<CellPos> {
+        let Some(cursor) = self.selection else {
+            return Vec::new();
+        };
+        let width = self.page().map_or(0, |page| page.columns.len());
+        let Some(block) = self.selected().and_then(|selected| selected.block(width)) else {
+            return vec![cursor];
+        };
+        let order = self.order();
+        (block.rows.0..=block.rows.1)
+            .filter_map(|place| order.row(place))
+            .flat_map(|row| (block.cols.0..=block.cols.1).map(move |col| CellPos { row, col }))
+            .collect()
     }
 
     /// The first and the last column the selection covers.
@@ -5614,6 +6526,7 @@ impl ObjectTab {
             count: Fetch::default(),
             filter: FilterBar::default(),
             fields: None,
+            totals: None,
             focus_field: None,
             edits: crate::edit::Edits::default(),
             yanked: None,
@@ -5774,7 +6687,8 @@ impl Tab {
     pub fn pending(&self) -> Vec<RequestId> {
         match self {
             Self::Object(object) => object.pending().collect(),
-            Self::Sql(sql) => sql.run.pending.into_iter().collect(),
+            // Its run, and the "What is sent?" its Ask field still reads.
+            Self::Sql(sql) => sql.run.pending.into_iter().chain(sql.reading()).collect(),
             Self::Agents(_) | Self::History(_) => Vec::new(),
         }
     }
@@ -5946,9 +6860,11 @@ pub struct AgentsTab {
     /// and `enter` shows. Kept by id, since the list puts the session that
     /// called last first: a key lands on the session the person saw.
     pub selected: Option<String>,
-    /// Which of its two views shows.
+    /// Which of its views shows.
     pub view: AgentsView,
     pub log: AgentsLog,
+    /// The Proposals view's review.
+    pub proposals: ProposalsShown,
 }
 
 impl AgentsTab {
@@ -5958,16 +6874,69 @@ impl AgentsTab {
             selected: None,
             view: AgentsView::default(),
             log: AgentsLog::default(),
+            proposals: ProposalsShown::default(),
         }
     }
 }
 
-/// The Agents tab's two views: what agents do now, and what they did.
+/// The Agents tab's views: what agents do now, the changes programs
+/// propose, and what agents did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentsView {
     #[default]
     Activity,
+    Proposals,
     Log,
+}
+
+/// How long Approve and save waits after the review last changed (spec
+/// §12): a click meant for what was there before lands on nothing.
+pub const APPROVE_ARMS_AFTER: Duration = Duration::from_secs(1);
+
+/// The Proposals view of one Agents tab: which review is open, and what
+/// the person did in it. Everything is tied to the proposal's id and its
+/// plan's digest; any change of what the review shows unticks the box.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProposalsShown {
+    /// The review open, by id; `None`: the list.
+    pub open: Option<tabletist_access::proposals::ProposalId>,
+    /// The plan whose box is ticked: `(id, digest)`.
+    pub checked: Option<(tabletist_access::proposals::ProposalId, String)>,
+    /// When what the review shows last changed: opened, its status, the
+    /// review arriving, the box. Approve is armed [`APPROVE_ARMS_AFTER`]
+    /// later.
+    pub changed: Option<std::time::Instant>,
+    /// The open proposal's status as the review last showed it.
+    pub status: Option<tabletist_access::proposals::Status>,
+    /// What came of the person's last answer here, where it was not taken.
+    pub not_taken: Option<crate::backend::NotApproved>,
+}
+
+impl ProposalsShown {
+    /// Whether Approve and save may act for `(id, digest)` at `now`.
+    pub fn armed(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+        now: std::time::Instant,
+    ) -> bool {
+        let ticked = self
+            .checked
+            .as_ref()
+            .is_some_and(|(checked, shown)| checked == id && shown == digest);
+        ticked
+            && self.open.as_ref() == Some(id)
+            && self
+                .changed
+                .is_some_and(|changed| now.saturating_duration_since(changed) >= APPROVE_ARMS_AFTER)
+    }
+
+    /// What the review shows changed: the box unticks, and Approve waits
+    /// again.
+    pub fn changed(&mut self, now: std::time::Instant) {
+        self.checked = None;
+        self.changed = Some(now);
+    }
 }
 
 /// One of the Log view's filters, set.
@@ -6033,7 +7002,7 @@ pub struct AgentsLog {
     /// The terminal look's pane of the selected call, open beside the
     /// list. macOS shows it whenever a call is selected.
     pub details_open: bool,
-    pub calls: Vec<tabletist_mcp::Logged>,
+    pub calls: Vec<tabletist_access::Logged>,
     /// How many calls the log holds of what is shown.
     pub total: u64,
     /// Whether there are older ones to read.
@@ -6062,8 +7031,8 @@ impl AgentsLog {
 
     /// The filter a page of it is read with, the calls on `conn` alone
     /// where it shows this connection's.
-    pub fn filter(&self, conn: &str) -> tabletist_mcp::LogFilter {
-        tabletist_mcp::LogFilter {
+    pub fn filter(&self, conn: &str) -> tabletist_access::LogFilter {
+        tabletist_access::LogFilter {
             connection: (!self.all).then(|| conn.to_owned()),
             agent: self.agent.clone(),
             result: self.result.clone(),
@@ -6077,13 +7046,38 @@ impl AgentsLog {
 /// calls that ended since the app started, the newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentsState {
-    pub sessions: Vec<tabletist_mcp::SessionInfo>,
+    pub sessions: Vec<tabletist_access::SessionInfo>,
     /// The last [`FEED_KEPT`] calls, on every connection. The log has
     /// them all.
-    pub feed: std::collections::VecDeque<tabletist_mcp::Call>,
+    pub feed: std::collections::VecDeque<tabletist_access::Call>,
     /// The open sessions the person was told of: one notification for
     /// each session, not for each call.
     pub told: std::collections::BTreeSet<String>,
+    /// Every proposal the backend keeps, the newest first: no value, no
+    /// SQL.
+    pub proposals: Vec<crate::proposals::review::Card>,
+    /// The reviews the person opened, of pending proposals only: dropped
+    /// as each one stops pending.
+    pub reviews: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        Arc<crate::proposals::review::Review>,
+    >,
+    /// The approvals sent and not yet answered, each with its card as it
+    /// was approved: the history says it once the backend takes it.
+    pub approving: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        crate::proposals::review::Card,
+    >,
+}
+
+impl AgentsState {
+    /// How many proposals wait for the person.
+    pub fn waiting(&self) -> usize {
+        self.proposals
+            .iter()
+            .filter(|card| card.status == tabletist_access::proposals::Status::Pending)
+            .count()
+    }
 }
 
 /// How many calls the app keeps for the feed.
@@ -6105,7 +7099,7 @@ pub enum AgentsHere {
 
 impl AgentsState {
     /// Takes a call that ended into the feed.
-    pub fn called(&mut self, call: tabletist_mcp::Call) {
+    pub fn called(&mut self, call: tabletist_access::Call) {
         self.feed.push_front(call);
         self.feed.truncate(FEED_KEPT);
     }
@@ -6114,7 +7108,7 @@ impl AgentsState {
     pub fn calls_on<'a>(
         &'a self,
         conn: &'a ConnectionId,
-    ) -> impl Iterator<Item = &'a tabletist_mcp::Call> + 'a {
+    ) -> impl Iterator<Item = &'a tabletist_access::Call> + 'a {
         self.feed
             .iter()
             .filter(move |call| call.connection.as_deref() == Some(conn.0.as_str()))
@@ -6123,7 +7117,7 @@ impl AgentsState {
     /// The sessions that are not here: those that work only elsewhere, and
     /// those that have named no connection yet. The one that called last
     /// first, and those that have not called after them.
-    pub fn elsewhere(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn elsewhere(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut elsewhere: Vec<_> = self
             .sessions
             .iter()
@@ -6135,7 +7129,7 @@ impl AgentsState {
 
     /// The sessions that are here, then those that are elsewhere: the
     /// terminal look's list, which its selection moves in.
-    pub fn listed(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn listed(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut listed = self.here(conn);
         listed.extend(self.elsewhere(conn));
         listed
@@ -6143,7 +7137,7 @@ impl AgentsState {
 
     /// The sessions that are here: those whose calls have named `conn`,
     /// the one that called last first.
-    pub fn here(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn here(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut here: Vec<_> = self
             .sessions
             .iter()
@@ -6168,7 +7162,7 @@ impl AgentsState {
         }
         match access {
             None | Some(AgentAccess::Off) => AgentsHere::OffHere,
-            Some(AgentAccess::Read) => {
+            Some(AgentAccess::Published | AgentAccess::Read) => {
                 let here = self.here(conn);
                 match here.first() {
                     None => AgentsHere::NoneConnected,
@@ -6184,7 +7178,7 @@ impl AgentsState {
 
 /// What a session's agent is called on screen: what its client says it
 /// is, or "Agent" until it has said.
-pub fn agent_name(session: &tabletist_mcp::SessionInfo) -> String {
+pub fn agent_name(session: &tabletist_access::SessionInfo) -> String {
     session.agent.clone().unwrap_or_else(|| "Agent".to_owned())
 }
 
@@ -6308,19 +7302,26 @@ pub struct SqlRun {
     /// Where the run went; `None` for a run started without saying
     /// (`SqlTab::start_run`), which offers no link.
     pub on: Option<RanOn>,
+    /// The shown result (the last that returned rows) read as a plan,
+    /// once, since views ask every frame.
+    pub plan: tabletist_db::plan::ResultPlan,
+    /// What the run explained, for a run from the Explain button.
+    pub explain: Option<Explained>,
 }
 
 impl SqlRun {
     fn new(
-        (statements, mode, chosen, caps, on): (
+        (statements, mode, chosen, caps, on, explain): (
             Vec<tabletist_db::sql::Statement>,
             tabletist_db::ScriptMode,
             RunMode,
             RunCaps,
             Option<RanOn>,
+            Option<Explained>,
         ),
         outcome: tabletist_db::ScriptOutcome,
         cancel: Option<crate::backend::CancelReason>,
+        engine: Option<tabletist_db::plan::Engine>,
     ) -> Self {
         // One result per statement that started, in order.
         let error_mark = statements
@@ -6330,14 +7331,39 @@ impl SqlRun {
                 let tabletist_db::StatementOutcome::Error { position, .. } = &result.outcome else {
                     return None;
                 };
+                // An explain's position is counted in what was sent: the
+                // editor's statement under the words put before it.
+                let (statement, position) = match &explain {
+                    Some(explained) => (
+                        &explained.statement,
+                        position.and_then(|at| explained.how.in_statement(explained.engine, at)),
+                    ),
+                    None => (statement, *position),
+                };
                 Some(match position {
                     Some(position) => {
-                        let (line, column) = statement.line_col(*position);
+                        let (line, column) = statement.line_col(position);
                         (line, Some(column))
                     }
                     None => (statement.first_line, None),
                 })
             });
+        let plan = outcome
+            .results
+            .iter()
+            .rev()
+            .find_map(|result| match &result.outcome {
+                tabletist_db::StatementOutcome::Rows {
+                    columns,
+                    rows,
+                    truncated,
+                    ..
+                } => Some(tabletist_db::plan::read_result(
+                    engine, columns, rows, *truncated,
+                )),
+                _ => None,
+            })
+            .unwrap_or_default();
         Self {
             statements,
             mode,
@@ -6347,6 +7373,8 @@ impl SqlRun {
             error_mark,
             caps,
             on,
+            plan,
+            explain,
         }
     }
 
@@ -6371,7 +7399,7 @@ impl SqlRun {
         }
         match self.mode {
             tabletist_db::ScriptMode::ReadOnly => true,
-            tabletist_db::ScriptMode::Write => {
+            tabletist_db::ScriptMode::Write | tabletist_db::ScriptMode::WriteRolledBack => {
                 self.outcome.rollback_warning.is_none()
                     && matches!(
                         self.outcome.end,
@@ -6415,6 +7443,47 @@ impl TextPrint {
     }
 }
 
+/// What a run from the Explain button explains: the mode, and the
+/// statement as the editor holds it. The run's own statement is the one
+/// sent, wrapped in `EXPLAIN`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explained {
+    pub how: tabletist_db::plan::Explain,
+    /// Whose words were put before the statement: an error's place in
+    /// what was sent is found through them.
+    pub engine: tabletist_db::plan::Engine,
+    pub statement: tabletist_db::sql::Statement,
+}
+
+/// The Explain button's menu or its question, open over a SQL editor:
+/// what its footer and the terminal's mode line say meanwhile. Read off
+/// the dialog, never kept beside it: a dialog that takes its place leaves
+/// nothing behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainOpen {
+    /// The menu of the two modes.
+    Menu,
+    /// The question before Explain analyze runs a statement that writes:
+    /// the statement's line, which Results name meanwhile.
+    Asking { line: usize },
+}
+
+impl Dialog {
+    /// The Explain button's menu or question, when this dialog is one of
+    /// them and is open over the editor `id` of `tab`.
+    pub fn explain_open(&self, tab: ConnTabId, id: TabId) -> Option<ExplainOpen> {
+        match self {
+            Self::ExplainMenu(menu) if menu.tab == tab && menu.id == id => Some(ExplainOpen::Menu),
+            Self::ExplainWrite(ask) if ask.tab == tab && ask.id == id => {
+                Some(ExplainOpen::Asking {
+                    line: ask.statement.first_line,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A SQL editor run the backend has not answered yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunInFlight {
@@ -6432,6 +7501,8 @@ pub struct RunInFlight {
     pub started: std::time::Instant,
     /// The editor's text when the run started.
     pub text: TextPrint,
+    /// What a run from the Explain button explains; `None` for any other.
+    pub explain: Option<Explained>,
 }
 
 /// How a completion list was asked for.
@@ -6646,6 +7717,8 @@ pub struct SqlTab {
     /// The run `run` waits for: `Some` exactly while it is pending.
     pub in_flight: Option<RunInFlight>,
     pub pane: ResultPane,
+    /// The plan view of the last run's plan, when its shown result is one.
+    pub plan_view: crate::plan_view::PlanView,
     /// The editor's share of the height it and its results have, from 0
     /// to 1. Change it through `set_split`.
     pub split: f32,
@@ -6654,6 +7727,8 @@ pub struct SqlTab {
     pub range: Option<Range>,
     /// The row panel's text for the selected row (see `App::format_rows`).
     pub fields: Option<RowFields>,
+    /// What the numbers selected come to, as in a table's tab.
+    pub totals: Option<crate::totals::Kept>,
     /// Focus the editor on the next frame.
     pub focus_editor: bool,
     /// Put the editor's cursor at this byte on the next frame.
@@ -6676,6 +7751,309 @@ pub struct SqlTab {
     /// The transaction that run was sent in. A run that failed as a whole
     /// leaves no `SqlRun` to say it.
     ran_mode: tabletist_db::ScriptMode,
+    /// The Ask field, while it is open.
+    pub ask: Option<Ask>,
+    /// The block the assistant suggested, until it is accepted or
+    /// discarded.
+    pub suggestion: Option<Suggestion>,
+    /// The script as it stood before the app put a suggested block under
+    /// it or took one away: the editor makes the change one step of its
+    /// undo history on the next frame, and takes this. Of two changes
+    /// between two frames it is the script before the first.
+    pub pending_block: Option<String>,
+    /// The library query this tab edits, where it is one: its SQL is the
+    /// tab's text.
+    pub query: Option<Box<crate::queries::desk::QueryLink>>,
+}
+
+/// The Ask field of a SQL editor: what the person asks the assistant for,
+/// and where the request stands. `Debug` is written by hand and prints the
+/// line's length, not the line.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub line: String,
+    pub phase: AskPhase,
+    /// Take the keyboard on the next frame.
+    pub focus: bool,
+    /// "What is sent?", while it shows.
+    pub sent: Option<WhatIsSent>,
+    /// Tables the person added to the request ("+ table"): their columns
+    /// go first, before the ones its words name, for this field's every
+    /// request until it closes.
+    pub added: Vec<tabletist_db::ObjectRef>,
+    /// The list of tables to add from, while it shows.
+    pub picking: Option<Picking>,
+    /// Whether the field refines the suggested block: its answer takes the
+    /// block's place, while the block is still the script's as it was
+    /// suggested.
+    pub refines: bool,
+    /// Where the answer goes, as the script stood when the field opened:
+    /// set as it opens (as it is sent, for a field that refines a block,
+    /// whose answer takes the block's place).
+    pub lands: Option<Landing>,
+    /// What the request out was worked out under: it goes only where the
+    /// window finds that still so as it is about to.
+    pub allowed: Option<Box<crate::assistant::knowledge::Allowed>>,
+}
+
+/// A place in the script as it stood when a request was sent: the byte
+/// `at` of `then`. `Debug` is written by hand and prints the script's
+/// length, not the script.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub at: usize,
+    pub then: String,
+}
+
+impl Landing {
+    /// Where `at` is in `now`, the script edited since: the same byte
+    /// where the edit came after it, moved by what the edit added or took
+    /// where it came before it, and the end of what the edit wrote where
+    /// the edit spans it.
+    pub fn in_script(&self, now: &str) -> usize {
+        let then = self.then.as_bytes();
+        let (at, now_bytes) = (self.at.min(then.len()), now.as_bytes());
+        let prefix = then
+            .iter()
+            .zip(now_bytes)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let most = then.len().min(now_bytes.len()) - prefix;
+        let suffix = then
+            .iter()
+            .rev()
+            .zip(now_bytes.iter().rev())
+            .take(most)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let moved = if at <= prefix {
+            at
+        } else if at >= then.len() - suffix {
+            at + now_bytes.len() - then.len()
+        } else {
+            now_bytes.len() - suffix
+        };
+        now.floor_char_boundary(moved)
+    }
+}
+
+impl std::fmt::Debug for Landing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Landing")
+            .field("at", &self.at)
+            .field("then_bytes", &self.then.len())
+            .finish()
+    }
+}
+
+impl Ask {
+    /// A field with `line` in it, in `phase`, that takes the keyboard.
+    pub fn new(line: String, phase: AskPhase) -> Self {
+        Self {
+            line,
+            phase,
+            focus: true,
+            sent: None,
+            added: Vec::new(),
+            picking: None,
+            refines: false,
+            lands: None,
+            allowed: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Ask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ask")
+            .field("line_bytes", &self.line.len())
+            .field("phase", &self.phase)
+            .field("focus", &self.focus)
+            .field("sent", &self.sent)
+            .field("added", &self.added.len())
+            .field("picking", &self.picking)
+            .field("refines", &self.refines)
+            .field("lands", &self.lands)
+            .field("allowed", &self.allowed)
+            .finish()
+    }
+}
+
+/// "+ table"'s list: the tables and views whose names hold `filter`, and
+/// the one `lit` (counted in the list as it is filtered), which Enter adds.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Picking {
+    pub filter: String,
+    pub lit: usize,
+    /// Take the keyboard on the next frame.
+    pub focus: bool,
+}
+
+impl std::fmt::Debug for Picking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Picking")
+            .field("filter_bytes", &self.filter.len())
+            .field("lit", &self.lit)
+            .finish()
+    }
+}
+
+/// "What is sent?" for the field's line as it was when it was asked for.
+/// `Debug` is written by hand and prints the variant's name alone: what
+/// is shown holds the request, the script and the schema.
+#[derive(Clone, PartialEq, Eq)]
+pub enum WhatIsSent {
+    /// The session is preparing it.
+    Reading { request: RequestId, to: SentTo },
+    Shown {
+        previewed: crate::backend::Previewed,
+        to: SentTo,
+    },
+    /// The session could not prepare it: its sentence.
+    Failed(crate::backend::AskFailure),
+}
+
+/// Where the request "What is sent?" shows would go, as it was prepared:
+/// the model, the schema a table's bare name is read in, and how many
+/// lines of the editor's script went, where any did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentTo {
+    pub model: String,
+    pub home: String,
+    pub script: Option<usize>,
+    /// What it was worked out under: worked out again once that changes.
+    pub allowed: crate::assistant::knowledge::Allowed,
+    /// The editor is a saved query's, whose script is not sent.
+    pub saved_query: bool,
+}
+
+impl std::fmt::Debug for WhatIsSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Reading { .. } => "Reading",
+            Self::Shown { .. } => "Shown",
+            Self::Failed(_) => "Failed",
+        })
+    }
+}
+
+/// Where an Ask stands. `Debug` is written by hand and prints the length
+/// of what the assistant or the database said, not its words, and of a
+/// key that could not be read, which of the two places failed and nothing
+/// either said.
+#[derive(Clone, PartialEq, Eq)]
+pub enum AskPhase {
+    /// The person types the request.
+    Typing,
+    /// No key for the provider is there: the field offers to set one up.
+    NotSetUp,
+    /// The request was sent as `request`, at `since`.
+    Waiting {
+        request: RequestId,
+        since: std::time::Instant,
+    },
+    /// The assistant wrote no statement and said why.
+    Said(String),
+    /// The assistant asked which reading of a phrase is meant; `picked`
+    /// is the choice the card points at.
+    Choosing {
+        question: Box<crate::assistant::ask::Question>,
+        picked: usize,
+    },
+    /// The request brought no answer, and why.
+    Failed(crate::backend::AskFailure),
+}
+
+impl std::fmt::Debug for AskPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::backend::{AskFailure, TestFailed};
+        match self {
+            Self::Typing => f.write_str("Typing"),
+            Self::NotSetUp => f.write_str("NotSetUp"),
+            Self::Waiting { request, since } => f
+                .debug_struct("Waiting")
+                .field("request", request)
+                .field("since", since)
+                .finish(),
+            Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
+            Self::Choosing { question, picked } => f
+                .debug_struct("Choosing")
+                .field("question", question)
+                .field("picked", picked)
+                .finish(),
+            // A database's words can quote what it holds, and the rules'
+            // can name a table.
+            Self::Failed(AskFailure::Schema(said)) => {
+                f.debug_tuple("Failed(Schema)").field(&said.len()).finish()
+            }
+            Self::Failed(AskFailure::Refused(said)) => {
+                f.debug_tuple("Failed(Refused)").field(&said.len()).finish()
+            }
+            // A key command's words are what it wrote to stderr, and the
+            // keyring's are its own: either may name the person's account
+            // or echo the key.
+            Self::Failed(AskFailure::Key(TestFailed::Command(_))) => {
+                f.write_str("Failed(Key(Command))")
+            }
+            Self::Failed(AskFailure::Key(TestFailed::Keyring(_))) => {
+                f.write_str("Failed(Key(Keyring))")
+            }
+            Self::Failed(failure) => f.debug_tuple("Failed").field(failure).finish(),
+        }
+    }
+}
+
+/// The statement the assistant suggested, put under the script as a block
+/// of its own until the person accepts or discards it. `Debug` is written
+/// by hand and prints lengths, not text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    /// The block's bytes in `SqlTab::text`, with the `;` put after it
+    /// where it had none.
+    pub range: std::ops::Range<usize>,
+    /// All the script gained: what was put before the block (newlines,
+    /// and a `;` for a statement before it that had none), and the block.
+    /// Discarding takes these bytes out again.
+    pub added: std::ops::Range<usize>,
+    /// The script as it was with the block in, to notice typing.
+    pub with: String,
+    /// The request the block answers, as the field's line read when it
+    /// was sent.
+    pub asked: String,
+    /// The tables "+ table" added to that request: a refine sends them
+    /// again.
+    pub tables: Vec<tabletist_db::ObjectRef>,
+    /// What the statement does, in the assistant's words.
+    pub says: String,
+    /// What the assistant took for granted.
+    pub assumed: Vec<crate::assistant::ask::Assumed>,
+    /// The assistant's own flag: it switches "accept and run" off and
+    /// nothing else.
+    pub changes_data: bool,
+    /// What went of the schema, and what was left out.
+    pub sent: crate::assistant::payload::Sent,
+    /// The tokens the request took.
+    pub used: crate::assistant::ask::Used,
+    /// How long the provider took to answer.
+    pub took: Duration,
+}
+
+impl std::fmt::Debug for Suggestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Suggestion")
+            .field("range", &self.range)
+            .field("added", &self.added)
+            .field("with_bytes", &self.with.len())
+            .field("asked_bytes", &self.asked.len())
+            .field("tables", &self.tables.len())
+            .field("says_bytes", &self.says.len())
+            .field("assumed", &self.assumed.len())
+            .field("changes_data", &self.changes_data)
+            .field("sent", &self.sent)
+            .field("used", &self.used)
+            .field("took", &self.took)
+            .finish()
+    }
 }
 
 // Hand-written so the SQL text never reaches logs or panic messages (a
@@ -6697,6 +8075,9 @@ impl std::fmt::Debug for SqlTab {
             .field("focus_editor", &self.focus_editor)
             .field("go_to", &self.go_to)
             .field("format", &self.format)
+            .field("ask", &self.ask)
+            .field("suggestion", &self.suggestion)
+            .field("pending_block", &self.pending_block.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -6719,10 +8100,12 @@ impl SqlTab {
             run: Fetch::default(),
             in_flight: None,
             pane: ResultPane::default(),
+            plan_view: crate::plan_view::PlanView::default(),
             split: Self::DEFAULT_SPLIT,
             selection: None,
             range: None,
             fields: None,
+            totals: None,
             focus_editor: true,
             go_to: None,
             completion: None,
@@ -6731,6 +8114,10 @@ impl SqlTab {
             vim: crate::vim::Vim::new(crate::vim::Mode::Insert),
             ran_text: None,
             ran_mode: tabletist_db::ScriptMode::ReadOnly,
+            ask: None,
+            suggestion: None,
+            pending_block: None,
+            query: None,
         }
     }
 
@@ -6740,6 +8127,41 @@ impl SqlTab {
         if split.is_finite() {
             self.split = split.clamp(0.0, 1.0);
         }
+    }
+
+    /// The suggested block, while the script is still the one it was put
+    /// under. The editor writes `text` itself (Backspace, a paste, a cut,
+    /// an undo, Vim's edits) with no action in between, so `suggestion`
+    /// can be of a script that has moved on: its ranges are then no
+    /// place in `text`. The view and the key reader read the block
+    /// through this and never through the field.
+    pub fn suggested(&self) -> Option<&Suggestion> {
+        self.suggestion
+            .as_ref()
+            .filter(|suggestion| suggestion.with == self.text)
+    }
+
+    /// The script as the person has it: the text without a block the
+    /// assistant suggested that is not accepted yet, as a run leaves it
+    /// out. What is kept of the editor once it closes: opened again, it
+    /// would not know the block from the rest.
+    pub fn script(&self) -> std::borrow::Cow<'_, str> {
+        let added = self.suggested().map(|block| block.added.clone());
+        let parts = added
+            .and_then(|added| Some((self.text.get(..added.start)?, self.text.get(added.end..)?)));
+        match parts {
+            Some((before, after)) => format!("{before}{after}").into(),
+            None => self.text.as_str().into(),
+        }
+    }
+
+    /// Makes `text` the whole script, as the app does when it fills an
+    /// editor. A suggested block was of the script before, and so was
+    /// what waited for the editor's undo history: both go.
+    pub fn replace_text(&mut self, text: String) {
+        self.text = text;
+        self.suggestion = None;
+        self.pending_block = None;
     }
 
     /// What a run of this editor is sent with: its limit, as the fetch cap,
@@ -6765,7 +8187,9 @@ impl SqlTab {
         let caps = self.caps();
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => self.mode,
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                self.mode
+            }
         };
         self.start_run_with(request, statements, (mode, chosen), caps, None)
     }
@@ -6792,7 +8216,27 @@ impl SqlTab {
             on,
             started: std::time::Instant::now(),
             text: TextPrint::of(&self.text),
+            explain: None,
         });
+        superseded
+    }
+
+    /// [`Self::start_run_with`] for a run from the Explain button: `sent`,
+    /// the statement wrapped in `EXPLAIN`, explaining `explained`.
+    #[must_use]
+    pub fn start_explain(
+        &mut self,
+        request: RequestId,
+        sent: tabletist_db::sql::Statement,
+        explained: Explained,
+        (mode, chosen): (tabletist_db::ScriptMode, RunMode),
+        caps: RunCaps,
+        on: Option<RanOn>,
+    ) -> Option<RequestId> {
+        let superseded = self.start_run_with(request, vec![sent], (mode, chosen), caps, on);
+        if let Some(run) = &mut self.in_flight {
+            run.explain = Some(explained);
+        }
         superseded
     }
 
@@ -6805,11 +8249,13 @@ impl SqlTab {
         request: RequestId,
         result: Result<tabletist_db::ScriptOutcome, Error>,
         cancel: Option<crate::backend::CancelReason>,
+        engine: Option<tabletist_db::plan::Engine>,
     ) -> bool {
         if self.run.pending != Some(request) {
             return false;
         }
         let in_flight = self.in_flight.take();
+        self.plan_view = crate::plan_view::PlanView::default();
         self.ran_text = in_flight.as_ref().map(|run| run.text);
         self.ran_mode = in_flight.as_ref().map(|run| run.mode).unwrap_or_default();
         if result.is_err() {
@@ -6817,11 +8263,20 @@ impl SqlTab {
             self.run.loaded = None;
         }
         let ran = in_flight
-            .map(|run| (run.statements, run.mode, run.chosen, run.caps, run.on))
+            .map(|run| {
+                (
+                    run.statements,
+                    run.mode,
+                    run.chosen,
+                    run.caps,
+                    run.on,
+                    run.explain,
+                )
+            })
             .unwrap_or_default();
         self.run.finish(
             request,
-            result.map(|outcome| SqlRun::new(ran, outcome, cancel)),
+            result.map(|outcome| SqlRun::new(ran, outcome, cancel, engine)),
         )
     }
 
@@ -6830,6 +8285,14 @@ impl SqlTab {
     pub fn abandon_run(&mut self) {
         self.run.pending = None;
         self.in_flight = None;
+    }
+
+    /// The request of the "What is sent?" its Ask field still reads.
+    pub fn reading(&self) -> Option<RequestId> {
+        match self.ask.as_ref()?.sent {
+            Some(WhatIsSent::Reading { request, .. }) => Some(request),
+            _ => None,
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -6843,6 +8306,38 @@ impl SqlTab {
         self.in_flight
             .as_ref()
             .is_some_and(|run| run.mode == tabletist_db::ScriptMode::Write)
+    }
+
+    /// The statement to ask about, when the answer to `request` is the
+    /// run in flight's, that run is an Explain analyze sent read-only, and
+    /// the server refused it as a write (SQLSTATE 25006, by
+    /// `format::refuses_writes`). The server says what writes, never the
+    /// statement's name.
+    pub fn explain_refused(
+        &self,
+        request: RequestId,
+        result: &Result<tabletist_db::ScriptOutcome, Error>,
+        driver: tabletist_db::Driver,
+    ) -> Option<&Explained> {
+        if self.run.pending != Some(request) {
+            return None;
+        }
+        let run = self.in_flight.as_ref()?;
+        if run.mode != tabletist_db::ScriptMode::ReadOnly {
+            return None;
+        }
+        let explained = run
+            .explain
+            .as_ref()
+            .filter(|explained| explained.how == tabletist_db::plan::Explain::Analyze)?;
+        let refused = result.as_ref().ok()?.results.iter().any(|result| {
+            matches!(
+                &result.outcome,
+                tabletist_db::StatementOutcome::Error { error, .. }
+                    if crate::format::refuses_writes(error, driver)
+            )
+        });
+        refused.then_some(explained)
     }
 
     /// How long the run in flight has been going.
@@ -6908,9 +8403,24 @@ impl SqlTab {
                 columns,
                 rows,
                 truncated,
+                ..
             } => Some((columns, rows, *truncated)),
             _ => None,
         }
+    }
+
+    /// The shown result as a plan, with its text as PostgreSQL wrote it.
+    pub fn shown_plan(&self) -> Option<(&tabletist_db::plan::Plan, &str)> {
+        match &self.last_run()?.plan {
+            tabletist_db::plan::ResultPlan::Plan { plan, text } => Some((plan, text)),
+            _ => None,
+        }
+    }
+
+    /// Whether the shown result is a text plan the row limit cut.
+    pub fn plan_cut(&self) -> bool {
+        self.last_run()
+            .is_some_and(|run| run.plan == tabletist_db::plan::ResultPlan::Cut)
     }
 
     /// The statement Show all sends again: the one whose rows the Results
@@ -6918,13 +8428,17 @@ impl SqlTab {
     /// the editor holds the text that ran, no run is in flight and the tab
     /// is on `on`, the connection and database the run went to: what
     /// would be sent is then what the editor shows, where it was answered.
+    /// Never for a run from the Explain button: sent again under the tab's
+    /// switch, an Explain analyze of a write would commit.
     pub fn cut_statement(
         &self,
         on: &tabletist_db::ConnectSpec,
     ) -> Option<&tabletist_db::sql::Statement> {
         let run = self
             .last_run()
-            .filter(|run| self.ran_this_text() && run.ran_on(on))?;
+            .filter(|run| self.ran_this_text() && run.ran_on(on))
+            // A run from the Explain button is sent again by the button.
+            .filter(|run| run.explain.is_none())?;
         if run.mode != tabletist_db::ScriptMode::ReadOnly {
             return None;
         }
@@ -6942,10 +8456,14 @@ impl SqlTab {
     /// The run Run without timeout sends again: the last one, where the
     /// timeout stopped it and nothing of it was written. Only while the
     /// editor holds the text that ran, no run is in flight and the tab is
-    /// on `on`, as [`Self::cut_statement`].
+    /// on `on`, as [`Self::cut_statement`]. Never for a run from the
+    /// Explain button: sent again under the tab's switch, an Explain
+    /// analyze of a write would commit.
     pub fn timed_out_run(&self, on: &tabletist_db::ConnectSpec) -> Option<&SqlRun> {
         self.last_run()
             .filter(|run| self.ran_this_text() && run.ran_on(on))
+            // A run from the Explain button is sent again by the button.
+            .filter(|run| run.explain.is_none())
             .filter(|run| matches!(run.cancel, Some(crate::backend::CancelReason::Timeout(_))))
             .filter(|run| run.nothing_written())
     }
@@ -7032,10 +8550,11 @@ impl SqlTab {
 
     /// The selected row of the result, while the Results pane shows it:
     /// the row the row panel is for. None under the Messages pane, which
-    /// shows no rows.
+    /// shows no rows, and under a plan's view, which stands in their place.
     pub fn selected_row(&self) -> Option<usize> {
         let row = self.selection?.row;
-        (self.pane == ResultPane::Results && row < self.dims().0).then_some(row)
+        let rows = self.pane == ResultPane::Results && self.shown_plan().is_none();
+        (rows && row < self.dims().0).then_some(row)
     }
 
     /// The row panel's text for the selected row, if it is up to date.
@@ -7113,6 +8632,24 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    /// The engine whose plans this workspace's results are read as, where
+    /// the plan view reads them (`plan::Engine::of`): a MySQL session's
+    /// once its server has said it is not MariaDB.
+    pub fn plan_engine(&self) -> Option<tabletist_db::plan::Engine> {
+        tabletist_db::plan::Engine::of(self.driver, self.server_version.value.as_deref())
+    }
+
+    /// Whether the SQL editors of this workspace have the Explain button:
+    /// where its plans are read, and the engine has Explain's words
+    /// (PostgreSQL's, MySQL's, MariaDB's, SQLite's and DuckDB's on Files).
+    pub fn explains(&self) -> bool {
+        self.plan_engine().is_some_and(|engine| {
+            tabletist_db::plan::Explain::Estimate
+                .prefix(engine)
+                .is_some()
+        })
     }
 
     /// Whether a SQL editor of this workspace can run read-write, or why
@@ -7236,7 +8773,7 @@ impl Workspace {
             save_ssh: false,
             needs_ssh_prompt: None,
             pane: Pane::Tree,
-            recent_sql: Vec::new(),
+            closed: Vec::new(),
             start_search: String::new(),
             start_selected: 0,
             focus_start_search: false,
@@ -7254,6 +8791,7 @@ impl Workspace {
             review_refused: false,
             label_refused: None,
             fold_documents: None,
+            references: crate::references::References::default(),
             connected_at: None,
             used: std::time::Instant::now(),
             woken: false,
@@ -7485,6 +9023,45 @@ impl Workspace {
         self.active_tab.is_some() && self.active_tab == self.history_tab().map(|history| history.id)
     }
 
+    /// Remembers `tab`, closed at the place `at` of the strip: a table or
+    /// a view, or an editor with a script. An empty one has nothing to
+    /// offer, and History and Agents have a way in of their own.
+    pub fn remember_closed(&mut self, tab: &Tab, at: usize) {
+        let what = match tab {
+            Tab::Sql(sql) => {
+                let text = sql.script();
+                if text.trim().is_empty() {
+                    return;
+                }
+                ClosedWhat::Sql(ClosedSql {
+                    number: sql.number,
+                    text: text.into_owned(),
+                    mode: sql.mode,
+                    opened: sql.opened,
+                    cleared: false,
+                })
+            }
+            Tab::Object(object) => ClosedWhat::Object {
+                kept: Box::new(crate::session::KeptTab::of(object)),
+                database: crate::session::database_of(&self.spec),
+            },
+            Tab::Agents(_) | Tab::History(_) => return,
+        };
+        self.closed.insert(0, ClosedTab { at, what });
+        trim_closed(&mut self.closed);
+    }
+
+    /// Which of `closed` Reopen closed tab brings back: the last, past the
+    /// tables of another database than the window is on now.
+    pub fn last_closed(&self) -> Option<usize> {
+        self.closed.iter().position(|closed| match &closed.what {
+            ClosedWhat::Sql(_) => true,
+            ClosedWhat::Object { database, .. } => {
+                *database == crate::session::database_of(&self.spec)
+            }
+        })
+    }
+
     /// The SQL editors, in strip order.
     pub fn sql_tabs(&self) -> impl Iterator<Item = &SqlTab> {
         self.tabs.iter().filter_map(Tab::as_sql)
@@ -7569,6 +9146,21 @@ impl Workspace {
     pub fn forget_session_requests(&mut self) {
         for sql in self.sql_tabs_mut() {
             sql.abandon_run();
+            // "What is sent?" read on the old session, being read or shown:
+            // its answer is that session's, and a database switch makes it
+            // another database's. It closes, to be asked again. The tables
+            // "+ table" added were the old database's too: they go, with
+            // the list, and a refine of a block from before adds none.
+            if let Some(ask) = sql.ask.as_mut() {
+                ask.sent = None;
+                ask.added.clear();
+                if ask.picking.take().is_some() {
+                    ask.focus = true;
+                }
+            }
+            if let Some(suggestion) = sql.suggestion.as_mut() {
+                suggestion.tables.clear();
+            }
         }
         // A save sent on the old session will not be answered here: what it
         // wrote is not known. The set is kept.
@@ -7657,6 +9249,50 @@ impl std::fmt::Debug for PasswordPrompt {
 mod tests {
     use super::*;
 
+    fn landing(at: usize, then: &str) -> Landing {
+        Landing {
+            at,
+            then: then.into(),
+        }
+    }
+
+    #[test]
+    fn a_landing_follows_the_edits_made_around_it() {
+        let then = "select 1;\nselect 3;";
+        // After it: where it was.
+        assert_eq!(landing(9, then).in_script("select 1;\nselect 3; -- x"), 9);
+        // Before it: moved by what the edit added or took.
+        assert_eq!(
+            landing(9, then).in_script("-- top\nselect 1;\nselect 3;"),
+            16
+        );
+        assert_eq!(landing(9, then).in_script(&then[2..]), 7);
+        // Unchanged.
+        assert_eq!(landing(9, then).in_script(then), 9);
+        // An edit across it: the end of what the edit wrote.
+        assert_eq!(landing(9, then).in_script("select 1 + 1; select 3;"), 14);
+    }
+
+    #[test]
+    fn a_landing_never_falls_inside_a_character() {
+        let then = "select 'é';";
+        let now = "select 'éé';";
+        let at = landing(9, then).in_script(now);
+        assert!(now.is_char_boundary(at));
+        assert_eq!(landing(99, then).in_script(then), then.len());
+    }
+
+    #[test]
+    fn changed_is_the_first_pane_on_the_sheet_and_not_yet_on_the_terminal_s() {
+        assert_eq!(SettingsPane::listed()[0], SettingsPane::Changed);
+        assert_eq!(SettingsPane::listed_in(false)[0], SettingsPane::Changed);
+        assert!(!SettingsPane::listed_in(true).contains(&SettingsPane::Changed));
+        assert_eq!(SettingsPane::listed_in(true)[0], SettingsPane::General);
+        // It has no options of its own: quick open and Reset to defaults skip it.
+        assert!(SettingsPane::Changed.options().is_empty());
+        assert!(SettingsPane::Changed.reset_options().is_empty());
+    }
+
     #[test]
     fn the_schema_guessed_before_the_listing_is_the_one_first_schema_most_often_picks() {
         assert_eq!(
@@ -7693,12 +9329,328 @@ mod tests {
         let on = Some(RanOn(here()));
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => RunMode::ReadOnly,
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                RunMode::ReadOnly
+            }
         };
         let _ = sql.start_run_with(request, statements, (mode, chosen), caps, on);
         let outcome = crate::fixtures::script_outcome(outcomes);
-        assert!(sql.finish_run(request, Ok(outcome), cancel));
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            cancel,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         sql
+    }
+
+    /// A tab of PostgreSQL text whose run of the statement at line 2
+    /// explained it as `how` and came back with `outcomes`.
+    fn explained_run(
+        how: tabletist_db::plan::Explain,
+        outcomes: Vec<tabletist_db::StatementOutcome>,
+        cancel: Option<crate::backend::CancelReason>,
+    ) -> SqlTab {
+        use tabletist_db::Dialect::Postgres;
+        let text = "SELECT 1;\nSELECT nme FROM books;";
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, Some(Duration::from_secs(30)));
+        sql.text = text.into();
+        sql.cursor = text.len();
+        let all = tabletist_db::sql::statements(Postgres, text);
+        let statement = tabletist_db::sql::statement_at(&all, sql.cursor)
+            .cloned()
+            .unwrap();
+        let sent =
+            tabletist_db::plan::explained(tabletist_db::plan::Engine::Postgres, &statement, how)
+                .unwrap();
+        let request = crate::backend::RequestId(9);
+        let _ = sql.start_explain(
+            request,
+            sent,
+            Explained {
+                how,
+                engine: tabletist_db::plan::Engine::Postgres,
+                statement,
+            },
+            (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+            RunCaps {
+                limit: u32::MAX,
+                timeout: Some(Duration::from_secs(30)),
+            },
+            Some(RanOn(here())),
+        );
+        let outcome = crate::fixtures::script_outcome(outcomes);
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            cancel,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
+        sql
+    }
+
+    #[test]
+    fn an_explain_analyze_refused_as_a_write_is_one_to_ask_about() {
+        use tabletist_db::Driver::Postgres;
+        use tabletist_db::plan::Explain;
+        let refused = || {
+            Ok(crate::fixtures::script_outcome(vec![
+                crate::fixtures::refused_write(),
+            ]))
+        };
+        let request = crate::backend::RequestId(9);
+        // In flight, the answer not taken yet.
+        let pending = |how| {
+            let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+            sql.text = "UPDATE books SET title = 'x'".into();
+            let all = tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, &sql.text);
+            let statement = all[0].clone();
+            let sent = tabletist_db::plan::explained(
+                tabletist_db::plan::Engine::Postgres,
+                &statement,
+                how,
+            )
+            .unwrap();
+            let _ = sql.start_explain(
+                request,
+                sent,
+                Explained {
+                    how,
+                    engine: tabletist_db::plan::Engine::Postgres,
+                    statement,
+                },
+                (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+                RunCaps::default(),
+                None,
+            );
+            sql
+        };
+        let sql = pending(Explain::Analyze);
+        let asked = sql.explain_refused(request, &refused(), Postgres).unwrap();
+        assert_eq!(asked.statement.text, "UPDATE books SET title = 'x'");
+        // Not another request's answer, not plain Explain, not another error.
+        assert!(
+            sql.explain_refused(crate::backend::RequestId(8), &refused(), Postgres)
+                .is_none()
+        );
+        assert!(
+            pending(Explain::Estimate)
+                .explain_refused(request, &refused(), Postgres)
+                .is_none()
+        );
+        let other = Ok(crate::fixtures::script_outcome(vec![
+            crate::fixtures::error_outcome("syntax", None),
+        ]));
+        assert!(sql.explain_refused(request, &other, Postgres).is_none());
+        // Nor a run of the typed kind.
+        let mut typed = SqlTab::new(TabId(2), 2, 1_000, None);
+        let statements =
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "UPDATE t SET n = 1");
+        let _ = typed.start_run_with(
+            request,
+            statements,
+            (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+            RunCaps::default(),
+            None,
+        );
+        assert!(
+            typed
+                .explain_refused(request, &refused(), Postgres)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_question_before_explain_analyze_is_read_off_the_dialog() {
+        let statement = tabletist_db::sql::statements(
+            tabletist_db::Dialect::Postgres,
+            "\n\nUPDATE books SET title = 'x'",
+        )
+        .remove(0);
+        let dialog = Dialog::ExplainWrite(Box::new(ExplainAsk {
+            tab: ConnTabId(3),
+            id: TabId(4),
+            asked: 1,
+            on: RanOn(here()),
+            statement,
+            caps: RunCaps::default(),
+            writes: Ok(()),
+            engine: tabletist_db::plan::Engine::Postgres,
+        }));
+        assert_eq!(
+            dialog.explain_open(ConnTabId(3), TabId(4)),
+            Some(ExplainOpen::Asking { line: 3 })
+        );
+        assert_eq!(dialog.explain_open(ConnTabId(3), TabId(5)), None);
+        assert_eq!(dialog.explain_open(ConnTabId(2), TabId(4)), None);
+        let menu = Dialog::ExplainMenu(Box::new(ExplainMenu {
+            tab: ConnTabId(3),
+            id: TabId(4),
+            lit: 0,
+        }));
+        assert_eq!(
+            menu.explain_open(ConnTabId(3), TabId(4)),
+            Some(ExplainOpen::Menu)
+        );
+        assert_eq!(Dialog::About.explain_open(ConnTabId(3), TabId(4)), None);
+    }
+
+    #[test]
+    fn an_explains_error_marks_the_statement_in_the_editor() {
+        use tabletist_db::plan::Explain;
+        // PostgreSQL counts in what was sent: "nme" is 8 characters into
+        // the statement, after the 27 of "EXPLAIN (ANALYZE, BUFFERS) ".
+        let error = crate::fixtures::error_outcome("column \"nme\" does not exist", Some(27 + 8));
+        let sql = explained_run(Explain::Analyze, vec![error], None);
+        assert_eq!(sql.last_run().unwrap().error_mark, Some((2, Some(8))));
+        // One inside the words put before it marks the statement's line.
+        let early = crate::fixtures::error_outcome("syntax error", Some(3));
+        let sql = explained_run(Explain::Estimate, vec![early], None);
+        assert_eq!(sql.last_run().unwrap().error_mark, Some((2, None)));
+    }
+
+    #[test]
+    fn an_explain_run_is_offered_neither_show_all_nor_run_without_timeout() {
+        use tabletist_db::plan::Explain;
+        let cut = crate::fixtures::cut_outcome(3);
+        let sql = explained_run(Explain::Estimate, vec![cut], None);
+        assert_eq!(sql.cut_statement(&here()), None);
+        let timeout = Some(crate::backend::CancelReason::Timeout(Duration::from_secs(
+            30,
+        )));
+        let sql = explained_run(
+            Explain::Analyze,
+            vec![tabletist_db::StatementOutcome::Cancelled],
+            timeout,
+        );
+        assert!(sql.timed_out_run(&here()).is_none());
+    }
+
+    #[test]
+    fn a_run_says_what_it_explained() {
+        use tabletist_db::plan::Explain;
+        let sql = explained_run(
+            Explain::Analyze,
+            vec![crate::fixtures::rows_outcome(1)],
+            None,
+        );
+        let run = sql.last_run().unwrap();
+        assert_eq!(
+            run.explain.as_ref().map(|explained| explained.how),
+            Some(Explain::Analyze)
+        );
+        assert_eq!(
+            run.statements[0].text,
+            "EXPLAIN (ANALYZE, BUFFERS) SELECT nme FROM books"
+        );
+    }
+
+    #[test]
+    fn the_button_is_where_a_plan_engine_is() {
+        let mut workspace = crate::fixtures::workspace();
+        workspace.driver = tabletist_db::Driver::Postgres;
+        assert!(workspace.explains());
+        workspace.driver = tabletist_db::Driver::MySql;
+        // Not before the server says which it is.
+        assert!(!workspace.explains());
+        workspace.server_version.value = Some("MySQL 8.4.3".into());
+        assert!(workspace.explains());
+        assert_eq!(
+            workspace.plan_engine(),
+            Some(tabletist_db::plan::Engine::MySql)
+        );
+        workspace.server_version.value = Some("MariaDB 11.4.2".into());
+        assert!(workspace.explains());
+        assert_eq!(
+            workspace.plan_engine(),
+            Some(tabletist_db::plan::Engine::MariaDb)
+        );
+        workspace.driver = tabletist_db::Driver::Sqlite;
+        assert!(workspace.explains());
+        // A Files connection explains with DuckDB's JSON (#477).
+        workspace.driver = tabletist_db::Driver::Files;
+        assert!(workspace.explains());
+        for driver in [tabletist_db::Driver::BigQuery, tabletist_db::Driver::Redis] {
+            workspace.driver = driver;
+            assert!(!workspace.explains(), "{driver:?}");
+        }
+    }
+
+    #[test]
+    fn a_finished_run_reads_its_shown_result_as_a_plan_once() {
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+        let request = RequestId(7);
+        let _ = sql.start_run(
+            request,
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "EXPLAIN SELECT 1"),
+            tabletist_db::ScriptMode::ReadOnly,
+        );
+        sql.plan_view.raw = true;
+        sql.plan_view.cursor = 3;
+        let text = include_str!("../../tabletist-db/fixtures/plans/estimate.txt");
+        let column = tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect();
+        let outcome = crate::fixtures::script_outcome(vec![tabletist_db::StatementOutcome::Rows {
+            columns: vec![column],
+            rows,
+            truncated: false,
+            origins: Vec::new(),
+        }]);
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
+        let (plan, shown) = sql.shown_plan().unwrap();
+        assert_eq!(plan.nodes.len(), 6);
+        assert_eq!(shown, text.trim_end());
+        assert!(!sql.plan_cut());
+        assert_eq!(sql.plan_view, crate::plan_view::PlanView::default());
+    }
+
+    #[test]
+    fn a_plan_the_row_limit_cut_is_not_read() {
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+        let request = RequestId(7);
+        let _ = sql.start_run(
+            request,
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "EXPLAIN SELECT 1"),
+            tabletist_db::ScriptMode::ReadOnly,
+        );
+        sql.plan_view.raw = true;
+        sql.plan_view.cursor = 3;
+        let text = include_str!("../../tabletist-db/fixtures/plans/estimate.txt");
+        let column = tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect();
+        let outcome = crate::fixtures::script_outcome(vec![tabletist_db::StatementOutcome::Rows {
+            columns: vec![column],
+            rows,
+            truncated: true,
+            origins: Vec::new(),
+        }]);
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
+        assert!(sql.shown_plan().is_none());
+        assert!(sql.plan_cut());
     }
 
     #[test]
@@ -7806,6 +9758,8 @@ mod tests {
             error_mark: None,
             caps: RunCaps::default(),
             on: None,
+            plan: Default::default(),
+            explain: None,
         };
         let partly = |committed| ScriptEnd::Partly { committed };
         assert!(run(ScriptMode::ReadOnly, ScriptEnd::RolledBack, None).nothing_written());
@@ -7826,11 +9780,11 @@ mod tests {
     fn a_connections_agents_state_is_the_server_then_its_access_then_who_called_last() {
         use crate::connections::AgentAccess::{Off, Read};
         let conn = ConnectionId("shop".into());
-        let session = |agent: &str, connections: &[&str], at: u64| tabletist_mcp::SessionInfo {
+        let session = |agent: &str, connections: &[&str], at: u64| tabletist_access::SessionInfo {
             id: agent.into(),
             agent: Some(agent.into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: connections.iter().map(|id| (*id).to_owned()).collect(),
@@ -7867,7 +9821,7 @@ mod tests {
 
     #[test]
     fn the_feed_keeps_the_last_calls_and_a_window_sees_those_on_its_connection() {
-        let call = |n: usize, conn: &str| tabletist_mcp::Call {
+        let call = |n: usize, conn: &str| tabletist_access::Call {
             at: std::time::SystemTime::UNIX_EPOCH,
             session: "s".into(),
             agent: "Claude Code".into(),
@@ -7905,11 +9859,11 @@ mod tests {
 
     #[test]
     fn a_session_that_does_not_work_here_is_elsewhere_and_one_that_named_none_too() {
-        let session = |agent: &str, connections: &[&str], at: u64| tabletist_mcp::SessionInfo {
+        let session = |agent: &str, connections: &[&str], at: u64| tabletist_access::SessionInfo {
             id: agent.into(),
             agent: Some(agent.into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: connections.iter().map(|id| (*id).to_owned()).collect(),
@@ -7964,6 +9918,37 @@ mod tests {
         // Back on the anchor one row is selected, and no range stands.
         tab.set_cursor(at(1), Reach::Extend);
         assert_eq!((tab.selected_rows(), tab.range.clone()), (vec![1], None));
+    }
+
+    #[test]
+    fn a_rectangle_lists_its_cells_row_by_row_and_rows_list_the_cursor() {
+        let cell = |row, col| CellPos { row, col };
+        let mut tab = covers(5);
+        // No cursor, no cells.
+        assert!(tab.block_cells().is_empty());
+        // No range: the cursor's cell.
+        tab.set_cursor(Some(cell(1, 2)), Reach::End);
+        assert_eq!(tab.block_cells(), [cell(1, 2)]);
+        // A rectangle from (1, 2) to (2, 3), drawn up and to the left too.
+        tab.set_cursor(Some(cell(2, 3)), Reach::Extend);
+        assert_eq!(
+            tab.block_cells(),
+            [cell(1, 2), cell(1, 3), cell(2, 2), cell(2, 3)]
+        );
+        tab.set_cursor(Some(cell(0, 1)), Reach::Extend);
+        assert_eq!(
+            tab.block_cells(),
+            [cell(0, 1), cell(0, 2), cell(1, 1), cell(1, 2)]
+        );
+        // Whole rows: the cursor's cell alone.
+        tab.set_cursor(Some(cell(3, 2)), Reach::End);
+        tab.select_rows_of_cursor();
+        assert!(
+            tab.range
+                .as_ref()
+                .is_some_and(crate::selection::Range::rows)
+        );
+        assert_eq!(tab.block_cells(), [cell(3, 2)]);
     }
 
     #[test]
@@ -8366,7 +10351,12 @@ mod tests {
             stopped: true,
             ..Default::default()
         };
-        assert!(sql.finish_run(RequestId(9), Ok(outcome.clone()), cancel));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(outcome.clone()),
+            cancel,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(!sql.is_running() && sql.running_for().is_none());
         assert!(sql.in_flight.is_none());
         let run = sql.run.value.as_ref().unwrap();
@@ -8381,7 +10371,12 @@ mod tests {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
-        assert!(!sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(sql.run.pending, Some(RequestId(10)));
         assert!(sql.run.value.is_none());
         assert_eq!(
@@ -8391,7 +10386,12 @@ mod tests {
         );
         // Nor does an answer when nothing runs.
         let mut idle = editor();
-        assert!(!idle.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(!idle.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(idle.run.needs_load());
     }
 
@@ -8399,10 +10399,20 @@ mod tests {
     fn a_run_that_fails_as_a_whole_is_the_runs_error_and_leaves_no_result() {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
-        assert!(sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(10), Err(lost.clone()), None));
+        assert!(sql.finish_run(
+            RequestId(10),
+            Err(lost.clone()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(!sql.is_running() && sql.in_flight.is_none());
         assert_eq!(sql.run.error, Some(lost));
         // Nothing ran: the result of the run before is not this run's.
@@ -8414,14 +10424,24 @@ mod tests {
     fn abandoning_a_run_keeps_the_last_result() {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
-        assert!(sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         sql.abandon_run();
         assert!(!sql.is_running() && sql.running_for().is_none());
         assert!(sql.in_flight.is_none());
         assert_eq!(sql.run.loaded, Some(RequestId(9)));
         // Its answer, should one still arrive, is dropped.
-        assert!(!sql.finish_run(RequestId(10), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(10),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         // Abandoning nothing changes nothing.
         sql.abandon_run();
         assert!(sql.run.value.is_some());
@@ -8550,7 +10570,12 @@ mod tests {
         let _ = sql.start_run(RequestId(20), script("COMMIT"), READ);
         assert_eq!(readings(&sql), (Some(1), true, (5, 3), None));
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(20), Err(lost), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(lost),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(sql.run.value.is_none() && sql.run.loaded.is_none());
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         // Starting the next run clears the error and brings nothing back,
@@ -8558,7 +10583,12 @@ mod tests {
         let _ = sql.start_run(RequestId(21), script("SELECT 2"), READ);
         assert!(sql.run.error.is_none());
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
-        assert!(!sql.finish_run(RequestId(20), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(20),
+            Ok(Default::default()),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         run_script(&mut sql, "SELECT 2", vec![rows_outcome(2)]);
         assert_eq!(readings(&sql), (Some(1), true, (2, 3), None));
@@ -8646,7 +10676,12 @@ mod tests {
         // its rows and its mark alike.
         let _ = sql.start_run(RequestId(20), script("SELECT 1;\nSELECT x"), READ);
         assert_eq!(readings(&sql), (Some(2), true, (1, 3), None), "in flight");
-        assert!(sql.finish_run(RequestId(20), Err(Error::LeftReadOnly), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(Error::LeftReadOnly),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         // The run after it is never answered (its session is gone).
         let _ = sql.start_run(RequestId(21), script("SELECT 1;\nSELECT x"), READ);
@@ -8663,7 +10698,12 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(30), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(30),
+            Err(refused),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), Some(2)));
     }
 
@@ -8684,13 +10724,23 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(20), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(refused),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(sql.error_mark(), Some((4, None)));
         // A run that failed as a whole for another reason marks nothing:
         // no statement ran.
         let _ = sql.start_run(RequestId(21), script("SELECT 1"), READ);
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(21), Err(lost), None));
+        assert!(sql.finish_run(
+            RequestId(21),
+            Err(lost),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(sql.run.value.is_none());
         assert_eq!(sql.error_mark(), None);
     }
@@ -8721,7 +10771,12 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(30), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(30),
+            Err(refused),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(sql.error_mark(), Some((2, None)));
         sql.text.insert(0, '\n');
         assert_eq!(sql.error_mark(), None);
@@ -8736,7 +10791,12 @@ mod tests {
         let _ = sql.start_run(RequestId(9), script("SELECT x"), READ);
         sql.text.insert_str(0, "SELECT 1;\n");
         let outcome = crate::fixtures::script_outcome(failing());
-        assert!(sql.finish_run(RequestId(9), Ok(outcome), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(outcome),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert_eq!(sql.error_mark(), None);
         // A later run that never answers leaves the older run's mark with
         // the older run's text.

@@ -18,7 +18,7 @@ const DESKTOP: [Look; 2] = [Look::macos(), Look::standard()];
 
 /// The word in the status bar's pill, if the last frame painted one: the
 /// text that stands on a fill of the selection's tone at the window's foot.
-fn pill(harness: &Harness) -> Option<String> {
+pub(super) fn pill(harness: &Harness) -> Option<String> {
     let foot = harness.size.y - 40.0;
     let selection = harness.app.palette.selection;
     let pills: Vec<Rect> = harness
@@ -104,9 +104,14 @@ fn walk_to(harness: &mut Harness, word: &str) {
 
 /// A click at `pos`, as the pointer makes it.
 fn click_at(harness: &mut Harness, pos: egui::Pos2) {
+    press_at(harness, pos, egui::PointerButton::Primary);
+}
+
+/// A press and release of `button` at `pos`.
+fn press_at(harness: &mut Harness, pos: egui::Pos2, button: egui::PointerButton) {
     let button = |pressed| egui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button,
         pressed,
         modifiers: Modifiers::NONE,
     };
@@ -126,12 +131,17 @@ fn click_cell(harness: &mut Harness) {
 
 /// A click on the tree's row of `name`.
 fn click_tree_row(harness: &mut Harness, name: &str) {
+    press_tree_row(harness, name, egui::PointerButton::Primary);
+}
+
+/// A press of `button` on the tree's row of `name`.
+fn press_tree_row(harness: &mut Harness, name: &str, button: egui::PointerButton) {
     let tree = harness.settle();
     let row = crate::testing::tree_row(&tree, name).expect("the row");
     let (_, node) = tree.nodes.iter().find(|(id, _)| *id == row).unwrap();
     let at = node.bounds().expect("its bounds");
     let middle = ((at.y0 + at.y1) / 2.0) as f32;
-    click_at(harness, egui::pos2(at.x0 as f32 + 40.0, middle));
+    press_at(harness, egui::pos2(at.x0 as f32 + 40.0, middle), button);
 }
 
 /// The tree and the rows, each reached by F6 and by a click: the pill
@@ -144,9 +154,17 @@ fn f6_and_a_click_name_the_same_pane() {
         expect(&mut harness, look, "Tables");
         reach(&mut harness, "Rows", Role::Group);
         expect(&mut harness, look, "Data");
-        click_tree_row(&mut harness, "authors");
+        // A right-click on a table's row: its menu is about the row, and
+        // the tree has the keyboard once the menu is put away.
+        press_tree_row(&mut harness, "authors", egui::PointerButton::Secondary);
+        harness.press(Key::Escape, Modifiers::NONE);
         expect(&mut harness, look, "Tables");
         click_cell(&mut harness);
+        expect(&mut harness, look, "Data");
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+        // A click opens the table, and its rows have the keyboard.
+        click_tree_row(&mut harness, "authors");
         expect(&mut harness, look, "Data");
     }
 }

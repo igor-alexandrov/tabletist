@@ -48,28 +48,7 @@ fn shown_over(look: Look, table: bool) -> Harness {
 /// The wheel turned by `delta` over the middle of the window.
 fn wheel(harness: &mut Harness, delta: f32) {
     let middle = (harness.size / 2.0).to_pos2();
-    wheel_at(harness, middle, delta);
-}
-
-/// The wheel turned by `delta` with the pointer at `at`.
-fn wheel_at(harness: &mut Harness, at: egui::Pos2, delta: f32) {
-    harness.frame(vec![
-        egui::Event::PointerMoved(at),
-        egui::Event::MouseWheel {
-            source: egui::MouseWheelSource::Unknown,
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, delta),
-            modifiers: egui::Modifiers::NONE,
-            phase: egui::TouchPhase::Move,
-        },
-    ]);
-    // The wheel scrolls smoothly: until it has stopped.
-    for _ in 0..5 {
-        harness.finish_animations();
-    }
-    // A scroll asked for lands two frames later.
-    harness.settle();
-    harness.settle();
+    harness.wheel_at(middle, delta);
 }
 
 /// An option set, as the pane's controls set it, and the app's logic run
@@ -400,7 +379,7 @@ fn the_preview_takes_no_tab_pointer_or_wheel() {
     on_the_pane(&mut harness);
     wheel(&mut harness, -2000.0);
     let before = preview(&mut harness);
-    wheel_at(&mut harness, before.center(), 300.0);
+    harness.wheel_at(before.center(), 300.0);
     assert!(preview(&mut harness).top() > before.top());
 }
 

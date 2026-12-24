@@ -98,6 +98,11 @@ impl Source {
 pub struct Sources {
     pub person: Source,
     pub administrator: Vec<Source>,
+    /// The administrator's policy is there and could not be read, so
+    /// `administrator` holds none of its rules: nothing is known of what
+    /// they hide. [`Hidden::check_settings`] refuses then, whatever else
+    /// is here, and so does every read.
+    pub policy_unread: bool,
 }
 
 impl Sources {
@@ -106,6 +111,7 @@ impl Sources {
         Self {
             person: Source { tables, masked },
             administrator: Vec::new(),
+            policy_unread: false,
         }
     }
 
@@ -113,6 +119,16 @@ impl Sources {
     pub fn hides_anything(&self) -> bool {
         self.each()
             .any(|(_, source)| source.tables.hides_anything())
+    }
+
+    /// Whether a source hides the relation `name` of `schema` by its own
+    /// name: the first half of what [`Hidden::hides`] says, for a place
+    /// that has no catalog to ask. What is hidden for what it reads (a
+    /// view over a hidden table) or shown as a part of what is listed (a
+    /// partition under an "Only" list) is the catalog's to say.
+    pub fn hides_by_name(&self, schema: &str, name: &str) -> bool {
+        self.each()
+            .any(|(_, source)| source.tables.hides(Some(schema), name))
     }
 
     /// Whether any source hides a table or masks a column: then the
@@ -140,6 +156,71 @@ impl Sources {
             .iter()
             .map(|source| (By::Administrator, source))
             .chain([(By::Person, &self.person)])
+    }
+}
+
+impl Sources {
+    /// Whether these sources keep from programs at least what `approved`
+    /// kept: every table it hid is hidden by a source here, no table is
+    /// shown that its "Only" lists left out, and every column it masked is
+    /// masked here. Compared as written, names folded as names are, and
+    /// on the safe side: what it cannot prove covered is not covered, and
+    /// an administrator's policy that could not be read covers nothing.
+    pub fn covers(&self, approved: &Sources) -> bool {
+        if self.policy_unread || approved.policy_unread {
+            return false;
+        }
+        let now: Vec<&Source> = self.each().map(|(_, source)| source).collect();
+        approved.each().all(|(_, then)| covered(&now, then))
+    }
+}
+
+/// Whether one of `now` keeps hidden and masked what `then` did, the
+/// tables by one source and the columns by any.
+fn covered(now: &[&Source], then: &Source) -> bool {
+    let tables = match &then.tables {
+        Tables::All => true,
+        Tables::AllExcept(hidden) => hidden.iter().all(|table| {
+            now.iter().any(|source| match &source.tables {
+                Tables::All => false,
+                Tables::AllExcept(names) => names.iter().any(|name| reaches(name, table)),
+                // Hidden unless the "Only" list names a table of that name
+                // in any schema: what it shows is decided by name.
+                Tables::Only(names) => !names.iter().any(|name| same(&name.name, &table.name)),
+            })
+        }),
+        Tables::Only(shown) => now.iter().any(|source| match &source.tables {
+            Tables::All | Tables::AllExcept(_) => false,
+            Tables::Only(names) => names
+                .iter()
+                .all(|name| shown.iter().any(|then| reaches(then, name))),
+        }),
+    };
+    let masked = then.masked.iter().all(|column| {
+        now.iter().any(|source| {
+            source.masked.iter().any(|now| {
+                same(&now.column, &column.column)
+                    && same(&now.table, &column.table)
+                    && wider(now.schema.as_deref(), column.schema.as_deref())
+            })
+        })
+    });
+    tables && masked
+}
+
+/// Whether entry `wide` names every table `narrow` names: the same name,
+/// in the same schema or in every schema.
+fn reaches(wide: &TableName, narrow: &TableName) -> bool {
+    same(&wide.name, &narrow.name) && wider(wide.schema.as_deref(), narrow.schema.as_deref())
+}
+
+/// Whether a schema as an entry gives it, `wide`, takes in `narrow`: none
+/// is every schema.
+fn wider(wide: Option<&str>, narrow: Option<&str>) -> bool {
+    match (wide, narrow) {
+        (None, _) => true,
+        (Some(wide), Some(narrow)) => same(wide, narrow),
+        (Some(_), None) => false,
     }
 }
 
@@ -412,6 +493,9 @@ pub struct Hidden {
     /// Whether an entry of a rule's "All except" list or masked columns
     /// names nothing in the catalog.
     policy_stale: bool,
+    /// Whether the administrator's policy could not be read
+    /// ([`Sources::policy_unread`]).
+    policy_unread: bool,
 }
 
 impl Hidden {
@@ -564,6 +648,7 @@ impl Hidden {
             masked_tables,
             masked_missing,
             policy_stale,
+            policy_unread: sources.policy_unread,
         }
     }
 
@@ -585,9 +670,11 @@ impl Hidden {
     /// except" list names a table it does not have, or a masked column's
     /// entry names no column. A hidden table or a masked column that was
     /// renamed is that, and its new name is hidden or masked by nothing.
-    /// A rule's entry is told first: the person cannot fix it.
+    /// A rule's entry is told first: the person cannot fix it. Nor while
+    /// the administrator's policy could not be read: its rules are not
+    /// among the sources, and what they hide would be told.
     pub fn check_settings(&self) -> Result<(), Refusal> {
-        if self.policy_stale {
+        if self.policy_stale || self.policy_unread {
             return Err(Refusal::PolicyNeedsFixing);
         }
         match self.missing.is_empty() && self.masked_missing.is_empty() {
@@ -779,7 +866,9 @@ impl Hidden {
     /// answer, as a common table expression's is: the engine's own check
     /// sees what it reads.
     pub fn check_statement(&self, read: &Read) -> Result<(), Refusal> {
-        if !self.guards_anything() {
+        // A policy that could not be read guards nothing it is known to:
+        // it is refused all the same.
+        if !self.guards_anything() && !self.policy_unread {
             return Ok(());
         }
         self.check_settings()?;
@@ -1143,6 +1232,19 @@ impl Why {
         match self {
             Self::Named(by) | Self::DependsOn(_, by) => *by,
         }
+    }
+}
+
+/// Whether `schema` is one of `dialect`'s system schemas, all of whose
+/// relations are system catalogs: a search over names does not look in it.
+pub fn system_schema(dialect: Dialect, schema: &str) -> bool {
+    match dialect {
+        // By its schema alone: SQLite's and DuckDB's own are told by
+        // their names, which no schema of theirs holds alone.
+        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => {
+            system_catalog(dialect, Some(schema), "")
+        }
+        Dialect::Sqlite => false,
     }
 }
 
@@ -1885,6 +1987,25 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_hidden_by_any_source_that_names_it() {
+        let mut sources = Sources::person(
+            Tables::AllExcept(vec![table(Some("sales"), "customers")]),
+            Vec::new(),
+        );
+        assert!(sources.hides_by_name("sales", "Customers"));
+        assert!(!sources.hides_by_name("public", "customers"));
+        assert!(!sources.hides_by_name("sales", "orders"));
+        // A rule of the administrator's hides beside the person's own.
+        sources.administrator = vec![Source {
+            tables: Tables::Only(vec![table(None, "books")]),
+            masked: Vec::new(),
+        }];
+        assert!(sources.hides_by_name("sales", "orders"));
+        assert!(!sources.hides_by_name("public", "books"));
+        assert!(!Sources::default().hides_by_name("public", "books"));
+    }
+
+    #[test]
     fn only_a_list_hides_the_rest_and_the_tables_made_later() {
         let hidden = hidden(Tables::Only(vec![
             table(None, "books"),
@@ -2481,6 +2602,7 @@ mod tests {
         let sources = Sources {
             person,
             administrator: rules,
+            policy_unread: false,
         };
         Hidden::of(Dialect::Postgres, &bookshop(), &sources)
     }
@@ -2626,6 +2748,7 @@ mod tests {
                 &Sources {
                     person: Source::default(),
                     administrator: vec![masks_gone],
+                    policy_unread: false,
                 },
             )
             .check_settings(),
@@ -2641,6 +2764,37 @@ mod tests {
         );
         assert_eq!(only.check_settings(), Ok(()));
         assert_eq!(statement(&only, "SELECT * FROM books"), Ok(()));
+    }
+
+    #[test]
+    fn a_policy_that_could_not_be_read_closes_the_connection() {
+        // Nothing hides or masks anything, as far as the sources say: the
+        // rules that would are the ones that could not be read.
+        let unread = Sources {
+            policy_unread: true,
+            ..Sources::default()
+        };
+        assert!(!unread.guards_anything());
+        let hidden = Hidden::of(Dialect::Postgres, &Catalog::default(), &unread);
+        assert_eq!(hidden.check_settings(), Err(Refusal::PolicyNeedsFixing));
+        assert_eq!(
+            statement(&hidden, "SELECT * FROM books"),
+            Err(Refusal::PolicyNeedsFixing)
+        );
+        // The person's own stale entry does not come before it.
+        let hidden = Hidden::of(
+            Dialect::Postgres,
+            &bookshop(),
+            &Sources {
+                person: hiding(Tables::AllExcept(vec![table(None, "gone")])),
+                ..unread
+            },
+        );
+        assert_eq!(hidden.check_settings(), Err(Refusal::PolicyNeedsFixing));
+        assert_eq!(
+            Hidden::of(Dialect::Postgres, &bookshop(), &Sources::default()).check_settings(),
+            Ok(())
+        );
     }
 
     #[test]
@@ -2669,6 +2823,7 @@ mod tests {
             &Sources {
                 person: source(&["orders.phone", "orders.email"]),
                 administrator: vec![source(&["orders.email"])],
+                policy_unread: false,
             },
         );
         assert!(hidden.masks_anything());

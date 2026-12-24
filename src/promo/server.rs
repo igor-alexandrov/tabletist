@@ -98,6 +98,7 @@ fn said(result: &tabletist_db::Result<WriteOutcome>) -> String {
         Err(error) => error.to_string(),
         Ok(WriteOutcome::Written { .. }) => "written, on the copy".into(),
         Ok(WriteOutcome::Conflicts(_)) => "conflicts".into(),
+        Ok(WriteOutcome::Changed { .. }) => "rows to delete changed".into(),
         Ok(
             WriteOutcome::Failed { error, .. }
             | WriteOutcome::FailedInsert { error, .. }

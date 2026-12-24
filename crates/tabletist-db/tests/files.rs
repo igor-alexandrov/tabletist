@@ -514,7 +514,9 @@ async fn nested_moments_infinities_and_nulls_are_written_out() {
     let found = rows(
         &connection,
         "SELECT [TIMESTAMPTZ '2024-01-01 12:00:00+00'], 'infinity'::TIMESTAMP, \
-         '-infinity'::DATE, [1, NULL], ['a']",
+         '-infinity'::DATE, [1, NULL], ['a'], \
+         {'id': 1, 'times': [to_timestamp(0), NULL]::TIMESTAMPTZ[2]}, \
+         map([1], [to_timestamp(0)])",
     )
     .await;
     assert_eq!(
@@ -525,6 +527,8 @@ async fn nested_moments_infinities_and_nulls_are_written_out() {
             Value::Text("-infinity".into()),
             Value::Text("[1, NULL]".into()),
             Value::Text("[\"a\"]".into()),
+            Value::Text("{id: 1, times: [1970-01-01 00:00:00, NULL]}".into()),
+            Value::Text("{1: 1970-01-01 00:00:00}".into()),
         ]
     );
 }
@@ -672,4 +676,105 @@ async fn a_duckdb_file_named_as_a_catalog_schema_leaves_the_others_readable() {
     for schema in ["information_schema_duckdb", "pg_catalog_duckdb"] {
         assert!(schemas.iter().any(|s| s == schema), "{schemas:?}");
     }
+}
+
+/// The columns and rows of a script of one statement, which must be rows.
+async fn result(
+    connection: &Connection,
+    text: &str,
+) -> (Vec<tabletist_db::ColumnMeta>, Vec<Vec<Value>>) {
+    match script(connection, text).await.unwrap().remove(0) {
+        StatementOutcome::Rows { columns, rows, .. } => (columns, rows),
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
+    use tabletist_db::plan::{Engine, ResultPlan, read_result};
+    let (connection, _dir) = exports().await;
+    let query = "SELECT count(*) FROM orders o JOIN returns r ON r.order_id = o.id";
+    for (explain, analyzed) in [
+        ("EXPLAIN (FORMAT JSON)", false),
+        ("EXPLAIN (ANALYZE, FORMAT JSON)", true),
+    ] {
+        let text = format!("{explain} {query}");
+        let (columns, rows) = result(&connection, &text).await;
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        else {
+            panic!("{text}: no plan in {columns:?}");
+        };
+        assert_eq!(plan.engine, Engine::DuckDb);
+        assert_eq!(plan.analyzed(), analyzed, "{text}");
+        assert_eq!(plan.timed, analyzed, "{text}");
+        assert!(
+            plan.nodes
+                .iter()
+                .any(|node| node.operation.contains("Join")),
+            "{text}: {:?}",
+            plan.nodes
+        );
+        if analyzed {
+            assert!(plan.nodes.iter().any(|node| node.target == "orders.csv"));
+            assert!(plan.execution_ms.is_some());
+        }
+    }
+    // Its plain EXPLAIN draws boxes: the grid shows them.
+    let text = format!("EXPLAIN {query}");
+    let (columns, rows) = result(&connection, &text).await;
+    assert_eq!(
+        read_result(Some(Engine::DuckDb), &columns, &rows, false),
+        ResultPlan::None
+    );
+}
+
+/// What the Explain button sends of each statement, as the app builds it.
+fn explained(text: &str, how: tabletist_db::plan::Explain) -> String {
+    use tabletist_db::plan::{Engine, explained};
+    let statement = sql::statements(Dialect::DuckDb, text).remove(0);
+    explained(Engine::DuckDb, &statement, how).unwrap().text
+}
+
+#[tokio::test]
+async fn the_explain_button_s_statements_run_on_files_and_a_write_is_refused() {
+    use tabletist_db::plan::{Engine, Explain, ResultPlan, read_result};
+    let (connection, _dir) = exports().await;
+    let query = "SELECT count(*) FROM orders o JOIN returns r ON r.order_id = o.id";
+    for how in [Explain::Estimate, Explain::Analyze] {
+        let text = explained(query, how);
+        let (columns, rows) = result(&connection, &text).await;
+        assert!(
+            matches!(
+                read_result(Some(Engine::DuckDb), &columns, &rows, false),
+                ResultPlan::Plan { .. }
+            ),
+            "{text}"
+        );
+    }
+    // An UPDATE's SET passes the guard: DuckDB answers, and a file's view
+    // is no table it updates.
+    for how in [Explain::Estimate, Explain::Analyze] {
+        let text = explained("UPDATE orders SET status = 'x'", how);
+        let outcome = script(&connection, &text).await.unwrap().remove(0);
+        assert!(
+            matches!(
+                &outcome,
+                StatementOutcome::Error { error: Error::Query { message, .. }, .. }
+                    if message.contains("base table")
+            ),
+            "{text}: {outcome:?}"
+        );
+    }
+    // A write in the read-only transaction: refused in DuckDB's words.
+    let text = explained("CREATE TABLE t AS SELECT 1", Explain::Analyze);
+    let outcome = script(&connection, &text).await.unwrap().remove(0);
+    assert!(
+        matches!(
+            &outcome,
+            StatementOutcome::Error { error: Error::Query { message, .. }, .. }
+                if message.contains("transaction is launched in read-only mode")
+        ),
+        "{text}: {outcome:?}"
+    );
 }

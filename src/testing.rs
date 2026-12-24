@@ -80,6 +80,49 @@ impl Harness {
     }
 
     pub fn frame(&mut self, events: Vec<egui::Event>) -> TreeUpdate {
+        self.draw_frame(events, None, true)
+    }
+
+    /// Turn the wheel at `at` and return the frame where the scroll has landed.
+    pub fn wheel_at(&mut self, at: egui::Pos2, delta: f32) -> TreeUpdate {
+        self.draw_frame(
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, delta),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ],
+            Some(0.1),
+            false,
+        );
+        self.finish_scroll()
+    }
+
+    /// egui caps wheel smoothing at 100 ms per frame. Once it stops,
+    /// give the requested scroll two frames to land.
+    pub fn finish_scroll(&mut self) -> TreeUpdate {
+        for _ in 0..10 {
+            if !self.ctx.input(|input| input.is_scrolling()) {
+                self.advance(1);
+                return self.frame(Vec::new());
+            }
+            self.draw_frame(Vec::new(), Some(0.1), false);
+        }
+        panic!("the wheel did not settle");
+    }
+
+    // A subsequent frame replaces the paint and row snapshots. Still process
+    // commands, texture changes and input on every intermediate frame.
+    fn draw_frame(
+        &mut self,
+        events: Vec<egui::Event>,
+        seconds: Option<f32>,
+        snapshot: bool,
+    ) -> TreeUpdate {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             events,
@@ -87,6 +130,9 @@ impl Harness {
             system_theme: self.system_theme,
             ..Default::default()
         };
+        if let Some(seconds) = seconds {
+            input.predicted_dt = seconds;
+        }
         input
             .viewports
             .entry(egui::ViewportId::ROOT)
@@ -121,7 +167,9 @@ impl Harness {
             }
         }
         output.textures_delta.clear();
-        self.collect(&output);
+        if snapshot {
+            self.collect(&output);
+        }
         let viewport = output.viewport_output.get(&egui::ViewportId::ROOT);
         self.viewport_commands = viewport
             .map(|viewport| viewport.commands.clone())
@@ -145,6 +193,9 @@ impl Harness {
             .platform_output
             .accesskit_update
             .expect("AccessKit is enabled");
+        if !snapshot {
+            return tree;
+        }
         self.grid_rows = tree
             .nodes
             .iter()
@@ -229,18 +280,75 @@ impl Harness {
         self.strokes.clear();
         self.outlines.clear();
         for clipped in &output.shapes {
-            let mut rects = Vec::new();
-            collect_text(&clipped.shape, &mut Vec::new(), &mut rects);
-            self.clipped_text.extend(
-                rects
-                    .into_iter()
-                    .map(|(text, rect)| (text, rect, clipped.clip_rect)),
-            );
-            collect_text(&clipped.shape, &mut self.painted, &mut self.text_rects);
-            collect_slanted(&clipped.shape, &mut self.slanted);
-            collect_struck(&clipped.shape, &mut self.struck);
-            collect_paint(&clipped.shape, &mut self.fills, &mut self.strokes);
-            collect_outlines(&clipped.shape, &mut self.outlines);
+            self.collect_shape(&clipped.shape, clipped.clip_rect);
+        }
+    }
+
+    fn collect_shape(&mut self, shape: &egui::Shape, clip: egui::Rect) {
+        let mut stroke = |stroke: egui::Stroke| {
+            if stroke.width > 0.0 && stroke.color.a() > 0 {
+                self.strokes.push(stroke.color);
+            }
+        };
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    self.collect_shape(shape, clip);
+                }
+            }
+            egui::Shape::Text(text) => {
+                let color = text.override_text_color.unwrap_or_else(|| {
+                    let section = text.galley.job.sections.first();
+                    match section.map(|section| section.format.color) {
+                        Some(color) if color != egui::Color32::PLACEHOLDER => color,
+                        _ => text.fallback_color,
+                    }
+                });
+                let words = text.galley.text();
+                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                self.painted.push((words.to_owned(), color));
+                self.text_rects.push((words.to_owned(), rect));
+                self.clipped_text.push((words.to_owned(), rect, clip));
+                let sections = &text.galley.job.sections;
+                if !sections.is_empty() && sections.iter().all(|section| section.format.italics) {
+                    self.slanted.push(words.to_owned());
+                }
+                for section in sections {
+                    if section.format.strikethrough != egui::Stroke::NONE
+                        && let Some(piece) =
+                            words.get(section.byte_range.start.0..section.byte_range.end.0)
+                    {
+                        self.struck.push(piece.to_owned());
+                    }
+                }
+            }
+            egui::Shape::Rect(rect) => {
+                if rect.fill.a() > 0 {
+                    self.fills.push((rect.rect, rect.fill));
+                }
+                if rect.stroke.width > 0.0 && rect.stroke.color.a() > 0 {
+                    self.outlines.push((rect.rect, rect.stroke));
+                }
+                stroke(rect.stroke);
+            }
+            egui::Shape::Circle(circle) => {
+                if circle.fill.a() > 0 {
+                    let size = egui::Vec2::splat(2.0 * circle.radius);
+                    self.fills.push((
+                        egui::Rect::from_center_size(circle.center, size),
+                        circle.fill,
+                    ));
+                }
+                stroke(circle.stroke);
+            }
+            egui::Shape::LineSegment { stroke: line, .. } => stroke(*line),
+            // A filled outline (the connection dialog's stripe), by the
+            // rectangle round it.
+            egui::Shape::Path(path) if path.fill.a() > 0 => {
+                let bounds = egui::Rect::from_points(&path.points);
+                self.fills.push((bounds, path.fill));
+            }
+            _ => {}
         }
     }
 
@@ -274,19 +382,30 @@ impl Harness {
     /// and egui keeps unseen widgets out of the AccessKit tree, so it is
     /// there from the third.
     pub fn settle(&mut self) -> TreeUpdate {
-        self.frame(Vec::new());
-        self.frame(Vec::new());
+        self.advance(2);
         self.frame(Vec::new())
     }
 
-    /// Runs frames until fades are over (a dialog opening), so painted
-    /// colours are the final ones. Each frame is 1/60 s; the longest
-    /// animation is 0.12 s.
+    /// Draw one frame after the given time has elapsed on egui's clock.
+    pub fn frame_after(&mut self, seconds: f32, events: Vec<egui::Event>) -> TreeUpdate {
+        self.draw_frame(events, Some(seconds), true)
+    }
+
+    /// Let a dialog measure itself and start its fade, then advance the
+    /// remaining 18 ticks at 60 Hz in three 100 ms steps. egui caps the
+    /// animation step at 100 ms.
     pub fn finish_animations(&mut self) -> TreeUpdate {
-        for _ in 0..20 {
-            self.frame(Vec::new());
+        self.advance(2);
+        for _ in 0..3 {
+            self.draw_frame(Vec::new(), Some(0.1), false);
         }
         self.settle()
+    }
+
+    fn advance(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.draw_frame(Vec::new(), None, false);
+        }
     }
 
     /// Clicks the widget labelled `label` through AccessKit: a button if
@@ -305,6 +424,36 @@ impl Harness {
                     .map(|(id, _)| *id)
             })
             .unwrap_or_else(|| panic!("nothing labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    /// Clicks the widget labelled `label` that has `role`, through
+    /// AccessKit: where two widgets share a name (Settings › Changed in the
+    /// nav and the Keyboard pane's Changed segment), the one meant.
+    pub fn click_as(&mut self, label: &str, role: Role) {
+        let tree = self.settle();
+        let target = node(&tree, label, role)
+            .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    /// Clicks the lowest on screen of the widgets labelled `label`: where
+    /// a row and the footer under it share a name (Settings › Changed's
+    /// row Undo and its question's Undo), the footer's.
+    pub fn click_lowest(&mut self, label: &str) {
+        let tree = self.settle();
+        let target = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(label))
+            .filter_map(|(id, node)| node.bounds().map(|rect| (*id, rect.y0)))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| panic!("nothing labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    fn click_node(&mut self, target: NodeId) {
         self.frame(vec![egui::Event::AccessKitActionRequest(
             accesskit::ActionRequest {
                 target_tree: accesskit::TreeId::ROOT,
@@ -431,121 +580,6 @@ impl Harness {
     pub fn has(&mut self, label: &str) -> bool {
         let tree = self.settle();
         labels(&tree).iter().any(|found| found == label)
-    }
-}
-
-fn collect_text(
-    shape: &egui::Shape,
-    into: &mut Vec<(String, egui::Color32)>,
-    rects: &mut Vec<(String, egui::Rect)>,
-) {
-    match shape {
-        egui::Shape::Vec(shapes) => shapes
-            .iter()
-            .for_each(|shape| collect_text(shape, into, rects)),
-        egui::Shape::Text(text) => {
-            let color = text.override_text_color.unwrap_or_else(|| {
-                let section = text.galley.job.sections.first();
-                match section.map(|section| section.format.color) {
-                    Some(color) if color != egui::Color32::PLACEHOLDER => color,
-                    _ => text.fallback_color,
-                }
-            });
-            into.push((text.galley.text().to_owned(), color));
-            rects.push((
-                text.galley.text().to_owned(),
-                egui::Rect::from_min_size(text.pos, text.galley.size()),
-            ));
-        }
-        _ => {}
-    }
-}
-
-/// The texts of `shape` that are written slanted, every piece of them.
-fn collect_slanted(shape: &egui::Shape, into: &mut Vec<String>) {
-    match shape {
-        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_slanted(shape, into)),
-        egui::Shape::Text(text) => {
-            let sections = &text.galley.job.sections;
-            if !sections.is_empty() && sections.iter().all(|section| section.format.italics) {
-                into.push(text.galley.text().to_owned());
-            }
-        }
-        _ => {}
-    }
-}
-
-/// The pieces of `shape`'s texts that are written struck through: each
-/// run of a text that is, without what stands beside it unstruck.
-fn collect_struck(shape: &egui::Shape, into: &mut Vec<String>) {
-    match shape {
-        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_struck(shape, into)),
-        egui::Shape::Text(text) => {
-            let job = &text.galley.job;
-            for section in &job.sections {
-                if section.format.strikethrough != egui::Stroke::NONE
-                    && let Some(piece) = job
-                        .text
-                        .get(section.byte_range.start.0..section.byte_range.end.0)
-                {
-                    into.push(piece.to_owned());
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn collect_outlines(shape: &egui::Shape, into: &mut Vec<(egui::Rect, egui::Stroke)>) {
-    match shape {
-        egui::Shape::Vec(shapes) => shapes
-            .iter()
-            .for_each(|shape| collect_outlines(shape, into)),
-        egui::Shape::Rect(rect) if rect.stroke.width > 0.0 && rect.stroke.color.a() > 0 => {
-            into.push((rect.rect, rect.stroke));
-        }
-        _ => {}
-    }
-}
-
-fn collect_paint(
-    shape: &egui::Shape,
-    fills: &mut Vec<(egui::Rect, egui::Color32)>,
-    strokes: &mut Vec<egui::Color32>,
-) {
-    let mut stroke = |stroke: egui::Stroke| {
-        if stroke.width > 0.0 && stroke.color.a() > 0 {
-            strokes.push(stroke.color);
-        }
-    };
-    match shape {
-        egui::Shape::Vec(shapes) => shapes
-            .iter()
-            .for_each(|shape| collect_paint(shape, fills, strokes)),
-        egui::Shape::Rect(rect) => {
-            if rect.fill.a() > 0 {
-                fills.push((rect.rect, rect.fill));
-            }
-            stroke(rect.stroke);
-        }
-        egui::Shape::Circle(circle) => {
-            if circle.fill.a() > 0 {
-                let size = egui::Vec2::splat(2.0 * circle.radius);
-                fills.push((
-                    egui::Rect::from_center_size(circle.center, size),
-                    circle.fill,
-                ));
-            }
-            stroke(circle.stroke);
-        }
-        egui::Shape::LineSegment { stroke: line, .. } => stroke(*line),
-        // A filled outline (the connection dialog's stripe), by the
-        // rectangle round it.
-        egui::Shape::Path(path) if path.fill.a() > 0 => {
-            let bounds = egui::Rect::from_points(&path.points);
-            fills.push((bounds, path.fill));
-        }
-        _ => {}
     }
 }
 

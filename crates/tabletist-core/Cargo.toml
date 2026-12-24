@@ -48,8 +48,12 @@ fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The database layer (no UI dependencies).
 tabletist-db = { path = "../tabletist-db" }
-# The MCP server agents reach the saved connections through. The backend
-# runs it, and is its gateway to the databases (src/backend/agents.rs).
+# The local access service the command line and agents reach the saved
+# connections through. The backend runs it, and is its gateway to the
+# databases (src/backend/agents.rs).
+tabletist-access = { path = "../tabletist-access" }
+# The deprecated MCP adapter over that service. Only the listener names it
+# (src/backend/agents/listen.rs, which `tests/interface.rs` holds to).
 tabletist-mcp = { path = "../tabletist-mcp" }
 # The check for updates and the updater's HTTP client: blocking GETs to
 # GitHub, on rustls with ring and Mozilla's roots (webpki-roots), all
@@ -62,15 +66,20 @@ ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # it. Already in the tree, by fastframe-update.
 url = "2.5"
 # `CancellationToken`: how the server tells its gateway that a call is
-# over. In the tree through tabletist-mcp, which hands one to every call.
+# over. In the tree through tabletist-access, which hands one to every call.
 tokio-util = "0.7"
 # The backend runtime: one OS thread running tokio, where every database
 # call happens (src/backend.rs). `net` for the socket agents reach the app
 # through, `io-util` and `io-std` for `tabletist mcp`, which copies its
 # stdin and stdout to it (src/relay.rs), `process` for the command that
 # prints a connection's password (src/password_command.rs). tabletist-db
-# turns `net` and `process` on already: nothing new is built.
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "io-std", "process"] }
+# turns `net` and `process` on already: nothing new is built. `signal` for
+# the command line's Ctrl+C, which ends its query (src/cli.rs): it adds
+# signal-hook-registry, in the tree already.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "io-std", "process", "signal"] }
+# How wide a text is in a terminal's cells, for the command line's tables
+# (src/cli/output.rs): a wide letter takes two. In the tree already.
+unicode-width = "0.2"
 # Native file dialogs (portal on Linux), built on the UI thread and awaited
 # on the backend runtime.
 rfd = "0.17"
@@ -102,13 +111,17 @@ toml = { version = "1.1", default-features = false, features = ["parse", "serde"
 # theme: nothing new is built.
 notify = "8.2"
 # The query history's file (src/history.rs), SQLite as the Agents Log's is.
-# The version and the features tabletist-mcp already brings in: nothing new
+# The version and the features tabletist-access already brings in: nothing new
 # is built.
 rusqlite = { version = "0.41", features = ["bundled"] }
 # The person's clock and time zone, for the times of agents' calls, and the
 # zone database a `timestamptz` value is shown in. The version and the
 # features env_logger already brings in: nothing new is built.
 jiff = "0.2"
+# The sums of selected cells (src/totals.rs), added exactly: whole numbers
+# of any size, for decimals and integers past 2^53. The version the MySQL
+# driver already brings in: nothing new is built.
+num-bigint = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Notifications on the desktop (mako on Omarchy), for an agent that
@@ -138,9 +151,17 @@ tabletist-appkit = { path = "../tabletist-appkit" }
 windows-native-keyring-store = { version = "1.1", default-features = false }
 
 [dev-dependencies]
+# The desktop font tests read Hack even when eframe is outside the build.
+egui = { version = "0.38", features = ["default_fonts"] }
 # A paused clock (`start_paused`) for the backend test that reads the waits
 # between two cancels, which grow to seconds: they pass at once, and exactly.
 tokio = { version = "1", features = ["test-util"] }
+# Writes a `.duckdb` file with a column of each type, for the test that
+# filters a table by every value it shows (src/cell_filter/tests.rs).
+# As tabletist-db has it.
+duckdb = { version = "1.20000.1", features = ["bundled", "parquet", "json"] }
+# The proposals actor's tests pause a write between its steps.
+tabletist-db = { path = "../tabletist-db", features = ["testing"] }
 
 [build-dependencies]
 fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["build"] }

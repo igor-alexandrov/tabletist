@@ -77,6 +77,7 @@ pub(super) fn dropped_under_a_prompt(action: &Action) -> bool {
             | Action::ToggleRowPanel(_)
             | Action::NewConnection
             | Action::EditConnection(_)
+            | Action::ReviewAccess
             // These two take the dialog before they look at its kind.
             | Action::CancelPassword
             | Action::TrustHostKey
@@ -298,6 +299,16 @@ impl App {
             {
                 Vec::new()
             }
+            // Filtered so already: the page stays.
+            Action::FilterByValue {
+                tab,
+                object_tab,
+                condition,
+            } if object(*tab, *object_tab)
+                .is_none_or(|object| !object.filters_anew(&object.filtered_by(condition))) =>
+            {
+                Vec::new()
+            }
             Action::Connect { conn, .. } if self.connections.get(conn).is_none() => Vec::new(),
             Action::NextPage { tab, object_tab }
             | Action::PrevPage { tab, object_tab }
@@ -308,6 +319,9 @@ impl App {
             | Action::ApplyFilters { tab, object_tab }
             | Action::ClearFilters { tab, object_tab }
             | Action::DropFilter {
+                tab, object_tab, ..
+            }
+            | Action::FilterByValue {
                 tab, object_tab, ..
             }
             | Action::RetryRows { tab, object_tab }
@@ -428,6 +442,7 @@ impl App {
                 object.edits.discard();
                 object.off_new_rows();
                 object.fields = None;
+                object.totals = None;
             }
             self.stop_counts(tab, stale);
         }
@@ -630,6 +645,7 @@ impl App {
                     }
                     // The row panel says what stands against a cell.
                     object.fields = None;
+                    object.totals = None;
                 }
                 return;
             }
@@ -1032,6 +1048,7 @@ impl App {
         if let Some(object) = self.object_tab_mut(tab, id) {
             object.edits.why = None;
             object.fields = None;
+            object.totals = None;
             // A tab with a new row is no preview to replace.
             object.pinned = true;
         }
@@ -1245,6 +1262,7 @@ impl App {
             return;
         }
         object.fields = None;
+        object.totals = None;
         let order = Order::of(&object.edits.added, height);
         let last = order.len().saturating_sub(1);
         let stays = stood
@@ -1306,6 +1324,7 @@ impl App {
         object.edits.note = None;
         // The row panel shows the row as marked.
         object.fields = None;
+        object.totals = None;
         self.stop_counts(tab, stale);
     }
 
@@ -1463,6 +1482,7 @@ impl App {
         object.edits.note = None;
         // The row panel shows the cursor's row as it is now.
         object.fields = None;
+        object.totals = None;
         true
     }
 
@@ -1508,6 +1528,7 @@ impl App {
         object.edits.told = Some(Told::Restored { row: name });
         object.edits.note = None;
         object.fields = None;
+        object.totals = None;
         self.stop_counts(tab, stale);
         // Asked of a foreign key's typed value only: every other cell has
         // nothing to ask.
@@ -1649,6 +1670,7 @@ impl App {
         }
         // The row panel shows the pending value.
         object.fields = None;
+        object.totals = None;
         // `put` keeps a doubt of the same text, which a taken value must
         // not keep, and a question the cell had was of the value before.
         if !keep {
@@ -1688,52 +1710,108 @@ impl App {
         }
     }
 
-    /// Makes the selected cell NULL, where its column takes one. Where it
-    /// takes none the cell says why, at `place`: where it was asked for.
+    /// Makes the selected cells NULL where their columns take one: every
+    /// cell of a rectangle on the grid, the field's own cell in the row
+    /// panel (`place`). A cell that loaded NULL has its change reverted.
+    /// Cells NULL cannot go in are left as they are. Where none took one
+    /// and the cursor's column takes none, the cursor's cell says why, at
+    /// `place`: where it was asked for.
     pub(super) fn set_null(&mut self, tab: ConnTabId, id: TabId, place: EditorPlace) {
         let verdict = self.table(tab, id, |table, object| {
-            let cell = object.selection?;
-            if object.edits.editor.is_some() || table.lock(cell).is_some() {
+            let cursor = object.selection?;
+            if object.edits.editor.is_some() {
                 return None;
             }
-            let column = table.column(cell.col)?;
-            if !column.nullable {
-                // Refused, and the cell says why.
-                return Some((cell, Err(Lock::NotNull)));
-            }
-            // A new row's cell loaded nothing: NULL is a value set in it.
-            let changed = table.loaded(cell).is_none_or(|loaded| !loaded.is_null());
-            Some((cell, Ok(changed)))
+            let cells = match place {
+                EditorPlace::Panel => vec![cursor],
+                EditorPlace::Grid => object.block_cells(),
+            };
+            let set: Vec<(CellPos, bool)> = cells
+                .into_iter()
+                .filter(|cell| table.lock(*cell).is_none())
+                .filter(|cell| table.column(cell.col).is_some_and(|column| column.nullable))
+                .map(|cell| {
+                    // A new row's cell loaded nothing: NULL is a value set
+                    // in it.
+                    let changed = table.loaded(cell).is_none_or(|loaded| !loaded.is_null());
+                    (cell, changed)
+                })
+                .collect();
+            let refused = set.is_empty()
+                && table.lock(cursor).is_none()
+                && table
+                    .column(cursor.col)
+                    .is_some_and(|column| !column.nullable);
+            Some((cursor, set, refused))
         });
-        let Some(Some((cell, verdict))) = verdict else {
+        let Some(Some((cursor, set, refused))) = verdict else {
             return;
         };
         let Some(object) = self.object_tab_mut(tab, id) else {
             return;
         };
-        let changed = match verdict {
-            Ok(changed) => changed,
-            Err(lock) => {
-                object.edits.why = Some((cell, lock));
-                object.edits.why_place = place;
-                return;
-            }
-        };
+        if refused {
+            // Refused, and the cell says why.
+            object.edits.why = Some((cursor, Lock::NotNull));
+            object.edits.why_place = place;
+            return;
+        }
+        if set.is_empty() {
+            return;
+        }
         object.edits.why = None;
-        let key = (cell.row, cell.col);
-        if changed {
-            let null = Pending {
-                new: NewValue::Null,
-                state: State::Ready,
-            };
-            object.edits.put(key, null);
+        for (cell, changed) in &set {
+            let key = (cell.row, cell.col);
+            if *changed {
+                let null = Pending {
+                    new: NewValue::Null,
+                    state: State::Ready,
+                };
+                object.edits.put(key, null);
+            } else {
+                object.edits.revert(key);
+            }
+        }
+        if set.iter().any(|(_, changed)| *changed) {
             // As opening an editor does: a tab with a pending cell is no
             // preview for the next single click to replace.
             object.pinned = true;
-        } else {
-            object.edits.revert(key);
         }
         object.fields = None;
+        object.totals = None;
+    }
+
+    /// Undo one cell: the cell `cell` names, or with none the selection's,
+    /// every cell of a rectangle or the cursor's. A cell of a row marked
+    /// for deletion takes the mark back instead, once for the row: its
+    /// cells are not the set's until it is restored. Nothing under a
+    /// save, whose answer is put into this set, or with an editor open.
+    pub(super) fn revert_cells(&mut self, tab: ConnTabId, id: TabId, cell: Option<CellPos>) {
+        let Some(object) = self.object_tab_mut(tab, id) else {
+            return;
+        };
+        if object.edits.editor.is_some() || object.edits.saving.is_some() {
+            return;
+        }
+        let cells = match cell {
+            Some(cell) => vec![cell],
+            None => object.block_cells(),
+        };
+        let mut marked: Vec<usize> = Vec::new();
+        for cell in cells {
+            if object.edits.deleted.contains_key(&cell.row) {
+                if !marked.contains(&cell.row) {
+                    marked.push(cell.row);
+                }
+            } else {
+                object.edits.revert((cell.row, cell.col));
+                object.fields = None;
+                object.totals = None;
+            }
+        }
+        for row in marked {
+            self.restore(tab, id, row);
+        }
     }
 
     /// Gives the selected cell its column's default, where the column has
@@ -1771,6 +1849,7 @@ impl App {
         }
         object.edits.why = None;
         object.fields = None;
+        object.totals = None;
     }
 
     /// Whether the tab's selected cell is a boolean's that can be edited
@@ -1853,6 +1932,7 @@ impl App {
         }
         object.edits.why = None;
         object.fields = None;
+        object.totals = None;
     }
 
     /// Sets the selected boolean cell to `value`: the terminal's `t` and
@@ -1951,9 +2031,15 @@ impl App {
         let ddl = workspace
             .active_object_tab()
             .is_some_and(|object| object.view == crate::model::ObjectView::Ddl);
+        // So do a plan's, while Results show it in the rows' place.
+        let plan = workspace
+            .active_sql_tab()
+            .and_then(crate::ui::keys::shows_plan);
         let holds = |when: crate::keymap::When| match when {
             crate::keymap::When::Structure => structure,
             crate::keymap::When::Ddl => ddl,
+            crate::keymap::When::Plan => plan.is_some(),
+            crate::keymap::When::PlanTree => plan == Some(true),
             _ => false,
         };
         // The prompt is Omarchy's, in whatever look it is driven.
@@ -1988,6 +2074,8 @@ impl App {
             (Typed::Command(Command::ShowAgents), _) if crate::endpoint::AVAILABLE => {
                 Action::ShowAgents(tab)
             }
+            // What this computer approved, against what the files ask.
+            (Typed::Command(Command::ReviewAccess), _) => Action::ReviewAccess,
             (Typed::Command(Command::ShowAgentsLog), _) if crate::endpoint::AVAILABLE => {
                 Action::ShowAgentsView {
                     tab,
@@ -2360,6 +2448,7 @@ impl App {
                 // The rows an earlier save found gone are still gone.
                 object.edits.discard();
                 object.fields = None;
+                object.totals = None;
                 // Written, and these were not there to delete: said
                 // whether the page is patched or read again.
                 let gone_before = already.len();
@@ -2578,18 +2667,27 @@ impl App {
                 object.edits.fail(place(row), error);
                 // The row panel says what stands against a cell.
                 object.fields = None;
+                object.totals = None;
             }
             Ok(WriteOutcome::FailedInsert { insert, error }) => {
                 let new = saving.inserts.get(insert).copied();
                 object.edits.fail_insert(new, error);
                 // The row panel says what stands against a cell.
                 object.fields = None;
+                object.totals = None;
+            }
+            // A table's grid sends no values to compare, so its save never
+            // ends here: only a result's save can, once results are wired
+            // to save. Said, and the rows stay marked.
+            Ok(WriteOutcome::Changed { deletes }) => {
+                object.edits.note = Some(Note::Changed(deletes.len()));
             }
             Ok(WriteOutcome::FailedDelete { delete, error }) => {
                 let row = saving.deletes.get(delete).copied();
                 object.edits.fail_delete(row, error);
                 // The row panel says what stands against the row.
                 object.fields = None;
+                object.totals = None;
                 refused = row;
             }
             Err(error) => {
@@ -2674,6 +2772,7 @@ impl App {
                 doomed.holder = Some(Holder { rows, ..holder });
                 // The row panel says it under the row's line.
                 object.fields = None;
+                object.totals = None;
             }
             return true;
         }
@@ -2756,6 +2855,7 @@ impl App {
         // once it is made again: it was made of the cells that were
         // pending and of what the page had loaded under them.
         object.fields = None;
+        object.totals = None;
         object.edits.review = None;
         match answer {
             Answer::KeepMine => prompt.kept = true,

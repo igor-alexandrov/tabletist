@@ -36,15 +36,19 @@ fn allow(harness: &mut Harness, tab: ConnTabId, access: AgentAccess) {
 
 /// A session of `agent` whose calls have named `tab`'s connection, or
 /// none.
-fn session(harness: &Harness, tab: Option<ConnTabId>, agent: &str) -> tabletist_mcp::SessionInfo {
+fn session(
+    harness: &Harness,
+    tab: Option<ConnTabId>,
+    agent: &str,
+) -> tabletist_access::SessionInfo {
     let connections = tab
         .map(|tab| vec![harness.app.workspace(tab).unwrap().conn_id.0.clone()])
         .unwrap_or_default();
-    tabletist_mcp::SessionInfo {
+    tabletist_access::SessionInfo {
         id: format!("session of {agent}"),
         agent: Some(agent.to_owned()),
         project: Some("tabletist-repo".into()),
-        transport: tabletist_mcp::Transport::Stdio,
+        transport: tabletist_access::Transport::Mcp,
         connected_at: at(),
         calls: 14,
         connections,
@@ -224,7 +228,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         harness.app.apply(Action::ShowAgents(tab));
         harness.settle();
         // The server off: Turn on, which changes no connection's access.
-        assert!(harness.has("The agent server is off"), "{}", look.name);
+        assert!(harness.has("Programmatic access is off"), "{}", look.name);
         harness.click("Turn on");
         harness.settle();
         assert!(harness.app.settings.mcp_enabled, "{}", look.name);
@@ -232,11 +236,24 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
             harness.app.agents_here(tab),
             Some(AgentsHere::NoneConnected)
         );
-        // Nobody here: the command, and Copy.
-        let command = crate::endpoint::agent_command();
-        assert!(harness.has(command), "{}", look.name);
+        // Nobody here: a command that tries the command line on this
+        // connection, by the name it knows it by, and Copy.
+        crate::endpoint::command_line();
+        let name = harness.app.agents_name(tab).unwrap();
+        let command =
+            crate::ui::agents::command_for(&name, Some(crate::connections::AgentAccess::Read))
+                .unwrap();
+        assert!(
+            command.ends_with(&format!(
+                " tables {}",
+                crate::endpoint::shell_argument(&name).unwrap()
+            )),
+            "{command}"
+        );
+        assert!(harness.has(&command), "{}", look.name);
         harness.click("Copy");
         harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some(command.as_str()));
         assert_eq!(
             crate::ui::toast::said(&harness.ctx).as_deref(),
             Some("Copied the command"),
@@ -246,7 +263,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         // Off here: no command to copy.
         allow(&mut harness, tab, AgentAccess::Off);
         harness.settle();
-        assert!(!harness.has(command), "{}", look.name);
+        assert!(!harness.has(&command), "{}", look.name);
         // Who is here.
         allow(&mut harness, tab, AgentAccess::Read);
         let here = session(&harness, Some(tab), "Claude Code");
@@ -276,7 +293,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
 #[test]
 fn omarchys_letters_copy_and_turn_on_where_the_tab_offers_them() {
     // Worked out, as the backend's start does off the UI thread.
-    crate::endpoint::agent_command();
+    crate::endpoint::command_line();
     let (mut harness, tab) = connected(Look::omarchy());
     allow(&mut harness, tab, AgentAccess::Read);
     harness.app.apply(Action::ShowAgents(tab));
@@ -431,7 +448,17 @@ fn the_held_bar_says_what_changed_and_its_buttons_answer_it() {
         assert!(shown.top() >= bar.bottom(), "{}", look.name);
         // Held, the entry says what is in force.
         assert!(harness.has(&entry(&look, "Server off")), "{}", look.name);
+        // A first grant is kept in the review, which shows what it
+        // reaches: the bar's Keep opens it, and keeps nothing yet.
         harness.click("Keep");
+        harness.settle();
+        assert!(
+            matches!(harness.app.dialog, Some(crate::model::Dialog::AccessReview)),
+            "{}",
+            look.name
+        );
+        assert!(!harness.app.agents_held.is_empty(), "{}", look.name);
+        harness.click("Keep all");
         harness.settle();
         assert!(harness.app.agents_held.is_empty(), "{}", look.name);
         assert!(!harness.has(&said), "{}", look.name);
@@ -509,8 +536,8 @@ fn working_elsewhere(harness: &mut Harness, agent: &str) -> crate::connections::
 }
 
 /// A call of the session of `agent`'s on `tab`'s connection, or on another.
-fn call(harness: &Harness, tab: Option<ConnTabId>, sql: &str) -> tabletist_mcp::Call {
-    tabletist_mcp::Call {
+fn call(harness: &Harness, tab: Option<ConnTabId>, sql: &str) -> tabletist_access::Call {
+    tabletist_access::Call {
         at: at(),
         session: "session of Claude Code".into(),
         agent: "Claude Code".into(),
@@ -773,8 +800,16 @@ fn omarchy_lists_who_works_elsewhere_while_nobody_is_here() {
     harness.settle();
     assert!(harness.has(&entry(&Look::omarchy(), "None connected")));
     assert!(harness.has("cursor · Ledger · staging · enter shows"));
-    // With the way to connect one beside it.
-    assert!(harness.has(crate::endpoint::agent_command()));
+    // With the way to try the command line beside it.
+    crate::endpoint::command_line();
+    let name = harness.app.agents_name(tab).unwrap();
+    harness.settle();
+    assert!(
+        harness.has(
+            &crate::ui::agents::command_for(&name, Some(crate::connections::AgentAccess::Read))
+                .unwrap()
+        )
+    );
     // `X` has nobody here to stop: nothing changes.
     super::tests::type_key(&mut harness, egui::Key::X, "X");
     let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
@@ -809,7 +844,7 @@ fn log_asked(harness: &Harness) -> (u64, Option<String>) {
 /// Answers the log's read with one call of Claude Code's.
 fn log_answered(harness: &mut Harness) {
     let (asked, connection) = log_asked(harness);
-    let entry = tabletist_mcp::Entry {
+    let entry = tabletist_access::Entry {
         at_ms: 1_791_880_982_000,
         session: "s".into(),
         agent: "Claude Code".into(),
@@ -822,10 +857,10 @@ fn log_answered(harness: &mut Harness) {
         rows: Some(3),
         columns: Some(2),
         took_ms: Some(4),
-        ..tabletist_mcp::Entry::default()
+        ..tabletist_access::Entry::default()
     };
-    let page = tabletist_mcp::Page {
-        calls: vec![tabletist_mcp::Logged { id: 5, entry }],
+    let page = tabletist_access::Page {
+        calls: vec![tabletist_access::Logged { id: 5, entry }],
         total: 1,
         more: false,
         agents: vec!["Claude Code".into(), "Cursor".into()],
@@ -902,7 +937,7 @@ fn the_log_lists_the_calls_and_says_what_the_selected_one_came_to() {
 }
 
 /// The filter of the last read of the log.
-fn log_filter(harness: &Harness) -> tabletist_mcp::LogFilter {
+fn log_filter(harness: &Harness) -> tabletist_access::LogFilter {
     harness
         .app
         .backend
@@ -923,9 +958,9 @@ fn log_filter(harness: &Harness) -> tabletist_mcp::LogFilter {
 /// Code and Cursor called: what a filter that matches nothing reads.
 fn log_answered_empty(harness: &mut Harness) {
     let (asked, _) = log_asked(harness);
-    let page = tabletist_mcp::Page {
+    let page = tabletist_access::Page {
         agents: vec!["Claude Code".into(), "Cursor".into()],
-        ..tabletist_mcp::Page::default()
+        ..tabletist_access::Page::default()
     };
     said(
         harness,
@@ -984,10 +1019,10 @@ fn the_logs_filters_read_an_agents_calls_a_result_and_a_search() {
     assert!(harness.has("Claude Code"));
     harness.click("Cursor");
     harness.settle();
-    let mut wanted = tabletist_mcp::LogFilter {
+    let mut wanted = tabletist_access::LogFilter {
         connection: Some(conn.clone()),
         agent: Some("Cursor".into()),
-        ..tabletist_mcp::LogFilter::default()
+        ..tabletist_access::LogFilter::default()
     };
     assert_eq!(log_filter(&harness), wanted);
     // How they ended, as the list says it.
@@ -1065,7 +1100,7 @@ fn omarchys_slash_opens_the_logs_filters_and_esc_keeps_them() {
     assert!(harness.has("filters agent claude code · search “all”"));
     assert_eq!(
         log_filter(&harness),
-        tabletist_mcp::LogFilter {
+        tabletist_access::LogFilter {
             connection: Some(conn),
             agent: Some("Claude Code".into()),
             result: None,
@@ -1246,6 +1281,200 @@ fn omarchys_enter_shows_the_calls_pane_esc_closes_it_and_o_opens_its_statement()
     );
 }
 
+/// A request to the assistant on `tab`'s connection, as the app writes
+/// its row: answered with a statement, two tables' columns sent.
+fn assistant_entry(harness: &Harness, tab: ConnTabId) -> tabletist_access::Entry {
+    let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+    tabletist_access::Entry {
+        at_ms: 1_791_880_990_000,
+        session: "app-7".into(),
+        agent: "Assistant".into(),
+        transport: "app".into(),
+        connection_id: Some(conn),
+        connection: Some("Fixture · dev".into()),
+        tool: "ask".into(),
+        sql: Some("SELECT name FROM publishers".into()),
+        params: Some(
+            serde_json::json!({
+                "model": "claude-opus-5-5",
+                "tables": ["book_covers", "publishers"],
+                "names": 14,
+                "tokens": { "in": 912, "out": 204 },
+            })
+            .to_string(),
+        ),
+        request: Some("ebook covers  per\npublisher".into()),
+        result: "ok".into(),
+        masked: Some(r#"["orders.email"]"#.into()),
+        took_ms: Some(1_812),
+        ..tabletist_access::Entry::default()
+    }
+}
+
+/// Puts `entry` at the top of `tab`'s Log as call 6, and selects it with
+/// its pane open.
+fn select_logged(harness: &mut Harness, tab: ConnTabId, entry: tabletist_access::Entry) {
+    let log = &mut harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .agents_tab_mut()
+        .unwrap()
+        .log;
+    log.calls
+        .insert(0, tabletist_access::Logged { id: 6, entry });
+    log.selected = Some(6);
+    log.details_open = true;
+    harness.settle();
+}
+
+#[test]
+fn an_assistant_row_shows_its_words_and_its_pane_what_was_sent() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        // Wide enough for the list to show the words whole beside the
+        // pane.
+        harness.size = egui::vec2(1600.0, 800.0);
+        let entry = assistant_entry(&harness, tab);
+        select_logged(&mut harness, tab, entry);
+        let name = look.name;
+        // The list's request is the person's words, not the statement;
+        // the pane has both.
+        let words = "ebook covers per publisher";
+        let painted = |harness: &Harness, text: &str| {
+            harness
+                .text_rects
+                .iter()
+                .filter(|(painted, _)| painted == text)
+                .count()
+        };
+        assert_eq!(painted(&harness, words), 1, "{name}");
+        assert!(
+            harness
+                .painted_rect("ebook covers  per\npublisher")
+                .is_some(),
+            "{name}"
+        );
+        assert!(
+            harness
+                .painted_rect("SELECT name FROM publishers")
+                .is_some(),
+            "{name}"
+        );
+        for (label, value) in [
+            ("Columns sent", "book_covers, publishers"),
+            ("Names beside", "14"),
+            ("Masked", "orders.email"),
+            ("Tokens", "912 in · 204 out"),
+            ("Model", "claude-opus-5-5"),
+            ("Took", "1,812 ms"),
+        ] {
+            assert!(
+                harness.painted_rect(&look.label(label)).is_some(),
+                "{label} {name}"
+            );
+            assert!(harness.painted_rect(value).is_some(), "{value} {name}");
+        }
+        assert!(
+            harness
+                .painted_rect(
+                    &look.label("The editor's script and the schema text are not logged.")
+                )
+                .is_some(),
+            "{name}"
+        );
+        assert!(
+            harness
+                .painted_rect(&look.label("Open in SQL editor"))
+                .is_some(),
+            "{name}"
+        );
+        // Not a call of an agent's: no values, no role, and no rows.
+        for left_out in ["Params", "Ran as", "Rows themselves are not logged."] {
+            assert!(
+                harness.painted_rect(&look.label(left_out)).is_none(),
+                "{left_out} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_says_whether_it_came_by_mcp_or_the_command_line() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        harness.size = egui::vec2(1600.0, 800.0);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+        let call = |transport: &str, tool: &str, rows: i64| tabletist_access::Entry {
+            at_ms: 1_791_880_990_000,
+            session: format!("{transport}-1"),
+            agent: tabletist_access::CLI_AGENT.into(),
+            transport: transport.into(),
+            connection_id: Some(conn.clone()),
+            connection: Some("Fixture · dev".into()),
+            tool: tool.into(),
+            result: "ok".into(),
+            rows: Some(rows),
+            took_ms: Some(7),
+            ..tabletist_access::Entry::default()
+        };
+        let name = look.name;
+        for (entry, via, said) in [
+            (call("cli", "list_schemas", 3), "command line", "3 schemas"),
+            (call("cli", "describe_table", 1), "command line", "1 table"),
+            (
+                call("stdio", "describe_schema", 2),
+                "MCP (legacy)",
+                "2 tables",
+            ),
+            (call("cli", "search_schema", 4), "command line", "4 matches"),
+        ] {
+            select_logged(&mut harness, tab, entry);
+            assert!(
+                harness.painted_rect(&look.label("Via")).is_some(),
+                "{via} {name}"
+            );
+            assert!(harness.painted_rect(via).is_some(), "{via} {name}");
+            assert!(harness.painted_rect(said).is_some(), "{said} {name}");
+        }
+    }
+}
+
+#[test]
+fn an_assistant_row_that_failed_says_its_code_and_opens_nothing() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        let mut entry = assistant_entry(&harness, tab);
+        entry.result = "error".into();
+        entry.code = Some("timed_out".into());
+        entry.sql = None;
+        entry.masked = None;
+        // A row whose params are not JSON says nothing of them.
+        entry.params = Some("{\"model\": ".into());
+        select_logged(&mut harness, tab, entry);
+        let name = look.name;
+        assert!(
+            harness.painted_rect(&look.label("Code")).is_some(),
+            "{name}"
+        );
+        assert!(harness.painted_rect("timed_out").is_some(), "{name}");
+        for left_out in ["Columns sent", "Model", "Params", "Open in SQL editor"] {
+            assert!(
+                harness.painted_rect(&look.label(left_out)).is_none(),
+                "{left_out} {name}"
+            );
+        }
+        assert!(
+            harness
+                .painted_rect(
+                    &look.label("The editor's script and the schema text are not logged.")
+                )
+                .is_some(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn export_sends_the_logs_filter_to_the_save_dialog_in_both_looks() {
     for look in looks() {
@@ -1263,10 +1492,10 @@ fn export_sends_the_logs_filter_to_the_save_dialog_in_both_looks() {
             harness.click("Export…");
         }
         harness.settle();
-        let wanted = tabletist_mcp::LogFilter {
+        let wanted = tabletist_access::LogFilter {
             connection: Some(conn),
             result: Some("ok".into()),
-            ..tabletist_mcp::LogFilter::default()
+            ..tabletist_access::LogFilter::default()
         };
         assert_eq!(
             harness.app.backend.exports.last(),
@@ -1361,7 +1590,7 @@ fn omarchy_shows_the_log_with_l_and_the_agents_log_line() {
 #[test]
 fn in_the_log_view_the_activitys_letters_do_nothing_and_l_is_named() {
     // Worked out, as the backend's start does off the UI thread.
-    crate::endpoint::agent_command();
+    crate::endpoint::command_line();
     let (mut harness, tab) = connected(Look::omarchy());
     allow(&mut harness, tab, AgentAccess::Read);
     harness.app.apply(Action::ShowAgents(tab));
@@ -1390,19 +1619,19 @@ fn a_call_selected_with_j_is_kept_in_sight() {
     });
     let (asked, _) = log_asked(&harness);
     let calls = (0..200)
-        .map(|n| tabletist_mcp::Logged {
+        .map(|n| tabletist_access::Logged {
             id: 1_000 - n,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 at_ms: 1_791_880_982_000,
                 agent: "Claude Code".into(),
                 tool: "run_query".into(),
                 sql: Some(format!("SELECT {n}")),
                 result: "ok".into(),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         })
         .collect();
-    let page = tabletist_mcp::Page {
+    let page = tabletist_access::Page {
         calls,
         total: 200,
         more: false,
@@ -1534,7 +1763,13 @@ fn omarchys_box_sets_what_agents_may_do_from_the_list() {
         Some(crate::model::Dialog::AgentAccess(_))
     ));
     assert!(harness.has("agents · Shop · dev"));
-    // `j` to read, Enter sets it.
+    // `j` to published queries, `j` again to read, Enter sets it.
+    super::tests::type_key(&mut harness, egui::Key::J, "j");
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(crate::model::Dialog::AgentAccess(asked)) if asked.chosen == AgentAccess::Published
+    ));
+    assert!(harness.has("Agents published queries"));
     super::tests::type_key(&mut harness, egui::Key::J, "j");
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     assert!(harness.app.dialog.is_none());
@@ -2507,6 +2742,8 @@ fn an_enter_held_or_shifted_in_the_box_does_nothing_behind_it() {
     let (mut harness, conn) = on_the_list(Look::omarchy());
     let windows = harness.app.tabs.len();
     super::tests::type_key(&mut harness, Key::A, "a");
+    // Past published queries, to read.
+    super::tests::type_key(&mut harness, Key::J, "j");
     super::tests::type_key(&mut harness, Key::J, "j");
     // Shift+Enter is no answer.
     harness.press(Key::Enter, Modifiers::SHIFT);
@@ -2626,4 +2863,63 @@ fn the_held_bar_writes_a_braced_connection_name_as_it_is() {
     );
     harness.settle();
     assert!(harness.has(&said));
+}
+
+/// A connection whose name starts with `-` is named past `--`, so the
+/// command does not read it as an option.
+#[test]
+fn a_name_read_as_an_option_comes_after_the_options() {
+    crate::endpoint::command_line();
+    let command = crate::ui::agents::command_for("-Production", None).unwrap();
+    assert!(command.ends_with(" tables -- -Production"), "{command}");
+    let name = crate::endpoint::shell_argument("-Production · dev").unwrap();
+    let command = crate::ui::agents::command_for("-Production · dev", None).unwrap();
+    assert!(
+        command.ends_with(&format!(" tables -- {name}")),
+        "{command}"
+    );
+    let command = crate::ui::agents::command_for("Production", None).unwrap();
+    assert!(command.ends_with(" tables Production"), "{command}");
+}
+
+/// Where only published queries run, Nobody here gives the command that
+/// lists them, `queries`, and says so: `tables` would list nothing there.
+#[test]
+fn nobody_here_on_published_queries_gives_the_queries_command() {
+    for look in looks() {
+        let (mut harness, tab) = connected(look);
+        harness.app.settings.mcp_enabled = true;
+        allow(&mut harness, tab, AgentAccess::Published);
+        harness.app.apply(Action::ShowAgents(tab));
+        harness.settle();
+        assert_eq!(
+            harness.app.agents_here(tab),
+            Some(AgentsHere::NoneConnected),
+            "{}",
+            look.name
+        );
+        crate::endpoint::command_line();
+        let name = harness.app.agents_name(tab).unwrap();
+        let command = crate::ui::agents::command_for(&name, Some(AgentAccess::Published)).unwrap();
+        assert!(
+            command.ends_with(&format!(
+                " queries {}",
+                crate::endpoint::shell_argument(&name).unwrap()
+            )),
+            "{command}"
+        );
+        harness.settle();
+        assert!(harness.has(&command), "{}", look.name);
+        let tree = harness.settle();
+        assert!(
+            crate::testing::labels(&tree)
+                .iter()
+                .any(|label| label.contains("run the queries you published")),
+            "{}",
+            look.name
+        );
+        harness.click("Copy");
+        harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some(command.as_str()));
+    }
 }

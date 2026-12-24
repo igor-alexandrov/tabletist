@@ -25,7 +25,7 @@ const MAY: [&str; 3] = [
 
 /// The files that are tests and nothing else, or scenes for screenshots: a
 /// test says what the user presses and sees, in its own words.
-const TESTS: [&str; 18] = [
+const TESTS: [&str; 20] = [
     "src/app/keyboard_tests.rs",
     "src/testing.rs",
     "src/shots.rs",
@@ -35,6 +35,7 @@ const TESTS: [&str; 18] = [
     "src/ui/delete_tests.rs",
     "src/ui/duplicate_tests.rs",
     "src/ui/env_tests.rs",
+    "src/ui/explain_button_tests.rs",
     "src/ui/export_tests.rs",
     "src/ui/export_ways_tests.rs",
     "src/ui/help_tests.rs",
@@ -43,6 +44,7 @@ const TESTS: [&str; 18] = [
     "src/ui/keyboard_tests.rs",
     "src/ui/label_tests.rs",
     "src/ui/pane_hints_tests.rs",
+    "src/ui/plan_view_tests.rs",
     "src/ui/start_tests.rs",
 ];
 

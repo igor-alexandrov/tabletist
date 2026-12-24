@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-03 15:47-0500\n"
+"POT-Creation-Date: 2026-12-23 19:53-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -34,13 +34,13 @@ msgid "yesterday"
 msgstr "ontem"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} h ago"
 msgstr "há {n} h"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} min ago"
 msgstr "há {n} min"
@@ -108,7 +108,7 @@ msgid ""
 msgstr ""
 "O servidor parou a consulta após {time} (statement_timeout em {connection})."
 
-#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs src/ui/queries.rs
 #: src/ui/settings/updates.rs
 msgid "Try again"
 msgstr "Tentar novamente"
@@ -140,7 +140,7 @@ msgstr "{done} de {total} linhas"
 msgid "{file} already exists. Nothing was replaced."
 msgstr "{file} já existe. Nada foi substituído."
 
-#: crates/tabletist-core/src/export_sheet.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/plan_view.rs
 #, rust-format
 msgid "{n} byte"
 msgid_plural "{n} bytes"
@@ -148,8 +148,8 @@ msgstr[0] "{n} byte"
 msgstr[1] "{n} bytes"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
+#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -685,7 +685,7 @@ msgid "{n} min {s} s"
 msgstr "{n} min {s} s"
 
 #. Translators: a time in milliseconds.
-#: crates/tabletist-core/src/i18n/numbers.rs
+#: crates/tabletist-core/src/i18n/numbers.rs src/ui/plan_view.rs
 #, rust-format
 msgctxt "duration"
 msgid "{n} ms"
@@ -746,7 +746,8 @@ msgstr "Uma página abaixo na lista da chave estrangeira"
 msgid "A page up in a foreign key's list"
 msgstr "Uma página acima na lista da chave estrangeira"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/help.rs
+#: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
+#: src/ui/help.rs src/ui/settings/assistant.rs src/ui/settings/mod.rs
 msgid "AI assistant"
 msgstr "Assistente de IA"
 
@@ -767,6 +768,10 @@ msgid "Add a column as the label's second part"
 msgstr "Adicionar uma coluna como segunda parte do rótulo"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Add a table to the request"
+msgstr "Adicionar uma tabela ao pedido"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Add files to a Files connection"
 msgstr "Adicionar arquivos a uma conexão de arquivos"
 
@@ -781,6 +786,10 @@ msgstr "Adicionar linha acima"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Add row after the last"
 msgstr "Adicionar linha após a última"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Add the highlighted table"
+msgstr "Adicionar a tabela destacada"
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
@@ -803,7 +812,7 @@ msgstr "Permitir gravações ou executar novamente"
 msgid "Apply large editor"
 msgstr "Aplicar o editor grande"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Ask AI"
 msgstr "Perguntar à IA"
 
@@ -821,14 +830,20 @@ msgstr "Fim do DDL"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/calendar.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/export.rs
-#: src/ui/export_toast.rs src/ui/history.rs src/ui/host_key_prompt.rs
-#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/redis.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
-#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
+#: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
+#: src/ui/host_key_prompt.rs src/ui/notes.rs src/ui/password_prompt.rs
+#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/propose_confirm.rs
+#: src/ui/queries.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr "Cancelar"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel Explain analyze of a write"
+msgstr "Cancelar o Explain analyze de uma gravação"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel a run that changes every row"
@@ -943,8 +958,16 @@ msgid "Close tab"
 msgstr "Fechar aba"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the Explain menu"
+msgstr "Fechar o menu Explain"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Fechar a lista de sugestões"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of what programs may propose"
+msgstr "Fechar a confirmação do que os programas podem propor"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the export"
@@ -985,6 +1008,10 @@ msgstr "Fechar o SQL pendente"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the settings"
 msgstr "Fechar as configurações"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the tables to add"
+msgstr "Fechar a lista de tabelas"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Commit"
@@ -1055,6 +1082,10 @@ msgstr "Copiar os valores das células"
 msgid "Copy column names"
 msgstr "Copiar os nomes das colunas"
 
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "Copy full payload"
+msgstr "Copiar o pedido inteiro"
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy in the highlighted format"
 msgstr "Copiar no formato destacado"
@@ -1080,8 +1111,8 @@ msgid "Copy the JSON line's value"
 msgstr "Copiar o valor da linha JSON"
 
 #: crates/tabletist-core/src/keymap.rs
-msgid "Copy the command that connects an agent"
-msgstr "Copiar o comando que conecta um agente"
+msgid "Copy the command that tries the command line"
+msgstr "Copiar o comando que testa a linha de comando"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the command the settings show: an agent's, or the update's"
@@ -1100,6 +1131,10 @@ msgstr "Copiar o valor da chave"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the pending SQL"
 msgstr "Copiar o SQL pendente"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the plan"
+msgstr "Copiar o plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the selected statement"
@@ -1162,6 +1197,10 @@ msgstr ""
 "Baixar e instalar a versão oferecida, ou reiniciar com ela, nas configurações"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Drop the question"
+msgstr "Descartar a pergunta"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Duplicate connection"
 msgstr "Duplicar conexão"
 
@@ -1196,13 +1235,17 @@ msgstr "Editar a conexão que recusou"
 msgid "Editor"
 msgstr "Editor"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain"
 msgstr "Explain"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain analyze"
 msgstr "Explain analyze"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_ask.rs
+msgid "Explain without running"
+msgstr "Explain sem executar"
 
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
 msgid "Export a table…"
@@ -1253,6 +1296,14 @@ msgid "Filter bar"
 msgstr "Barra de filtro"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Filter by the cell's value"
+msgstr "Filtrar pelo valor da célula"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter out the cell's value"
+msgstr "Excluir o valor da célula pelo filtro"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Filter the connections"
 msgstr "Filtrar as conexões"
 
@@ -1280,13 +1331,17 @@ msgstr "Filtrar os objetos da barra lateral"
 msgid "Filter with a WHERE line"
 msgstr "Filtrar com uma expressão WHERE"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/sidebar.rs
 msgid "Find any object"
 msgstr "Localizar qualquer objeto"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Find the keyboard rows by a key"
 msgstr "Localizar as linhas de atalhos por uma tecla"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "First line of the plan"
+msgstr "Primeira linha do plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Focus results"
@@ -1313,8 +1368,24 @@ msgid "Fold the documents"
 msgstr "Recolher os documentos"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Fold the plan's branch"
+msgstr "Recolher o ramo do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a JSON tree"
 msgstr "Recolher, entrar ou subir em uma árvore JSON"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a plan"
+msgstr "Recolher, entrar ou subir em um plano"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget remembered readings"
+msgstr "Esquecer as interpretações lembradas"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget the API key, in the settings"
+msgstr "Esquecer a chave de API, nas configurações"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -1423,6 +1494,10 @@ msgid "Larger"
 msgstr "Maior"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Last line of the plan"
+msgstr "Última linha do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Leave every column out"
 msgstr "Deixar todas as colunas de fora"
 
@@ -1498,8 +1573,16 @@ msgstr ""
 "arquivos de uma conexão de arquivos"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move in a plan"
+msgstr "Mover-se em um plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move in quick open"
 msgstr "Mover-se na abertura rápida"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move in the Explain menu"
+msgstr "Mover-se no menu Explain"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move in the agents' sessions"
@@ -1615,6 +1698,10 @@ msgid "Next plan tip"
 msgstr "Próxima dica do plano"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next reading"
+msgstr "Próxima interpretação"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Next row in inspector"
 msgstr "Próxima linha no inspetor"
 
@@ -1631,8 +1718,16 @@ msgid "Next tab"
 msgstr "Próxima aba"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next table to add"
+msgstr "Próxima tabela da lista"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Normal mode (vim), as Esc"
 msgstr "Modo normal (vim), como Esc"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open a plan node's details"
+msgstr "Abrir os detalhes de um nó do plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open a recent by its number"
@@ -1665,6 +1760,10 @@ msgstr "Abrir o DDL no editor SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the DDL view"
 msgstr "Abrir a visualização do DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the Explain menu"
+msgstr "Abrir o menu Explain"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the JSON line's menu"
@@ -1771,6 +1870,10 @@ msgid "Pick the export's file in the system's dialog"
 msgstr "Escolher o arquivo da exportação na caixa de diálogo do sistema"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Pick the reading"
+msgstr "Escolher a interpretação"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Previous button of the toast"
 msgstr "Botão anterior da notificação"
 
@@ -1811,6 +1914,10 @@ msgid "Previous part of the window"
 msgstr "Parte anterior da janela"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Previous reading"
+msgstr "Interpretação anterior"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Previous row in inspector"
 msgstr "Linha anterior no inspetor"
 
@@ -1827,12 +1934,20 @@ msgid "Previous tab"
 msgstr "Aba anterior"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Previous table to add"
+msgstr "Tabela anterior da lista"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Prompt"
 msgstr "Perguntas"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Prompts and dialogs"
 msgstr "Perguntas e diálogos"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Publish the saved query"
+msgstr "Publicar a consulta salva"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Put a copy of the yanked row above"
@@ -1937,6 +2052,11 @@ msgstr "Resultados"
 msgid "Review pending SQL"
 msgstr "Revisar o SQL pendente"
 
+#: crates/tabletist-core/src/keymap.rs src/ui/access_review.rs
+#: src/ui/settings/agents.rs
+msgid "Review programmatic access"
+msgstr "Revisar o acesso programático"
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Review the export's SQL"
 msgstr "Revisar o SQL da exportação"
@@ -1950,12 +2070,24 @@ msgid "Run all"
 msgstr "Executar tudo"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Run and roll back, to explain a write"
+msgstr "Executar e fazer rollback, para explicar uma gravação"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Run anyway, when a run changes every row"
 msgstr "Executar mesmo assim, quando a execução altera todas as linhas"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run statement"
 msgstr "Executar instrução"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the highlighted Explain mode"
+msgstr "Executar o modo Explain destacado"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the saved query"
+msgstr "Executar a consulta salva"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run the selected read again"
@@ -1973,6 +2105,10 @@ msgstr "Editor SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Save and connect"
 msgstr "Salvar e conectar"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/queries.rs
+msgid "Save as query"
+msgstr "Salvar como consulta"
 
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
 msgid "Save changes"
@@ -2023,6 +2159,10 @@ msgid "Select the rows of the selection"
 msgstr "Selecionar as linhas da seleção"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Send or stop sending your approved descriptions with Ask"
+msgstr "Enviar ou parar de enviar com o Ask as descrições que você aprovou"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Set DEFAULT"
 msgstr "Definir DEFAULT"
 
@@ -2067,6 +2207,10 @@ msgid "Show the agents' settings"
 msgstr "Mostrar as configurações dos agentes"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Show the changes programs proposed"
+msgstr "Mostrar as alterações propostas por programas"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Show the connection's Agents tab"
 msgstr "Mostrar a aba Agentes da conexão"
 
@@ -2079,6 +2223,14 @@ msgid "Show the next or the previous pane of the settings"
 msgstr "Mostrar o painel seguinte ou anterior das configurações"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan as a tree"
+msgstr "Mostrar o plano como árvore"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan's text"
+msgstr "Mostrar o texto do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Show the rows"
 msgstr "Mostrar as linhas"
 
@@ -2089,6 +2241,10 @@ msgstr "Mostrar no log os detalhes da chamada selecionada ou fechá-los"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the structure"
 msgstr "Mostrar a estrutura"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
+msgstr "Mostrar o que aponta para a linha"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show where the selected agent works"
@@ -2153,9 +2309,13 @@ msgstr "Trocar de banco de dados"
 msgid "Switch tab"
 msgstr "Trocar de aba"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs src/ui/proposals.rs
 msgid "Table"
 msgstr "Tabela"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Take the added table out of the request"
+msgstr "Tirar a tabela adicionada do pedido"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Take the file under the cursor off a Files connection"
@@ -2166,8 +2326,19 @@ msgid "Take the highlighted name"
 msgstr "Usar o nome destacado"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Test the API key, in the settings"
+msgstr "Testar a chave de API, nas configurações"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Test the connection"
 msgstr "Testar a conexão"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid ""
+"Tick the box, approve or reject the proposed change that has the keyboard"
+msgstr ""
+"Marcar a caixa, aprovar ou rejeitar a alteração proposta que está com o "
+"teclado"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Toggle sidebar"
@@ -2186,8 +2357,8 @@ msgid "Tree or flat list"
 msgstr "Árvore ou lista simples"
 
 #: crates/tabletist-core/src/keymap.rs
-msgid "Turn the agent server on"
-msgstr "Ativar o servidor de agentes"
+msgid "Turn programmatic access on"
+msgstr "Ativar o acesso programático"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Unbind the keyboard row's keys"
@@ -2204,6 +2375,10 @@ msgstr "Usar a coluna como rótulo"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Use the server's values"
 msgstr "Usar os valores do servidor"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "What is sent?"
+msgstr "O que é enviado?"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Window and connections"
@@ -2408,6 +2583,13 @@ msgstr[1] "{count} chaves"
 msgid "A quote in the password command is not closed."
 msgstr "Uma aspa no comando da senha não foi fechada."
 
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Add a table programs may propose changes to, or turn proposed changes off."
+msgstr ""
+"Adicione uma tabela em que os programas possam propor alterações, ou "
+"desligue as alterações propostas."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Agente"
@@ -2415,6 +2597,11 @@ msgstr "Agente"
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "Appearance"
 msgstr "Aparência"
+
+#: crates/tabletist-core/src/model.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/keyboard_sheet.rs
+msgid "Changed"
+msgstr "Alterados"
 
 #: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
 #: src/ui/settings/terminal.rs
@@ -2425,8 +2612,12 @@ msgstr "Dados"
 msgid "Environment color"
 msgstr "Cor do ambiente"
 
+#: crates/tabletist-core/src/model.rs
+msgid "Expires after is a number of minutes from 1 to 60."
+msgstr "Expira após é um número de minutos de 1 a 60."
+
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/files.rs
-#: src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/workspace.rs
 msgid "Files"
 msgstr "Arquivos"
 
@@ -2466,10 +2657,32 @@ msgstr "Teclado"
 msgid "Language"
 msgstr "Idioma"
 
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Name the table with its schema, as in public.{name}."
+msgstr "Nomeie a tabela com o esquema, como em public.{name}."
+
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr "Senha"
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Programs may propose changes to at most {n} table."
+msgid_plural "Programs may propose changes to at most {n} tables."
+msgstr[0] "Os programas podem propor alterações em no máximo {n} tabela."
+msgstr[1] "Os programas podem propor alterações em no máximo {n} tabelas."
+
+#: crates/tabletist-core/src/model.rs
+msgid "Programs may propose changes to these tables only as the rules allow."
+msgstr ""
+"Os programas só podem propor alterações nessas tabelas como as regras "
+"permitem."
+
+#: crates/tabletist-core/src/model.rs
+msgid "Rows per proposal is a number from 1 to 100."
+msgstr "Linhas por proposta é um número de 1 a 100."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Running queries"
@@ -2489,10 +2702,22 @@ msgstr "Inicialização"
 msgid "Text"
 msgstr "Texto"
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "The table's name {why}."
+msgstr "O nome da tabela não serve: {why}."
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/mod.rs
 #: src/ui/settings/terminal.rs
 msgid "Theme"
 msgstr "Tema"
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Tick at least one operation for each table programs may propose changes to."
+msgstr ""
+"Marque ao menos uma operação para cada tabela em que os programas podem "
+"propor alterações."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Typing"
@@ -2501,6 +2726,15 @@ msgstr "Digitação"
 #: crates/tabletist-core/src/model.rs src/ui/settings/updates.rs
 msgid "Updates"
 msgstr "Atualizações"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Waiting at once is a number from 1 to 10."
+msgstr "Aguardando ao mesmo tempo é um número de 1 a 10."
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "{table} is listed already."
+msgstr "{table} já está na lista."
 
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
@@ -2664,7 +2898,7 @@ msgstr "O seu gerenciador de pacotes atualiza o Tabletist"
 msgid "-- INSERT --"
 msgstr "-- INSERÇÃO --"
 
-#: src/app.rs
+#: src/app.rs src/ui/totals.rs
 #, rust-format
 msgid "Copied {what}"
 msgstr "Copiado: {what}"
@@ -2696,9 +2930,21 @@ msgstr ""
 "ele faz."
 
 #: src/app.rs
+msgid "SQLite has no Explain analyze"
+msgstr "O SQLite não tem Explain analyze"
+
+#: src/app.rs
+msgid "SQLite has no plan for a PRAGMA: run it with Run"
+msgstr "O SQLite não tem plano para um PRAGMA: execute-o com Executar"
+
+#: src/app.rs
 #, rust-format
 msgid "That's {rows} rows. Export to a file?"
 msgstr "São {rows} linhas. Exportar para um arquivo?"
+
+#: src/app.rs
+msgid "This statement is already an EXPLAIN: run it with Run"
+msgstr "Esta instrução já é um EXPLAIN: execute-a com Executar"
 
 #: src/app.rs
 msgid "column name"
@@ -2726,6 +2972,59 @@ msgstr[1] "instruções"
 #, rust-format
 msgid "{agent} connected to Tabletist"
 msgstr "{agent} se conectou ao Tabletist"
+
+#: src/app.rs
+#, rust-format
+msgid ""
+"{names} changed again since it was shown. Look at what it asks now, then "
+"keep it."
+msgstr ""
+"{names} mudou de novo desde que foi exibida. Veja o que ela pede agora e "
+"depois mantenha."
+
+#: src/app/approvals.rs
+msgid "Another publication is being saved. Publish again once it is."
+msgstr ""
+"Outra publicação está sendo salva. Publique de novo quando ela terminar."
+
+#: src/app/approvals.rs
+msgid ""
+"Could not save the change to programmatic access. What was taken away is "
+"off; what was given is not, until it is saved."
+msgstr ""
+"Não foi possível salvar a mudança no acesso programático. O que foi retirado "
+"já está desligado; o que foi concedido não vale até ser salvo."
+
+#: src/app/approvals.rs
+msgid "Look at what programs would get, then keep it in the review."
+msgstr "Veja o que os programas receberiam e depois mantenha na revisão."
+
+#: src/app/approvals.rs
+msgid ""
+"Programmatic access was changed by another Tabletist. Nothing is given to "
+"programs until you review it again."
+msgstr ""
+"O acesso programático foi alterado por outro Tabletist. Nada é dado aos "
+"programas até você revisá-lo de novo."
+
+#: src/app/approvals.rs
+msgid "Publishing needs the system keyring, which did not answer at the start."
+msgstr ""
+"Publicar precisa do chaveiro do sistema, que não respondeu na inicialização."
+
+#: src/app/approvals.rs
+msgid "That change to programmatic access could not be approved."
+msgstr "Essa mudança no acesso programático não pôde ser aprovada."
+
+#: src/app/approvals.rs
+msgid ""
+"The query changed since its preview. Nothing was published: preview it again."
+msgstr ""
+"A consulta mudou desde a prévia. Nada foi publicado: faça a prévia de novo."
+
+#: src/app/ask.rs
+msgid "Copied the request"
+msgstr "Pedido copiado"
 
 #: src/app/commands.rs
 #, rust-format
@@ -2764,6 +3063,10 @@ msgstr "Nova consulta SQL"
 #: src/app/commands.rs
 msgid "Reload schema"
 msgstr "Recarregar esquema"
+
+#: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr "Reabrir aba fechada"
 
 #: src/app/commands.rs
 msgid "Show row panel"
@@ -2838,6 +3141,224 @@ msgstr ""
 msgid "writes open with {key}, into a read-only tab"
 msgstr "consultas de gravação abrem com {key}, em uma aba somente leitura"
 
+#: src/app/library.rs
+msgid "A saved query cannot be an EXPLAIN."
+msgstr "Uma consulta salva não pode ser um EXPLAIN."
+
+#: src/app/library.rs
+msgid "Cancelled."
+msgstr "Cancelado."
+
+#: src/app/library.rs
+msgid "Could not open the connection."
+msgstr "Não foi possível abrir a conexão."
+
+#: src/app/library.rs
+#, rust-format
+msgid "Give this column a name with AS: {label}"
+msgstr "Dê um nome a esta coluna com AS: {label}"
+
+#: src/app/library.rs
+#, rust-format
+msgid "No placeholder uses {names}. Point a placeholder at it, or remove it."
+msgstr "Nenhum marcador usa {names}. Aponte um marcador para ele ou remova-o."
+
+#: src/app/library.rs
+msgid ""
+"Not deleted: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+"Não excluído: a biblioteca de consultas não pôde ser lida, então a versão "
+"salva em outro lugar não pôde ser mostrada."
+
+#: src/app/library.rs
+msgid ""
+"Not saved: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+"Não salvo: a biblioteca de consultas não pôde ser lida, então a versão salva "
+"em outro lugar não pôde ser mostrada."
+
+#: src/app/library.rs
+msgid "Nothing was published."
+msgstr "Nada foi publicado."
+
+#: src/app/library.rs src/ui/queries.rs
+msgid "Preview it as programs first."
+msgstr "Primeiro, veja a prévia como os programas."
+
+#: src/app/library.rs
+msgid ""
+"Programs cannot use this connection: its policy or its target does not read."
+msgstr ""
+"Os programas não podem usar esta conexão: a política ou o destino dela não "
+"pôde ser lido."
+
+#: src/app/library.rs
+#, rust-format
+msgid "Programs' runs would refuse this statement: {why}"
+msgstr "As execuções dos programas recusariam esta instrução: {why}"
+
+#: src/app/library.rs
+msgid "Programs' runs would take this statement."
+msgstr "As execuções dos programas aceitariam esta instrução."
+
+#: src/app/library.rs
+msgid "Save the query before you publish it."
+msgstr "Salve a consulta antes de publicá-la."
+
+#: src/app/library.rs
+msgid ""
+"Saved as it was when you pressed Save. What you changed since is not saved "
+"yet."
+msgstr ""
+"Salvo como estava quando você clicou em Salvar. O que você mudou depois "
+"ainda não foi salvo."
+
+#: src/app/library.rs
+msgid "Saved."
+msgstr "Salvo."
+
+#: src/app/library.rs
+msgid "The connection changed since the preview. Preview it again."
+msgstr "A conexão mudou desde a prévia. Faça a prévia de novo."
+
+#: src/app/library.rs
+msgid "The connection is closed."
+msgstr "A conexão está fechada."
+
+#: src/app/library.rs
+msgid "The connection is no longer saved."
+msgstr "A conexão não está mais salva."
+
+#: src/app/library.rs
+msgid "The database refused or failed the query."
+msgstr "O banco de dados recusou a consulta ou falhou ao executá-la."
+
+#: src/app/library.rs
+msgid ""
+"The keyring has no password for this connection. Save its password again, "
+"then run it."
+msgstr ""
+"O chaveiro não tem senha para esta conexão. Salve a senha de novo e depois "
+"execute a consulta."
+
+#: src/app/library.rs
+msgid "The query changed since the preview. Preview it again."
+msgstr "A consulta mudou desde a prévia. Faça a prévia de novo."
+
+#: src/app/library.rs
+msgid "The query changed since this form opened. Close it and open it again."
+msgstr ""
+"A consulta mudou desde que este formulário abriu. Feche-o e abra de novo."
+
+#: src/app/library.rs
+msgid "The query changed since this review opened. Close it and open it again."
+msgstr "A consulta mudou desde que esta revisão abriu. Feche-a e abra de novo."
+
+#: src/app/library.rs
+msgid "The query took longer than its time limit."
+msgstr "A consulta demorou mais que o limite de tempo."
+
+#: src/app/library.rs
+msgid "The query was not deleted: its publication could not be withdrawn."
+msgstr ""
+"A consulta não foi excluída: não foi possível retirar a publicação dela."
+
+#: src/app/library.rs
+msgid ""
+"The statement changed while it was being saved. Nothing was saved: save it "
+"again."
+msgstr "A instrução mudou enquanto era salva. Nada foi salvo: salve-a de novo."
+
+#: src/app/library.rs
+msgid "The statement's placeholders changed: check the parameters, then save."
+msgstr ""
+"Os marcadores da instrução mudaram: confira os parâmetros e depois salve."
+
+#: src/app/library.rs
+msgid ""
+"The system keyring did not give this connection's password: it may be "
+"locked. Unlock it, then run the query again."
+msgstr ""
+"O chaveiro do sistema não forneceu a senha desta conexão: ele pode estar "
+"bloqueado. Desbloqueie-o e execute a consulta de novo."
+
+#: src/app/library.rs
+msgid ""
+"This connection asks for its password each time, and a saved query runs on a "
+"session of its own, which has none. Keep its password in the keyring to run "
+"it here."
+msgstr ""
+"Esta conexão pede a senha a cada vez, e uma consulta salva roda numa sessão "
+"própria, que não tem senha. Guarde a senha no chaveiro para executá-la aqui."
+
+#: src/app/library.rs
+msgid "This connection runs no SQL."
+msgstr "Esta conexão não executa SQL."
+
+#: src/app/library.rs
+msgid "This query belongs to another connection."
+msgstr "Esta consulta pertence a outra conexão."
+
+#: src/app/library.rs
+msgid ""
+"This query was saved for another database than the one its connection opens. "
+"Programs, and runs from here, use the connection's own database."
+msgstr ""
+"Esta consulta foi salva para outro banco de dados, não o que a conexão abre. "
+"Os programas, e as execuções daqui, usam o banco de dados da própria conexão."
+
+#: src/app/library.rs
+msgid ""
+"What programs get of this connection changed since this review opened. Close "
+"it and open it again."
+msgstr ""
+"O que os programas recebem desta conexão mudou desde que esta revisão abriu. "
+"Feche-a e abra de novo."
+
+#: src/app/library.rs
+msgid ""
+"What programs may do on this connection changed since the preview. Preview "
+"it again."
+msgstr ""
+"O que os programas podem fazer nesta conexão mudou desde a prévia. Faça a "
+"prévia de novo."
+
+#: src/app/library.rs
+msgid ""
+"What programs may not read of this connection cannot be kept on its engine, "
+"so programs read nothing of it."
+msgstr ""
+"O mecanismo desta conexão não consegue manter o que os programas não podem "
+"ler, então os programas não leem nada dela."
+
+#: src/app/library.rs
+#, rust-format
+msgid "{name} · revision {n}"
+msgstr "{name} · revisão {n}"
+
+#: src/app/library.rs src/ui/queries_tests.rs
+#, rust-format
+msgid "{name} · revision {n} · not offered: the connection is Off for programs"
+msgstr ""
+"{name} · revisão {n} · não oferecida: a conexão está desligada para programas"
+
+#: src/app/notes.rs
+msgid "Guidance"
+msgstr "Orientação"
+
+#: src/app/notes.rs
+msgid "The description is no longer there: nothing was shared."
+msgstr "A descrição não existe mais: nada foi compartilhado."
+
+#: src/app/proposals.rs
+#, rust-format
+msgid "Approved a proposed change ({n} row)"
+msgid_plural "Approved a proposed change ({n} rows)"
+msgstr[0] "Alteração proposta aprovada ({n} linha)"
+msgstr[1] "Alteração proposta aprovada ({n} linhas)"
+
 #: src/app/quick_open.rs
 #, rust-format
 msgid "Cancel copying {name}"
@@ -2855,6 +3376,13 @@ msgstr "Chave copiada"
 #: src/app/redis.rs
 msgid "Value copied"
 msgstr "Valor copiado"
+
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
+msgstr ""
+"A Consulta {n} tem mais de 1 MB: não será mantida quando o Tabletist for "
+"encerrado."
 
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
@@ -2891,8 +3419,7 @@ msgid "Close Tab"
 msgstr "Fechar aba"
 
 #: src/menu.rs src/ui/agents.rs src/ui/copy_as.rs src/ui/ddl.rs
-#: src/ui/row_panel.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates.rs
+#: src/ui/row_panel.rs src/ui/settings/updates.rs
 msgid "Copy"
 msgstr "Copiar"
 
@@ -2921,7 +3448,7 @@ msgid "Export a Table…"
 msgstr "Exportar uma tabela…"
 
 #: src/menu.rs src/ui/connect_dialog/mod.rs src/ui/export.rs
-#: src/ui/structure.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/structure.rs src/ui/workspace.rs
 msgid "File"
 msgstr "Arquivo"
 
@@ -3014,6 +3541,10 @@ msgid "Reload Schema"
 msgstr "Recarregar esquema"
 
 #: src/menu.rs
+msgid "Reopen Closed Tab"
+msgstr "Reabrir aba fechada"
+
+#: src/menu.rs
 msgid "Review Pending SQL"
 msgstr "Revisar SQL pendente"
 
@@ -3057,11 +3588,11 @@ msgstr "Trocar banco de dados"
 msgid "Tabletist"
 msgstr "Tabletist"
 
-#: src/menu.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr "Desfazer"
 
-#: src/menu.rs src/ui/data_view.rs
+#: src/menu.rs src/ui/data_view.rs src/ui/plan_view.rs
 msgid "View"
 msgstr "Visualização"
 
@@ -3074,8 +3605,8 @@ msgid "Zoom"
 msgstr "Zoom"
 
 #: src/ui/about.rs src/ui/connect_dialog/sheet.rs src/ui/help.rs
-#: src/ui/object_tabs.rs src/ui/redis.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/object_tabs.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "Close"
 msgstr "Fechar"
 
@@ -3095,6 +3626,162 @@ msgstr "Ícone do Tabletist"
 msgid "Version"
 msgstr "Versão"
 
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Approved: {target}"
+msgstr "Aprovado: {target}"
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Hidden: {tables}"
+msgstr "Ocultas: {tables}"
+
+#: src/ui/access_review.rs src/ui/mod.rs src/ui/settings/mod.rs
+#: src/ui/settings/sheet.rs
+msgid "Keep"
+msgstr "Manter"
+
+#: src/ui/access_review.rs
+msgid "Keep all"
+msgstr "Manter tudo"
+
+#: src/ui/access_review.rs src/ui/settings/updates.rs
+msgid "Later"
+msgstr "Mais tarde"
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Masked: {columns}"
+msgstr "Mascaradas: {columns}"
+
+#: src/ui/access_review.rs
+msgid "Needs its own confirmation: Keep all does not keep it."
+msgstr "Precisa de uma confirmação própria: Manter tudo não o mantém."
+
+#: src/ui/access_review.rs
+msgid "Nothing is waiting for your approval."
+msgstr "Nada aguarda a sua aprovação."
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Now: {target}"
+msgstr "Agora: {target}"
+
+#: src/ui/access_review.rs
+msgid "Programmatic access is turned on."
+msgstr "O acesso programático está ligado."
+
+#: src/ui/access_review.rs
+msgid "Programs may propose changes only once you confirm them here."
+msgstr ""
+"Os programas só podem propor alterações depois que você confirmar aqui."
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs src/ui/workspace.rs
+msgid "Published queries"
+msgstr "Consultas publicadas"
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs
+msgid "Read"
+msgstr "Leitura"
+
+#: src/ui/access_review.rs
+msgid "Review…"
+msgstr "Revisar…"
+
+#: src/ui/access_review.rs
+msgid "SSH agent"
+msgstr "agente SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH key file from the SSH config"
+msgstr "arquivo de chave SSH da configuração SSH"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "SSH key file {path}"
+msgstr "arquivo de chave SSH {path}"
+
+#: src/ui/access_review.rs src/ui/connect_dialog/mod.rs src/ui/picker.rs
+msgid "SSH password"
+msgstr "Senha SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH secret asked each time"
+msgstr "segredo SSH pedido a cada vez"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from a command"
+msgstr "segredo SSH de um comando"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from the keyring"
+msgstr "segredo SSH do chaveiro"
+
+#: src/ui/access_review.rs
+msgid ""
+"Tabletist's files give programs more than this computer approved. Until you "
+"keep it, programs get none of it."
+msgstr ""
+"Os arquivos do Tabletist dão aos programas mais do que este computador "
+"aprovou. Até você manter, os programas não recebem nada disso."
+
+#: src/ui/access_review.rs
+msgid "Turn off"
+msgstr "Desligar"
+
+#: src/ui/access_review.rs
+msgid ""
+"a file named by a relative path, which programs are never given: give its "
+"full path"
+msgstr ""
+"um arquivo indicado por um caminho relativo, que nunca é dado a programas: "
+"informe o caminho completo"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "attaches {name}: {target}"
+msgstr "anexa {name}: {target}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "every table but {tables}"
+msgstr "todas as tabelas, exceto {tables}"
+
+#: src/ui/access_review.rs
+msgid "no saved connection"
+msgstr "nenhuma conexão salva"
+
+#: src/ui/access_review.rs
+msgid "password asked each time"
+msgstr "senha pedida a cada vez"
+
+#: src/ui/access_review.rs
+msgid "password from a command"
+msgstr "senha de um comando"
+
+#: src/ui/access_review.rs
+msgid "password from the keyring"
+msgstr "senha do chaveiro"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "through SSH {host}"
+msgstr "via SSH {host}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{name} · Proposed changes"
+msgstr "{name} · Alterações propostas"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{n} row, {secs} s"
+msgid_plural "{n} rows, {secs} s"
+msgstr[0] "{n} linha, {secs} s"
+msgstr[1] "{n} linhas, {secs} s"
+
 #: src/ui/agent_access.rs src/ui/picker.rs
 #, rust-format
 msgid "Agents {level}"
@@ -3113,6 +3800,10 @@ msgid "opens this"
 msgstr "abre isto"
 
 #: src/ui/agent_access.rs
+msgid "published queries"
+msgstr "consultas publicadas"
+
+#: src/ui/agent_access.rs
 msgid "read"
 msgstr "leitura"
 
@@ -3125,7 +3816,6 @@ msgstr[1] " e mais {n}"
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
-#: src/ui/settings/terminal.rs
 msgid "Access"
 msgstr "Acesso"
 
@@ -3138,18 +3828,13 @@ msgid "Activity"
 msgstr "Atividade"
 
 #: src/ui/agents.rs
-#, rust-format
-msgid "Agents can't use {connection}"
-msgstr "Os agentes não podem usar {connection}"
+msgid "Agent instructions…"
+msgstr "Instruções para agentes…"
 
 #: src/ui/agents.rs
 #, rust-format
-msgid ""
-"Agents like Claude Code can read this database. Connect one with this "
-"command, then ask it about {name}."
-msgstr ""
-"Agentes como o Claude Code podem ler este banco de dados. Conecte um com "
-"este comando e pergunte a ele sobre {name}."
+msgid "Agents can't use {connection}"
+msgstr "Os agentes não podem usar {connection}"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3185,6 +3870,10 @@ msgid "Code"
 msgstr "Código"
 
 #: src/ui/agents.rs
+msgid "Columns sent"
+msgstr "Colunas enviadas"
+
+#: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
 msgid "Connection"
 msgstr "Conexão"
 
@@ -3201,6 +3890,10 @@ msgid "Elsewhere"
 msgstr "Em outras conexões"
 
 #: src/ui/agents.rs
+msgid "Found"
+msgstr "Encontrado"
+
+#: src/ui/agents.rs
 msgid "Its connection was deleted."
 msgstr "A conexão foi excluída."
 
@@ -3212,9 +3905,22 @@ msgstr "Listou"
 msgid "Log"
 msgstr "Log"
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs
+msgid "MCP (legacy)"
+msgstr "MCP (legado)"
+
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/propose_confirm.rs
 msgid "Masked"
 msgstr "Mascaradas"
+
+#: src/ui/agents.rs src/ui/settings/assistant.rs
+#: src/ui/settings/assistant_terminal.rs
+msgid "Model"
+msgstr "Modelo"
+
+#: src/ui/agents.rs
+msgid "Names beside"
+msgstr "Nomes de outras tabelas"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3247,7 +3953,8 @@ msgstr "Nenhuma chamada para exportar."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr "Desativado"
 
@@ -3260,12 +3967,12 @@ msgid "Open in SQL editor"
 msgstr "Abrir no editor SQL"
 
 #: src/ui/agents.rs
-msgid "Other agents…"
-msgstr "Outros agentes…"
-
-#: src/ui/agents.rs
 msgid "Params"
 msgstr "Parâmetros"
+
+#: src/ui/agents.rs src/ui/settings/cli_test.rs
+msgid "Programmatic access is off"
+msgstr "O acesso programático está desativado"
 
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
@@ -3273,12 +3980,17 @@ msgid "Project"
 msgstr "Projeto"
 
 #: src/ui/agents.rs
+msgid "Proposals"
+msgstr "Propostas"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Proposals ({n})"
+msgstr "Propostas ({n})"
+
+#: src/ui/agents.rs
 msgid "Ran as"
 msgstr "Executada como"
-
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/picker.rs
-msgid "Read"
-msgstr "Leitura"
 
 #: src/ui/agents.rs
 msgid "Reading the log…"
@@ -3297,6 +4009,7 @@ msgid "Returned"
 msgstr "Retornou"
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/export.rs src/ui/history.rs
+#: src/ui/plan_view.rs
 msgid "Rows"
 msgstr "Linhas"
 
@@ -3310,8 +4023,33 @@ msgid "Runs as {environment}"
 msgstr "Executa como {environment}"
 
 #: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents read this database with the tabletist command "
+"line. Try this in a terminal, then ask your agent about {name}."
+msgstr ""
+"Scripts e agentes de programação leem este banco de dados com a linha de "
+"comando tabletist. Experimente isto num terminal e depois pergunte ao seu "
+"agente sobre {name}."
+
+#: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents run the queries you published on this database "
+"with the tabletist command line, and nothing else. Try this in a terminal, "
+"then ask your agent about {name}."
+msgstr ""
+"Scripts e agentes de programação executam neste banco de dados, com a linha "
+"de comando tabletist, só as consultas que você publicou. Experimente isto "
+"num terminal e depois pergunte ao seu agente sobre {name}."
+
+#: src/ui/agents.rs
 msgid "Search requests…"
 msgstr "Pesquisar solicitações…"
+
+#: src/ui/agents.rs
+msgid "Searched for"
+msgstr "Pesquisado"
 
 #: src/ui/agents.rs
 msgid "Server: off"
@@ -3349,13 +4087,13 @@ msgstr[0] "{n} agente parado. O acesso agora está Desativado para {name}."
 msgstr[1] "{n} agentes parados. O acesso agora está Desativado para {name}."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
-#: src/ui/quick_open.rs src/ui/start.rs
+#: src/ui/propose_confirm.rs src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr "Tabelas"
 
 #: src/ui/agents.rs
-msgid "The agent server is off"
-msgstr "O servidor de agentes está desativado"
+msgid "The editor's script and the schema text are not logged."
+msgstr "O script do editor e o texto do esquema não são registrados."
 
 #: src/ui/agents.rs
 msgid "The log could not be read:"
@@ -3369,6 +4107,10 @@ msgstr "Esta conexão"
 msgid "Time"
 msgstr "Hora"
 
+#: src/ui/agents.rs
+msgid "Tokens"
+msgstr "Tokens"
+
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Took"
 msgstr "Duração"
@@ -3379,15 +4121,21 @@ msgstr "Ferramenta"
 
 #: src/ui/agents.rs
 msgid ""
-"Turn it on to let agents like Claude Code use the connections you allow. It "
-"runs only while Tabletist is open, on this computer."
+"Turn it on to let scripts and coding agents read the connections you allow "
+"with the tabletist command line. It runs only while Tabletist is open, on "
+"this computer."
 msgstr ""
-"Ative-o para que agentes como o Claude Code usem as conexões que você "
-"permitir. Ele só funciona enquanto o Tabletist está aberto, neste computador."
+"Ative-o para que scripts e agentes de programação leiam as conexões que você "
+"permitir com a linha de comando tabletist. Ele funciona só enquanto o "
+"Tabletist está aberto, neste computador."
 
 #: src/ui/agents.rs
 msgid "Turn on"
 msgstr "Ativar"
+
+#: src/ui/agents.rs
+msgid "Via"
+msgstr "Via"
 
 #: src/ui/agents.rs
 msgid "Why"
@@ -3419,6 +4167,10 @@ msgid "closes, and keeps them"
 msgstr "fecha e os mantém"
 
 #: src/ui/agents.rs
+msgid "command line"
+msgstr "linha de comando"
+
+#: src/ui/agents.rs
 #, rust-format
 msgid "connected {time}"
 msgstr "conectado às {time}"
@@ -3434,7 +4186,9 @@ msgid_plural "cut in the log, of {n} bytes"
 msgstr[0] "cortado no log, de {n} byte"
 msgstr[1] "cortado no log, de {n} bytes"
 
-#: src/ui/agents.rs src/ui/workspace.rs
+#. Translators: a key hint, what Enter does on a
+#. plan's node: opens its details.
+#: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
 msgid "details"
 msgstr "detalhes"
 
@@ -3529,6 +4283,13 @@ msgstr "tempo esgotado"
 msgid "{agent} on {connection}"
 msgstr "{agent} em {connection}"
 
+#. Translators: the tokens a request to the assistant sent and got
+#. back: "912 in · 204 out".
+#: src/ui/agents.rs
+#, rust-format
+msgid "{in} in · {out} out"
+msgstr "{in} de entrada · {out} de saída"
+
 #: src/ui/agents.rs
 #, rust-format
 msgid "{key} shows"
@@ -3576,6 +4337,20 @@ msgstr[1] "{n} conexões"
 
 #: src/ui/agents.rs
 #, rust-format
+msgid "{n} match"
+msgid_plural "{n} matches"
+msgstr[0] "{n} resultado"
+msgstr[1] "{n} resultados"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} schema"
+msgid_plural "{n} schemas"
+msgstr[0] "{n} esquema"
+msgstr[1] "{n} esquemas"
+
+#: src/ui/agents.rs src/ui/ask.rs
+#, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
 msgstr[0] "{n} tabela"
@@ -3592,6 +4367,649 @@ msgstr[1] "{n} tabelas descritas"
 #, rust-format
 msgid "{what} returned"
 msgstr "retornou {what}"
+
+#. Translators: after an assumption's chip, a reading the person
+#. picked before and the app remembers for the connection.
+#: src/ui/ask.rs
+msgid " · remembered"
+msgstr " · lembrada"
+
+#. Translators: {phrase} is a few words of the person's request,
+#. {reading} the column or condition they were read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "\"{phrase}\" → {reading}"
+msgstr "“{phrase}” → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] "+ cerca de {n} nome de tabela"
+msgstr[1] "+ cerca de {n} nomes de tabelas"
+
+#: src/ui/ask.rs
+msgid "+ table"
+msgstr "+ tabela"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ {n} table name"
+msgid_plural "+ {n} table names"
+msgstr[0] "+ {n} nome de tabela"
+msgstr[1] "+ {n} nomes de tabelas"
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr "Aceitar"
+
+#: src/ui/ask.rs
+msgid "Accept and run"
+msgstr "Aceitar e executar"
+
+#: src/ui/ask.rs
+msgid ""
+"Add your Anthropic API key. Your request, the editor's script and the schema "
+"are sent, never rows of your tables. OpenAI and local models are coming soon."
+msgstr ""
+"Adicione a sua chave de API da Anthropic. São enviados o seu pedido, o "
+"script do editor e o esquema, nunca as linhas das suas tabelas. OpenAI e "
+"modelos locais chegam em breve."
+
+#. Translators: {model} is the AI model's name, such as
+#. claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Anthropic · {model}"
+msgstr "Anthropic · {model}"
+
+#: src/ui/ask.rs
+msgid "Assumed"
+msgstr "Suposições"
+
+#: src/ui/ask.rs
+msgid "Claude · your API key"
+msgstr "Claude · sua chave de API"
+
+#. Translators: {tables} is a list of tables, each with how many
+#. of its columns go: book_covers (6), publishers (4).
+#: src/ui/ask.rs
+#, rust-format
+msgid "Columns of {tables}"
+msgstr "Colunas de {tables}"
+
+#: src/ui/ask.rs
+msgid "Connect an AI provider to write queries in plain language"
+msgstr "Conecte um provedor de IA para escrever consultas em linguagem natural"
+
+#: src/ui/ask.rs
+msgid "Context"
+msgstr "Contexto"
+
+#: src/ui/ask.rs
+msgid "Continue"
+msgstr "Continuar"
+
+#: src/ui/ask.rs
+msgid "Describe the query you want…"
+msgstr "Descreva a consulta que você quer…"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "Discard"
+msgstr "Descartar"
+
+#: src/ui/ask.rs
+msgid "Explain and the plan tree work without AI."
+msgstr "O Explain e a árvore do plano funcionam sem IA."
+
+#: src/ui/ask.rs
+msgid "Forget"
+msgstr "Esquecer"
+
+#: src/ui/ask.rs
+msgid "Forget this reading"
+msgstr "Esquecer esta interpretação"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Forget this reading for {connection}"
+msgstr "Esquecer esta interpretação para {connection}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Hidden from agents: {tables} · left out"
+msgstr "Ocultas dos agentes: {tables} · ficam de fora"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Left out, too long to send: {items}"
+msgstr "Deixado de fora, longo demais para enviar: {items}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Masked: {columns} · name and type only, never values"
+msgstr "Mascaradas: {columns} · só nome e tipo, nunca valores"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Names of {n} other table"
+msgid_plural "Names of {n} other tables"
+msgstr[0] "Nome de {n} outra tabela"
+msgstr[1] "Nomes de {n} outras tabelas"
+
+#: src/ui/ask.rs
+msgid "No table holds that"
+msgstr "Nenhuma tabela corresponde"
+
+#: src/ui/ask.rs
+msgid "Not now"
+msgstr "Agora não"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Published query: {items} · no SQL"
+msgstr "Consulta publicada: {items} · sem SQL"
+
+#: src/ui/ask.rs
+msgid "Reading the schema…"
+msgstr "Lendo o esquema…"
+
+#: src/ui/ask.rs
+msgid "Refine the suggested statement"
+msgstr "Refinar a instrução sugerida"
+
+#: src/ui/ask.rs
+msgid "Refine…"
+msgstr "Refinar…"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered for {connection}"
+msgstr "Lembrada para {connection}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered readings: {n}"
+msgid_plural "Remembered readings: {n}"
+msgstr[0] "Interpretações lembradas: {n}"
+msgstr[1] "Interpretações lembradas: {n}"
+
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "Remove {name}"
+msgstr "Remover {name}"
+
+#: src/ui/ask.rs
+msgid "Rows, column stats, results, credentials, host · never"
+msgstr "Linhas, estatísticas de colunas, resultados, credenciais, host · nunca"
+
+#: src/ui/ask.rs
+msgid "Send my approved descriptions and published queries with Ask"
+msgstr "Enviar com o Ask minhas descrições aprovadas e consultas publicadas"
+
+#: src/ui/ask.rs
+msgid "Set up AI…"
+msgstr "Configurar IA…"
+
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+msgid "Table to add"
+msgstr "Tabela a adicionar"
+
+#: src/ui/ask.rs
+msgid "The API key could not be read."
+msgstr "Não foi possível ler a chave de API."
+
+#: src/ui/ask.rs
+msgid "The answer could not be read."
+msgstr "Não foi possível ler a resposta."
+
+#: src/ui/ask.rs
+msgid "The answer was cut off before it was finished."
+msgstr "A resposta foi cortada antes de terminar."
+
+#: src/ui/ask.rs
+msgid "The assistant declined this request."
+msgstr "O assistente recusou este pedido."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "The editor's script · {n} line"
+msgid_plural "The editor's script · {n} lines"
+msgstr[0] "O script do editor · {n} linha"
+msgstr[1] "O script do editor · {n} linhas"
+
+#: src/ui/ask.rs
+msgid "The provider answered with an error."
+msgstr "O provedor respondeu com um erro."
+
+#: src/ui/ask.rs
+msgid "The provider could not be reached."
+msgstr "Não foi possível alcançar o provedor."
+
+#: src/ui/ask.rs
+msgid "The provider did not answer in time."
+msgstr "O provedor não respondeu a tempo."
+
+#: src/ui/ask.rs
+msgid "The provider refused the API key."
+msgstr "O provedor recusou a chave de API."
+
+#: src/ui/ask.rs
+msgid "The provider's rate limit was reached. Try again in a moment."
+msgstr ""
+"O limite de requisições do provedor foi atingido. Tente de novo em instantes."
+
+#: src/ui/ask.rs
+msgid "The saved query's SQL · never"
+msgstr "O SQL da consulta salva · nunca"
+
+#: src/ui/ask.rs
+msgid "The tables' schema could not be read."
+msgstr "Não foi possível ler o esquema das tabelas."
+
+#: src/ui/ask.rs
+msgid "This request will send"
+msgstr "Este pedido vai enviar"
+
+#: src/ui/ask.rs
+msgid "This statement changes data. Accept it, then run it yourself."
+msgstr "Esta instrução altera dados. Aceite e depois execute você mesmo."
+
+#: src/ui/ask.rs
+msgid ""
+"What Ask may send changed while the request waited, so nothing was sent. "
+"Send it again to send what is allowed now."
+msgstr ""
+"O que o Ask pode enviar mudou enquanto o pedido esperava, então nada foi "
+"enviado. Envie de novo para enviar o que é permitido agora."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Your description: {items}"
+msgstr "Sua descrição: {items}"
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · none bear on this request"
+msgstr ""
+"Suas descrições e consultas publicadas · nenhuma tem a ver com este pedido"
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · off"
+msgstr "Suas descrições e consultas publicadas · desligado"
+
+#: src/ui/ask.rs
+msgid "Your request"
+msgstr "Seu pedido"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept"
+msgstr "aceitar"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept + run"
+msgstr "aceitar + executar"
+
+#: src/ui/ask.rs
+msgid "add"
+msgstr "adicionar"
+
+#: src/ui/ask.rs
+msgid "add table"
+msgstr "adicionar tabela"
+
+#: src/ui/ask.rs
+msgid ""
+"add your anthropic key in settings › ai assistant. your request, the "
+"editor's script and the schema are sent, never rows of your tables."
+msgstr ""
+"adicione a sua chave da anthropic em configurações › assistente de ia. são "
+"enviados o seu pedido, o script do editor e o esquema, nunca as linhas das "
+"suas tabelas."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "asking… {esc} cancel"
+msgstr "perguntando… {esc} cancelar"
+
+#. Translators: {phrase} is a few words of the person's
+#. request, {reading} the column or condition they were
+#. read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {phrase} → {reading}"
+msgstr "suposição: {phrase} → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {reading}"
+msgstr "suposição: {reading}"
+
+#: src/ui/ask.rs src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
+msgid "back"
+msgstr "voltar"
+
+#: src/ui/ask.rs
+msgid "back to ask>"
+msgstr "voltar ao ask>"
+
+#. Translators: a key hint, j/k move between the readings the
+#. AI assistant offers.
+#: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+msgid "choose"
+msgstr "selecionar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "columns of {tables}"
+msgstr "colunas de {tables}"
+
+#: src/ui/ask.rs
+msgid "continue"
+msgstr "continuar"
+
+#: src/ui/ask.rs
+msgid "copy full payload"
+msgstr "copiar o pedido inteiro"
+
+#. Translators: marks a description or a query description cut to fit
+#. what one request sends: orders (cut).
+#: src/ui/ask.rs
+msgid "cut"
+msgstr "cortada"
+
+#. Translators: a key hint, Esc drops the question the AI
+#. assistant asked.
+#: src/ui/ask.rs
+msgctxt "a question"
+msgid "drop"
+msgstr "descartar"
+
+#. Translators: a key hint, what Esc does to a statement the AI
+#. assistant suggested: takes it out of the script.
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "drop"
+msgstr "descartar"
+
+#: src/ui/ask.rs
+msgid "forget readings"
+msgstr "esquecer interpretações"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "guess: {reading} · values are not sent, check it"
+msgstr "palpite: {reading} · os valores não são enviados, confira"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "hidden from agents: {tables} · left out"
+msgstr "ocultas dos agentes: {tables} · ficam de fora"
+
+#: src/ui/ask.rs
+msgid "hidden tables and masked values are never sent"
+msgstr "tabelas ocultas e valores mascarados nunca são enviados"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid ""
+"hidden tables are not listed. an added table goes first and stays for this "
+"tab's next requests until ask> closes; {remove} in what is sent takes the "
+"last one added out."
+msgstr ""
+"tabelas ocultas não aparecem na lista. uma tabela adicionada vai primeiro e "
+"fica para os próximos pedidos desta aba até ask> fechar; {remove} em o que é "
+"enviado tira a última adicionada."
+
+#: src/ui/ask.rs
+msgid "in context"
+msgstr "no contexto"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "left out, too long to send: {items}"
+msgstr "deixado de fora, longo demais para enviar: {items}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "masked: {columns} · name and type only"
+msgstr "mascaradas: {columns} · só nome e tipo"
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/ask.rs src/ui/explain_button.rs src/ui/group_list.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/plan_view.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr "mover"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "names of {n} other table"
+msgid_plural "names of {n} other tables"
+msgstr[0] "nome de {n} outra tabela"
+msgstr[1] "nomes de {n} outras tabelas"
+
+#: src/ui/ask.rs
+msgid "no ai provider yet"
+msgstr "nenhum provedor de ia ainda"
+
+#: src/ui/ask.rs
+msgid "no table holds that"
+msgstr "nenhuma tabela corresponde"
+
+#: src/ui/ask.rs
+msgid "not now"
+msgstr "agora não"
+
+#: src/ui/ask.rs
+msgid "open settings"
+msgstr "abrir configurações"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "published query: {items} · no sql"
+msgstr "consulta publicada: {items} · sem sql"
+
+#: src/ui/ask.rs
+msgid "reading the schema…"
+msgstr "lendo o esquema…"
+
+#: src/ui/ask.rs
+msgid "refine"
+msgstr "refinar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "remembered readings: {n}"
+msgid_plural "remembered readings: {n}"
+msgstr[0] "interpretações lembradas: {n}"
+msgstr[1] "interpretações lembradas: {n}"
+
+#: src/ui/ask.rs
+msgid "rows, column stats, results, credentials, host · never"
+msgstr "linhas, estatísticas de colunas, resultados, credenciais, host · nunca"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "schema of {n} table"
+msgid_plural "schema of {n} tables"
+msgstr[0] "esquema de {n} tabela"
+msgstr[1] "esquema de {n} tabelas"
+
+#: src/ui/ask.rs
+msgid "schema only"
+msgstr "só o esquema"
+
+#: src/ui/ask.rs
+msgid "send descriptions"
+msgstr "enviar descrições"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "sent: {what} · {tokens} tokens"
+msgstr "enviado: {what} · {tokens} tokens"
+
+#: src/ui/ask.rs
+msgid "stop sending descriptions"
+msgstr "parar de enviar descrições"
+
+#: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "table"
+msgstr "tabela"
+
+#. Translators: a key hint: takes the table the person
+#. added last out of the request again.
+#: src/ui/ask.rs
+#, rust-format
+msgid "take out {name}"
+msgstr "tirar {name}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "the editor's script · {n} line"
+msgid_plural "the editor's script · {n} lines"
+msgstr[0] "o script do editor · {n} linha"
+msgstr[1] "o script do editor · {n} linhas"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "the pick is remembered for {connection}"
+msgstr "a escolha é lembrada para {connection}"
+
+#: src/ui/ask.rs
+msgid "the saved query's sql · never"
+msgstr "o sql da consulta salva · nunca"
+
+#: src/ui/ask.rs
+msgid "this request will send"
+msgstr "este pedido vai enviar"
+
+#: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "view"
+msgstr "view"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "writing… {esc} cancel"
+msgstr "escrevendo… {esc} cancelar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "your description: {items}"
+msgstr "sua descrição: {items}"
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · none bear on this request"
+msgstr ""
+"suas descrições e consultas publicadas · nenhuma tem a ver com este pedido"
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · off"
+msgstr "suas descrições e consultas publicadas · desligado"
+
+#: src/ui/ask.rs
+msgid "your request"
+msgstr "seu pedido"
+
+#. Translators: {assumed} is what the assistant took for granted,
+#. such as "ebook" → kind = 'ebook'.
+#: src/ui/ask.rs
+#, rust-format
+msgid "{assumed} · a guess: values are not sent"
+msgstr "{assumed} · um palpite: os valores não são enviados"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr "{enter} perguntar de novo · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask · {esc} close"
+msgstr "{enter} perguntar · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} refine · {esc} close"
+msgstr "{enter} refinar · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{names}, schema only"
+msgstr "{names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} remembered reading"
+msgid_plural "{n} remembered readings"
+msgstr[0] "{n} interpretação lembrada"
+msgstr[1] "{n} interpretações lembradas"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] "{n} nome de tabela"
+msgstr[1] "{n} nomes de tabelas"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table, schema only"
+msgid_plural "{n} tables, schema only"
+msgstr[0] "{n} tabela, só o esquema"
+msgstr[1] "{n} tabelas, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added"
+msgstr "{n}, adicionada"
+
+#. Translators: how many of a table's columns go, for a table the
+#. person added to the request: publishers (4, added by you).
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added by you"
+msgstr "{n}, adicionada por você"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{schema} · {in} tokens in · {out} out · {took}"
+msgstr "{schema} · {in} tokens de entrada · {out} de saída · {took}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}"
+msgstr "{tables} e {names}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr "{tables} e {names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{what}, {readings}"
+msgstr "{what}, {readings}"
+
+#. Translators: {tokens} is a count shortened as "1.1K".
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens"
+msgstr "≈ {tokens} tokens"
+
+#. Translators: {tokens} is a count shortened as "1.1k",
+#. {model} the AI model's name, such as claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens · anthropic · {model}"
+msgstr "≈ {tokens} tokens · anthropic · {model}"
 
 #: src/ui/attach_list.rs
 #, rust-format
@@ -3705,8 +5123,9 @@ msgstr "{weekday}, {day} de {month} de {year}"
 msgid "Cancel export"
 msgstr "Cancelar exportação"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
-#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#. Translators: a key hint: closes the Explain menu.
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/explain_button.rs
+#: src/ui/group_list.rs src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
 #: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "fechar"
@@ -3879,10 +5298,12 @@ msgstr "Seria armazenado como {stored}"
 msgid "apply"
 msgstr "aplicar"
 
-#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
-#: src/ui/settings/keyboard_terminal.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
-#: src/ui/write_prompts.rs
+#. Translators: a key hint: closes the question
+#. and runs nothing.
+#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/explain_ask.rs src/ui/export.rs src/ui/settings/keyboard_terminal.rs
+#: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "cancel"
 msgstr "cancelar"
 
@@ -4170,13 +5591,14 @@ msgid "Only"
 msgstr "Somente"
 
 #: src/ui/connect_dialog/agents.rs
-msgid "Read · agents can query the files, never change them"
-msgstr "Leitura · os agentes podem consultar os arquivos, nunca alterá-los"
+msgid "Published queries · programs run only the queries you published"
+msgstr ""
+"Consultas publicadas · os programas executam só as consultas que você "
+"publicou"
 
 #: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "Remove {name}"
-msgstr "Remover {name}"
+msgid "Read · agents can query the files, never change them"
+msgstr "Leitura · os agentes podem consultar os arquivos, nunca alterá-los"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Rows per answer"
@@ -4185,10 +5607,6 @@ msgstr "Linhas por resposta"
 #: src/ui/connect_dialog/agents.rs
 msgid "Statement timeout, seconds"
 msgstr "Tempo limite da instrução, em segundos"
-
-#: src/ui/connect_dialog/agents.rs
-msgid "Table to add"
-msgstr "Tabela a adicionar"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Tables loaded in the sidebar"
@@ -4203,11 +5621,6 @@ msgstr "O nome da coluna não serve: {why}."
 #, rust-format
 msgid "The columns of {table} could not be read"
 msgstr "Não foi possível ler as colunas de {table}"
-
-#: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "The table's name {why}."
-msgstr "O nome da tabela não serve: {why}."
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Timeout, seconds"
@@ -4290,8 +5703,11 @@ msgstr "Esta pasta não existe mais. Escolha-a de novo ou escolha outra."
 msgid "none · {key} adds files"
 msgstr "nenhum · {key} adiciona arquivos"
 
+#. Translators: a key hint: runs the Explain mode
+#. highlighted in the menu.
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/explain_button.rs src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/workspace.rs
 msgid "pick"
 msgstr "escolher"
 
@@ -4508,10 +5924,6 @@ msgstr "Obrigatório"
 msgid "Run before each connect. What it prints is the password."
 msgstr "Executado antes de cada conexão. O que ele imprime é a senha."
 
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
-msgid "SSH password"
-msgstr "Senha SSH"
-
 #: src/ui/connect_dialog/mod.rs
 msgid "Saved in the keychain"
 msgstr "Salvo no Acesso às Chaves"
@@ -4524,7 +5936,8 @@ msgstr "Salvo no chaveiro"
 msgid "System certificates"
 msgstr "Certificados do sistema"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/agents.rs
+#: src/ui/settings/assistant.rs src/ui/settings/cli_test.rs
 msgid "Testing…"
 msgstr "Testando…"
 
@@ -4595,6 +6008,66 @@ msgid "{n} failed"
 msgid_plural "{n} failed"
 msgstr[0] "{n} falhou"
 msgstr[1] "{n} falharam"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Add table"
+msgstr "Adicionar tabela"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Expires after, minutes"
+msgstr "Expira após, minutos"
+
+#: src/ui/connect_dialog/proposals.rs src/ui/propose_confirm.rs
+msgid "Let programs propose changes to these tables"
+msgstr "Permitir que programas proponham alterações nestas tabelas"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid ""
+"Programs only propose: you approve each change in the connection's Agents "
+"tab. Saving asks you to confirm these tables and limits, and turning this "
+"off takes them back at once."
+msgstr ""
+"Os programas apenas propõem: você aprova cada alteração na aba Agentes da "
+"conexão. Ao salvar, você confirma estas tabelas e limites, e desligar isto "
+"os retira na hora."
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Proposed changes"
+msgstr "Alterações propostas"
+
+#: src/ui/connect_dialog/proposals.rs src/ui/file_list.rs src/ui/notes.rs
+#: src/ui/queries.rs src/ui/settings/assistant.rs
+msgid "Remove"
+msgstr "Remover"
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid "Remove {table}"
+msgstr "Remover {table}"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Rows per proposal"
+msgstr "Linhas por proposta"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Table programs may propose changes to"
+msgstr "Tabela em que os programas podem propor alterações"
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid ""
+"The file asks for {seconds} s: saved as it is unless the minutes are changed."
+msgstr ""
+"O arquivo pede {seconds} s: é salvo assim, a menos que os minutos sejam "
+"alterados."
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Waiting at once"
+msgstr "Aguardando ao mesmo tempo"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "schema.table"
+msgstr "esquema.tabela"
 
 #: src/ui/connect_dialog/reading.rs
 msgid "All rows"
@@ -4797,7 +6270,8 @@ msgid "Client key"
 msgstr "Chave do cliente"
 
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
+#: src/ui/workspace.rs
 msgid "Database"
 msgstr "Banco de dados"
 
@@ -4940,13 +6414,13 @@ msgstr "URL de conexão"
 msgid "Default credentials when empty"
 msgstr "Credenciais padrão quando vazio"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/row_panel.rs
-#: src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr "Excluir"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/picker.rs src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Ambiente"
 
@@ -4965,7 +6439,7 @@ msgid "Group"
 msgstr "Grupo"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/structure.rs
+#: src/ui/queries.rs src/ui/structure.rs
 msgid "Name"
 msgstr "Nome"
 
@@ -4981,7 +6455,7 @@ msgstr ""
 msgid "Open read-only"
 msgstr "Abrir em somente leitura"
 
-#: src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/queries.rs
 msgid "Parameters"
 msgstr "Parâmetros"
 
@@ -5010,7 +6484,8 @@ msgid "Same as the user"
 msgstr "O mesmo do usuário"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/pending_bar.rs src/ui/write_prompts.rs
+#: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
+#: src/ui/write_prompts.rs
 msgid "Save"
 msgstr "Salvar"
 
@@ -5037,6 +6512,7 @@ msgid "Sets the connection color"
 msgstr "Define a cor da conexão"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/settings/assistant.rs
 msgid "Test"
 msgstr "Testar"
 
@@ -5130,24 +6606,22 @@ msgstr ""
 "as alterações esperam {key}; os arquivos .duckdb mudam no lugar, em uma "
 "transação"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
-#: src/ui/structure.rs src/ui/workspace.rs
-msgid "choose"
-msgstr "selecionar"
-
 #: src/ui/connect_dialog/terminal.rs
 msgid "connect"
 msgstr "conectar"
 
 #: src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
 msgid "next"
 msgstr "próximo"
 
 #: src/ui/connect_dialog/terminal.rs src/ui/history.rs
+#: src/ui/settings/terminal.rs
 msgid "save"
 msgstr "salvar"
 
-#: src/ui/connect_dialog/terminal.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/settings/assistant_terminal.rs
+#: src/ui/settings/terminal.rs
 msgid "test"
 msgstr "testar"
 
@@ -5175,6 +6649,13 @@ msgstr "Copiar linhas como TSV"
 #: src/ui/copy_as.rs
 msgid "Export selection…"
 msgstr "Exportar seleção…"
+
+#. Translators: a row of the grid's menu. {condition} is what it adds
+#. to the filter bar: "kind = print", "kind is NULL".
+#: src/ui/copy_as.rs
+#, rust-format
+msgid "Filter by {condition}"
+msgstr "Filtrar por {condition}"
 
 #. Translators: what joins the filters a page matches none of:
 #. "None matches title = A and price > 2.".
@@ -5244,7 +6725,7 @@ msgstr "DDL"
 msgid "Detail"
 msgstr "Detalhe"
 
-#: src/ui/data_view.rs
+#: src/ui/data_view.rs src/ui/plan_view.rs
 msgid "Filtered"
 msgstr "Filtrado"
 
@@ -5995,6 +7476,183 @@ msgstr "não"
 msgid "yes"
 msgstr "sim"
 
+#: src/ui/explain_ask.rs
+msgid "A rollback does not undo everything:"
+msgstr "O rollback não desfaz tudo:"
+
+#: src/ui/explain_ask.rs
+msgid "A rollback on MariaDB does not undo:"
+msgstr "O rollback no MariaDB não desfaz:"
+
+#: src/ui/explain_ask.rs
+msgid "A rollback on MySQL does not undo:"
+msgstr "O rollback no MySQL não desfaz:"
+
+#: src/ui/explain_ask.rs
+msgid "AUTO_INCREMENT values it takes."
+msgstr "Os valores de AUTO_INCREMENT que ela consome."
+
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM and other tables without transactions."
+msgstr "Alterações em MyISAM e outras tabelas sem transações."
+
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM, Aria and other tables without transactions."
+msgstr "Alterações em MyISAM, Aria e outras tabelas sem transações."
+
+#. Translators: the title of the question before Explain
+#. analyze of a statement that writes, on MySQL, where it is
+#. never run: only its estimates are offered.
+#: src/ui/explain_ask.rs
+msgid "Explain it without running it?"
+msgstr "Explicar sem executar?"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MariaDB a rollback does not undo every write."
+msgstr ""
+"O MariaDB a recusou em uma transação somente leitura, então ela grava. O "
+"Explain analyze não vai executá-la: no MariaDB o rollback não desfaz toda "
+"gravação."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"O MariaDB recusou esta instrução em uma transação somente leitura, então ela "
+"grava. O Explain analyze não pode executá-la aqui."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MySQL a rollback does not undo every write."
+msgstr ""
+"O MySQL a recusou em uma transação somente leitura, então ela grava. O "
+"Explain analyze não vai executá-la: no MySQL o rollback não desfaz toda "
+"gravação."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"O MySQL recusou esta instrução em uma transação somente leitura, então ela "
+"grava. O Explain analyze não pode executá-la aqui."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused it in a read-only transaction, so it writes. Explain "
+"analyze can run it in a write transaction and roll it back."
+msgstr ""
+"O PostgreSQL a recusou em uma transação somente leitura, então ela grava. O "
+"Explain analyze pode executá-la em uma transação de gravação e fazer "
+"rollback dela."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"O PostgreSQL recusou esta instrução em uma transação somente leitura, então "
+"ela grava. O Explain analyze não pode executá-la aqui."
+
+#: src/ui/explain_ask.rs
+msgid "Run and roll back"
+msgstr "Executar e fazer rollback"
+
+#. Translators: the title of the question before Explain
+#. analyze runs a statement that writes.
+#: src/ui/explain_ask.rs
+msgid "Run this statement to measure it?"
+msgstr "Executar esta instrução para medi-la?"
+
+#: src/ui/explain_ask.rs
+msgid "Sequences it advances stay advanced."
+msgstr "As sequências que ela avança continuam avançadas."
+
+#: src/ui/explain_ask.rs
+msgid "The rows it changes stay locked while it runs."
+msgstr "As linhas que ela altera ficam bloqueadas enquanto ela é executada."
+
+#: src/ui/explain_ask.rs
+msgid "This connection is read-only"
+msgstr "Esta conexão é somente leitura"
+
+#: src/ui/explain_ask.rs
+msgid "What its triggers do outside the database stays done."
+msgstr "O que os triggers dela fazem fora do banco de dados continua feito."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback does not undo: sequences it advances · what its triggers do "
+"outside the database · row locks while it runs"
+msgstr ""
+"o rollback não desfaz: sequências que ela avança · o que os triggers dela "
+"fazem fora do banco de dados · bloqueios de linhas enquanto é executada"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mariadb does not undo: myisam, aria and other tables without "
+"transactions · auto_increment values it takes"
+msgstr ""
+"o rollback no mariadb não desfaz: myisam, aria e outras tabelas sem "
+"transações · valores de auto_increment que ela consome"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mysql does not undo: myisam and other tables without "
+"transactions · auto_increment values it takes"
+msgstr ""
+"o rollback no mysql não desfaz: myisam e outras tabelas sem transações · "
+"valores de auto_increment que ela consome"
+
+#. Translators: a key hint: plain Explain, the
+#. estimates, in place of Explain analyze.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "explain without running"
+msgstr "explain sem executar"
+
+#. Translators: a key hint: runs the statement
+#. Explain analyze asked about in a write
+#. transaction, and rolls it back.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "run and roll back"
+msgstr "executar e fazer rollback"
+
+#: src/ui/explain_button.rs
+msgid "Estimates only. Nothing runs."
+msgstr "Somente estimativas. Nada é executado."
+
+#: src/ui/explain_button.rs
+msgid "Explain mode"
+msgstr "Modo Explain"
+
+#: src/ui/explain_button.rs
+msgid "Runs it, measures time and rows, rolls it back."
+msgstr "Executa a instrução, mede o tempo e as linhas e a desfaz com rollback."
+
+#. Translators: the terminal's Explain menu, after "explain".
+#: src/ui/explain_button.rs
+msgid "estimates only · nothing runs"
+msgstr "somente estimativas · nada é executado"
+
+#. Translators: the terminal's Explain menu, after "explain analyze".
+#: src/ui/explain_button.rs
+msgid "runs it · rolled back"
+msgstr "executa a instrução · rollback feito"
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the one with the check."
+msgstr "{key} executa o modo marcado."
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the ● one"
+msgstr "{key} executa o modo com ●"
+
 #: src/ui/export.rs
 msgid "! exists · enter again replaces it"
 msgstr "! já existe · enter de novo o substitui"
@@ -6067,7 +7725,8 @@ msgstr "Área de transferência: mais de 10.000 linhas, só para arquivo"
 msgid "Column names as the first row"
 msgstr "Nomes das colunas na primeira linha"
 
-#: src/ui/export.rs src/ui/label_chooser.rs src/ui/structure.rs
+#: src/ui/export.rs src/ui/label_chooser.rs src/ui/queries.rs
+#: src/ui/structure.rs
 msgid "Columns"
 msgstr "Colunas"
 
@@ -6322,12 +7981,7 @@ msgstr ""
 msgid "always, with a separator line"
 msgstr "sempre, com uma linha separadora"
 
-#: src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
-msgid "back"
-msgstr "voltar"
-
-#: src/ui/export.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
+#: src/ui/export.rs src/ui/settings/updates_terminal.rs src/ui/workspace.rs
 msgid "copy"
 msgstr "copiar"
 
@@ -6381,7 +8035,7 @@ msgstr "não depois de uma gravação"
 msgid "not connected"
 msgstr "não conectado"
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr "não contado"
 
@@ -6564,16 +8218,24 @@ msgid "Show in folder"
 msgstr "Mostrar na pasta"
 
 #: src/ui/file_list.rs
-msgid "Remove"
-msgstr "Remover"
-
-#: src/ui/file_list.rs
 msgid "missing"
 msgstr "ausente"
 
 #: src/ui/filter_bar.rs
 msgid "+ Condition"
 msgstr "+ Condição"
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot compare values of this type"
+msgstr "Um filtro não pode comparar valores deste tipo"
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text: use Raw WHERE"
+msgstr "Um filtro não pode procurar texto vazio: use WHERE manual"
+
+#: src/ui/filter_bar.rs
+msgid "A filter drops the spaces around a value: use Raw WHERE"
+msgstr "Um filtro remove os espaços em volta de um valor: use WHERE manual"
 
 #: src/ui/filter_bar.rs src/ui/start.rs
 msgid "Clear"
@@ -6588,6 +8250,10 @@ msgid "Filter operator"
 msgstr "Operador do filtro"
 
 #: src/ui/filter_bar.rs
+msgid "Numbers in a column with no number type cannot be matched"
+msgstr "Números em uma coluna sem tipo numérico não podem ser comparados"
+
+#: src/ui/filter_bar.rs
 msgid "Raw WHERE"
 msgstr "WHERE manual"
 
@@ -6595,9 +8261,25 @@ msgstr "WHERE manual"
 msgid "Remove condition"
 msgstr "Remover condição"
 
-#: src/ui/filter_bar.rs src/ui/redis.rs
+#: src/ui/filter_bar.rs
+msgid "Save or discard this cell's change first"
+msgstr "Salve ou descarte primeiro a alteração desta célula"
+
+#: src/ui/filter_bar.rs
+msgid "This row is not saved yet"
+msgstr "Esta linha ainda não foi salva"
+
+#: src/ui/filter_bar.rs
+msgid "This value cannot be matched exactly"
+msgstr "Este valor não pode ser comparado com exatidão"
+
+#: src/ui/filter_bar.rs src/ui/redis.rs src/ui/settings/changed_sheet.rs
 msgid "Value"
 msgstr "Valor"
+
+#: src/ui/filter_bar.rs
+msgid "Values over 256 KiB cannot be filtered by"
+msgstr "Não é possível filtrar por valores acima de 256 KiB"
 
 #: src/ui/filter_bar.rs
 msgid "contains"
@@ -6618,12 +8300,6 @@ msgstr "não é NULL"
 #: src/ui/filter_bar.rs
 msgid "starts with"
 msgstr "começa com"
-
-#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
-#: src/ui/start.rs src/ui/workspace.rs
-msgid "move"
-msgstr "mover"
 
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
@@ -6843,7 +8519,7 @@ msgstr ""
 "Executar novamente abre uma nova aba SQL e executa isto nos dados atuais. Os "
 "resultados nunca são armazenados, só a instrução."
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/proposals.rs
 msgid "Saved"
 msgstr "Salva"
 
@@ -6937,7 +8613,7 @@ msgstr "mantém as últimas {n}"
 msgid "last {n}"
 msgstr "últimas {n}"
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/propose_confirm.rs
 msgid "none"
 msgstr "nenhuma"
 
@@ -7025,6 +8701,32 @@ msgid ""
 msgstr ""
 "{host}:{port} tem uma chave que este computador nunca viu. Compare a "
 "impressão digital dela com a do servidor antes de confiar."
+
+#. Translators: when the row's identifier (a UUIDv7, a ULID) was
+#. made: "Created 13 Dec 2026, 09:30 · 3 days ago".
+#: src/ui/id_time.rs
+#, rust-format
+msgid "Created {day}, {time} · {ago}"
+msgstr "Criado em {day}, {time} · {ago}"
+
+#: src/ui/id_time.rs
+msgctxt "date line"
+msgid "just now"
+msgstr "agora mesmo"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} month ago"
+msgid_plural "{count} months ago"
+msgstr[0] "há {count} mês"
+msgstr[1] "há {count} meses"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} year ago"
+msgid_plural "{count} years ago"
+msgstr[0] "há {count} ano"
+msgstr[1] "há {count} anos"
 
 #: src/ui/json_view.rs
 msgid "(Copy gives the whole value.)"
@@ -7280,6 +8982,14 @@ msgid "{table} matching \"{text}\""
 msgstr "{table} correspondendo a “{text}”"
 
 #: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr "Nenhuma chave estrangeira conhecida aponta para esta tabela"
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
+msgstr "Nenhuma linha pode apontar para esta"
+
+#: src/ui/keys.rs
 msgid "Row yanked"
 msgstr "Linha copiada"
 
@@ -7375,10 +9085,6 @@ msgstr ""
 "O acesso dos agentes foi alterado fora do Tabletist: {changes}. Até você "
 "responder, os agentes não podem usá-lo. Manter ou restaurar?"
 
-#: src/ui/mod.rs src/ui/settings/mod.rs src/ui/settings/sheet.rs
-msgid "Keep"
-msgstr "Manter"
-
 #: src/ui/mod.rs
 msgid "Put back"
 msgstr "Restaurar"
@@ -7394,8 +9100,23 @@ msgid "agents may read {name}"
 msgstr "os agentes podem ler {name}"
 
 #: src/ui/mod.rs
-msgid "the agent server was turned on"
-msgstr "o servidor de agentes foi ativado"
+msgid "programmatic access was turned on"
+msgstr "o acesso programático foi ativado"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "programs may run the published queries of {name}"
+msgstr "os programas podem executar as consultas publicadas de {name}"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "programs may take more rows or time on {name}"
+msgstr "os programas podem usar mais linhas ou tempo em {name}"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "{name} reaches another database or server"
+msgstr "{name} alcança outro banco de dados ou servidor"
 
 #: src/ui/mod.rs
 #, rust-format
@@ -7418,6 +9139,182 @@ msgstr "O macOS não permitiu que o Tabletist abrisse este arquivo."
 #: src/ui/not_allowed.rs
 msgid "macOS hasn't allowed Tabletist to open this folder."
 msgstr "O macOS não permitiu que o Tabletist abrisse esta pasta."
+
+#: src/ui/notes.rs
+msgid ""
+"A business definition or a way to join tables. Name each table or column it "
+"is about, as schema.table or schema.table.column, one a line."
+msgstr ""
+"Uma definição de negócio ou um jeito de juntar tabelas. Indique cada tabela "
+"ou coluna de que ela trata, como schema.table ou schema.table.column, uma "
+"por linha."
+
+#: src/ui/notes.rs
+msgid "A column it names is not in its table. Edit it, then share it."
+msgstr ""
+"Uma coluna que ela cita não está na tabela dela. Edite-a e depois "
+"compartilhe."
+
+#: src/ui/notes.rs
+msgid ""
+"A connection this one attaches is no longer saved. Attach it again or remove "
+"it, then share."
+msgstr ""
+"Uma conexão que esta anexa não está mais salva. Anexe-a de novo ou remova-a "
+"e depois compartilhe."
+
+#: src/ui/notes.rs
+msgid "About"
+msgstr "Sobre"
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "About {objects}"
+msgstr "Sobre {objects}"
+
+#: src/ui/notes.rs
+msgid "Add guidance"
+msgstr "Adicionar orientação"
+
+#: src/ui/notes.rs src/ui/sql_editor.rs
+msgid "Ask"
+msgstr "Perguntar"
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with Ask: not shared. Tick it to share these "
+"words."
+msgstr ""
+"Alterada desde que você a compartilhou com Perguntar: não compartilhada. "
+"Marque para compartilhar estas palavras."
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with programs: not shared. Tick it to share "
+"these words."
+msgstr ""
+"Alterada desde que você a compartilhou com os programas: não compartilhada. "
+"Marque para compartilhar estas palavras."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}"
+msgstr "Descrever {table}"
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}.{column}"
+msgstr "Descrever {table}.{column}"
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Description"
+msgstr "Descrição"
+
+#: src/ui/notes.rs
+msgid "Edit guidance"
+msgstr "Editar orientação"
+
+#: src/ui/notes.rs
+msgid "Exactly these words are shared:"
+msgstr "Exatamente estas palavras são compartilhadas:"
+
+#: src/ui/notes.rs
+msgid ""
+"Never sent: a description of a hidden table, of a masked column or of a "
+"table that masks one or reads one, or of a table or column that changed "
+"since you shared it."
+msgstr ""
+"Nunca enviada: a descrição de uma tabela oculta, de uma coluna mascarada ou "
+"de uma tabela que mascara ou lê uma, ou de uma tabela ou coluna que mudou "
+"desde que você a compartilhou."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Only while these stay as they are now: {columns}"
+msgstr "Só enquanto estas continuarem como estão agora: {columns}"
+
+#: src/ui/notes.rs
+msgid ""
+"Programs cannot be given this connection, so nothing of it can be shared."
+msgstr ""
+"Esta conexão não pode ser dada aos programas, então nada dela pode ser "
+"compartilhado."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid ""
+"Programs get descriptions only of a connection open to them at Read. Until "
+"{connection} is, nothing is sent."
+msgstr ""
+"Os programas só recebem descrições de uma conexão aberta a eles em Leitura. "
+"Até {connection} estar assim, nada é enviado."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Programs, in tabletist describe on {connection}"
+msgstr "Programas, em tabletist describe em {connection}"
+
+#: src/ui/notes.rs
+msgid "Reading the columns of the tables it names…"
+msgstr "Lendo as colunas das tabelas que ela cita…"
+
+#: src/ui/notes.rs
+msgid "Save sharing"
+msgstr "Salvar compartilhamento"
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "Share {name}"
+msgstr "Compartilhar {name}"
+
+#: src/ui/notes.rs
+msgid ""
+"This changed since you opened it. Look at it again, then save: what it shows "
+"now is what is shared."
+msgstr ""
+"Isto mudou desde que você abriu. Veja de novo e salve: o que é mostrado "
+"agora é o que será compartilhado."
+
+#: src/ui/notes.rs
+msgid ""
+"This connection changed since this tab opened it. Close the tab and open the "
+"connection again, then share."
+msgstr ""
+"Esta conexão mudou desde que esta aba a abriu. Feche a aba e abra a conexão "
+"de novo, depois compartilhe."
+
+#: src/ui/notes.rs
+msgid ""
+"This table is in another database than the one this connection opens for "
+"programs, so it cannot be shared."
+msgstr ""
+"Esta tabela está em outro banco de dados que não o que esta conexão abre "
+"para os programas, então não pode ser compartilhada."
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Title"
+msgstr "Título"
+
+#: src/ui/notes.rs
+msgid ""
+"What it holds, in your words. Kept on this computer; private until you share "
+"it."
+msgstr ""
+"O que ela guarda, com suas palavras. Fica neste computador; privada até você "
+"compartilhar."
+
+#: src/ui/notes.rs
+msgid "What programs may use is still being read. Share it in a moment."
+msgstr ""
+"O que os programas podem usar ainda está sendo lido. Compartilhe em um "
+"instante."
+
+#: src/ui/object_tabs.rs
+#, rust-format
+msgid "Agents ({n} waiting)"
+msgid_plural "Agents ({n} waiting)"
+msgstr[0] "Agentes ({n} aguardando)"
+msgstr[1] "Agentes ({n} aguardando)"
 
 #: src/ui/object_tabs.rs src/ui/sidebar.rs
 msgid "New SQL editor"
@@ -7467,7 +9364,7 @@ msgctxt "key hint"
 msgid "filter"
 msgstr "filtrar"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
 msgid "fold"
 msgstr "recolher"
 
@@ -7502,8 +9399,11 @@ msgctxt "key hint"
 msgid "row"
 msgstr "linha"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs src/ui/settings/mod.rs
-#: src/ui/sidebar.rs
+#. Translators: a key hint: shows the plan as a
+#. tree again, not as its text.
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
+#: src/ui/settings/mod.rs src/ui/sidebar.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 msgid "tree"
 msgstr "árvore"
 
@@ -7691,7 +9591,7 @@ msgstr "A linha {row} já foi excluída."
 msgid "Save cancelled."
 msgstr "Salvamento cancelado."
 
-#: src/ui/pending_bar.rs
+#: src/ui/pending_bar.rs src/ui/proposals.rs
 msgid "Saving…"
 msgstr "Salvando…"
 
@@ -7862,6 +9762,13 @@ msgstr[1] "Mais {n} linhas também."
 
 #: src/ui/pending_bar.rs
 #, rust-format
+msgid "{n} row changed since it was read. Nothing was written."
+msgid_plural "{n} rows changed since they were read. Nothing was written."
+msgstr[0] "{n} linha mudou desde que foi lida. Nada foi gravado."
+msgstr[1] "{n} linhas mudaram desde que foram lidas. Nada foi gravado."
+
+#: src/ui/pending_bar.rs
+#, rust-format
 msgid "{n} row in {table} still points at this row"
 msgid_plural "{n} rows in {table} still point at this row"
 msgstr[0] "{n} linha em {table} ainda aponta para esta linha"
@@ -7936,7 +9843,7 @@ msgstr "Duplicar"
 msgid "Editable"
 msgstr "Editável"
 
-#: src/ui/picker.rs
+#: src/ui/picker.rs src/ui/structure.rs
 msgid "Edit…"
 msgstr "Editar…"
 
@@ -8055,8 +9962,8 @@ msgstr "conexões"
 msgid "default user"
 msgstr "usuário padrão"
 
-#: src/ui/picker.rs src/ui/row_panel.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/row_panel.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "delete"
 msgstr "excluir"
 
@@ -8124,6 +10031,1312 @@ msgstr "segredos: Acesso às Chaves"
 msgid "secrets: keyring"
 msgstr "segredos: chaveiro"
 
+#: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON measures"
+msgstr "ANALYZE FORMAT=JSON mede"
+
+#: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON runs it and measures time and rows."
+msgstr "ANALYZE FORMAT=JSON executa a instrução e mede o tempo e as linhas."
+
+#: src/ui/plan_view.rs
+msgid "Actual"
+msgstr "Real"
+
+#: src/ui/plan_view.rs
+msgid "As written"
+msgstr "Como escrito"
+
+#: src/ui/plan_view.rs
+msgid "Buffers"
+msgstr "Buffers"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded"
+msgstr "Ramos baratos começam recolhidos"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded."
+msgstr "Ramos baratos começam recolhidos."
+
+#: src/ui/plan_view.rs
+msgid "Condition"
+msgstr "Condição"
+
+#: src/ui/plan_view.rs
+msgid "Cost"
+msgstr "Custo"
+
+#: src/ui/plan_view.rs
+msgid "Cost (self)"
+msgstr "Custo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MariaDB's estimate in its own units. MariaDB costs each table; other "
+"steps show –. Rows are per loop."
+msgstr ""
+"O custo é a estimativa do MariaDB em suas próprias unidades. O MariaDB "
+"estima cada tabela; os outros passos mostram –. As linhas são por laço."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MariaDB's estimate per table, – elsewhere · rows are per loop"
+msgstr ""
+"O custo é a estimativa do MariaDB por tabela, – nos demais · linhas por laço"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MySQL's estimate in its own units, children excluded; – where MySQL "
+"gives none."
+msgstr ""
+"O custo é a estimativa do MySQL em unidades próprias, sem as operações "
+"filhas; – onde o MySQL não dá nenhuma."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MySQL's estimate, children excluded · – where MySQL gives none"
+msgstr ""
+"O custo é a estimativa do MySQL, sem as operações filhas · – onde o MySQL "
+"não dá nenhuma"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded"
+msgstr ""
+"O custo é a estimativa do planejador em unidades próprias, sem as operações "
+"filhas"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded."
+msgstr ""
+"O custo é a estimativa do planejador em unidades próprias, sem as operações "
+"filhas."
+
+#: src/ui/plan_view.rs
+msgid "Data read"
+msgstr "Dados lidos"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
+msgstr ""
+"O plano do DuckDB antes da execução não nomeia arquivos: um arquivo é lido "
+"por uma operação como Read Csv ou Read Parquet, com suas colunas"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
+msgstr ""
+"O plano do DuckDB antes da execução não nomeia arquivos: um arquivo é lido "
+"por uma operação como Read Csv ou Read Parquet, com suas colunas."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE measures"
+msgstr "EXPLAIN ANALYZE mede"
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE runs it and measures time and rows."
+msgstr "EXPLAIN ANALYZE executa a instrução e mede o tempo e as linhas."
+
+#: src/ui/plan_view.rs
+msgid "Estimate"
+msgstr "Estimativa"
+
+#: src/ui/plan_view.rs
+msgid "Estimated rows"
+msgstr "Linhas estimadas"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only, nothing ran"
+msgstr "Apenas estimativas, nada foi executado"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or "
+"marked"
+msgstr ""
+"Apenas estimativas, nada foi executado · o DuckDB não dá custos: nada pesado "
+"nem marcado"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only: nothing ran."
+msgstr "Apenas estimativas: nada foi executado."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or "
+"marked."
+msgstr ""
+"Apenas estimativas: nada foi executado. O DuckDB não dá custos, então nada é "
+"pesado nem marcado."
+
+#: src/ui/plan_view.rs
+msgid "Execution"
+msgstr "Execução"
+
+#: src/ui/plan_view.rs
+msgid "Explain analyze runs it, measures each operation and rolls it back."
+msgstr ""
+"Explain analyze executa a instrução, mede cada operação e faz rollback."
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded"
+msgstr "Ramos rápidos começam recolhidos"
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded."
+msgstr "Ramos rápidos começam recolhidos."
+
+#: src/ui/plan_view.rs
+msgid "Having"
+msgstr "HAVING"
+
+#: src/ui/plan_view.rs
+msgid "Index condition"
+msgstr "Condição de índice"
+
+#: src/ui/plan_view.rs
+msgid "MySQL costs only joins and scans"
+msgstr "O MySQL estima o custo só de junções e leituras"
+
+#: src/ui/plan_view.rs
+msgid ""
+"MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
+"time and rows."
+msgstr ""
+"O MySQL estima o custo só das junções e leituras. EXPLAIN ANALYZE executa a "
+"instrução e mede o tempo e as linhas."
+
+#: src/ui/plan_view.rs
+msgid "No costs, rows or times, nothing ran"
+msgstr "Sem custos, linhas ou tempos, nada foi executado"
+
+#: src/ui/plan_view.rs src/ui/proposals.rs
+msgid "Operation"
+msgstr "Operação"
+
+#: src/ui/plan_view.rs
+msgid "Pages"
+msgstr "Páginas"
+
+#. Translators: what a screen reader calls the view of a query plan
+#. shown in Results.
+#: src/ui/plan_view.rs
+msgid "Plan"
+msgstr "Plano"
+
+#: src/ui/plan_view.rs
+msgid "Plan view"
+msgstr "Visualização do plano"
+
+#: src/ui/plan_view.rs
+msgid "Planning"
+msgstr "Planejamento"
+
+#: src/ui/plan_view.rs
+msgid "Possible keys"
+msgstr "Chaves possíveis"
+
+#: src/ui/plan_view.rs
+msgid "Raw"
+msgstr "Texto"
+
+#: src/ui/plan_view.rs
+msgctxt "bytes"
+msgid "Read"
+msgstr "Lidos"
+
+#: src/ui/plan_view.rs
+msgid "Row Groups"
+msgstr "Grupos de linhas"
+
+#: src/ui/plan_view.rs
+msgid "Rows (est.)"
+msgstr "Linhas (est.)"
+
+#. Translators: a line of a DuckDB plan's operation: how
+#. many rows it scanned.
+#: src/ui/plan_view.rs
+msgid "Rows Scanned"
+msgstr "Linhas varridas"
+
+#: src/ui/plan_view.rs
+msgid "Rows examined"
+msgstr "Linhas examinadas"
+
+#: src/ui/plan_view.rs
+msgid "Rows read"
+msgstr "Linhas lidas"
+
+#: src/ui/plan_view.rs
+msgid "Rows returned"
+msgstr "Linhas retornadas"
+
+#: src/ui/plan_view.rs
+msgid "SCAN reads a whole table; SEARCH reads part of it through an index."
+msgstr "SCAN lê a tabela inteira; SEARCH lê parte dela por um índice."
+
+#: src/ui/plan_view.rs
+msgid "SQLite's plan has no costs, rows or times: nothing ran."
+msgstr ""
+"O plano do SQLite não tem custos, linhas nem tempos: nada foi executado."
+
+#: src/ui/plan_view.rs
+msgid "Self cost"
+msgstr "Custo próprio"
+
+#: src/ui/plan_view.rs
+msgid "Self time"
+msgstr "Tempo próprio"
+
+#. Translators: a figure over a query plan's tree: how many
+#. steps the plan has.
+#: src/ui/plan_view.rs
+msgid "Steps"
+msgstr "Passos"
+
+#: src/ui/plan_view.rs
+msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
+msgstr ""
+"O plano como o DuckDB o escreveu, em JSON. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as MariaDB wrote it. Select to copy part of it."
+msgstr "O plano como o MariaDB o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
+msgstr "O plano como o MySQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+"O plano como o PostgreSQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as SQLite's shell draws it. Select to copy part of it."
+msgstr ""
+"O plano como o shell do SQLite o desenha. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The steps SQLite chose, in its own words"
+msgstr "Os passos que o SQLite escolheu, com as palavras dele"
+
+#: src/ui/plan_view.rs
+msgid ""
+"The steps SQLite chose, in its own words, each under the step it belongs to."
+msgstr ""
+"Os passos que o SQLite escolheu, com as palavras dele, cada um sob o passo a "
+"que pertence."
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
+msgstr "Tempo"
+
+#: src/ui/plan_view.rs
+msgid "Time (self)"
+msgstr "Tempo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added"
+msgstr ""
+"O tempo é por operação, sem as operações filhas, somando o tempo de cada "
+"thread"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added."
+msgstr ""
+"O tempo é por operação, sem as operações filhas, somando o tempo de cada "
+"thread."
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted"
+msgstr "O tempo é por operação, sem as operações filhas, contando os loops"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · MariaDB times "
+"tables and sorts, – elsewhere"
+msgstr ""
+"Tempo por operação, sem as filhas, contando os laços · o MariaDB mede "
+"tabelas e ordenações, – nos demais"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · – where MySQL "
+"gives no estimate"
+msgstr ""
+"O tempo é por operação, sem as operações filhas, contando os loops · – onde "
+"o MySQL não dá estimativa"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted."
+msgstr "O tempo é por operação, sem as operações filhas, contando os loops."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted. MariaDB times "
+"tables and sorts; other steps show –."
+msgstr ""
+"Tempo por operação, sem as filhas, contando os laços. O MariaDB mede tabelas "
+"e ordenações; os outros passos mostram –."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted; – where MySQL gives "
+"no estimate."
+msgstr ""
+"O tempo é por operação, sem as operações filhas, contando os loops; – onde o "
+"MySQL não dá estimativa."
+
+#: src/ui/plan_view.rs
+msgid "Total cost"
+msgstr "Custo total"
+
+#: src/ui/plan_view.rs
+msgid "Total time"
+msgstr "Tempo total"
+
+#: src/ui/plan_view.rs
+msgid "Tree"
+msgstr "Árvore"
+
+#: src/ui/plan_view.rs
+msgid "Where the cost goes"
+msgstr "Para onde vai o custo"
+
+#: src/ui/plan_view.rs
+msgid "Where the time goes"
+msgstr "Para onde vai o tempo"
+
+#: src/ui/plan_view.rs
+msgid "Width"
+msgstr "Largura"
+
+#. Translators: what a grouping step of a query plan groups
+#. by, after its name: "HashAggregate by p.name". {keys} is
+#. PostgreSQL's, as it wrote them.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "by {keys}"
+msgstr "por {keys}"
+
+#. Translators: a key hint, what `yy` does to a plan
+#. shown in Results: copies all of its text.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "copy plan"
+msgstr "copiar plano"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "cost {cost} · rows {rows}"
+msgstr "custo {cost} · linhas {rows}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "first row {first} · last row {last} · rows {rows} · loops {loops}"
+msgstr ""
+"primeira linha {first} · última linha {last} · linhas {rows} · loops {loops}"
+
+#: src/ui/plan_view.rs
+msgid "first, last"
+msgstr "primeira, última"
+
+#: src/ui/plan_view.rs
+msgid "fold, open"
+msgstr "recolher, abrir"
+
+#: src/ui/plan_view.rs
+msgid "never executed"
+msgstr "nunca executada"
+
+#. Translators: a key hint: shows the plan as the
+#. text the database wrote, not as a tree.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "raw"
+msgstr "texto"
+
+#: src/ui/plan_view.rs
+msgid "scan reads a whole table, search reads part of it through an index"
+msgstr "scan lê a tabela inteira, search lê parte dela por um índice"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} cheap operation inside"
+msgid_plural "{count} cheap operations inside"
+msgstr[0] "{count} operação barata dentro"
+msgstr[1] "{count} operações baratas dentro"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} fast operation inside"
+msgid_plural "{count} fast operations inside"
+msgstr[0] "{count} operação rápida dentro"
+msgstr[1] "{count} operações rápidas dentro"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} step inside"
+msgid_plural "{count} steps inside"
+msgstr[0] "{count} passo dentro"
+msgstr[1] "{count} passos dentro"
+
+#. Translators: a share, as in "92%".
+#: src/ui/plan_view.rs
+#, rust-format
+msgctxt "percent"
+msgid "{n}%"
+msgstr "{n}%"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{pages} · {read} read from disk"
+msgstr "{pages} · {read} lidas do disco"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} from disk"
+msgstr "{percent} do disco"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of cost"
+msgstr "{percent} do custo"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of time"
+msgstr "{percent} do tempo"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · kept {percent}"
+msgstr "{rows} · mantidas {percent}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · {percent} kept"
+msgstr "{rows} · {percent} mantidas"
+
+#. Translators: the row groups (parts of a Parquet
+#. file) a scan read, of those it had to.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{scanned} of {all}"
+msgstr "{scanned} de {all}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{times}× off"
+msgstr "erro de {times}×"
+
+#: src/ui/proposals.rs
+msgid "All proposals"
+msgstr "Todas as propostas"
+
+#: src/ui/proposals.rs
+msgid "Approve and save"
+msgstr "Aprovar e salvar"
+
+#: src/ui/proposals.rs
+msgid "Approve waits a moment after the review changes"
+msgstr "Aprovar espera um momento depois que a revisão muda"
+
+#: src/ui/proposals.rs
+msgid "As sent: a structured change"
+msgstr "Como enviado: uma alteração estruturada"
+
+#: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr "Como enviado: uma instrução"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] "Alterar {n} linha em {table}"
+msgstr[1] "Alterar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+msgid "Checks the table is the one reviewed"
+msgstr "Verifica se a tabela é a revisada"
+
+#: src/ui/proposals.rs
+msgid "Committing…"
+msgstr "Confirmando…"
+
+#: src/ui/proposals.rs
+msgid "Committing… Nothing stops it now."
+msgstr "Confirmando… Nada a interrompe agora."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] "Excluir {n} linha"
+msgstr[1] "Excluir {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row from {table}"
+msgid_plural "Delete {n} rows from {table}"
+msgstr[0] "Excluir {n} linha de {table}"
+msgstr[1] "Excluir {n} linhas de {table}"
+
+#: src/ui/proposals.rs
+msgid ""
+"Each statement as Tabletist will send it, each placeholder with the value "
+"bound to it. Nothing is written into the SQL."
+msgstr ""
+"Cada instrução como o Tabletist vai enviá-la, cada marcador com o valor "
+"vinculado a ele. Nada é escrito dentro do SQL."
+
+#: src/ui/proposals.rs
+msgid "Engine"
+msgstr "Motor"
+
+#: src/ui/proposals.rs
+msgid ""
+"Every name and value is shown whole. A hidden character is written as "
+"\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
+"name that is not plain letters is in double quotes."
+msgstr ""
+"Cada nome e valor aparece inteiro. Um caractere oculto é escrito como "
+"\\u{…}, uma barra invertida como \\\\, e uma aspa dentro de aspas vem depois "
+"de uma barra invertida; um nome que não é só de letras fica entre aspas "
+"duplas."
+
+#: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+"Exatamente como o programa a enviou. Ela nunca é executada: o Tabletist lê "
+"as linhas que ela encontra e grava cada uma pela sua chave, abaixo."
+
+#: src/ui/proposals.rs
+msgid "Expired"
+msgstr "Expirada"
+
+#: src/ui/proposals.rs
+msgid "Expired before it was saved. Nothing was written."
+msgstr "Expirou antes de ser salva. Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr "Confirma que nenhuma linha tem uma chave que ele insere"
+
+#: src/ui/proposals.rs
+msgid "From"
+msgstr "De"
+
+#: src/ui/proposals.rs
+msgid "Holds the table"
+msgstr "Bloqueia a tabela"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "I have checked the {n} row above"
+msgid_plural "I have checked the {n} rows above"
+msgstr[0] "Conferi a {n} linha acima"
+msgstr[1] "Conferi as {n} linhas acima"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] "Inserir {n} linha"
+msgstr[1] "Inserir {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row into {table}"
+msgid_plural "Insert {n} rows into {table}"
+msgstr[0] "Inserir {n} linha em {table}"
+msgstr[1] "Inserir {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+msgid "It expired before it was approved."
+msgstr "Expirou antes de ser aprovada."
+
+#: src/ui/proposals.rs
+msgid "It was revoked: what programs may do here changed."
+msgstr "Foi revogada: mudou o que os programas podem fazer aqui."
+
+#: src/ui/proposals.rs
+msgid "Its rows and statements are no longer kept: only what came of it."
+msgstr "Suas linhas e instruções não são mais guardadas: só o resultado."
+
+#: src/ui/proposals.rs
+msgid "May have been saved"
+msgstr "Pode ter sido salva"
+
+#: src/ui/proposals.rs
+msgid ""
+"No answer came to COMMIT: the change may have been written. Tabletist does "
+"not send it again. Read the table to know."
+msgstr ""
+"Não veio resposta ao COMMIT: a alteração pode ter sido gravada. O Tabletist "
+"não a envia de novo. Leia a tabela para saber."
+
+#: src/ui/proposals.rs
+msgid "No proposed changes"
+msgstr "Nenhuma alteração proposta"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Not saved ({code}). Nothing was written."
+msgstr "Não salva ({code}). Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Not saved: changed since"
+msgstr "Não salva: mudou desde então"
+
+#: src/ui/proposals.rs
+msgid "Not saved: failed"
+msgstr "Não salva: falhou"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Not saved: the rows or the table changed since the review ({code}). "
+"Everything was rolled back. Nothing overwrites what changed: the program can "
+"propose it again."
+msgstr ""
+"Não salva: as linhas ou a tabela mudaram desde a revisão ({code}). Tudo foi "
+"revertido. Nada sobrescreve o que mudou: o programa pode propor de novo."
+
+#: src/ui/proposals.rs
+msgid ""
+"Nothing of it is written now. The program can check its outcome, or propose "
+"it again."
+msgstr ""
+"Nada disso é gravado agora. O programa pode verificar o resultado ou propor "
+"de novo."
+
+#: src/ui/proposals.rs
+msgid "Opens the transaction"
+msgstr "Abre a transação"
+
+#: src/ui/proposals.rs
+msgid "Reading the proposal…"
+msgstr "Lendo a proposta…"
+
+#: src/ui/proposals.rs
+msgid "Reads the row back, to compare"
+msgstr "Lê a linha de volta, para comparar"
+
+#: src/ui/proposals.rs
+msgid "Reads the rows again, to compare"
+msgstr "Lê as linhas de novo, para comparar"
+
+#: src/ui/proposals.rs
+msgid "Reason, in the program's words"
+msgstr "Motivo, nas palavras do programa"
+
+#: src/ui/proposals.rs
+msgid "Reject"
+msgstr "Rejeitar"
+
+#: src/ui/proposals.rs
+msgid "Rejected"
+msgstr "Rejeitada"
+
+#: src/ui/proposals.rs
+msgid "Rejected. Nothing was written."
+msgstr "Rejeitada. Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Revoked"
+msgstr "Revogada"
+
+#: src/ui/proposals.rs
+msgid ""
+"Revoked: what programs may do on this connection changed. Nothing was "
+"written."
+msgstr ""
+"Revogada: mudou o que os programas podem fazer nesta conexão. Nada foi "
+"gravado."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, deleted"
+msgstr "Linha {n}, excluída"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
+msgstr "Linha {n}, inserida"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, updated"
+msgstr "Linha {n}, atualizada"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Rows: {n} row, before and after"
+msgid_plural "Rows: {n} rows, before and after"
+msgstr[0] "Linhas: {n} linha, antes e depois"
+msgstr[1] "Linhas: {n} linhas, antes e depois"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Saved: {n} row written."
+msgid_plural "Saved: {n} rows written."
+msgstr[0] "Salva: {n} linha gravada."
+msgstr[1] "Salva: {n} linhas gravadas."
+
+#: src/ui/proposals.rs
+msgid ""
+"Saving… It can still be stopped before it commits, by turning programmatic "
+"access off."
+msgstr ""
+"Salvando… Ainda pode ser interrompida antes de confirmar, desligando o "
+"acesso programático."
+
+#: src/ui/proposals.rs src/ui/sidebar.rs
+msgid "Schema"
+msgstr "Esquema"
+
+#: src/ui/proposals.rs
+msgid "Sent by a program through the command line."
+msgstr "Enviada por um programa pela linha de comando."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”, in "
+"the project “{project}”: Tabletist cannot check either."
+msgstr ""
+"Enviada por um programa pela linha de comando. Ele se chama “{agent}”, no "
+"projeto “{project}”: o Tabletist não pode verificar nenhum dos dois."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”: "
+"Tabletist cannot check this."
+msgstr ""
+"Enviada por um programa pela linha de comando. Ele se chama “{agent}”: o "
+"Tabletist não pode verificar isso."
+
+#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
+msgid "Status"
+msgstr "Status"
+
+#: src/ui/proposals.rs
+msgid "This proposal can no longer be answered as shown."
+msgstr "Esta proposta não pode mais ser respondida como mostrada."
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept"
+msgstr "Esta proposta não é mais guardada"
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept."
+msgstr "Esta proposta não é mais guardada."
+
+#: src/ui/proposals.rs
+msgid "Tick the box first"
+msgstr "Marque a caixa primeiro"
+
+#: src/ui/proposals.rs
+msgid "Too many writes are under way. Approve it again in a moment."
+msgstr "Há gravações demais em andamento. Aprove de novo em um momento."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] "Atualizar {n} linha"
+msgstr[1] "Atualizar {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row in {table}"
+msgid_plural "Update {n} rows in {table}"
+msgstr[0] "Atualizar {n} linha em {table}"
+msgstr[1] "Atualizar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr "Valor {n}: {value}, para {columns}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Waits for you · {n} min left"
+msgid_plural "Waits for you · {n} min left"
+msgstr[0] "Aguarda você · falta {n} min"
+msgstr[1] "Aguarda você · faltam {n} min"
+
+#: src/ui/proposals.rs
+msgid "What will run, in one transaction"
+msgstr "O que será executado, em uma transação"
+
+#: src/ui/proposals.rs
+msgid ""
+"When a program proposes a change with tabletist propose, it waits here for "
+"you. Nothing is written until you approve it here."
+msgstr ""
+"Quando um programa propõe uma alteração com tabletist propose, ela aguarda "
+"você aqui. Nada é gravado até você aprová-la aqui."
+
+#: src/ui/proposals.rs
+msgid "Where it writes"
+msgstr "Onde grava"
+
+#: src/ui/proposals.rs
+msgid "Writes a row"
+msgstr "Grava uma linha"
+
+#: src/ui/proposals.rs
+msgid "Writes as"
+msgstr "Grava como"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
+msgstr "uma nova linha: {values}"
+
+#: src/ui/proposals.rs
+msgid "the file's owner (SQLite has no roles)"
+msgstr "o dono do arquivo (o SQLite não tem papéis)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr "a linha em que {key}, excluir"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, set {changes}"
+msgstr "a linha em que {key}, definir {changes}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column} (key)"
+msgstr "{column} (chave)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
+msgstr "{column}:  {after}  (novo)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr "{column}:  {before}  (excluído)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  →  changes to  {after}"
+msgstr "{column}:  {before}  →  passa a  {after}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {value}  (unchanged)"
+msgstr "{column}:  {value}  (sem alteração)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{n} value changes."
+msgid_plural "{n} values change."
+msgstr[0] "{n} valor muda."
+msgstr[1] "{n} valores mudam."
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, "
+"each expiring after {seconds} s"
+msgstr ""
+"No máximo {rows} linhas e {bytes} bytes por proposta, {pending} aguardando "
+"ao mesmo tempo, cada uma expirando após {seconds} s"
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {size} KB a proposal, {pending} waiting at once, "
+"each expiring after {minutes} min"
+msgstr ""
+"No máximo {rows} linhas e {size} KB por proposta, {pending} aguardando ao "
+"mesmo tempo, cada uma expirando após {minutes} min"
+
+#: src/ui/propose_confirm.rs
+msgid "Hidden"
+msgstr "Ocultas"
+
+#: src/ui/propose_confirm.rs
+msgid "Let programs propose"
+msgstr "Permitir que proponham"
+
+#: src/ui/propose_confirm.rs
+msgid "Limits"
+msgstr "Limites"
+
+#: src/ui/propose_confirm.rs
+msgid "No: the connection is read-only"
+msgstr "Não: a conexão é somente leitura"
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Programs may not read this connection with your approval, so they cannot "
+"propose changes to it."
+msgstr ""
+"Os programas não têm sua aprovação para ler esta conexão, então não podem "
+"propor alterações nela."
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"Programs may then propose changes to {name}. Nothing is written until you "
+"approve each one in its Agents tab; programs never write by themselves."
+msgstr ""
+"Os programas poderão então propor alterações em {name}. Nada é gravado até "
+"você aprovar cada uma na aba Agentes; os programas nunca gravam sozinhos."
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Proposed changes need the system keyring, which did not answer at the start. "
+"Nothing is kept."
+msgstr ""
+"Alterações propostas precisam do chaveiro do sistema, que não respondeu na "
+"abertura. Nada é mantido."
+
+#: src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr "Alcança"
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"This connection is read-only or labelled production: programs cannot propose "
+"changes to it."
+msgstr ""
+"Esta conexão é somente leitura ou marcada como produção: os programas não "
+"podem propor alterações nela."
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+"O que isto vincula mudou desde que foi mostrado, e nada foi mantido. Isto é "
+"como está agora."
+
+#: src/ui/propose_confirm.rs
+msgid "Writable"
+msgstr "Gravável"
+
+#: src/ui/propose_confirm.rs
+msgid "Yes: the connection is not read-only"
+msgstr "Sim: a conexão não é somente leitura"
+
+#: src/ui/propose_confirm.rs src/ui/sql_complete.rs
+msgid "insert"
+msgstr "inserir"
+
+#: src/ui/propose_confirm.rs
+msgid "update"
+msgstr "atualizar"
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid "{table}: {operations}"
+msgstr "{table}: {operations}"
+
+#: src/ui/queries.rs
+msgid ""
+"A placeholder uses it. Point the placeholder at another parameter first."
+msgstr "Um marcador o usa. Aponte o marcador para outro parâmetro primeiro."
+
+#: src/ui/queries.rs
+msgid "Add parameter"
+msgstr "Adicionar parâmetro"
+
+#: src/ui/queries.rs
+msgid ""
+"Ask, where it is turned on for this connection, is given the same but the "
+"columns."
+msgstr ""
+"O Ask, onde estiver ativado para esta conexão, recebe o mesmo, exceto as "
+"colunas."
+
+#: src/ui/queries.rs
+msgid "Cancel run"
+msgstr "Cancelar execução"
+
+#: src/ui/queries.rs
+msgid "Changed since publishing"
+msgstr "Alterada desde a publicação"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Choices: {choices}"
+msgstr "Opções: {choices}"
+
+#: src/ui/queries.rs
+msgid "Delete it"
+msgstr "Excluir"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Delete {name}?"
+msgstr "Excluir {name}?"
+
+#: src/ui/queries.rs
+msgid "Delete…"
+msgstr "Excluir…"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Description of parameter {n}"
+msgstr "Descrição do parâmetro {n}"
+
+#: src/ui/queries.rs
+msgid "Details…"
+msgstr "Detalhes…"
+
+#: src/ui/queries.rs
+msgid "Draft"
+msgstr "Rascunho"
+
+#: src/ui/queries.rs
+msgid "Duplicate query"
+msgstr "Duplicar consulta"
+
+#: src/ui/queries.rs
+msgid "Duplicate…"
+msgstr "Duplicar…"
+
+#: src/ui/queries.rs
+msgid "Its publication is withdrawn first: programs can no longer run it."
+msgstr ""
+"A publicação é retirada antes: os programas não poderão mais executá-la."
+
+#: src/ui/queries.rs
+msgid "Keep mine"
+msgstr "Manter a minha"
+
+#: src/ui/queries.rs
+msgid "Keep theirs"
+msgstr "Ficar com a deles"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Name of parameter {n}"
+msgstr "Nome do parâmetro {n}"
+
+#: src/ui/queries.rs
+msgid ""
+"No placeholder uses it: it is not saved until one does, or it is removed."
+msgstr ""
+"Nenhum marcador o usa: a consulta não é salva até que um marcador o use ou "
+"até que ele seja removido."
+
+#: src/ui/queries.rs
+msgid "Null"
+msgstr "Null"
+
+#: src/ui/queries.rs src/ui/structure.rs
+msgid "Nullable"
+msgstr "Aceita NULL"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n}"
+msgstr "Parâmetro {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n} may be null"
+msgstr "Parâmetro {n} aceita NULL"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n}"
+msgstr "Marcador {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} →"
+msgstr "Marcador {n} →"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} → {name}"
+msgstr "Marcador {n} → {name}"
+
+#: src/ui/queries.rs
+msgid "Placeholders"
+msgstr "Marcadores"
+
+#: src/ui/queries.rs
+msgid "Preview as programs"
+msgstr "Prévia como programas"
+
+#: src/ui/queries.rs
+msgid ""
+"Programs can't use this until the connection is set to Published queries or "
+"Read."
+msgstr ""
+"Os programas não podem usar isto até a conexão estar em Consultas publicadas "
+"ou Leitura."
+
+#: src/ui/queries.rs
+msgid "Programs will see:"
+msgstr "Os programas verão:"
+
+#: src/ui/queries.rs
+msgid "Programs: published queries"
+msgstr "Programas: consultas publicadas"
+
+#: src/ui/queries.rs
+msgid "Programs: read"
+msgstr "Programas: leitura"
+
+#: src/ui/queries.rs
+msgid "Publish"
+msgstr "Publicar"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Publish {name}"
+msgstr "Publicar {name}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Published · revision {n}"
+msgstr "Publicada · revisão {n}"
+
+#: src/ui/queries.rs
+msgid "Publish…"
+msgstr "Publicar…"
+
+#: src/ui/queries.rs
+msgid "Queries"
+msgstr "Consultas"
+
+#: src/ui/queries.rs
+msgid "Query details"
+msgstr "Detalhes da consulta"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Remove parameter {n}"
+msgstr "Remover parâmetro {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Review changes to {name}"
+msgstr "Revisar mudanças em {name}"
+
+#: src/ui/queries.rs
+msgid "Review changes…"
+msgstr "Revisar mudanças…"
+
+#: src/ui/queries.rs
+msgid "Run query"
+msgstr "Executar consulta"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Run {name}"
+msgstr "Executar {name}"
+
+#: src/ui/queries.rs
+msgid "Running…"
+msgstr "Executando…"
+
+#: src/ui/queries.rs
+msgid "Run…"
+msgstr "Executar…"
+
+#: src/ui/queries.rs
+msgid "Save query"
+msgstr "Salvar consulta"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Delete it as it is now, or keep theirs?"
+msgstr ""
+"Desde que você a abriu, outra janela, uma edição manual ou uma sincronização "
+"salvou outra versão. Excluí-la como está agora ou ficar com a deles?"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Keep yours over it, or take theirs?"
+msgstr ""
+"Desde que você a abriu, outra janela, uma edição manual ou uma sincronização "
+"salvou outra versão. Manter a sua por cima ou ficar com a deles?"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid ""
+"Since you opened it, it was changed somewhere else, and the library did not "
+"read again to show how: {error}"
+msgstr ""
+"Desde que você a abriu, ela foi alterada em outro lugar, e a biblioteca de "
+"consultas não pôde ser lida de novo para mostrar como: {error}"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, it was deleted somewhere else. Keep yours as a new "
+"query, or let it go?"
+msgstr ""
+"Desde que você a abriu, ela foi excluída em outro lugar. Manter a sua como "
+"nova consulta ou descartá-la?"
+
+#: src/ui/queries.rs
+msgid "Take theirs"
+msgstr "Ficar com a deles"
+
+#: src/ui/queries.rs
+msgid "The preview shows them, as programs will get them."
+msgstr "A prévia os mostra como os programas vão recebê-los."
+
+#: src/ui/queries.rs
+msgid "This query was changed somewhere else"
+msgstr "Esta consulta foi alterada em outro lugar"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Type of parameter {n}"
+msgstr "Tipo do parâmetro {n}"
+
+#: src/ui/queries.rs src/ui/workspace.rs
+msgid "Unpublish"
+msgstr "Despublicar"
+
+#: src/ui/queries.rs
+msgid "Validate"
+msgstr "Validar"
+
+#: src/ui/queries.rs
+msgid "Which parameter each placeholder takes, for you to check:"
+msgstr "Qual parâmetro cada marcador recebe, para você conferir:"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type})"
+msgstr "{name} ({type})"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type}, may be null)"
+msgstr "{name} ({type}, pode ser null)"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{n} row shown, more were cut"
+msgid_plural "{n} rows shown, more were cut"
+msgstr[0] "{n} linha exibida, o resto foi cortado"
+msgstr[1] "{n} linhas exibidas, o resto foi cortado"
+
 #: src/ui/quick_open.rs
 msgid "All open connections"
 msgstr "Todas as conexões abertas"
@@ -8187,7 +11400,7 @@ msgstr "Pesquisar em todas as conexões abertas"
 msgid "Views"
 msgstr "Views"
 
-#: src/ui/quick_open.rs
+#: src/ui/quick_open.rs src/ui/settings/assistant_terminal.rs
 msgid "command"
 msgstr "comando"
 
@@ -8480,6 +11693,44 @@ msgid "{n} more"
 msgid_plural "{n} more"
 msgstr[0] "mais {n}"
 msgstr[1] "mais {n}"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] "Referenciada por {n} tabela"
+msgstr[1] "Referenciada por {n} tabelas"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] "Mostrar todas as {n}"
+msgstr[1] "Mostrar todas as {n}"
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr "contando"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] "mais de {n} linha"
+msgstr[1] "mais de {n} linhas"
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr "sem permissão"
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr "lento demais para contar"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
+msgstr "{table} por {columns}, {count}"
 
 #: src/ui/review.rs
 msgid "Copied SQL"
@@ -8874,96 +12125,106 @@ msgstr[0] "… mais {n} elemento"
 msgstr[1] "… mais {n} elementos"
 
 #: src/ui/settings/agents.rs
+msgid "Access is configured separately for each connection."
+msgstr "O acesso é configurado separadamente para cada conexão."
+
+#: src/ui/settings/agents.rs
 msgid ""
-"Add its tabletist entry under mcpServers in ~/.cursor/mcp.json, or "
-"in .cursor/mcp.json in a project:"
+"Agents set up with tabletist mcp keep working, with the same access. Use the "
+"command line for new integrations."
 msgstr ""
-"Adicione a entrada tabletist em mcpServers no ~/.cursor/mcp.json ou "
-"no .cursor/mcp.json de um projeto:"
+"Agentes configurados com tabletist mcp continuam funcionando, com o mesmo "
+"acesso. Use a linha de comando para novas integrações."
 
 #: src/ui/settings/agents.rs
-msgid "Agents can't connect"
-msgstr "Os agentes não podem se conectar"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in Credential Manager."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam no Gerenciador de Credenciais."
 
 #: src/ui/settings/agents.rs
-msgid "An agent that starts MCP servers over stdio runs this command:"
-msgstr "Um agente que inicia servidores MCP via stdio executa este comando:"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in the Keychain."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam nas Chaves."
+
+#: src/ui/settings/agents.rs
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in the keyring."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam no chaveiro."
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Connect an agent"
-msgstr "Conectar um agente"
+msgid "Command line"
+msgstr "Linha de comando"
 
-#: src/ui/settings/agents.rs
-msgid "Copied the entry for mcp.json"
-msgstr "Entrada para mcp.json copiada"
-
-#: src/ui/settings/agents.rs
-msgid "Each agent gets its own name in the Agents tab."
-msgstr "Cada agente recebe um nome próprio na aba Agentes."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Copy agent instructions"
+msgstr "Copiar instruções para agentes"
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off or Read, with limits on rows and "
-"time. New connections start Off."
+"Every connection has an Agents section: Off, Published queries or Read, with "
+"limits on rows and time. New connections start Off."
 msgstr ""
-"Toda conexão tem uma seção Agentes: Desativado ou Leitura, com limites de "
-"linhas e de tempo. Novas conexões começam em Desativado."
+"Toda conexão tem uma seção Agentes: Desativado, Consultas publicadas ou "
+"Leitura, com limites de linhas e de tempo. Novas conexões começam em "
+"Desativado."
 
 #: src/ui/settings/agents.rs
 msgid "How it stays safe"
 msgstr "Como a segurança é mantida"
 
-#: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in Credential Manager."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no "
-"Gerenciador de Credenciais."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Legacy integrations"
+msgstr "Integrações legadas"
 
 #: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in the Keychain."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no Acesso "
-"às Chaves."
+msgid "MCP is deprecated"
+msgstr "O MCP está obsoleto"
 
-#: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in the keyring."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no chaveiro."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Migration guide"
+msgstr "Guia de migração"
 
 #: src/ui/settings/agents.rs
 msgid "No agents connected"
 msgstr "Nenhum agente conectado"
+
+#: src/ui/settings/agents.rs
+msgid "Nothing can connect"
+msgstr "Nada pode se conectar"
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Open Connections"
 msgstr "Abrir Conexões"
 
 #: src/ui/settings/agents.rs
-msgid "Other"
-msgstr "Outro"
-
-#: src/ui/settings/agents.rs
 msgid ""
 "Reads run in a read-only transaction with each connection's limits. No DDL, "
-"no multiple statements, no COPY. Agents see what the connection's database "
-"user can see, and never more."
+"no multiple statements, no COPY. A program sees what the connection's "
+"database user can see, and never more."
 msgstr ""
-"As leituras são executadas em uma transação somente leitura, com os limites "
-"de cada conexão. Sem DDL, sem várias instruções, sem COPY. Os agentes veem o "
-"que o usuário do banco de dados da conexão pode ver, e nunca mais que isso."
+"As leituras rodam numa transação somente leitura, com os limites de cada "
+"conexão. Sem DDL, sem várias instruções, sem COPY. Um programa vê o que o "
+"usuário do banco da conexão vê, e nunca mais."
 
 #: src/ui/settings/agents.rs
-msgid "Run this once in your project:"
-msgstr "Execute isto uma vez no seu projeto:"
+msgid "Run these in a terminal, or let a coding agent run them:"
+msgstr ""
+"Rode estes comandos num terminal, ou deixe um agente de programação rodá-los:"
 
 #: src/ui/settings/agents.rs src/ui/sql_results.rs
 msgid "Running"
@@ -8973,9 +12234,13 @@ msgstr "Em execução"
 msgid "Set for each connection, in Connections"
 msgstr "Definido para cada conexão, em Conexões"
 
-#: src/ui/settings/agents.rs
-msgid "stdio · this computer only"
-msgstr "stdio · somente este computador"
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Test command line"
+msgstr "Testar a linha de comando"
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "this computer only"
+msgstr "só este computador"
 
 #: src/ui/settings/agents.rs
 #, rust-format
@@ -8983,6 +12248,339 @@ msgid "{n} agent connected"
 msgid_plural "{n} agents connected"
 msgstr[0] "{n} agente conectado"
 msgstr[1] "{n} agentes conectados"
+
+#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
+msgid "API key"
+msgstr "Chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "API key status"
+msgstr "Status da chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Claude models · API key"
+msgstr "Modelos Claude · chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Coming soon"
+msgstr "Em breve"
+
+#: src/ui/settings/assistant.rs
+msgid "Could not reach the provider"
+msgstr "Não foi possível alcançar o provedor"
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this Mac"
+msgstr "Docker Model Runner, Ollama · nada sai deste Mac"
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this computer"
+msgstr "Docker Model Runner, Ollama · nada sai deste computador"
+
+#: src/ui/settings/assistant.rs
+msgid "Local model"
+msgstr "Modelo local"
+
+#: src/ui/settings/assistant.rs
+msgid "No API key yet"
+msgstr "Ainda não há chave de API"
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "No answer in {secs} second"
+msgid_plural "No answer in {secs} seconds"
+msgstr[0] "Sem resposta em {secs} segundo"
+msgstr[1] "Sem resposta em {secs} segundos"
+
+#: src/ui/settings/assistant.rs
+msgid "Provider default (recommended)"
+msgstr "Padrão do provedor (recomendado)"
+
+#: src/ui/settings/assistant.rs
+msgid "Read from a command set in settings.toml"
+msgstr "Lida de um comando definido em settings.toml"
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Remove the API key"
+msgstr "Remover a chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the Keychain"
+msgstr "Guardada no Acesso às Chaves"
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the keyring"
+msgstr "Guardada no chaveiro"
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Test the API key"
+msgstr "Testar a chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Test the key to list its models"
+msgstr "Teste a chave para listar seus modelos"
+
+#: src/ui/settings/assistant.rs
+msgid "The API key command failed"
+msgstr "O comando da chave de API falhou"
+
+#: src/ui/settings/assistant.rs
+msgid "The Keychain did not answer"
+msgstr "O Acesso às Chaves não respondeu"
+
+#: src/ui/settings/assistant.rs
+msgid "The keyring did not answer"
+msgstr "O chaveiro não respondeu"
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "The provider answered {status}"
+msgstr "O provedor respondeu {status}"
+
+#: src/ui/settings/assistant.rs
+msgid "The provider does not take this key"
+msgstr "O provedor não aceita esta chave"
+
+#: src/ui/settings/assistant.rs
+msgid "The provider's answer could not be read"
+msgstr "Não foi possível ler a resposta do provedor"
+
+#: src/ui/settings/assistant.rs
+msgid ""
+"Write queries in plain language and get plan explanations. Uses your own "
+"provider account; Tabletist runs no servers in between."
+msgstr ""
+"Escreva consultas em linguagem natural e receba explicações de planos. Usa a "
+"sua própria conta no provedor; o Tabletist não mantém servidores no meio do "
+"caminho."
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works"
+msgstr "✓ Funciona"
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the Keychain"
+msgstr "✓ Funciona · guardada no Acesso às Chaves"
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the keyring"
+msgstr "✓ Funciona · guardada no chaveiro"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "Assistant"
+msgstr "Assistente"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "keyring"
+msgstr "chaveiro"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "or a command, as for a password"
+msgstr "ou um comando, como para uma senha"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "paste or type the key"
+msgstr "cole ou digite a chave"
+
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
+msgid "previous"
+msgstr "anterior"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "provider default"
+msgstr "padrão do provedor"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "set in settings.toml"
+msgstr "definido em settings.toml"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "test the key to list its models"
+msgstr "teste a chave para listar seus modelos"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Back to {default}"
+msgstr "De volta para {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/structure.rs
+msgid "Default"
+msgstr "Padrão"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Every setting is at its default"
+msgstr "Todas as configurações estão no padrão"
+
+#: src/ui/settings/changed_sheet.rs
+msgid ""
+"Every setting that differs from its default, from all panes. Change one here "
+"or reset it."
+msgstr ""
+"Todas as configurações que diferem do padrão, de todos os painéis. Altere ou "
+"redefina qualquer uma aqui."
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Not set"
+msgstr "Não definido"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Nothing to reset"
+msgstr "Nada para redefinir"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "On"
+msgstr "Ativado"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Open {pane}"
+msgstr "Abrir {pane}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Reset all…"
+msgstr "Redefinir tudo…"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Reset to default keys"
+msgstr "Redefinir para as teclas padrão"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset to {default}"
+msgstr "Redefinir para {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Reset {name} to {keys}"
+msgstr "Redefinir {name} para {keys}"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset {setting} to {default}"
+msgstr "Redefinir {setting} para {default}"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Setting"
+msgstr "Configuração"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Settings you change in any pane show up here."
+msgstr "As configurações que você alterar em qualquer painel aparecem aqui."
+
+#: src/ui/settings/cli_test.rs
+msgid "Ask your administrator."
+msgstr "Fale com o seu administrador."
+
+#: src/ui/settings/cli_test.rs
+msgid "Copied the agent instructions"
+msgstr "Instruções para agentes copiadas"
+
+#: src/ui/settings/cli_test.rs
+msgid ""
+"It is older than this Tabletist. Update it, or name this one by its path."
+msgstr ""
+"Ela é mais antiga que este Tabletist. Atualize-a, ou indique esta pelo "
+"caminho."
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid ""
+"It is {theirs}, and this is {ours}. Update it, or name this one by its path."
+msgstr ""
+"Ela é a {theirs}, e esta é a {ours}. Atualize-a, ou indique esta pelo "
+"caminho."
+
+#: src/ui/settings/cli_test.rs
+msgid "Name it by its path, as Copy agent instructions does."
+msgstr "Indique-o pelo caminho, como faz Copiar instruções para agentes."
+
+#: src/ui/settings/cli_test.rs
+msgid "No connection is open to programmatic access"
+msgstr "Nenhuma conexão está aberta ao acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid ""
+"Quit Tabletist and open it again. If it goes on, see Command line on the "
+"website."
+msgstr ""
+"Feche o Tabletist e abra de novo. Se continuar, veja Linha de comando no "
+"site."
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "Ready: {n} connection open to programmatic access"
+msgid_plural "Ready: {n} connections open to programmatic access"
+msgstr[0] "Pronto: {n} conexão aberta ao acesso programático"
+msgstr[1] "Pronto: {n} conexões abertas ao acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid "Set a connection's access to Read in Connections."
+msgstr "Defina o acesso de uma conexão como Leitura em Conexões."
+
+#: src/ui/settings/cli_test.rs
+msgid "The command line could not reach Tabletist"
+msgstr "A linha de comando não conseguiu alcançar o Tabletist"
+
+#: src/ui/settings/cli_test.rs
+msgid "The tabletist program was not found"
+msgstr "O programa tabletist não foi encontrado"
+
+#: src/ui/settings/cli_test.rs
+msgid "This command line is a different version"
+msgstr "Esta linha de comando é de outra versão"
+
+#: src/ui/settings/cli_test.rs
+msgid "Turn on Allow programmatic access above."
+msgstr "Ative Permitir acesso programático acima."
+
+#: src/ui/settings/cli_test.rs
+msgid "Your administrator's policy turns programmatic access off"
+msgstr "A política do seu administrador desativa o acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid "access is off · turn on allow programmatic access"
+msgstr "acesso desativado · ative permitir acesso programático"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "different version · older, this is {ours}"
+msgstr "outra versão · mais antiga, esta é {ours}"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "different version · {theirs}, this is {ours}"
+msgstr "outra versão · {theirs}, esta é {ours}"
+
+#: src/ui/settings/cli_test.rs
+msgid "no connection open · set one to read in connections"
+msgstr "nenhuma conexão aberta · defina uma como leitura em conexões"
+
+#: src/ui/settings/cli_test.rs
+msgid "not reached · quit tabletist and open it again"
+msgstr "sem resposta · feche o tabletist e abra de novo"
+
+#: src/ui/settings/cli_test.rs
+msgid "not tested"
+msgstr "não testado"
+
+#: src/ui/settings/cli_test.rs
+msgid "off by your administrator's policy"
+msgstr "desativado pela política do administrador"
+
+#: src/ui/settings/cli_test.rs
+msgid "program not found · name it by its path"
+msgstr "programa não encontrado · indique pelo caminho"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "ready · {n} connection"
+msgid_plural "ready · {n} connections"
+msgstr[0] "pronto · {n} conexão"
+msgstr[1] "pronto · {n} conexões"
+
+#: src/ui/settings/cli_test.rs
+msgid "testing…"
+msgstr "testando…"
 
 #: src/ui/settings/file_pane.rs
 msgid ""
@@ -9026,10 +12624,6 @@ msgid "or"
 msgstr "ou"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Changed"
-msgstr "Alterados"
-
-#: src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Changed · {n}"
 msgstr "Alterados · {n}"
@@ -9037,11 +12631,6 @@ msgstr "Alterados · {n}"
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Changed, none"
 msgstr "Alterados, nenhum"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Changed, {n}"
-msgstr "Alterados, {n}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid ""
@@ -9072,20 +12661,12 @@ msgid "Not changed"
 msgstr "Não alterado"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Not set"
-msgstr "Não definido"
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "Press keys…"
 msgstr "Pressione as teclas…"
 
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/keyboard_terminal.rs
 msgid "Recording. Press the new shortcut, Escape to cancel."
 msgstr "Gravando. Pressione o novo atalho, Escape para cancelar."
-
-#: src/ui/settings/keyboard_sheet.rs
-msgid "Reset all…"
-msgstr "Redefinir tudo…"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset to default"
@@ -9095,11 +12676,6 @@ msgstr "Redefinir para o padrão"
 #, rust-format
 msgid "Reset to {keys}"
 msgstr "Redefinir para {keys}"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Reset {name} to {keys}"
-msgstr "Redefinir {name} para {keys}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset: not set"
@@ -9209,6 +12785,10 @@ msgid "After {n} min"
 msgid_plural "After {n} min"
 msgstr[0] "Após {n} min"
 msgstr[1] "Após {n} min"
+
+#: src/ui/settings/mod.rs
+msgid "Allow programmatic access"
+msgstr "Permitir acesso programático"
 
 #: src/ui/settings/mod.rs
 msgid "Alternate row shading"
@@ -9357,10 +12937,6 @@ msgstr "Modo de teclado"
 msgid "Keywords"
 msgstr "Palavras-chave"
 
-#: src/ui/settings/mod.rs
-msgid "Let agents use Tabletist"
-msgstr "Permitir que agentes usem o Tabletist"
-
 #: src/ui/settings/mod.rs src/ui/sql_text.rs
 msgid "Line numbers"
 msgstr "Números de linha"
@@ -9414,10 +12990,6 @@ msgid "Or: show Connections · open a chosen connection"
 msgstr "Ou: mostrar conexões · abrir uma conexão escolhida"
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
-msgstr "Por conexão, incluindo ordenação e colunas ocultas"
-
-#: src/ui/settings/mod.rs
 msgid ""
 "Per connection, on this computer: SQL editor, grid saves, filters and agent "
 "runs. Results are never stored."
@@ -9426,8 +12998,16 @@ msgstr ""
 "execuções de agentes. Os resultados nunca são armazenados."
 
 #: src/ui/settings/mod.rs
+msgid "Per connection: sort, hidden columns, SQL scripts"
+msgstr "Por conexão: ordenação, colunas ocultas, scripts SQL"
+
+#: src/ui/settings/mod.rs
 msgid "Production always uses the full tint"
 msgstr "Production sempre usa a cor plena"
+
+#: src/ui/settings/mod.rs
+msgid "Provider"
+msgstr "Provedor"
 
 #: src/ui/settings/mod.rs
 msgid "Restore last session"
@@ -9528,6 +13108,10 @@ msgstr "Carimbos de data/hora"
 #: src/ui/settings/mod.rs
 msgid "Under date and time fields; typing always works"
 msgstr "Abaixo dos campos de data e hora; digitar sempre funciona"
+
+#: src/ui/settings/mod.rs
+msgid "Use the AI assistant"
+msgstr "Usar o assistente de IA"
 
 #: src/ui/settings/mod.rs
 msgid "Value tags"
@@ -9701,12 +13285,23 @@ msgid "4 spaces"
 msgstr "4 espaços"
 
 #: src/ui/settings/sheet.rs
+msgid "Agents stay as they are."
+msgstr "Os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
 msgid "Also in the menu: Tabletist › Check for Updates…"
 msgstr "Também no menu: Tabletist › Verificar atualizações…"
 
 #: src/ui/settings/sheet.rs
 msgid "As you type"
 msgstr "Ao digitar"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Changed, {n}"
+msgid_plural "Changed, {n}"
+msgstr[0] "Alterados, {n}"
+msgstr[1] "Alterados, {n}"
 
 #: src/ui/settings/sheet.rs
 msgid "Classic"
@@ -9775,6 +13370,37 @@ msgid "Installed"
 msgstr "Instaladas"
 
 #: src/ui/settings/sheet.rs
+msgid "Interface and Agents stay as they are."
+msgstr "A interface e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Interface stays as it is."
+msgstr "A interface fica como está."
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Keep only the last {n} query of each connection?"
+msgid_plural "Keep only the last {n} queries of each connection?"
+msgstr[0] "Manter só a última {n} consulta de cada conexão?"
+msgstr[1] "Manter só as últimas {n} consultas de cada conexão?"
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Agents stay as they are."
+msgstr "O idioma e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Interface stay as they are."
+msgstr "O idioma e a interface ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Language stays as it is."
+msgstr "O idioma fica como está."
+
+#: src/ui/settings/sheet.rs
+msgid "Language, Interface and Agents stay as they are."
+msgstr "O idioma, a interface e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
 #, rust-format
 msgid "Last {n} query"
 msgid_plural "Last {n} queries"
@@ -9819,6 +13445,10 @@ msgid "Preview"
 msgstr "Pré-visualização"
 
 #: src/ui/settings/sheet.rs
+msgid "Query history stays as it is."
+msgstr "O histórico de consultas fica como está."
+
+#: src/ui/settings/sheet.rs
 msgid "Read-only transaction"
 msgstr "Transação somente leitura"
 
@@ -9854,6 +13484,20 @@ msgstr "Redefinir todas as opções desta aba?"
 #: src/ui/settings/sheet.rs
 msgid "Reset to defaults"
 msgstr "Redefinir para o padrão"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count}"
+msgid_plural "Reset {count}"
+msgstr[0] "Redefinir {count}"
+msgstr[1] "Redefinir {count}"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count} changed setting to its default?"
+msgid_plural "Reset {count} changed settings to their defaults?"
+msgstr[0] "Redefinir {count} configuração alterada para o padrão?"
+msgstr[1] "Redefinir {count} configurações alteradas para o padrão?"
 
 #: src/ui/settings/sheet.rs
 msgid "Reveal in Finder"
@@ -9909,6 +13553,10 @@ msgid ""
 msgstr ""
 "O editor SQL: como as consultas são executadas, como a digitação se comporta "
 "e o que é lembrado."
+
+#: src/ui/settings/sheet.rs
+msgid "The older ones are deleted for good."
+msgstr "As mais antigas são apagadas para sempre."
 
 #: src/ui/settings/sheet.rs
 msgid ""
@@ -9989,14 +13637,6 @@ msgid "Changes apply right away"
 msgstr "As alterações são aplicadas imediatamente"
 
 #: src/ui/settings/terminal.rs
-msgid "Copy the command"
-msgstr "Copiar o comando"
-
-#: src/ui/settings/terminal.rs
-msgid "Cursor, others"
-msgstr "Cursor, outros"
-
-#: src/ui/settings/terminal.rs
 #, rust-format
 msgid "Format · {format} in normal mode"
 msgstr "Formatação · {format} no modo normal"
@@ -10006,8 +13646,8 @@ msgid "Install and restart"
 msgstr "Instalar e reiniciar"
 
 #: src/ui/settings/terminal.rs
-msgid "MCP server"
-msgstr "Servidor MCP"
+msgid "MCP (deprecated)"
+msgstr "MCP (obsoleto)"
 
 #: src/ui/settings/terminal.rs
 msgid "Open file in editor"
@@ -10016,6 +13656,10 @@ msgstr "Abrir arquivo no editor"
 #: src/ui/settings/terminal.rs
 msgid "Palette"
 msgstr "Paleta"
+
+#: src/ui/settings/terminal.rs
+msgid "Programmatic access"
+msgstr "Acesso programático"
 
 #: src/ui/settings/terminal.rs
 msgid "Record"
@@ -10029,10 +13673,6 @@ msgstr "Redefinir opção"
 msgid "Set for each connection"
 msgstr "Definido em cada conexão"
 
-#: src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr "Status"
-
 #: src/ui/settings/terminal.rs
 #, rust-format
 msgid "System ({zone})"
@@ -10041,6 +13681,10 @@ msgstr "Sistema ({zone})"
 #: src/ui/settings/terminal.rs
 msgid "Toggle"
 msgstr "Alternar"
+
+#: src/ui/settings/terminal.rs
+msgid "Type an API key"
+msgstr "Digitar uma chave de API"
 
 #: src/ui/settings/terminal.rs
 msgid "a desktop notification"
@@ -10053,10 +13697,6 @@ msgstr "uma seleção sempre tem prioridade"
 #: src/ui/settings/terminal.rs
 msgid "a visual selection always wins"
 msgstr "uma seleção visual sempre tem prioridade"
-
-#: src/ui/settings/terminal.rs
-msgid "agents can't connect"
-msgstr "agentes não conseguem se conectar"
 
 #: src/ui/settings/terminal.rs
 msgid "always tinted"
@@ -10094,8 +13734,8 @@ msgid "connections that allow writes"
 msgstr "conexões que permitem gravação"
 
 #: src/ui/settings/terminal.rs
-msgid "copy command"
-msgstr "copiar comando"
+msgid "copy agent instructions"
+msgstr "copiar instruções para agentes"
 
 #: src/ui/settings/terminal.rs
 msgid "default for new connections"
@@ -10110,8 +13750,21 @@ msgid "end"
 msgstr "concluir"
 
 #: src/ui/settings/terminal.rs
+msgid ""
+"every connection has an agents section: off, published queries or read, with "
+"limits on rows and time; new connections start off"
+msgstr ""
+"toda conexão tem uma seção agentes: desativado, consultas publicadas ou "
+"leitura, com limites de linhas e de tempo; novas conexões começam em "
+"desativado"
+
+#: src/ui/settings/terminal.rs
 msgid "find by key"
 msgstr "buscar por tecla"
+
+#: src/ui/settings/terminal.rs
+msgid "forget key"
+msgstr "esquecer chave"
 
 #: src/ui/settings/terminal.rs
 msgid "from the system"
@@ -10167,6 +13820,10 @@ msgid "no ddl, no multiple statements, no copy, no secrets sent"
 msgstr "sem ddl, sem várias instruções, sem copy, nenhum segredo enviado"
 
 #: src/ui/settings/terminal.rs
+msgid "nothing can connect"
+msgstr "nada pode se conectar"
+
+#: src/ui/settings/terminal.rs
 msgid "now: dark, from the system"
 msgstr "agora: escuro, do sistema"
 
@@ -10205,6 +13862,18 @@ msgstr "abrir conexões"
 #, rust-format
 msgid "open file in {editor}"
 msgstr "abrir arquivo em {editor}"
+
+#: src/ui/settings/terminal.rs
+msgid "open guide"
+msgstr "abrir o guia"
+
+#: src/ui/settings/terminal.rs
+msgid "openai and local models: coming soon"
+msgstr "openai e modelos locais: em breve"
+
+#: src/ui/settings/terminal.rs
+msgid "opens the migration guide"
+msgstr "abre o guia de migração"
 
 #: src/ui/settings/terminal.rs
 msgid "or connections · a chosen connection"
@@ -10258,10 +13927,6 @@ msgid "running"
 msgstr "em execução"
 
 #: src/ui/settings/terminal.rs
-msgid "same server, stdio"
-msgstr "mesmo servidor, stdio"
-
-#: src/ui/settings/terminal.rs
 msgid "schema objects"
 msgstr "objetos do esquema"
 
@@ -10294,10 +13959,6 @@ msgid "shows it"
 msgstr "mostra o log"
 
 #: src/ui/settings/terminal.rs
-msgid "stdio · this computer"
-msgstr "stdio · este computador"
-
-#: src/ui/settings/terminal.rs
 msgid "system monospace"
 msgstr "monoespaçada do sistema"
 
@@ -10306,12 +13967,28 @@ msgid "table view"
 msgstr "visualização de tabela"
 
 #: src/ui/settings/terminal.rs
+msgid "tabletist mcp keeps working"
+msgstr "tabletist mcp continua funcionando"
+
+#: src/ui/settings/terminal.rs
 msgid "tabletist's own light or dark"
 msgstr "claro ou escuro do próprio tabletist"
 
 #: src/ui/settings/terminal.rs
 msgid "tabs reconnect on use"
 msgstr "as abas se reconectam ao serem usadas"
+
+#: src/ui/settings/terminal.rs
+msgid "test key"
+msgstr "testar chave"
+
+#: src/ui/settings/terminal.rs
+msgid "tests again · no query runs"
+msgstr "testa de novo · nenhuma consulta roda"
+
+#: src/ui/settings/terminal.rs
+msgid "tests · no query runs"
+msgstr "testa · nenhuma consulta roda"
 
 #: src/ui/settings/terminal.rs
 msgid "to"
@@ -10326,12 +14003,20 @@ msgid "toggles"
 msgstr "alterna"
 
 #: src/ui/settings/terminal.rs
+msgid "type a key"
+msgstr "digitar uma chave"
+
+#: src/ui/settings/terminal.rs
 msgid "unbind"
 msgstr "remover atribuição"
 
 #: src/ui/settings/terminal.rs
 msgid "while tabletist is open"
 msgstr "enquanto o tabletist estiver aberto"
+
+#: src/ui/settings/terminal.rs
+msgid "your own account"
+msgstr "sua própria conta"
 
 #: src/ui/settings/terminal.rs
 #, rust-format
@@ -10426,10 +14111,6 @@ msgstr "Última verificação: {when}"
 #, rust-format
 msgid "Last successful check: {when}"
 msgstr "Última verificação bem-sucedida: {when}"
-
-#: src/ui/settings/updates.rs
-msgid "Later"
-msgstr "Mais tarde"
 
 #: src/ui/settings/updates.rs
 msgid ""
@@ -10756,10 +14437,6 @@ msgid "Copy name"
 msgstr "Copiar nome"
 
 #: src/ui/sidebar.rs
-msgid "Find any object…"
-msgstr "Localizar qualquer objeto…"
-
-#: src/ui/sidebar.rs
 msgid "Import comes after Export"
 msgstr "A importação vem depois da exportação"
 
@@ -10804,10 +14481,6 @@ msgid "SQL Editor"
 msgstr "Editor SQL"
 
 #: src/ui/sidebar.rs
-msgid "Schema"
-msgstr "Esquema"
-
-#: src/ui/sidebar.rs
 msgid "Server off"
 msgstr "Servidor desativado"
 
@@ -10822,6 +14495,10 @@ msgstr "Este banco de dados não tem esquemas que você possa ver."
 #: src/ui/sidebar.rs
 msgid "filter objects"
 msgstr "filtrar objetos"
+
+#: src/ui/sidebar.rs
+msgid "find any object"
+msgstr "localizar qualquer objeto"
 
 #: src/ui/sidebar.rs
 msgid "hide"
@@ -10842,6 +14519,13 @@ msgid_plural "{name}, {n} tables"
 msgstr[0] "{name}, {n} tabela"
 msgstr[1] "{name}, {n} tabelas"
 
+#: src/ui/sidebar.rs
+#, rust-format
+msgid "{n} waiting"
+msgid_plural "{n} waiting"
+msgstr[0] "{n} aguardando"
+msgstr[1] "{n} aguardando"
+
 #: src/ui/sql_complete.rs
 msgid "Completions"
 msgstr "Sugestões"
@@ -10858,10 +14542,6 @@ msgstr "coluna"
 #: src/ui/sql_complete.rs src/ui/workspace.rs
 msgid "complete"
 msgstr "completar"
-
-#: src/ui/sql_complete.rs
-msgid "insert"
-msgstr "inserir"
 
 #: src/ui/sql_complete.rs
 msgid "keyword"
@@ -10888,10 +14568,32 @@ msgstr ""
 "certo."
 
 #: src/ui/sql_editor.rs
+msgid "Ask in plain language"
+msgstr "Perguntar em linguagem natural"
+
+#: src/ui/sql_editor.rs
 msgid "Every query runs in a read-only transaction that is rolled back"
 msgstr ""
 "Toda consulta é executada em uma transação somente leitura que é desfeita "
 "com rollback"
+
+#: src/ui/sql_editor.rs
+msgid "Explain analyze · asking"
+msgstr "Explain analyze · aguardando resposta"
+
+#: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain analyze · {took} · rolled back"
+msgstr "Explain analyze · {took} · rollback feito"
+
+#: src/ui/sql_editor.rs
+msgid "Explain the statement at the cursor"
+msgstr "Executar Explain na instrução sob o cursor"
+
+#: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain · {took}"
+msgstr "Explain · {took}"
 
 #: src/ui/sql_editor.rs
 msgid "Format the SQL"
@@ -10915,6 +14617,11 @@ msgid "No timeout"
 msgstr "Sem tempo limite"
 
 #: src/ui/sql_editor.rs
+#, rust-format
+msgid "Plan · {took}"
+msgstr "Plano · {took}"
+
+#: src/ui/sql_editor.rs
 msgid "Read-write"
 msgstr "Leitura e gravação"
 
@@ -10935,6 +14642,11 @@ msgstr "Executar"
 #: src/ui/sql_editor.rs
 msgid "Runs are rolled back. Nothing is changed."
 msgstr "As execuções são desfeitas com rollback. Nada é alterado."
+
+#. Translators: the hover text of SQLite's Explain button.
+#: src/ui/sql_editor.rs
+msgid "SQLite's query plan: nothing runs"
+msgstr "O plano de consulta do SQLite: nada é executado"
 
 #: src/ui/sql_editor.rs
 msgid "This connection opens read-only."
@@ -11021,12 +14733,31 @@ msgid "Committed"
 msgstr "Commit feito"
 
 #: src/ui/sql_results.rs
+msgid "Copy plan"
+msgstr "Copiar plano"
+
+#: src/ui/sql_results.rs
 #, rust-format
 msgid ""
 "Every run here is a read-only transaction, so {database} refused {statement}."
 msgstr ""
 "Toda execução aqui é uma transação somente leitura, então {database} recusou "
 "{statement}."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · waiting for your answer"
+msgstr "Explain analyze · instrução na linha {line} · aguardando sua resposta"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
+msgstr "Explain analyze · instrução na linha {line} · {took} · rollback feito"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain · statement at line {line} · {took}"
+msgstr "Explain · instrução na linha {line} · {took}"
 
 #: src/ui/sql_results.rs
 msgid "Files are edited in their tables"
@@ -11091,8 +14822,31 @@ msgid "Nothing changed."
 msgstr "Nada mudou."
 
 #: src/ui/sql_results.rs
+msgid "Nothing has run yet."
+msgstr "Nada foi executado ainda."
+
+#: src/ui/sql_results.rs
 msgid "Pick a cell of the rows first"
 msgstr "Escolha antes uma célula das linhas"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] "Plano truncado em {n} linha."
+msgstr[1] "Plano truncado em {n} linhas."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] "Plano truncado em {n} linha. \"Mostrar tudo\" o exibe como árvore."
+msgstr[1] "Plano truncado em {n} linhas. \"Mostrar tudo\" o exibe como árvore."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan · statement at line {line}"
+msgstr "Plano · instrução na linha {line}"
 
 #: src/ui/sql_results.rs
 msgid "Rolled back. Nothing was written."
@@ -11339,6 +15093,23 @@ msgstr[0] "≈ {n} linha"
 msgstr[1] "≈ {n} linhas"
 
 #: src/ui/structure.rs
+msgid "Add guidance about this table"
+msgstr "Adicionar orientação sobre esta tabela"
+
+#: src/ui/structure.rs
+msgid "Add guidance…"
+msgstr "Adicionar orientação…"
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with Ask: not shared"
+msgstr "Alterada desde que você compartilhou com Perguntar: não compartilhada"
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with programs: not shared"
+msgstr ""
+"Alterada desde que você compartilhou com os programas: não compartilhada"
+
+#: src/ui/structure.rs
 msgid "Change…"
 msgstr "Alterar…"
 
@@ -11347,8 +15118,25 @@ msgid "Comment"
 msgstr "Comentário"
 
 #: src/ui/structure.rs
-msgid "Default"
-msgstr "Padrão"
+msgid "Describe a column from its menu."
+msgstr "Descreva uma coluna pelo menu dela."
+
+#: src/ui/structure.rs
+msgid "Describe column…"
+msgstr "Descrever coluna…"
+
+#: src/ui/structure.rs
+msgid "Describe table…"
+msgstr "Descrever tabela…"
+
+#: src/ui/structure.rs
+msgid "Descriptions"
+msgstr "Descrições"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "Edit {name}"
+msgstr "Editar {name}"
 
 #: src/ui/structure.rs
 #, rust-format
@@ -11407,6 +15195,10 @@ msgid "No column {column} in {table}"
 msgstr "Não há coluna {column} em {table}"
 
 #: src/ui/structure.rs
+msgid "No description of this table."
+msgstr "Esta tabela não tem descrição."
+
+#: src/ui/structure.rs
 msgid "No foreign keys"
 msgstr "Nenhuma chave estrangeira"
 
@@ -11415,8 +15207,8 @@ msgid "No indexes"
 msgstr "Nenhum índice"
 
 #: src/ui/structure.rs
-msgid "Nullable"
-msgstr "Aceita NULL"
+msgid "Not in the table now: never sent"
+msgstr "Não está mais na tabela: nunca enviada"
 
 #: src/ui/structure.rs
 msgid "On delete"
@@ -11431,12 +15223,28 @@ msgid "Path"
 msgstr "Caminho"
 
 #: src/ui/structure.rs
+msgid "Private"
+msgstr "Privada"
+
+#: src/ui/structure.rs
 msgid "Read with"
 msgstr "Lido com"
 
 #: src/ui/structure.rs
 msgid "References"
 msgstr "Referências"
+
+#: src/ui/structure.rs
+msgid "Shared with Ask"
+msgstr "Compartilhada com Perguntar"
+
+#: src/ui/structure.rs
+msgid "Shared with programs"
+msgstr "Compartilhada com os programas"
+
+#: src/ui/structure.rs
+msgid "Share…"
+msgstr "Compartilhar…"
 
 #: src/ui/structure.rs
 msgid "Unique"
@@ -11451,6 +15259,14 @@ msgid "Use as label"
 msgstr "Usar como rótulo"
 
 #: src/ui/structure.rs
+msgid ""
+"Your own words about this table, kept on this computer. Private until you "
+"share them with programs or Ask."
+msgstr ""
+"Suas próprias palavras sobre esta tabela, guardadas neste computador. "
+"Privadas até você compartilhar com os programas ou com Perguntar."
+
+#: src/ui/structure.rs
 msgid "back to automatic"
 msgstr "voltar ao automático"
 
@@ -11461,6 +15277,20 @@ msgstr "rótulo da fk"
 #: src/ui/structure.rs src/ui/workspace.rs
 msgid "label"
 msgstr "rótulo"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the description of {column}"
+msgstr "a descrição de {column}"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the guidance {title}"
+msgstr "a orientação {title}"
+
+#: src/ui/structure.rs
+msgid "the table's description"
+msgstr "a descrição da tabela"
 
 #: src/ui/structure.rs
 msgid "use the column under the cursor"
@@ -11486,6 +15316,44 @@ msgstr "{column} · Definido por você"
 msgid "{column}, label column"
 msgstr "{column}, coluna de rótulo"
 
+#. Translators: the average of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Avg {n}"
+msgstr "Média {n}"
+
+#: src/ui/totals.rs
+msgid "Click to copy"
+msgstr "Clique para copiar"
+
+#. Translators: the largest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Max {n}"
+msgstr "Máx. {n}"
+
+#. Translators: the smallest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Min {n}"
+msgstr "Mín. {n}"
+
+#. Translators: the sum of the numbers selected, in the footer.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Sum {n}"
+msgstr "Soma {n}"
+
+#. Translators: how many of the selected cells the sum beside
+#. it is of: the others are empty or no number. The form
+#. follows {total}.
+#: src/ui/totals.rs
+#, rust-format
+msgid "{n} of {total} cell"
+msgid_plural "{n} of {total} cells"
+msgstr[0] "{n} de {total} célula"
+msgstr[1] "{n} de {total} células"
+
 #: src/ui/workspace.rs
 #, rust-format
 msgid "+{n} new"
@@ -11499,6 +15367,13 @@ msgid "-{n} to delete"
 msgid_plural "-{n} to delete"
 msgstr[0] "-{n} a excluir"
 msgstr[1] "-{n} a excluir"
+
+#. Translators: the terminal status line's mode
+#. while the question before Explain analyze of a
+#. write is open, in capitals as vim's modes are.
+#: src/ui/workspace.rs
+msgid "ASK"
+msgstr "PERGUNTA"
 
 #: src/ui/workspace.rs
 #, rust-format
@@ -11571,6 +15446,13 @@ msgstr "Local"
 msgid "Login refused"
 msgstr "Login recusado"
 
+#. Translators: the terminal status line's mode
+#. while the Explain menu is open, in capitals as
+#. vim's modes are.
+#: src/ui/workspace.rs
+msgid "MENU"
+msgstr "MENU"
+
 #: src/ui/workspace.rs
 msgid "New window"
 msgstr "Nova janela"
@@ -11578,6 +15460,13 @@ msgstr "Nova janela"
 #: src/ui/workspace.rs
 msgid "Not encrypted"
 msgstr "Sem criptografia"
+
+#. Translators: the terminal status line's mode while a
+#. plan in Results has the keys, in capitals as vim's
+#. modes are.
+#: src/ui/workspace.rs
+msgid "PLAN"
+msgstr "PLANO"
 
 #: src/ui/workspace.rs
 #, rust-format
@@ -11642,6 +15531,11 @@ msgid ""
 "connection."
 msgstr ""
 "Não existe “conectar mesmo assim”. Mude o modo TLS ou o host na conexão."
+
+#: src/ui/workspace.rs
+#, rust-format
+msgid "Unpublish {query}"
+msgstr "Despublicar {query}"
 
 #: src/ui/workspace.rs
 msgid "activity"

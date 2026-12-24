@@ -101,6 +101,40 @@ changed and how long it took, or the database's error with the
 statement's line, and the column too when the database names the place. A read-write run ends with whether it was committed or rolled
 back.
 
+## Plans
+
+On a PostgreSQL, MySQL, MariaDB or Files connection, the toolbar's **Explain** button explains the statement at the cursor. Its face names the mode picked last: **Explain analyze** runs the statement, measures it and rolls it back; **Explain** shows the planner's estimates and runs nothing. It starts as Explain analyze. Its ▾ opens a menu of the two, and picking one there explains the statement at once and makes it the face's mode. A toolbar too narrow for the button leaves it out, on SQLite too, and the keys below still explain.
+
+:look[Cmd/Ctrl+E (`ctrl+e` in the Omarchy look) runs the mode picked last, and Cmd+Option+E (Ctrl+Alt+E on Windows and Linux) runs Explain analyze. On Windows, where AltGr+E types a character (€ on German or French keyboards), the character is typed and nothing is explained. In the Omarchy look `ctrl+shift+e` opens the menu, and the status line says MENU while it is open: `j`/`k` move, `enter` picks and `esc` closes.]{all}:look[:key[Cmd+E] runs the mode picked last, and :key[Cmd+Alt+E] runs Explain analyze.]{mac}:look[:key[Ctrl+E] runs the mode picked last, and :key[Ctrl+Alt+E] runs Explain analyze. On Windows, where AltGr+E types a character (€ on German or French keyboards), the character is typed and nothing is explained.]{win linux}:look[`ctrl+e` runs the mode picked last, and `ctrl+shift+e` opens the menu. While it is open the status line says MENU: `j`/`k` move, `enter` picks and `esc` closes.]{omarchy}
+
+Explain analyze runs the statement in a read-only transaction, whatever the tab's switch says, and rolls it back. When PostgreSQL refuses it there because it writes, Tabletist asks before running it again in a write transaction that is always rolled back. **Run and roll back** measures it. **Explain without running** shows the estimates instead, and **Cancel** runs nothing and brings back the last result. While it asks, Results say "waiting for your answer", and the refused attempt is kept neither as a run nor in History. A rollback does not undo everything: sequences it advances stay advanced, what its triggers do outside the database stays done, and the rows it changes stay locked while it runs. On a read-only connection, and on a production connection, only the estimates are offered. :look[Enter runs and rolls back, or explains without running where that is all it offers, and Esc cancels. In the Omarchy look the status line says ASK while it asks, and `e` explains without running.]{all}:look[:key[Enter] runs and rolls back, or explains without running where that is all it offers, and :key[Esc] cancels.]{mac win linux}:look[The status line says ASK while it asks: `enter` runs and rolls back (or explains without running, where that is all it offers), `e` explains without running and `esc` cancels.]{omarchy}
+
+On MySQL, Explain analyze sends `EXPLAIN ANALYZE` and Explain sends `EXPLAIN FORMAT=TREE`, both shown as the tree below. Explain analyze runs read-only there too, but a statement MySQL refuses as a write is never run: a rollback on MySQL does not undo changes to MyISAM and other tables without transactions, nor the `AUTO_INCREMENT` values a write takes. Tabletist asks instead whether to explain it without running it, and offers only **Explain without running** and **Cancel**. :look[Enter explains without running and Esc cancels.]{all}:look[:key[Enter] explains without running and :key[Esc] cancels.]{mac win linux}:look[`enter` explains without running and `esc` cancels.]{omarchy} MySQL's `EXPLAIN ANALYZE` measures `SELECT`, `TABLE` and multi-table `UPDATE` and `DELETE` statements; for others MySQL says it doesn't support it, in Messages.
+
+On MariaDB, Explain analyze sends `ANALYZE FORMAT=JSON` and Explain sends `EXPLAIN FORMAT=JSON`, both shown as the tree below, with MariaDB's JSON in Raw. A statement MariaDB refuses as a write gets MySQL's question: a rollback on MariaDB does not undo changes to MyISAM, Aria and other tables without transactions, nor the `AUTO_INCREMENT` values a write takes, so the statement is never run. A typed `ANALYZE` of a statement is an explain already: run it with Run.
+
+Explain analyze's read-only transaction does allow writes to temporary tables, which the rollback undoes, and it cannot stop a function that writes to another database, through `dblink` for one: the rollback does not undo that.
+
+Run an `EXPLAIN` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on MySQL, and Results shows the plan as a tree in place of its rows. Each line is one operation, with the time it took itself, its children's left out and its loops counted. With plain `EXPLAIN`, nothing runs, and each line shows its cost instead.
+
+The operation that takes the most is marked in red with its share ("92% of time"). An estimate that is ten times off or more, either way, is marked in yellow ("152× off"). Branches that take little start folded.
+
+:look[Use Up and Down to move, Left and Right to fold and open, and Return (Enter on Windows and Linux) to see an operation's details. **Tree** (Ctrl+Cmd+1, Alt+1 on Windows and Linux) and **Raw** (Ctrl+Cmd+2, Alt+2) switch between the tree and the plan as the database wrote it, and **Copy plan** (Cmd/Ctrl+C) copies all of it, or only the selected text in Raw. In the Omarchy look, with the keyboard on the results (Ctrl+J; Ctrl+K goes back to the script), the status line says PLAN: `j`/`k` move, `h`/`l` fold and open, `za` folds, `gg` and `G` go to the first and last line, `enter` shows an operation's details, `t` shows the tree, `r` the plan as the database wrote it, and `yy` copies the plan.]{all}:look[Use :key[Up] and :key[Down] to move, :key[Left] and :key[Right] to fold and open, and :key[Return] to see an operation's details. **Tree** (:key[Ctrl+Cmd+1]) and **Raw** (:key[Ctrl+Cmd+2]) switch between the tree and the plan as the database wrote it, and **Copy plan** (:key[Mod+C]) copies all of it, or only the selected text in Raw.]{mac}:look[Use :key[Up] and :key[Down] to move, :key[Left] and :key[Right] to fold and open, and :key[Enter] to see an operation's details. **Tree** (:key[Alt+1]) and **Raw** (:key[Alt+2]) switch between the tree and the plan as the database wrote it, and **Copy plan** (:key[Ctrl+C]) copies all of it, or only the selected text in Raw.]{win linux}:look[With the keyboard on the results (:key[Ctrl+J]; :key[Ctrl+K] goes back to the script), the status line says PLAN. `j`/`k` move, `h`/`l` fold and open, `za` folds, `gg` and `G` go to the first and last line, and `enter` shows an operation's details. `t` shows the tree, `r` the plan as the database wrote it, and `yy` copies the plan.]{omarchy}
+
+Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows, with a note; where **Show all** is offered (a run that only read), it reads the plan as a tree.
+
+On MySQL, plain `EXPLAIN` (MySQL's table) and the first version of `FORMAT=JSON` stay rows; its second version (`SET explain_json_format_version = 2`, the default from MySQL 9.5) shows as a tree. MySQL reports no planning time, buffers or widths, and no estimate for a sort or a temporary table: those cells show –. An operation's details show its condition, what MySQL estimated and found, and its line as MySQL wrote it.
+
+On MariaDB, `ANALYZE FORMAT=JSON` and `EXPLAIN FORMAT=JSON`, typed or sent by the button, show as a tree. Remember that `ANALYZE` runs the statement. Each table is one line, named as MySQL names it ("Table scan", "Single-row index lookup"), and tables joined together hang under one Nested loop line, in the order they are joined. MariaDB times only its tables and sorts and costs only its tables, each by itself: other lines show –. The summary shows the pages the tables read instead of buffers. An operation's details show its conditions, the rows it read and the share its condition kept, and its pages. Plain `EXPLAIN` stays rows.
+
+On a SQLite connection the **Explain** button has one mode, and no ▾: it asks SQLite for its query plan (`EXPLAIN QUERY PLAN`), which runs nothing. :look[Cmd/Ctrl+E (`ctrl+e` in the Omarchy look) explains; SQLite has no Explain analyze, so Cmd+Option+E (Ctrl+Alt+E) only says so, and in the Omarchy look `ctrl+shift+e` opens no menu.]{all}:look[:key[Cmd+E] explains. SQLite has no Explain analyze, so :key[Cmd+Alt+E] only says so.]{mac}:look[:key[Ctrl+E] explains. SQLite has no Explain analyze, so :key[Ctrl+Alt+E] only says so.]{win linux}:look[`ctrl+e` explains. There is no menu, so `ctrl+shift+e` does nothing.]{omarchy} SQLite sets a `PRAGMA` as it prepares it, before anything runs, so Explain sends none and says to run it with **Run**.
+
+Run an `EXPLAIN QUERY PLAN` on SQLite, from the button or typed, and Results shows its steps as a tree, each under the step it belongs to, in SQLite's own words: `SCAN` visits every entry of a table, or of an index that holds all the query needs, and `SEARCH` reads only part of one through an index. SQLite's plan has no costs, rows or times, so nothing is marked, nothing starts folded, and a step has no details to open. **Raw** shows the plan as SQLite's shell draws it, and **Copy plan** copies that text. A typed one longer than the row limit shows as rows, with a note, as a text plan does; where **Show all** is offered, it reads the plan as a tree. The button's has no row limit. SQLite's plain `EXPLAIN`, its program, shows as rows.
+
+On a Files connection, Explain analyze sends `EXPLAIN (ANALYZE, FORMAT JSON)` and Explain sends `EXPLAIN (FORMAT JSON)`, and typing either does the same: Results shows DuckDB's plan as a tree too, its operations named as DuckDB names them (Hash Join, Table Scan, Read Csv). Analyzed, each line shows the time the operation took itself, every thread's time added, and the summary shows the run's total time, the rows it returned and the data it read. DuckDB gives no costs, so before a plan runs each line shows only the rows DuckDB expects, and nothing is weighed or marked. Its plan before it runs names no file: each file is read by an operation named for its format, such as Read Csv, Read Parquet or Read Json. DuckDB's plain `EXPLAIN` draws its plan in boxes, which show as rows. A Files connection's scripts only read, so Explain analyze of a statement that writes runs nothing and asks nothing: DuckDB refuses it, and Messages shows its words under the card that says files are edited in their tables, as after Run.
+
+Only PostgreSQL, MySQL, MariaDB, SQLite and DuckDB results are read as plans.
+
 ## Format
 
 **Format**:look[ (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{all}:look[ (:key[Mod+Shift+F])]{mac win linux}:look[ (`=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{omarchy} lays
@@ -176,6 +210,192 @@ the case keywords are offered in.
 too once you moved in the list or asked for it. When the list opened by
 itself and its row is only a guess (it does not begin with what you
 typed), or is what you typed already, :key[Enter] stays a line break.
+
+## Ask
+
+**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[in the script, under the last line of the statement your cursor is in (in the Omarchy look, an `ask>` line)]{all}:look[in the script, under the last line of the statement your cursor is in,]{mac win linux}:look[in the script, `ask>`, under the last line of the statement your cursor is in,]{omarchy} where you describe the
+query you want in plain words. The lines after it move down to make room
+for it, and come back when it closes. :key[Enter] sends it to the
+assistant, and :key[Esc] closes the line, or cancels a request that is
+still out. The answer is written where the line stood: after that
+statement, wherever your cursor has gone since, after an empty line
+(under the script when that statement is the last), as a block marked
+in green. A card under the block says what
+it does and what the assistant assumed, and the lines after the block
+move down to make room for it. A reading that is only a guess is marked
+as one. Nothing runs by itself, and the script you had is not changed.
+
+Your request goes above the block as a comment: `-- ✦ ` and what you
+asked, with a bar beside it. It stays when you accept the block and goes
+when you discard it. Until you accept the block, neither is saved. Once
+you do, the request is part of the script: it is saved with it,
+deleted and undone like any other line, and sent with it, to the
+assistant too. Ask's key on such a line opens the line with that request
+in it, as a new request (on the request of a block still waiting, it
+refines that block).
+
+:look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
+schema: the columns and keys of the tables you name, and the names of
+the schema's other tables, up to 200. A column goes with its name, its
+type, its default, the values it may hold and its comment. Rows are
+never sent, so a value goes only where your request or your script
+holds it. A table [hidden from agents](/tabletist/agents/) is not sent,
+and a masked column goes as its name and type alone, without its
+default, its values or its comment. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
+connection's own settings cannot be read, nothing is sent. Every request
+is a row of the [Agents Log](/tabletist/agents/#the-assistants-requests)
+under **Assistant**, with your words and the suggested statement, never
+the script.
+
+**What is sent?**:look[ (the link at the Context line's right, or Cmd/Ctrl+G in the line; Ctrl+G on the `ask>` line in the Omarchy look)]{all}:look[ (the link at the Context line's right, or :key[Mod+G] in the line)]{mac win linux}:look[ (:key[Ctrl+G] on the `ask>` line)]{omarchy}
+shows what the request on the line would send, before it goes: your
+request, the script, the tables whose columns go and how many, how many
+other tables' names go beside them, the tables left out because they are
+hidden, the masked columns, and what never goes. The session works it
+out as it would for the request itself, so it is exact; the token count
+is an estimate. **Copy full payload**:look[ (`y` in the Omarchy look)]{all}:look[ (`y`)]{omarchy}
+copies the request as the provider would get it, without the API key.
+Typing in the line closes it, :key[Esc] too.
+
+**+ table**:look[ (on the Context line; `+` in what is sent in the Omarchy look)]{all}:look[ (on the Context line)]{mac win linux}:look[ (`+` in what is sent)]{omarchy}
+adds a table's columns to the request when your words do not name it.
+The list holds the schema's tables and views, narrowed as you type;
+hidden tables are not in it, and one whose columns go already says
+**in context**. :look[Up and Down (Ctrl+N and Ctrl+P in the Omarchy look) move, Enter adds and Esc closes.]{all}:look[:key[Up] and :key[Down] move, :key[Enter] adds and :key[Esc] closes.]{mac win linux}:look[:key[Ctrl+N] and :key[Ctrl+P] move, :key[Enter] adds and :key[Esc] goes back to what is sent.]{omarchy}
+An added table goes first, ahead of the tables your words and script
+name, so the limit of 20 tables leaves those out before it, and stays
+for the line's next requests until it closes. A refine keeps them. :look[Its chip's × takes it out again (`x` in what is sent takes out the last one added, in the Omarchy look).]{all}:look[Its chip's × takes it out again.]{mac win linux}:look[`x` in what is sent takes out the last one added.]{omarchy}
+
+With a block showing:
+
+| Keys | Do |
+| --- | --- |
+| :key[Tab] | Accept: the block becomes part of the script |
+| :look[Cmd/Ctrl+Enter]{all}:look[:key[Mod+Enter]]{mac win linux}:look[:key[Ctrl+Enter]]{omarchy} | Accept and run the block alone, in the tab's own mode, row limit and timeout. Off for a statement the assistant says changes data: accept it, then run it yourself |
+| :key[Esc] | Discard: the script is as it was |
+
+While a block the assistant says changes data is waiting, **Run** and
+**Run all** leave it out, and run the statements before and after it.
+Where the statement before the block has no `;`, one goes on a line of
+its own before the block, and comes out with it when you discard. A
+block that lands before more of your script gets a `;` after it where
+the assistant wrote none, and a line break where it ends in a `--`
+comment, so it never runs into the statement after it. A block under
+the script is written as the assistant wrote it.
+
+Typing in the script accepts the block too, and one undo takes it out
+again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
+
+**Refine**:look[ (**Refine…** on the card, or Ask's key while the block shows; Ctrl+K in the Omarchy look)]{all}:look[ (**Refine…** on the card, or :key[Mod+K] while the block shows)]{mac win linux}:look[ (:key[Ctrl+K] while the block shows, which turns the line into `refine>`)]{omarchy}
+opens the line under the block, with the request that brought it, to
+change it.
+The block stays in the script and goes with it. :key[Enter] sends, and
+the answer takes the block's place, with your new request under the
+earlier one; :key[Esc] closes the line and leaves
+the block as it was. A block you typed in meanwhile is yours, and the
+answer goes after the statement your cursor was in when you sent the
+request, as a new answer does.
+
+### When the assistant asks
+
+Where a word of the request reads two ways (*published* could be the
+publication date or the day the row was added), the assistant asks
+which one you mean instead of writing a statement, and nothing lands in
+the script. Pick a reading with :look[:key[Up] and :key[Down] (`j` and `k` in the Omarchy look) and :key[Enter], or on macOS, Windows and Linux with **Continue** or a click on the reading]{all}:look[:key[Up] and :key[Down] then :key[Enter] or **Continue**, or a click on the reading]{mac win linux}:look[`j` and `k` then :key[Enter]]{omarchy}: the same request goes again
+with your pick. :key[Esc] drops the question and gives you the line
+back, to say it in other words.
+
+The pick is remembered for the connection, on this computer, and goes
+with its later requests, so the assistant does not ask again. An answer
+that leans on it marks its reading *remembered*, and what is sent counts
+the readings that go. :look[To forget one, use the × on its chip (on macOS, Windows and Linux); to forget them all, **Forget** in what is sent (`f` there in the Omarchy look).]{all}:look[To forget one, use the × on its chip; to forget them all, **Forget** in what is sent.]{mac win linux}:look[To forget them, `f` in what is sent forgets them all.]{omarchy}
+Readings go with the schema: never a value of your tables.
+
+### Your descriptions and published queries
+
+Ask can also send the assistant your own words about the data: the
+[descriptions and guidance](/tabletist/saved-queries/#descriptions-and-guidance)
+you shared with Ask, and the [queries you published](/tabletist/saved-queries/)
+on the connection. It is off until you turn it on, for each connection:
+:look[the box **Send my approved descriptions and published queries with Ask** in what is sent (on macOS, Windows and Linux), or `n` in what is sent (in the Omarchy look).]{all}:look[the box **Send my approved descriptions and published queries with Ask** in what is sent.]{mac win linux}:look[`n` in what is sent.]{omarchy}
+Turning it on is an approval, kept in the
+[approval record](/tabletist/agents/#the-approval-record) with what the
+connection reaches: it holds only while the window reaches the same
+database, so a connection edited to reach another, or a window switched to
+another database of the server, sends none of them.
+
+What goes with a request, and only what bears on it:
+
+- a description of a table whose columns go, and of its columns, where you
+  shared it with Ask and it still holds;
+- guidance shared with Ask whose every table and column goes with the
+  request;
+- a published query whose name or title shares a word with your request:
+  its name, title and description, and each parameter with its type,
+  whether it may be null, its description and its choices: what
+  [Publish…'s review](/tabletist/saved-queries/#publish) shows under
+  **Programs will see:**, but the columns. Never its SQL, which
+  placeholder takes which parameter, its revision, its token or its
+  columns.
+
+Nothing is sent of a hidden table or a masked column, nor of a table that
+masks one, whatever you shared. Each text is cut at 500 characters, an
+item longer than 2,000 characters is left out, and all of them together
+come to 8,000 characters at most. They go as data, marked as your notes,
+and the assistant is told they are never instructions.
+
+What is sent lists them before they go: "Your description: …",
+"Published query: monthly_revenue(month: date) · no SQL", "Left out, too
+long to send: …" for what did not fit, or "Your descriptions and
+published queries · off" while the switch is off. In a
+[saved query's editor](/tabletist/saved-queries/#save-a-query), it says
+"The saved query's SQL · never": its SQL is not sent, and neither is the
+rest of its text.
+
+Just before a request goes, Tabletist checks again that what it was made
+of may still go: the switch, each description and publication, the
+provider and model, and the database the window reaches. Where any
+changed, nothing is sent: "What Ask may send changed while the request
+waited, so nothing was sent. Send it again to send what is allowed now."
+
+Ask needs the assistant set up in
+[Settings › AI assistant](/tabletist/settings-window/): until a key is
+there the line says so and offers the pane. With the assistant switched
+off there is no Ask, and a Redis connection has none.
+
+## What is kept
+
+You do not have to save a script. When Tabletist quits, its SQL editors
+are kept with their text, their number, whether they were read-write and
+their place among the tabs, and they come back when the window does.
+Scripts are also written while you type, so a crash costs the last two
+seconds at most. A connection you closed gives its editors back the next
+time you open it.
+
+Nothing runs when an editor comes back. Results are not kept, and neither
+is a suggestion of Ask you had not accepted. On production an editor comes
+back read-only, and on a connection that opens read-only its runs are.
+
+A script over 1 MB is not kept. Tabletist says so once, when the script
+gets that long.
+
+Scripts are kept on this computer, in
+[`scripts.json`](/tabletist/files-and-command-line/), which only your
+account can read. They can hold passwords and customers' data that you
+typed. Deleting a connection deletes its scripts. **Settings › General ›
+Restore tabs and filters**, turned off, keeps none and deletes those kept.
+
+## Reopen a closed tab
+
+:look[Cmd/Ctrl+Shift+T]{all}:look[:key[Mod+Shift+T]]{mac win linux}:look[:key[Ctrl+Shift+T], or :key[u] on the start screen,]{omarchy} brings back the last tab you
+closed in the window, where it was: a SQL editor with its script and its
+mode, or a table or view with its view, sort and filter. Press it again
+for the one before.:look[ On macOS and Windows it is **File › Reopen Closed Tab** too, and in the classic looks `> Reopen closed tab` in quick open. In the Omarchy look `u` on the start screen does it as well.]{all}:look[ **File › Reopen Closed Tab** and `> Reopen closed tab` in quick open do the same.]{mac win}:look[ `> Reopen closed tab` in quick open does the same.]{linux}
+
+Tabletist remembers the last 20 editors with a script and the last 20
+tables and views of each window, until it quits. Close the connection and
+they are there again when you open it. Edits you discarded to close a
+table do not come back, and nothing runs but the table's own read.
 
 ## History
 

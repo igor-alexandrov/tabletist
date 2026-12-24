@@ -107,6 +107,7 @@ pub fn bar(platform: Platform) -> Vec<Menu> {
         Run(C::CloseConnection),
         Sep,
         Run(C::CloseTab),
+        Run(C::ReopenClosedTab),
     ];
     if !mac {
         file.extend([Sep, Run(C::Settings), Sep, Item::Exit]);
@@ -158,6 +159,7 @@ pub fn bar(platform: Platform) -> Vec<Menu> {
             Run(C::RunAll),
             Run(C::CancelQuery),
             Run(C::Format),
+            Run(C::AskAi),
             Run(C::ToggleSqlMode),
             Sep,
             Run(C::ReviewSql),
@@ -212,6 +214,7 @@ pub fn title(item: Item, on: bool) -> Msgid {
             C::EditConnection => msgid("Edit Connection"),
             C::CloseConnection => msgid("Close Connection"),
             C::CloseTab => msgid("Close Tab"),
+            C::ReopenClosedTab => msgid("Reopen Closed Tab"),
             C::Export => msgid("Export…"),
             C::ExportTable => msgid("Export a Table…"),
             C::Settings => msgid("Settings…"),
@@ -229,6 +232,7 @@ pub fn title(item: Item, on: bool) -> Msgid {
             C::RunAll => msgid("Run All"),
             C::CancelQuery => msgid("Cancel Query"),
             C::Format => msgid("Format SQL"),
+            C::AskAi => msgid("Ask AI"),
             C::ToggleSqlMode if on => msgid("Make Tab Read-Write"),
             C::ToggleSqlMode => msgid("Make Tab Read-Only"),
             C::ReviewSql => msgid("Review Pending SQL"),

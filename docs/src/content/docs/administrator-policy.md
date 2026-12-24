@@ -19,6 +19,9 @@ combined with yours, and the stricter one is in force. Nothing in
 written into them: when a rule is removed, you have your own settings
 back. A coding agent runs as you and can edit your files, so this is the
 one limit it cannot undo, as long as it cannot act as an administrator.
+What it says of agents holds for the
+[command line](/tabletist/command-line/) too: its commands have an
+agent's rights, whoever runs them.
 
 ```toml
 version = 1
@@ -57,12 +60,15 @@ access_max = "off"
 | `rules[].name` | Text | Required |
 | `rules[].match` | `driver`, `host`, `port`, `database`, `path`, each optional, at least one | Required |
 | `rules[].read_only` | `true`: your own sessions on the connection are read-only | As the connection's box says |
-| `rules[].access_max` | `"off"`, `"read"` | No ceiling |
+| `rules[].access_max` | `"off"`, `"published"`, `"read"`. `"published"` lowers Read to [Published queries](/tabletist/agents/#access-levels): programs run only the queries the person published there | No ceiling |
 | `rules[].rows_max` | 1 to 5000 | No ceiling |
 | `rules[].timeout_max_secs` | 1 to 60 | No ceiling |
 | `rules[].hidden` | Tables agents may not read, named as in `connections.toml`: `customers`, or `sales.customers` | Nothing hidden |
 | `rules[].visible_only` | The only tables agents may read, named the same way. Not in a rule that has `hidden` | Every table |
 | `rules[].masked` | Columns whose values agents get as `•••`: `orders.email`, or `sales.orders.email` | Nothing masked |
+| `rules[].proposals` | `false`: programs may not [propose changes](/tabletist/proposed-changes/) on the connection. `true` is refused: a policy can forbid proposals, never allow them | As the person set it |
+| `rules[].proposal_rows_max` | 1 to 100: the most rows one proposal may change | No ceiling |
+| `rules[].proposal_pending_max` | 1 to 10: the most proposals waiting at once on the connection | No ceiling |
 
 A rule matches a connection by what it reaches. Each key in `match` must
 match, and `*` in it stands for any run of characters. `host` is compared
@@ -76,15 +82,24 @@ so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
 followed. `driver` is `postgres`, `mysql`, `sqlite` or `files`. A key
 the connection has no use for, such as `path` on PostgreSQL, does not
 match. Every rule that
-matches a connection applies. A Files connection can hide no table and
-mask no column: while a rule that matches one has `hidden`,
-`visible_only` or `masked`, agents may not use it at all.
+matches a connection applies. A Files or BigQuery connection can hide
+no table and mask no column: while a rule that matches one has `hidden`,
+`visible_only` or `masked`, agents may not query it, and on BigQuery not
+list or describe it either.
 
 A rule's tables and columns apply beside your own. A table is visible
 to agents only if your Tables setting and every matching rule let it be
 seen, so two `visible_only` lists leave the tables both name. A column
 is masked if you or any matching rule masks it. A view over a hidden
 table is hidden with it, as with your own.
+
+Proposals go with **Read** alone. A rule that lowers a connection to
+**Published queries** or **Off**, makes it read-only with `read_only`,
+or says `proposals = false` leaves programs nothing to propose there, and
+what waits on it is revoked at once. With `agents.allowed = false`, an
+unreadable file, or `agents.unmatched = "off"` and no rule matching,
+there are none either. Nothing in the file lets programs propose: only
+the person's own confirmation in Tabletist does.
 
 An entry in `hidden` or `masked` that names nothing in the database
 closes the connection to agents, as yours does: a table that was

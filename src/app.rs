@@ -18,10 +18,10 @@ use crate::edit::EditorPlace;
 use crate::i18n::Locale;
 use crate::model::{Action, ConnTab, ConnTabContent, ConnTabId, PickerState};
 use crate::model::{
-    Advance, CellPos, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow, Found, Held,
-    HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane, PasswordPrompt, PickTarget, Reach,
-    ResultPane, RunMode, SecretKind, SessionStatus, SqlTab, StartRecent, Tab, TabId, TestState,
-    TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
+    Advance, CellPos, ClosedWhat, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow,
+    Found, Held, HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane, PasswordPrompt,
+    PickTarget, Reach, ResultPane, RunMode, SecretKind, SessionStatus, SqlTab, StartRecent, Tab,
+    TabId, TestState, TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
 };
 use crate::paths::AppDirs;
 use crate::secrets::{SecretString, password_account, ssh_account};
@@ -29,24 +29,38 @@ use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
+mod approvals;
+mod changed;
+mod closed;
 mod commands;
 mod editing;
 mod export;
 mod history;
 pub use export::{ExportFacts, ResultFacts};
+pub(crate) mod ask;
+mod assistant;
 mod key_picker;
 mod keyboard;
 #[cfg(test)]
 mod keyboard_tests;
 mod labels;
+mod library;
 mod menu;
+mod notes;
+#[cfg(test)]
+mod null_block_tests;
+mod programs;
+mod proposals;
 mod quick_open;
 mod redis;
+mod references;
+mod scripts;
 mod source_names;
 #[cfg(test)]
 mod startup_tests;
 mod updates;
 
+pub use assistant::{Assistant, Phase as AssistantPhase};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
 pub use menu::ItemState;
@@ -195,6 +209,12 @@ pub struct App {
     /// id, as the file had them: a newer version may have written them,
     /// and they are written back with the others.
     table_lists_unread: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The readings picked when the assistant asked, by connection id,
+    /// from assistant_readings.json. An unsaved connection's live until
+    /// the app quits.
+    pub readings: crate::assistant::readings::Kept,
+    /// The file's values this version cannot read, kept to be written back.
+    readings_unread: crate::assistant::readings::Unread,
     /// The options last chosen for each format of an export and of Copy
     /// as, from export_options.json.
     pub export: crate::export::Options,
@@ -214,6 +234,9 @@ pub struct App {
     /// What the toast, or the terminal look's status line, says next: the
     /// frame says it (`ui::show`).
     pub said: Option<String>,
+    /// The Explain mode picked last in the Explain button's menu: what the
+    /// face names and ⌘E runs, in every editor, until the app quits.
+    pub explain: tabletist_db::plan::Explain,
     /// The keys each Redis connection's database held when it was last
     /// probed (a Test, or its window), for the Connections list. Never
     /// saved: a count goes stale.
@@ -232,6 +255,12 @@ pub struct App {
     /// not be read, when no window could be open and the file would lose
     /// every connection's tables.
     writes_session: bool,
+    /// The SQL editors kept for the next launch, and for the next time a
+    /// closed connection opens: `scripts.json`.
+    scripts_kept: scripts::Kept,
+    /// The tabs closed in the windows that closed since, by connection,
+    /// for the next window of it.
+    closed_tabs: HashMap<crate::connections::ConnectionId, Vec<crate::model::ClosedTab>>,
     /// What was opened lately on each connection: `recents.json`.
     pub recents: crate::recents::Recents,
     /// Each open connection's index of its objects, for quick open and the
@@ -320,6 +349,9 @@ pub struct App {
     /// How long after the last keystroke a foreign key picker's search is
     /// sent. `key_picker::DELAY`; nothing in the tests.
     pub lookup_delay: std::time::Duration,
+    /// How long the cursor rests on a row before what points at it is
+    /// counted ([`crate::references::PAUSE`]; a test sets its own).
+    pub references_pause: std::time::Duration,
     /// A text field's caret blinks, as egui's does. Not in the tests: on
     /// the harness's clock it would show in one frame and not the next,
     /// with nothing else changed.
@@ -336,17 +368,39 @@ pub struct App {
     serves_agents: bool,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
-    /// What agents may do, as the app last showed it (`agents_shown.json`).
+    /// What agents may do as the approved record says it, in the form the
+    /// held-changes checks read (and `agents_shown.json`, which only an
+    /// older Tabletist reads).
     agents_shown: crate::agents_shown::Shown,
+    /// The approved record and its writes ([`approvals`]).
+    pub(crate) approvals: approvals::State,
+    /// The query library ([`library`]).
+    pub(crate) library: library::State,
+    /// The person's descriptions (`descriptions.json`), as last read.
+    pub(crate) notes: notes::State,
+    /// The connections as the app last saved them, or as the start read
+    /// them: what the app's own next save is compared with.
+    connections_seen: Vec<SavedConnection>,
     /// What was changed outside the app and lets agents do more than that:
     /// held, the narrower setting in force, until the person keeps it or
     /// puts it back.
     pub agents_held: Vec<crate::agents_shown::Raised>,
+    /// What the proposals confirmation open now was shown from, pinned
+    /// when it opened: its button grants exactly this, or nothing.
+    pub(crate) proposals_pinned: Option<proposals::Pinned>,
+    /// A connection whose proposals confirmation waits for an approval
+    /// still being written (its Read, kept in the same Save), and whether
+    /// that write lasted: shown only then, once no dialog is open.
+    pub(crate) proposals_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
     /// app tells the backend what to do, never written into those files.
     pub managed: crate::managed::Managed,
+    /// What is known of the AI assistant's key: never the key.
+    pub assistant: Assistant,
+    /// Where a key's test asks: the provider, or a test's server.
+    pub assistant_url: String,
     /// What the checks for updates found, and where the one under way
     /// stands.
     pub updates: crate::update::Updates,
@@ -462,14 +516,19 @@ impl App {
             let spec = &saved.spec;
             Some(crate::labels::database_key(spec.driver, &spec.database))
         });
-        let agents_shown = crate::agents_shown::Shown::load(&dirs.agents_shown_file());
+        // Never read as an approval: the record is ([`approvals`]).
+        let agents_shown = crate::agents_shown::Shown::default();
         let managed = crate::managed::Managed::load(dirs.managed.as_deref());
         let named_zone = match &settings.tz {
             crate::settings::Zone::Named(name) => Some(name.clone()),
             crate::settings::Zone::System | crate::settings::Zone::Utc => None,
         };
         let (table_lists, table_lists_unread) = load_table_lists(&dirs.table_lists_file());
+        let (readings, readings_unread) = crate::assistant::readings::from_file(
+            crate::util::load_json(&dirs.assistant_readings_file()),
+        );
         let session = crate::session::Session::load(&dirs.session_file());
+        let scripts_kept = scripts::Kept::of(crate::scripts::Scripts::load(&dirs.scripts_file()));
         let export = crate::export::Options::load(&dirs.export_options_file());
         let recents = crate::recents::Recents::load(&dirs.recents_file());
         let updates = crate::update::Updates {
@@ -511,6 +570,8 @@ impl App {
             labels,
             table_lists,
             table_lists_unread,
+            readings,
+            readings_unread,
             export,
             exports: Vec::new(),
             export_clipboard: Default::default(),
@@ -518,11 +579,14 @@ impl App {
             export_said: None,
             to_clipboard: None,
             said: None,
+            explain: tabletist_db::plan::Explain::default(),
             redis_keys: std::collections::HashMap::new(),
             offer: None,
             focused: true,
             session,
             writes_session,
+            scripts_kept,
+            closed_tabs: HashMap::new(),
             recents,
             indexes: Default::default(),
             scripts: Default::default(),
@@ -561,14 +625,23 @@ impl App {
             window_asks: Vec::new(),
             closed_editors: Vec::new(),
             lookup_delay: crate::key_picker::DELAY,
+            references_pause: crate::references::PAUSE,
             caret_blinks: true,
             lookups: Vec::new(),
             closing: false,
             serves_agents: false,
             agents: crate::model::AgentsState::default(),
             agents_shown,
+            approvals: approvals::State::default(),
+            library: library::State::default(),
+            notes: notes::State::default(),
+            connections_seen: Vec::new(),
             agents_held: Vec::new(),
+            proposals_pinned: None,
+            proposals_confirm_after: None,
             managed,
+            assistant: Assistant::default(),
+            assistant_url: crate::assistant::provider::API.to_owned(),
             updates,
             updates_scheduled: false,
             updates_url: crate::update::check::LATEST.to_owned(),
@@ -599,8 +672,12 @@ impl App {
                 file: StateFile::ConnectionsMoved,
             });
         }
-        // What the files let agents do against what was last shown: the
-        // connections are read now alone, the settings at every edit too.
+        // What the files let agents do against what was approved: the
+        // record is read first, and until it is nothing is served.
+        app.connections_seen = app.connections.connections.clone();
+        app.read_approvals();
+        app.read_library();
+        app.read_descriptions();
         app.check_agents();
         app.read_sources();
         if adopted {
@@ -1026,9 +1103,31 @@ impl App {
         }
         self.read_reopened();
         self.format_rows();
+        self.total_selections();
         self.make_reviews();
+        // A grant's confirmation that waited for a write, or for a dialog
+        // to close, is shown in the frame both are done.
+        self.confirm_proposals_after_write();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
+    }
+
+    /// Adds up what is selected in the grid in front of each connection,
+    /// once per selection, page or change to it.
+    fn total_selections(&mut self) {
+        for tab in &mut self.tabs {
+            let ConnTabContent::Workspace(workspace) = &mut tab.content else {
+                continue;
+            };
+            let Some(front) = workspace.active_tab else {
+                continue;
+            };
+            if let Some(object) = workspace.object_tab_mut(front) {
+                object.refresh_totals();
+            } else if let Some(sql) = workspace.sql_tab_mut(front) {
+                sql.refresh_totals();
+            }
+        }
     }
 
     /// Formats the row each open row panel shows, once per selection or
@@ -1101,6 +1200,9 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         self.apply_action(action);
         self.stop_stale_check();
+        self.stop_orphaned_run();
+        self.follow_assistant_pane();
+        self.follow_suggestions();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -1418,16 +1520,8 @@ impl App {
                 index,
             } => {
                 if let Some(object) = self.object_tab_mut(tab, object_tab) {
-                    let mut rows: Vec<FilterRow> = object
-                        .query
-                        .filters
-                        .iter()
-                        .map(|filter| FilterRow {
-                            column: filter.column.clone(),
-                            op: filter.op,
-                            value: filter.value.clone(),
-                        })
-                        .collect();
+                    let mut rows: Vec<FilterRow> =
+                        object.query.filters.iter().map(FilterRow::of).collect();
                     let raw = object.query.raw_where.is_some();
                     if index < rows.len() {
                         rows.remove(index);
@@ -1567,6 +1661,17 @@ impl App {
                 column,
                 value,
             } => self.follow_foreign_key(tab, object, vec![(column, value)]),
+            Action::ShowReferences { tab, id } => self.show_references(tab, id),
+            Action::ToggleReferences(tab) => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.open = !workspace.references.open;
+                }
+            }
+            Action::ShowEveryReference { tab, id } => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.every = Some(id);
+                }
+            }
             Action::OpenFiltered { tab, object, by } => {
                 self.follow_foreign_key(tab, object, by);
             }
@@ -1616,20 +1721,9 @@ impl App {
                     && let Some(index) = workspace.tabs.iter().position(|t| t.id() == id)
                 {
                     let closed = workspace.tabs.remove(index);
-                    // An editor with a script is offered again on the
-                    // start screen; an empty one has nothing to offer.
-                    if let Some(sql) = closed.as_sql().filter(|sql| !sql.text.trim().is_empty()) {
-                        workspace.recent_sql.insert(
-                            0,
-                            crate::model::ClosedSql {
-                                number: sql.number,
-                                text: sql.text.clone(),
-                                mode: sql.mode,
-                                opened: sql.opened,
-                            },
-                        );
-                        workspace.recent_sql.truncate(crate::recents::KEPT);
-                    }
+                    // Offered again by Reopen closed tab, and an editor
+                    // on the start screen too.
+                    workspace.remember_closed(&closed, index);
                     let session = workspace.session;
                     let editor = closed.as_sql().map(|sql| (tab, sql.id));
                     if workspace.active_tab == Some(id) {
@@ -1840,13 +1934,19 @@ impl App {
                             pin: true,
                         });
                     }
-                    Some(StartRecent::Sql { closed, .. }) => self.reopen_sql(tab, closed),
+                    Some(StartRecent::Sql { closed, .. }) => self.reopen_closed(tab, closed),
                     None => {}
                 }
             }
             Action::ClearRecents(tab) => {
                 let Some(conn) = self.workspace_mut(tab).map(|workspace| {
-                    workspace.recent_sql.clear();
+                    // Off the list alone: a script costs a key to get back.
+                    for closed in &mut workspace.closed {
+                        match &mut closed.what {
+                            ClosedWhat::Sql(sql) => sql.cleared = true,
+                            ClosedWhat::Object { .. } => {}
+                        }
+                    }
                     workspace.conn_id.0.clone()
                 }) else {
                     return;
@@ -2113,6 +2213,14 @@ impl App {
             Action::MoveStructureCursor { tab, id, by } => {
                 self.move_structure_cursor(tab, id, by);
             }
+            Action::PlanKey { tab, id, key } => {
+                if let Some(sql) = self.sql_tab_mut(tab, id)
+                    && let Some(run) = sql.run.value.as_ref()
+                    && let tabletist_db::plan::ResultPlan::Plan { plan, .. } = &run.plan
+                {
+                    sql.plan_view.apply(plan, key);
+                }
+            }
             Action::SetStructureCursor { tab, id, line } => {
                 self.set_structure_cursor(tab, id, line);
             }
@@ -2151,24 +2259,7 @@ impl App {
             Action::DeleteSelected { tab, id } => self.delete_selected(tab, id),
             Action::DeleteCount { tab, id, count } => self.delete_count(tab, id, count),
             Action::RestoreRow { tab, id } => self.restore_row(tab, id),
-            Action::RevertCell { tab, id, cell } => {
-                // Not under a save: its answer is put into this set.
-                if let Some(object) = self.object_tab_mut(tab, id)
-                    && let Some(cell) = cell.or(object.selection)
-                    && object.edits.editor.is_none()
-                    && object.edits.saving.is_none()
-                {
-                    // On a row that is marked for deletion the mark is
-                    // what there is to take back: its cells are not the
-                    // set's until it is.
-                    if object.edits.deleted.contains_key(&cell.row) {
-                        self.restore(tab, id, cell.row);
-                    } else {
-                        object.edits.revert((cell.row, cell.col));
-                        object.fields = None;
-                    }
-                }
-            }
+            Action::RevertCell { tab, id, cell } => self.revert_cells(tab, id, cell),
             Action::DiscardEdits { tab, id } => {
                 // Not under a save: dropping the set would drop the save
                 // with it, and its answer would find no tab to tell.
@@ -2531,6 +2622,7 @@ impl App {
             Action::NewSqlTab(tab) => {
                 self.new_sql_tab(tab);
             }
+            Action::ReopenClosedTab(tab) => self.reopen_closed_tab(tab),
             Action::ShowAgents(tab) => self.show_agents(tab),
             action @ (Action::KeyboardSearch(_)
             | Action::KeyboardFind(_)
@@ -2609,6 +2701,19 @@ impl App {
                 if shown.is_some() && view == crate::model::AgentsView::Log {
                     self.read_agents_log(tab, false);
                 }
+            }
+            Action::OpenProposal { tab, id } => self.open_proposal(tab, id),
+            Action::CheckProposal {
+                tab,
+                id,
+                digest,
+                checked,
+            } => self.check_proposal(tab, &id, &digest, checked),
+            Action::ApproveProposal { tab, id, digest } => {
+                self.approve_proposal(tab, &id, &digest);
+            }
+            Action::RejectProposal { tab, id, digest } => {
+                self.reject_proposal(tab, &id, &digest);
             }
             Action::ToggleAgentsLogScope(tab) => {
                 if let Some(agents) = self
@@ -2707,6 +2812,37 @@ impl App {
                 }
             }
             Action::KeepAgentChanges(said) => self.keep_agent_changes(&said),
+            Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
+            Action::ConfirmProposals(id) => self.confirm_proposals(&id),
+            Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
+            Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
+            action @ (Action::SaveQueryAs(..)
+            | Action::OpenQuery(..)
+            | Action::SaveQuery(..)
+            | Action::ValidateQuery(..)
+            | Action::QueryDetails(..)
+            | Action::SubmitQueryDetails
+            | Action::AddQueryParam
+            | Action::RemoveQueryParam(_)
+            | Action::RunQueryForm(..)
+            | Action::RunQuery
+            | Action::CancelQueryRun
+            | Action::DuplicateQuery(..)
+            | Action::DeleteQuery(..)
+            | Action::ConfirmDeleteQuery
+            | Action::PublishQuery(..)
+            | Action::PreviewAsPrograms
+            | Action::Publish
+            | Action::Unpublish(..)
+            | Action::UnpublishPublication(..)
+            | Action::AnswerQueryConflict(_)) => self.apply_library(action),
+            action @ (Action::DescribeTable { .. }
+            | Action::DescribeColumn { .. }
+            | Action::DescribeGuidance { .. }
+            | Action::SubmitDescribe
+            | Action::RemoveDescribed
+            | Action::ShareDescription { .. }
+            | Action::SubmitShare) => self.apply_notes(action),
             Action::PutBackAgentChanges(said) => self.put_back_agent_changes(&said),
             Action::RunSql { tab, sql_tab, all } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
@@ -2715,6 +2851,27 @@ impl App {
                 }
                 self.run_sql(tab, sql_tab, all);
             }
+            Action::Explain { tab, sql_tab, how } => {
+                if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
+                    sql.completion = None;
+                    sql.completion_wanted = None;
+                }
+                self.explain_statement(tab, sql_tab, how);
+            }
+            Action::OpenExplainMenu { tab, sql_tab } => self.open_explain_menu(tab, sql_tab),
+            Action::MoveInExplainMenu(step) => {
+                if let Some(Dialog::ExplainMenu(menu)) = &mut self.dialog {
+                    let last = crate::model::ExplainMenu::ROWS.len() - 1;
+                    menu.lit = menu.lit.saturating_add_signed(step).min(last);
+                }
+            }
+            Action::PickExplain(how) => {
+                if let Some((tab, id)) = self.close_explain_menu() {
+                    self.explain = how;
+                    self.explain_statement(tab, id, Some(how));
+                }
+            }
+            Action::AnswerExplain { answer, refocus } => self.answer_explain(answer, refocus),
             Action::RunSqlAgain { tab, sql_tab } => self.run_sql_again(tab, sql_tab),
             Action::ShowAllRows { tab, sql_tab } => self.show_all_rows(tab, sql_tab),
             Action::RunWithoutTimeout { tab, sql_tab } => self.run_without_timeout(tab, sql_tab),
@@ -2761,6 +2918,24 @@ impl App {
                     sql.completion_wanted = None;
                 }
             }
+            Action::AskAi { .. }
+            | Action::SendAsk { .. }
+            | Action::CloseAsk { .. }
+            | Action::AcceptAi { .. }
+            | Action::DiscardAi { .. }
+            | Action::SuggestionTypedOver { .. }
+            | Action::ShowWhatIsSent { .. }
+            | Action::SetAskNotes { .. }
+            | Action::CloseWhatIsSent { .. }
+            | Action::CopyAskPayload { .. }
+            | Action::MoveChoice { .. }
+            | Action::Choose { .. }
+            | Action::DropQuestion { .. }
+            | Action::ForgetReadings { .. }
+            | Action::PickAskTable { .. }
+            | Action::AddAskTable { .. }
+            | Action::RemoveAskTable { .. }
+            | Action::RefineAi { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
@@ -2846,7 +3021,24 @@ impl App {
             Action::ShowSettings => {
                 // Asked for while it is open, it stays as it is.
                 if self.settings_may_open() {
-                    self.dialog = Some(Dialog::Settings(Box::default()));
+                    // On what differs, where anything does. The terminal
+                    // look has no Changed pane yet (run 2).
+                    let visit = if self.look.terminal {
+                        crate::model::ChangedPage::default()
+                    } else {
+                        self.changed_visit(crate::model::SettingsPane::Changed)
+                    };
+                    let pane = if visit.kept.is_empty() {
+                        crate::model::SettingsPane::General
+                    } else {
+                        crate::model::SettingsPane::Changed
+                    };
+                    let dialog = crate::model::SettingsDialog {
+                        pane,
+                        changed: visit,
+                        ..Default::default()
+                    };
+                    self.dialog = Some(Dialog::Settings(Box::new(dialog)));
                     self.list_fonts();
                 }
             }
@@ -2865,21 +3057,28 @@ impl App {
             Action::ShowSettingsPane(pane) => {
                 // From the window, where Settings is not open (History's
                 // Open Settings › Editor): it opens on the pane.
-                if self.settings_may_open() && crate::model::SettingsPane::listed().contains(&pane)
+                if self.settings_may_open()
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                 {
                     self.dialog = Some(Dialog::Settings(Box::new(crate::model::SettingsDialog {
                         pane,
+                        changed: self.changed_visit(pane),
                         ..Default::default()
                     })));
                     self.list_fonts();
                     return;
                 }
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                    && crate::model::SettingsPane::listed().contains(&pane)
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                     && dialog.pane != pane
                 {
                     dialog.pane = pane;
                     dialog.row = 0;
+                    // A visit to Changed starts with what differs now, and
+                    // ends when another pane shows. Asked for again while
+                    // it shows, nothing changes: the branch is not taken.
+                    dialog.changed = visit;
                     // The question was about the other pane's options.
                     dialog.resetting = false;
                     dialog.history_question = None;
@@ -2891,17 +3090,21 @@ impl App {
                     dialog.keyboard.recording = None;
                     dialog.keyboard.filtering = false;
                     dialog.keyboard.resetting = false;
+                    // The line the key is typed on is the AI assistant
+                    // pane's, and what it held goes with it.
+                    dialog.leave_ai_key_line();
                 }
             }
             Action::ShowSetting(option) => {
                 let pane = crate::model::SettingsPane::of(option);
-                if !crate::model::SettingsPane::listed().contains(&pane) {
+                if !crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane) {
                     return;
                 }
                 if self.settings_may_open() {
                     self.dialog = Some(Dialog::Settings(Box::default()));
                     self.list_fonts();
                 }
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     let row = crate::model::SettingsRow::Option(option);
                     // The terminal look's cursor, where its screen has the
@@ -2909,6 +3112,13 @@ impl App {
                     if dialog.pane != pane {
                         dialog.pane = pane;
                         dialog.row = 0;
+                        dialog.leave_ai_key_line();
+                        // Another pane ends a visit to Changed, and a
+                        // recording made on it.
+                        dialog.changed = visit;
+                        // The question was about the other pane's options.
+                        dialog.history_question = None;
+                        dialog.keyboard.recording = None;
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {
                         dialog.row = at;
@@ -2946,10 +3156,48 @@ impl App {
             | Action::ReportUpdateFailure
             | Action::UpdateNow
             | Action::AnswerUpdateQuestion(_) => self.update_action(action),
-            Action::ChooseAgentSetup(agent) => {
+            Action::AiKeyTyped(key) => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                    dialog.agent = agent;
+                    dialog.ai_key = key;
                 }
+            }
+            Action::AiKeyLine(open) => {
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+                    dialog.ai_key_open = open;
+                }
+            }
+            Action::SaveAiKey(_)
+            | Action::ForgetAiKey
+            | Action::TestAiKey
+            | Action::SetAiModel(_) => {
+                // The key is the backend's from here: its field is empty.
+                if let (Action::SaveAiKey(_), Some(Dialog::Settings(dialog))) =
+                    (&action, &mut self.dialog)
+                {
+                    dialog.ai_key = crate::secrets::SecretString::default();
+                }
+                self.assistant_action(action);
+            }
+            Action::TestCli => {
+                let Some(Dialog::Settings(dialog)) = &mut self.dialog else {
+                    return;
+                };
+                // One at a time: another press waits for its answer.
+                if dialog.cli_test == crate::model::CliTest::Testing {
+                    return;
+                }
+                let asked = self.next_id();
+                let on = self.agents_on();
+                let Some(Dialog::Settings(dialog)) = &mut self.dialog else {
+                    return;
+                };
+                dialog.cli_test = crate::model::CliTest::Testing;
+                dialog.cli_test_asked = asked;
+                self.backend.send(Command::Agents(AgentsCommand::TestCli {
+                    endpoint: Some(self.dirs.agents_dir()),
+                    on,
+                    asked,
+                }));
             }
             Action::ShowAgentsFromSettings(view) => {
                 if !matches!(self.dialog, Some(Dialog::Settings(_))) {
@@ -2964,8 +3212,10 @@ impl App {
                 self.apply(Action::ShowAgentsView { tab, view });
             }
             Action::MoveSettingsRow(by) => {
-                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                    let last = dialog.pane.rows().len() - 1;
+                // A pane of no rows (Changed) has no cursor to move.
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                    && let Some(last) = dialog.pane.rows().len().checked_sub(1)
+                {
                     dialog.row = dialog.row.saturating_add_signed(by).min(last);
                 }
             }
@@ -2976,29 +3226,13 @@ impl App {
                     dialog.row = row;
                 }
             }
-            // A pin set from the window: the settings know no name for it.
-            Action::SetOption(crate::settings::OptionValue::Theme(
-                crate::settings::ThemeChoice::Pinned,
-            )) => self.pin_theme(),
-            // The server's switch, turned on: the person's own doing, as
-            // Turn on is, which keeps a change made outside that is held.
-            Action::SetOption(crate::settings::OptionValue::AgentsOn(true)) => {
-                self.turn_agents_on();
-            }
+            Action::ResetChangedRow(row) => self.reset_changed_row(row),
+            Action::UndoChangedRow(row) => self.undo_changed_row(row),
+            // A switch that changes access forgets what Test command line
+            // found, through `forget_cli_test`; one that changes nothing
+            // keeps it.
             Action::SetOption(value) => {
-                let value = value.for_look(&self.settings, self.look.terminal);
-                // Don't keep, from Settings: what is kept stays until the
-                // person says to delete it.
-                let forgets = matches!(value, crate::settings::OptionValue::HistoryKeep(0))
-                    && self.settings.history_keep > 0;
-                // A change refused keeps what is kept: nothing to delete.
-                let taken = self.change_settings(|settings| value.set(settings));
-                if forgets
-                    && taken
-                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                {
-                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
-                }
+                self.set_option(value);
             }
             Action::ShowHistoryFromSettings => {
                 if !matches!(self.dialog, Some(Dialog::Settings(_))) {
@@ -3021,8 +3255,19 @@ impl App {
                     Some(Dialog::Settings(dialog)) => dialog.history_question.take(),
                     _ => None,
                 };
-                if asked.is_some() && clear {
-                    self.clear_history(None);
+                match asked {
+                    Some(crate::model::HistoryQuestion::Shorten { undo, .. }) if clear => {
+                        let row = crate::changed::ChangedRow::Option(
+                            crate::settings::OptionId::HistoryKeep,
+                        );
+                        if undo {
+                            self.undo_changed_row_now(row);
+                        } else {
+                            self.reset_changed_row_now(row);
+                        }
+                    }
+                    Some(_) if clear => self.clear_history(None),
+                    _ => {}
                 }
             }
             Action::EditSettingsFile => {
@@ -3052,6 +3297,11 @@ impl App {
             Action::ResetSettings => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.resetting = true;
+                    // A key being recorded on Changed stops: Esc answers
+                    // the question, and is not recorded.
+                    if dialog.pane == crate::model::SettingsPane::Changed {
+                        dialog.keyboard.recording = None;
+                    }
                 }
             }
             Action::ConfirmResetSettings(reset) => {
@@ -3065,14 +3315,18 @@ impl App {
                 if let Some(pane) = asked
                     && reset
                 {
-                    // The options of the pane that asked. A key it has no
-                    // control for is not the window's to change, nor is
-                    // the server's switch.
-                    self.change_settings(|settings| {
-                        for option in pane.reset_options() {
-                            option.default_value().set(settings);
-                        }
-                    });
+                    if pane == crate::model::SettingsPane::Changed {
+                        self.reset_all_changed();
+                    } else {
+                        // The options of the pane that asked. A key it has
+                        // no control for is not the window's to change, nor
+                        // is the server's switch.
+                        self.change_settings(|settings| {
+                            for option in pane.reset_options() {
+                                option.default_value().set(settings);
+                            }
+                        });
+                    }
                 }
             }
             Action::OpenQuickOpen => self.open_quick_open(),
@@ -3173,6 +3427,26 @@ impl App {
                 }
             }
             Action::ApplyFilters { tab, object_tab } => self.apply_filters(tab, object_tab),
+            Action::FilterByValue {
+                tab,
+                object_tab,
+                condition,
+            } => {
+                let Some(object) = self.object_tab_mut(tab, object_tab) else {
+                    return;
+                };
+                let bar = object.filtered_by(&condition);
+                let anew = object.filters_anew(&bar);
+                object.filter = bar;
+                // Filtered so already: the bar shows it, and nothing is
+                // read again.
+                if anew {
+                    self.apply_filters(tab, object_tab);
+                }
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.pane = Pane::Grid;
+                }
+            }
             Action::ClearFilters { tab, object_tab } => {
                 if let Some(object) = self.object_tab_mut(tab, object_tab) {
                     object.filter = FilterBar::default();
@@ -3184,9 +3458,7 @@ impl App {
             // bar retries the same page.
             Action::RetryRows { tab, object_tab } => {
                 let bar_changed = self.object_tab_mut(tab, object_tab).is_some_and(|object| {
-                    let (filters, raw_where) = object.filter.to_query();
-                    object.filter.open
-                        && (filters != object.query.filters || raw_where != object.query.raw_where)
+                    object.filter.open && object.filters_anew(&object.filter)
                 });
                 if bar_changed {
                     self.apply_filters(tab, object_tab);
@@ -3536,7 +3808,7 @@ impl App {
             Action::MoveAgentAccess(step) => {
                 use crate::connections::AgentAccess;
                 if let Some(Dialog::AgentAccess(asked)) = &mut self.dialog {
-                    let levels = [AgentAccess::Off, AgentAccess::Read];
+                    let levels = [AgentAccess::Off, AgentAccess::Published, AgentAccess::Read];
                     let at = levels.iter().position(|level| *level == asked.chosen);
                     let to = at
                         .unwrap_or_default()
@@ -3578,10 +3850,18 @@ impl App {
                     if self.table_lists.remove(&id.0).is_some() || unread {
                         self.save_table_lists();
                     }
+                    // And the readings picked for the assistant.
+                    let unread = self.readings_unread.remove(&id.0).is_some();
+                    if self.readings.remove(&id.0).is_some() || unread {
+                        self.save_readings();
+                    }
                     // And the tables its window last had.
                     if self.session.forget(&id) {
                         self.save_session();
                     }
+                    // And its SQL editors, with their text.
+                    self.forget_scripts(&id);
+                    self.closed_tabs.remove(&id);
                     // And what was opened lately on it.
                     if self.recents.clear(&id.0) {
                         self.save_recents();
@@ -3605,9 +3885,22 @@ impl App {
                 }
             }
             Action::CloseDialog => {
-                // Any dialog goes. The conflict question leaves its line
-                // for the rows it did not get an answer for.
-                if let Some(Dialog::Conflict(prompt)) = self.dialog.take() {
+                // What a proposals confirmation pinned goes with it.
+                if matches!(self.dialog, Some(Dialog::ConfirmProposals(_))) {
+                    self.proposals_pinned = None;
+                }
+                // The question before Explain analyze of a write closes as
+                // its Cancel does.
+                if matches!(self.dialog, Some(Dialog::ExplainWrite(_))) {
+                    self.answer_explain(crate::model::ExplainAnswer::Cancel, false);
+                    return;
+                }
+                // The Explain menu tells its editor it closed. Any other
+                // dialog goes. The conflict question leaves its line for
+                // the rows it did not get an answer for.
+                if self.close_explain_menu().is_none()
+                    && let Some(Dialog::Conflict(prompt)) = self.dialog.take()
+                {
                     self.conflict_unanswered(&prompt);
                 }
             }
@@ -3974,6 +4267,8 @@ impl App {
             return;
         }
         let kept = self.keep_tabs(tab);
+        self.leave_scripts(tab);
+        self.leave_closed_tabs(tab);
         self.close_editors(tab);
         if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
             entry.content = ConnTabContent::Picker(PickerState::default());
@@ -4010,6 +4305,8 @@ impl App {
             ConnTabContent::Picker(_) => None,
         };
         let closes_window = self.keep_tabs(id);
+        self.leave_scripts(id);
+        self.leave_closed_tabs(id);
         self.close_editors(id);
         self.tabs.remove(index);
         if self.tabs.is_empty() {
@@ -4044,12 +4341,15 @@ impl App {
             self.relaunch = Some(crate::update::relaunch::Relaunch::take(&path));
             self.open_last_session();
             self.relaunch = None;
-            self.relaunch_windows.clear();
         }
         let on_launch = match relaunched {
             true => crate::settings::Launch::Connections,
             false => self.settings.on_launch.clone(),
         };
+        // What was open and does not open now waits for its connection.
+        if on_launch != crate::settings::Launch::Restore {
+            self.claim_scripts(&[]);
+        }
         match on_launch {
             crate::settings::Launch::Restore => self.open_last_session(),
             crate::settings::Launch::Connections => {}
@@ -4135,6 +4435,19 @@ impl App {
                 active = Some(self.tabs.len() - 1 - base);
             }
         }
+        // Before any connects: the one in front goes first.
+        let opening: Vec<_> = windows
+            .iter()
+            .filter_map(|(tab, saved, kept)| {
+                let saved = saved.as_ref()?;
+                let database = match kept {
+                    Some(kept) => kept.database.clone(),
+                    None => crate::session::database_of(&saved.spec),
+                };
+                Some((*tab, saved.id.clone(), database))
+            })
+            .collect();
+        self.claim_scripts(&opening);
         let active = active.unwrap_or(0);
         self.active = base + active;
         if active < windows.len() {
@@ -4353,12 +4666,17 @@ impl App {
         // that what the window just had is what reopens, if this connection
         // was it.
         let replaced = self.keep_tabs(tab);
+        self.leave_scripts(tab);
+        self.leave_closed_tabs(tab);
         // What the window last had, or else the connection's window: its
         // row panel as it was left, and its tables, where the settings
         // reopen them and they are of the database it opens on. A window
         // as it was at quit is on the database it was on, whatever the
         // settings reopen.
         let tables_back = !matches!(reopen, Reopen::Nothing);
+        // What its closed windows had is for one opened on the connection.
+        let takes_closed = matches!(reopen, Reopen::Connection);
+        let conn = saved.id.clone();
         let kept = match reopen {
             Reopen::Nothing | Reopen::Connection => {
                 self.session.connections.get(&saved.id.0).cloned()
@@ -4383,11 +4701,14 @@ impl App {
         workspace.zone = zone;
         workspace.tree.flat = flat;
         workspace.row_panel = row_panel;
+        if tables_back {
+            workspace.closed = self.closed_tabs.remove(&conn).unwrap_or_default();
+        }
         entry.content = ConnTabContent::Workspace(Box::new(workspace));
         if let Some(kept) = tables {
             self.reopen_tabs(tab, &kept);
         }
-        if let Some(window) = self.relaunch_windows.remove(&tab) {
+        if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
             self.reopen_editors(tab, window);
         }
         if replaced {
@@ -4424,45 +4745,6 @@ impl App {
                 .map(|object| Tab::Object(Box::new(object))),
         );
         workspace.active_tab = active;
-    }
-
-    /// Puts the SQL editors a restart to update kept in `tab`'s window,
-    /// each in its place among the tables, with its number, its text and
-    /// its mode, and the tab that was in front in front again. The new
-    /// ones count on from the last.
-    fn reopen_editors(&mut self, tab: ConnTabId, window: crate::update::relaunch::Window) {
-        let (limit, timeout) = (self.settings.sql_limit, self.settings.sql_timeout());
-        let mut editors = window.editors;
-        editors.sort_by_key(|editor| editor.at);
-        let ids: Vec<TabId> = editors.iter().map(|_| TabId(self.next_id())).collect();
-        let Some(workspace) = self.workspace_mut(tab) else {
-            return;
-        };
-        for (editor, id) in editors.into_iter().zip(ids) {
-            let sql = workspace.push_sql_tab(id, limit, timeout);
-            sql.mode = match editor.writes {
-                true => RunMode::ReadWrite,
-                false => RunMode::ReadOnly,
-            };
-            sql.number = editor.number;
-            sql.text = editor.text;
-            workspace.next_query = workspace.next_query.max(editor.number.saturating_add(1));
-            // Pushed at the end: moved to its place.
-            if let Some(pushed) = workspace.tabs.pop() {
-                let at = editor.at.min(workspace.tabs.len());
-                workspace.tabs.insert(at, pushed);
-            }
-        }
-        let front = window
-            .front
-            .and_then(|at| workspace.tabs.get(at))
-            .map(Tab::id);
-        if let Some(front) = front {
-            workspace.active_tab = Some(front);
-        }
-        if workspace.active_tab.is_none() {
-            workspace.active_tab = workspace.tabs.first().map(Tab::id);
-        }
     }
 
     /// Reads the table in front of each window that was reopened and not
@@ -5540,6 +5822,8 @@ impl App {
                 }
                 // A picker that waited for these columns learns them.
                 self.picker_columns(tab);
+                // So does a share form that waited for a table's shape.
+                self.refresh_open_share();
             }
             Event::Ddl {
                 session,
@@ -5670,7 +5954,10 @@ impl App {
             }
             Event::SecretStored { request, result } => self.secret_stored(request, result),
             Event::Saved { path, result } => {
-                if let Err(error) = result {
+                let told = path != self.dirs.scripts_file() || self.scripts_saved(result.is_err());
+                if let Err(error) = result
+                    && told
+                {
                     self.notice = Some(format!("Could not save {}: {error}.", path.display()));
                 }
             }
@@ -5751,7 +6038,14 @@ impl App {
                     ..file
                 };
                 self.refuse_unknown_zone(&mut settings, self.settings.tz.clone());
+                // Settings › Changed keeps listing, for its visit, what
+                // differed before an edit made outside. Undo is for the
+                // pane's own changes: none is recorded, and a row the edit
+                // changes loses its own.
+                self.keep_changed_rows();
+                let reloaded = self.before_reload();
                 self.apply_settings(settings);
+                self.after_reload(reloaded);
             }
             // What the person turned on in the file and does not get is
             // said. The backend logs the rest.
@@ -5774,6 +6068,23 @@ impl App {
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
+                AgentsEvent::Proposals(cards) => self.proposals_told(cards),
+                AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
+                AgentsEvent::ProposalAnswered { id, answer } => {
+                    self.proposal_answered(&id, answer);
+                }
+                // For the Settings window that asked, while it waits, and of
+                // the switch as it is now.
+                // Only the answer of the test awaited: one asked before
+                // access changed, or before another, is dropped.
+                AgentsEvent::CliTested { tested, asked } => {
+                    if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                        && dialog.cli_test == crate::model::CliTest::Testing
+                        && dialog.cli_test_asked == asked
+                    {
+                        dialog.cli_test = crate::model::CliTest::Tested(tested);
+                    }
+                }
                 AgentsEvent::Started {
                     kept_aside: Some(path),
                 } => {
@@ -5853,6 +6164,11 @@ impl App {
                 request,
                 result,
             } => self.lookup_answered(session, request, result),
+            Event::CountedUpTo {
+                session,
+                request,
+                result,
+            } => self.reference_counted(session, request, result),
             Event::ServerVersion {
                 session,
                 request,
@@ -5882,12 +6198,26 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
+            // Nothing asks for these yet: the library and the approvals
+            // reach the app in a later step.
+            Event::Stored(event) => self.apply_stored(event),
+            Event::Library(event) => self.library_ran(event),
+            Event::Assistant(event) => {
+                self.assistant_event(event);
+                self.asks_follow_the_key();
+            }
             Event::SqlRan {
                 session,
                 request,
                 result,
                 cancel,
             } => {
+                // An Explain analyze the server refused as a write asks
+                // before it runs again: the attempt itself ran nothing, and
+                // is kept neither as a run nor in History.
+                if self.explain_refused(session, request, &result) {
+                    return;
+                }
                 // An answer for a closed tab or a replaced run finds no
                 // editor waiting for it.
                 let Some(workspace) = self
@@ -5900,6 +6230,7 @@ impl App {
                 let Some(dialect) = workspace.driver.dialect() else {
                     return;
                 };
+                let engine = workspace.plan_engine();
                 let base = history::entry_on(workspace, crate::history::Source::Sql, String::new());
                 let Some(sql) = workspace
                     .sql_tabs_mut()
@@ -5934,7 +6265,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|run| changed_catalog(dialect, &run.statements, &result));
                 let messages = opens_messages(&result, cancel);
-                if sql.finish_run(request, result, cancel) {
+                if sql.finish_run(request, result, cancel, engine) {
                     sql.set_cursor(None, Reach::End);
                     sql.pane = if messages {
                         ResultPane::Messages
@@ -5951,6 +6282,27 @@ impl App {
                     self.refresh_tree(tab);
                 }
             }
+            // The deleting slice sends `DescribeResultTable` after a run and
+            // reads this answer; nothing sends it yet.
+            Event::ResultTable { .. } => {}
+            // Its field is found by the request: the session may have
+            // been replaced since. Its row is in the agents' log either
+            // way, and the Log views that show its connection read it.
+            Event::Asked {
+                session,
+                request,
+                result,
+            } => {
+                let on = self.tab_for_session(session);
+                let on = on.and_then(|tab| self.workspace(tab));
+                let on = on.map(|workspace| workspace.conn_id.0.clone());
+                let found = self.asked(request, result);
+                self.log_called(on.or(found).as_deref());
+            }
+            // "What is sent?": its field is found by the request too.
+            Event::Previewed {
+                request, result, ..
+            } => self.previewed(request, result),
         }
     }
 
@@ -6134,6 +6486,53 @@ impl App {
         });
     }
 
+    /// The readings remembered for the connection `id`.
+    pub fn readings_of(&self, id: &str) -> &[crate::assistant::readings::Reading] {
+        self.readings.get(id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Remembers `reading` for the connection `id`, and saves.
+    pub fn remember_reading(&mut self, id: &str, reading: crate::assistant::readings::Reading) {
+        let kept = self.readings.entry(id.to_owned()).or_default();
+        crate::assistant::readings::remember(kept, reading);
+        self.save_readings();
+    }
+
+    /// Forgets the connection's reading of `phrase`, or all of its
+    /// readings, and saves if any went.
+    pub fn forget_readings(&mut self, id: &str, phrase: Option<&str>) {
+        let changed = match (self.readings.get_mut(id), phrase) {
+            (Some(kept), Some(phrase)) => crate::assistant::readings::forget(kept, phrase),
+            (Some(_), None) => self.readings.remove(id).is_some(),
+            (None, _) => false,
+        };
+        if changed {
+            self.save_readings();
+        }
+    }
+
+    /// Saves the readings of saved connections, on the backend, with the
+    /// values this version could not read as they were.
+    fn save_readings(&mut self) {
+        let saved = |id: &String| {
+            self.connections
+                .connections
+                .iter()
+                .any(|saved| saved.id.0 == *id)
+        };
+        let kept: crate::assistant::readings::Kept = self
+            .readings
+            .iter()
+            .filter(|(id, _)| saved(id))
+            .map(|(id, kept)| (id.clone(), kept.clone()))
+            .collect();
+        let file = crate::assistant::readings::to_file(&kept, &self.readings_unread);
+        self.backend.send(Command::Save {
+            path: self.dirs.assistant_readings_file(),
+            file: StateFile::AssistantReadings(crate::assistant::readings::File(file)),
+        });
+    }
+
     /// Saves the options last chosen for each format, on the backend.
     pub fn save_export_options(&mut self) {
         self.backend.send(Command::Save {
@@ -6171,18 +6570,17 @@ impl App {
                 })
             })
             .collect();
-        rows.extend(
-            workspace
-                .recent_sql
-                .iter()
-                .enumerate()
-                .map(|(closed, sql)| StartRecent::Sql {
+        rows.extend(workspace.closed.iter().enumerate().filter_map(
+            |(closed, tab)| match &tab.what {
+                ClosedWhat::Sql(sql) if !sql.cleared => Some(StartRecent::Sql {
                     closed,
                     number: sql.number,
                     comment: crate::recents::first_comment(&sql.text),
                     opened: sql.opened,
                 }),
-        );
+                ClosedWhat::Sql(_) | ClosedWhat::Object { .. } => None,
+            },
+        ));
         rows.sort_by_key(|row| std::cmp::Reverse(row.opened()));
         rows.truncate(crate::recents::SHOWN);
         rows
@@ -6244,32 +6642,6 @@ impl App {
         tables.into_iter().chain(views).collect()
     }
 
-    /// Opens the start screen's SQL recent at `closed`: an editor with
-    /// the script the closed one had, which then is no recent any more.
-    fn reopen_sql(&mut self, tab: ConnTabId, closed: usize) {
-        let Some(kept) = self
-            .workspace(tab)
-            .and_then(|workspace| workspace.recent_sql.get(closed).cloned())
-        else {
-            return;
-        };
-        let Some(id) = self.new_sql_tab(tab) else {
-            return;
-        };
-        if let Some(workspace) = self.workspace_mut(tab) {
-            workspace.recent_sql.remove(closed);
-            // It is the editor it was, by its number too: the one the new
-            // editor took goes back.
-            workspace.next_query -= 1;
-            if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = kept.text;
-                sql.opened = kept.opened;
-                sql.number = kept.number;
-                sql.mode = kept.mode;
-            }
-        }
-    }
-
     /// Opens a new SQL editor on `tab` that reads `object`'s first rows:
     /// `SELECT * FROM <object> LIMIT <n>`, with the names quoted as the
     /// dialect needs and `n` the editor limit of the settings. Nothing is
@@ -6291,7 +6663,7 @@ impl App {
                 dialect.ident(&object.name)
             );
             if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = format!("SELECT * FROM {name} LIMIT {limit}");
+                sql.replace_text(format!("SELECT * FROM {name} LIMIT {limit}"));
             }
         }
     }
@@ -6308,6 +6680,9 @@ impl App {
     /// Saves the connections on the backend (writing syncs the disk, which
     /// can stall a frame).
     fn save_connections(&mut self) {
+        // The app's own change: a target or limits it changed is approved
+        // with it, as the person made it.
+        self.approve_own_edits();
         self.backend.send(Command::Save {
             path: self.dirs.connections_file(),
             file: StateFile::Connections(self.connections.clone()),
@@ -6356,7 +6731,8 @@ impl App {
     /// held, and the administrator's policy allows it.
     pub fn agents_on(&self) -> bool {
         use crate::agents_shown::Raised;
-        self.settings.mcp_enabled
+        self.approvals.loaded
+            && self.settings.mcp_enabled
             && !self.agents_held.contains(&Raised::Server)
             && self.managed.server_allowed()
     }
@@ -6373,6 +6749,14 @@ impl App {
             .iter()
             .any(|raise| matches!(raise, Raised::Masked { id, .. } if *id == saved.id));
         if masked && self.agents_shown.masked_of(&saved.id).unread {
+            return crate::connections::AgentAccess::Off;
+        }
+        // Another target than was approved: nothing of it until kept.
+        let moved = self
+            .agents_held
+            .iter()
+            .any(|raise| matches!(raise, Raised::Target { id } if *id == saved.id));
+        if moved || !self.approvals.loaded {
             return crate::connections::AgentAccess::Off;
         }
         let held = self
@@ -6427,10 +6811,26 @@ impl App {
         if !crate::endpoint::AVAILABLE {
             return;
         }
+        if !self.approvals.loaded {
+            self.agents_held.clear();
+            return;
+        }
+        // What was approved, as the checks below and what is served read it.
+        self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
         let enabled = self.settings.mcp_enabled;
-        let (raised, lowered) = self
-            .agents_shown
-            .compare(enabled, &self.connections.connections);
+        let (raised, _) = crate::approvals::standing::compare(
+            &self.approvals.record,
+            enabled,
+            &self.connections.connections,
+            &|saved| self.approval_now(saved),
+        );
+        // What the files lower, against the record with what is on its way.
+        let (_, lowered) = crate::approvals::standing::compare(
+            &self.pending_record(),
+            enabled,
+            &self.connections.connections,
+            &|saved| self.approval_now(saved),
+        );
         if !raised.is_empty() && raised != self.agents_held {
             // Which connections, and to what, is the person's to read.
             log::warn!(
@@ -6438,8 +6838,28 @@ impl App {
             );
         }
         self.agents_held = raised;
-        if lowered {
-            self.save_agents_shown();
+        // Each held connection pinned as it was first held: what is shown,
+        // and all Keep approves.
+        let held: Vec<crate::connections::ConnectionId> = self
+            .agents_held
+            .iter()
+            .filter_map(|raise| raise.connection().cloned())
+            .collect();
+        self.approvals
+            .pins
+            .retain(|id, _| held.iter().any(|each| each.0 == *id));
+        for id in held {
+            if self.approvals.pins.contains_key(&id.0) {
+                continue;
+            }
+            if let Some(saved) = self.connections.get(&id).cloned() {
+                let now = self.approval_now(&saved);
+                self.approvals.pins.insert(id.0.clone(), (saved, now));
+            }
+        }
+        // What the files take away is taken into the record.
+        if !lowered.is_empty() {
+            self.approve(lowered, Vec::new());
         }
     }
 
@@ -6464,15 +6884,86 @@ impl App {
     /// The person keeps what was changed outside the app, as the bar said
     /// it: it is what they were shown from now on, and in force.
     fn keep_agent_changes(&mut self, said: &[crate::agents_shown::Raised]) {
+        use crate::agents_shown::Raised;
         let kept = self.held_of(said);
         if kept.is_empty() {
             return;
         }
-        let was_on = self.agents_on();
-        self.agents_shown.keep(&kept);
-        self.save_agents_shown();
-        self.check_agents();
-        self.agents_changed(was_on);
+        // Each connection is approved as it was pinned and shown, and only
+        // while the files still ask exactly that: a change since is pinned
+        // anew, shown, and kept only by another Keep.
+        let mut edits = Vec::new();
+        let mut approved: Vec<Raised> = Vec::new();
+        let mut moved = Vec::new();
+        if kept.contains(&Raised::Server) {
+            edits.push(crate::approvals::Edit::Server(true));
+            approved.push(Raised::Server);
+        }
+        let mut done: Vec<crate::connections::ConnectionId> = Vec::new();
+        for raise in &kept {
+            let Some(id) = raise.connection() else {
+                continue;
+            };
+            if done.contains(id) {
+                continue;
+            }
+            done.push(id.clone());
+            let (Some(current), Some((pinned, shown))) = (
+                self.connections.get(id).cloned(),
+                self.approvals.pins.get(&id.0).cloned(),
+            ) else {
+                continue;
+            };
+            let asked = self.approval_now(&current);
+            if asked != shown || current.agents != pinned.agents {
+                self.approvals
+                    .pins
+                    .insert(id.0.clone(), (current.clone(), asked));
+                moved.push(current.name.clone());
+                continue;
+            }
+            let for_it: Vec<Raised> = kept
+                .iter()
+                .filter(|each| each.connection() == Some(id))
+                .cloned()
+                .collect();
+            if let Some(granted) = crate::approvals::standing::grant_for(
+                &self.approvals.record,
+                &pinned,
+                &for_it,
+                &shown,
+            ) {
+                edits.push(crate::approvals::Edit::Grant {
+                    connection: id.0.clone(),
+                    granted: Box::new(granted),
+                });
+                approved.extend(for_it);
+            }
+        }
+        if !moved.is_empty() {
+            self.notice = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "{names} changed again since it was shown. Look at what it asks now, then keep it.",
+                )
+                .replace("{names}", &moved.join(", ")),
+            );
+            self.open_access_review();
+        }
+        self.approve(edits, approved);
+    }
+
+    /// The saved connections as the review shows them: each held one as
+    /// it was pinned.
+    pub fn review_connections(&self) -> Vec<SavedConnection> {
+        self.connections
+            .connections
+            .iter()
+            .map(|saved| match self.approvals.pins.get(&saved.id.0) {
+                Some((pinned, _)) => pinned.clone(),
+                None => saved.clone(),
+            })
+            .collect()
     }
 
     /// The person puts back what was changed outside the app, as the bar
@@ -6481,16 +6972,14 @@ impl App {
     fn put_back_agent_changes(&mut self, said: &[crate::agents_shown::Raised]) {
         use crate::agents_shown::Raised;
         let back = self.held_of(said);
+        let mut resync = Vec::new();
         if back.contains(&Raised::Server) {
             self.change_settings(|settings| settings.mcp_enabled = false);
         }
         let mut changed = false;
         for raise in back {
-            let id = match &raise {
-                Raised::Server => continue,
-                Raised::Access { id, .. }
-                | Raised::Tables { id, .. }
-                | Raised::Masked { id, .. } => id.clone(),
+            let Some(id) = raise.connection().cloned() else {
+                continue;
             };
             if let Some(mut saved) = self.connections.get(&id).cloned() {
                 match raise {
@@ -6499,14 +6988,27 @@ impl App {
                     Raised::Tables { .. } => saved.agents.tables = self.agents_shown.tables_of(&id),
                     // What was shown that does not read cannot be written
                     // back: the rest is, and is what was shown from now on.
+                    // What was approved that does not read cannot be
+                    // written back: the rest is, and the record takes it.
                     Raised::Masked { .. } => {
-                        let columns = self.agents_shown.masked_of(&id).columns;
-                        saved.agents.masked = columns.clone();
-                        self.agents_shown.keep(&[Raised::Masked {
+                        saved.agents.masked = self.agents_shown.masked_of(&id).columns;
+                        resync.push(Raised::Masked {
                             id: id.clone(),
-                            to: columns,
-                        }]);
-                        self.save_agents_shown();
+                            to: saved.agents.masked.clone(),
+                        });
+                    }
+                    // A target is not written back: the connection is
+                    // what the person made it. Agents lose it instead.
+                    Raised::Target { .. } => {
+                        saved.agents.access = crate::connections::AgentAccess::Off;
+                    }
+                    Raised::Limits { .. } => {
+                        if let Some(granted) = self.approvals.record.connections.get(&id.0) {
+                            saved.agents.rows = granted.limits.rows;
+                            saved.agents.timeout_secs =
+                                u32::try_from(granted.limits.timeout_ms / 1_000)
+                                    .unwrap_or(u32::MAX);
+                        }
                     }
                 }
                 self.connections.upsert(saved);
@@ -6516,7 +7018,47 @@ impl App {
         if changed {
             self.save_connections();
         }
+        self.approve_raised(resync);
         self.check_agents();
+    }
+
+    /// An option set from the window or Settings, with what goes with it:
+    /// a pin is named, the server's switch turned on is the person's own
+    /// doing, and Don't keep asks whether to delete what is kept. Undo in
+    /// Settings › Changed sets an option back this way too. False where it
+    /// did not take: the file would be too long, or the administrator's
+    /// policy keeps the server off.
+    pub(crate) fn set_option(&mut self, value: crate::settings::OptionValue) -> bool {
+        use crate::settings::{OptionValue, ThemeChoice};
+        match value {
+            // A pin set from the window: the settings know no name for it.
+            OptionValue::Theme(ThemeChoice::Pinned) => {
+                self.pin_theme();
+                true
+            }
+            // The server's switch, turned on: the person's own doing, as
+            // Turn on is, which keeps a change made outside that is held.
+            OptionValue::AgentsOn(true) => {
+                self.turn_agents_on();
+                self.settings.mcp_enabled
+            }
+            value => {
+                let value = value.for_look(&self.settings, self.look.terminal);
+                // Don't keep, from Settings: what is kept stays until the
+                // person says to delete it.
+                let forgets =
+                    matches!(value, OptionValue::HistoryKeep(0)) && self.settings.history_keep > 0;
+                // A change refused keeps what is kept: nothing to delete.
+                let taken = self.change_settings(|settings| value.set(settings));
+                if forgets
+                    && taken
+                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                {
+                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
+                }
+                taken
+            }
+        }
     }
 
     /// Turns the server on from the Agents tab: the person's own doing.
@@ -6537,16 +7079,13 @@ impl App {
             self.change_settings(|settings| settings.mcp_enabled = true);
             return;
         }
-        let was_on = self.agents_on();
-        self.agents_shown.keep(&[Raised::Server]);
-        self.save_agents_shown();
-        self.check_agents();
-        self.agents_changed(was_on);
+        self.approve_raised(vec![Raised::Server]);
     }
 
     /// Tells the backend what agents may use, and starts or stops the
     /// server, after what agents may do changed.
     fn agents_changed(&mut self, was_on: bool) {
+        self.forget_cli_test(was_on);
         if !self.serves_agents {
             return;
         }
@@ -6558,20 +7097,33 @@ impl App {
         }
     }
 
+    /// Forgets what Test command line found, or is finding, where access
+    /// is no longer as it was, `was_on`, however it changed: the switch,
+    /// the settings file, or an answer to what was held.
+    fn forget_cli_test(&mut self, was_on: bool) {
+        if was_on != self.agents_on()
+            && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+        {
+            dialog.cli_test = crate::model::CliTest::Untested;
+        }
+    }
+
     /// Tells the backend which connections agents may use, and the SSH host
     /// keys the person trusts. Sent while the server is off too: it keeps
     /// them for when it starts.
-    fn send_agents_policy(&mut self) {
+    pub(crate) fn send_agents_policy(&mut self) {
         if !self.serves_agents {
             return;
         }
-        let (shown, mut connections) = self.agents_connections();
-        // A Files connection's agents' session attaches what each of its
-        // attachments' own settings let agents read.
-        crate::backend::reach_attachments(&mut connections, &shown);
+        // What programs get, from the one place the reviews read it too
+        // (`app::programs`): the connections served for SQL, those that
+        // offer published queries, and the publications in force.
+        let programs = self.programs();
         self.backend.send(Command::Agents(AgentsCommand::Policy {
-            connections,
+            connections: programs.readable,
+            offered: programs.offered,
             host_keys: self.host_keys.clone(),
+            notes: programs.notes,
         }));
     }
 
@@ -6593,16 +7145,122 @@ impl App {
                 now.agents.tables = self.agents_tables(saved);
                 now.agents.masked = self.agents_masked(saved);
                 self.managed.floor(&saved.spec, home, &mut now.agents);
+                self.within_approval(&mut now);
                 now
             })
             .collect();
         let mut connections = crate::backend::agentable(&shown);
         // A rule's tables and columns, which the checks take beside the
-        // person's.
+        // person's; and what programs may propose, as in force (see
+        // `within_approval`), on a connection the person may write to.
         for agentable in &mut connections {
             agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
+            if let Some(now) = shown.iter().find(|saved| saved.id == agentable.id) {
+                agentable.writable =
+                    !(now.read_only() || self.managed.forces_read_only(&now.spec, home));
+                agentable.proposals = now.agents.proposals.clone().filter(|_| agentable.writable);
+            }
         }
         (shown, connections)
+    }
+
+    /// Takes `now`, what agents get of a connection, down to what the
+    /// record approves of it: its level and its limits, the least of the
+    /// two. Where its target or guards are not the approved ones, nothing.
+    fn within_approval(&self, now: &mut SavedConnection) {
+        use crate::approvals::{Asked, in_force};
+        let level = crate::approvals::standing::level_of(now.agents.access);
+        let mut asked = self.approval_now(now);
+        let asked = Asked {
+            level,
+            target: asked.target.take(),
+            sources: asked.sources,
+            limits: asked.limits,
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let in_force = in_force(record, &now.id.0, &asked);
+        now.agents.access = crate::approvals::standing::access_of(in_force.level);
+        now.agents.rows = in_force.limits.rows;
+        now.agents.timeout_secs =
+            u32::try_from(in_force.limits.timeout_ms / 1_000).unwrap_or(u32::MAX);
+        now.agents.proposals = self.proposals_in_force(now, in_force.level, &asked);
+    }
+
+    /// What programs may propose on `now` (already within the
+    /// administrator's limits): what the files ask and an anchored record
+    /// grants, both; nothing elsewhere.
+    fn proposals_in_force(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> Option<crate::proposals::Proposals> {
+        self.proposable_of(now, level, asked).allowed.ok()
+    }
+
+    /// What programs may propose on `saved` as agents get it now, and
+    /// whether the files ask more than that: the held part waits for its
+    /// own confirmation.
+    pub(crate) fn proposable_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> crate::approvals::ProposeInForce {
+        let (now, level, asked) = self.agents_now(saved);
+        self.proposable_of(&now, level, &asked)
+    }
+
+    /// `saved` as agents get it now, the level in force, and what it asks:
+    /// the target and the guards a proposals grant is bound to, as
+    /// [`App::proposable_now`] checks them.
+    pub(crate) fn agents_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> (
+        SavedConnection,
+        crate::approvals::Level,
+        crate::approvals::Asked,
+    ) {
+        use crate::approvals::{Asked, in_force};
+        let home = self.dirs.home.as_deref();
+        let mut now = saved.clone();
+        now.agents.access = self.agents_access(saved);
+        now.agents.tables = self.agents_tables(saved);
+        now.agents.masked = self.agents_masked(saved);
+        self.managed.floor(&saved.spec, home, &mut now.agents);
+        let level = crate::approvals::standing::level_of(now.agents.access);
+        let mut asked = self.approval_now(&now);
+        let asked = Asked {
+            level,
+            target: asked.target.take(),
+            sources: asked.sources,
+            limits: asked.limits,
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let level = in_force(record, &now.id.0, &asked).level;
+        (now, level, asked)
+    }
+
+    fn proposable_of(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> crate::approvals::ProposeInForce {
+        let home = self.dirs.home.as_deref();
+        let read_only = now.read_only() || self.managed.forces_read_only(&now.spec, home);
+        let propose_now = crate::approvals::ProposeNow {
+            authority: self.approvals.authority(),
+            level,
+            driver: now.spec.driver,
+            target: asked.target.as_ref(),
+            sources: &asked.sources,
+            environment: now.environment,
+            read_only,
+            administrator_forbids: self.managed.forbids_proposals(&now.spec, home),
+            asked: now.agents.proposals.as_ref(),
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        crate::approvals::proposable(record, &now.id.0, &propose_now)
     }
 
     fn start_agents(&mut self) {
@@ -6712,6 +7370,8 @@ impl App {
     /// Takes `text`, written by the app from `changed`, as the file's:
     /// applied, and saved.
     fn take_written(&mut self, text: String, changed: Settings) {
+        // The rows Settings › Changed lists stay for its visit.
+        let kept = self.keep_changed_rows();
         let loaded = Settings::from_toml_over(&text, &changed);
         let live = self.settings_file.live;
         let saved = self.settings_file.saved.take();
@@ -6725,12 +7385,15 @@ impl App {
         // it stays turned down, and its line ignored.
         self.refuse_unknown_zone(&mut settings, changed.tz.clone());
         // The app's own controls show what they turn on: never held.
-        if !self.settings.mcp_enabled && settings.mcp_enabled {
-            self.agents_shown.enabled = true;
-            self.save_agents_shown();
-        }
+        // Approved once the settings say so: what is approved is what the
+        // files then say.
+        let turned_on = !self.settings.mcp_enabled && settings.mcp_enabled;
         self.apply_settings(settings);
+        if turned_on {
+            self.approve_raised(vec![crate::agents_shown::Raised::Server]);
+        }
         self.save_settings();
+        self.record_changed_undo(kept);
     }
 
     /// Pins the theme Omarchy shows now, by its name. A pin stays as it
@@ -6843,6 +7506,21 @@ impl App {
         // keeps what it has until the person deletes it.
         if old.history_keep != self.settings.history_keep {
             self.trim_history(self.settings.history_keep);
+            // A question asked of the number before is put away, whatever
+            // changed it: Delete would clear what is kept now, and Reset or
+            // Undo would set back a newer choice. Don't keep, from
+            // Settings, asks its own again once written.
+            if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                && matches!(
+                    dialog.history_question,
+                    Some(
+                        crate::model::HistoryQuestion::Forget
+                            | crate::model::HistoryQuestion::Shorten { .. }
+                    )
+                )
+            {
+                dialog.history_question = None;
+            }
         }
         if old.autocomplete != self.settings.autocomplete && !self.settings.autocomplete.on_key() {
             // Off, no list stays open either.
@@ -6906,6 +7584,7 @@ impl App {
             self.notice = Some(crate::managed::AGENTS_NOT_ALLOWED.into());
         }
         self.check_agents();
+        self.forget_cli_test(was_on);
         if self.serves_agents {
             match (was_on, self.agents_on()) {
                 (false, true) => self.start_agents(),
@@ -6952,6 +7631,22 @@ impl App {
             form.show_agents = true;
             return;
         }
+        // A table typed for proposals and not yet added likewise; and what
+        // the part asks is said in the person's language. Only where the
+        // part shows: a hidden one is saved as none.
+        if form.proposals_shown() {
+            if let Err(why) = form.proposals.add_typed() {
+                form.message = Some(why.say(locale));
+                form.show_agents = true;
+                return;
+            }
+            if let Err(why) = form.proposals.to_saved() {
+                form.message = Some(why.say(locale).into_owned());
+                form.show_agents = true;
+                return;
+            }
+        }
+        let proposals_opened = form.proposals.opened.clone();
         // Tables the file changed while the dialog was open are not saved
         // over: what the person changes is what they saw. They are shown
         // as they are now, to be changed again.
@@ -7048,6 +7743,9 @@ impl App {
         // The tables and the masked columns likewise: those the person
         // changed are their own and shown, wider or narrower; the same ones
         // keep what the file says.
+        // Approved once the connection is saved: what is approved is
+        // what the files then say.
+        let mut raised = Vec::new();
         if let Some(was) = self
             .connections
             .get(&saved.id)
@@ -7056,24 +7754,25 @@ impl App {
             if crate::agents_shown::same_columns(&saved.agents.masked, &masked_opened) {
                 saved.agents.masked = was.masked;
             } else {
-                self.agents_shown
-                    .keep(&[crate::agents_shown::Raised::Masked {
-                        id: saved.id.clone(),
-                        to: saved.agents.masked.clone(),
-                    }]);
-                self.save_agents_shown();
+                raised.push(crate::agents_shown::Raised::Masked {
+                    id: saved.id.clone(),
+                    to: saved.agents.masked.clone(),
+                });
+            }
+            // What programs may propose likewise: the same as opened keeps
+            // what the file says now.
+            if saved.agents.proposals == proposals_opened {
+                saved.agents.proposals = was.proposals.clone();
             }
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
                 == crate::model::TablesChoice::of(&tables_opened);
             if same {
                 saved.agents.tables = was.tables;
             } else {
-                self.agents_shown
-                    .keep(&[crate::agents_shown::Raised::Tables {
-                        id: saved.id.clone(),
-                        to: saved.agents.tables.clone(),
-                    }]);
-                self.save_agents_shown();
+                raised.push(crate::agents_shown::Raised::Tables {
+                    id: saved.id.clone(),
+                    to: saved.agents.tables.clone(),
+                });
             }
         }
         match self.connections.get(&saved.id) {
@@ -7082,22 +7781,26 @@ impl App {
             }
             was => {
                 let in_force = was.map(|was| self.agents_access(was)).unwrap_or_default();
-                if saved.agents.access > in_force {
-                    self.agents_shown
-                        .keep(&[crate::agents_shown::Raised::Access {
-                            id: saved.id.clone(),
-                            to: saved.agents.access,
-                        }]);
-                    self.save_agents_shown();
+                if saved.agents.access.above(in_force) {
+                    raised.push(crate::agents_shown::Raised::Access {
+                        id: saved.id.clone(),
+                        to: saved.agents.access,
+                    });
                 }
             }
         }
         // A group that is the one the rule gives it anyway is none: the
         // connection then follows the rule, as its name or server change.
         saved.group = crate::connections::groups::keep(&saved, &self.connections.connections);
+        let proposals_was = self
+            .connections
+            .get(&saved.id)
+            .and_then(|was| was.agents.proposals.clone());
         self.connections.upsert(saved.clone());
+        self.approve_raised(raised);
         self.save_connections();
         self.rename_launch(&saved);
+        self.proposals_saved(&saved.id, proposals_was.as_ref());
         // An open tab that still points at the same server gets its
         // password the saved way from its next connect: a Reconnect after
         // the command failed runs the command as it was fixed. A tab of an
@@ -7705,7 +8408,7 @@ impl App {
 
     /// A page of the log, for the tab that asked for it: the first page in
     /// the place of what was shown, a later one after it.
-    fn agents_log_read(&mut self, asked: u64, page: Result<tabletist_mcp::Page, String>) {
+    fn agents_log_read(&mut self, asked: u64, page: Result<tabletist_access::Page, String>) {
         let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
         let mut stale = Vec::new();
         let mut seek = Vec::new();
@@ -7806,13 +8509,19 @@ impl App {
     /// Tells the person of each session that opened with its agent named,
     /// once: a notification on Linux, the Dock's bounce on macOS, the
     /// taskbar button's flash on Windows, while `[mcp] notify` is on.
-    fn tell_of_sessions(&mut self, open: &[tabletist_mcp::SessionInfo]) {
+    fn tell_of_sessions(&mut self, open: &[tabletist_access::SessionInfo]) {
         self.agents
             .told
             .retain(|id| open.iter().any(|session| session.id == *id));
         let mut new = Vec::new();
         for session in open {
-            if session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
+            // A command line's session lasts one command: the person ran it,
+            // or a program of theirs did, and is not told of each.
+            let told = match session.transport {
+                tabletist_access::Transport::Mcp => true,
+                tabletist_access::Transport::Cli => false,
+            };
+            if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));
             }
         }
@@ -7876,22 +8585,25 @@ impl App {
         let Some(mut saved) = self.connections.get(conn).cloned() else {
             return;
         };
-        if access > self.agents_access(&saved) {
-            self.agents_shown
-                .keep(&[crate::agents_shown::Raised::Access {
-                    id: conn.clone(),
-                    to: access,
-                }]);
-            self.save_agents_shown();
-        }
+        let raise = access.above(self.agents_access(&saved));
+        let raised = vec![crate::agents_shown::Raised::Access {
+            id: conn.clone(),
+            to: access,
+        }];
         if saved.agents.access == access {
-            // Kept as it was in the file: what was held is in force now.
+            // Kept as it was in the file: what was held is approved now.
+            if raise {
+                self.approve_raised(raised);
+            }
             self.check_agents();
             self.send_agents_policy();
             return;
         }
         saved.agents.access = access;
         self.connections.upsert(saved);
+        if raise {
+            self.approve_raised(raised);
+        }
         self.save_connections();
     }
 
@@ -7952,7 +8664,7 @@ impl App {
             self.stop_agent_session(id);
         }
         if let Some(mut saved) = self.connections.get(&conn).cloned()
-            && saved.agents.access != crate::connections::AgentAccess::Off
+            && saved.agents.access.offers()
         {
             saved.agents.access = crate::connections::AgentAccess::Off;
             self.connections.upsert(saved);
@@ -7987,7 +8699,7 @@ impl App {
     /// The session the Agents tab of `tab` has selected, in the terminal
     /// look: the first of the list until one is, and where that one has
     /// ended.
-    pub fn agents_selected(&self, tab: ConnTabId) -> Option<&tabletist_mcp::SessionInfo> {
+    pub fn agents_selected(&self, tab: ConnTabId) -> Option<&tabletist_access::SessionInfo> {
         let workspace = self.workspace(tab)?;
         let selected = workspace.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.selected.as_ref()),
@@ -8127,7 +8839,7 @@ impl App {
             return;
         };
         if let Some(editor) = self.sql_tab_mut(target, id) {
-            editor.text = text;
+            editor.replace_text(text);
             editor.mode = crate::model::RunMode::ReadOnly;
         }
         self.apply(Action::ActivateConnTab(target));
@@ -8390,12 +9102,286 @@ impl App {
                 .into_iter()
                 .collect();
         }
+        statements.retain(|statement| !unaccepted(sql, statement));
         if statements.is_empty() {
             return;
         }
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
         let caps = sql.caps();
         self.send_or_ask(tab, id, statements, mode, caps);
+    }
+
+    /// Explains the statement at the editor's caret as `how` asks, or in
+    /// the mode picked last. Only where the plan view reads the engine's
+    /// plans: PostgreSQL, MySQL, MariaDB, DuckDB and SQLite. SQLite has
+    /// one mode, Explain: asking it for Explain analyze says so in the
+    /// status line and sends nothing. Only what Run would send now: a
+    /// connected session, no read-write run in flight, no question open.
+    /// Explain analyze runs it read-only whatever the tab's switch says.
+    /// PostgreSQL refuses a write there (SQLSTATE 25006), and the app asks
+    /// before running it again (`explain_refused`). Plain Explain never
+    /// runs it. Neither takes a row limit; both keep the tab's timeout.
+    fn explain_statement(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        how: Option<tabletist_db::plan::Explain>,
+    ) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        if !workspace.takes_commands() || !workspace.explains() || self.dialog.is_some() {
+            return;
+        }
+        let (Some(dialect), Some(engine)) = (workspace.driver.dialect(), workspace.plan_engine())
+        else {
+            return;
+        };
+        let Some(sql) = workspace.sql_tab(id) else {
+            return;
+        };
+        if sql.is_writing() {
+            return;
+        }
+        // One mode where there is no Explain analyze: Explain.
+        let analyzes = tabletist_db::plan::analyzes(engine);
+        let how = match how {
+            Some(how) => how,
+            None if analyzes => self.explain,
+            None => tabletist_db::plan::Explain::Estimate,
+        };
+        if how == tabletist_db::plan::Explain::Analyze && !analyzes {
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => {
+                    crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
+                }
+                // Never here: PostgreSQL, MySQL, MariaDB and DuckDB analyze.
+                // A new engine decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb
+                | tabletist_db::plan::Engine::DuckDb => return,
+            };
+            self.said = Some(said.into_owned());
+            return;
+        }
+        // The statement at the caret, as Run picks it: a selection and the
+        // whole-tab setting are Run's, and Explain explains one statement.
+        let statements = tabletist_db::sql::statements(dialect, &sql.text);
+        // Nor one in a block not accepted yet, as Run leaves it out:
+        // Explain analyze runs it.
+        let Some(statement) = tabletist_db::sql::statement_at(&statements, sql.cursor)
+            .filter(|statement| !unaccepted(sql, statement))
+            .cloned()
+        else {
+            return;
+        };
+        if tabletist_db::plan::is_explain(engine, dialect, &statement.text) {
+            let said = crate::i18n::gettext(
+                self.locale,
+                "This statement is already an EXPLAIN: run it with Run",
+            );
+            self.said = Some(said.into_owned());
+            return;
+        }
+        // SQLite sets a PRAGMA as it prepares it, explained or not.
+        if tabletist_db::plan::acts_when_prepared(engine, &statement.text) {
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => crate::i18n::gettext(
+                    self.locale,
+                    "SQLite has no plan for a PRAGMA: run it with Run",
+                ),
+                // Never here: no other engine acts on what it prepares.
+                // A new one that does decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb
+                | tabletist_db::plan::Engine::DuckDb => return,
+            };
+            self.said = Some(said.into_owned());
+            return;
+        }
+        let Some(sent) = tabletist_db::plan::explained(engine, &statement, how) else {
+            return;
+        };
+        let caps = crate::model::RunCaps {
+            limit: u32::MAX,
+            timeout: sql.timeout,
+        };
+        let explained = crate::model::Explained {
+            how,
+            engine,
+            statement,
+        };
+        let mode = tabletist_db::ScriptMode::ReadOnly;
+        self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
+    }
+
+    /// Opens the question for the answer to `request`, when it is an
+    /// Explain analyze the server refused as a write, off a Files
+    /// connection, and no other dialog is open (one the person opened is not taken away: the run then ends
+    /// as any refused run). The attempt is forgotten, and the last result
+    /// stays for Cancel to bring back. Returns whether it asked.
+    fn explain_refused(
+        &mut self,
+        session: SessionId,
+        request: RequestId,
+        result: &Result<tabletist_db::ScriptOutcome, tabletist_db::Error>,
+    ) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let Some(tab) = self.tab_for_session(session) else {
+            return false;
+        };
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return false;
+        };
+        let driver = workspace.driver;
+        let Some(engine) = workspace.plan_engine() else {
+            return false;
+        };
+        // A Files connection's scripts only read: nothing to ask, and the
+        // run ends with the Files card, as after Run.
+        if workspace.sql_writes() == Err(crate::model::NoWrites::Files) {
+            return false;
+        }
+        let (writes, on) = (
+            workspace.sql_writes(),
+            crate::model::RanOn(workspace.spec.clone()),
+        );
+        let Some(sql) = workspace
+            .sql_tabs_mut()
+            .find(|sql| sql.run.pending == Some(request))
+        else {
+            return false;
+        };
+        let Some(explained) = sql.explain_refused(request, result, driver).cloned() else {
+            return false;
+        };
+        let (id, caps) = (
+            sql.id,
+            sql.in_flight
+                .as_ref()
+                .map(|run| run.caps)
+                .unwrap_or_default(),
+        );
+        sql.abandon_run();
+        let asked = self.next_id();
+        self.dialog = Some(Dialog::ExplainWrite(Box::new(crate::model::ExplainAsk {
+            tab,
+            id,
+            asked,
+            on,
+            statement: explained.statement,
+            caps,
+            writes,
+            engine,
+        })));
+        true
+    }
+
+    /// The answer to the question before Explain analyze of a write. A
+    /// tab closed meanwhile, or now on another database, sends nothing.
+    /// Run and roll back is checked again here: a session that came back
+    /// read-only sends nothing. With `refocus` the editor gets the
+    /// keyboard back, which it had when the question came.
+    fn answer_explain(&mut self, answer: crate::model::ExplainAnswer, refocus: bool) {
+        use crate::model::ExplainAnswer;
+        use tabletist_db::ScriptMode;
+        use tabletist_db::plan::Explain;
+        let Some(Dialog::ExplainWrite(ask)) = self
+            .dialog
+            .take_if(|dialog| matches!(dialog, Dialog::ExplainWrite(_)))
+        else {
+            return;
+        };
+        let crate::model::ExplainAsk {
+            tab,
+            id,
+            on,
+            statement,
+            caps,
+            engine,
+            ..
+        } = *ask;
+        let Some(sql) = self.sql_tab_mut(tab, id) else {
+            return;
+        };
+        sql.focus_editor |= refocus;
+        let (how, mode) = match answer {
+            ExplainAnswer::Cancel => return,
+            ExplainAnswer::WithoutRunning => (Explain::Estimate, ScriptMode::ReadOnly),
+            ExplainAnswer::RunAndRollBack => (Explain::Analyze, ScriptMode::WriteRolledBack),
+        };
+        let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| workspace.spec == on.0 && workspace.explains())
+        else {
+            return;
+        };
+        // Nor where the engine cannot roll a write back whole (MySQL),
+        // whose question never offers it.
+        if mode == ScriptMode::WriteRolledBack
+            && (workspace.sql_writes().is_err() || !engine.rolls_back())
+        {
+            return;
+        }
+        let Some(sent) = tabletist_db::plan::explained(engine, &statement, how) else {
+            return;
+        };
+        let explained = crate::model::Explained {
+            how,
+            engine,
+            statement,
+        };
+        self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
+    }
+
+    /// Opens the Explain button's menu over the editor, its keys on the
+    /// mode in use. Not while another dialog is open, nor where the
+    /// button has one mode and no menu (SQLite's), nor while the
+    /// editor's read-write run is in flight: a pick would run nothing
+    /// then.
+    fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let lit = crate::model::ExplainMenu::ROWS
+            .iter()
+            .position(|how| *how == self.explain)
+            .unwrap_or(0);
+        let Some(workspace) = self
+            .workspace_mut(tab)
+            .filter(|workspace| workspace.explains())
+            .filter(|workspace| {
+                workspace
+                    .plan_engine()
+                    .is_some_and(tabletist_db::plan::analyzes)
+            })
+        else {
+            return;
+        };
+        if workspace.sql_tab(id).is_none_or(|sql| sql.is_writing()) {
+            return;
+        }
+        self.dialog = Some(Dialog::ExplainMenu(Box::new(crate::model::ExplainMenu {
+            tab,
+            id,
+            lit,
+        })));
+    }
+
+    /// Closes the Explain menu, if it is open. Returns the menu's tab and
+    /// editor.
+    fn close_explain_menu(&mut self) -> Option<(ConnTabId, TabId)> {
+        let Some(Dialog::ExplainMenu(menu)) = self
+            .dialog
+            .take_if(|dialog| matches!(dialog, Dialog::ExplainMenu(_)))
+        else {
+            return None;
+        };
+        Some((menu.tab, menu.id))
     }
 
     /// The card's "Run in a read-write transaction": sends the statements
@@ -8420,9 +9406,12 @@ impl App {
         if workspace.run_mode(sql) != RunMode::ReadWrite || !sql.ran_this_text() {
             return;
         }
+        // Never a run from the Explain button: its statements are the
+        // EXPLAIN sent, and Explain analyze's, sent to write, would commit
+        // what it explained.
         let Some(run) = sql
             .last_run()
-            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly)
+            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly && run.explain.is_none())
         else {
             return;
         };
@@ -8516,7 +9505,9 @@ impl App {
         }
         let wide = match mode {
             tabletist_db::ScriptMode::Write => self.wide_statements(tab, &statements),
-            tabletist_db::ScriptMode::ReadOnly => Vec::new(),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                Vec::new()
+            }
         };
         if wide.is_empty() {
             self.send_run(tab, id, statements, mode, caps);
@@ -8666,6 +9657,20 @@ impl App {
         mode: tabletist_db::ScriptMode,
         caps: crate::model::RunCaps,
     ) {
+        self.send_run_as(tab, id, statements, mode, caps, None);
+    }
+
+    /// [`Self::send_run`], explaining `explained` where it is given: then
+    /// `statements` is the one statement sent, wrapped in `EXPLAIN`.
+    fn send_run_as(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        statements: Vec<tabletist_db::sql::Statement>,
+        mode: tabletist_db::ScriptMode,
+        caps: crate::model::RunCaps,
+        explained: Option<crate::model::Explained>,
+    ) {
         self.wake(tab);
         // A connect again that has to ask for a secret first is not sent
         // yet: the run is not sent before it, and Run can be pressed again.
@@ -8686,14 +9691,22 @@ impl App {
         // What the switch shows, which the footer names after the run.
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => workspace
-                .sql_tab(id)
-                .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql)),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                workspace
+                    .sql_tab(id)
+                    .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql))
+            }
         };
         let Some(sql) = workspace.sql_tab_mut(id) else {
             return;
         };
-        let superseded = sql.start_run_with(request, statements.clone(), (mode, chosen), caps, on);
+        let superseded = match explained {
+            Some(explained) => match statements.first().cloned() {
+                Some(sent) => sql.start_explain(request, sent, explained, (mode, chosen), caps, on),
+                None => return,
+            },
+            None => sql.start_run_with(request, statements.clone(), (mode, chosen), caps, on),
+        };
         // The session runs one thing at a time: the run still going must
         // stop before this one can start.
         self.cancel(session, superseded);
@@ -9225,7 +10238,7 @@ impl App {
             .workspace_mut(tab)
             .and_then(|workspace| workspace.sql_tab_mut(sql_id))
         {
-            sql.text = text;
+            sql.replace_text(text);
         }
     }
 
@@ -9708,7 +10721,14 @@ impl App {
                 self.apply_style(ctx);
                 self.theme_changed = true;
                 self.list_fonts();
-                if matches!(&self.dialog, Some(Dialog::Settings(dialog)) if dialog.pane == crate::model::SettingsPane::Appearance)
+                // Settings shows the Look row in the new look: from
+                // Appearance, where it was switched, and from a pane the
+                // new look has none of (Changed, on the terminal look),
+                // which would show nothing and select no item.
+                let listed = crate::model::SettingsPane::listed_in(self.look.terminal);
+                if matches!(&self.dialog, Some(Dialog::Settings(dialog))
+                    if dialog.pane == crate::model::SettingsPane::Appearance
+                        || !listed.contains(&dialog.pane))
                 {
                     self.apply(Action::ShowSetting(crate::settings::OptionId::Look));
                 }
@@ -9825,6 +10845,10 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if let Some(wait) = self.tick_updates() {
+            ctx.request_repaint_after(wait);
+        }
+        // A window that is hidden as the person stops typing too.
+        if let Some(wait) = self.tick_scripts(std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
         }
         self.say_updates(ctx);
@@ -9984,6 +11008,10 @@ impl App {
         if let Some(wait) = self.send_due_lookups(std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
         }
+        // And the counts of what points at a row, for the cursor to rest.
+        if let Some(wait) = self.tick_references(std::time::Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     /// Where the keys go: the window's tab, and in its workspace the tab in
@@ -10003,11 +11031,16 @@ impl App {
         self.note_use(ui.ctx());
         self.poll_backend();
         self.apply_actions();
+        // Before it is drawn: "What is sent?" never shows what would not
+        // go.
+        self.refresh_what_is_sent();
         self.tick_lookups(ui.ctx());
         self.tick_export();
         // Before anything is drawn: a close request that pending changes
         // hold back is asked about in this frame.
         self.hold_close(ui.ctx());
+        // A conflict read while another dialog was open, once none is.
+        self.ask_waiting_conflict();
         // Before anything is drawn: a look the settings chose.
         self.switch_look(ui.ctx());
         // Before anything names a key: the keymap its labels are read from,
@@ -10060,6 +11093,10 @@ impl App {
         // closing has nothing else to do.
         if self.closing {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // What was typed in this frame.
+        if let Some(wait) = self.tick_scripts(std::time::Instant::now()) {
+            ui.ctx().request_repaint_after(wait);
         }
         // After the frame drew them for the last time.
         for (tab, id) in self.closed_editors.drain(..) {
@@ -10266,6 +11303,22 @@ fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
     Some(match tabletist_db::files::Format::of(&path) {
         Some(_) => tabletist_db::files::Source::Files(vec![path]),
         None => tabletist_db::files::Source::Folder(path),
+    })
+}
+
+/// Whether `statement` stands in a block the assistant suggested and
+/// flagged as changing data, which is not the person's to run until they
+/// accepted it: Run, Run all and Explain leave it out, as Accept and run
+/// does. By where its text and its `;` end: a comment just before the
+/// block is the start of the block's statement, and the `;` put after a
+/// statement that had none stands inside what was added. A statement that
+/// ends after the block is the person's, even where a comment the block
+/// ends with starts it.
+fn unaccepted(sql: &SqlTab, statement: &tabletist_db::sql::Statement) -> bool {
+    sql.suggested().is_some_and(|block| {
+        block.changes_data
+            && statement.range.end > block.added.start
+            && statement.end <= block.range.end
     })
 }
 
@@ -12471,7 +13524,7 @@ mod tests {
             crate::ui::agents_held_said(app.locale, &app.agents_held, &app.connections.connections)
                 .as_deref(),
             Some(
-                "Agent access was changed outside Tabletist: the agent server was turned on, \
+                "Agent access was changed outside Tabletist: programmatic access was turned on, \
                  and agents may read Shop · dev. Until you answer, agents may not. Keep it, or \
                  put it back?"
             )
@@ -12518,7 +13571,7 @@ mod tests {
             crate::ui::agents_held_said(app.locale, &app.agents_held, &app.connections.connections)
                 .as_deref(),
             Some(
-                "Agent access was changed outside Tabletist: the agent server was turned on, \
+                "Agent access was changed outside Tabletist: programmatic access was turned on, \
                  agents may read Shop · dev, and agents may read Ledger · dev. Until you \
                  answer, agents may not. Keep it, or put it back?"
             )
@@ -12658,12 +13711,12 @@ mod tests {
     }
 
     /// A session of Claude Code's that works on `conns`, by their ids.
-    fn agent_session(id: &str, conns: &[&ConnectionId]) -> tabletist_mcp::SessionInfo {
-        tabletist_mcp::SessionInfo {
+    fn agent_session(id: &str, conns: &[&ConnectionId]) -> tabletist_access::SessionInfo {
+        tabletist_access::SessionInfo {
             id: id.into(),
             agent: Some("Claude Code".into()),
             project: Some("tabletist-repo".into()),
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::now(),
             calls: 3,
             connections: conns.iter().map(|conn| conn.0.clone()).collect(),
@@ -12677,7 +13730,7 @@ mod tests {
         let (tab, _, _) = connect(&mut app);
         let conn = app.workspace(tab).unwrap().conn_id.clone();
         let (active, tabs) = (app.active_tab_id(), app.tabs.len());
-        app.apply_event(Event::Agents(AgentsEvent::Called(tabletist_mcp::Call {
+        app.apply_event(Event::Agents(AgentsEvent::Called(tabletist_access::Call {
             at: std::time::SystemTime::now(),
             session: "one".into(),
             agent: "Claude Code".into(),
@@ -12809,22 +13862,22 @@ mod tests {
     }
 
     /// A page of `count` calls on `conn`, the newest first, from `top` down.
-    fn log_page(conn: &str, top: i64, count: i64, more: bool) -> tabletist_mcp::Page {
+    fn log_page(conn: &str, top: i64, count: i64, more: bool) -> tabletist_access::Page {
         let calls = (0..count)
-            .map(|n| tabletist_mcp::Logged {
+            .map(|n| tabletist_access::Logged {
                 id: top - n,
-                entry: tabletist_mcp::Entry {
+                entry: tabletist_access::Entry {
                     at_ms: 1_791_880_982_000,
                     agent: "Claude Code".into(),
                     connection_id: Some(conn.into()),
                     tool: "run_query".into(),
                     sql: Some(format!("SELECT {n}")),
                     result: "ok".into(),
-                    ..tabletist_mcp::Entry::default()
+                    ..tabletist_access::Entry::default()
                 },
             })
             .collect();
-        tabletist_mcp::Page {
+        tabletist_access::Page {
             calls,
             total: 186,
             more,
@@ -12949,16 +14002,16 @@ mod tests {
             tab,
             view: crate::model::AgentsView::Log,
         });
-        let call = |id: i64, on: &str, sql: Option<&str>| tabletist_mcp::Logged {
+        let call = |id: i64, on: &str, sql: Option<&str>| tabletist_access::Logged {
             id,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 agent: "Claude Code".into(),
                 connection_id: Some(on.into()),
                 tool: "run_query".into(),
                 sql: sql.map(str::to_owned),
                 params: Some("[3]".into()),
                 result: "ok".into(),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         };
         let sql = "SELECT * FROM books WHERE id = ?1";
@@ -13091,7 +14144,7 @@ mod tests {
         set(&mut app, AgentsLogFilter::Agent(Some("Cursor".into())));
         set(&mut app, AgentsLogFilter::Result(Some("refused".into())));
         set(&mut app, AgentsLogFilter::Search("books".into()));
-        let wanted = tabletist_mcp::LogFilter {
+        let wanted = tabletist_access::LogFilter {
             connection: Some(conn.clone()),
             agent: Some("Cursor".into()),
             result: Some("refused".into()),
@@ -13112,7 +14165,7 @@ mod tests {
         let (read, _) = filter(&app);
         assert_eq!(
             read,
-            tabletist_mcp::LogFilter {
+            tabletist_access::LogFilter {
                 connection: None,
                 search: None,
                 ..wanted
@@ -13144,7 +14197,7 @@ mod tests {
         let (_, _, asked) = log_asked(&app).unwrap();
         let page = Ok(log_page(&conn, 3, 3, false));
         app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
-        let call = |on: &str| tabletist_mcp::Call {
+        let call = |on: &str| tabletist_access::Call {
             at: std::time::SystemTime::now(),
             session: "one".into(),
             agent: "Claude Code".into(),
@@ -13173,6 +14226,36 @@ mod tests {
         let page = Ok(log_page(&conn, 4, 4, false));
         app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
         assert_ne!(log_asked(&app).unwrap().2, asked);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn an_ask_that_ends_reads_the_log_again() {
+        let (mut app, _dir) = app();
+        let (tab, _, _) = connect(&mut app);
+        let workspace = app.workspace(tab).unwrap();
+        let (conn, session) = (workspace.conn_id.0.clone(), workspace.session);
+        app.apply(Action::ShowAgentsView {
+            tab,
+            view: crate::model::AgentsView::Log,
+        });
+        let (_, _, asked) = log_asked(&app).unwrap();
+        let page = Ok(log_page(&conn, 3, 3, false));
+        app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
+        app.backend.sent.clear();
+        // Its row is written whether or not a field waits for it: the
+        // field may have closed since.
+        let ended = |session| Event::Asked {
+            session,
+            request: RequestId(9_999),
+            result: Err(crate::backend::AskFailure::Cancelled),
+        };
+        // Another session's, on no tab here: nothing to read.
+        app.apply_event(ended(SessionId(9_998)));
+        assert_eq!(log_asked(&app), None);
+        app.apply_event(ended(session));
+        let (on, _, _) = log_asked(&app).unwrap();
+        assert_eq!(on.as_deref(), Some(conn.as_str()));
     }
 
     #[cfg(any(unix, windows))]
@@ -13315,6 +14398,157 @@ mod tests {
             Some(AgentsCommand::Policy { connections, .. }) => connections.clone(),
             _ => panic!("no policy was sent"),
         }
+    }
+
+    /// The connections the last policy sent offer published queries on.
+    fn offered_sent(app: &App) -> Vec<crate::backend::Offering> {
+        match agents_sent(app)
+            .into_iter()
+            .rev()
+            .find(|sent| matches!(sent, AgentsCommand::Policy { .. }))
+        {
+            Some(AgentsCommand::Policy { offered, .. }) => offered.clone(),
+            _ => panic!("no policy was sent"),
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_policys_ceiling_holds_each_level_to_it() {
+        use crate::connections::AgentAccess;
+        use tabletist_access::Level as Offered;
+        // The ceiling, the person's level, then what is served for SQL and
+        // what is offered as published queries.
+        let cases = [
+            ("off", AgentAccess::Read, false, None),
+            ("off", AgentAccess::Published, false, None),
+            (
+                "published",
+                AgentAccess::Read,
+                false,
+                Some(Offered::Published),
+            ),
+            (
+                "published",
+                AgentAccess::Published,
+                false,
+                Some(Offered::Published),
+            ),
+            (
+                "read",
+                AgentAccess::Published,
+                false,
+                Some(Offered::Published),
+            ),
+            ("read", AgentAccess::Read, true, Some(Offered::Read)),
+        ];
+        for (ceiling, access, served, offered) in cases {
+            let (mut app, _dir) = app_under(&format!(
+                "version = 1\n[[rules]]\nname = \"Files\"\nmatch = {{ driver = \"sqlite\" }}\naccess_max = \"{ceiling}\"\n"
+            ));
+            app.serve_agents();
+            let conn = with_saved(&mut app);
+            app.apply(Action::SetAgentAccess {
+                conn: conn.clone(),
+                access,
+            });
+            let said = format!("{ceiling} over {access:?}");
+            assert_eq!(!agentable_sent(&app).is_empty(), served, "{said}");
+            let levels: Vec<Offered> = offered_sent(&app)
+                .into_iter()
+                .map(|offering| offering.level)
+                .collect();
+            assert_eq!(levels, offered.into_iter().collect::<Vec<_>>(), "{said}");
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn the_receipt_is_what_programs_get_not_what_the_files_say() {
+        use crate::connections::AgentAccess;
+        use tabletist_db::agent::Tables;
+        let (mut app, _dir) = app_under(
+            "version = 1\n[[rules]]\nname = \"Files\"\nmatch = { driver = \"sqlite\" }\naccess_max = \"published\"\nrows_max = 100\n",
+        );
+        app.serve_agents();
+        let conn = with_saved(&mut app);
+        let mut saved = app.connections.get(&conn).unwrap().clone();
+        saved.agents.tables = Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        app.connections.upsert(saved);
+        app.apply(Action::SetAgentAccess {
+            conn: conn.clone(),
+            access: AgentAccess::Read,
+        });
+        let query =
+            crate::queries::Query::new(&conn.0, "order_count", "SELECT count(*) AS n FROM orders");
+        let receipt = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        // The administrator's ceiling: Published, and 100 rows.
+        assert_eq!(receipt.level, crate::approvals::Level::Published);
+        assert_eq!(receipt.limits.rows, 100);
+        assert_eq!(
+            receipt.guards.person.list,
+            ["customers"],
+            "{:?}",
+            receipt.guards
+        );
+        // The files loosen the tables outside the app: held, the receipt
+        // keeps the tables the record approved.
+        let mut loosened = app.connections.get(&conn).unwrap().clone();
+        loosened.agents.tables = Tables::All;
+        app.connections.upsert(loosened);
+        app.check_agents();
+        assert!(!app.agents_held.is_empty());
+        let held = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        assert_eq!(held.guards, receipt.guards);
+        // Published from the receipt: offered from a verified record only.
+        app.approvals
+            .record
+            .operations
+            .push(crate::approvals::Publication {
+                publication: format!("pub_{:0>32}", "a1"),
+                query: query.id.clone(),
+                connection: conn.0.clone(),
+                revision: 1,
+                name: query.name.clone(),
+                title: String::new(),
+                description: String::new(),
+                parameters: Vec::new(),
+                slots: Vec::new(),
+                sql: query.sql.clone(),
+                dialect: "sqlite".into(),
+                columns: Vec::new(),
+                target: receipt.target.clone(),
+                guards: receipt.guards.clone(),
+                limits: receipt.limits,
+                attached: Vec::new(),
+                approved_ms: 1,
+            });
+        let operations = |app: &App| -> usize {
+            app.programs()
+                .offered
+                .iter()
+                .map(|offering| offering.operations.len())
+                .sum()
+        };
+        app.approvals.loaded = true;
+        assert_eq!(operations(&app), 1);
+        app.approvals.loaded = false;
+        assert_eq!(operations(&app), 0);
+        app.approvals.loaded = true;
+        // Another file: another target, which the receipt names.
+        let mut moved = app.connections.get(&conn).unwrap().clone();
+        moved.spec = ConnectSpec::sqlite("/tmp/elsewhere.db");
+        app.connections.upsert(moved);
+        let retargeted = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        assert_ne!(retargeted.target, receipt.target);
+        // And what was published on the old one is not offered.
+        assert_eq!(operations(&app), 0);
     }
 
     #[cfg(any(unix, windows))]
@@ -13840,10 +15074,18 @@ masked = ["orders.email"]
         saved.agents.masked = vec!["orders.email".parse().unwrap()];
         app.connections.upsert(saved);
         app.check_agents();
-        // A hand writes an entry that does not read into what was shown.
-        app.agents_shown
+        // The approved record holds an entry that does not read (a newer
+        // version's, or a hand's that the anchor somehow took): what was
+        // shown is now the record, and `agents_shown.json` is read no more.
+        app.approvals
+            .record
+            .connections
+            .get_mut(&conn.0)
+            .unwrap()
+            .guards
+            .person
             .masked
-            .insert(conn.0.clone(), vec!["orders.email".into(), "bad".into()]);
+            .push("bad".into());
         app.check_agents();
         assert!(matches!(
             app.agents_held.as_slice(),
@@ -13865,6 +15107,7 @@ masked = ["orders.email"]
             Some(AgentsCommand::Policy {
                 connections,
                 host_keys,
+                ..
             }) => (
                 connections
                     .iter()
@@ -16078,6 +17321,452 @@ masked = ["orders.email"]
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.run.pending, Some(third), "still running");
         assert_eq!(editor.dims(), (2, 3));
+    }
+
+    use tabletist_db::plan::Explain;
+
+    /// A SQL editor on PostgreSQL with `text` typed, its cursor at `cursor`.
+    fn postgres_sql(harness: &mut Harness, text: &str, cursor: usize) -> (ConnTabId, TabId) {
+        let (tab, id) = new_sql(harness);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        type_sql(harness, tab, id, text, cursor);
+        (tab, id)
+    }
+
+    /// A SQL editor on a MySQL session whose server named itself
+    /// `version`, with `text` typed, its cursor at `cursor`.
+    fn mysql_sql(
+        harness: &mut Harness,
+        version: &str,
+        text: &str,
+        cursor: usize,
+    ) -> (ConnTabId, TabId) {
+        let (tab, id) = new_sql(harness);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some(version.into());
+        type_sql(harness, tab, id, text, cursor);
+        (tab, id)
+    }
+
+    #[test]
+    fn mysql_explains_with_its_tree_and_its_analyze() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(&mut harness, "MySQL 8.4.3", "SELECT 2", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN ANALYZE SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN FORMAT=TREE SELECT 2"]);
+    }
+
+    #[test]
+    fn mariadb_explains_with_its_json_and_its_analyze() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(&mut harness, "MariaDB 11.4.2", "SELECT 2", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["ANALYZE FORMAT=JSON SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN FORMAT=JSON SELECT 2"]);
+    }
+
+    #[test]
+    fn mariadb_s_typed_analyze_is_an_explain_already() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(
+            &mut harness,
+            "MariaDB 11.4.2",
+            "ANALYZE FORMAT=JSON SELECT 2",
+            0,
+        );
+        let before = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(harness.app.backend.sent.len(), before, "nothing sent");
+        assert_eq!(
+            harness.app.said.as_deref(),
+            Some("This statement is already an EXPLAIN: run it with Run")
+        );
+    }
+
+    fn explain(harness: &mut Harness, tab: ConnTabId, id: TabId, how: Option<Explain>) {
+        harness.app.apply(Action::Explain {
+            tab,
+            sql_tab: id,
+            how,
+        });
+    }
+
+    /// The newest run's statements' texts, its mode and its limit.
+    fn sent_run(harness: &Harness) -> (Vec<String>, tabletist_db::ScriptMode, u32) {
+        match last_sent(&harness.app) {
+            Command::RunSql {
+                statements,
+                mode,
+                limit,
+                ..
+            } => (
+                statements
+                    .iter()
+                    .map(|statement| statement.text.clone())
+                    .collect(),
+                *mode,
+                *limit,
+            ),
+            other => panic!("expected RunSql, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn explain_sends_the_statement_at_the_caret_in_the_mode_picked_last() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "SELECT 1;\nSELECT 2;", 12);
+        explain(&mut harness, tab, id, None);
+        // Explain analyze at first, read-only, with no row limit.
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN (ANALYZE, BUFFERS) SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        // A pick in the menu runs that mode, and ⌘E repeats it.
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        harness.app.apply(Action::PickExplain(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN SELECT 2"]);
+        assert!(harness.app.dialog.is_none(), "the pick closes the menu");
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, None);
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN SELECT 2"]);
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        // ⌥⌘E is Explain analyze whatever was picked, and keeps the pick.
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness).0,
+            ["EXPLAIN (ANALYZE, BUFFERS) SELECT 2"]
+        );
+        assert_eq!(harness.app.explain, Explain::Estimate);
+    }
+
+    use crate::model::NoWrites;
+    use crate::testing::refused_write;
+
+    /// An Explain analyze of a write on PostgreSQL, sent and refused: the
+    /// question is open. `read_only` is the saved connection's box.
+    fn refused_explain(read_only: bool) -> (Harness, ConnTabId, TabId) {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(read_only);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        (harness, tab, id)
+    }
+
+    fn answer_explain(harness: &mut Harness, answer: crate::model::ExplainAnswer) {
+        harness.app.apply(Action::AnswerExplain {
+            answer,
+            refocus: false,
+        });
+    }
+
+    #[test]
+    fn mysql_s_refused_write_asks_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some("MySQL 8.4.3".into());
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.writes, Ok(()));
+        assert!(!ask.runs(), "a rollback on MySQL does not undo every write");
+        // An answer that is not offered sends nothing.
+        let before = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(harness.app.backend.sent.len(), before);
+    }
+
+    #[test]
+    fn mariadb_s_refused_write_asks_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some("MariaDB 11.4.2".into());
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.engine, tabletist_db::plan::Engine::MariaDb);
+        assert!(
+            !ask.runs(),
+            "a rollback on MariaDB does not undo every write"
+        );
+        let before = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(harness.app.backend.sent.len(), before);
+    }
+
+    #[test]
+    fn a_refused_explain_analyze_asks_and_keeps_nothing_of_the_attempt() {
+        let (harness, tab, id) = refused_explain(false);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.statement.text, "UPDATE users SET name = 'x'");
+        assert_eq!(ask.writes, Ok(()));
+        assert_eq!(ask.caps.limit, u32::MAX);
+        let editor = sql(&harness, tab, id);
+        assert!(!editor.is_running());
+        assert!(editor.last_run().is_none(), "the refused attempt is no run");
+        assert!(
+            !harness
+                .app
+                .backend
+                .sent
+                .iter()
+                .any(|sent| matches!(sent, Command::History(_))),
+            "nor in History"
+        );
+        assert_eq!(
+            harness.app.dialog.as_ref().unwrap().explain_open(tab, id),
+            Some(crate::model::ExplainOpen::Asking { line: 1 })
+        );
+    }
+
+    #[test]
+    fn cancel_brings_the_last_result_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "SELECT 1", 0);
+        run(&mut harness, tab, id, false);
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(5)])), None);
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(matches!(harness.app.dialog, Some(Dialog::ExplainWrite(_))));
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::Cancel);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+        assert_eq!(
+            sql(&harness, tab, id).dims().0,
+            5,
+            "the last result is back"
+        );
+    }
+
+    #[test]
+    fn run_and_roll_back_sends_it_rolled_back_and_the_others_do_what_they_say() {
+        let (mut harness, _tab, _id) = refused_explain(false);
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN (ANALYZE, BUFFERS) UPDATE users SET name = 'x'".to_owned()],
+                tabletist_db::ScriptMode::WriteRolledBack,
+                u32::MAX
+            )
+        );
+        assert!(harness.app.dialog.is_none());
+        let (mut harness, _tab, _id) = refused_explain(false);
+        answer_explain(&mut harness, crate::model::ExplainAnswer::WithoutRunning);
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN UPDATE users SET name = 'x'".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        // Closed as any dialog is, it is a Cancel.
+        let (mut harness, _tab, _id) = refused_explain(false);
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::CloseDialog);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+    }
+
+    #[test]
+    fn a_read_only_session_is_asked_without_run_and_roll_back() {
+        let (mut harness, _tab, _id) = refused_explain(true);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ask.writes, Err(NoWrites::ReadOnlyConnection));
+        // A Run and roll back that comes anyway sends nothing.
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn an_unconfirmed_production_connection_is_asked_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::Postgres;
+        workspace.environment = crate::env::Environment::Production;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ask.writes, Err(NoWrites::Unconfirmed));
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn an_answer_for_a_tab_now_on_another_database_sends_nothing() {
+        let (mut harness, tab, _id) = refused_explain(false);
+        harness.app.workspace_mut(tab).unwrap().spec.database = "elsewhere".into();
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn a_refusal_while_another_dialog_is_open_ends_as_a_run() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.app.dialog = Some(Dialog::About);
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(matches!(harness.app.dialog, Some(Dialog::About)));
+        assert!(sql(&harness, tab, id).last_run().is_some());
+    }
+
+    #[test]
+    fn explain_runs_read_only_in_a_read_write_tab_with_the_tabs_timeout() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        harness.app.apply(Action::SetSqlMode {
+            tab,
+            sql_tab: id,
+            mode: RunMode::ReadWrite,
+        });
+        explain(&mut harness, tab, id, None);
+        let Command::RunSql { mode, timeout, .. } = last_sent(&harness.app) else {
+            panic!("expected RunSql");
+        };
+        assert_eq!(*mode, tabletist_db::ScriptMode::ReadOnly);
+        assert_eq!(*timeout, sql(&harness, tab, id).timeout);
+    }
+
+    #[test]
+    fn explain_sends_nothing_where_no_plan_is_read_or_for_an_explain() {
+        let mut harness = Harness::new();
+        let (tab, id) = new_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::BigQuery;
+        type_sql(&mut harness, tab, id, "SELECT 1", 0);
+        let sent = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, None);
+        assert_eq!(runs_since(&harness, sent), 0);
+        let (tab, id) = postgres_sql(&mut harness, "explain analyze SELECT 1", 0);
+        let sent = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, None);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert_eq!(
+            harness.app.said.as_deref(),
+            Some("This statement is already an EXPLAIN: run it with Run")
+        );
+    }
+
+    #[test]
+    fn run_again_sends_nothing_after_an_explain() {
+        use crate::testing::{refused_write, script_outcome};
+        // The run sent `EXPLAIN (ANALYZE, BUFFERS) SELECT setval(…)`:
+        // sent again to write, it would commit what the function writes.
+        let mut harness = Harness::new();
+        let (tab, id) = writable_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        set_mode(&mut harness, tab, id, RunMode::ReadWrite);
+        type_sql(&mut harness, tab, id, "SELECT setval('ids', 9)", 0);
+        explain(&mut harness, tab, id, None);
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        // The refusal asks: nothing to run again, with the question open
+        // or after its Cancel.
+        assert!(matches!(harness.app.dialog, Some(Dialog::ExplainWrite(_))));
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
+        harness.app.apply(Action::AnswerExplain {
+            answer: crate::model::ExplainAnswer::Cancel,
+            refocus: false,
+        });
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+        // Nor after plain Explain, whose refusal ends as a run.
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(harness.app.dialog.is_none());
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn the_explain_menu_moves_and_closes() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "SELECT 1", 0);
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        let lit = |harness: &Harness| match &harness.app.dialog {
+            Some(Dialog::ExplainMenu(menu)) => Some(menu.lit),
+            _ => None,
+        };
+        // The keys start on the mode in use.
+        assert_eq!(lit(&harness), Some(0));
+        harness.app.apply(Action::MoveInExplainMenu(1));
+        harness.app.apply(Action::MoveInExplainMenu(1));
+        assert_eq!(lit(&harness), Some(1), "two rows");
+        harness.app.apply(Action::CloseDialog);
+        assert_eq!(lit(&harness), None);
     }
 
     #[test]
@@ -26118,6 +27807,13 @@ masked = ["orders.email"]
                 fields: Vec::new(),
                 pending: Vec::new(),
             });
+            // And the totals of a selection over it are kept.
+            let tab_now = harness.app.workspace_mut(tab).unwrap();
+            let shown = tab_now.object_tab_mut(id).unwrap();
+            shown.set_cursor(Some(at(0, 0)), crate::model::Reach::End);
+            shown.set_cursor(Some(at(2, 0)), crate::model::Reach::Extend);
+            shown.refresh_totals();
+            assert!(shown.totals.is_some());
             let before = harness.app.backend.sent.len();
             // Discard is the answer for a row that is gone, not for this one.
             answer(&mut harness, Answer::Discard);
@@ -26135,8 +27831,9 @@ masked = ["orders.email"]
                 now.edits.cells.get(&(1, 2)).map(|cell| &cell.new),
                 Some(&NewValue::Text("{}".into()))
             );
-            // The row panel's text is formatted again.
-            assert!(now.fields.is_none());
+            // The row panel's text is formatted again, and the totals are
+            // added again.
+            assert!(now.fields.is_none() && now.totals.is_none());
             assert!(now.edits.gone.is_empty() && now.edits.note.is_none());
             // Nothing is saved: what is left waits for the user.
             assert!(write_since(&harness, before).is_none());
@@ -27438,6 +29135,30 @@ masked = ["orders.email"]
                 Some((at(2, 1), EditorPlace::Panel, false))
             );
             assert_eq!(object(&harness, tab, id).edits.cells.len(), 1);
+        }
+
+        #[test]
+        fn reviewing_access_waits_for_a_prompt_about_the_changes() {
+            let mut harness = Harness::new();
+            let (tab, id) = harness.editable();
+            type_into(&mut harness, tab, id, at(1, 1), "bob@example.com");
+            harness.app.apply(Action::CloseTab { tab, id });
+            assert!(leave_prompt(&harness).is_some());
+            harness.app.apply(Action::ReviewAccess);
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
+            // Nor does Keep in the bar, for a change it cannot keep whole.
+            harness.app.apply(Action::KeepAgentChangesFromBar(vec![
+                crate::agents_shown::Raised::Target {
+                    id: crate::connections::ConnectionId("conn-shop".into()),
+                },
+            ]));
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
         }
 
         #[test]

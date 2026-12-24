@@ -1,12 +1,20 @@
 //! Command line, logging, and the native window.
 
+pub(crate) mod help;
+
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 /// Command-line flags.
 #[derive(Debug, Parser)]
-#[command(name = "tabletist", version, about = "A native database client")]
+#[command(
+    name = "tabletist",
+    version,
+    about = "A native database client",
+    disable_help_subcommand = true,
+    after_help = help::after_help()
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Sub>,
@@ -32,12 +40,630 @@ pub struct Cli {
 /// What `tabletist` can be asked to do besides opening its window.
 #[derive(Debug, Subcommand)]
 pub enum Sub {
-    /// Connect an agent to the running Tabletist, over stdin and stdout.
+    /// Connect an MCP agent to the running Tabletist, over stdin and
+    /// stdout: deprecated, as the help says.
+    #[command(
+        about = "[deprecated] Connect an MCP agent to the running Tabletist, over stdin and stdout.",
+        long_about = help::MCP_DEPRECATED
+    )]
     Mcp {
         /// The folder of the app's socket and key, for tests.
         #[arg(long, hide = true)]
         endpoint: Option<PathBuf>,
     },
+    /// List the connections you may use: their names, engines, access and limits.
+    Connections {
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show what you may do on a connection, and its limits.
+    Capabilities {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List a connection's schemas.
+    Schemas {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List the tables and views of a schema: the connection's own without --schema.
+    Tables {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The schema to list.
+        #[arg(long)]
+        schema: Option<String>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Describe a table or view: its columns, keys and indexes, and the
+    /// descriptions the person shared with programs.
+    #[command(after_help = help::DESCRIBE_EXAMPLES)]
+    Describe {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The table, or schema.table for one of another schema.
+        #[arg(required_unless_present = "guidance")]
+        table: Option<String>,
+        /// List the guidance the person shared with programs about the
+        /// connection's data (business definitions, joins), instead of a
+        /// table.
+        #[arg(long, conflicts_with = "table")]
+        guidance: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Find tables, views and columns whose names hold a piece of text, or
+    /// whose descriptions the person shared with programs do.
+    #[command(after_help = help::SEARCH_EXAMPLES)]
+    Search {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// A piece of a name, matched without case: no wildcards.
+        pattern: String,
+        /// Search this schema only: every schema but the system's without it.
+        #[arg(long)]
+        schema: Option<String>,
+        /// Find only tables, views or columns.
+        #[arg(long = "type", value_enum, value_name = "TYPE")]
+        kind: Option<KindArg>,
+        /// Return at most this many matches.
+        #[arg(
+            long,
+            value_name = "MATCHES",
+            default_value_t = tabletist_access::search::DEFAULT_LIMIT,
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(tabletist_access::search::MAX_LIMIT))
+        )]
+        limit: u32,
+        /// Look in the descriptions the person shared with programs,
+        /// instead of in names.
+        #[arg(long)]
+        descriptions: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Run one statement that reads, with its values bound as parameters.
+    #[command(
+        group(ArgGroup::new("input").required(true).args(["sql", "file", "stdin"])),
+        after_help = help::QUERY_EXAMPLES
+    )]
+    Query {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The statement: one SELECT, WITH, VALUES or EXPLAIN of one.
+        sql: Option<String>,
+        /// Read the statement from this file.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Read the statement from standard input.
+        #[arg(long)]
+        stdin: bool,
+        /// The statement's parameters, as a JSON array: '[42, "Dune", null]'.
+        #[arg(long, value_name = "JSON")]
+        params: Option<String>,
+        /// Return at most this many rows (never more than the connection allows).
+        #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+        /// Stop the statement after this many seconds (never later than the connection allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List the queries published on a connection, or show one: its parameters, columns and revision.
+    #[command(after_help = help::QUERIES_EXAMPLES)]
+    Queries {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// One query's name: show it alone, with its limits.
+        query: Option<String>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Run a published query with its values: never a statement of your own.
+    #[command(
+        group(ArgGroup::new("values").multiple(false).args(["param", "params_json", "params_stdin"])),
+        after_help = help::RUN_EXAMPLES
+    )]
+    Run {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The query's name, as `tabletist queries` lists it.
+        query: String,
+        /// One value, as NAME=VALUE; repeat it for each parameter.
+        #[arg(long, value_name = "NAME=VALUE")]
+        param: Vec<String>,
+        /// The values as one JSON object: '{"month": "2026-12-01"}'.
+        #[arg(long, value_name = "JSON")]
+        params_json: Option<String>,
+        /// Read the values as one JSON object from standard input.
+        #[arg(long)]
+        params_stdin: bool,
+        /// Run only if this is the query's revision now; only with --publication.
+        #[arg(long, value_name = "N")]
+        revision: Option<u64>,
+        /// Run only if this is the query's publication now.
+        #[arg(long, value_name = "TOKEN")]
+        publication: Option<String>,
+        /// Return at most this many rows (never more than the query allows).
+        #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+        /// Stop the query after this many seconds (never later than the query allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Propose changes to a connection's rows, or one statement, read from
+    /// standard input: nothing is written until a person approves them in Tabletist.
+    #[command(
+        group(ArgGroup::new("input").required(true).args(["json_stdin", "sql_stdin"])),
+        after_help = help::PROPOSE_EXAMPLES
+    )]
+    Propose {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// Read the proposal as one JSON object from standard input: keyed
+        /// changes, or a statement with its values.
+        #[arg(long)]
+        json_stdin: bool,
+        /// Read one INSERT, UPDATE or DELETE from standard input, its values
+        /// with --params and why with --reason.
+        #[arg(long, visible_alias = "stdin", requires = "reason")]
+        sql_stdin: bool,
+        /// Why, for the person who approves it: with --sql-stdin.
+        #[arg(long, value_name = "TEXT", requires = "sql_stdin")]
+        reason: Option<String>,
+        /// The statement's values as one JSON list: '[3, "x", null]'. They
+        /// are in the process list: --json-stdin keeps them out of it.
+        #[arg(long, value_name = "JSON", requires = "sql_stdin")]
+        params: Option<String>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show where a proposal stands: pending, approved and written, or why not.
+    Proposal {
+        /// The proposal's id, as `tabletist propose` gave it.
+        id: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
+    #[command(after_help = help::DOCTOR_AFTER)]
+    Doctor {
+        /// How to write the report. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
+    /// Print a shell's completion script for these commands.
+    Completions {
+        /// bash, zsh, fish, powershell or elvish.
+        shell: clap_complete::Shell,
+    },
+    /// Print this help, or a command's; as JSON for a program with --json.
+    Help {
+        /// The command to explain.
+        command: Option<String>,
+        /// Write the help as JSON, from the same definitions.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `search --type`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum KindArg {
+    Table,
+    View,
+    Column,
+}
+
+impl From<KindArg> for tabletist_access::search::Kind {
+    fn from(kind: KindArg) -> Self {
+        match kind {
+            KindArg::Table => Self::Table,
+            KindArg::View => Self::View,
+            KindArg::Column => Self::Column,
+        }
+    }
+}
+
+/// What every command that reads takes.
+#[derive(Debug, Args)]
+pub struct Common {
+    /// How to write the answer. Default: table on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<FormatArg>,
+    /// The folder of the app's socket and key, for tests.
+    #[arg(long, hide = true)]
+    endpoint: Option<PathBuf>,
+}
+
+/// `--format`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum FormatArg {
+    Table,
+    Json,
+    Jsonl,
+    Csv,
+}
+
+/// `doctor`'s `--format`: a report is one object, or lines for a person.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
+    Table,
+    Json,
+}
+
+impl From<ReportFormat> for crate::cli::Format {
+    fn from(format: ReportFormat) -> Self {
+        match format {
+            ReportFormat::Table => Self::Table,
+            ReportFormat::Json => Self::Json,
+        }
+    }
+}
+
+impl From<FormatArg> for crate::cli::Format {
+    fn from(format: FormatArg) -> Self {
+        match format {
+            FormatArg::Table => Self::Table,
+            FormatArg::Json => Self::Json,
+            FormatArg::Jsonl => Self::Jsonl,
+            FormatArg::Csv => Self::Csv,
+        }
+    }
+}
+
+/// `--timeout`: whole or fractional seconds, more than none, as
+/// milliseconds.
+fn parse_seconds(text: &str) -> Result<u64, String> {
+    let seconds: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("not a number of seconds: {text:?}"))?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err("the timeout is more than 0 seconds".into());
+    }
+    let millis = (seconds * 1_000.0).ceil();
+    Ok(if millis >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        millis as u64
+    })
+}
+
+/// The arguments, read by clap. Where those of `run`, `propose` or
+/// `proposal` are wrong, what is said names the kind of mistake and none of what was typed: a word clap did
+/// not expect there may be a value (`month=2026-12-01` without its
+/// `--param`), and a value is the caller's to keep. Help, a version and
+/// every other command's mistakes are clap's own words.
+pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
+    use clap::error::ErrorKind;
+    let error = match Cli::try_parse_from(arguments) {
+        Ok(cli) => return cli,
+        Err(error) => error,
+    };
+    let said_by_clap = matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    let Some(command) = keeps_values(arguments).filter(|_| !said_by_clap) else {
+        error.exit();
+    };
+    eprintln!("{}", redacted(error.kind(), command));
+    std::process::exit(i32::from(crate::cli::exit::USAGE));
+}
+
+/// The commands whose arguments may hold what is the caller's to keep: a
+/// value of `run`, a proposal's JSON or reason given where `propose` takes
+/// none, an id followed by anything to `proposal`. Clap's words for their
+/// mistakes repeat the argument; theirs are said redacted.
+const KEEPING: [&str; 3] = ["run", "propose", "proposal"];
+
+/// Which of [`KEEPING`] `arguments` may ask for: see [`asks_for`].
+fn keeps_values(arguments: &[std::ffi::OsString]) -> Option<&'static str> {
+    KEEPING
+        .into_iter()
+        .find(|command| asks_for(arguments, command))
+}
+
+/// Whether `arguments` may ask for `tabletist run`: see [`asks_for`].
+#[cfg(test)]
+fn runs(arguments: &[std::ffi::OsString]) -> bool {
+    asks_for(arguments, "run")
+}
+
+/// Whether `arguments` may ask for `tabletist {name}`: its name is the
+/// first word that is neither an option nor the value of one
+/// (`--demo-shot shot.png run …`). Past an option clap does not know,
+/// whose value it cannot tell, any later `name` counts: a value is never
+/// said for a command that was not one.
+fn asks_for(arguments: &[std::ffi::OsString], name: &str) -> bool {
+    let command = Cli::command();
+    let takes_value = |name: &str| {
+        command
+            .get_arguments()
+            .find(|argument| {
+                argument.get_long() == Some(name) || name.chars().eq(argument.get_short())
+            })
+            .map(|argument| argument.get_action().takes_values())
+    };
+    let mut words = arguments.iter().skip(1).map(|word| word.to_string_lossy());
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return words.next().is_some_and(|word| word == name);
+        }
+        let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) else {
+            return word == name;
+        };
+        if option.contains('=') {
+            continue;
+        }
+        match takes_value(option) {
+            Some(true) => {
+                words.next();
+            }
+            Some(false) => {}
+            None => return words.any(|word| word == name),
+        }
+    }
+    false
+}
+
+/// What `command`, one of `run`, `propose` and `proposal`, says of
+/// arguments clap refused:
+/// the kind of mistake alone, and where its input goes.
+pub fn redacted(kind: clap::error::ErrorKind, command: &str) -> String {
+    let what = kind.as_str().unwrap_or("the arguments are not right");
+    let input = match command {
+        "run" => "values go in --param NAME=VALUE, --params-json or --params-stdin",
+        "propose" => {
+            "the proposal goes on standard input, with --json-stdin, or a statement with \
+             --sql-stdin"
+        }
+        _ => "it takes one proposal's id",
+    };
+    format!(
+        "tabletist: the arguments of `{command}` are not right: {what}. `tabletist help \
+         {command}` says what it takes; {input}. (invalid_arguments)"
+    )
+}
+
+/// Runs a command of `tabletist`'s own, before the logger, the settings
+/// and the window: none of them is needed, and stdout is the answer's.
+fn command(sub: Sub) -> std::process::ExitCode {
+    use crate::cli::{Invocation, Source};
+    use tabletist_access::wire::Request;
+    let invocation = |request: Request, common: Common| Invocation {
+        request,
+        format: common.format.map(Into::into),
+        endpoint: common.endpoint,
+        pins: crate::cli::Pins::default(),
+    };
+    let invocation = match sub {
+        Sub::Mcp { endpoint } => {
+            help::mcp_notice();
+            return crate::relay::main(endpoint);
+        }
+        Sub::Help { command, json } => return help::main(command.as_deref(), json),
+        Sub::Doctor { format, endpoint } => {
+            let format = format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            let mut places = crate::cli::doctor::Places::discover();
+            if let Some(endpoint) = endpoint {
+                places.endpoint = endpoint;
+            }
+            return crate::cli::doctor::main(format, places);
+        }
+        Sub::Search {
+            connection,
+            pattern,
+            schema,
+            kind,
+            limit,
+            descriptions,
+            common,
+        } => invocation(
+            Request::Search {
+                connection,
+                asked: tabletist_access::search::Asked {
+                    pattern,
+                    schema,
+                    kind: kind.map(Into::into),
+                    limit: Some(limit),
+                    descriptions,
+                },
+            },
+            common,
+        ),
+        Sub::Completions { shell } => {
+            let mut stdout = std::io::stdout();
+            clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Sub::Connections { common } => invocation(Request::Connections, common),
+        Sub::Queries {
+            connection,
+            query,
+            common,
+        } => {
+            let request = match query {
+                None => Request::Queries(tabletist_access::wire::QueriesAsked { connection }),
+                Some(query) => {
+                    Request::Inspect(tabletist_access::wire::InspectAsked { connection, query })
+                }
+            };
+            invocation(request, common)
+        }
+        Sub::Run {
+            connection,
+            query,
+            param,
+            params_json,
+            params_stdin,
+            revision,
+            publication,
+            limit,
+            timeout,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            // Before anything is read or asked.
+            let pins = match (crate::cli::Pins {
+                revision,
+                publication,
+            })
+            .checked()
+            {
+                Ok(pins) => pins,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            // clap lets one of the three through, or none: no values.
+            let from = match (params_json, params_stdin) {
+                (Some(json), _) => crate::cli::ValuesFrom::Json(json),
+                (None, true) => crate::cli::ValuesFrom::Stdin,
+                (None, false) => crate::cli::ValuesFrom::Params(param),
+            };
+            let values = match crate::cli::values(from, &mut std::io::stdin().lock()) {
+                Ok(values) => values,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            let request = Request::Run(tabletist_access::wire::RunAsked {
+                connection,
+                query,
+                // The one `inspect` names, once the command has asked.
+                publication: String::new(),
+                values,
+                asked: tabletist_access::Asked {
+                    rows: limit,
+                    timeout_ms: timeout,
+                },
+            });
+            let mut invocation = invocation(request, common);
+            invocation.pins = pins;
+            invocation
+        }
+        Sub::Propose {
+            connection,
+            json_stdin: _,
+            sql_stdin,
+            reason,
+            params,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            let stdin = &mut std::io::stdin().lock();
+            let read = match (sql_stdin, reason) {
+                (true, Some(reason)) => crate::cli::sql_proposal(stdin, reason, params.as_deref()),
+                // clap asks for the reason beside --sql-stdin.
+                (true, None) | (false, _) => crate::cli::proposal(stdin),
+            };
+            let proposal = match read {
+                Ok(proposal) => proposal,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            invocation(
+                Request::Propose(tabletist_access::proposed::ProposeAsked {
+                    connection,
+                    proposal,
+                }),
+                common,
+            )
+        }
+        Sub::Proposal { id, common } => invocation(
+            Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
+            common,
+        ),
+        Sub::Capabilities { connection, common } => {
+            invocation(Request::Capabilities { connection }, common)
+        }
+        Sub::Schemas { connection, common } => invocation(Request::Schemas { connection }, common),
+        Sub::Tables {
+            connection,
+            schema,
+            common,
+        } => invocation(Request::Tables { connection, schema }, common),
+        Sub::Describe {
+            connection,
+            table,
+            guidance,
+            common,
+        } => {
+            // clap lets one of the two through.
+            let request = match (guidance, table) {
+                (false, Some(table)) => Request::Describe { connection, table },
+                (true, _) | (false, None) => {
+                    Request::Guidance(tabletist_access::wire::GuidanceAsked { connection })
+                }
+            };
+            invocation(request, common)
+        }
+        Sub::Query {
+            connection,
+            sql,
+            file,
+            stdin,
+            params,
+            limit,
+            timeout,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            // clap lets exactly one of the three through.
+            let source = match (sql, file, stdin) {
+                (Some(sql), _, _) => Source::Text(sql),
+                (None, Some(file), _) => Source::File(file),
+                (None, None, _) => Source::Stdin,
+            };
+            let read =
+                crate::cli::statement(source, &mut std::io::stdin().lock()).and_then(|sql| {
+                    let params = match params {
+                        Some(text) => crate::cli::params(&text)?,
+                        None => Vec::new(),
+                    };
+                    Ok((sql, params))
+                });
+            let (sql, params) = match read {
+                Ok(read) => read,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            let asked = tabletist_access::Asked {
+                rows: limit,
+                timeout_ms: timeout,
+            };
+            invocation(
+                Request::Query {
+                    connection,
+                    sql,
+                    params,
+                    asked,
+                },
+                common,
+            )
+        }
+    };
+    crate::cli::main(invocation)
 }
 
 fn parse_size(text: &str) -> Result<[f32; 2], String> {
@@ -69,17 +695,73 @@ pub fn run() -> std::process::ExitCode {
     // error an update's relaunch carries is taken out of the arguments
     // before clap reads them (`crate::update`).
     let launch = fastframe_update::intercept(&crate::update::CONFIG);
-    let cli = Cli::parse_from(&launch.arguments);
+    let cli = parse(&launch.arguments);
     // Before the logger, the settings and the window: the relay writes
-    // nothing but the protocol to stdout and shows no dialog.
-    if let Some(Sub::Mcp { endpoint }) = cli.command {
-        return crate::relay::main(endpoint);
-    }
+    // nothing but the protocol to stdout and shows no dialog, and a
+    // command writes nothing but its answer.
+    let cli = match cli.command {
+        Some(sub) => return command(sub),
+        None => cli,
+    };
     match main(cli, launch) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             report_startup_error(&error);
             std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs `tabletist.com`, the console program beside a Windows release's
+/// windowed one (`src/console.rs`): a command here, in the console it was
+/// typed in, which waits for it and takes its exit code; anything else
+/// opens the window, from `tabletist.exe` beside it, with the same
+/// arguments. `--help` and `--version` are clap's, and print here.
+pub fn run_in_console() -> std::process::ExitCode {
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let cli = parse(&arguments);
+    match cli.command {
+        Some(sub) => command(sub),
+        None => open_the_window(arguments.get(1..).unwrap_or_default()),
+    }
+}
+
+/// The windowed program beside the console program at `console`:
+/// `tabletist.exe` beside `tabletist.com`.
+pub fn windowed_program(console: &std::path::Path) -> PathBuf {
+    console.with_file_name(format!("tabletist{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Starts the windowed program with `arguments`, and leaves it running.
+fn open_the_window(arguments: &[std::ffi::OsString]) -> std::process::ExitCode {
+    use std::process::{Command, ExitCode, Stdio};
+    let this = match std::env::current_exe() {
+        Ok(this) => this,
+        Err(error) => {
+            eprintln!("tabletist: could not find where this program is: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let window = windowed_program(&this);
+    // Never itself, which would start itself again and again.
+    if window == this {
+        eprintln!("tabletist: no windowed program beside {}", this.display());
+        return ExitCode::FAILURE;
+    }
+    let started = Command::new(&window)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!(
+                "tabletist: could not start the window from {}: {error}",
+                window.display()
+            );
+            ExitCode::FAILURE
         }
     }
 }
@@ -172,6 +854,7 @@ pub fn main(cli: Cli, launch: fastframe_update::Launch) -> anyhow::Result<()> {
             };
             app.launch_arguments = launch_arguments;
             app.attach(&cc.egui_ctx, follow_desktop);
+            app.keep_scripts();
             // Not for a demo: its profile and its keyring are throwaway.
             if !demo {
                 app.serve_agents();
@@ -423,10 +1106,15 @@ impl eframe::App for Window {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // What is open, for the next launch.
         self.app.save_session();
-        // And the SQL editors, where the quit installs an update.
+        // And the SQL editors, with what was typed since the last write.
+        self.app.save_scripts();
+        // And them for the copy that starts, where the quit installs an
+        // update.
         self.app.save_relaunch();
-        // Connections and known hosts saved just before quitting still land.
-        self.app.backend.flush(std::time::Duration::from_secs(5));
+        // Connections and known hosts saved just before quitting still land,
+        // and the library, descriptions and approvals being written, with
+        // what approvals waited behind them.
+        self.app.flush_at_exit(std::time::Duration::from_secs(5));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -521,6 +1209,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_is_found_past_options_and_their_values() {
+        let runs = |words: &[&str]| {
+            let arguments: Vec<std::ffi::OsString> = std::iter::once("tabletist")
+                .chain(words.iter().copied())
+                .map(Into::into)
+                .collect();
+            super::runs(&arguments)
+        };
+        assert!(runs(&["run", "Shop", "q"]));
+        // The value of an option before it is not the command.
+        assert!(runs(&[
+            "--demo-shot",
+            "shot.png",
+            "run",
+            "Shop",
+            "q",
+            "m=x"
+        ]));
+        assert!(runs(&["--demo", "--demo-size", "800x600", "run", "Shop"]));
+        assert!(runs(&["--demo-shot=shot.png", "--verbose", "run", "Shop"]));
+        assert!(runs(&["--", "run", "Shop"]));
+        // An option clap does not know: a later `run` counts.
+        assert!(runs(&["--bogus", "x", "run", "Shop", "m=x"]));
+        assert!(runs(&["-z", "run"]));
+        // Not a run: another command, or `run` as an option's value.
+        assert!(!runs(&["tables", "run"]));
+        assert!(!runs(&["--demo-shot", "run", "tables", "Shop"]));
+        assert!(!runs(&["--verbose"]));
+        assert!(!runs(&[]));
+    }
+
+    /// A proposal's JSON, its reason, or anything after an id, given where
+    /// `propose` or `proposal` takes none, is never said back: their
+    /// mistakes are said as `run`'s are, by kind.
+    #[test]
+    fn a_proposal_s_mistaken_arguments_are_said_without_them() {
+        use clap::Parser as _;
+        let words = |words: &[&str]| -> Vec<std::ffi::OsString> {
+            std::iter::once("tabletist")
+                .chain(words.iter().copied())
+                .map(Into::into)
+                .collect()
+        };
+        let secret = r#"{"reason": "zzsecret", "changes": []}"#;
+        for (asked, command) in [
+            (
+                words(&["propose", "Shop", secret, "--json-stdin"]),
+                "propose",
+            ),
+            (
+                words(&["propose", "Shop", "--sql-stdin", "--reasn", "zzsecret"]),
+                "propose",
+            ),
+            (words(&["proposal", "pr_1", "zzsecret"]), "proposal"),
+            (
+                words(&["--verbose", "proposal", "pr_1", "zzsecret"]),
+                "proposal",
+            ),
+            (words(&["run", "Shop", "q", "zzsecret"]), "run"),
+        ] {
+            let refused = super::Cli::try_parse_from(&asked).unwrap_err();
+            assert_eq!(super::keeps_values(&asked), Some(command), "{asked:?}");
+            let said = super::redacted(refused.kind(), command);
+            assert!(!said.contains("zzsecret"), "{said}");
+            assert!(
+                said.contains(&format!("`tabletist help {command}`")),
+                "{said}"
+            );
+            assert!(said.ends_with("(invalid_arguments)"), "{said}");
+        }
+        assert_eq!(super::keeps_values(&words(&["tables", "propose"])), None);
+        assert_eq!(super::keeps_values(&words(&["connections", "x"])), None);
+    }
+
+    #[test]
+    fn the_console_program_opens_the_window_from_the_program_beside_it() {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let folder = std::path::Path::new("Programs").join("Tabletist");
+        assert_eq!(
+            super::windowed_program(&folder.join("tabletist.com")),
+            folder.join(format!("tabletist{suffix}"))
+        );
+        assert_eq!(
+            super::windowed_program(&folder.join(format!("tabletist-console{suffix}"))),
+            folder.join(format!("tabletist{suffix}"))
+        );
+    }
+
+    #[test]
     fn a_rollback_logs_its_message_and_the_step_that_failed() {
         let launch = |error: Option<&str>, failure: Option<&str>| fastframe_update::Launch {
             arguments: Vec::new(),
@@ -569,7 +1346,7 @@ mod tests {
         // Every other crate's line is as it was, the app's own among them.
         for target in [
             "tabletist",
-            "tabletist_mcp::server",
+            "tabletist_access::server",
             "zbus",
             "rmcpx",
             "tracingfoo",

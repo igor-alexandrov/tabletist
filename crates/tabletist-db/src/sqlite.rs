@@ -19,14 +19,16 @@ use crate::agent::{
 };
 use crate::script::{cancelled_commit, cleanup_failed};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, Ddl,
-    Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named, ObjectInfo,
-    ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptEnd, ScriptMode,
-    ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure, Value, ValueKind,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin,
+    ReferencingKey, Result, ResultTable, RowPage, RowQuery, ScriptEnd, ScriptMode, ScriptOutcome,
+    StatementOutcome, StatementResult, StopFlag, Structure, TableOrigin, Value, ValueKind,
     WriteOutcome, column_class,
 };
 
 mod fence;
+pub(crate) mod file_id;
 mod write;
 
 use fence::{Fence, Fences};
@@ -39,6 +41,11 @@ pub(crate) struct Conn {
     /// `main`'s journal mode as the session found it, which a save puts
     /// back.
     journal_mode: String,
+    /// The file the session opened, where the path named one file before
+    /// and after the open and its first reads; `None` where it did not, or
+    /// the file's identity cannot be had. A proposed change pins it (see
+    /// `proposal` and [`file_id`]).
+    pub(crate) identity: Option<file_id::OpenedFile>,
 }
 
 /// What a failure with this extended result `code` and `message` is of.
@@ -132,6 +139,24 @@ impl Drop for InterruptOnDrop {
     }
 }
 
+/// Sets its flag when dropped, unless disarmed: a call whose caller went
+/// away, for work that runs statement after statement.
+struct SetOnDrop(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl SetOnDrop {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Whether the session still refuses writes. The authorizer denies a
 /// script every way of turning `query_only` off; this is the check behind
 /// it, since on a writable handle nothing else would stop the script's next
@@ -151,6 +176,10 @@ fn begin(connection: &rusqlite::Connection, mode: ScriptMode) -> Result<()> {
     let sql = match mode {
         ScriptMode::ReadOnly => "BEGIN DEFERRED",
         ScriptMode::Write => "PRAGMA query_only = OFF; BEGIN IMMEDIATE",
+        // `Connection::run_script` refuses it before it comes here.
+        ScriptMode::WriteRolledBack => {
+            return Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES));
+        }
     };
     connection.execute_batch(sql).map_err(map_error)
 }
@@ -215,10 +244,19 @@ fn script(
     // handler (out of memory) ends it as an error, through the cleanup.
     let watching = stop.clone();
     let deadline = sent.and_then(|sent| deadline(Instant::now(), sent.timeout));
+    // A test's watch on this file, told of each call (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let probe = crate::stepping::probe(connection);
     let watched = connection
         .progress_handler(
             1_000,
-            Some(move || watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)),
+            Some(move || {
+                #[cfg(any(test, feature = "testing"))]
+                if let Some(probe) = &probe {
+                    probe.progressed();
+                }
+                watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)
+            }),
         )
         .map_err(map_error);
     let params = sent.map(|sent| sent.params);
@@ -405,7 +443,7 @@ fn statements(
         if connection.is_autocommit() {
             return Err(match mode {
                 ScriptMode::ReadOnly => Error::LeftReadOnly,
-                ScriptMode::Write => Error::LeftTransaction,
+                ScriptMode::Write | ScriptMode::WriteRolledBack => Error::LeftTransaction,
             });
         }
         // A run that writes has `query_only` off itself.
@@ -515,12 +553,36 @@ fn statement(
             return Err(count_mismatch(counted, params.len()));
         }
         for (index, param) in params.iter().enumerate() {
+            let Some(value) = bound(param) else {
+                return Err(Error::Agent(crate::agent::Refusal::InvalidParams(
+                    crate::agent::ParamFault::Inexact(index + 1),
+                )));
+            };
             statement
-                .raw_bind_parameter(index + 1, bound(param))
+                .raw_bind_parameter(index + 1, value)
                 .map_err(map_error)?;
         }
     }
-    let declared = declared_columns(connection, &statement, text)?;
+    let columns = checked_columns(connection, &statement, text)?;
+    // The shadow lookup reads `temp.sqlite_schema`, which an agent's fence
+    // refuses (the system catalog is not its to read), and an agent never
+    // uses origins: its run drops them. So an agent's statement has none,
+    // which is the safe value, and the fence stays as it is.
+    let origins = match params {
+        Some(_) => columns.iter().map(|_| None).collect(),
+        // A lookup that fails gives no origin: the origins only offer
+        // deleting, and no lookup may break a run the user wrote.
+        None => unshadowed(connection, result_origins(&columns))
+            .unwrap_or_else(|_| columns.iter().map(|_| None).collect()),
+    };
+    let declared: Vec<(String, String)> = columns
+        .into_iter()
+        .map(|column| (column.name, column.decl_type))
+        .collect();
+    // Prepared and bound: from here on an agent's statement steps, which a
+    // test's watch on it waits for (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let _stepping = params.and_then(|_| crate::stepping::arm(connection, text));
     if declared.is_empty() {
         let changed = statement.raw_execute().map_err(map_error)?;
         return Ok(StatementOutcome::Done {
@@ -546,21 +608,34 @@ fn statement(
         columns: column_metas(declared, &values),
         rows: values,
         truncated,
+        origins,
     })
 }
 
 /// An agent's value as SQLite binds it. Text stays text, whatever it
 /// reads as: a filter's value is typed into a box, and an agent's comes
-/// with its type.
-fn bound(param: &Param) -> rusqlite::types::Value {
+/// with its type. A decimal is a number, an integer or the double whose
+/// shortest writing is its digits ([`crate::agent::values::sqlite_number`]):
+/// bound as text, an aggregate or an expression (which have no affinity)
+/// would compare it as text, after every number. One that would lose a
+/// significant digit is refused by the check; `None` should it come all
+/// the same.
+fn bound(param: &Param) -> Option<rusqlite::types::Value> {
+    use crate::agent::values::{SqliteNumber, sqlite_number};
     use rusqlite::types::Value as Sqlite;
-    match param {
-        Param::Null => Sqlite::Null,
+    Some(match param {
+        Param::Null | Param::NullOf(_) => Sqlite::Null,
         Param::Bool(flag) => Sqlite::Integer(i64::from(*flag)),
         Param::Int(number) => Sqlite::Integer(*number),
         Param::Float(number) => Sqlite::Real(*number),
         Param::Text(text) => Sqlite::Text(text.clone()),
-    }
+        Param::Decimal(text) => match sqlite_number(text)? {
+            SqliteNumber::Integer(number) => Sqlite::Integer(number),
+            SqliteNumber::Real(number) => Sqlite::Real(number),
+        },
+        // Text, as SQLite keeps dates.
+        Param::Date(text) | Param::Timestamp(text) => Sqlite::Text(text.clone()),
+    })
 }
 
 fn to_sqlite(value: &Value) -> rusqlite::types::Value {
@@ -635,15 +710,16 @@ fn optional_text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Opti
     Ok(row.get::<_, Option<Lossy>>(index)?.map(|lossy| lossy.text))
 }
 
-/// The name and the declared type of each result column of `statement`,
-/// which was prepared from `text`. rusqlite's own `columns()` panics on a
-/// name or a type that is not UTF-8, which a file can hold, so they are read
-/// as bytes instead, from a second preparation of `text`.
-fn declared_columns(
+/// The result columns of `statement` as `tabletist-sqlite-ffi` reads them
+/// (names and types as bytes, and where each was read from), from a second
+/// preparation of `text`. rusqlite's own `columns()` panics on a name or a
+/// type that is not UTF-8, which a file can hold. It refuses them when they
+/// are not as many as `statement` has.
+fn checked_columns(
     connection: &rusqlite::Connection,
     statement: &rusqlite::Statement<'_>,
     text: &str,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<tabletist_sqlite_ffi::ResultColumn>> {
     let columns = tabletist_sqlite_ffi::result_columns(connection, text).map_err(map_error)?;
     // Another process can change the file's schema between the two
     // preparations.
@@ -652,10 +728,89 @@ fn declared_columns(
             "The file's schema changed while this was read. Try again.",
         ));
     }
-    Ok(columns
+    Ok(columns)
+}
+
+/// The name and the declared type of each result column of `statement`,
+/// which was prepared from `text`.
+fn declared_columns(
+    connection: &rusqlite::Connection,
+    statement: &rusqlite::Statement<'_>,
+    text: &str,
+) -> Result<Vec<(String, String)>> {
+    Ok(checked_columns(connection, statement, text)?
         .into_iter()
         .map(|column| (column.name, column.decl_type))
         .collect())
+}
+
+/// Each result column's table and column, as SQLite says: through a view
+/// to the table under it, and for a compound SELECT its leftmost's. None
+/// for an expression's column, and for a database, table or column name
+/// that was not UTF-8 (read with U+FFFD, it could name another one).
+fn result_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<Origin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let origin = column.origin.as_ref()?;
+            let lossy = |name: &str| name.contains('\u{FFFD}');
+            (!lossy(&origin.database) && !lossy(&origin.table) && !lossy(&origin.column)).then(
+                || Origin {
+                    table: TableOrigin::Named(ObjectRef::new(
+                        origin.database.clone(),
+                        origin.table.clone(),
+                    )),
+                    column: ColumnOrigin::Named(origin.column.clone()),
+                },
+            )
+        })
+        .collect()
+}
+
+/// `origins` without the columns of a `main` table that a `temp` table or
+/// view of the same name shadows right now. SQLite reports a temporary
+/// view's columns as the `main` table's, and temporary objects outlive the
+/// run: a later statement of the script (or the next run) may have dropped
+/// the view by the time the table is looked up again, so the shadow is read
+/// here, on the connection that prepared the statement, once for each name.
+fn unshadowed(
+    connection: &rusqlite::Connection,
+    mut origins: Vec<Option<Origin>>,
+) -> Result<Vec<Option<Origin>>> {
+    let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for slot in &mut origins {
+        let Some(Origin {
+            table: TableOrigin::Named(object),
+            ..
+        }) = slot
+        else {
+            continue;
+        };
+        if object.schema != "main" {
+            continue;
+        }
+        let shadowed = match known.get(&object.name) {
+            Some(shadowed) => *shadowed,
+            None => {
+                // SQLite matches names without regard to ASCII case.
+                let shadowed: bool = connection
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                        WHERE type IN ('table', 'view') \
+                                          AND name = ?1 COLLATE NOCASE)",
+                        [&object.name],
+                        |row| row.get(0),
+                    )
+                    .map_err(map_error)?;
+                known.insert(object.name.clone(), shadowed);
+                shadowed
+            }
+        };
+        if shadowed {
+            *slot = None;
+        }
+    }
+    Ok(origins)
 }
 
 /// The settings every session has from the start: read-only, an untrusted
@@ -849,7 +1004,13 @@ impl Conn {
     /// (`PRAGMA query_only`, see `set_session_pragmas`).
     pub async fn open(path: &Path, access: Access) -> Result<Self> {
         let path = path.to_path_buf();
-        let opened = move || -> Result<(rusqlite::Connection, Fences, String)> {
+        type Opened = (
+            rusqlite::Connection,
+            Fences,
+            String,
+            Option<file_id::OpenedFile>,
+        );
+        let opened = move || -> Result<Opened> {
             if !path.is_file() {
                 return Err(Error::Connect(format!("{} does not exist", path.display())));
             }
@@ -859,6 +1020,9 @@ impl Conn {
                 Access::Writable => OpenFlags::SQLITE_OPEN_READ_WRITE,
             };
             let flags = mode | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            // Read without opening the file (see `file_id`): a descriptor
+            // of this process closed would let go of its sessions' locks.
+            let before = file_id::FileId::of(&path);
             let connection = rusqlite::Connection::open_with_flags(plain_file_name(&path), flags)
                 .map_err(map_error)?;
             // A double-quoted name that matches no column is an error, not a
@@ -888,15 +1052,18 @@ impl Conn {
                     row.get::<_, String>(0)
                 })
                 .map_err(map_error)?;
+            // The file read is the one the path named before the open, if
+            // it names it still.
+            let identity = file_id::OpenedFile::of(&path, before, &connection);
             // From here on SQLite asks before it prepares anything: what
             // it may do depends on whose text it is (see `Fence`).
             let fences = Fences::default();
             let asked = fences.clone();
             tabletist_sqlite_ffi::set_authorizer(&connection, move |action| asked.ask(action))
                 .map_err(map_error)?;
-            Ok((connection, fences, journal_mode))
+            Ok((connection, fences, journal_mode, identity))
         };
-        let (connection, fences, journal_mode) = tokio::task::spawn_blocking(opened)
+        let (connection, fences, journal_mode, identity) = tokio::task::spawn_blocking(opened)
             .await
             .map_err(|error| Error::Io(error.to_string()))??;
         let interrupt = Arc::new(connection.get_interrupt_handle());
@@ -905,7 +1072,65 @@ impl Conn {
             interrupt,
             fences,
             journal_mode,
+            identity,
         })
+    }
+
+    /// See [`crate::Connection::result_table`]. Only `main` is written: a
+    /// table of `temp` or of an attached database is apart, and so is one of `main`
+    /// that a `temp` table or view of the same name shadows (SQLite then
+    /// reports the temporary object's columns as the `main` table's).
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let object = object.clone();
+        self.run(move |connection| {
+            if object.schema != "main" {
+                return Ok(ResultTable {
+                    origin: TableOrigin::Named(object.clone()),
+                    object,
+                    kind: ObjectKind::Table,
+                    apart: true,
+                    columns: Vec::new(),
+                    session_schema: None,
+                });
+            }
+            let kind: Option<String> = connection
+                .query_row(
+                    "SELECT type FROM main.sqlite_schema \
+                     WHERE name = ?1 AND type IN ('table', 'view')",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(map_error)?;
+            let kind = match kind.as_deref() {
+                Some("table") => ObjectKind::Table,
+                Some(_) => ObjectKind::View,
+                None => {
+                    return Err(Error::query(
+                        "The table this result was read from no longer exists",
+                    ));
+                }
+            };
+            // SQLite matches names without regard to ASCII case.
+            let shadowed: bool = connection
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                    WHERE type IN ('table', 'view') \
+                                      AND name = ?1 COLLATE NOCASE)",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .map_err(map_error)?;
+            Ok(ResultTable {
+                origin: TableOrigin::Named(object.clone()),
+                object,
+                kind,
+                apart: shadowed,
+                columns: Vec::new(),
+                session_schema: None,
+            })
+        })
+        .await
     }
 
     /// Runs `work` on the blocking pool with the connection.
@@ -1079,6 +1304,78 @@ impl Adapter for Conn {
             Ok(objects)
         })
         .await
+    }
+
+    /// Each table's and view's `pragma_table_xinfo`, generated columns
+    /// too, as a description lists them, in the order `list_objects`
+    /// lists them. A virtual table's hidden columns (1) are left out. Read
+    /// one relation at a time in one trip to the connection, so a view
+    /// SQLite cannot compile any more (its table dropped or renamed) is
+    /// left out alone, as its description would fail alone.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let names = format!(
+            "SELECT name FROM {}.sqlite_master \
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY name",
+            crate::Dialect::Sqlite.quote_ident(schema)
+        );
+        let schema = schema.to_owned();
+        // SQLite forgets an interrupt that comes between two statements: a
+        // caller that went away is seen before each relation's.
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let on_drop = SetOnDrop(Some(Arc::clone(&stopped)));
+        let listed = self
+            .run(move |connection| {
+                // A name's bytes as SQLite gave them, to find its columns by:
+                // one that is not UTF-8 would find none once replaced.
+                let relations = connection
+                    .prepare(&names)
+                    .and_then(|mut statement| {
+                        statement
+                            .query_map([], |row| {
+                                Ok((row.get_ref(0)?.as_bytes()?.to_vec(), text(row, 0)?))
+                            })?
+                            .collect::<std::result::Result<Vec<_>, _>>()
+                    })
+                    .map_err(map_error)?;
+                let mut statement = connection
+                    .prepare(
+                        "SELECT name, type FROM pragma_table_xinfo(?1, ?2) \
+                         WHERE hidden <> 1 ORDER BY cid",
+                    )
+                    .map_err(map_error)?;
+                let mut columns = Vec::new();
+                for (bytes, relation) in relations {
+                    if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                        return Err(Error::Cancelled);
+                    }
+                    let read = statement
+                        .query_map(rusqlite::params![bytes, schema], |row| {
+                            Ok((text(row, 0)?, text(row, 1)?))
+                        })
+                        .and_then(|rows| rows.collect::<std::result::Result<Vec<_>, _>>());
+                    let read = match read.map_err(map_error) {
+                        Ok(read) => read,
+                        // A stop is the call's, not the relation's.
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(_) => continue,
+                    };
+                    for (name, type_name) in read {
+                        if columns.len() == MAX_COLUMNS_LISTED as usize {
+                            return Ok(Some(columns));
+                        }
+                        columns.push(ColumnEntry {
+                            table: relation.clone(),
+                            name,
+                            type_name,
+                        });
+                    }
+                }
+                Ok(Some(columns))
+            })
+            .await;
+        on_drop.disarm();
+        listed
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
@@ -1287,13 +1584,13 @@ impl Adapter for Conn {
         .await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         check_raw_where(query)?;
         let query = query.clone();
         let fences = self.fences.clone();
         self.browse(move |connection| {
             let binary = binary_columns(connection, &query)?;
-            let sql = Dialect::Sqlite.count_rows(&query, &binary)?;
+            let sql = Dialect::Sqlite.count_rows(&query, &binary, most)?;
             // As in `fetch_rows`: only the text with the raw WHERE.
             let _fenced = fences.fence(Fence::Filter);
             let count: i64 = connection
@@ -2008,9 +2305,85 @@ fn foreign_keys(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, counts_changes, named};
-    use crate::Error;
+    use super::{code_only, counts_changes, named, result_origins};
+    use crate::{ColumnOrigin, Error, ObjectRef, Origin, TableOrigin};
     use rusqlite::ErrorCode;
+    use tabletist_sqlite_ffi::{Origin as Found, ResultColumn};
+
+    #[test]
+    fn a_failed_lookup_of_temporary_tables_gives_no_origin_and_keeps_the_run() {
+        use tabletist_sqlite_ffi::Authorization;
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1);",
+            )
+            .unwrap();
+        let origins = |connection: &rusqlite::Connection| match super::statement(
+            connection,
+            "SELECT id FROM users",
+            10,
+            None,
+        )
+        .unwrap()
+        {
+            crate::StatementOutcome::Rows { rows, origins, .. } => {
+                assert_eq!(rows.len(), 1);
+                origins
+            }
+            other => panic!("expected rows, got {other:?}"),
+        };
+        assert!(origins(&connection)[0].is_some(), "known without the fence");
+        // Refuse the read of the schema tables, as an agent's fence does.
+        tabletist_sqlite_ffi::set_authorizer(&connection, |action| {
+            let schema = action
+                .first
+                .is_some_and(|table| table.starts_with("sqlite_"));
+            if action.code == rusqlite::ffi::SQLITE_READ && schema {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        })
+        .unwrap();
+        assert_eq!(origins(&connection), vec![None]);
+    }
+
+    #[test]
+    fn a_name_that_was_not_utf8_gives_no_origin() {
+        let column = |database: &str, table: &str, name: &str| ResultColumn {
+            name: "id".into(),
+            decl_type: String::new(),
+            origin: Some(Found {
+                database: database.into(),
+                table: table.into(),
+                column: name.into(),
+            }),
+        };
+        let expression = ResultColumn {
+            origin: None,
+            ..column("main", "t", "id")
+        };
+        assert_eq!(
+            result_origins(&[
+                column("main", "users", "email"),
+                column("main", "us\u{FFFD}rs", "email"),
+                column("ma\u{FFFD}n", "users", "email"),
+                column("main", "users", "em\u{FFFD}il"),
+                expression,
+            ]),
+            vec![
+                Some(Origin {
+                    table: TableOrigin::Named(ObjectRef::new("main", "users")),
+                    column: ColumnOrigin::Named("email".into()),
+                }),
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_failure_is_named_from_its_code_and_its_message() {
@@ -2476,6 +2849,9 @@ mod tests {
                 let script: Vec<String> = match mode {
                     ScriptMode::ReadOnly => vec![text.to_owned()],
                     ScriptMode::Write => vec![probe.to_owned(), text.to_owned()],
+                    ScriptMode::WriteRolledBack => {
+                        unreachable!("the test runs ReadOnly and Write")
+                    }
                 };
                 let outcome = conn
                     .run_script(script, 10, mode, &StopFlag::new())
@@ -2669,10 +3045,10 @@ mod tests {
             let (conn, _dir) = virtual_tables().await;
             let mut query = RowQuery::new(ObjectRef::new("main", table), 10);
             let rows = |page: Result<RowPage>| page.map(|page| page.rows.len());
-            assert_eq!(conn.count_rows(&query).await, Ok(3), "{table}");
+            assert_eq!(conn.count_rows(&query, None).await, Ok(3), "{table}");
             assert_eq!(rows(conn.fetch_rows(&query).await), Ok(3), "{table}");
             query.raw_where = Some(raw.into());
-            assert_eq!(conn.count_rows(&query).await, Ok(2), "{table} {raw}");
+            assert_eq!(conn.count_rows(&query, None).await, Ok(2), "{table} {raw}");
             assert_eq!(rows(conn.fetch_rows(&query).await), Ok(2), "{table} {raw}");
         }
     }
@@ -3420,12 +3796,32 @@ mod tests {
     #[test]
     fn an_agents_value_is_bound_as_its_own_type() {
         use rusqlite::types::Value as Sqlite;
-        assert_eq!(bound(&Param::Null), Sqlite::Null);
-        assert_eq!(bound(&Param::Bool(true)), Sqlite::Integer(1));
-        assert_eq!(bound(&Param::Int(-7)), Sqlite::Integer(-7));
-        assert_eq!(bound(&Param::Float(1.5)), Sqlite::Real(1.5));
+        let bound = |param: Param| bound(&param).unwrap();
+        assert_eq!(bound(Param::Null), Sqlite::Null);
+        assert_eq!(
+            bound(Param::NullOf(crate::agent::Typed::Decimal)),
+            Sqlite::Null
+        );
+        assert_eq!(bound(Param::Bool(true)), Sqlite::Integer(1));
+        assert_eq!(bound(Param::Int(-7)), Sqlite::Integer(-7));
+        assert_eq!(bound(Param::Float(1.5)), Sqlite::Real(1.5));
         // Not the number a filter's typed text would become.
-        assert_eq!(bound(&Param::Text("5".into())), Sqlite::Text("5".into()));
+        assert_eq!(bound(Param::Text("5".into())), Sqlite::Text("5".into()));
+        // A decimal is a number, exact: a whole one an integer, every
+        // digit; a fraction the double whose digits it is.
+        let decimal = |text: &str| bound(Param::Decimal(text.into()));
+        assert_eq!(
+            decimal("9007199254740993"),
+            Sqlite::Integer(9_007_199_254_740_993)
+        );
+        assert_eq!(decimal("100.00"), Sqlite::Integer(100));
+        assert_eq!(decimal("73.72"), Sqlite::Real(73.72));
+        assert_eq!(decimal("-0.1"), Sqlite::Real(-0.1));
+        // One it would round is never bound, as text or as a number.
+        assert_eq!(
+            super::bound(&Param::Decimal("0.12345678901234567890".into())),
+            None
+        );
     }
 
     use crate::agent::Refusal;
@@ -3452,6 +3848,65 @@ mod tests {
             panic!("{text}: {outcome:?}");
         };
         result.outcome.clone()
+    }
+
+    /// A test's watch on an agent's statement is told once that statement
+    /// steps, and never by what SQLite reads before: another connection
+    /// changed the schema, which this session reads again, hundreds of
+    /// tables of it, while it prepares its next statement. Nor by another
+    /// statement that steps on the same file.
+    #[tokio::test]
+    async fn only_the_watched_statement_stepping_signals_its_watch() {
+        let (conn, dir) = fixture().await;
+        let file = dir.path().join("fixture.db");
+        let other = rusqlite::Connection::open(&file).unwrap();
+        let mut changed = String::from("BEGIN;");
+        for n in 0..400 {
+            changed.push_str(&format!(
+                "CREATE TABLE extra{n} (a INTEGER, b TEXT, c REAL);"
+            ));
+        }
+        changed.push_str(
+            "CREATE TABLE counted (n INTEGER); \
+             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000) \
+             INSERT INTO counted SELECT x FROM c; COMMIT;",
+        );
+        other.execute_batch(&changed).unwrap();
+        drop(other);
+
+        // The schema is read again, and the statement never steps.
+        let missing = "SELECT count(*) FROM missing WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, missing);
+        let outcome = past_the_check(&conn, missing).await;
+        assert!(
+            matches!(&outcome, StatementOutcome::Error { error, .. } if error.to_string().contains("no such table")),
+            "{outcome:?}"
+        );
+        assert!(
+            watch.ignored() > 0,
+            "the schema was not read while preparing"
+        );
+        assert!(!watch.stepped());
+        drop(watch);
+
+        // Another statement steps on the same file: not the watched one.
+        let counted = "SELECT count(*) AS n FROM counted WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, counted);
+        let outcome = past_the_check(&conn, "SELECT count(*) AS n FROM counted WHERE n < 0").await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.ignored() > 0, "the other statement never stepped");
+        assert!(!watch.stepped());
+
+        // The watched one steps.
+        let outcome = past_the_check(&conn, counted).await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.stepped());
     }
 
     /// The check refuses each of these on the statement's text. Past it,

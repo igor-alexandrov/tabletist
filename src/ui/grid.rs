@@ -113,11 +113,29 @@ pub struct Picked<'a> {
     /// The rows of the menu a secondary click on a cell opens, and what
     /// was picked in them.
     pub menu: Option<Menu<'a>>,
+    /// What a cell that says nothing of its own says under the pointer.
+    pub about: Option<About<'a>>,
+}
+
+/// What a grid says of the value in the cell at a place, where there is
+/// something to say. Asked of the cell under the pointer alone: no other
+/// cell's value is read for it.
+#[derive(Clone, Copy)]
+pub struct About<'a>(pub &'a dyn Fn(CellPos) -> Option<String>);
+
+impl std::fmt::Debug for About<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("About")
+    }
 }
 
 /// The rows of a grid's menu: drawn while it is open, and what was picked.
 #[derive(Clone, Copy)]
-pub struct Menu<'a>(pub &'a dyn Fn(&mut Ui) -> Option<crate::ui::copy_as::Chosen>);
+pub struct Menu<'a>(
+    /// Draws the rows, for the cell that was clicked: by its place, and
+    /// `None` for a click on a row's number.
+    pub &'a dyn Fn(&mut Ui, Option<CellPos>) -> Option<crate::ui::copy_as::Chosen>,
+);
 
 impl std::fmt::Debug for Menu<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -135,7 +153,7 @@ pub enum Style {
     Tag(usize),
     /// A JSON document with this many keys: a `{ n }` chip, then the text.
     Json(usize),
-    /// A colour (`#3a7bd5`): a swatch of it, then the text.
+    /// A colour (`#3a7bd5`, `rgb(58 123 213)`): a swatch of it, then the text.
     Color(egui::Color32),
     /// Text that stands for what the cell holds rather than being it (`''`
     /// for an empty string, a mark for each space of a blank one, `{}` for
@@ -523,7 +541,7 @@ const SWATCH_GAP: f32 = 6.0;
 /// The colour a text value names, for a swatch beside it.
 pub fn swatch_color(value: &tabletist_db::Value) -> Option<egui::Color32> {
     match value {
-        tabletist_db::Value::Text(text) => crate::format::hex_color(text)
+        tabletist_db::Value::Text(text) => crate::css_color::parse(text)
             .map(|[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a)),
         _ => None,
     }
@@ -918,6 +936,7 @@ pub fn show<'a>(
             }
         };
         let drag_id = id.with("drag-over");
+        let menu_id = id.with("menu-cell");
         virtual_rows(ui, row_count, row_height, |ui, row| {
             // A row takes a click and a drag, not the Tab key: the grid is
             // the stop.
@@ -982,6 +1001,13 @@ pub fn show<'a>(
             if response.secondary_clicked()
                 && let Some(pointer) = pressed
             {
+                // The menu is of this cell, also where it stands in a
+                // larger selection.
+                let cell = (!on_number(pointer)).then(|| CellPos {
+                    row,
+                    col: under(pointer).col,
+                });
+                ui.data_mut(|data| data.insert_temp(menu_id, cell));
                 if on_number(pointer) {
                     if !ranged {
                         output.row_clicked = Some((row, crate::selection::RowClick::Only));
@@ -997,8 +1023,11 @@ pub fn show<'a>(
                 }
             }
             if let Some(menu) = picked.menu
-                && let Some(chosen) =
-                    crate::ui::menu::context(&response, look, palette, menu.0).flatten()
+                && let Some(chosen) = crate::ui::menu::context(&response, look, palette, |ui| {
+                    let cell = ui.data(|data| data.get_temp::<Option<CellPos>>(menu_id));
+                    menu.0(ui, cell.flatten())
+                })
+                .flatten()
             {
                 output.chosen = Some(chosen);
             }
@@ -1187,14 +1216,14 @@ pub fn show<'a>(
                 } else {
                     palette.accent_faint
                 };
+                // Where the cell shows: not the part of it that scrolled
+                // under the pinned column.
+                let mut seen = cell_rect;
+                if pinned && col > 0 {
+                    let lead = rect.left() + shift + gutter + widths[0];
+                    seen.min.x = seen.min.x.max(lead);
+                }
                 if content.hint.is_some() || content.note.is_some() {
-                    // Where the cell shows: not the part of it that
-                    // scrolled under the pinned column.
-                    let mut seen = cell_rect;
-                    if pinned && col > 0 {
-                        let lead = rect.left() + shift + gutter + widths[0];
-                        seen.min.x = seen.min.x.max(lead);
-                    }
                     if seen.is_positive() {
                         // Hovered and no more: a click is the row's.
                         let at = ui.interact(seen, id.with(("hint", row, col)), Sense::hover());
@@ -1206,6 +1235,18 @@ pub fn show<'a>(
                             let _ = at.on_hover_text(hint.as_str());
                         }
                     }
+                } else if let Some(About(about)) = picked.about
+                    && response.hovered()
+                    && ui.rect_contains_pointer(seen)
+                    && let Some(words) = about(CellPos { row, col })
+                {
+                    // The row's own response, as the cell's: a widget made
+                    // now would be under the pointer a frame later.
+                    let mut at = response.clone();
+                    at.id = id.with(("about", row, col));
+                    at.rect = seen;
+                    at.interact_rect = seen;
+                    let _ = at.on_hover_text(words);
                 }
                 // What the cell's pending state tints it with. The
                 // terminal draws a computed column as any other. A row

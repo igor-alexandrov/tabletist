@@ -63,6 +63,13 @@ impl App {
                 {
                     return;
                 }
+                // Nor while Settings › Changed's Reset all… asks: Esc
+                // answers its question, and is not recorded.
+                if let Some(crate::model::Dialog::Settings(dialog)) = &self.dialog
+                    && dialog.resetting
+                {
+                    return;
+                }
                 if let Some(page) = self.keyboard_page() {
                     page.recording = Some(Recording::of(of));
                     page.filtering = false;

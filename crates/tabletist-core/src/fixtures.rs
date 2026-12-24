@@ -665,6 +665,7 @@ pub fn rows_outcome(rows: usize) -> tabletist_db::StatementOutcome {
         columns: page.columns,
         rows: page.rows,
         truncated: false,
+        origins: Vec::new(),
     }
 }
 
@@ -675,6 +676,7 @@ pub fn cut_outcome(rows: usize) -> tabletist_db::StatementOutcome {
         columns: page.columns,
         rows: page.rows,
         truncated: true,
+        origins: Vec::new(),
     }
 }
 
@@ -753,18 +755,25 @@ pub fn stopped_before_it_began() -> tabletist_db::ScriptOutcome {
     }
 }
 
-/// Types `text` into `sql`, runs all of it (split as SQLite does) and
-/// finishes the run with `outcomes`, without an app.
+/// Types `text` into `sql`, runs all of it on PostgreSQL (split as it
+/// does, a plan read as its) and finishes the run with `outcomes`, without
+/// an app.
 pub fn run_script(
     sql: &mut crate::model::SqlTab,
     text: &str,
     outcomes: Vec<tabletist_db::StatementOutcome>,
 ) {
+    let dialect = tabletist_db::Dialect::Postgres;
     sql.text = text.into();
     let request = RequestId(sql.run.loaded.map_or(9, |last| last.0 + 1));
-    let statements = tabletist_db::sql::statements(tabletist_db::Dialect::Sqlite, text);
+    let statements = tabletist_db::sql::statements(dialect, text);
     let _ = sql.start_run(request, statements, tabletist_db::ScriptMode::ReadOnly);
-    assert!(sql.finish_run(request, Ok(script_outcome(outcomes)), None));
+    assert!(sql.finish_run(
+        request,
+        Ok(script_outcome(outcomes)),
+        None,
+        Some(tabletist_db::plan::Engine::Postgres)
+    ));
 }
 
 /// The Omarchy template rendered for Tokyo Night.
@@ -786,3 +795,54 @@ pub fn tokyo_night() -> crate::theme::Palette {
 /// The latest release as the fake server gives it: Bookshop's notes are
 /// the app's own.
 pub const RELEASE: &str = include_str!("../../../tests/fixtures/update/latest.json");
+
+/// Whether a statement is reading `file`, a SQLite file in rollback journal
+/// mode: one that reads holds a shared lock until it ends, so a second
+/// connection that waits for nothing cannot take the file for itself. A
+/// lock it does take is given back at once. The file must exist: it is
+/// opened without being created, and another journal mode is refused,
+/// since in it a reader does not keep a writer out.
+pub fn sqlite_file_read(file: &std::path::Path) -> bool {
+    use rusqlite::OpenFlags;
+    let probe = rusqlite::Connection::open_with_flags(
+        file,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    let mode: String = probe
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    assert_eq!(mode, "delete", "{}", file.display());
+    probe
+        .busy_timeout(std::time::Duration::ZERO)
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    match probe.execute_batch("BEGIN EXCLUSIVE") {
+        Ok(()) => {
+            probe
+                .execute_batch("ROLLBACK")
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            false
+        }
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::DatabaseBusy =>
+        {
+            true
+        }
+        Err(other) => panic!("{}: {other}", file.display()),
+    }
+}
+
+/// Whether `seen` holds within `within`, asked every few milliseconds: the
+/// wait is bounded, and proves nothing by itself.
+pub fn seen_within(within: std::time::Duration, mut seen: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if seen() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}

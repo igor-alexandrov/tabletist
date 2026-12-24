@@ -17,12 +17,11 @@
 //! weight families, which the edit connection dialog still names) lead with
 //! the look's regular faces, so text egui draws by itself matches.
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
-use egui::{FontData, epaint::text::VariationCoords};
-use egui::{FontDefinitions, FontFamily};
+use egui::epaint::text::VariationCoords;
+use egui::{FontData, FontDefinitions, FontFamily};
 
 use super::{Kind, family_name};
 use crate::font_files::TerminalFaces;
@@ -43,6 +42,11 @@ pub(crate) const PLEX_MONO_MEDIUM: &[u8] =
 /// shortcuts (both SIL OFL 1.1, of the same authors). Neither has ⇥: the keymap writes that key as a word.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const KEYS: &[u8] = include_bytes!("../../assets/fonts/NotoSansSymbols2-Keys.ttf");
+/// Noto Sans Symbols 2 cut down to ✦, the mark of a request's line in
+/// the SQL editor (`app::ask::ASKED`): no face of any look has it, the
+/// desktop's included. Behind every family, on every platform.
+pub(crate) const MARK: &[u8] = include_bytes!("../../assets/fonts/NotoSansSymbols2-Mark.ttf");
+
 /// JetBrains Mono, variable in weight (SIL OFL 1.1): Omarchy's default, for
 /// desktops without a monospace font of their own, and the other data face
 /// of macOS.
@@ -115,6 +119,14 @@ pub fn configure(fonts: &mut FontDefinitions, look: &Look, desktop: Option<&Term
         Typeface::Inter => inter(fonts),
         Typeface::Plex => plex(fonts, desktop),
         Typeface::Terminal => terminal(fonts, desktop),
+    }
+    // Last behind every family: the one glyph no face has.
+    fonts
+        .font_data
+        .insert("mark".into(), Arc::new(FontData::from_static(MARK)));
+    for list in fonts.families.values_mut() {
+        list.retain(|face| face != "mark");
+        list.push("mark".into());
     }
 }
 

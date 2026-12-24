@@ -2,7 +2,6 @@
 //! (`fixtures::redis_server`), seeded with the Bookshop's keys. Without the
 //! binary each test prints "skipped" and passes.
 
-use std::net::TcpListener;
 use std::time::Duration;
 
 use tabletist_db::fixtures::redis_server::TestServer;
@@ -134,11 +133,10 @@ async fn an_acl_user_without_scan_is_told() {
 
 #[tokio::test]
 async fn nothing_listening_is_a_refusal() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
-    let error = open(&ConnectSpec::redis("127.0.0.1", port), &Secrets::default())
+    // Port 1, which no system hands out. A listener bound and dropped here
+    // for its port could still answer: a server another test is starting
+    // holds a copy of it for a moment.
+    let error = open(&ConnectSpec::redis("127.0.0.1", 1), &Secrets::default())
         .await
         .err()
         .unwrap();
@@ -166,20 +164,24 @@ async fn a_server_that_closes_the_handshake_may_want_tls() {
 async fn a_server_that_never_answers_times_out() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    // Wait for real TCP traffic before allowing Tokio to skip idle time.
+    // The task's result keeps the socket open without answering the client.
     let held = tokio::spawn(async move {
-        let mut held = Vec::new();
-        while let Ok((socket, _)) = listener.accept().await {
-            held.push(socket);
-        }
+        use tokio::io::AsyncReadExt as _;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.read_u8().await.unwrap();
+        tokio::time::pause();
+        socket
     });
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let error = open(&ConnectSpec::redis("127.0.0.1", port), &Secrets::default())
         .await
         .err()
         .unwrap();
     assert_eq!(error, Error::Timeout);
     assert!(started.elapsed() >= redis::CONNECT_TIMEOUT - Duration::from_millis(100));
-    held.abort();
+    assert!(held.is_finished());
+    drop(held.await.unwrap());
 }
 
 #[tokio::test]

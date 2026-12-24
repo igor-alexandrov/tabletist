@@ -1,0 +1,40 @@
+[package]
+name = "tabletist-access"
+version = "0.1.0"
+description = "The restricted access to Tabletist's connections that the command line and the legacy MCP server share"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The check on a statement, the run of a read, and the catalog's types.
+# Never `ConnectSpec` or `Secrets`: this crate reaches a database only
+# through `Gateway`, which opens a connection by its id.
+tabletist-db = { path = "../tabletist-db" }
+# The runtime calls run on, their timers, and the bounds a command line's
+# connection is served through.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "io-util"] }
+# `CancellationToken`: how a call, a session and the service are stopped.
+tokio-util = "0.7"
+# Answers are JSON, and so is the command line's protocol (`wire`).
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+# The log of calls, a SQLite file. The crate and its bundled SQLite that
+# tabletist-db builds: nothing new.
+rusqlite = { version = "0.41", features = ["bundled"] }
+# A session's id in the log, which must not repeat from one start of the
+# app to the next.
+uuid = { version = "1", features = ["v4"] }
+# One line for each call in the app's log: the operation, the result, the
+# time.
+log = "0.4"
+
+[dev-dependencies]
+# The tests' runtime, on more than one thread, as the app's is. `test-util`:
+# a paused clock.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+# A directory of its own for each test's files.
+tempfile = "3"

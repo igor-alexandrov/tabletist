@@ -12,9 +12,9 @@ use super::{
 };
 use crate::script::retry_cancelled;
 use crate::write::{
-    Applied, RELEASE, ROLLBACK_TO, SAVEPOINT, Stored, changed_since_loaded, conflicts_of,
-    deleted_instead, key_spelled_otherwise, more_than_one, named_twice, not_read_back, not_stopped,
-    read_by, same_row_twice, spelled_otherwise,
+    Applied, RELEASE, ROLLBACK_TO, SAVEPOINT, Stored, changed_deletes, changed_since_loaded,
+    conflicts_of, deleted_instead, key_spelled_otherwise, more_than_one, named_twice,
+    not_read_back, not_stopped, read_by, same_row_twice, spelled_otherwise,
 };
 use crate::{
     ChangeSet, ColumnClass, ColumnMeta, Dialect, Error, InsertValue, NewValue, ObjectRef, Result,
@@ -971,6 +971,13 @@ async fn apply(
     transactional(conn, &changes.object).await?;
     if !conflicts.is_empty() {
         return Ok(Applied::Conflicts(conflicts_of(conflicts, read)));
+    }
+    // A result's rows to delete, compared with what it showed, now that
+    // every row is read and locked and before anything is written. A row
+    // already gone is not compared: it is said gone, as ever.
+    let changed = changed_deletes(changes, &names, &doomed)?;
+    if !changed.is_empty() {
+        return Ok(Applied::Changed { deletes: changed });
     }
     // The new rows, before any row is changed: the order a review shows
     // them in. What finds each again is noted as it is made, and asked for

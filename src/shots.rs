@@ -1443,6 +1443,7 @@ fn shots() {
                 vec![Value::Text("preview".into()), Value::Int(6)],
             ],
             truncated: false,
+            origins: Vec::new(),
         };
         let outcome =
             crate::testing::script_outcome(vec![kinds, tabletist_db::StatementOutcome::Cancelled]);
@@ -1464,6 +1465,7 @@ fn shots() {
             columns: page.columns,
             rows: page.rows,
             truncated: true,
+            origins: Vec::new(),
         };
         harness.answer_sql(Ok(crate::testing::script_outcome(vec![cut])), None);
     });
@@ -1569,6 +1571,7 @@ fn sql_editor(harness: &mut Harness) -> ConnTabId {
                     columns: page.columns,
                     rows: page.rows,
                     truncated: false,
+                    origins: Vec::new(),
                 },
             }],
             stopped: false,

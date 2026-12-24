@@ -271,6 +271,8 @@ fn groups_and_single_tables_sort_together() {
 fn left_and_right_close_and_open_a_group_and_left_climbs_to_it() {
     let (mut harness, tab) = grouped(Look::macos());
     harness.click("book_covers, table");
+    // Opening the table gave its rows the arrows: back to the tree.
+    harness.app.apply(Action::GiveTreeKeys(tab));
     harness.press(Key::ArrowLeft, Modifiers::NONE);
     assert_eq!(cursor(&harness, tab), Some(group("book")));
     harness.press(Key::ArrowLeft, Modifiers::NONE);

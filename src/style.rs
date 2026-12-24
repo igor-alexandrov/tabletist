@@ -7,8 +7,7 @@ use egui::widget_style::TextEditStyle;
 use egui::{CornerRadius, Stroke, Vec2};
 
 use crate::font_files::TerminalFaces;
-use crate::theme::{DataFace, DialogStyle, Look, Palette, Typeface};
-use crate::typography::Kind;
+use crate::theme::{DialogStyle, Look, Palette};
 
 /// How the desktop renders text, read once per process. Tests use the
 /// platform default so they never wait on D-Bus.
@@ -119,13 +118,11 @@ pub fn set_read_faces(
     desktop: Option<&TerminalFaces>,
 ) {
     crate::typography::configure(fonts, look, desktop);
-    // The others have the rendering's hinting already.
-    let terminal = [400, 500, 700]
-        .map(|weight| crate::typography::family_name(Typeface::Terminal, Kind::Mono, weight));
-    let installed =
-        [400, 500].map(|weight| crate::typography::data_family_name(DataFace::Installed, weight));
-    for name in terminal.iter().chain(&installed) {
-        if let Some(data) = fonts.font_data.get_mut(name) {
+    // The faces configure put in afresh (the read ones, and bundled ones
+    // such as ✦'s mark, the keys and Plex) have no hinting set yet; the
+    // rest keep theirs, and their data is not copied.
+    for data in fonts.font_data.values_mut() {
+        if data.tweak.hinting.is_none() {
             text_rendering().tweak(&mut std::sync::Arc::make_mut(data).tweak);
         }
     }
@@ -306,6 +303,21 @@ fastframe_icons::icons! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_read_keeps_the_rendering_on_every_face() {
+        // A read sets the look's faces up again, the bundled ones (✦'s
+        // mark, the keys, Plex) put in afresh: each keeps the hinting
+        // the first install gave it.
+        for look in [Look::macos(), Look::omarchy(), Look::standard()] {
+            let ctx = egui::Context::default();
+            let mut fonts = install_with(&ctx, false, &look, None);
+            set_read_faces(&ctx, &mut fonts, &look, None);
+            for (name, data) in &fonts.font_data {
+                assert!(data.tweak.hinting.is_some(), "{name} lost the rendering");
+            }
+        }
+    }
 
     #[test]
     fn applying_a_palette_sets_egui_visuals() {

@@ -19,9 +19,9 @@ use serde_json::{Map, Value as Json, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
-use crate::gateway::Gateway;
-use crate::server::{Live, Reply, Server};
-use crate::stop::{Stop, Why};
+use tabletist_access::{Gateway, Live, MAX_MESSAGE_BYTES, Service, Stop, Why};
+
+use crate::adapter::Reply;
 use crate::tools;
 
 /// What a client is told the server is for.
@@ -30,10 +30,6 @@ const INSTRUCTIONS: &str = "Tabletist lets you read the databases its user has o
                             here can change data. A refusal says why, in a sentence you can \
                             act on.";
 
-/// The most bytes of one message from a client. A statement is at most a
-/// tenth of it. The SDK reads a line into memory however long it is.
-pub(crate) const MAX_MESSAGE_BYTES: usize = 1_000_000;
-
 /// How long the SDK is given to close a session that was stopped, before
 /// its transport is taken from it. It sends what it still has first, and a
 /// client that reads nothing would hold it at that for good.
@@ -41,7 +37,7 @@ const LET_GO: Duration = Duration::from_secs(3);
 
 /// Serves `live`'s agent on `io` until the client closes it or the session
 /// is stopped.
-pub(crate) async fn serve<G, T>(server: Server<G>, live: Arc<Live>, io: T)
+pub(crate) async fn serve<G, T>(server: Service<G>, live: Arc<Live>, io: T)
 where
     G: Gateway,
     T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
@@ -211,7 +207,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Watched<T> {
 }
 
 struct Handler<G: Gateway> {
-    server: Server<G>,
+    server: Service<G>,
     live: Arc<Live>,
 }
 
@@ -255,11 +251,15 @@ impl<G: Gateway> ServerHandler for Handler<G> {
     ) -> Result<CallToolResponse, ErrorData> {
         self.name_agent(&context);
         let arguments = request.arguments.unwrap_or_default();
-        let reply = self
-            .server
-            .call(&self.live, &request.name, &arguments, &context.ct)
-            .await
-            .map_err(|invalid| ErrorData::invalid_params(invalid.message(), None))?;
+        let reply = crate::adapter::call(
+            &self.server,
+            &self.live,
+            &request.name,
+            &arguments,
+            &context.ct,
+        )
+        .await
+        .map_err(|invalid| ErrorData::invalid_params(invalid.message(), None))?;
         Ok(result(reply).into())
     }
 }

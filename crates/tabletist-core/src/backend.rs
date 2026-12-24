@@ -1,7 +1,7 @@
 //! The backend: a tokio runtime on its own thread. The UI sends commands and
 //! polls events each frame; the backend wakes the UI when an event is ready.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use tabletist_db::{
     Access, CancelHandle, ChangeSet, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectInfo,
-    ObjectRef, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
-    WriteOutcome,
+    ObjectKind, ObjectRef, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets,
+    StopFlag, Structure, TableOrigin, WriteOutcome,
 };
 use tokio::sync::mpsc as tokio_mpsc;
 
@@ -19,18 +19,28 @@ use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
+mod ask;
+mod assistant;
 pub mod attach;
 pub mod export;
 mod history;
+pub mod library;
+mod proposals;
 mod redis;
+mod stored;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
-    reach_attachments, reaching,
+    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_PAGE, LeftOut,
+    NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
+    reach_attachments_within, reaching,
 };
+pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
+pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
+pub use proposals::NotApproved;
 pub use redis::{RedisAnswer, RedisAsk};
+pub use stored::{StoredCommand, StoredEvent};
 pub use updates::{UpdatesCommand, UpdatesEvent};
 
 /// Wakes the UI from any thread. The default does nothing (tests).
@@ -62,7 +72,8 @@ pub struct SessionId(pub u64);
 pub struct RequestId(pub u64);
 
 /// What the UI asks the backend to do. `Secrets` prints as `Secrets { .. }`,
-/// and a script's statements print without their text.
+/// a script's statements print without their text, and an Ask without
+/// its script and its words.
 #[derive(Debug)]
 pub enum Command {
     Connect {
@@ -139,6 +150,17 @@ pub enum Command {
         request: RequestId,
         object: ObjectRef,
     },
+    /// Name the table a SQL editor's result was read from, and describe
+    /// it where a save would write it (see `Connection::result_table`):
+    /// what deleting the result's rows needs. A read, queued and
+    /// cancelled as a `Describe` is. It must be sent on the session the
+    /// run used, because the session's schema and PostgreSQL's OIDs mean
+    /// something only there.
+    DescribeResultTable {
+        session: SessionId,
+        request: RequestId,
+        table: TableOrigin,
+    },
     /// Read the definition of a table or view for the DDL view (see
     /// `Connection::ddl`): the app's own read of the catalog, never a run
     /// of the SQL editor's, and kept in no history.
@@ -176,6 +198,19 @@ pub enum Command {
         session: SessionId,
         request: RequestId,
         query: RowQuery,
+    },
+    /// Count `query`'s rows no further than `most`, for at most `within`:
+    /// a number that is nice to have. It gives way to the session's other
+    /// work: it runs only while nothing else waits for the session, and
+    /// what arrives while it runs waits no longer than a cancel would take
+    /// before the count is stopped, to run again after it. Answered as
+    /// [`Event::CountedUpTo`], as [`Error::Timeout`] where the time was up.
+    CountUpTo {
+        session: SessionId,
+        request: RequestId,
+        query: RowQuery,
+        most: u64,
+        within: Duration,
     },
     /// Read rows of the table a foreign key points at (see
     /// `Connection::lookup`). It waits its turn like every command of its
@@ -225,6 +260,30 @@ pub enum Command {
         /// The transaction the script runs in: read-only and rolled back,
         /// or read-write and committed when every statement succeeded.
         mode: ScriptMode,
+    },
+    /// Ask the assistant for a statement (see [`AskJob`]): the tables the
+    /// request names are described on this session, in its turn as a
+    /// `Describe` is, and the request is then sent to the provider while
+    /// the session runs its next command. Answered with one
+    /// [`Event::Asked`]. A `Cancel` stops it wherever it is: in the queue,
+    /// reading the catalog, or waiting for the provider, whose answer is
+    /// then dropped.
+    Ask {
+        session: SessionId,
+        request: RequestId,
+        ask: Box<AskJob>,
+    },
+    /// Works out what an `Ask` of the same job would send, in this
+    /// session's turn as an `Ask` does, and sends nothing: no key is read
+    /// and no row is written to the agents' log. Answered with one
+    /// [`Event::Previewed`]. A `Cancel` stops it in the queue; one that
+    /// lands while it reads the catalog may still be answered, and the
+    /// window drops an answer it no longer waits for. It never leaves the
+    /// session.
+    Preview {
+        session: SessionId,
+        request: RequestId,
+        ask: Box<AskJob>,
     },
     /// The server's name and version, for the SQL editor's footer.
     ServerVersion {
@@ -341,7 +400,8 @@ pub enum Command {
         /// The names the line offers.
         keep: crate::source_names::Keep,
     },
-    /// Signals `done` once every save sent before it is on disk.
+    /// Signals `done` once every save sent before it is on disk, and every
+    /// library, description and approval command sent before it is done.
     Flush {
         done: mpsc::Sender<()>,
     },
@@ -351,6 +411,12 @@ pub enum Command {
     History(HistoryCommand),
     /// The check for updates.
     Updates(UpdatesCommand),
+    /// The assistant's key: look, keep, test.
+    Assistant(AssistantCommand),
+    /// The query library and the approval record.
+    Stored(StoredCommand),
+    /// The library's own sessions ([`library`]).
+    Library(library::LibraryCommand),
 }
 
 /// The contents of a state file the backend saves.
@@ -370,11 +436,16 @@ pub enum StateFile {
     /// How each connection lists its tables where its user chose, by id:
     /// a list's name, or a value a newer version wrote, kept as it was.
     TableLists(std::collections::BTreeMap<String, serde_json::Value>),
+    /// The assistant's remembered readings, by connection id: a list, or
+    /// a value a newer version wrote, kept as it was.
+    AssistantReadings(crate::assistant::readings::File),
     /// The options last chosen for each format of an export, by the
     /// format's key (`export::Options::to_file`).
     ExportOptions(std::collections::BTreeMap<String, serde_json::Value>),
     /// The connection tabs open, and each connection's tables.
     Session(crate::session::Session),
+    /// The SQL editors kept, with their text.
+    Scripts(crate::scripts::Scripts),
     /// What was opened lately on each connection.
     Recents(crate::recents::Recents),
     /// What the checks for updates found.
@@ -398,8 +469,10 @@ impl StateFile {
             Self::Labels(labels) => labels.save(path),
             Self::AgentsShown(shown) => shown.save(path),
             Self::TableLists(lists) => crate::util::save_json(path, lists),
+            Self::AssistantReadings(file) => crate::util::save_json(path, &file.0),
             Self::ExportOptions(options) => crate::util::save_json(path, options),
             Self::Session(session) => session.save(path),
+            Self::Scripts(scripts) => scripts.save(path),
             Self::Recents(recents) => recents.save(path),
             Self::Updates(seen) => crate::util::save_json(path, seen),
             Self::Relaunch(Some(relaunch)) => crate::util::save_json(path, relaunch),
@@ -441,7 +514,10 @@ pub enum Event {
         answer: RedisAnswer,
     },
     /// The session died; later commands to it fail until a reconnect.
-    Disconnected { session: SessionId, error: Error },
+    Disconnected {
+        session: SessionId,
+        error: Error,
+    },
     Schemas {
         session: SessionId,
         request: RequestId,
@@ -458,6 +534,15 @@ pub enum Event {
         request: RequestId,
         result: Result<Structure, Error>,
     },
+    /// The answer to a `DescribeResultTable`: the table, and its
+    /// structure where it is a table a save writes (no view, nothing
+    /// apart). Boxed, so that this variant does not make every `Event`
+    /// larger than a `Structure`.
+    ResultTable {
+        session: SessionId,
+        request: RequestId,
+        result: Result<Box<(ResultTable, Option<Structure>)>, Error>,
+    },
     Ddl {
         session: SessionId,
         request: RequestId,
@@ -472,6 +557,13 @@ pub enum Event {
         session: SessionId,
         request: RequestId,
         result: Result<u64, Error>,
+    },
+    /// What a [`Command::CountUpTo`] found. [`Error::Timeout`] where it ran
+    /// for as long as it may.
+    CountedUpTo {
+        session: SessionId,
+        request: RequestId,
+        result: Result<tabletist_db::Counted, Error>,
     },
     Lookup {
         session: SessionId,
@@ -579,6 +671,21 @@ pub enum Event {
         /// Who stopped the run, when a stop ended it.
         cancel: Option<CancelReason>,
     },
+    /// An `Ask` ended: the assistant's answer, or why there is none. One
+    /// a Cancel stopped is [`AskFailure::Cancelled`], and nothing follows
+    /// it.
+    Asked {
+        session: SessionId,
+        request: RequestId,
+        result: Result<AskAnswered, AskFailure>,
+    },
+    /// A `Preview` ended: what the request would send, or why it would
+    /// send nothing.
+    Previewed {
+        session: SessionId,
+        request: RequestId,
+        result: Result<Previewed, AskFailure>,
+    },
     ServerVersion {
         session: SessionId,
         request: RequestId,
@@ -601,7 +708,9 @@ pub enum Event {
     /// can be made. Sent again when that changes: a symbolic link turned to
     /// a directory that cannot be watched, or such a directory that can be
     /// watched after all.
-    SettingsWatch { live: bool },
+    SettingsWatch {
+        live: bool,
+    },
     /// What the [`Command::ReadTheme`] numbered `asked` read.
     Theme {
         asked: u64,
@@ -623,20 +732,31 @@ pub enum Event {
     /// The settings file changed on disk: its text. `own` when it is, byte
     /// for byte, what the backend itself wrote there last: the app's own
     /// save coming back, which it must not take for someone else's change.
-    SettingsFile { text: String, own: bool },
+    SettingsFile {
+        text: String,
+        own: bool,
+    },
     /// A program was started on the settings file, or why it was not.
     SettingsFileOpened {
         with: Opened,
         result: Result<(), String>,
     },
     /// The full list of the keys could not be written or opened.
-    KeysListOpened { path: PathBuf, error: String },
+    KeysListOpened {
+        path: PathBuf,
+        error: String,
+    },
     /// What came of an [`AgentsCommand`].
     Agents(AgentsEvent),
     /// What came of a [`HistoryCommand`].
     History(HistoryEvent),
     /// What came of an [`UpdatesCommand`].
     Updates(UpdatesEvent),
+    /// What came of an [`AssistantCommand`].
+    Assistant(AssistantEvent),
+    /// What came of a [`StoredCommand`].
+    Stored(StoredEvent),
+    Library(library::LibraryEvent),
 }
 
 /// What the settings file was handed to.
@@ -689,7 +809,7 @@ pub struct Backend {
     /// What a test asked to export of the agents' log: its filter, and
     /// the name the dialog suggests.
     #[cfg(any(test, feature = "testing"))]
-    pub exports: Vec<(tabletist_mcp::LogFilter, String)>,
+    pub exports: Vec<(tabletist_access::LogFilter, String)>,
     /// Where a test asked the save panel to start an export: its job and
     /// the path suggested.
     #[cfg(any(test, feature = "testing"))]
@@ -697,6 +817,13 @@ pub struct Backend {
     /// The Files connections' Sources a test asked to read.
     #[cfg(any(test, feature = "testing"))]
     pub sources_read: Vec<tabletist_db::files::Source>,
+    /// The keyring a recording backend answers the approvals with, at
+    /// once: `None` leaves them unanswered, for a test to answer.
+    #[cfg(any(test, feature = "testing"))]
+    pub anchor: Option<crate::approvals::store::MemoryAnchor>,
+    /// What a recording backend answered at once, for the app to take.
+    #[cfg(any(test, feature = "testing"))]
+    pub answered: Vec<Event>,
     #[cfg(test)]
     watched: Watched,
 }
@@ -749,13 +876,14 @@ impl Backend {
             })
             .expect("spawn the backend thread");
         let runtime = handle_rx.recv().ok();
-        // What the Agents tab copies looks at the disk, in every folder of
-        // the `PATH`: worked out here, once, for when the tab is shown.
+        // How the command line is named looks at the disk, in every folder
+        // of the `PATH`: worked out here, once, for when Settings or the
+        // Agents tab shows it.
         if crate::endpoint::AVAILABLE
             && let Some(runtime) = &runtime
         {
             runtime.spawn_blocking(|| {
-                crate::endpoint::agent_command();
+                crate::endpoint::command_line();
             });
         }
         Self {
@@ -773,6 +901,10 @@ impl Backend {
             export_asks: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             sources_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            anchor: None,
+            #[cfg(any(test, feature = "testing"))]
+            answered: Vec::new(),
             #[cfg(test)]
             watched,
         }
@@ -800,15 +932,49 @@ impl Backend {
             export_asks: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             sources_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            anchor: Some(crate::approvals::store::MemoryAnchor::default()),
+            #[cfg(any(test, feature = "testing"))]
+            answered: Vec::new(),
             #[cfg(test)]
             watched: Watched::default(),
         }
     }
 
+    /// Answers, with `anchor`, the stored commands a recording backend
+    /// left unanswered (a test's delayed replies), oldest first, and takes
+    /// them from what was sent.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn answer_stored(
+        &mut self,
+        anchor: &mut crate::approvals::store::MemoryAnchor,
+    ) -> Vec<Event> {
+        let (stored, rest): (Vec<Command>, Vec<Command>) = std::mem::take(&mut self.sent)
+            .into_iter()
+            .partition(|command| matches!(command, Command::Stored(_)));
+        self.sent = rest;
+        stored
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Stored(stored) => Some(Event::Stored(stored::answer(stored, anchor))),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn send(&mut self, command: Command) {
         let Some(commands) = &self.commands else {
             #[cfg(any(test, feature = "testing"))]
-            self.sent.push(command);
+            {
+                // Answered at once where a test gave a keyring: not among
+                // what is sent, which a test answers itself.
+                if let (Command::Stored(stored), Some(anchor)) = (&command, &mut self.anchor) {
+                    let event = stored::answer(stored.clone(), anchor);
+                    self.answered.push(Event::Stored(event));
+                    return;
+                }
+                self.sent.push(command);
+            }
             return;
         };
         if commands.send(command).is_err() {
@@ -1050,7 +1216,7 @@ impl Backend {
     /// `.jsonl`, else as CSV. Read and written off the UI thread, the file
     /// private to the user, as the log is. A dialog closed without a
     /// choice exports nothing; one that fails is told as a failed save is.
-    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_mcp::LogFilter, name: String) {
+    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_access::LogFilter, name: String) {
         #[cfg(any(test, feature = "testing"))]
         self.exports.push((filter.clone(), name.clone()));
         let Some(runtime) = &self.runtime else {
@@ -1140,7 +1306,7 @@ impl Backend {
         let (done, flushed) = mpsc::channel();
         self.send(Command::Flush { done });
         if flushed.recv_timeout(timeout).is_err() {
-            log::error!("state files were still being saved at exit");
+            log::error!("state files or stored changes were still being saved at exit");
         }
     }
 
@@ -1396,6 +1562,11 @@ struct SessionEnd {
     outbox: Outbox,
     /// The command taken off the queue, until it has answered.
     command: Option<Command>,
+    /// Taken off the queue while a count ran, which gave way to it: it
+    /// runs next.
+    next: Option<Command>,
+    /// The counts that run while nothing else waits (`CountUpTo`).
+    idle: VecDeque<Command>,
     /// The task reached the end of its loop: it has answered all it will.
     finished: bool,
 }
@@ -1413,8 +1584,19 @@ impl SessionEnd {
             commands,
             outbox,
             command: None,
+            next: None,
+            idle: VecDeque::new(),
             finished: false,
         }
+    }
+
+    /// Answers every command that has not run, for a session whose
+    /// connection is gone, and takes no more.
+    fn fail_waiting(&mut self, error: &Error) {
+        for command in self.next.take().into_iter().chain(self.idle.drain(..)) {
+            fail(&self.outbox, command, error.clone());
+        }
+        fail_queued(&mut self.commands, &self.outbox, error);
     }
 }
 
@@ -1435,7 +1617,7 @@ impl Drop for SessionEnd {
         if let Some(command) = self.command.take() {
             fail(&self.outbox, command, error.clone());
         }
-        fail_queued(&mut self.commands, &self.outbox, &error);
+        self.fail_waiting(&error);
         self.outbox.emit(Event::Disconnected {
             session: self.session,
             error,
@@ -1460,6 +1642,10 @@ struct Ready {
 #[derive(Clone, Default)]
 struct Saves {
     pending: Arc<Mutex<HashMap<PathBuf, Option<StateFile>>>>,
+    /// The library, description and approval commands still running
+    /// (`stored::handle`): a flush waits for them too, so quitting right
+    /// after a save or an approval keeps it.
+    stored: Arc<std::sync::atomic::AtomicUsize>,
     /// Woken whenever a writer finishes.
     idle: Arc<tokio::sync::Notify>,
     settings_written: Written,
@@ -1526,17 +1712,39 @@ impl Saves {
         self.idle.notify_waiters();
     }
 
-    /// Resolves once no file is being written.
+    /// Counts a stored command as running until the guard drops.
+    fn running(&self) -> StoredRunning {
+        self.stored
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StoredRunning(self.clone())
+    }
+
+    /// Resolves once no file is being written and no stored command runs.
     async fn flushed(self) {
         loop {
             // Registered before the check, so a writer finishing in between
             // still wakes it.
             let idle = self.idle.notified();
-            if lock(&self.pending).is_empty() {
+            if lock(&self.pending).is_empty()
+                && self.stored.load(std::sync::atomic::Ordering::SeqCst) == 0
+            {
                 return;
             }
             idle.await;
         }
+    }
+}
+
+/// A stored command running: counted by [`Saves::flushed`] until dropped,
+/// on its end or its panic.
+struct StoredRunning(Saves);
+
+impl Drop for StoredRunning {
+    fn drop(&mut self) {
+        self.0
+            .stored
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.idle.notify_waiters();
     }
 }
 
@@ -2292,6 +2500,10 @@ struct Worker {
     /// The checks in full that Files Tests run, by their Test: aborting
     /// one drops its session, which stops DuckDB's statement.
     checks: HashMap<RequestId, tokio::task::AbortHandle>,
+    /// The Asks whose answer the provider still owes, of every session.
+    asks: ask::Asks,
+    /// The library's own sessions and runs.
+    library: library::Sessions,
     #[cfg(test)]
     watched: Watched,
 }
@@ -2301,6 +2513,8 @@ impl Worker {
         let (ready, ready_rx) = tokio_mpsc::unbounded_channel();
         let worker = Self {
             agents: agents::Agents::new(keyring.clone()),
+            asks: ask::Asks::new(keyring.clone()),
+            library: library::Sessions::default(),
             outbox,
             keyring,
             saves: Saves::default(),
@@ -2405,6 +2619,7 @@ impl Worker {
                 let outbox = self.outbox.clone();
                 let ready = self.ready.clone();
                 let keyring = self.keyring.clone();
+                let asks = self.asks.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
                     let filled =
@@ -2444,6 +2659,7 @@ impl Worker {
                             commands,
                             stopped,
                             Arc::clone(&running),
+                            asks,
                             outbox,
                         ));
                         (
@@ -2641,6 +2857,11 @@ impl Worker {
                         fail(&self.outbox, command, lost());
                     }
                 }
+                // An Ask that waits for its key or its answer is over.
+                // After the session is marked closed: one still reading
+                // the catalog sees that as it comes to wait, under the
+                // same lock, and waits for nothing.
+                self.asks.close(session);
             }
             Command::Cancel { session, request } => {
                 if let Some(handle) = self.sessions.get(&session) {
@@ -2660,6 +2881,12 @@ impl Worker {
                         waiting.insert(at, rest);
                     }
                 }
+                // An Ask past its session's part waits for the provider,
+                // and is stopped there, whatever became of its session.
+                // After the session's own cancel: an Ask that moves on
+                // between the two is found by one of them (see
+                // `ask::run`).
+                self.asks.stop(session, request);
             }
             Command::LoadSecret { request, account } => {
                 // Queued on the keyring thread now, so it runs after any
@@ -2855,6 +3082,15 @@ impl Worker {
             Command::Agents(command) => self.agents.handle(command, &self.outbox),
             Command::History(command) => self.history.handle(command, &self.outbox),
             Command::Updates(command) => self.updates.handle(command, &self.saves, &self.outbox),
+            Command::Assistant(command) => {
+                assistant::handle(command, &self.keyring, &self.asks, &self.outbox);
+            }
+            Command::Stored(command) => {
+                stored::handle(command, &self.keyring, &self.saves, &self.outbox);
+            }
+            Command::Library(command) => {
+                library::handle(command, &self.library, &self.keyring, &self.outbox);
+            }
             query => {
                 let session = session_of(&query);
                 match self.sessions.get(&session) {
@@ -2888,14 +3124,18 @@ fn session_of(command: &Command) -> SessionId {
         | Command::ListObjects { session, .. }
         | Command::ListTree { session, .. }
         | Command::Describe { session, .. }
+        | Command::DescribeResultTable { session, .. }
         | Command::ReadDdl { session, .. }
         | Command::FetchRows { session, .. }
         | Command::Open { session, .. }
         | Command::CountRows { session, .. }
+        | Command::CountUpTo { session, .. }
         | Command::Lookup { session, .. }
         | Command::Write { session, .. }
         | Command::ListDatabases { session, .. }
         | Command::RunSql { session, .. }
+        | Command::Ask { session, .. }
+        | Command::Preview { session, .. }
         | Command::ServerVersion { session, .. }
         | Command::SessionZone { session, .. }
         | Command::Redis { session, .. } => *session,
@@ -2922,7 +3162,10 @@ fn session_of(command: &Command) -> SessionId {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => SessionId(0),
+        | Command::Updates(_)
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => SessionId(0),
     }
 }
 
@@ -2964,13 +3207,17 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         Command::ListSchemas { request, .. }
         | Command::ListObjects { request, .. }
         | Command::Describe { request, .. }
+        | Command::DescribeResultTable { request, .. }
         | Command::ReadDdl { request, .. }
         | Command::FetchRows { request, .. }
         | Command::CountRows { request, .. }
+        | Command::CountUpTo { request, .. }
         | Command::Lookup { request, .. }
         | Command::Write { request, .. }
         | Command::ListDatabases { request, .. }
         | Command::RunSql { request, .. }
+        | Command::Ask { request, .. }
+        | Command::Preview { request, .. }
         | Command::ServerVersion { request, .. }
         | Command::SessionZone { request, .. }
         | Command::Redis { request, .. } => vec![*request],
@@ -3000,7 +3247,10 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => Vec::new(),
+        | Command::Updates(_)
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => Vec::new(),
     }
 }
 
@@ -3047,6 +3297,13 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             request,
             result: Err(error),
         },
+        Command::DescribeResultTable {
+            session, request, ..
+        } => Event::ResultTable {
+            session,
+            request,
+            result: Err(error),
+        },
         Command::ReadDdl {
             session, request, ..
         } => Event::Ddl {
@@ -3085,6 +3342,13 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             request,
             result: Err(error),
         },
+        Command::CountUpTo {
+            session, request, ..
+        } => Event::CountedUpTo {
+            session,
+            request,
+            result: Err(error),
+        },
         Command::Lookup {
             session, request, ..
         } => Event::Lookup {
@@ -3111,6 +3375,23 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             request,
             result: Err(error),
             cancel: None,
+        },
+        // Its row in the agents' log is written before it is told.
+        Command::Ask {
+            session,
+            request,
+            ask,
+        } => {
+            ask::unrun(outbox, (session, request), &ask, AskFailure::of(&error));
+            return;
+        }
+        // A preview is no request: no row.
+        Command::Preview {
+            session, request, ..
+        } => Event::Previewed {
+            session,
+            request,
+            result: Err(AskFailure::of(&error)),
         },
         Command::ServerVersion { session, request } => Event::ServerVersion {
             session,
@@ -3157,7 +3438,10 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => return,
+        | Command::Updates(_)
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => return,
     };
     outbox.emit(event);
 }
@@ -3258,6 +3542,7 @@ async fn run_session(
     commands: tokio_mpsc::UnboundedReceiver<Command>,
     mut stop: tokio::sync::oneshot::Receiver<()>,
     running: Arc<Mutex<Running>>,
+    asks: ask::Asks,
     outbox: Outbox,
 ) {
     let mut end = SessionEnd::new(session, Arc::clone(&running), commands, outbox.clone());
@@ -3268,14 +3553,24 @@ async fn run_session(
     // skipped: it runs next, before anything queued after it.
     let mut left = None;
     loop {
-        let command = match left.take() {
+        let command = match left.take().or_else(|| end.next.take()) {
             Some(command) => command,
             None => tokio::select! {
                 biased;
                 _ = &mut stop => break,
                 command = end.commands.recv() => match command {
+                    // Counts wait until nothing else does.
+                    Some(command @ Command::CountUpTo { .. }) => {
+                        end.idle.push_back(command);
+                        continue;
+                    }
                     Some(command) => command,
                     None => break,
+                },
+                // Nothing is queued.
+                _ = std::future::ready(()), if !end.idle.is_empty() => match end.idle.pop_front() {
+                    Some(command) => command,
+                    None => continue,
                 },
             },
         };
@@ -3308,8 +3603,13 @@ async fn run_session(
             // Requests run in the order they were made, so an id at or
             // before this one's will never come again. An `Open`'s two,
             // or a `ListTree`'s, were made together, one after the other.
+            // The counts that let later requests go first are still to
+            // come.
             if let Some(last) = requests.iter().map(|request| request.0).max() {
-                running.skip.retain(|id| id.0 > last);
+                let waiting: HashSet<RequestId> = end.idle.iter().flat_map(requests_of).collect();
+                running
+                    .skip
+                    .retain(|id| id.0 > last || waiting.contains(id));
             }
             if skipped.is_empty() {
                 (running.request, running.also) =
@@ -3324,9 +3624,13 @@ async fn run_session(
                     command,
                     Command::FetchRows { .. }
                         | Command::Describe { .. }
+                        | Command::DescribeResultTable { .. }
                         | Command::Open { .. }
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
+                        | Command::CountUpTo { .. }
+                        | Command::Ask { .. }
+                        | Command::Preview { .. }
                 );
             }
             skipped
@@ -3353,6 +3657,8 @@ async fn run_session(
         {
             panic!("a test has the session panic at {request:?}");
         }
+        // A count that gave way has no answer yet: it runs again.
+        let mut again = None;
         let lost = match command {
             Command::ListSchemas { session, request } => {
                 let result = connection.list_schemas().await;
@@ -3401,6 +3707,20 @@ async fn run_session(
                 let result = connection.describe(object).await;
                 let lost = lost_error(&result);
                 outbox.emit(Event::Structure {
+                    session: *session,
+                    request: *request,
+                    result,
+                });
+                lost
+            }
+            Command::DescribeResultTable {
+                session,
+                request,
+                table,
+            } => {
+                let result = describe_result_table(&connection, table).await;
+                let lost = lost_error(&result);
+                outbox.emit(Event::ResultTable {
                     session: *session,
                     request: *request,
                     result,
@@ -3463,6 +3783,40 @@ async fn run_session(
                     request: *request,
                     result,
                 });
+                lost
+            }
+            Command::CountUpTo {
+                session,
+                request,
+                query,
+                most,
+                within,
+            } => {
+                let waiting = (&mut end.commands, &mut end.next, &mut end.idle);
+                let counting = connection.count_up_to(query, *most);
+                let send = || send_cancel(&connection.cancel_handle());
+                let grace = lock(&running).grace;
+                let (result, gave_way) = give_way(counting, send, (*within, grace), waiting).await;
+                let cancelled = lock(&running).cancelled.contains(request);
+                let lost = lost_error(&result);
+                match result {
+                    // Stopped for what came after it, and still wanted:
+                    // whether it is is asked again as the command ends,
+                    // under the lock a Cancel takes.
+                    Err(Error::Cancelled) if gave_way && !cancelled => {
+                        again = Some((*session, *request));
+                    }
+                    result => outbox.emit(Event::CountedUpTo {
+                        session: *session,
+                        request: *request,
+                        // Nobody here stopped it but the clock, or the
+                        // server's own timeout did.
+                        result: match result {
+                            Err(Error::Cancelled) if !cancelled => Err(Error::Timeout),
+                            result => result,
+                        },
+                    }),
+                }
                 lost
             }
             Command::Lookup {
@@ -3546,6 +3900,26 @@ async fn run_session(
                 });
                 lost
             }
+            Command::Ask {
+                session,
+                request,
+                ask,
+            } => {
+                ask::run(
+                    &connection,
+                    &running,
+                    &asks,
+                    &outbox,
+                    (*session, *request),
+                    ask,
+                )
+                .await
+            }
+            Command::Preview {
+                session,
+                request,
+                ask,
+            } => ask::preview(&connection, &outbox, (*session, *request), ask).await,
             Command::ServerVersion { session, request } => {
                 let result = connection.server_version().await;
                 let lost = lost_error(&result);
@@ -3599,18 +3973,98 @@ async fn run_session(
             | Command::ListFolder { .. }
             | Command::Agents(_)
             | Command::History(_)
-            | Command::Updates(_) => None,
+            | Command::Updates(_)
+            | Command::Assistant(_)
+            | Command::Stored(_)
+            | Command::Library(_) => None,
         };
-        end.command = None;
-        lock(&running).end_command();
+        let ran = end.command.take();
+        // Under the lock that ends the command: a Cancel that came since
+        // the count gave way is either seen here, or finds it queued again
+        // and skips it there.
+        let unwanted = {
+            let mut running = lock(&running);
+            let unwanted = again.filter(|(_, request)| running.cancelled.contains(request));
+            if let Some(count) = ran.filter(|_| again.is_some() && unwanted.is_none()) {
+                end.idle.push_front(count);
+            }
+            running.end_command();
+            unwanted
+        };
+        if let Some((session, request)) = unwanted {
+            outbox.emit(Event::CountedUpTo {
+                session,
+                request,
+                result: Err(Error::Cancelled),
+            });
+        }
         if let Some(error) = lost {
-            fail_queued(&mut end.commands, &outbox, &error);
+            end.fail_waiting(&error);
             outbox.emit(Event::Disconnected { session, error });
             break;
         }
     }
     end.finished = true;
     let _ = connection.close().await;
+}
+
+/// Runs `counting`, a count that gives way: to the clock once it has run
+/// for `within`, and to the first command that arrives in the queue once it
+/// has also run for `grace`, about what the cancel `send` sends costs. That
+/// command is put in `next`, and a count that arrives waits in `idle`.
+/// Returns once the count has come back, and no cancel is on its way; and
+/// whether it was stopped for another command.
+async fn give_way<C>(
+    counting: impl Future<Output = Result<tabletist_db::Counted, Error>>,
+    send: impl Fn() -> C,
+    (within, grace): (Duration, Duration),
+    (commands, next, idle): (
+        &mut tokio_mpsc::UnboundedReceiver<Command>,
+        &mut Option<Command>,
+        &mut VecDeque<Command>,
+    ),
+) -> (Result<tabletist_db::Counted, Error>, bool)
+where
+    C: Future<Output = ()>,
+{
+    tokio::pin!(counting);
+    let started = tokio::time::Instant::now();
+    let patience = tokio::time::sleep_until(started + within);
+    tokio::pin!(patience);
+    // The worker let go of the session: nothing more arrives.
+    let mut closed = false;
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut counting => return (result, false),
+            () = &mut patience => break,
+            command = commands.recv(), if next.is_none() && !closed => match command {
+                Some(command @ Command::CountUpTo { .. }) => idle.push_back(command),
+                Some(command) => {
+                    *next = Some(command);
+                    let until = (started + grace).min(patience.deadline());
+                    patience.as_mut().reset(until);
+                }
+                None => {
+                    closed = true;
+                    patience.as_mut().reset(started);
+                }
+            },
+        }
+    }
+    // Stopped by the clock, it is over, whatever arrived meanwhile.
+    let gives_way = next.is_some() && started.elapsed() < within;
+    // More than one, as for a script: a cancel that reaches the server
+    // between two of the count's statements stops nothing.
+    let mut pause = CANCEL_AGAIN;
+    loop {
+        send().await;
+        tokio::select! {
+            biased;
+            result = &mut counting => return (result, gives_way),
+            () = tokio::time::sleep(pause) => pause = longer(pause),
+        }
+    }
 }
 
 /// An `Open` as `run_open` runs it.
@@ -3835,6 +4289,23 @@ fn is_cancelled<T>(result: &Result<T, Error>) -> bool {
 /// `other`, the other part, whose run it shared.
 fn runs_again(stopped: bool, own: RequestId, other: RequestId, cancelled: &[RequestId]) -> bool {
     stopped && !cancelled.contains(&own) && cancelled.contains(&other)
+}
+
+/// The table `origin` names, described where a save would write it.
+async fn describe_result_table(
+    connection: &Connection,
+    origin: &TableOrigin,
+) -> Result<Box<(ResultTable, Option<Structure>)>, Error> {
+    let table = connection.result_table(origin).await?;
+    let written = match table.kind {
+        ObjectKind::Table => !table.apart,
+        ObjectKind::View | ObjectKind::MaterializedView => false,
+    };
+    if !written {
+        return Ok(Box::new((table, None)));
+    }
+    let structure = connection.describe(&table.object).await?;
+    Ok(Box::new((table, Some(structure))))
 }
 
 /// Readies the session to run `request` alone after the `Open` or the
@@ -4691,6 +5162,52 @@ mod tests {
         (dir, backend, session)
     }
 
+    /// Asks the session to name and describe the table `schema.name`.
+    fn describe_result_table(
+        backend: &mut Backend,
+        session: SessionId,
+        request: u64,
+        schema: &str,
+        name: &str,
+    ) -> Result<Box<(ResultTable, Option<Structure>)>, Error> {
+        backend.send(Command::DescribeResultTable {
+            session,
+            request: RequestId(request),
+            table: TableOrigin::Named(ObjectRef::new(schema, name)),
+        });
+        match backend.wait(WAIT) {
+            Some(Event::ResultTable {
+                request: answered,
+                result,
+                ..
+            }) if answered == RequestId(request) => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_results_table_is_named_and_described_where_a_save_writes_it() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let (users, structure) =
+            *describe_result_table(&mut backend, session, 2, "main", "users").unwrap();
+        assert_eq!(users.kind, ObjectKind::Table);
+        assert_eq!(
+            structure.and_then(|structure| structure.row_key()),
+            Some(vec!["id".to_owned()])
+        );
+        // A view is named, and not described.
+        let (view, structure) =
+            *describe_result_table(&mut backend, session, 3, "main", "active_users").unwrap();
+        assert_eq!((view.kind, structure), (ObjectKind::View, None));
+        assert!(describe_result_table(&mut backend, session, 4, "main", "gone").is_err());
+        // A table in another schema is apart: it is named, and not described.
+        let (temporary, structure) =
+            *describe_result_table(&mut backend, session, 5, "temp", "scratch").unwrap();
+        assert!(temporary.apart && structure.is_none());
+        // A session that is not connected answers an error.
+        assert!(describe_result_table(&mut backend, SessionId(99), 6, "main", "users").is_err());
+    }
+
     /// Waits until the session runs `request` (a script, or not): a Cancel
     /// for a request still queued skips it, and a Close ends the session
     /// before a queued request runs or answers.
@@ -5334,6 +5851,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&handle.running),
+                ask::Asks::new(Keyring::memory()),
                 outbox.clone(),
             ));
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -5569,6 +6087,19 @@ mod tests {
             assert_eq!(sent_at(&sent, start), [0]);
             assert!(lock(&running).skip.contains(&RequestId(3)));
         });
+    }
+
+    #[tokio::test]
+    async fn a_flush_waits_for_a_stored_command_still_running() {
+        let saves = Saves::default();
+        let running = saves.running();
+        let flushed = tokio::spawn(saves.clone().flushed());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!flushed.is_finished(), "flushed with a command running");
+        drop(running);
+        tokio::time::timeout(WAIT, flushed).await.unwrap().unwrap();
+        // Nothing running: at once.
+        tokio::time::timeout(WAIT, saves.flushed()).await.unwrap();
     }
 
     #[tokio::test]
@@ -5947,6 +6478,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&running),
+                ask::Asks::new(Keyring::memory()),
                 outbox,
             ));
             drop(queue);
@@ -6000,6 +6532,7 @@ mod tests {
             commands,
             stopped,
             Arc::clone(&handle.running),
+            ask::Asks::new(Keyring::memory()),
             outbox,
         ));
         (dir, handle, task)
@@ -6081,12 +6614,20 @@ mod tests {
         });
     }
 
+    // Keep the count pending until the test observes request 2 and aborts
+    // the session. If the interrupt arrives before SQLite starts counting,
+    // the runtime waits for the blocking query to finish on its own.
+    fn count_for_session_drop() -> RowQuery {
+        slow_count(1_000)
+    }
+
     #[test]
     fn a_session_that_is_dropped_answers_its_requests_and_is_disconnected() {
         let (outbox, received) = quiet_outbox();
         runtime().block_on(async {
             let (_dir, handle, task) =
-                session_with_two_requests(Running::default(), slow_count(100_000), outbox).await;
+                session_with_two_requests(Running::default(), count_for_session_drop(), outbox)
+                    .await;
             runs(&handle, RequestId(2)).await;
             task.abort();
             let ended = tokio::time::timeout(WAIT, task)
@@ -6103,7 +6644,8 @@ mod tests {
         let (outbox, received) = quiet_outbox();
         runtime().block_on(async {
             let (_dir, handle, task) =
-                session_with_two_requests(Running::default(), slow_count(100_000), outbox).await;
+                session_with_two_requests(Running::default(), count_for_session_drop(), outbox)
+                    .await;
             runs(&handle, RequestId(2)).await;
             // A Close, or the backend shutting down: no tab waits for this
             // session any more.
@@ -8011,6 +8553,158 @@ mod tests {
         assert!(printed.contains("RequestId(1)"), "{printed}");
     }
 
+    fn count_up_to(session: SessionId, request: u64, query: RowQuery, within: Duration) -> Command {
+        Command::CountUpTo {
+            session,
+            request: RequestId(request),
+            query,
+            most: 3,
+            within,
+        }
+    }
+
+    /// The next answer: its request, and what a count came to.
+    fn answered(backend: &mut Backend) -> (u64, Option<Result<tabletist_db::Counted, Error>>) {
+        match backend.wait(WAIT) {
+            Some(Event::CountedUpTo {
+                request, result, ..
+            }) => (request.0, Some(result)),
+            Some(Event::Count { request, .. } | Event::Rows { request, .. }) => (request.0, None),
+            other => panic!("expected an answer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_count_stops_at_its_most_rows_and_at_its_time() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        backend.send(count_up_to(session, 2, users, WAIT));
+        let more = tabletist_db::Counted {
+            rows: 3,
+            more: true,
+        };
+        assert_eq!(answered(&mut backend), (2, Some(Ok(more))));
+        let soon = Duration::from_millis(50);
+        backend.send(count_up_to(session, 3, slow_count(100_000), soon));
+        assert_eq!(
+            answered(&mut backend),
+            (3, Some(Err(Error::Timeout))),
+            "the clock's stop is no cancel"
+        );
+    }
+
+    /// Whatever is asked of the session goes before a count: one that runs
+    /// is stopped for it, and runs again after it, and one that waits goes
+    /// on waiting.
+    #[test]
+    fn a_count_gives_way_to_what_comes_after_it() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        let long = Duration::from_secs(2);
+        backend.send(count_up_to(session, 2, slow_count(100_000), long));
+        backend.send(count_up_to(session, 3, users.clone(), long));
+        // The first count is running by then.
+        assert!(backend.wait(Duration::from_millis(100)).is_none());
+        let started = std::time::Instant::now();
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(4),
+            query: users.clone(),
+        });
+        assert_eq!(answered(&mut backend), (4, None));
+        assert!(
+            started.elapsed() < Duration::from_millis(1_500),
+            "the page waited for the count"
+        );
+        // The count that gave way runs again, to its time, and then the
+        // other.
+        assert_eq!(answered(&mut backend), (2, Some(Err(Error::Timeout))));
+        assert_eq!(answered(&mut backend).0, 3);
+    }
+
+    /// A count that let a later request go first is still skipped when it
+    /// was cancelled meanwhile: the ids passed by do not forget it.
+    #[test]
+    fn a_cancelled_count_never_runs_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        backend.send(Command::CountRows {
+            session,
+            request: RequestId(2),
+            query: slow_count(400),
+        });
+        backend.send(count_up_to(session, 3, slow_count(100_000), WAIT));
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(3),
+        });
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(4),
+            query: users,
+        });
+        assert_eq!(answered(&mut backend), (2, None));
+        assert_eq!(answered(&mut backend), (4, None));
+        assert_eq!(answered(&mut backend), (3, Some(Err(Error::Cancelled))));
+    }
+
+    /// Runs `give_way` on a count that takes `takes`, with a page asked for
+    /// `after` it started. Returns what came of the count, whether it gave
+    /// way, how many cancels were sent, and when it was over.
+    async fn gives_way(takes: Duration, after: Duration) -> (bool, bool, u32, Duration) {
+        let (send, mut commands) = tokio_mpsc::unbounded_channel();
+        let (mut next, mut idle) = (None, VecDeque::new());
+        let sent = std::cell::Cell::new(0);
+        let stop = tokio::sync::Notify::new();
+        let counting = async {
+            tokio::select! {
+                () = tokio::time::sleep(takes) => Ok(tabletist_db::Counted { rows: 1, more: false }),
+                () = stop.notified() => Err(Error::Cancelled),
+            }
+        };
+        let cancel = || {
+            sent.set(sent.get() + 1);
+            stop.notify_one();
+            std::future::ready(())
+        };
+        let started = tokio::time::Instant::now();
+        let arrives = async {
+            tokio::time::sleep(after).await;
+            let _ = send.send(Command::ListSchemas {
+                session: SessionId(1),
+                request: RequestId(2),
+            });
+            std::future::pending::<()>().await;
+        };
+        let times = (Duration::from_secs(2), Duration::from_millis(300));
+        let waiting = (&mut commands, &mut next, &mut idle);
+        let (result, gave_way) = tokio::select! {
+            done = give_way(counting, cancel, times, waiting) => done,
+            () = arrives => unreachable!(),
+        };
+        (result.is_ok(), gave_way, sent.get(), started.elapsed())
+    }
+
+    /// A count that is about to end is cheaper to wait for than to cancel,
+    /// and one that has run for longer than that is stopped at once.
+    #[test]
+    fn a_count_gives_way_only_once_a_cancel_costs_less() {
+        let ms = Duration::from_millis;
+        let paused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        paused.block_on(async {
+            assert_eq!(gives_way(ms(200), ms(10)).await, (true, false, 0, ms(200)));
+            assert_eq!(gives_way(ms(900), ms(10)).await, (false, true, 1, ms(300)));
+            assert_eq!(gives_way(ms(900), ms(700)).await, (false, true, 1, ms(700)));
+            // Over its time, it does not run again, whatever waits.
+            let late = gives_way(ms(9_000), ms(5_000)).await;
+            assert_eq!(late, (false, false, 1, ms(2_000)));
+        });
+    }
+
     #[test]
     fn a_cancelled_queued_lookup_never_runs() {
         let (_dir, mut backend, session) = connected_as(Access::ReadOnly);
@@ -8479,6 +9173,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&handle.running),
+                ask::Asks::new(Keyring::memory()),
                 outbox,
             ));
             // The loop ends by itself: nobody closed the session.

@@ -1899,7 +1899,7 @@ pub fn taken_by(object: &ObjectRef, table: &Table<'_>) -> Vec<(Effect, Vec<RowQu
             // has no line.
             let own = names_table(table.dialect, &key.schema, &key.table, object);
             let own = if own { own_among(table, key, &rows) } else { 0 };
-            match pointing_at(table, key, &rows) {
+            match pointing_at(table.page, key, &rows) {
                 Some(queries) if queries.is_empty() => None,
                 Some(queries) => Some((effect, queries, own)),
                 // The page does not hold what the key points at: said
@@ -2003,7 +2003,7 @@ pub fn held_by(table: &Table<'_>, row: usize, error: &Error) -> Vec<(Holder, Row
             None => key.holds(),
         })
         .filter_map(|key| {
-            let mut queries = pointing_at(table, key, &[row])?;
+            let mut queries = pointing_at(table.page, key, &[row])?;
             let query = queries.pop().filter(|_| queries.is_empty())?;
             let values = query.filters.iter().map(|filter| filter.value.clone());
             let holder = Holder {
@@ -2033,13 +2033,17 @@ const MAX_ROW_COUNTS: usize = 100;
 /// and where a key counted row by row would take more than
 /// [`MAX_ROW_COUNTS`] counts; no count where every row holds a NULL
 /// there, which no row points at.
-fn pointing_at(table: &Table<'_>, key: &ReferencingKey, rows: &[usize]) -> Option<Vec<RowQuery>> {
+pub(crate) fn pointing_at(
+    page: &RowPage,
+    key: &ReferencingKey,
+    rows: &[usize],
+) -> Option<Vec<RowQuery>> {
     let object = ObjectRef::new(key.schema.clone(), key.table.clone());
     let places: Option<Vec<usize>> = key
         .ref_columns
         .iter()
         .map(|name| {
-            let mut columns = table.page.columns.iter();
+            let mut columns = page.columns.iter();
             columns.position(|column| column.name == *name)
         })
         .collect();
@@ -2049,7 +2053,7 @@ fn pointing_at(table: &Table<'_>, key: &ReferencingKey, rows: &[usize]) -> Optio
     let values: Vec<Vec<String>> = rows
         .iter()
         .filter_map(|&row| {
-            let held = table.page.rows.get(row)?;
+            let held = page.rows.get(row)?;
             places
                 .iter()
                 .map(|&col| held.get(col).filter(|value| !value.is_null()))
@@ -2607,6 +2611,9 @@ pub enum Note {
     /// The save wrote, and found these rows already deleted: each by its
     /// key (`id 9`), named before the save took them out of the page.
     AlreadyDeleted(Vec<String>),
+    /// Nothing was written: this many rows to delete no longer held what
+    /// was read of them ([`tabletist_db::WriteOutcome::Changed`]).
+    Changed(usize),
     /// What was written is not known: the connection was lost while
     /// saving, or the answer is about a row the save did not send.
     Lost,
@@ -3123,7 +3130,10 @@ pub fn change_set(
     // page's order.
     let mut deletes = Vec::new();
     for row in delete_order(object, table) {
-        deletes.push(RowDelete { key: key_of(row)? });
+        deletes.push(RowDelete {
+            key: key_of(row)?,
+            expected: None,
+        });
         sent.deletes.push(row);
     }
     (!rows.is_empty() || !inserts.is_empty() || !deletes.is_empty()).then(|| {
@@ -3848,6 +3858,7 @@ mod tests {
             changes.deletes,
             [tabletist_db::RowDelete {
                 key: vec![("id".to_owned(), Value::Int(2))],
+                expected: None,
             }]
         );
         assert_eq!(sent.deletes, [1]);
@@ -3950,6 +3961,7 @@ mod tests {
             rows: Vec::new(),
             deletes: vec![tabletist_db::RowDelete {
                 key: vec![("id".to_owned(), Value::Int(id))],
+                expected: None,
             }],
         };
         assert!(same_changes(&deleting(9), &deleting(9)));

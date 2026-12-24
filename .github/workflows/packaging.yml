@@ -6,10 +6,10 @@ name: Packaging
 # latest release and checks them. No signing here.
 on:
   pull_request:
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
   push:
     branches: [main]
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +22,7 @@ jobs:
   macos:
     name: macOS app and DMG
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -52,7 +52,7 @@ jobs:
   windows:
     name: Windows installer (${{ matrix.target }})
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -62,13 +62,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.target }}
       - uses: ilammy/msvc-dev-cmd@v1
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} --features console
       - name: No Visual C++ runtime needed
         shell: pwsh
         run: |
-          $imports = & dumpbin /dependents "target\${{ matrix.target }}\release\tabletist.exe" | Out-String
-          $runtime = $imports | Select-String -Pattern 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll'
-          if ($runtime) { throw "tabletist.exe imports an MSVC runtime:`n$runtime" }
+          foreach ($program in 'tabletist.exe', 'tabletist-console.exe') {
+            $imports = & dumpbin /dependents "target\${{ matrix.target }}\release\$program" | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin could not read $program" }
+            $runtime = $imports | Select-String -Pattern 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll'
+            if ($runtime) { throw "$program imports an MSVC runtime:`n$runtime" }
+          }
       # build.rs embeds both. Explorer, the installer's shortcuts and the Apps
       # list show the icon from the exe; Properties > Details shows the rest.
       - name: Icon and version details are embedded
@@ -118,6 +121,7 @@ jobs:
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc "/DVersion=0.0.0" "/DArch=$arch" `
             "/DBinary=$PWD\target\${{ matrix.target }}\release\tabletist.exe" `
+            "/DConsole=$PWD\target\${{ matrix.target }}\release\tabletist-console.exe" `
             "/DOutputDir=$PWD\dist" packaging\windows\tabletist.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The winget manifests for this installer, so the install below checks
@@ -183,6 +187,19 @@ jobs:
           # A GUI program: check the exit code, there is no console output.
           $run = Start-Process "$app\tabletist.exe" -ArgumentList '--version' -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "tabletist --version exited $($run.ExitCode)" }
+          # The console program beside it, which a console runs first for
+          # `tabletist`: it writes here, and its exit code is the command's.
+          $said = & "$app\tabletist.com" --version
+          if ($LASTEXITCODE -ne 0) { throw "tabletist.com --version exited $LASTEXITCODE" }
+          if ($said -notmatch '^tabletist [0-9]') { throw "tabletist.com --version said $said" }
+          # `tabletist` without its extension is the console program.
+          $found = (Get-Command "$app\tabletist").Source
+          if ($found -notlike '*\tabletist.com') { throw "tabletist runs $found" }
+          & "$app\tabletist.com" connections --format json --endpoint "$env:TEMP\no-tabletist-here" 2>$null
+          if ($LASTEXITCODE -ne 3) { throw "tabletist.com connections without the app exited $LASTEXITCODE" }
+          # The step ends with the last native command's exit code: that 3
+          # was the one asked for.
+          $global:LASTEXITCODE = 0
           $marker = "$app\tabletist-installer.txt"
           if (-not (Test-Path $marker)) { throw "no installer marker" }
           $text = (Get-Content $marker -Raw).Trim()
@@ -223,6 +240,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev desktop-file-utils fuse3
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Check that the Linux binary uses packed relative relocations
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: readelf -d "target/${{ matrix.target }}/release/tabletist" | grep -F '(RELR)'
       - name: AppImage
         run: |
           mkdir -p dist
@@ -237,10 +257,14 @@ jobs:
           test -f squashfs-root/.DirIcon
           grep -x 'X-AppImage-Version=0.0.0-dev' squashfs-root/dev.tabletist.Tabletist.desktop
 
+  # Off until there is an AUR account: without AUR_SSH_KEY the release
+  # publishes nothing to the AUR, and this hour-long build would only guard
+  # packages no one can install. Remove the `if` when the key is set.
   arch:
     name: AUR packages
+    if: false
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     container: archlinux:base-devel
     steps:
       # makepkg checks the package's runtime dependencies are installed.
@@ -276,7 +300,7 @@ jobs:
   rpm:
     name: Fedora rpm
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 130
     container: fedora:latest
     steps:
       - run: dnf install -y git sudo rpm-build 'dnf-command(builddep)'
@@ -331,7 +355,7 @@ jobs:
   homebrew-formula:
     name: Homebrew formula (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

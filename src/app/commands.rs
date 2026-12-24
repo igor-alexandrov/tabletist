@@ -80,7 +80,7 @@ impl Scripts {
 /// review, which the key shows and hides by turns; and its Agents shows
 /// the Agents tab, which the key does but where History has an agent's
 /// statement picked (there it shows that call).
-pub const RUNNABLE: [Command; 32] = [
+pub const RUNNABLE: [Command; 34] = [
     Command::NewSqlTab,
     Command::SwitchDatabase,
     Command::ShowAgents,
@@ -100,6 +100,7 @@ pub const RUNNABLE: [Command; 32] = [
     Command::SmallerText,
     Command::DefaultTextSize,
     Command::CloseTab,
+    Command::ReopenClosedTab,
     Command::NextTab,
     Command::PreviousTab,
     Command::FilterBar,
@@ -109,6 +110,7 @@ pub const RUNNABLE: [Command; 32] = [
     Command::DiscardChanges,
     Command::RunAll,
     Command::Format,
+    Command::AskAi,
     Command::ToggleSqlMode,
     Command::CancelQuery,
     Command::Export,
@@ -269,6 +271,15 @@ impl App {
                     vec![Action::CloseTab { tab, id }],
                 )
             }
+            // The last one closed, where one is left to bring back.
+            Command::ReopenClosedTab => {
+                let closed = &workspace.closed[workspace.last_closed()?];
+                (
+                    msgid("Reopen closed tab"),
+                    About::Tab(closed.name()),
+                    vec![Action::ReopenClosedTab(tab)],
+                )
+            }
             Command::NextTab | Command::PreviousTab => {
                 if workspace.tabs.len() < 2 {
                     return None;
@@ -359,6 +370,16 @@ impl App {
                     sql_tab: sql.id,
                 };
                 (msgid("Format SQL"), in_front()?, vec![format])
+            }
+            // Where the assistant is on and the connection has SQL: the
+            // field opens under the editor in front.
+            Command::AskAi => {
+                let sql = sql.filter(|_| super::ask::offered(&self.settings, workspace))?;
+                let ask = Action::AskAi {
+                    tab,
+                    sql_tab: sql.id,
+                };
+                (msgid("Ask AI"), in_front()?, vec![ask])
             }
             Command::ToggleSqlMode => {
                 let sql = sql.filter(|_| workspace.sql_writes().is_ok())?;

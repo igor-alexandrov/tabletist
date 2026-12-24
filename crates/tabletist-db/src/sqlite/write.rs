@@ -8,9 +8,9 @@ use rusqlite::types::ValueRef;
 use super::{end_transaction, from_sqlite, map_error};
 use crate::dialect::{InsertStatement, RowDeletion, RowUpdate};
 use crate::write::{
-    Applied, RELEASE, ROLLBACK_TO, SAVEPOINT, Stored, changed_since_loaded, conflicts_of,
-    deleted_instead, key_spelled_otherwise, more_than_one, named_twice, not_read_back, not_stopped,
-    read_by, same_row_twice, spelled_otherwise,
+    Applied, RELEASE, ROLLBACK_TO, SAVEPOINT, Stored, changed_deletes, changed_since_loaded,
+    conflicts_of, deleted_instead, key_spelled_otherwise, more_than_one, named_twice,
+    not_read_back, not_stopped, read_by, same_row_twice, spelled_otherwise,
 };
 use crate::{
     ChangeSet, Dialect, Error, ObjectRef, Result, RowChange, RowDelete, Sql, StopFlag, Value,
@@ -191,6 +191,39 @@ fn unreadable<'a>(change: &'a RowChange, columns: &[String], server: &Found) -> 
                 .iter()
                 .position(|column| column == name)
                 .is_some_and(|index| server.inexact.contains(&index))
+        })
+}
+
+/// Why `delete`'s row cannot be compared with what it expects, where a
+/// value on either side is text that was not UTF-8: [`unreadable`] for a
+/// row to delete, which compares its `expected` columns. Such bytes read
+/// as U+FFFD, whatever they are. In the row `server`, the save knows it
+/// read them so; in what a result showed, a U+FFFD may stand for any
+/// bytes the run read, and the row is not known to hold them even where
+/// it now holds that very character.
+fn unread_expected(delete: &RowDelete, columns: &[String], server: &Found) -> Option<String> {
+    delete
+        .expected
+        .iter()
+        .flatten()
+        .find_map(|(name, expected)| {
+            let stored = columns
+                .iter()
+                .position(|column| column == name)
+                .is_some_and(|index| server.inexact.contains(&index));
+            if stored {
+                return Some(format!(
+                    "{name} holds text that is not UTF-8, so the save cannot tell whether the \
+                     row changed since it was read"
+                ));
+            }
+            let shown = matches!(expected, Value::Text(text) if text.contains('\u{FFFD}'));
+            shown.then(|| {
+                format!(
+                    "{name} was shown with a character that stands for bytes that are not \
+                     UTF-8, so the save cannot tell whether the row changed since it was read"
+                )
+            })
         })
 }
 
@@ -480,13 +513,14 @@ fn apply(
     // ends the save before it changes anything. `None` is a row that is
     // already gone.
     let mut doomed = Vec::with_capacity(changes.deletes.len());
-    for delete in &changes.deletes {
+    for (place, delete) in changes.deletes.iter().enumerate() {
         let select = dialect.select_row(&changes.object, &delete.key, true);
         not_stopped(stop)?;
         let (columns, mut found) = read(connection, &select)?;
         if let Some((name, _)) = delete
             .key
             .iter()
+            .chain(delete.expected.iter().flatten())
             .find(|(name, _)| reads_as_several(name, &columns))
         {
             return Err(Error::query(format!(
@@ -503,7 +537,20 @@ fn apply(
         if found.len() > 1 {
             return Err(more_than_one());
         }
-        doomed.push(found.pop().map(|server| server.values));
+        let server = found.pop();
+        // A failure, not a changed row: bytes that are not UTF-8 read
+        // alike whatever they are, so whether the row still holds what the
+        // result showed is not known.
+        if let Some(why) = server
+            .as_ref()
+            .and_then(|server| unread_expected(delete, &columns, server))
+        {
+            return Ok(Applied::FailedDelete {
+                delete: place,
+                error: Error::query(why),
+            });
+        }
+        doomed.push(server.map(|server| server.values));
         names = columns;
     }
     // Before a conflict is answered too: a set that names a row twice is
@@ -514,6 +561,13 @@ fn apply(
     }
     if !conflicts.is_empty() {
         return Ok(Applied::Conflicts(conflicts_of(conflicts, rows_read)));
+    }
+    // A result's rows to delete, compared with what it showed, now that
+    // every row is read and locked and before anything is written. A row
+    // already gone is not compared: it is said gone, as ever.
+    let changed = changed_deletes(changes, &names, &doomed)?;
+    if !changed.is_empty() {
+        return Ok(Applied::Changed { deletes: changed });
     }
     // The new rows, before any row is changed: the order a review shows
     // them in. `RETURNING *` gives each as its `INSERT` left it.

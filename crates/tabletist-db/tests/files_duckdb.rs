@@ -127,7 +127,10 @@ async fn a_keyed_table_is_found_by_its_key_and_saved_in_place() {
     changes
         .rows
         .push(change(by_id(2), "quantity", "INTEGER", quantity, "5"));
-    changes.deletes.push(RowDelete { key: by_id(3) });
+    changes.deletes.push(RowDelete {
+        key: by_id(3),
+        expected: None,
+    });
     changes.inserts.push(RowInsert {
         set: ["id", "order_id", "book_id", "quantity", "price"]
             .iter()
@@ -183,6 +186,7 @@ async fn a_table_with_no_key_is_found_by_rowid_and_read_again_after_a_save() {
     let mut changes = set("book_covers");
     changes.deletes.push(RowDelete {
         key: at(&before, 0),
+        expected: None,
     });
     changes
         .rows
@@ -200,6 +204,7 @@ async fn a_table_with_no_key_is_found_by_rowid_and_read_again_after_a_save() {
     let mut again = set("book_covers");
     again.deletes.push(RowDelete {
         key: at(&before, 2),
+        expected: None,
     });
     let error = save(&connection, &again).await.unwrap_err();
     assert_eq!(
@@ -275,6 +280,7 @@ async fn a_table_with_a_column_named_rowid_is_not_found_by_it() {
             (FILE_POSITION.to_owned(), Value::Int(7)),
             (FILE_COPY.to_owned(), Value::Int(1)),
         ],
+        expected: None,
     });
     assert!(save(&connection, &changes).await.is_err());
     drop(connection);
@@ -310,8 +316,32 @@ async fn a_change_found_by_other_than_the_key_is_not_saved() {
     let mut changes = set("order_items");
     changes.deletes.push(RowDelete {
         key: vec![("order_id".to_owned(), order)],
+        expected: None,
     });
     assert!(save(&connection, &changes).await.is_err());
+    assert_eq!(page(&connection, "order_items").await.rows.len(), 40);
+}
+
+/// Only a SQL editor's result sends what a row to delete must still hold,
+/// and a Files connection's results offer no deleting: such a save is
+/// refused before anything is sent, rather than deleting the row however
+/// it stands.
+#[tokio::test]
+async fn a_row_to_delete_that_expects_values_is_refused() {
+    let (connection, _dir) = editable().await;
+    let mut changes = set("order_items");
+    changes.deletes.push(RowDelete {
+        key: by_id(3),
+        expected: Some(vec![
+            ("id".to_owned(), Value::Int(3)),
+            ("quantity".to_owned(), Value::Int(1)),
+        ]),
+    });
+    let refused = save(&connection, &changes).await;
+    assert!(
+        matches!(&refused, Err(Error::Unsupported(what)) if what.contains("Files")),
+        "{refused:?}"
+    );
     assert_eq!(page(&connection, "order_items").await.rows.len(), 40);
 }
 
@@ -330,6 +360,7 @@ async fn a_page_read_before_the_file_was_closed_is_not_saved_after() {
     let mut changes = set("book_covers");
     changes.deletes.push(RowDelete {
         key: at(&before, 1),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
@@ -374,7 +405,10 @@ async fn on_windows_a_file_another_session_has_open_is_not_written() {
     let reader = open(dir.path(), Access::ReadOnly).await;
     page(&reader, "order_items").await;
     let mut changes = set("order_items");
-    changes.deletes.push(RowDelete { key: by_id(1) });
+    changes.deletes.push(RowDelete {
+        key: by_id(1),
+        expected: None,
+    });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
         unsaved(&error),
@@ -466,7 +500,10 @@ async fn a_session_that_reads_saves_nothing() {
     tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
     let connection = open(dir.path(), Access::ReadOnly).await;
     let mut changes = set("order_items");
-    changes.deletes.push(RowDelete { key: by_id(1) });
+    changes.deletes.push(RowDelete {
+        key: by_id(1),
+        expected: None,
+    });
     assert_eq!(
         save(&connection, &changes).await.unwrap_err(),
         Error::ReadOnly
@@ -493,7 +530,10 @@ async fn a_file_replaced_on_disk_is_not_written() {
     std::fs::rename(&theirs, dir.path().join("bookshop.duckdb")).unwrap();
     let replaced = std::fs::read(dir.path().join("bookshop.duckdb")).unwrap();
     let mut changes = set("order_items");
-    changes.deletes.push(RowDelete { key: by_id(1) });
+    changes.deletes.push(RowDelete {
+        key: by_id(1),
+        expected: None,
+    });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
         unsaved(&error),
@@ -520,7 +560,10 @@ async fn a_file_its_owner_may_not_write_is_not_written() {
     let path = dir.path().join("bookshop.duckdb");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
     let mut changes = set("order_items");
-    changes.deletes.push(RowDelete { key: by_id(1) });
+    changes.deletes.push(RowDelete {
+        key: by_id(1),
+        expected: None,
+    });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
         unsaved(&error),
@@ -566,7 +609,10 @@ async fn a_file_another_program_has_open_is_not_written() {
     // The test runner writes its own words on the line before it.
     assert!(said.any(|line| line.unwrap().ends_with("held")));
     let mut changes = set("order_items");
-    changes.deletes.push(RowDelete { key: by_id(1) });
+    changes.deletes.push(RowDelete {
+        key: by_id(1),
+        expected: None,
+    });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
         unsaved(&error),

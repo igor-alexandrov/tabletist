@@ -108,11 +108,10 @@ fn the_pane_lists_every_row_of_the_look_with_its_defaults() {
     for said in [
         "Find any object, Global, Command P",
         "History, Global, Command Y",
-        // A command nothing answers yet keeps its keys, and says so.
-        "Reopen closed tabs, Global, Shift Command T, not built yet",
+        "Reopen closed tabs, Global, Shift Command T",
         "New SQL editor tab, Global, Command T",
         "Format SQL or JSON, Editor, Shift Command F",
-        "Explain analyze, Editor, Option Command E, not built yet",
+        "Explain analyze, Editor, Option Command E",
         // No key, and one can be given.
         "Compare with previous run, Editor, not set, not built yet",
         "Switch database, Global, not set",
@@ -245,7 +244,7 @@ fn swap_moves_the_keys_both_ways_and_cancel_and_esc_change_nothing() {
     assert!(
         listed
             .iter()
-            .any(|row| row == "Explain analyze, Editor, not set, changed, not built yet")
+            .any(|row| row == "Explain analyze, Editor, not set, changed")
     );
     assert!(
         listed.iter().any(|row| row
@@ -384,13 +383,17 @@ fn the_search_finds_keys_typed() {
 }
 
 /// Test 9: the search lists the rows a name or a group names, a chord
-/// pressed in it the rows it is a key of in every scope, and Changed the
-/// changed rows alone, its count in its name.
+/// pressed in it the rows it is a key of in every scope, and Changed, the
+/// switch's first segment, the changed rows alone, its count in its name.
 #[test]
 fn the_search_and_changed_cut_the_list() {
     let mut harness = keyboard(Look::macos());
-    // No changes: Changed says so.
+    // No changes: Changed says so, and stands first, before All.
     assert!(harness.has("Changed, none"));
+    let tree = harness.settle();
+    let changed = crate::testing::bounds(&tree, "Changed, none", Role::RadioButton).unwrap();
+    let all = crate::testing::bounds(&tree, "All", Role::RadioButton).unwrap();
+    assert!(changed.right() <= all.left(), "{changed:?} {all:?}");
     harness.click("Changed, none");
     assert!(harness.has("No shortcuts changed"));
     harness.click("All");
@@ -401,15 +404,34 @@ fn the_search_and_changed_cut_the_list() {
     assert_eq!(
         listed,
         [
-            "Explain analyze, Editor, Option Command E, not built yet",
-            "Explain, Editor, Command E, not built yet",
+            "Explain analyze, Editor, Option Command E",
+            "Explain, Editor, Command E",
         ]
     );
     // By a group's name.
     harness
         .app
         .apply(Action::KeyboardSearch("ai assistant".into()));
-    assert!(rows(&mut harness).iter().all(|row| row.contains("AI")));
+    let mut ai = rows(&mut harness);
+    ai.sort();
+    assert_eq!(
+        ai,
+        [
+            "Accept AI and run, Editor, Command Return",
+            "Accept AI, Editor, Tab",
+            "Add the highlighted table, Prompt, Return",
+            "Ask AI, Editor, Command K",
+            "Close the tables to add, Prompt, Escape",
+            "Discard AI, Editor, Escape",
+            "Drop the question, Prompt, Escape",
+            "Next reading, Prompt, Down Arrow",
+            "Next table to add, Prompt, Down Arrow",
+            "Pick the reading, Prompt, Return",
+            "Previous reading, Prompt, Up Arrow",
+            "Previous table to add, Prompt, Up Arrow",
+            "What is sent?, Editor, Command G",
+        ]
+    );
     harness.app.apply(Action::KeyboardSearch(String::new()));
     // By a chord pressed in the field: ⌘N is two rows'.
     harness.ctx.memory_mut(|memory| {
@@ -432,7 +454,8 @@ fn the_search_and_changed_cut_the_list() {
     // Changed lists the changed rows, and counts them.
     harness.click(&caps("Format SQL or JSON", "Shift Command F"));
     harness.press(Key::F5, Modifiers::NONE);
-    harness.click("Changed, 1");
+    // The segment: the nav's Settings › Changed has its name too.
+    harness.click_as("Changed, 1", Role::RadioButton);
     assert_eq!(
         rows(&mut harness),
         ["Format SQL or JSON, Editor, F5, changed"]
@@ -474,9 +497,7 @@ fn cursor_on(harness: &mut Harness, on: Row) {
 
 /// Frames until a key of several is over its wait.
 fn wait_out(harness: &mut Harness) {
-    for _ in 0..60 {
-        harness.frame(Vec::new());
-    }
+    harness.frame_after(1.0, Vec::new());
     harness.settle();
 }
 
@@ -485,9 +506,11 @@ fn wait_out(harness: &mut Harness) {
 #[test]
 fn a_command_not_built_yet_is_marked_after_its_name() {
     let mut harness = keyboard(Look::macos());
-    harness.app.apply(Action::KeyboardSearch("ask ai".into()));
+    harness
+        .app
+        .apply(Action::KeyboardSearch("go to line".into()));
     harness.settle();
-    let name = harness.painted_rect("Ask AI").expect("Ask AI");
+    let name = harness.painted_rect("Go to line").expect("Go to line");
     let note = harness.painted_rect("Not built yet").expect("the note");
     // The row's scope, not the Editor pane's name in the sidebar.
     let scope = harness
@@ -504,9 +527,11 @@ fn a_command_not_built_yet_is_marked_after_its_name() {
     assert!(harness.painted_rect("Not built yet").is_none());
 
     let mut harness = keyboard(Look::omarchy());
-    harness.app.apply(Action::KeyboardSearch("ask ai".into()));
+    harness
+        .app
+        .apply(Action::KeyboardSearch("go to line".into()));
     harness.settle();
-    let name = harness.painted_rect("ask ai").expect("ask ai");
+    let name = harness.painted_rect("go to line").expect("go to line");
     let note = harness.painted_rect("not built yet").expect("the note");
     assert!(name.right() < note.left());
 }
@@ -521,7 +546,8 @@ fn omarchy_lists_its_rows_by_group_with_its_keys() {
         "find any object, global, ctrl+p",
         "history, global, :history",
         "new sql editor tab, global, ctrl+t",
-        "reopen closed tabs, start, u, not built yet",
+        "reopen closed tabs, global, ctrl+shift+t",
+        "reopen closed tabs, start, u",
         "delete row, grid, dd",
         "save changes, grid, :w or ctrl+s",
     ] {
@@ -738,7 +764,7 @@ fn the_keys_lines_never_change_the_settings() {
             assert_ne!(*path, harness.app.dirs.settings_file());
             assert!(text.contains("# [keys.grid]\n"));
             assert!(text.contains("# \"dd\" = \"delete_row\"\n"));
-            assert!(text.contains("# \"ctrl+k\" = \"ask_ai\"  # not built yet\n"));
+            assert!(text.contains("# \"ctrl+k\" = \"ask_ai\"\n"));
         }
         other => panic!("{other:?}"),
     }
@@ -768,7 +794,7 @@ fn the_cheat_sheet_lists_the_groups_with_their_keys_as_the_look_writes_them() {
     assert!(sheet.contains("| Format SQL or JSON | Editor | F5 (changed) |\n"));
     assert!(sheet.contains("| Find any object | Global | ⌘P |\n"));
     assert!(sheet.contains("| Compare with previous run (not built yet) | Editor | Not set |\n"));
-    assert!(sheet.contains("| Ask AI (not built yet) | Editor | ⌘K |\n"));
+    assert!(sheet.contains("| Ask AI | Editor | ⌘K |\n"));
     let omarchy = crate::app::cheat_sheet(&crate::keymap::Keymap::default(), Layout::Omarchy);
     assert!(omarchy.contains("| Delete row | grid | dd |\n"));
     assert!(omarchy.contains("\n## edit\n"));

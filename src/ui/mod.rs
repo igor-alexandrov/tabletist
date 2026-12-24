@@ -4,19 +4,42 @@
 //! their own state (`password_prompt`, `filter_bar`).
 
 pub mod about;
+pub mod access_review;
 pub mod agent_access;
 pub mod agents;
+pub mod ask;
+pub mod notes;
+pub mod proposals;
+pub mod propose_confirm;
+pub mod queries;
 // Where agents can reach the app: elsewhere nothing of them shows, which
 // the last test of `agents` holds.
 #[cfg(test)]
 #[cfg(any(unix, windows))]
 mod agents_tests;
+#[cfg(test)]
+mod proposals_tests;
+// Proposed changes end to end, through the program and the app's own
+// endpoint, which only these systems have.
+#[cfg(test)]
+#[cfg(any(unix, windows))]
+mod proposals_live_tests;
+#[cfg(test)]
+mod propose_grant_tests;
 // Settings › Agents, which is listed where agents can reach the app.
+#[cfg(test)]
+mod access_review_tests;
 #[cfg(test)]
 #[cfg(any(unix, windows))]
 mod agent_settings_tests;
 #[cfg(test)]
 mod appearance_settings_tests;
+#[cfg(test)]
+mod ask_notes_tests;
+#[cfg(test)]
+mod ask_tests;
+#[cfg(test)]
+mod assistant_settings_tests;
 pub mod attach_list;
 #[cfg(test)]
 mod attached_tests;
@@ -28,6 +51,10 @@ pub mod calendar;
 mod calendar_tests;
 pub mod cancel_export;
 pub mod cell_editor;
+#[cfg(test)]
+mod changed_settings_tests;
+#[cfg(test)]
+mod closed_tab_tests;
 #[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
@@ -66,6 +93,12 @@ mod env_tests;
 pub mod every_row_prompt;
 #[cfg(test)]
 mod every_row_tests;
+pub mod explain_ask;
+#[cfg(test)]
+mod explain_ask_tests;
+pub mod explain_button;
+#[cfg(test)]
+mod explain_button_tests;
 pub mod export;
 #[cfg(test)]
 mod export_path_tests;
@@ -84,6 +117,8 @@ mod files_edit_tests;
 #[cfg(test)]
 mod files_tests;
 pub mod filter_bar;
+#[cfg(test)]
+mod filter_by_tests;
 pub mod focus;
 #[cfg(test)]
 mod format_settings_tests;
@@ -104,6 +139,9 @@ pub mod history;
 #[cfg(test)]
 mod history_tests;
 pub mod host_key_prompt;
+pub mod id_time;
+#[cfg(test)]
+mod id_time_tests;
 #[cfg(test)]
 mod indent_settings_tests;
 #[cfg(test)]
@@ -132,6 +170,10 @@ pub mod menu;
 pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
+#[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
+mod null_block_tests;
 pub mod object_tabs;
 pub mod pane_hints;
 #[cfg(test)]
@@ -145,8 +187,13 @@ pub mod password_prompt;
 pub mod path_list;
 pub mod pending_bar;
 pub mod picker;
+pub mod plan_view;
+#[cfg(test)]
+mod plan_view_tests;
 #[cfg(test)]
 mod preview_settings_tests;
+#[cfg(test)]
+mod queries_tests;
 pub mod quick_open;
 #[cfg(test)]
 mod quick_open_tests;
@@ -155,6 +202,9 @@ mod reading_csv_tests;
 pub mod redis;
 #[cfg(test)]
 mod redis_tests;
+pub mod references;
+#[cfg(test)]
+mod references_tests;
 pub mod review;
 pub mod row_form;
 pub mod row_panel;
@@ -167,9 +217,12 @@ pub mod settings;
 mod settings_access_tests;
 pub mod sidebar;
 #[cfg(test)]
+mod sidebar_find_tests;
+#[cfg(test)]
 mod source_names_tests;
 pub mod sql_complete;
 pub mod sql_editor;
+pub mod sql_gaps;
 pub mod sql_results;
 pub mod sql_text;
 pub mod start;
@@ -185,6 +238,9 @@ mod text_settings_tests;
 #[cfg(test)]
 mod theme_settings_tests;
 pub mod toast;
+pub mod totals;
+#[cfg(test)]
+mod totals_tests;
 #[cfg(test)]
 mod tree_groups_tests;
 #[cfg(test)]
@@ -235,6 +291,8 @@ impl Paint {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    // A proposal's review no frame drew since the last holds no rows.
+    proposals::release_unshown(ui.ctx());
     // What the app's last actions copied and said: the clipboard and the
     // toast are the frame's.
     if let Some(text) = app.to_clipboard.take() {
@@ -250,6 +308,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The Copy as menu's keys, before any view reads them.
     if let Some(Dialog::CopyAs(open)) = &app.dialog {
         let asked = copy_as::keys(ui.ctx(), Paint::of(app), open);
+        app.actions.extend(asked);
+    }
+    // And the Explain menu's.
+    if let Some(Dialog::ExplainMenu(open)) = &app.dialog {
+        let asked = explain_button::keys(ui.ctx(), Paint::of(app), open);
         app.actions.extend(asked);
     }
     // And the `:export cancel` picker's.
@@ -344,6 +407,52 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         about::fold(ui.ctx());
     }
+    if let Some(Dialog::QueryDetails(form)) = &mut app.dialog {
+        let asked = queries::details(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::RunQuery(form)) = &mut app.dialog {
+        let asked = queries::run_form(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::PublishQuery(review)) = &mut app.dialog {
+        let asked = queries::publish_review(&ui.ctx().clone(), paint, review);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::QueryConflict(conflict)) = &app.dialog {
+        let asked = queries::conflict(&ui.ctx().clone(), paint, conflict);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::DeleteQuery(asked)) = &app.dialog {
+        let asked = queries::delete(&ui.ctx().clone(), paint, asked);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::Describe(form)) = &mut app.dialog {
+        let asked = notes::describe(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ShareDescription(form)) = &mut app.dialog {
+        let asked = notes::share(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if matches!(app.dialog, Some(Dialog::AccessReview)) {
+        let held = app.held_shown();
+        let pinned = app.review_connections();
+        let proposals = app.proposals_held();
+        let asked = access_review::show(
+            &ui.ctx().clone(),
+            paint,
+            &held,
+            &pinned,
+            &app.approvals.record,
+            &proposals,
+        );
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ConfirmProposals(confirm)) = &app.dialog {
+        let asked = propose_confirm::show(&ui.ctx().clone(), paint, confirm);
+        app.actions.extend(asked);
+    }
     settings::show(app, &ui.ctx().clone());
     if let Some(Dialog::Leave(prompt)) = &app.dialog {
         let asked = write_prompts::leave(&ui.ctx().clone(), paint, prompt);
@@ -360,6 +469,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .and_then(|workspace| workspace.sql_tab(prompt.id))
             .is_some();
         let asked = every_row_prompt::show(&ui.ctx().clone(), paint, prompt, editor_open);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ExplainWrite(ask)) = &app.dialog {
+        let editor_open = app
+            .workspace(ask.tab)
+            .and_then(|workspace| workspace.sql_tab(ask.id))
+            .is_some();
+        let asked = explain_ask::show(&ui.ctx().clone(), paint, ask, editor_open);
         app.actions.extend(asked);
     }
     if let Some(Dialog::Conflict(prompt)) = &mut app.dialog {
@@ -387,6 +504,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.extend(asked);
     } else {
         copy_as::fold(ui.ctx());
+    }
+    if let Some(Dialog::ExplainMenu(open)) = &app.dialog {
+        let asked = explain_button::show_menu(&ui.ctx().clone(), paint, open, app.explain);
+        app.actions.extend(asked);
     }
     let said = app.export_said.take();
     if let Some(Dialog::Export(sheet)) = &app.dialog {
@@ -544,7 +665,7 @@ fn agents_held(
                     .label(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::button(ui, &keep, &look).clicked() {
-                        actions.push(Action::KeepAgentChanges(held.clone()));
+                        actions.push(Action::KeepAgentChangesFromBar(held.clone()));
                     }
                     if widgets::button(ui, &back, &look).clicked() {
                         actions.push(Action::PutBackAgentChanges(held.clone()));
@@ -579,15 +700,35 @@ pub fn agents_held_said(
         .iter()
         .map(|raise| match raise {
             Raised::Server => {
-                crate::i18n::gettext(locale, "the agent server was turned on").into_owned()
+                crate::i18n::gettext(locale, "programmatic access was turned on").into_owned()
             }
-            Raised::Access { id, .. } => {
+            Raised::Access { id, to } => {
                 let name = called(id);
-                crate::i18n::gettext(locale, "agents may read {name}").replace("{name}", &name)
+                let words = match to {
+                    crate::connections::AgentAccess::Published => crate::i18n::gettext(
+                        locale,
+                        "programs may run the published queries of {name}",
+                    ),
+                    crate::connections::AgentAccess::Read
+                    | crate::connections::AgentAccess::Off => {
+                        crate::i18n::gettext(locale, "agents may read {name}")
+                    }
+                };
+                words.replace("{name}", &name)
             }
             Raised::Tables { id, .. } | Raised::Masked { id, .. } => {
                 let name = called(id);
                 crate::i18n::gettext(locale, "agents may read more of {name}")
+                    .replace("{name}", &name)
+            }
+            Raised::Target { id } => {
+                let name = called(id);
+                crate::i18n::gettext(locale, "{name} reaches another database or server")
+                    .replace("{name}", &name)
+            }
+            Raised::Limits { id, .. } => {
+                let name = called(id);
+                crate::i18n::gettext(locale, "programs may take more rows or time on {name}")
                     .replace("{name}", &name)
             }
         })
@@ -717,7 +858,7 @@ mod tests {
                         let filter = node.role() == egui::accesskit::Role::TextInput
                             && node.placeholder() == Some("filter objects");
                         let find = node.role() == egui::accesskit::Role::Button
-                            && node.label() == Some("Find any object…");
+                            && node.label() == Some("Find any object");
                         filter || find
                     }),
                     "the sidebar filter is missing in {} at {size:?}",
@@ -1636,10 +1777,7 @@ value_tags   = true
             } else {
                 &["cc, s", ":e!", "Leave the editor and keep the edit"]
             };
-            for text in others
-                .iter()
-                .chain(&["Rollback", "Paste as new rows", "Ask AI"])
-            {
+            for text in others.iter().chain(&["Rollback", "Paste as new rows"]) {
                 assert!(!shown(text), "{}: {text} is listed", look.name);
             }
         }
@@ -1762,7 +1900,7 @@ value_tags   = true
             for text in [
                 "STARTUP",
                 "Restore tabs and filters",
-                "Per connection, including sort and hidden columns",
+                "Per connection: sort, hidden columns, SQL scripts",
             ] {
                 assert!(harness.has(text), "{text}");
             }
@@ -3439,7 +3577,9 @@ value_tags   = true
         let mut harness = Harness::new();
         harness.set_look(Look::omarchy());
         let tab = with_page(&mut harness);
-        // Opening from the sidebar leaves the keys with the tree.
+        // Opening from the sidebar gives the rows the keys; ctrl+h goes
+        // back to the tree.
+        harness.press(Key::H, Modifiers::CTRL);
         assert_eq!(
             harness.app.workspace(tab).unwrap().pane,
             crate::model::Pane::Tree
@@ -3456,6 +3596,8 @@ value_tags   = true
         let mut harness = Harness::new();
         harness.set_look(Look::omarchy());
         let tab = with_page(&mut harness);
+        // Opening from the sidebar gave the rows the keys: back to the tree.
+        harness.press(Key::H, Modifiers::CTRL);
         let flat = |harness: &Harness| harness.app.workspace(tab).unwrap().tree.flat;
         let before = flat(&harness);
         type_key(&mut harness, Key::T, "t");
@@ -5437,8 +5579,8 @@ value_tags   = true
         tab
     }
 
-    /// Gives the grid the arrow keys, as clicking into it does (opening a
-    /// table from the sidebar leaves them with the tree).
+    /// Gives the grid the arrow keys, as clicking into it or opening a
+    /// table from the sidebar does.
     fn focus_grid(harness: &mut Harness, tab: crate::model::ConnTabId) {
         harness.app.workspace_mut(tab).unwrap().pane = crate::model::Pane::Grid;
     }
@@ -5455,7 +5597,7 @@ value_tags   = true
 
     /// Opens a SQL editor in `tab`, runs `SELECT 1` in it and answers with
     /// `outcome`.
-    fn with_sql_outcome(
+    pub(super) fn with_sql_outcome(
         harness: &mut Harness,
         tab: crate::model::ConnTabId,
         outcome: tabletist_db::StatementOutcome,
@@ -5759,8 +5901,11 @@ value_tags   = true
         let (mut harness, tab) = tree_harness();
         let id = with_sql_result(&mut harness, tab, 3);
         harness.press(Key::Escape, Modifiers::NONE);
-        // A table opened from the tree leaves the arrows there.
+        // A table opened from the tree takes the arrows; the person gives
+        // them back to the tree, and a click on the editor's tab leaves
+        // them there.
         harness.click("users");
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.click("Query 1 tab");
         let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
         assert_eq!(pane(&harness), crate::model::Pane::Tree);
@@ -6857,13 +7002,24 @@ value_tags   = true
         for look in crate::theme::Look::ALL {
             let (mut harness, _tab) = sql_harness(look);
             // The terminal's toolbar leads with its menus, the others'
-            // with Run. On this connection, which opens read-only, the
-            // switch's Read-write segment cannot be picked: the keyboard
-            // stops on it to read why.
+            // with Run, Run all and Explain (the fixture is SQLite). On
+            // this connection, which opens read-only, the switch's
+            // Read-write segment cannot be picked: the keyboard
+            // stops on it to read why. Ask comes after the buttons that
+            // run.
             let order: &[&str] = if look.terminal {
                 &["Limit", "Timeout", "Run", "Run all"]
             } else {
-                &["Run", "Run all", "Format", "Read-write", "Limit", "Timeout"]
+                &[
+                    "Run",
+                    "Run all",
+                    "Explain",
+                    "Ask",
+                    "Format",
+                    "Read-write",
+                    "Limit",
+                    "Timeout",
+                ]
             };
             let role = if look.terminal {
                 egui::accesskit::Role::ComboBox
@@ -7205,6 +7361,7 @@ value_tags   = true
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            origins: Vec::new(),
         };
         harness.answer_sql(Ok(crate::testing::script_outcome(vec![second])), None);
         assert_eq!(sql_selection(&harness, tab, id), None);
@@ -7247,6 +7404,7 @@ value_tags   = true
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            origins: Vec::new(),
         };
         let id = with_sql_outcome(&mut harness, tab, outcome);
         harness.settle();
@@ -7290,6 +7448,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                origins: Vec::new(),
             },
         );
         harness.settle();
@@ -7313,6 +7472,7 @@ value_tags   = true
                     columns: page.columns,
                     rows: page.rows,
                     truncated: false,
+                    origins: Vec::new(),
                 },
             );
             harness.settle();
@@ -7343,6 +7503,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                origins: Vec::new(),
             },
         );
         // The boolean cell and the email cell, as the result on screen
@@ -7448,6 +7609,16 @@ value_tags   = true
         ]);
         harness.frame(vec![crate::testing::release(key, Modifiers::NONE)]);
         harness.settle();
+    }
+
+    /// Types `text` a key at a time, as digits and letters come: each
+    /// key goes down with what it types.
+    pub(crate) fn type_keys(harness: &mut Harness, text: &str) {
+        for char in text.chars() {
+            let name = char.to_uppercase().to_string();
+            let key = Key::from_name(&name).expect("a key of that name");
+            type_key(harness, key, &char.to_string());
+        }
     }
 
     #[test]
@@ -7671,6 +7842,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                origins: Vec::new(),
             }
         };
         let show_all = |harness: &mut Harness| {
@@ -7748,6 +7920,7 @@ value_tags   = true
                 .map(|row| [row.clone(), row].concat())
                 .collect(),
             truncated: false,
+            origins: Vec::new(),
         };
         let named = |harness: &mut Harness, name: &str| {
             let tree = harness.settle();
@@ -8244,21 +8417,24 @@ value_tags   = true
 
     /// Drags the sidebar's edge as far right as it goes.
     fn widen_sidebar(harness: &mut Harness) {
-        let filter = |harness: &mut Harness| {
+        let edge = |harness: &mut Harness| {
             let tree = harness.settle();
             let filter = crate::testing::bounds(&tree, "Filter", egui::accesskit::Role::TextInput);
-            let find = || {
+            // macOS and Windows: Reload, the header's last control.
+            let reload = || {
                 let role = egui::accesskit::Role::Button;
-                crate::testing::bounds(&tree, "Find any object…", role)
+                crate::testing::bounds(&tree, "Reload objects", role)
             };
-            filter.or_else(find).expect("the sidebar's field")
+            filter
+                .or_else(reload)
+                .expect("the sidebar's rightmost control")
         };
-        let before = filter(harness);
-        // The edge is a few points right of the filter field.
+        let before = edge(harness);
+        // The edge is a few points right of the filter field, or of Reload.
         for step in 0..40 {
             let at = egui::pos2(before.right() + step as f32, before.bottom() + 150.0);
             drag(harness, at, at + egui::vec2(600.0, 0.0));
-            if filter(harness).right() > before.right() + 100.0 {
+            if edge(harness).right() > before.right() + 100.0 {
                 return;
             }
         }
@@ -8533,16 +8709,16 @@ value_tags   = true
             harness.painted
         );
         // A table tab keeps its own line. Clicked in the tree, the table
-        // opens with the keyboard on the tree: the tree's keys, then the
-        // rows' once they have it.
+        // opens with the keyboard on its rows: the rows' keys, then the
+        // tree's once it has it.
         harness.click("users");
         harness.answer_rows(crate::testing::page(5, false));
         harness.settle();
-        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
-        harness.press(Key::L, Modifiers::CTRL);
-        harness.settle();
         assert!(painted(&harness, "j/k row"), "{:?}", harness.painted);
         assert!(!painted(&harness, "ctrl+enter run"));
+        harness.press(Key::H, Modifiers::CTRL);
+        harness.settle();
+        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
     }
 
     #[test]
@@ -8735,6 +8911,42 @@ value_tags   = true
         harness.click("Row 1");
         harness.settle();
         assert_eq!(swatches(&harness, opaque), 2, "and the row panel's field");
+    }
+
+    #[test]
+    fn a_css_colour_function_shows_a_swatch_beside_its_text_as_stored() {
+        let mut harness = Harness::new();
+        harness.connect_fake();
+        harness.click("users");
+        let mut page = crate::testing::page(4, false);
+        let colors = [
+            ("rgb(58 123 213)", [58, 123, 213, 255]),
+            ("HSLA(270, 50%, 40%, 0.5)", [102, 51, 153, 128]),
+            ("oklch(50% 0.2 270deg)", [59, 81, 211, 255]),
+        ];
+        for (row, (text, _)) in colors.iter().enumerate() {
+            page.rows[row][1] = tabletist_db::Value::Text((*text).into());
+        }
+        // One that only holds a colour is text alone.
+        page.rows[3][1] = tabletist_db::Value::Text("on rgb(1 2 3)".into());
+        harness.answer_rows(page);
+        let swatches = |harness: &Harness, [r, g, b, a]: [u8; 4]| {
+            let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            harness
+                .fills
+                .iter()
+                .filter(|(_, fill)| *fill == color)
+                .count()
+        };
+        harness.settle();
+        for (text, color) in colors {
+            assert_eq!(swatches(&harness, color), 1, "the grid's {text}");
+            assert!(harness.painted_color(text).is_some(), "{text} as stored");
+        }
+        assert_eq!(swatches(&harness, [1, 2, 3, 255]), 0);
+        harness.click("Row 3");
+        harness.settle();
+        assert_eq!(swatches(&harness, colors[2].1), 2, "and the row panel's");
     }
 
     #[test]
@@ -12096,14 +12308,12 @@ value_tags   = true
     }
 
     #[test]
-    fn clicking_the_tree_sends_arrows_there_and_the_grid_takes_them_back() {
+    fn the_tree_with_the_arrows_moves_and_the_grid_takes_them_back() {
         let (mut harness, tab) = tree_harness();
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, false));
-        assert_eq!(
-            harness.app.workspace(tab).unwrap().pane,
-            crate::model::Pane::Tree
-        );
+        // Opening the table gave its rows the arrows: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.press(Key::ArrowDown, Modifiers::NONE);
         let workspace = harness.app.workspace(tab).unwrap();
         assert_eq!(
@@ -12138,6 +12348,8 @@ value_tags   = true
         let (mut harness, tab) = tree_harness();
         harness.click("users");
         harness.answer_rows(crate::testing::page(3, false));
+        // Opening the table gave its rows the keys: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         let cursor = |harness: &Harness| harness.app.workspace(tab).unwrap().tree.cursor.clone();
         let table = |name| {
             Some(crate::model::TreeNode::Object(
@@ -13731,7 +13943,7 @@ value_tags   = true
         }
         // The tree and the grid are one stop each: the arrows move in them.
         for expected in [
-            "Find any object…",
+            "Find any object",
             "Objects",
             "Rows",
             "Count",
@@ -13881,7 +14093,7 @@ value_tags   = true
     #[test]
     fn f6_steps_through_the_parts_of_the_window() {
         for look in crate::theme::Look::ALL {
-            let (mut harness, _tab) = tree_harness();
+            let (mut harness, tab) = tree_harness();
             harness.set_look(look);
             harness.click("orders");
             harness.answer_rows(crate::testing::page(3, true));
@@ -13889,16 +14101,18 @@ value_tags   = true
                 harness.press(Key::F6, modifiers);
                 focused_name(&harness.settle())
             };
-            // From the tree, where opening the table left the arrows.
+            // From the tree, given the arrows back after opening the table
+            // gave them to its rows.
+            harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
             let forward: Vec<String> = (0..6)
                 .map(|_| step(&mut harness, Modifiers::NONE))
                 .collect();
-            // The sidebar's field: the terminal look's filter, the
-            // others' way into quick open.
+            // The sidebar's stop: the terminal look's filter, the
+            // others' find button.
             let field = if look.terminal {
                 "Filter"
             } else {
-                "Find any object…"
+                "Find any object"
             };
             assert_eq!(
                 forward,
@@ -13929,17 +14143,20 @@ value_tags   = true
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, true));
         let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
-        harness.press(Key::L, Modifiers::CTRL);
-        assert_eq!(focused_name(&harness.settle()), "Rows");
+        // Opening the table gave its rows the keys.
         assert_eq!(pane(&harness), crate::model::Pane::Grid);
         harness.press(Key::H, Modifiers::CTRL);
         assert_eq!(focused_name(&harness.settle()), "Objects");
         assert_eq!(pane(&harness), crate::model::Pane::Tree);
+        harness.press(Key::L, Modifiers::CTRL);
+        assert_eq!(focused_name(&harness.settle()), "Rows");
+        assert_eq!(pane(&harness), crate::model::Pane::Grid);
         // The other looks leave those keys alone.
         let (mut harness, tab) = tree_harness();
         harness.set_look(crate::theme::Look::macos());
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, true));
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.press(Key::L, Modifiers::CTRL);
         assert_eq!(focused_name(&harness.settle()), "");
         assert_eq!(
@@ -14096,7 +14313,11 @@ value_tags   = true
                 .any(|(rect, fill)| *fill == color && rect.width() < 4.0 && rect.height() > 10.0)
         };
         let (accent, muted) = (harness.app.palette.accent, harness.app.palette.dim);
-        // Opening left the arrows with the tree.
+        // Opening gave the rows the arrows: the row is marked quietly.
+        harness.settle();
+        assert!(bar(&harness, muted));
+        // Back in the tree, it is marked in the accent.
+        harness.press(Key::H, Modifiers::CTRL);
         harness.settle();
         assert!(bar(&harness, accent) && !bar(&harness, muted));
         // A click in the grid takes them there.
@@ -14126,9 +14347,11 @@ value_tags   = true
 
     #[test]
     fn command_r_refreshes_the_tree_from_the_tree() {
-        let (mut harness, _tab) = tree_harness();
+        let (mut harness, tab) = tree_harness();
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, false));
+        // Opening the table gave its rows the keys: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         let before = harness.app.backend.sent.len();
         harness.press(Key::R, Modifiers::COMMAND);
         assert!(
@@ -15322,6 +15545,25 @@ value_tags   = true
             harness.press(Key::Space, Modifiers::NONE);
             assert_eq!(panel(&harness), shown, "{}", look.name);
             assert_eq!(edits(&harness, tab, id).cells.len(), 1, "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_colour_its_column_lists_is_a_swatch_in_the_grid_and_the_row_panel() {
+        for look in Look::ALL {
+            let (mut harness, tab, id) = covers_in(look);
+            let workspace = harness.app.workspace_mut(tab).unwrap();
+            let object = workspace.object_tab_mut(id).unwrap();
+            let column = &mut object.structure.value.as_mut().unwrap().columns[2];
+            column.allowed_values = Some(vec!["#3a7bd5".into()]);
+            let page = object.rows.value.as_mut().unwrap();
+            page.rows[0][2] = tabletist_db::Value::Text("#3a7bd5".into());
+            workspace.row_panel = true;
+            select(&mut harness, tab, id, (0, 2));
+            harness.settle();
+            let blue = egui::Color32::from_rgb(0x3a, 0x7b, 0xd5);
+            let swatches = harness.fills.iter().filter(|(_, fill)| *fill == blue);
+            assert_eq!(swatches.count(), 2, "{}", look.name);
         }
     }
 
@@ -19888,11 +20130,9 @@ value_tags   = true
             assert!(harness.ctx.text_edit_focused(), "large: {large}");
             // More characters than the limit, and more bytes than
             // characters: what fits in characters is still over the limit
-            // in bytes. A face between the letters, drawn from another
-            // font, keeps each run of one font short: the shaper takes a
-            // time that grows with the square of a run's length, and one
-            // run of this size takes seconds to lay out.
-            let paste = format!("{}☺", "x".repeat(63)).repeat(MAX_EDIT_BYTES / 64 + 2);
+            // in bytes. egui shapes each emoji as a separate run, keeping
+            // the shaper's quadratic cluster search off the full paste.
+            let paste = format!("{}☕", "x".repeat(63)).repeat(MAX_EDIT_BYTES / 64 + 2);
             assert!(paste.chars().count() > MAX_EDIT_BYTES);
             harness.frame(vec![egui::Event::Paste(paste)]);
             let editor = edits(&harness, tab, id).editor.as_ref().unwrap();
@@ -19900,7 +20140,7 @@ value_tags   = true
             // characters cut by their count alone would be larger still.
             assert!(editor.text.len() > MAX_EDIT_BYTES, "large: {large}");
             assert!(
-                editor.text.len() <= MAX_EDIT_BYTES + '☺'.len_utf8(),
+                editor.text.len() <= MAX_EDIT_BYTES + '☕'.len_utf8(),
                 "large: {large}: {}",
                 editor.text.len()
             );

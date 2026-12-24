@@ -1,11 +1,11 @@
 ---
-title: Tabletist
-description: A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Redis, and for your CSV, Parquet and JSON files.
+title: Tabletist | Open-source database client for PostgreSQL, MySQL and SQLite
+description: Join spreadsheets with live databases, review SQL before saving edits and explore PostgreSQL query plans. A native Rust app for Linux, macOS and Windows.
 template: splash
 editUrl: false
 hero:
-  title: Your databases, native and fast
-  tagline: A database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Redis, and for your CSV, Parquet and JSON files. Written in Rust, for Linux, macOS and Windows.
+  title: Query files and databases together
+  tagline: Join a spreadsheet with a live PostgreSQL table in one SQL query. Tabletist is a fast, open-source database client for Linux, macOS and Windows.
   image:
     html: |
       <img class="hero-shot dark:sl-hidden" data-looks="mac all" src="/tabletist/assets/images/macos-table.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
@@ -19,60 +19,73 @@ hero:
     - text: Download
       link: /tabletist/download/
       icon: right-arrow
-    - text: What is Tabletist?
-      link: /tabletist/what-is-tabletist/
+    - text: Watch 15-second demo
+      link: /tabletist/assets/images/macos-core-loop.webp
       variant: secondary
-    - text: GitHub
+      attrs:
+        id: watch-demo
+    - text: Star on GitHub
       link: https://github.com/igor-alexandrov/tabletist
       icon: github
       variant: minimal
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
+import Demo from '../../components/Demo.astro';
+
+<Demo />
+
+## Try it without a database
+
+[Download Tabletist](/tabletist/download/) for [macOS](/tabletist/download/#macos),
+[Windows](/tabletist/download/#windows) or [Linux](/tabletist/download/#linux).
+Run `tabletist --demo` and open the `big` table to sort and filter 100,000 rows.
+The [sample SQLite database](/tabletist/getting-started/) disappears when you quit.
+Your saved connections stay untouched.
+
+## Work with your data
+
+Browse PostgreSQL, MySQL, MariaDB and SQLite tables, run read-only queries
+on BigQuery, or inspect Redis keys and values. Open CSV, Parquet, JSON and
+Excel files as tables with DuckDB. [Try a DuckDB join](/tabletist/duckdb-gui/)
+or [edit a Parquet file](/tabletist/parquet-editor/).
 
 <CardGrid>
-	<Card title="Fast, even far away" icon="rocket">
-		Written in Rust, with no browser inside. On PostgreSQL, MySQL and MariaDB, opening a table or running a read-only SELECT usually waits on the server once. [Why it is fast](/tabletist/speed-and-security/)
+	<Card title="Join files with live tables" icon="database">
+		Match customer IDs from a spreadsheet to orders in PostgreSQL, MySQL or SQLite. [Attach a database read-only](/tabletist/connections/#files) and query both sources without importing the file.
 	</Card>
-	<Card title="Databases and files" icon="database">
-		PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, in the same grid and SQL editor, and Redis's keys and values. [Open files as tables](/tabletist/connections/#files)
+	<Card title="Review every edit" icon="pencil">
+		Production opens read-only by default. When you enable edits, [preview the SQL](/tabletist/editing-data/) before saving. If a row changed, compare your edit with the original and the server’s copy.
 	</Card>
-	<Card title="Secure connections" icon="padlock">
-		TLS that checks the certificate when you choose verify-full, SSH tunnels that check the server's key, and passwords kept in the system keyring. [How connections work](/tabletist/connections/)
+	<Card title="Find slow queries" icon="magnifier">
+		Run `EXPLAIN ANALYZE` on a PostgreSQL query. The [plan tree](/tabletist/sql-editor/#plans) highlights the slowest operation and flags large errors in row estimates.
 	</Card>
-	<Card title="Careful with production" icon="warning">
-		A production connection opens read-only unless you say otherwise, which PostgreSQL, MySQL and SQLite keep themselves, and a save to production asks first, with its SQL on screen.
+	<Card title="Stay on the keyboard" icon="forward-slash">
+		Jump to a table, follow foreign keys and write SQL with completion and optional Vim bindings. [Explore the shortcuts](/tabletist/keyboard-shortcuts/).
 	</Card>
-	<Card title="Edit in the grid" icon="pencil">
-		Change values, add, duplicate and delete rows. A save is one transaction, and stops to ask when someone else changed the row. [How editing works](/tabletist/editing-data/)
+	<Card title="Choose what agents see" icon="puzzle">
+		Give Claude Code, Codex, Cursor and scripts [read-only access from the command line](/tabletist/command-line/). Choose connections, set limits and review the [log of calls](/tabletist/agents/#the-log).
 	</Card>
-	<Card title="Made for browsing" icon="magnifier">
-		Sort, filter and page on the server, follow foreign keys, read a table's DDL, and copy or export what you select. [Browse a table](/tabletist/browsing-data/)
-	</Card>
-	<Card title="SQL editor" icon="forward-slash">
-		Completion, a formatter, optional Vim keys and a history of runs, with each new tab read-only until you say otherwise. [Open the guide](/tabletist/sql-editor/)
-	</Card>
-	<Card title="Agents" icon="puzzle">
-		Let Claude Code, Cursor and other agents read the databases you choose, over MCP, within your limits. [Connect an agent](/tabletist/agents/)
-	</Card>
-	<Card title="Open and signed" icon="approve-check-circle">
-		Free under the MIT license. Each release's checksums are signed, the macOS app is notarized, and an update installs only once it verifies. [How releases are checked](/tabletist/speed-and-security/#releases-and-updates)
+	<Card title="Connect securely" icon="padlock">
+		Use [SSH tunnels and TLS](/tabletist/connections/), store passwords in the system keyring and verify the server’s identity with `verify-full`.
 	</Card>
 </CardGrid>
 
+## Quick far away, careful up close
+
+Tabletist is written in Rust and fetches only the page of rows you need.
+On PostgreSQL, MySQL and MariaDB, opening a table usually takes **one
+network round trip** for both its structure and its first page. With 200 ms
+of network latency per round trip, that’s about 0.2 seconds.
+
+[How it works](/tabletist/speed-and-security/#few-round-trips) ·
+[Compare startup and memory across nine clients](https://github.com/igor-alexandrov/tabletist/tree/main/contrib/measure)
+
 ## Two looks, one app
 
-The picture above shows the look chosen at the top of the page. On macOS
-Tabletist has the classic look, and Windows gets a close relative of it.
-On Linux, Tabletist takes the Omarchy look: square, keyboard first,
-with vim keys and the desktop's monospace font throughout. On Omarchy it
-follows the desktop's theme and recolors when you switch themes. Each
-system can have the other look too: **Settings › Appearance › Interface**
-switches between the classic look and the Omarchy one at once, and
-**Settings › General › Language** between English, Português (Brasil)
-and Русский.
-[Your look](/tabletist/your-look/) says how each look works on its
-system.
+Choose the classic interface or the keyboard-first Omarchy layout on any
+platform in **Settings › Appearance › Interface**. On Omarchy, Tabletist
+follows your desktop theme as it changes. [Explore both looks](/tabletist/your-look/).
 
 <a class="shot" href="/tabletist/assets/images/omarchy-workspace.webp"><img src="/tabletist/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: the same table in a dark, square, keyboard-first layout with key hints along the bottom" width="2880" height="1800" loading="lazy" /></a>
 
@@ -97,25 +110,11 @@ system.
 	</figure>
 </div>
 
-## Quick far away, careful up close
+## Support Tabletist
 
-Most of the wait on a remote database is the network. Tabletist sends
-what each step needs together, so on PostgreSQL, MySQL and MariaDB
-opening a table, loading a page, counting rows and running a read-only
-`SELECT` usually take one round trip (a MySQL table with a `FLOAT`
-column takes more). Through a network that adds 200 ms to
-each round trip, a table opens in about 0.2 seconds.
-
-It is careful with what you trust it with: passwords stay in the system
-keyring, PostgreSQL, MySQL and SQLite keep read-only themselves, and an update installs
-only once its signature checks out.
-[Read about speed and security](/tabletist/speed-and-security/).
-
-## Try it without a database
-
-Start Tabletist with `--demo` and it opens a sample database, so you can
-look around before you connect to your own.
-[Get started](/tabletist/getting-started/).
+Tabletist is free and open source. If it makes your work easier,
+[star Tabletist on GitHub](https://github.com/igor-alexandrov/tabletist)
+to help other developers find it.
 
 <footer class="home-footer">
 	<p>Released under the MIT License.</p>

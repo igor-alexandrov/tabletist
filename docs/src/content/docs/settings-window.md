@@ -6,16 +6,63 @@ description: Every option of the Settings window, pane by pane, with its choices
 :key[Mod+,]{omarchy="Ctrl+,"} opens Settings. Changes apply right away. This page lists
 every option of the window, with its choices and its default.
 
+:look[In the macOS, Windows and Linux classic looks Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does. The Omarchy look has no Changed pane yet, and opens on General.]{all}:look[Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does.]{mac win linux}:look[Settings opens on **General**. The Omarchy look has no Changed pane yet.]{omarchy}
+Opened for a pane, it shows that one whatever differs: **Check for
+Updates…** shows Updates, a History tab's link shows Editor, an agent's
+tab shows Agents, and quick open the pane of the option it found.
+
+::::look{mac win linux all}
+### The Changed pane
+
+:look[In the macOS, Windows and Linux classic looks, **Changed**]{all}:look[**Changed**]{mac win linux}
+stands first in the list of panes, with how many rows differ. It lists
+every option and shortcut that differs from its default, from all panes,
+each under its pane's name and a link that opens that pane. A row has
+its control, as its own pane has it, its default, and a button that
+resets it. An option set to what the look shows anyway, such as Theme
+set to System, does not differ. The data font's face and its size are a
+row each; Windows, which offers no face, lists the size alone.
+
+A row you reset, or set back to its default by its control, stays listed
+until you show another pane: dimmed, with what it is back to and
+**Undo**, which puts back what it had. A shortcut whose default keys
+another row was given is reset as far as it can go: those keys stay with
+that row, the shortcut keeps its other keys, and **Undo** stands where
+its reset button was. An edit of the settings file that changes a row
+takes its Undo away; for a shortcut, a change to its keys in any look
+does.
+
+:::caution
+Where **Keep query history** keeps more than its default, or is Don't
+keep, its reset button asks first: the statements of each connection
+past the default's number are deleted, and **Undo** sets the number
+back, not them. Its **Undo** asks too where it would keep fewer than
+now.
+:::
+
+**Reset all…** asks first, and says how many rows it resets. It leaves
+**Language**, **Interface** and **Allow programmatic access** as they are,
+as each pane's Reset to defaults does, and **Keep query history** too:
+brought down, it would delete saved queries. The question says so when
+one of them differs, and each keeps its own reset button. Each row it resets stays listed with its Undo. An edit
+of the settings file that changes which rows it would reset puts the
+question away; ask again to see the rows of now.
+
+In a narrow window the Default column goes first, and the reset button's
+name says the default; narrower still, each row puts its label on a
+line of its own, over its control and its reset button.
+::::
+
 <a class="shot" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="The Settings window with its General options" width="2560" height="1600" loading="lazy"></a>
 
 | Option | Choices | Default |
 | --- | --- | --- |
 | **Language** | System, English, Português (Brasil) or Русский. Menus, labels and messages change at once; data, SQL, keys and `:` commands stay as they are. System follows the first language of your system (macOS's Language & Region, `$LANG` and its kin on Linux, Windows's display language), where Tabletist has a translation of it; for any other language Tabletist is in English, the menu shows English, and the line under the label says the language is not translated yet. :look[**Help translate** opens [Translating](/tabletist/translating/); on Omarchy the row's hint names the catalogs' folder, `assets/i18n`, instead.]{all}:look[**Help translate** opens [Translating](/tabletist/translating/).]{mac win linux}:look[The row's hint names the catalogs' folder, `assets/i18n`.]{omarchy} **Reset to defaults** leaves the language as it is | System |
 | **On launch** | Restore last session, Show Connections, or a saved connection, each listed with its server and database. Restore opens again the connection windows open when Tabletist last quit, in their order, each on the database it was on, connecting and asking for what it needs; with nothing kept, it shows Connections. If the chosen connection was deleted outside Tabletist, Tabletist shows Connections, says so once, and sets this back to Show Connections; deleting it in Tabletist sets it back at once. `--demo` starts as it always does | Restore last session |
-| **Restore tabs and filters** | On or off. On, a connection that opens, at launch or from Connections, opens again the table and view tabs its window had when it last closed on that database (or SQLite file), each with its sort and filters; at launch each window has its own back, on the database it was on, two windows of one connection too. The one in front loads, and each other when you first show it. SQL editors are not opened again. Off, a connection opens with its tables in the sidebar and no tab | On |
+| **Restore tabs and filters** | On or off. On, a connection that opens, at launch or from Connections, opens again the table and view tabs its window had when it last closed on that database (or SQLite file), each with its sort and filters; at launch each window has its own back, on the database it was on, two windows of one connection too. The one in front loads, and each other when you first show it. Its [SQL editors](/tabletist/sql-editor/#what-is-kept) come back too, with their scripts. Off, a connection opens with its tables in the sidebar and no tab, and no script is kept | On |
 | **Rows per page** | 100, 500, 1,000, 5,000 or 10,000. A table takes a new size when it next loads, not while you page through it | 1,000 |
 | **Timestamps** | To the second, or full precision | To the second |
-| :look[**Time zone for timestamptz**]{mac win linux all}:look[**timestamptz zone**]{omarchy} | System, UTC or any zone. A PostgreSQL `timestamptz` is shown in this zone, a copy gives the value as the server sent it, and a value you type without an offset is sent with this zone's. :look[In the Omarchy look `h`/`l` choose System, UTC or the last zone the file named; any other zone is set in the file]{omarchy all} | System |
+| :look[**Time zone for timestamptz**]{mac win linux all}:look[**timestamptz zone**]{omarchy} | System, UTC or any zone. A PostgreSQL `timestamptz` is shown in this zone, a copy gives the value as the server sent it, and a value you type without an offset is sent with this zone's. The time a UUIDv7 or a ULID [was made](/tabletist/browsing-data/#the-data-grid) is in it too, on every database. :look[In the Omarchy look `h`/`l` choose System, UTC or the last zone the file named; any other zone is set in the file]{omarchy all} | System |
 | **Numbers** | `1,240.50` or `1240.50`. Grouping is for display only: a copy gives the raw value | :look[`1,240.50` on macOS and Windows, `1240.50` in the Omarchy look]{all}:look[`1,240.50`]{mac win linux}:look[`1240.50`]{omarchy} |
 | **Value tags** | Colors for enum, CHECK and boolean columns | On |
 | :look[**Show a calendar when editing dates**]{mac win linux all}:look[**calendar for dates**]{omarchy} | On or off. On, the month and the time fields stand under the editor of a date, a time or a timestamp (a date has no time fields, a time no month), with the line that says what is stored; off, the line alone. :look[In the Omarchy look `:set calendar` and `:set nocalendar` set it too]{omarchy all} | On |
@@ -93,13 +140,35 @@ records new keys, which are saved at once.
 [Changing a key](/tabletist/keyboard-shortcuts/#changing-a-key)
 says how, and [The keys](/tabletist/settings-file/#the-keys) how they are kept.
 
-A fifth pane, **Agents**, sets what the `[mcp]` keys
-hold, and shows how to connect an agent:
-[Agents](/tabletist/agents/) is the guide.
+A fifth pane, **AI assistant**, sets up the assistant: its switch, whose
+models it asks, the provider's API key, and the model. It uses your own
+account with the provider, and the `[ai]` keys of the
+[settings file](/tabletist/settings-file/) hold what it sets. The key
+itself is never in that file: it is kept in the system's keyring:look[ (the Keychain on macOS)]{mac all}.
+The key is set up and tested whether the switch is on or off. With the switch
+off, the SQL editor has no [Ask](/tabletist/sql-editor/#ask).
 
 | Option | Choices | Default |
 | --- | --- | --- |
-| **Let agents use Tabletist** | On or off. Off ends every agent's session | Off |
+| :look[**Use the AI assistant** (Omarchy: ai assistant)]{all}:look[**Use the AI assistant**]{mac win linux}:look[**ai assistant**]{omarchy} | On or off:look[: the switch beside the pane's title]{mac win linux all} | On |
+| **Provider** | Anthropic. OpenAI and a local model are listed as coming soon, and cannot be chosen | Anthropic |
+| **API key** | :look[Outside the Omarchy look, a field the key is pasted or typed in, shown as dots: Enter saves it in the keyring and tests it, and **Remove** forgets it. In the Omarchy look :key[Enter] on the row opens a line for it, where :key[Enter] saves and tests it and :key[Esc] leaves it, and `x` forgets the kept key.]{all}:look[A field the key is pasted or typed in, shown as dots: :key[Enter] saves it in the keyring and tests it, and **Remove** forgets it.]{mac win linux}:look[:key[Enter] on the row opens a line the key is pasted or typed on, shown as dots: :key[Enter] saves it in the keyring and tests it, :key[Esc] leaves it, and `x` forgets the kept key.]{omarchy} A kept key shows only its last four characters. **Test** :look[(Omarchy: `t`)]{all}:look[(`t`)]{omarchy} asks the provider which models the key may use, and the row says whether it works, or why not. Where `ai.api_key` is `"command"`, the row has no field and says the key is read from a command; Test runs the command | None |
+| **Model** | The provider's default, or one of the models the last test listed. Before a test there is the default alone; a model named in the file is listed by its id | Provider default |
+
+A test is one request to `https://api.anthropic.com/v1/models`, which
+sends the key and nothing of your databases.
+
+A sixth pane, **Agents**, sets what the `[mcp]` keys
+hold (their name is from before the command line, and stays). Its
+**Command line** section shows the commands an agent runs, with **Copy
+agent instructions** and **Test command line**, which runs `tabletist
+doctor` and says what it found; **Legacy integrations** has the
+[migration guide](/tabletist/mcp-migration/) for agents set up with MCP.
+[Agents](/tabletist/agents/#connect-an-agent) is the guide.
+
+| Option | Choices | Default |
+| --- | --- | --- |
+| **Allow programmatic access** | On or off. Off ends every session of the command line and of agents | Off |
 | **Keep the activity log** | 7, 30, 90 or 365 days | 30 days |
 | **Notify when an agent connects** | On or off | On |
 

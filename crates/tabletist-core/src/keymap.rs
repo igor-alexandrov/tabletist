@@ -219,6 +219,16 @@ pub enum When {
     Completion,
     /// An answer of the assistant is offered.
     Suggestion,
+    /// The Ask field has the keyboard.
+    Asking,
+    /// Omarchy's card of what is sent shows over the `ask>` line, with
+    /// what the request would send.
+    SentCard,
+    /// The assistant asked which reading a phrase means, and its card
+    /// has the keyboard.
+    Choosing,
+    /// "+ table"'s list of tables to add shows under the Ask field.
+    AskTables,
     /// The card of a refused write shows in Messages.
     RefusedWrite,
     /// The results offer Show all: a cut result shows.
@@ -236,6 +246,8 @@ pub enum When {
     /// The Settings screen shows its Updates pane, where the history's
     /// question never stands: its keys are that pane's.
     UpdatesPane,
+    /// The Settings screen shows its AI assistant pane.
+    AssistantPane,
     /// Quick open.
     QuickOpen,
     /// The question before a save to production.
@@ -250,6 +262,10 @@ pub enum When {
     Leaving,
     /// The question before a run that changes every row of a table.
     EveryRow,
+    /// The confirmation of what programs may propose on a connection.
+    ProposalsConfirm,
+    /// A proposed change's review, with its box, Approve and Reject.
+    ProposalReview,
     /// The settings footer asks whether to install an update and restart,
     /// as `:update` has it.
     UpdateQuestion,
@@ -270,6 +286,11 @@ pub enum When {
     /// grid's keys that act on a row have nothing to act on, and the
     /// view's own act on the line of a column.
     Structure,
+    /// A plan shows in Results, as its tree or its text: its keys come
+    /// before the rows'.
+    Plan,
+    /// A plan's tree shows in Results and has the keys.
+    PlanTree,
     /// The DDL view of a table shows, in place of its rows: its own keys
     /// act on its text, by line in the terminal look.
     Ddl,
@@ -282,6 +303,10 @@ pub enum When {
     DeletingConnection,
     /// The Copy as menu is open: its letters pick a format.
     CopyAs,
+    /// The Explain button's menu is open: its keys move, pick and close.
+    ExplainMenu,
+    /// The question before Explain analyze runs a statement that writes.
+    ExplainAsk,
     /// The database menu is open: the keys of its rows.
     DatabaseMenu,
     /// The Export sheet (the terminal look's float) is open.
@@ -516,6 +541,7 @@ commands! {
     NewSqlTab = "new_sql_tab",
     ReopenClosedTab = "reopen_closed_tab",
     ShowAgents = "show_agents",
+    ReviewAccess = "review_access",
     CopyAgentCommand = "copy_agent_command",
     TurnAgentsOn = "turn_agents_on",
     MoveInAgentSessions = "move_in_agent_sessions",
@@ -523,6 +549,9 @@ commands! {
     StopAgentsHere = "stop_agents_here",
     ShowAgentsElsewhere = "show_agents_elsewhere",
     ShowAgentsLog = "show_agents_log",
+    ShowProposals = "show_proposals",
+    PressProposalControl = "press_proposal_control",
+    CloseProposalsConfirm = "close_proposals_confirm",
     ToggleAgentsLogScope = "toggle_agents_log_scope",
     FilterAgentsLog = "filter_agents_log",
     CloseAgentsLogPane = "close_agents_log_pane",
@@ -567,6 +596,8 @@ commands! {
     Reload = "reload",
     FilterBar = "filter_bar",
     WhereFilter = "where_filter",
+    FilterByValue = "filter_by_value",
+    FilterOutValue = "filter_out_value",
     PreviousPage = "previous_page",
     NextPage = "next_page",
     Help = "help",
@@ -684,8 +715,18 @@ commands! {
     DeleteSelection = "delete_selection",
     LeaveVisual = "leave_visual",
     OpenReferencedRow = "open_referenced_row",
+    ShowReferences = "show_references",
     ShowSavedRow = "show_saved_row",
     MoveInStructure = "move_in_structure",
+    MoveInPlan = "move_in_plan",
+    PlanTop = "plan_top",
+    PlanBottom = "plan_bottom",
+    StepInPlan = "step_in_plan",
+    FoldPlanNode = "fold_plan_node",
+    OpenPlanDetails = "open_plan_details",
+    ShowPlanTree = "show_plan_tree",
+    ShowPlanRaw = "show_plan_raw",
+    CopyPlan = "copy_plan",
     OpenLabelChooser = "open_label_chooser",
     UseAsLabel = "use_as_label",
     LabelAutomatic = "label_automatic",
@@ -719,12 +760,16 @@ commands! {
     StepDown = "step_down",
     Format = "format",
     // SQL editor.
+    SaveQuery = "save_query",
+    RunQueryForm = "run_query_form",
+    PublishQuery = "publish_query",
     IndentLines = "indent_lines",
     OutdentLines = "outdent_lines",
     RunStatement = "run_statement",
     RunAll = "run_all",
     Explain = "explain",
     ExplainAnalyze = "explain_analyze",
+    OpenExplainMenu = "open_explain_menu",
     ComparePreviousRun = "compare_previous_run",
     CancelQuery = "cancel_query",
     FocusResults = "focus_results",
@@ -765,6 +810,20 @@ commands! {
     AcceptAi = "accept_ai",
     AcceptAiAndRun = "accept_ai_and_run",
     DiscardAi = "discard_ai",
+    WhatIsSent = "what_is_sent",
+    CopyAskPayload = "copy_ask_payload",
+    AddAskTable = "add_ask_table",
+    RemoveAskTable = "remove_ask_table",
+    AskTableNext = "ask_table_next",
+    AskTablePrevious = "ask_table_previous",
+    AskTablePick = "ask_table_pick",
+    CloseAskTables = "close_ask_tables",
+    NextReading = "next_reading",
+    PreviousReading = "previous_reading",
+    PickReading = "pick_reading",
+    DropQuestion = "drop_question",
+    ForgetReadings = "forget_readings",
+    AskNotes = "ask_notes",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -774,6 +833,12 @@ commands! {
     LeaveStay = "leave_stay",
     RunEveryRow = "run_every_row",
     CancelEveryRow = "cancel_every_row",
+    MoveInExplainMenu = "move_in_explain_menu",
+    PickExplain = "pick_explain",
+    CloseExplainMenu = "close_explain_menu",
+    ExplainRunAndRollBack = "explain_run_and_roll_back",
+    ExplainWithoutRunning = "explain_without_running",
+    CancelExplain = "cancel_explain",
     ConflictOverwrite = "conflict_overwrite",
     ConflictUseServer = "conflict_use_server",
     ConflictKeepMine = "conflict_keep_mine",
@@ -815,6 +880,8 @@ commands! {
     SettingsCancelDownload = "settings_cancel_download",
     SettingsInstallYes = "settings_install_yes",
     SettingsInstallNo = "settings_install_no",
+    SettingsTestKey = "settings_test_key",
+    SettingsForgetKey = "settings_forget_key",
     SettingsUnbind = "settings_unbind",
     SettingsFilter = "settings_filter",
     SettingsFindKey = "settings_find_key",
@@ -953,17 +1020,16 @@ impl Command {
                 "New SQL editor tab",
                 Navigation,
             ),
-            // Nothing reopens a closed tab yet: the start screen opens a
-            // recent by its number.
-            C::ReopenClosedTab => info(msgid("Reopen closed tabs"), "", Navigation).reserved(),
+            C::ReopenClosedTab => info(msgid("Reopen closed tabs"), "", Navigation),
             // Nothing of agents answers where they cannot reach the app.
             C::ShowAgents => agents(info(msgid("Show the Agents tab"), "", Navigation)),
+            C::ReviewAccess => info(msgid("Review programmatic access"), "", Navigation),
             C::CopyAgentCommand => agents(info(
-                msgid("Copy the command that connects an agent"),
+                msgid("Copy the command that tries the command line"),
                 "",
                 Window,
             )),
-            C::TurnAgentsOn => agents(info(msgid("Turn the agent server on"), "", Window)),
+            C::TurnAgentsOn => agents(info(msgid("Turn programmatic access on"), "", Window)),
             C::MoveInAgentSessions => {
                 agents(info(msgid("Move in the agents' sessions"), "", Window))
             }
@@ -985,6 +1051,21 @@ impl Command {
                 "",
                 Window,
             )),
+            C::ShowProposals => agents(info(
+                msgid("Show the changes programs proposed"),
+                "",
+                Navigation,
+            )),
+            C::PressProposalControl => agents(info(
+                msgid("Tick the box, approve or reject the proposed change that has the keyboard"),
+                "",
+                Window,
+            )),
+            C::CloseProposalsConfirm => info(
+                msgid("Close the confirmation of what programs may propose"),
+                "",
+                Prompts,
+            ),
             C::AllowAgents => agents(info(msgid("Allow agents on this connection…"), "", Window)),
             C::ShowAgentSettings => agents(info(msgid("Show the agents' settings"), "", Window)),
             C::ChangeAgentAccess => agents(info(
@@ -1069,6 +1150,8 @@ impl Command {
             C::Reload => info(msgid("Reload"), "Reload", Navigation),
             C::FilterBar => info(msgid("Filter bar"), "", Navigation),
             C::WhereFilter => info(msgid("Filter with a WHERE line"), "", Navigation),
+            C::FilterByValue => info(msgid("Filter by the cell's value"), "", Navigation),
+            C::FilterOutValue => info(msgid("Filter out the cell's value"), "", Navigation),
             C::PreviousPage => info(msgid("Previous page"), "", Navigation),
             C::NextPage => info(msgid("Next page"), "", Navigation),
             C::Help => info(msgid("Help, all keys"), "Help, all keys", Navigation),
@@ -1222,6 +1305,7 @@ impl Command {
             C::OpenReferencedRow => {
                 info(msgid("Open referenced row"), "Open referenced row", Editing)
             }
+            C::ShowReferences => info(msgid("Show what points at the row"), "", Editing),
             C::ShowSavedRow => info(
                 msgid("Show saved row in sorted position"),
                 "Show saved row in sorted position",
@@ -1229,6 +1313,15 @@ impl Command {
             )
             .reserved(),
             C::MoveInStructure => info(msgid("Move by column in the Structure view"), "", Editing),
+            C::MoveInPlan => info(msgid("Move in a plan"), "", Editing),
+            C::PlanTop => info(msgid("First line of the plan"), "", Editing),
+            C::PlanBottom => info(msgid("Last line of the plan"), "", Editing),
+            C::StepInPlan => info(msgid("Fold, or go in or up, in a plan"), "", Editing),
+            C::FoldPlanNode => info(msgid("Fold the plan's branch"), "", Editing),
+            C::OpenPlanDetails => info(msgid("Open a plan node's details"), "", Editing),
+            C::ShowPlanTree => info(msgid("Show the plan as a tree"), "", Navigation),
+            C::ShowPlanRaw => info(msgid("Show the plan's text"), "", Navigation),
+            C::CopyPlan => info(msgid("Copy the plan"), "", Editing),
             C::OpenLabelChooser => info(msgid("Choose the label for foreign keys"), "", Editing),
             C::UseAsLabel => info(msgid("Use the column as the label"), "", Editing),
             C::LabelAutomatic => info(msgid("Label foreign keys automatically"), "", Editing),
@@ -1265,12 +1358,16 @@ impl Command {
             C::StepUp => info(msgid("Step up"), STEP, Editing).reserved(),
             C::StepDown => info(msgid("Step down"), STEP, Editing).reserved(),
             C::Format => info(msgid("Format SQL or JSON"), "Format SQL or JSON", Sql),
+            C::SaveQuery => info(msgid("Save as query"), "", Sql),
+            C::RunQueryForm => info(msgid("Run the saved query"), "", Sql),
+            C::PublishQuery => info(msgid("Publish the saved query"), "", Sql),
             C::IndentLines => info(msgid("Indent"), "", Sql),
             C::OutdentLines => info(msgid("Outdent"), "", Sql),
             C::RunStatement => info(msgid("Run statement"), "Run statement", Sql),
             C::RunAll => info(msgid("Run all"), "Run all", Sql),
-            C::Explain => info(msgid("Explain"), "Explain", Sql).reserved(),
-            C::ExplainAnalyze => info(msgid("Explain analyze"), "Explain analyze", Sql).reserved(),
+            C::Explain => info(msgid("Explain"), "Explain", Sql),
+            C::ExplainAnalyze => info(msgid("Explain analyze"), "Explain analyze", Sql),
+            C::OpenExplainMenu => info(msgid("Open the Explain menu"), "Explain", Sql),
             C::ComparePreviousRun => info(
                 msgid("Compare with previous run"),
                 "Compare with previous run",
@@ -1321,10 +1418,28 @@ impl Command {
             C::AllowRefusedWrite => info(msgid("Allow writes, or run again"), "", Prompts),
             C::ShowAllRows => info(msgid("Show all rows"), "", Prompts),
             C::RunWithoutTimeout => info(msgid("Run without timeout"), "", Prompts),
-            C::AskAi => info(msgid("Ask AI"), "Ask AI", Ai).reserved(),
-            C::AcceptAi => info(msgid("Accept AI"), ANSWER, Ai).reserved(),
-            C::AcceptAiAndRun => info(msgid("Accept AI and run"), ANSWER, Ai).reserved(),
-            C::DiscardAi => info(msgid("Discard AI"), ANSWER, Ai).reserved(),
+            C::AskAi => info(msgid("Ask AI"), "Ask AI", Ai),
+            C::AcceptAi => info(msgid("Accept AI"), ANSWER, Ai),
+            C::AcceptAiAndRun => info(msgid("Accept AI and run"), ANSWER, Ai),
+            C::DiscardAi => info(msgid("Discard AI"), ANSWER, Ai),
+            C::WhatIsSent => info(msgid("What is sent?"), "", Ai),
+            C::CopyAskPayload => info(msgid("Copy full payload"), "", Ai),
+            C::AddAskTable => info(msgid("Add a table to the request"), "", Ai),
+            C::RemoveAskTable => info(msgid("Take the added table out of the request"), "", Ai),
+            C::AskTableNext => info(msgid("Next table to add"), "", Ai),
+            C::AskTablePrevious => info(msgid("Previous table to add"), "", Ai),
+            C::AskTablePick => info(msgid("Add the highlighted table"), "", Ai),
+            C::CloseAskTables => info(msgid("Close the tables to add"), "", Ai),
+            C::NextReading => info(msgid("Next reading"), "", Ai),
+            C::PreviousReading => info(msgid("Previous reading"), "", Ai),
+            C::PickReading => info(msgid("Pick the reading"), "", Ai),
+            C::DropQuestion => info(msgid("Drop the question"), "", Ai),
+            C::ForgetReadings => info(msgid("Forget remembered readings"), "", Ai),
+            C::AskNotes => info(
+                msgid("Send or stop sending your approved descriptions with Ask"),
+                "",
+                Ai,
+            ),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -1341,6 +1456,14 @@ impl Command {
                 Prompts,
             ),
             C::CancelEveryRow => info(msgid("Cancel a run that changes every row"), "", Prompts),
+            C::MoveInExplainMenu => info(msgid("Move in the Explain menu"), "", Prompts),
+            C::PickExplain => info(msgid("Run the highlighted Explain mode"), "", Prompts),
+            C::CloseExplainMenu => info(msgid("Close the Explain menu"), "", Prompts),
+            C::ExplainRunAndRollBack => {
+                info(msgid("Run and roll back, to explain a write"), "", Prompts)
+            }
+            C::ExplainWithoutRunning => info(msgid("Explain without running"), "", Prompts),
+            C::CancelExplain => info(msgid("Cancel Explain analyze of a write"), "", Prompts),
             C::ConflictOverwrite => info(msgid("Overwrite"), "", Prompts),
             C::ConflictUseServer => info(msgid("Use the server's values"), "", Prompts),
             C::ConflictKeepMine => info(msgid("Keep mine and reload"), "", Prompts),
@@ -1452,6 +1575,8 @@ impl Command {
                 Prompts,
             ),
             C::SettingsInstallNo => info(msgid("Keep this version, as :update asks"), "", Prompts),
+            C::SettingsTestKey => info(msgid("Test the API key, in the settings"), "", Prompts),
+            C::SettingsForgetKey => info(msgid("Forget the API key, in the settings"), "", Prompts),
             C::SettingsDeleteHistory => info(
                 msgid("Delete the query history kept, as the settings ask"),
                 "",
@@ -1801,7 +1926,12 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("cmd+t")]),
             keys(&[k("ctrl+t")]),
         ),
-        bind(C::ReopenClosedTab, GLOBAL, keys(&[k("cmd+shift+t")]), NONE),
+        bind(
+            C::ReopenClosedTab,
+            GLOBAL,
+            keys(&[k("cmd+shift+t")]),
+            keys(&[k("ctrl+shift+t")]),
+        ),
         bind(
             C::ShowAgents,
             GLOBAL,
@@ -1809,6 +1939,12 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k(":agents")]),
         ),
         bind(C::ShowAgents, TREE_AND_GRID, NONE, keys(&[k("ga")])),
+        bind(
+            C::ReviewAccess,
+            GLOBAL,
+            keys(&[k("cmd+alt+shift+a")]).any(),
+            keys(&[k(":review")]),
+        ),
         bind(C::CopyAgentCommand, AGENTS, NONE, keys(&[k("y")])),
         bind(C::TurnAgentsOn, AGENTS, NONE, keys(&[k("o")])),
         bind(
@@ -1821,6 +1957,30 @@ pub const BINDINGS: &[Binding] = {
         bind(C::StopAgentsHere, AGENTS, NONE, keys(&[k("X")])),
         bind(C::ShowAgentsElsewhere, AGENTS, NONE, keys(&[k("enter")])),
         bind(C::ShowAgentsLog, GLOBAL, NONE, keys(&[k(":agents log")])),
+        bind(
+            C::ShowProposals,
+            GLOBAL,
+            keys(&[k("cmd+alt+shift+p")]),
+            keys(&[k(":proposals")]),
+        ),
+        bind(C::ShowProposals, AGENTS, NONE, keys(&[k("p")])),
+        // A control of the review is pressed by Space alone, never Enter:
+        // a press of its own, with the keyboard on it since the frame
+        // before (spec §12).
+        bind(
+            C::PressProposalControl,
+            AGENTS,
+            keys(&[k("space")]),
+            keys(&[k("space")]),
+        )
+        .when(When::ProposalReview),
+        bind(
+            C::CloseProposalsConfirm,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ProposalsConfirm),
         bind(C::ShowAgentsLog, AGENTS, NONE, keys(&[k("l")])),
         bind(C::ToggleAgentsLogScope, AGENTS, NONE, keys(&[k("L")])),
         bind(C::FilterAgentsLog, AGENTS, NONE, keys(&[k("/")])),
@@ -2008,6 +2168,19 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("ctrl+f")]).any(),
         ),
         bind(C::WhereFilter, GRID, NONE, keys(&[k("/")])),
+        // The condition of the cursor's cell, beside the bar's own key.
+        bind(
+            C::FilterByValue,
+            GRID,
+            keys(&[k("cmd+shift+f")]),
+            keys(&[k("gf")]),
+        ),
+        bind(
+            C::FilterOutValue,
+            GRID,
+            keys(&[k("cmd+alt+f")]),
+            keys(&[k("gF")]),
+        ),
         bind(
             C::PreviousPage,
             GRID,
@@ -2504,6 +2677,14 @@ pub const BINDINGS: &[Binding] = {
         bind(C::SelectRowsOfCursor, ROWS, keys(&[k("shift+space")]), NONE),
         bind(C::SelectAllRows, ROWS, keys(&[k("cmd+a")]), NONE),
         bind(C::OpenReferencedRow, GRID, NONE, keys(&[k("gd")])),
+        // The way back, beside it: the keys that point at the row, in the
+        // row panel. From a field of the panel too.
+        bind(
+            C::ShowReferences,
+            CELLS,
+            keys(&[k("cmd+alt+r")]),
+            keys(&[k("gr")]),
+        ),
         bind(C::ShowSavedRow, GRID, NONE, keys(&[k("gs")])),
         // The Structure view of a table, which is the grid's tab with its
         // columns in the rows' place. Its cursor is on the line of a
@@ -2552,6 +2733,50 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k(":label {column}")]),
         )
         .when(When::Structure),
+        // A plan in Results, which shows its tree or its text in the
+        // rows' place. The tree's keys are the JSON tree's and the
+        // Structure view's, on commands of its own.
+        bind(
+            C::MoveInPlan,
+            RESULTS,
+            keys(&[k("up"), k("down")]),
+            keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
+        )
+        .when(When::PlanTree),
+        bind(C::PlanTop, RESULTS, NONE, keys(&[k("gg")])).when(When::PlanTree),
+        bind(C::PlanBottom, RESULTS, NONE, keys(&[k("G")])).when(When::PlanTree),
+        bind(
+            C::StepInPlan,
+            RESULTS,
+            keys(&[k("left"), k("right")]),
+            keys(&[k("h"), k("l"), k("left"), k("right")]).shown("h/l"),
+        )
+        .when(When::PlanTree),
+        bind(C::FoldPlanNode, RESULTS, NONE, keys(&[k("za")])).when(When::PlanTree),
+        bind(
+            C::OpenPlanDetails,
+            RESULTS,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::PlanTree),
+        bind(
+            C::ShowPlanTree,
+            RESULTS,
+            keys(&[k("ctrl+cmd+1")]).any(),
+            keys(&[k("t")]),
+        )
+        .windows(keys(&[k("alt+1")]).any())
+        .when(When::Plan),
+        bind(
+            C::ShowPlanRaw,
+            RESULTS,
+            keys(&[k("ctrl+cmd+2")]).any(),
+            keys(&[k("r")]),
+        )
+        .windows(keys(&[k("alt+2")]).any())
+        .when(When::Plan),
+        bind(C::CopyPlan, RESULTS, keys(&[k("cmd+c")]), keys(&[k("yy")])).when(When::Plan),
         // A table's views, from any of them. Windows has one Ctrl for the
         // Mac's Control and Command, and Ctrl with a digit goes to a
         // connection's window there: its keys are Alt's.
@@ -2730,7 +2955,33 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("cmd+alt+e")]).any(),
             NONE,
         ),
+        // The menu of the two modes. macOS opens it from its ▾ alone.
+        bind(
+            C::OpenExplainMenu,
+            SQL_EDITOR,
+            NONE,
+            keys(&[k("ctrl+shift+e")]).any(),
+        ),
         bind(C::ComparePreviousRun, SQL_EDITOR, NONE, NONE),
+        // The query library, from the editor.
+        bind(
+            C::SaveQuery,
+            SQL_EDITOR,
+            keys(&[k("cmd+shift+s")]).any(),
+            keys(&[k("ctrl+alt+s")]).any(),
+        ),
+        bind(
+            C::RunQueryForm,
+            SQL_EDITOR,
+            keys(&[k("cmd+alt+enter")]).any(),
+            keys(&[k("ctrl+alt+enter")]).any(),
+        ),
+        bind(
+            C::PublishQuery,
+            SQL_EDITOR,
+            keys(&[k("cmd+alt+p")]).any(),
+            keys(&[k("ctrl+alt+p")]).any(),
+        ),
         bind(
             C::CancelQuery,
             SQL_EDITOR,
@@ -2924,6 +3175,87 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("esc")]),
         )
         .when(When::Suggestion),
+        bind(
+            C::WhatIsSent,
+            SQL_EDITOR,
+            keys(&[k("cmd+g")]),
+            keys(&[k("ctrl+g")]),
+        )
+        .when(When::Asking),
+        // Omarchy's card of what is sent: its `y` copies the request, and
+        // is no letter of the `ask>` line under it. The card is a prompt
+        // over the line: its letter is read as typed.
+        bind(C::CopyAskPayload, PROMPT, NONE, keys(&[k("y")])).when(When::SentCard),
+        // Its `+` lists the tables to add, and its `x` takes the last one
+        // added out again.
+        bind(C::AddAskTable, PROMPT, NONE, keys(&[k("+")])).when(When::SentCard),
+        bind(C::RemoveAskTable, PROMPT, NONE, keys(&[k("x")])).when(When::SentCard),
+        // And its `f` forgets the readings remembered for the connection.
+        // The classic popover has a link for it.
+        bind(C::ForgetReadings, PROMPT, NONE, keys(&[k("f")])).when(When::SentCard),
+        // And its `n` turns the connection's Ask switch on or off: the
+        // person's approved descriptions and published queries go with
+        // a request, or none do. The classic popover has a checkbox.
+        bind(C::AskNotes, PROMPT, NONE, keys(&[k("n")])).when(When::SentCard),
+        // The assistant's question: its card holds the keyboard over the
+        // field, so Omarchy's j and k are its own and type nothing.
+        bind(
+            C::NextReading,
+            PROMPT,
+            keys(&[k("down")]),
+            keys(&[k("j"), k("down")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::PreviousReading,
+            PROMPT,
+            keys(&[k("up")]),
+            keys(&[k("k"), k("up")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::PickReading,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::DropQuestion,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::Choosing),
+        // "+ table"'s list, read from its filter field.
+        bind(
+            C::AskTableNext,
+            PROMPT,
+            keys(&[k("down")]),
+            keys(&[k("ctrl+n"), k("down")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::AskTablePrevious,
+            PROMPT,
+            keys(&[k("up")]),
+            keys(&[k("ctrl+p"), k("up")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::AskTablePick,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::CloseAskTables,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::AskTables),
         // Prompts and dialogs.
         bind(
             C::ConfirmProductionWrite,
@@ -2965,6 +3297,53 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("n"), k("N"), k("esc")]).shown("N"),
         )
         .when(When::EveryRow),
+        // The Explain menu: the boards' `j/k move · enter pick · esc close`.
+        bind(
+            C::MoveInExplainMenu,
+            PROMPT,
+            keys(&[k("up"), k("down")]),
+            keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
+        )
+        .when(When::ExplainMenu),
+        bind(
+            C::PickExplain,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::ExplainMenu),
+        bind(
+            C::CloseExplainMenu,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ExplainMenu),
+        // The question before Explain analyze runs a write: the boards'
+        // `enter run and roll back · e explain without running · esc
+        // cancel`. macOS answers with the dialog's buttons, Enter the
+        // primary one's.
+        bind(
+            C::ExplainRunAndRollBack,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::ExplainAsk),
+        bind(
+            C::ExplainWithoutRunning,
+            PROMPT,
+            control("dialog button"),
+            keys(&[k("e"), k("E")]).shown("e"),
+        )
+        .when(When::ExplainAsk),
+        bind(
+            C::CancelExplain,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ExplainAsk),
         bind(C::ConflictOverwrite, PROMPT, NONE, keys(&[k("o")])).when(When::Conflict),
         bind(C::ConflictUseServer, PROMPT, NONE, keys(&[k("s")])).when(When::Conflict),
         bind(
@@ -3099,6 +3478,9 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("n"), k("N"), k("esc")]).shown("N"),
         )
         .when(When::UpdateQuestion),
+        // The AI assistant pane's own.
+        bind(C::SettingsTestKey, PROMPT, NONE, keys(&[k("t")])).when(When::AssistantPane),
+        bind(C::SettingsForgetKey, PROMPT, NONE, keys(&[k("x")])).when(When::AssistantPane),
         // The Keyboard pane's own: Enter records the row (the screen's
         // Enter), `R` resets it, and the arrows' letters move as on any
         // pane.
@@ -4395,7 +4777,7 @@ pub enum Fixed {
 }
 
 /// The commands whose key says which way to go.
-const DIRECTIONS: [Command; 11] = [
+const DIRECTIONS: [Command; 13] = [
     Command::MoveRow,
     Command::MoveColumn,
     Command::MovePage,
@@ -4405,12 +4787,22 @@ const DIRECTIONS: [Command; 11] = [
     Command::MoveInAgentSessions,
     Command::MoveInHistory,
     Command::MoveInStructure,
+    Command::MoveInPlan,
+    Command::StepInPlan,
     Command::MoveInJson,
     Command::StepInJson,
 ];
 
 /// The commands read where nothing asks the keymap for another key.
-const OWN: [Command; 3] = [Command::Help, Command::LeaveEditor, Command::LeaveFilter];
+const OWN: [Command; 5] = [
+    Command::Help,
+    Command::LeaveEditor,
+    Command::LeaveFilter,
+    // What approves a write is Space alone, and its review's Esc: no
+    // file gives them another key (spec §12 of the proposed changes).
+    Command::PressProposalControl,
+    Command::CloseProposalsConfirm,
+];
 
 /// The rows with no key in one look whose chords the key handler reads in
 /// every look: there a chord can be given them. Any other row with no key
@@ -5008,7 +5400,7 @@ mod tests {
             (Command::FindObject, "⌘P", "ctrl+p"),
             (Command::History, "⌘Y", ":history"),
             (Command::NewSqlTab, "⌘T", "ctrl+t"),
-            (Command::ReopenClosedTab, "⇧⌘T", ""),
+            (Command::ReopenClosedTab, "⇧⌘T", "ctrl+shift+t"),
         ] {
             let row = row(command, global);
             assert!(listed(Layout::Mac, row), "{command:?}");
@@ -5599,6 +5991,35 @@ mod tests {
     }
 
     #[test]
+    fn explain_and_its_menu_have_their_keys() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        assert!(Command::Explain.info().built);
+        assert!(Command::ExplainAnalyze.info().built);
+        assert_eq!(mac(Command::Explain), "⌘E");
+        assert_eq!(mac(Command::ExplainAnalyze), "⌥⌘E");
+        assert_eq!(omarchy(Command::Explain), "ctrl+e");
+        assert_eq!(omarchy(Command::OpenExplainMenu), "ctrl+shift+e");
+        assert_eq!(omarchy(Command::MoveInExplainMenu), "j/k");
+        assert_eq!(omarchy(Command::PickExplain), "enter");
+        assert_eq!(omarchy(Command::CloseExplainMenu), "esc");
+        assert_eq!(mac(Command::PickExplain), "↩");
+    }
+
+    #[test]
+    fn the_explain_ask_has_its_keys() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        assert_eq!(omarchy(Command::ExplainRunAndRollBack), "enter");
+        assert_eq!(omarchy(Command::ExplainWithoutRunning), "e");
+        assert_eq!(omarchy(Command::CancelExplain), "esc");
+        assert_eq!(mac(Command::ExplainRunAndRollBack), "↩");
+        assert_eq!(mac(Command::CancelExplain), mac(Command::CloseExplainMenu));
+    }
+
+    #[test]
     fn the_settled_keys_are_the_ones_bound() {
         let keymap = Keymap::default();
         let mac = |command| keymap.label(Layout::Mac, command);
@@ -5663,6 +6084,27 @@ mod tests {
         assert_eq!(omarchy(Command::Reload), "R");
         assert_eq!(omarchy(Command::Explain), "ctrl+e");
         assert_eq!(omarchy(Command::CancelQuery), "ctrl+c");
+    }
+    #[test]
+    fn a_plan_s_keys_are_written_as_the_boards_have_them() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        let windows = |command| keymap.label(Layout::Windows, command);
+        assert_eq!(mac(Command::ShowPlanTree), "⌃⌘1");
+        assert_eq!(mac(Command::ShowPlanRaw), "⌃⌘2");
+        assert_eq!(windows(Command::ShowPlanTree), "Alt+1");
+        assert_eq!(windows(Command::ShowPlanRaw), "Alt+2");
+        assert_eq!(omarchy(Command::ShowPlanTree), "t");
+        assert_eq!(omarchy(Command::ShowPlanRaw), "r");
+        assert_eq!(mac(Command::CopyPlan), "⌘C");
+        assert_eq!(omarchy(Command::CopyPlan), "yy");
+        assert_eq!(omarchy(Command::MoveInPlan), "j/k");
+        assert_eq!(omarchy(Command::PlanTop), "gg");
+        assert_eq!(omarchy(Command::PlanBottom), "G");
+        assert_eq!(omarchy(Command::StepInPlan), "h/l");
+        assert_eq!(omarchy(Command::FoldPlanNode), "za");
+        assert_eq!(mac(Command::OpenPlanDetails), "↩");
     }
     #[test]
     fn typed_characters_are_read_one_after_another() {
@@ -5859,6 +6301,13 @@ mod tests {
         }
         // Built, from any tab of the window.
         assert_eq!(ex(Scope::SqlEditor, "history"), command(Command::History));
+        for scope in [Scope::Sidebar, Scope::Grid, Scope::SqlEditor] {
+            assert_eq!(
+                ex(scope, "review"),
+                command(Command::ReviewAccess),
+                "{scope:?}"
+            );
+        }
         assert_eq!(
             ex(Scope::Grid, "history clear"),
             command(Command::ClearHistory)
@@ -6192,14 +6641,15 @@ mod tests {
                 key: Key::F
             })
         );
-        // Not built yet: Explain has a chord on the Mac and shows none.
-        assert!(!Command::Explain.info().built);
+        // Not built yet: Redo one cell has a chord on the Mac and
+        // shows none.
+        assert!(!Command::RedoCell.info().built);
         assert!(
             keymap
-                .of(Command::Explain)
+                .of(Command::RedoCell)
                 .any(|binding| !binding.mac.chords.is_empty())
         );
-        assert_eq!(keymap.menu_key(Command::Explain, Layout::Mac), None);
+        assert_eq!(keymap.menu_key(Command::RedoCell, Layout::Mac), None);
         // No key on the Mac.
         assert_eq!(keymap.menu_key(Command::CheckForUpdates, Layout::Mac), None);
         // Nor one the item runs from anywhere: Switch database's ⇧⌘D is a

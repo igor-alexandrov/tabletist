@@ -96,7 +96,9 @@ fn ctrl_k_takes_it_back_up_to_the_script_and_ctrl_j_down_again() {
     harness.settle();
     assert!(!in_script(&harness, tab, id));
     assert_eq!(press(&mut harness, Key::J), "Rows");
-    // Nothing is below the results, nor above the script.
+    // Nothing is below the results, nor above the script. (With the
+    // assistant on, ctrl+k in the script opens its `ask>` line.)
+    harness.app.settings.ai_enabled = false;
     assert_eq!(press(&mut harness, Key::J), "Rows");
     press(&mut harness, Key::K);
     press(&mut harness, Key::K);
@@ -122,6 +124,8 @@ fn a_tables_rows_have_no_pane_above_or_below() {
     let tab = harness.connect_fake();
     harness.click("users");
     harness.answer_rows(crate::testing::page(5, false));
+    // Opening the table gave its rows the keys: to the tree and back.
+    harness.press(Key::H, Modifiers::CTRL);
     harness.press(Key::L, Modifiers::CTRL);
     assert_eq!(focused_name(&harness.settle()), "Rows");
     for key in [Key::J, Key::K] {

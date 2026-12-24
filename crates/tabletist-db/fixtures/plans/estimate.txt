@@ -1,0 +1,10 @@
+Sort  (cost=48210.11..48210.61 rows=200 width=40)
+  Sort Key: (count(*)) DESC
+  ->  HashAggregate  (cost=48200.47..48202.47 rows=200 width=40)
+        Group Key: p.name
+        ->  Hash Join  (cost=14.50..48199.87 rows=120 width=32)
+              Hash Cond: (c.publisher_id = p.id)
+              ->  Seq Scan on book_covers c  (cost=0.00..48183.00 rows=17900 width=8)
+                    Filter: ((kind = 'ebook'::text) AND (created_at >= (now() - '90 days'::interval)))
+              ->  Hash  (cost=9.00..9.00 rows=412 width=40)
+                    ->  Seq Scan on publishers p  (cost=0.00..9.00 rows=412 width=40)

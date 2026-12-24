@@ -8,7 +8,21 @@ export const sidebar = [
 	},
 	{
 		label: 'Use',
-		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents', 'your-look'],
+		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'saved-queries', 'agents', 'proposed-changes', 'command-line', 'your-look'],
+	},
+	{
+		label: 'Guides',
+		items: [
+			'duckdb-gui',
+			'parquet-editor',
+			'csv-sql',
+			'join-csv-postgres',
+			'linux-database-client',
+			'database-mcp-server',
+			'mcp-migration',
+			'tableplus-alternative',
+			'dbeaver-alternative',
+		],
 	},
 	{
 		label: 'Reference',

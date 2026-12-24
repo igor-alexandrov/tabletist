@@ -83,6 +83,10 @@ fn environment_colours_are_written_only_in_their_module() {
     // Pending a decision on recolouring it, only those two, only there.
     let [_, local_bg, local_fg] = native(Environment::Local);
     let value_tags = [local_bg, local_fg];
+    let sources: Vec<_> = sources()
+        .into_iter()
+        .map(|(path, text)| (path, squeezed(&text)))
+        .collect();
     let mut found = Vec::new();
     for env in Environment::ALL {
         for color in native(env) {
@@ -92,14 +96,13 @@ fn environment_colours_are_written_only_in_their_module() {
                 format!("0x{r:02x}{g:02x}{b:02x}"),
                 format!("0x{r:02x},0x{g:02x},0x{b:02x}"),
             ];
-            for (path, text) in sources() {
+            for (path, text) in &sources {
                 if path == OWNER
                     || (path == THEME && shared.contains(&color))
                     || (path == "src/ui/value_tags.rs" && value_tags.contains(&color))
                 {
                     continue;
                 }
-                let text = squeezed(&text);
                 for form in &forms {
                     if text.contains(form.as_str()) {
                         found.push(format!("{path}: {form} ({env:?})"));

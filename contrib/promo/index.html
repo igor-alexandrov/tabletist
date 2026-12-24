@@ -140,6 +140,31 @@
   .omarchy #label { font-size: 38px; letter-spacing: -.02em; border-radius: 0; color: var(--ink);
     background: var(--night);
     box-shadow: 0 0 0 4px var(--accent), 0 22px 50px rgba(0,0,0,.45); }
+
+  /* Omarchy's outro on a wallpaper: the picture, darkened a little, and
+     the words on a frosted panel edged in the accent. */
+  .omarchy #outro.wallpaper { isolation: isolate;
+    background: linear-gradient(rgba(19,20,28,.18), rgba(19,20,28,.18)), var(--wallpaper) center / cover no-repeat; }
+  .omarchy #outro.wallpaper::before { content: ""; position: absolute; left: 50%; top: 50%;
+    width: 1460px; height: 500px; transform: translate(-50%, -54%); z-index: -1;
+    background: rgba(19,20,28,.72); backdrop-filter: blur(20px);
+    border: 2px solid rgba(122,162,247,.85); box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+
+  /* The dark backdrop, for macOS's look: near-black, an indigo glow at
+     the top left and a teal one at the bottom right, a faint dot grid.
+     A hook's words fade from white to indigo. */
+  body.dark { background: #0a0c12; }
+  .dark #stage, .dark #curtain {
+    background:
+      radial-gradient(1000px 650px at 12% 0%, rgba(99,102,241,.38), transparent 70%),
+      radial-gradient(900px 650px at 95% 100%, rgba(45,212,191,.22), transparent 70%),
+      radial-gradient(circle at 1px 1px, rgba(255,255,255,.07) 1px, transparent 0) 0 0 / 28px 28px,
+      #0a0c12; }
+  .dark #window { box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 40px 120px rgba(0,0,0,.65), 0 0 80px rgba(99,102,241,.18); }
+  .dark .box { background: rgba(24,26,36,.88); box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 12px 32px rgba(0,0,0,.4); }
+  .dark .name .word > span, .dark .headline .word > span {
+    background: linear-gradient(180deg, #fff 30%, #a5b4fc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .dark .url { color: #0a0c12; }
 </style>
 
 <div id="stage">
@@ -579,6 +604,17 @@ async function load(timeline, files) {
   T = timeline;
   frames = files;
   document.body.classList.toggle("omarchy", T.look === "omarchy");
+  document.body.classList.toggle("dark", T.backdrop === "dark");
+  // The outro's wallpaper, loaded before the first frame is taken.
+  if (T.wallpaper) {
+    // Each part of the path encoded, so a # or a ? in it is part of a name.
+    const url = "file://" + T.wallpaper.split("/").map(encodeURIComponent).join("/");
+    const picture = new Image();
+    picture.src = url;
+    await picture.decode();
+    $("outro").classList.add("wallpaper");
+    $("outro").style.setProperty("--wallpaper", `url("${url}")`);
+  }
   // On Omarchy's dark cards the icon is its own blue, not reversed.
   if (T.look === "omarchy") {
     for (const use of document.querySelectorAll(".card svg use")) use.setAttribute("href", "#icon");

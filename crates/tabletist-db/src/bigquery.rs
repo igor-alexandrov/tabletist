@@ -25,11 +25,11 @@ use gcp_bigquery_client::model::table_field_schema::TableFieldSchema;
 use gcp_bigquery_client::model::table_row::TableRow;
 
 use crate::adapter::Adapter;
-use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Sources};
+use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Sources, Typed};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, FilterOp, Lookup, LookupPage, MAX_LISTED, ObjectInfo, ObjectKind,
-    ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, StatementOutcome,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ConnectSpec, Ddl, Dialect, Error, FilterOp, Lookup, LookupPage, MAX_LISTED, ObjectInfo,
+    ObjectKind, ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, StatementOutcome,
     StatementResult, StopFlag, Structure, Value, ValueKind, WriteOutcome,
 };
 
@@ -136,11 +136,21 @@ fn column_metas(fields: &[TableFieldSchema]) -> Vec<ColumnMeta> {
 
 /// A TIMESTAMP cell, sent as seconds since the epoch (a float in a
 /// string), as the app shows one: ISO, in UTC.
+///
+/// The microseconds are exact for moments less than 2^33 seconds from
+/// 1970, from October 1697 to March 2242. Beyond that a float's
+/// neighbours are further apart than a microsecond, so the shown one can
+/// be off. Only the fraction is scaled and rounded: scaled whole, the
+/// seconds can land just short of their microsecond, and from 2106 to 2112
+/// halfway between two, where rounding picks the wrong one.
 fn timestamp_text(text: &str) -> String {
     let Ok(seconds) = text.parse::<f64>() else {
         return text.to_owned();
     };
-    let Some(at) = chrono::DateTime::from_timestamp_micros((seconds * 1e6) as i64) else {
+    let micros = (seconds.trunc() as i64)
+        .saturating_mul(1_000_000)
+        .saturating_add((seconds.fract() * 1e6).round() as i64);
+    let Some(at) = chrono::DateTime::from_timestamp_micros(micros) else {
         return text.to_owned();
     };
     at.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()
@@ -319,30 +329,7 @@ impl Conn {
         job_id: String,
     ) -> Result<(Vec<ColumnMeta>, Vec<Vec<Value>>)> {
         let clamped = i32::try_from(limit).unwrap_or(i32::MAX);
-        let params: Vec<QueryParameter> = read
-            .params()
-            .iter()
-            .map(|param| {
-                let (kind, value) = match param {
-                    Param::Null => ("STRING", None),
-                    Param::Bool(flag) => ("BOOL", Some(flag.to_string())),
-                    Param::Int(number) => ("INT64", Some(number.to_string())),
-                    Param::Float(number) => ("FLOAT64", Some(number.to_string())),
-                    Param::Text(text) => ("STRING", Some(text.clone())),
-                };
-                QueryParameter {
-                    name: None,
-                    parameter_type: Some(QueryParameterType {
-                        r#type: kind.to_owned(),
-                        ..Default::default()
-                    }),
-                    parameter_value: Some(QueryParameterValue {
-                        value,
-                        ..Default::default()
-                    }),
-                }
-            })
-            .collect();
+        let params: Vec<QueryParameter> = read.params().iter().map(query_parameter).collect();
         let reference = self
             .insert_job(
                 job_id,
@@ -617,6 +604,12 @@ impl Adapter for Conn {
         }
     }
 
+    /// None: a dataset's columns are its tables' schemas, read one table
+    /// at a time.
+    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        Ok(None)
+    }
+
     /// The dataset's tables and views, as objects.
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
         let mut objects = Vec::new();
@@ -747,9 +740,9 @@ impl Adapter for Conn {
         self.stream_read(text, batch, to, stop).await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let classes = self.column_classes(query).await?;
-        let sql = Dialect::BigQuery.count_rows(query, &classes)?;
+        let sql = Dialect::BigQuery.count_rows(query, &classes, most)?;
         let (_, rows, _) = self.query(&sql.text, &[], 1, None).await?;
         rows.first()
             .and_then(|row| row.first())
@@ -779,8 +772,12 @@ impl Adapter for Conn {
         mode: ScriptMode,
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
-        if mode == ScriptMode::Write {
-            return Err(Error::ReadOnly);
+        match mode {
+            ScriptMode::ReadOnly => {}
+            ScriptMode::Write => return Err(Error::ReadOnly),
+            ScriptMode::WriteRolledBack => {
+                return Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES));
+            }
         }
         let mut outcome = ScriptOutcome::default();
         for text in texts {
@@ -807,6 +804,7 @@ impl Adapter for Conn {
                             columns,
                             rows,
                             truncated,
+                            origins: Vec::new(),
                         },
                     });
                 }
@@ -862,6 +860,7 @@ impl Adapter for Conn {
                         columns,
                         rows,
                         truncated,
+                        origins: Vec::new(),
                     },
                 });
             }
@@ -891,9 +890,69 @@ impl Adapter for Conn {
     }
 }
 
+/// A value of a checked read as BigQuery is sent it: of its type, a null
+/// too where its type is declared (`? + 1` takes a null decimal as a
+/// number); an untyped null as a STRING, as before.
+fn query_parameter(param: &Param) -> QueryParameter {
+    let (kind, value) = match param {
+        Param::Null | Param::NullOf(Typed::Text) => ("STRING", None),
+        Param::NullOf(Typed::Bool) => ("BOOL", None),
+        Param::NullOf(Typed::Int) => ("INT64", None),
+        Param::NullOf(Typed::Decimal) => ("BIGNUMERIC", None),
+        Param::NullOf(Typed::Date) => ("DATE", None),
+        Param::NullOf(Typed::Timestamp) => ("DATETIME", None),
+        Param::Bool(flag) => ("BOOL", Some(flag.to_string())),
+        Param::Int(number) => ("INT64", Some(number.to_string())),
+        Param::Float(number) => ("FLOAT64", Some(number.to_string())),
+        Param::Text(text) => ("STRING", Some(text.clone())),
+        Param::Decimal(text) => ("BIGNUMERIC", Some(text.clone())),
+        Param::Date(text) => ("DATE", Some(text.clone())),
+        Param::Timestamp(text) => ("DATETIME", Some(text.clone())),
+    };
+    QueryParameter {
+        name: None,
+        parameter_type: Some(QueryParameterType {
+            r#type: kind.to_owned(),
+            ..Default::default()
+        }),
+        parameter_value: Some(QueryParameterValue {
+            value,
+            ..Default::default()
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_null_is_sent_as_its_type() {
+        let sent = |param: Param| {
+            let parameter = query_parameter(&param);
+            let kind = parameter.parameter_type.unwrap().r#type;
+            (kind, parameter.parameter_value.unwrap().value)
+        };
+        // A null decimal is a numeric null: `? + 1` reads it as a number.
+        assert_eq!(
+            sent(Param::NullOf(Typed::Decimal)),
+            ("BIGNUMERIC".into(), None)
+        );
+        assert_eq!(sent(Param::NullOf(Typed::Int)), ("INT64".into(), None));
+        assert_eq!(sent(Param::NullOf(Typed::Date)), ("DATE".into(), None));
+        assert_eq!(
+            sent(Param::NullOf(Typed::Timestamp)),
+            ("DATETIME".into(), None)
+        );
+        assert_eq!(sent(Param::NullOf(Typed::Bool)), ("BOOL".into(), None));
+        // Text, and a null of no declared type, as before.
+        assert_eq!(sent(Param::NullOf(Typed::Text)), ("STRING".into(), None));
+        assert_eq!(sent(Param::Null), ("STRING".into(), None));
+        assert_eq!(
+            sent(Param::Decimal("1.25".into())),
+            ("BIGNUMERIC".into(), Some("1.25".into()))
+        );
+    }
     use gcp_bigquery_client::model::field_type::FieldType;
 
     fn field(kind: FieldType, mode: Option<&str>) -> TableFieldSchema {
@@ -974,6 +1033,31 @@ mod tests {
             "ARRAY<STRING>"
         );
         assert_eq!(type_name(&field(FieldType::Int64, None)), "INT64");
+    }
+
+    #[test]
+    fn a_timestamp_keeps_its_last_microsecond() {
+        for (seconds, shown) in [
+            // Each lands just short of its microsecond when the seconds
+            // are scaled as one float.
+            ("-138483567.953097", "1965-08-12 04:20:32.046903+00:00"),
+            ("-1.38483567953097E8", "1965-08-12 04:20:32.046903+00:00"),
+            ("1113498056.859645", "2005-04-14 17:00:56.859645+00:00"),
+            // Here the scaled seconds lie halfway between two, so rounding
+            // them picks the wrong one.
+            ("4400000004.000013", "2109-06-06 22:13:24.000013+00:00"),
+            // The first and the last moment a float of seconds can tell
+            // from the microseconds beside it.
+            ("-8589934591.999999", "1697-10-17 11:03:28.000001+00:00"),
+            ("8589934591.999999", "2242-03-16 12:56:31.999999+00:00"),
+            // A whole second, in the API's exponent form.
+            ("1.7E9", "2023-11-14 22:13:20.000000+00:00"),
+            // Not a moment chrono has, and not a number: the API's words.
+            ("1E300", "1E300"),
+            ("soon", "soon"),
+        ] {
+            assert_eq!(timestamp_text(seconds), shown, "{seconds}");
+        }
     }
 
     #[test]

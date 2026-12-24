@@ -1,0 +1,8 @@
+-> Sort: covers DESC
+    -> Table scan on <temporary>
+        -> Aggregate using temporary table
+            -> Inner hash join (p.id = c.publisher_id)  (cost=48211 rows=1790)
+                -> Filter: ((c.kind = 'ebook') and (c.created_at >= <cache>((now() - interval 90 day))))  (cost=26300 rows=1790)
+                    -> Table scan on c  (cost=26300 rows=2.4e+6)
+                -> Hash
+                    -> Table scan on p  (cost=42 rows=412)

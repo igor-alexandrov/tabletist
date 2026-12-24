@@ -33,11 +33,11 @@ use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::script::retry_cancelled;
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptMode,
-    ScriptOutcome, Secrets, StopFlag, Structure, TlsMode, Value, ValueKind, WriteOutcome,
-    column_class,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ColumnOrigin, ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin,
+    ReferencingKey, Result, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets,
+    StopFlag, Structure, TableOrigin, TlsMode, Value, ValueKind, WriteOutcome, column_class,
 };
 
 /// A column as `describe` reads it from `information_schema.columns`: its
@@ -104,6 +104,10 @@ const COMMENT: &str = "SELECT CASE WHEN table_type LIKE '%VIEW' THEN '' \
                               ELSE COALESCE(table_comment, '') END \
                        FROM information_schema.tables \
                        WHERE table_schema = ? AND table_name = ?";
+
+/// A table's type by its database and name.
+const TABLE_TYPE: &str =
+    "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
 /// A table's primary key, its columns in the key's order.
 const PRIMARY_KEY: &str = "SELECT column_name FROM information_schema.key_column_usage \
@@ -1175,6 +1179,46 @@ impl Conn {
         rows.into_iter().map(from_row).collect()
     }
 
+    /// See [`crate::Connection::result_table`]. A `TEMPORARY` table is in
+    /// no catalog: a name the catalog does not list is taken for one. A
+    /// name the catalog lists more than once (a server that compares
+    /// names without case, holding two that differ only in it) is an
+    /// error: which one the result was read from cannot be told.
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let types: Vec<(String,)> = self
+            .catalog(TABLE_TYPE, (&object.schema, &object.name))
+            .await?;
+        let found = match types.as_slice() {
+            [] => None,
+            [(kind,)] => Some(kind.as_str()),
+            [_, _, ..] => {
+                return Err(Error::query(
+                    "The catalog lists more than one table under this result's table's name",
+                ));
+            }
+        };
+        let (kind, apart) = match found {
+            // MariaDB's system-versioned tables are tables.
+            Some("BASE TABLE" | "SYSTEM VERSIONED") => (ObjectKind::Table, false),
+            Some("VIEW" | "SYSTEM VIEW") => (ObjectKind::View, false),
+            Some(_) => {
+                return Err(Error::query(
+                    "This result was not read from a table or a view",
+                ));
+            }
+            None => (ObjectKind::Table, true),
+        };
+        let current: Vec<(Option<String>,)> = self.catalog("SELECT DATABASE()", ()).await?;
+        Ok(ResultTable {
+            origin: TableOrigin::Named(object.clone()),
+            object: object.clone(),
+            kind,
+            apart,
+            columns: Vec::new(),
+            session_schema: current.into_iter().next().and_then(|(name,)| name),
+        })
+    }
+
     #[cfg(test)]
     async fn primary_key(&self, object: &ObjectRef) -> Result<Vec<String>> {
         self.catalog(PRIMARY_KEY, (&object.schema, &object.name))
@@ -1531,6 +1575,26 @@ impl Adapter for Conn {
         self.listed_with(schema, LISTED_KEYS).await
     }
 
+    /// From `information_schema.COLUMNS`, by table and then in each
+    /// table's order.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let sql = format!(
+            "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION \
+             LIMIT {MAX_COLUMNS_LISTED}"
+        );
+        let rows: Vec<(String, String, String)> = self.catalog(&sql, (schema,)).await?;
+        Ok(Some(
+            rows.into_iter()
+                .map(|(table, name, type_name)| ColumnEntry {
+                    table,
+                    name,
+                    type_name,
+                })
+                .collect(),
+        ))
+    }
+
     /// The schemas and `schema`'s tables in one message: the schemas'
     /// question goes first in the listing's. See [`Conn::tree_with`].
     async fn list_tree(&self, schema: &str) -> (Result<Vec<String>>, Result<Vec<ObjectInfo>>) {
@@ -1850,16 +1914,16 @@ impl Adapter for Conn {
     /// (see [`count_in_one`]). A count that one message did not read is
     /// read in three round trips: the start with the byte string columns
     /// asked in its message, the prepared statement's run, the rollback.
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let mut session = self.conn.lock().await;
         let conn = session.conn()?;
         let known = self.known_shape(&query.object);
-        if let Some(counted) = count_in_one(conn, query, known.as_ref()).await? {
+        if let Some(counted) = count_in_one(conn, query, known.as_ref(), most).await? {
             return Ok(counted);
         }
         let outcome = async {
             let binary = begin_shaped(conn, query).await?;
-            let sql = Dialect::MySql.count_rows(query, &binary)?;
+            let sql = Dialect::MySql.count_rows(query, &binary, most)?;
             count(conn, &sql).await
         }
         .await;
@@ -1934,6 +1998,32 @@ fn column_metas(columns: &[mysql_async::Column]) -> Vec<ColumnMeta> {
                 kind: kind(&type_name),
                 type_name: type_name.into_owned(),
             }
+        })
+        .collect()
+}
+
+/// Each result column's table and column, as its definition says
+/// (`schema`, `org_table` and `org_name`, through an alias too). None for
+/// an expression's column, whose `org_table` is empty, and for a name that
+/// is not UTF-8: read lossily it would hold U+FFFD and could name another
+/// table or column, and for one without a schema (MariaDB gives none for a
+/// materialized derived table, a CTE with `LIMIT` or a `TEMPTABLE` view).
+///
+/// MySQL and MariaDB name a derived table's or a CTE's column by its alias,
+/// under the table it reads, and a view's by the view's own column. The
+/// origin proves the column only for a statement that reads one named table
+/// ([`crate::sql::shown_table`]).
+fn result_origins(columns: &[mysql_async::Column]) -> Vec<Option<Origin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let table = std::str::from_utf8(column.org_table_ref()).ok()?;
+            let schema = std::str::from_utf8(column.schema_ref()).ok()?;
+            let name = std::str::from_utf8(column.org_name_ref()).ok()?;
+            (!table.is_empty() && !schema.is_empty() && !name.is_empty()).then(|| Origin {
+                table: TableOrigin::Named(ObjectRef::new(schema.to_owned(), table.to_owned())),
+                column: ColumnOrigin::Named(name.to_owned()),
+            })
         })
         .collect()
 }
@@ -2488,6 +2578,7 @@ async fn count_in_one(
     conn: &mut mysql_async::Conn,
     query: &RowQuery,
     known: Option<&Shape>,
+    most: Option<u64>,
 ) -> Result<Option<u64>> {
     let reads_bytes = crate::dialect::reads_bytes(query);
     let classes = match known {
@@ -2495,7 +2586,7 @@ async fn count_in_one(
         None if reads_bytes => return Ok(None),
         None => Vec::new(),
     };
-    let sql = Dialect::MySql.count_rows(query, &classes)?;
+    let sql = Dialect::MySql.count_rows(query, &classes, most)?;
     driver_parameter(&sql.text)?;
     let Some(values) = sql.params.iter().map(literal).collect::<Option<Vec<_>>>() else {
         return Ok(None);
@@ -2512,7 +2603,7 @@ async fn count_in_one(
     let (mut answers, error) = script::answers(conn, &steps).await;
     // The message's own rollback answered: the transaction is over.
     let ended = answers.len() == steps.len();
-    let outcome = counted(&mut answers, error, &sql, query, (asked, ran));
+    let outcome = counted(&mut answers, error, (&sql, most), query, (asked, ran));
     if ended {
         outcome
     } else {
@@ -2526,7 +2617,7 @@ async fn count_in_one(
 fn counted(
     answers: &mut [script::Answer],
     error: Option<mysql_async::Error>,
-    sql: &crate::dialect::Sql,
+    (sql, most): (&crate::dialect::Sql, Option<u64>),
     query: &RowQuery,
     (asked, ran): (usize, usize),
 ) -> Result<Option<u64>> {
@@ -2536,7 +2627,7 @@ fn counted(
             binary,
             ..Shape::default()
         };
-        let built = Dialect::MySql.count_rows(query, &fresh.classes(query));
+        let built = Dialect::MySql.count_rows(query, &fresh.classes(query), most);
         if built.as_ref().ok() != Some(sql) {
             // As in `answered`: read again, unless a cancel or a lost
             // connection stopped it.
@@ -3459,7 +3550,7 @@ fn same_server(session: &str, reached: &str) -> Result<()> {
     }
 }
 
-fn params(values: &[Value]) -> Params {
+pub(crate) fn params(values: &[Value]) -> Params {
     if values.is_empty() {
         Params::Empty
     } else {
@@ -5046,7 +5137,7 @@ mod tests {
                 assert_eq!(rows.rows.len(), 3);
                 let fetched = asked.load(Ordering::SeqCst) - before;
                 let before = asked.load(Ordering::SeqCst);
-                assert_eq!(conn.count_rows(&page).await.unwrap(), 3);
+                assert_eq!(conn.count_rows(&page, None).await.unwrap(), 3);
                 let counted_rows = asked.load(Ordering::SeqCst) - before;
                 let before = asked.load(Ordering::SeqCst);
                 assert_eq!(conn.lookup(&lookup).await.unwrap().rows.len(), 3);
@@ -5107,7 +5198,7 @@ mod tests {
             };
             let before = asked.load(Ordering::SeqCst);
             match conn
-                .count_rows(&refused("tabletist_count_writes() = 1"))
+                .count_rows(&refused("tabletist_count_writes() = 1"), None)
                 .await
             {
                 Err(Error::Query { code, .. }) => {
@@ -5121,14 +5212,14 @@ mod tests {
             ] {
                 assert!(
                     matches!(
-                        conn.count_rows(&refused(raw)).await,
+                        conn.count_rows(&refused(raw), None).await,
                         Err(Error::Query { .. })
                     ),
                     "{access:?} {raw}"
                 );
             }
             // Refused by the server, without a value for its parameter.
-            match conn.count_rows(&refused("id = ?")).await {
+            match conn.count_rows(&refused("id = ?"), None).await {
                 Err(Error::Query { code: None, .. }) => {}
                 other => panic!("{access:?}: {other:?}"),
             }
@@ -5137,7 +5228,8 @@ mod tests {
             assert!(!in_transaction(&conn).await, "{access:?}");
             let before = asked.load(Ordering::SeqCst);
             assert_eq!(
-                conn.count_rows(&RowQuery::new(object.clone(), 10)).await,
+                conn.count_rows(&RowQuery::new(object.clone(), 10), None)
+                    .await,
                 Ok(3)
             );
             assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "{access:?}");
@@ -5205,7 +5297,7 @@ mod tests {
             let mut session = conn.conn.lock().await;
             for query in &queries {
                 let sql = Dialect::MySql
-                    .count_rows(query, &shape.classes(query))
+                    .count_rows(query, &shape.classes(query), None)
                     .unwrap();
                 let three = {
                     begin_read(&mut session).await.unwrap();
@@ -5213,7 +5305,7 @@ mod tests {
                     end_read(&mut session, row).await.unwrap()
                 };
                 let three = from_row::<u64>(three.unwrap()).unwrap();
-                let one = count_in_one(&mut session, query, Some(&shape)).await;
+                let one = count_in_one(&mut session, query, Some(&shape), None).await;
                 assert_eq!(one, Ok(Some(three)), "{access:?} {query:?}");
                 assert!(!status(&session).contains(StatusFlags::SERVER_STATUS_IN_TRANS));
             }
@@ -5226,7 +5318,7 @@ mod tests {
                 conn.remember(&object, known);
             }
             let before = asked.load(Ordering::SeqCst);
-            assert_eq!(conn.count_rows(&bytes).await, Ok(2));
+            assert_eq!(conn.count_rows(&bytes, None).await, Ok(2));
             trips.push(asked.load(Ordering::SeqCst) - before);
         }
         // With the statement's prepare the first time; a shape that had no
@@ -6798,7 +6890,7 @@ mod tests {
         ));
         assert!(!in_transaction(&conn).await);
         assert!(matches!(
-            conn.count_rows(&failing).await,
+            conn.count_rows(&failing, None).await,
             Err(Error::Query { .. })
         ));
         assert!(!in_transaction(&conn).await);

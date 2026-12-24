@@ -161,14 +161,21 @@ fn menu_slack(harness: &mut Harness, rows: &[&str]) -> f32 {
     width.expect("a row") - needed
 }
 
-/// The grid's menu is as wide as its widest row, the rule over Export
-/// selection… taking no width of its own. In both looks.
+/// The grid's menu is as wide as its widest row, the rules over Export
+/// selection… and the filters taking no width of their own. In both looks.
 #[test]
 fn the_grids_menu_is_as_wide_as_its_rows() {
     for look in [Look::macos(), Look::omarchy()] {
         let (mut harness, _tab, _id) = bookshop_in(look);
         grid_menu(&mut harness, 2);
-        let rows = ["Copy", "Copy as", "Copy rows as TSV", "Export selection…"];
+        let rows = [
+            "Copy",
+            "Copy as",
+            "Copy rows as TSV",
+            "Export selection…",
+            "Filter by id = 2",
+            "Filter by id ≠ 2",
+        ];
         let slack = menu_slack(&mut harness, &rows);
         assert!(
             slack.abs() < 1.0,
@@ -752,12 +759,14 @@ fn the_terminal_lines_offer_is_e() {
     );
 }
 
-/// More frames than the toast's 4 s, at egui's 1/60 s each.
+/// Advance past the toast's lifetime with the pointer at the given position.
 fn past_the_toast(harness: &mut Harness, pointer: Option<egui::Pos2>) {
-    let frames = (crate::ui::toast::SECONDS * 60.0) as usize + 30;
-    for _ in 0..frames {
+    // Give hover or focus a chance to renew the offer before the
+    // original deadline, then cross it by half a second.
+    let half = crate::ui::toast::SECONDS as f32 / 2.0;
+    for seconds in [half, half, 0.5] {
         let events = pointer.map(egui::Event::PointerMoved).into_iter().collect();
-        harness.frame(events);
+        harness.frame_after(seconds, events);
     }
     harness.settle();
 }
@@ -1400,12 +1409,16 @@ fn a_picker_with_only_sql_recents_lists_the_largest_tables() {
         .app
         .workspace_mut(tab)
         .unwrap()
-        .recent_sql
-        .push(crate::model::ClosedSql {
-            number: 1,
-            text: "select 1".into(),
-            mode: crate::model::RunMode::default(),
-            opened: 0,
+        .closed
+        .push(crate::model::ClosedTab {
+            at: 0,
+            what: crate::model::ClosedWhat::Sql(crate::model::ClosedSql {
+                number: 1,
+                text: "select 1".into(),
+                mode: crate::model::RunMode::default(),
+                opened: 0,
+                cleared: false,
+            }),
         });
     assert!(
         harness

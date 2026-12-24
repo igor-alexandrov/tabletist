@@ -12,6 +12,7 @@ use super::insert_audit_tests::{add, covers_as, edits, painted, select, selected
 use crate::model::{Action, CellPos, ConnTabId, EditStart, Pane, TabId};
 use crate::testing::{Harness, book_covers_page, book_covers_structure};
 use crate::theme::Look;
+use crate::ui::tests::type_keys;
 
 /// The desktop looks: the keys and the buttons are the same in both.
 fn desktop() -> [Look; 2] {
@@ -633,14 +634,6 @@ fn a_refused_delete_is_said_on_the_visual_line() {
     assert!(painted(&harness, "-- VISUAL LINE --"));
     assert!(painted(&harness, "read-only connection"));
     assert!(!painted(&harness, "d delete · gy copy as · esc normal"));
-}
-
-/// Types `text` on the grid, a key at a time, as digits and letters come.
-fn type_keys(harness: &mut Harness, text: &str) {
-    for char in text.chars() {
-        let key = Key::from_name(&char.to_uppercase().to_string()).expect("a key of that name");
-        type_key(harness, key, &char.to_string());
-    }
 }
 
 /// Spec 2 and 3, M10 and test 5: a count before `dd` marks the cursor's

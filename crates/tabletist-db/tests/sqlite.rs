@@ -6,10 +6,10 @@
 use std::time::Duration;
 
 use tabletist_db::{
-    Access, CellChange, ChangeSet, Conflict, ConnectSpec, Connection, Dialect, Driver, Error,
-    Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectRef, RowChange, RowInsert, RowQuery,
-    ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag, Value, ValueKind,
-    WriteOutcome,
+    Access, CellChange, ChangeSet, ColumnOrigin, Conflict, ConnectSpec, Connection, Dialect,
+    Driver, Error, Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectKind, ObjectRef,
+    ResultTable, RowChange, RowInsert, RowQuery, ScriptEnd, ScriptMode, Secrets, Sort, SortDir,
+    StatementOutcome, StopFlag, TableOrigin, Value, ValueKind, WriteOutcome,
 };
 
 async fn fixture_as(access: Access) -> (Connection, tempfile::TempDir) {
@@ -1097,6 +1097,7 @@ async fn a_script_returns_rows_with_types_and_truncates_at_the_limit() {
         columns,
         rows,
         truncated,
+        ..
     } = &result.outcome
     else {
         panic!("rows");
@@ -1622,6 +1623,24 @@ async fn a_key_that_is_not_utf8_is_described_but_orders_no_page() {
             .iter()
             .any(|index| index.primary && index.columns == [LOSSY])
     );
+}
+
+#[tokio::test]
+async fn a_name_that_is_not_utf8_has_its_columns_listed_with_the_rest() {
+    let (connection, _dir) = latin1_names().await;
+    let columns = connection.list_columns("main").await.unwrap().unwrap();
+    let of = |table: &str| -> Vec<String> {
+        columns
+            .iter()
+            .filter(|column| column.table == table)
+            .map(|column| column.name.clone())
+            .collect()
+    };
+    // Found by the bytes SQLite gave, and named as listed.
+    assert_eq!(of(&format!("{LOSSY}s")), ["id"]);
+    assert_eq!(of("t"), ["id", LOSSY, "price"]);
+    assert_eq!(of("keyed"), [LOSSY, "note"]);
+    assert_eq!(of("v"), ["id", "cafe"]);
 }
 
 #[tokio::test]
@@ -3902,4 +3921,457 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
         .await
         .unwrap();
     assert!(orders.referenced_by.is_empty());
+}
+
+/// The outcome of the last statement of `outcome`.
+fn last_rows(outcome: &tabletist_db::ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let (connection, _dir) = fixture().await;
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let outcome = run(
+        &connection,
+        "SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&users));
+    assert_eq!(rows.table_of(1), Some(&users), "through an alias");
+    assert_eq!(rows.table_of(2), None, "an expression");
+    let column = |rows: &StatementOutcome, index: usize| {
+        rows.origin_of(index).map(|origin| origin.column.clone())
+    };
+    assert_eq!(column(rows, 0), Some(ColumnOrigin::Named("id".into())));
+    assert_eq!(
+        column(rows, 1),
+        Some(ColumnOrigin::Named("email".into())),
+        "through an alias"
+    );
+    assert_eq!(column(rows, 2), None, "an expression");
+    // SQLite names a view's column after the table under it, and a
+    // UNION's after its leftmost SELECT, which is why a later slice reads
+    // the statement's text as well.
+    let outcome = run(&connection, "SELECT id FROM active_users")
+        .await
+        .unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a view");
+    let outcome = run(
+        &connection,
+        "SELECT id FROM users UNION SELECT id FROM orders",
+    )
+    .await
+    .unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a UNION");
+    // A run that writes builds its rows through the same `statement`, so
+    // one assertion covers it.
+    let (writable, _dir) = fixture_as(Access::Writable).await;
+    let outcome = write(&writable, "SELECT id FROM users").await.unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a write run");
+    // Slice 2 deletes only from `main`, so a temporary table that shadows
+    // `main.users` must never be named `main`.
+    let outcome = write(
+        &writable,
+        "CREATE TEMP TABLE users (id INTEGER PRIMARY KEY); SELECT id FROM users",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        last_rows(&outcome).table_of(0),
+        Some(&TableOrigin::Named(ObjectRef::new("temp", "users"))),
+        "a temporary table"
+    );
+    // A view that shows `email` as `id` names the table under it, and the
+    // column it was read from. (A connection of its own: the temporary
+    // table above is still there, and it would shadow `main.users`.)
+    let (viewing, _dir) = fixture_as(Access::Writable).await;
+    let outcome = write(
+        &viewing,
+        "CREATE TEMP VIEW books_v AS SELECT email AS id, name FROM main.users; \
+         SELECT * FROM books_v",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&users), "through a view");
+    assert_eq!(
+        column(rows, 0),
+        Some(ColumnOrigin::Named("email".into())),
+        "a column shown under another's name"
+    );
+    // The same view named as the table it reads: the table alone looks
+    // right, which is why the column is checked as well. (A connection of
+    // its own: the temporary table above is still there.)
+    let (shadowing, _dir) = fixture_as(Access::Writable).await;
+    let outcome = write(
+        &shadowing,
+        "CREATE TEMP VIEW users AS SELECT email AS id FROM main.users; \
+         SELECT * FROM users",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    // The view's name is the table's, so the run cannot tell which one a
+    // later delete would name: the result has no origin.
+    assert_eq!(rows.origin_of(0), None, "a view that shadows users");
+}
+
+#[tokio::test]
+async fn a_shadow_dropped_after_the_select_still_leaves_no_origin() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &connection,
+        "CREATE TEMP VIEW users AS SELECT b.id AS id, a.email AS email \
+         FROM main.users a JOIN main.users b ON b.id = a.id + 1",
+    )
+    .await
+    .unwrap();
+    let outcome = write(&connection, "SELECT id, email FROM users; DROP VIEW users")
+        .await
+        .unwrap();
+    let rows = &outcome.results[0].outcome;
+    assert_eq!(rows.origin_of(0), None);
+    assert_eq!(rows.origin_of(1), None);
+    // The view is gone by now, so the later look finds nothing to set apart:
+    // the result's lack of an origin is what keeps it safe.
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    assert!(!connection.result_table(&users).await.unwrap().apart);
+    // With no temporary object, the origin is the table's.
+    let outcome = write(&connection, "SELECT id FROM users").await.unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users));
+}
+
+#[tokio::test]
+async fn a_results_table_is_named_with_its_kind() {
+    let (connection, _dir) = fixture().await;
+    let named = |schema: &str, name: &str| TableOrigin::Named(ObjectRef::new(schema, name));
+    assert_eq!(
+        connection
+            .result_table(&named("main", "users"))
+            .await
+            .unwrap(),
+        ResultTable {
+            origin: named("main", "users"),
+            object: ObjectRef::new("main", "users"),
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: Vec::new(),
+            session_schema: None,
+        },
+        "on a fresh fixture"
+    );
+    assert_eq!(
+        connection
+            .result_table(&named("main", "active_users"))
+            .await
+            .unwrap()
+            .kind,
+        ObjectKind::View
+    );
+    assert!(
+        connection
+            .result_table(&named("temp", "scratch"))
+            .await
+            .unwrap()
+            .apart
+    );
+    assert!(
+        connection
+            .result_table(&named("main", "gone"))
+            .await
+            .is_err()
+    );
+    assert!(connection.result_table(&TableOrigin::Oid(1)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_temporary_object_named_like_a_table_sets_it_apart() {
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let (view, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &view,
+        "CREATE TEMP VIEW users AS SELECT email AS id FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert!(view.result_table(&users).await.unwrap().apart);
+    let (table, _dir) = fixture_as(Access::Writable).await;
+    write(&table, "CREATE TEMP TABLE users (id INTEGER)")
+        .await
+        .unwrap();
+    assert!(table.result_table(&users).await.unwrap().apart);
+}
+
+#[tokio::test]
+async fn a_shadow_is_found_without_regard_to_case() {
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let (view, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &view,
+        "CREATE TEMP VIEW USERS AS SELECT email AS id FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert!(view.result_table(&users).await.unwrap().apart);
+}
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names, its structure's key, and the key's
+/// columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let run = tabletist_db::sql::Run {
+        statements: &statements,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::Sqlite, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::Sqlite, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let (connection, _dir) = fixture().await;
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    // SQLite names a view's columns after the table under it, so the
+    // table read is `users`, which the text does not name.
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotThisTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    let (writable, _dir) = fixture_as(Access::Writable).await;
+    assert_eq!(
+        deletable(
+            &writable,
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            ScriptMode::Write,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotLast)
+    );
+    // A temporary view an earlier run made, named like the table and
+    // showing another column as its key: SQLite gives its columns no
+    // origin, so they name no table.
+    write(
+        &writable,
+        "CREATE TEMP VIEW users AS SELECT email AS id, name FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deletable(&writable, "SELECT * FROM users", read, 0).await,
+        Err(NotDeletable::NotOneTable)
+    );
+}
+
+/// SQLite reads a bare `user` as a column, so a table keyed by one offers
+/// its rows, as PostgreSQL's `user` (the session's) would not.
+#[tokio::test]
+async fn a_key_column_named_user_is_offered_for_deleting() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &connection,
+        "CREATE TABLE logins (user TEXT PRIMARY KEY, seen INTEGER); \
+         INSERT INTO logins VALUES ('ada', 1)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT user, seen FROM logins",
+            ScriptMode::ReadOnly,
+            0
+        )
+        .await,
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_off_postgres_with_nothing_sent() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    let statements = tabletist_db::sql::statements(Dialect::Sqlite, "DELETE FROM users");
+    let refused = connection
+        .run_script(
+            &statements,
+            10,
+            ScriptMode::WriteRolledBack,
+            &StopFlag::new(),
+        )
+        .await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    let counted = connection
+        .run_script(
+            &tabletist_db::sql::statements(Dialect::Sqlite, "SELECT count(*) FROM users"),
+            10,
+            ScriptMode::ReadOnly,
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+    let StatementOutcome::Rows { rows, .. } = &counted.results[0].outcome else {
+        panic!("{counted:?}");
+    };
+    assert_ne!(rows[0][0], Value::Int(0), "nothing was deleted");
+}
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_on_a_read_only_session() {
+    let (connection, _dir) = fixture().await;
+    let statements = tabletist_db::sql::statements(Dialect::Sqlite, "SELECT 1");
+    let refused = connection
+        .run_script(
+            &statements,
+            10,
+            ScriptMode::WriteRolledBack,
+            &StopFlag::new(),
+        )
+        .await;
+    assert!(matches!(refused, Err(Error::ReadOnly)), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_query_plan_reads_as_a_tree_of_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bookshop.db");
+    tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
+    let connection = Connection::connect_with(
+        &ConnectSpec::sqlite(&path),
+        &Secrets::default(),
+        &HostKeys::default(),
+        Access::ReadOnly,
+    )
+    .await
+    .unwrap();
+    let text = "EXPLAIN QUERY PLAN
+SELECT p.name AS publisher, count(*) AS covers
+  FROM book_covers c
+  JOIN books b ON b.id = c.book_id
+  JOIN publishers p ON p.id = b.publisher_id
+ WHERE c.kind = 'ebook'
+   AND b.id IN (SELECT oi.book_id FROM order_items oi
+                  JOIN orders o ON o.id = oi.order_id)
+ GROUP BY p.name
+ ORDER BY covers DESC";
+    let outcome = run(&connection, text).await.unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &outcome.results[0].outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let tabletist_db::plan::ResultPlan::Plan { plan, text } = tabletist_db::plan::read_result(
+        Some(tabletist_db::plan::Engine::Sqlite),
+        columns,
+        rows,
+        *truncated,
+    ) else {
+        panic!("no plan in {columns:?} {rows:?}");
+    };
+    assert!(plan.shape_only());
+    let shape: Vec<(&str, usize)> = plan
+        .nodes
+        .iter()
+        .map(|node| (&*node.operation, node.depth))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("SEARCH", 0),
+            ("LIST SUBQUERY 1", 0),
+            ("SCAN", 1),
+            ("SEARCH", 1),
+            ("SEARCH", 0),
+            ("REUSE LIST SUBQUERY 1", 0),
+            ("SEARCH", 0),
+            ("USE TEMP B-TREE FOR GROUP BY", 0),
+            ("USE TEMP B-TREE FOR ORDER BY", 0),
+        ],
+        "{text}"
+    );
+    assert_eq!(plan.nodes[2].target, "oi");
+    assert!(text.starts_with("QUERY PLAN\n|--SEARCH c USING "), "{text}");
+    // SQLite's plain EXPLAIN is its program, not a plan: the grid shows it.
+    let outcome = run(&connection, "EXPLAIN SELECT 1").await.unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &outcome.results[0].outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        tabletist_db::plan::read_result(
+            Some(tabletist_db::plan::Engine::Sqlite),
+            columns,
+            rows,
+            *truncated
+        ),
+        tabletist_db::plan::ResultPlan::None
+    );
+}
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let (connection, _dir) = fixture().await;
+    let columns = connection.list_columns("main").await.unwrap().unwrap();
+    let users: Vec<(&str, &str)> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| (column.name.as_str(), column.type_name.as_str()))
+        .collect();
+    assert_eq!(users[0], ("id", "INTEGER"));
+    assert_eq!(users[1], ("email", "TEXT"));
+    // A view's columns are listed too, and the tables are in order.
+    assert!(
+        columns
+            .iter()
+            .any(|column| column.table == "active_users" && column.name == "email")
+    );
+    let tables: Vec<&str> = columns.iter().map(|column| column.table.as_str()).collect();
+    let mut sorted = tables.clone();
+    sorted.sort_unstable();
+    assert_eq!(tables, sorted);
+    assert!(!tables.iter().any(|table| table.starts_with("sqlite_")));
 }

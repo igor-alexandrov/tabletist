@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tabletist_db::{NewValue, SortDir, Value, ValueKind};
 
+use crate::cell_filter;
 use crate::edit::{EditorPlace, Pending, RowMark, State, Table, Told, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
@@ -57,6 +58,17 @@ fn state_note(selected: Option<String>, read_only: bool, locale: crate::i18n::Lo
     parts.join(" · ")
 }
 
+/// How much a range covers, as a footer says it: "3 rows × 1 column
+/// selected", or "3 rows selected" for `whole_rows`.
+pub fn range_note(locale: crate::i18n::Locale, size: (usize, usize), whole_rows: bool) -> String {
+    if whole_rows {
+        let said = ngettext(locale, "{n} row selected", "{n} rows selected", size.0);
+        return said.replace("{n}", &crate::i18n::number(locale, size.0));
+    }
+    let size = crate::selection::size_words(locale, size, false);
+    gettext(locale, "{size} selected").replace("{size}", &size)
+}
+
 /// What the footer says of the tab's selection: that a row is selected,
 /// how many rows or rows and columns a range covers, or, on a new row,
 /// that it is one and how many values it still needs.
@@ -69,14 +81,12 @@ fn selection_note(
     // A rectangle of cells: how many rows and columns.
     let cells = object.range.as_ref().is_some_and(|range| !range.rows());
     if let Some(size) = object.selection_size().filter(|_| cells) {
-        let size = crate::selection::size_words(locale, size, false);
-        return Some(gettext(locale, "{size} selected").replace("{size}", &size));
+        return Some(range_note(locale, size, false));
     }
     // Several rows: how many, whatever kind each is.
     let rows = object.selected_rows().len();
     if rows > 1 {
-        let said = ngettext(locale, "{n} row selected", "{n} rows selected", rows);
-        return Some(said.replace("{n}", &crate::i18n::number(locale, rows)));
+        return Some(range_note(locale, (rows, 0), true));
     }
     let Some(id) = crate::edit::new_id(cell.row) else {
         return Some(gettext(locale, "1 row selected").into_owned());
@@ -751,17 +761,7 @@ fn filter_texts(object: &ObjectTab, locale: crate::i18n::Locale) -> Vec<String> 
         .query
         .filters
         .iter()
-        .map(|filter| {
-            let op = crate::ui::filter_bar::op_label(filter.op).say(locale);
-            if matches!(
-                filter.op,
-                tabletist_db::FilterOp::IsNull | tabletist_db::FilterOp::IsNotNull
-            ) {
-                format!("{} {op}", filter.column)
-            } else {
-                format!("{} {op} {}", filter.column, filter.value)
-            }
-        })
+        .map(|filter| crate::ui::filter_bar::said(&filter.column, filter.op, &filter.value, locale))
         .chain(object.query.raw_where.clone())
         .collect()
 }
@@ -1249,6 +1249,7 @@ pub fn footer(
         .as_ref()
         .filter(|_| !object.edits.holds())
         .map(|saved| super::pending_bar::written_text(saved, locale));
+    let saved = written.is_some();
     let timing = written.or_else(|| {
         page.map(|page| {
             gettext(locale, "Query {elapsed}")
@@ -1257,6 +1258,12 @@ pub fn footer(
     });
     let unordered = page.is_some_and(|page| !page.ordered_by_key) && object.query.sort.is_empty();
     let selected = selection_note(workspace, object, locale);
+    // What the numbers selected come to, while their rows show.
+    let mut totals = object
+        .totals()
+        .filter(|_| view == ObjectView::Data)
+        .map(|totals| super::totals::pieces(totals, paint, settings))
+        .unwrap_or_default();
     let read_only = workspace.access == tabletist_db::Access::ReadOnly;
     let state = state_note(selected, read_only, locale);
     let columns = if view == ObjectView::Data {
@@ -1371,11 +1378,25 @@ pub fn footer(
                     let room = ui.available_width() - notes_width;
                     keep_timing = counting || end_width <= room;
                     keep_state = keep_timing && state_width + end_width <= room;
-                    let taken = [(keep_state, state_width), (keep_timing, end_width)]
+                    // The totals take the room the size leaves, and the
+                    // time's too where they need it, though never that of
+                    // what a save wrote.
+                    if !totals.is_empty() {
+                        let all = super::totals::taken(&totals, 16.0, width);
+                        let gives = !counting && !saved && state_width + all + end_width > room;
+                        let end = if gives { 0.0 } else { end_width };
+                        let left = room - state_width - end;
+                        super::totals::fit(&mut totals, left, 16.0, width);
+                        if !totals.is_empty() {
+                            (keep_state, keep_timing) = (true, !gives);
+                        }
+                    }
+                    let mut taken = [(keep_state, state_width), (keep_timing, end_width)]
                         .iter()
                         .filter(|(kept, _)| *kept)
                         .map(|(_, width)| width)
                         .sum::<f32>();
+                    taken += super::totals::taken(&totals, 16.0, width);
                     // The columns in view, where the footer has the room: what
                     // its right end says comes first.
                     if let Some(columns) = &columns
@@ -1439,6 +1460,11 @@ pub fn footer(
                         ui.spinner();
                     } else if let Some(timing) = timing.as_ref().filter(|_| keep_timing) {
                         note(ui, timing, status, &look);
+                    }
+                    // After the size, as they read: from the right, the
+                    // last first.
+                    for piece in totals.iter().rev() {
+                        super::totals::label(ui, piece, status, paint);
                     }
                     if !state.is_empty() && keep_state {
                         note(ui, &state, status, &look);
@@ -1703,6 +1729,7 @@ pub fn show(
     let fit = Fit::of(workspace, settings, paint.layout());
     // Kept apart from the workspace, which the editor's text is taken from.
     let zone = workspace.zone_shown().cloned();
+    let created = crate::ui::id_time::Skin::of(workspace, &look, locale);
     // The arrows are the grid's once the user worked in it.
     let keys = workspace.pane == crate::model::Pane::Grid;
     let Some(object) = workspace.object_tab(object_tab) else {
@@ -1799,6 +1826,7 @@ pub fn show(
         let held = crate::selection::said(locale, size, whole_rows);
         gettext(locale, "Visual. {selection}.").replace("{selection}", &held)
     });
+    let dialect = workspace.driver.dialect();
     // The tab itself from here on: the field on a cell edits the text its
     // editor holds, beside the page the grid reads. Nothing else of it is
     // changed.
@@ -1888,7 +1916,7 @@ pub fn show(
             .iter()
             .map(|column| Shown {
                 full_precision: fit.full_precision,
-                grouped: fit.grouped && !is_key(&column.name, structure),
+                grouped: fit.grouped && !crate::totals::is_key(&column.name, structure),
                 locale,
                 zone: zone.as_ref(),
             })
@@ -1998,8 +2026,25 @@ pub fn show(
         let id = grid_id(tab, object_tab, fit);
         grid::keep(ui.ctx(), table_id(tab, object_tab), id);
         // A secondary click's menu: Copy, Copy as ›, Copy rows as TSV,
-        // Export selection….
-        let menu_rows = |ui: &mut egui::Ui| crate::ui::copy_as::context_rows(ui, paint, true);
+        // Export selection…, and the filters of the cell that was clicked.
+        let cells = &object.edits.cells;
+        let menu_rows = |ui: &mut egui::Ui, at: Option<CellPos>| {
+            let offer = at
+                .and_then(held)
+                .zip(dialect)
+                .and_then(|(cell, dialect)| cell_filter::offer(page, cells, dialect, cell));
+            let filter = offer.as_ref().map(|offer| (object_tab, offer));
+            crate::ui::copy_as::context_rows(ui, paint, true, filter)
+        };
+        // The cell's value as it is drawn: what is pending in it, else what
+        // was loaded.
+        let about = |at: CellPos| {
+            let cell = held(at)?;
+            match cells.get(&(cell.row, cell.col)) {
+                Some(pending) => created.created_new(&pending.new),
+                None => created.created(page.rows.get(cell.row)?.get(cell.col)?),
+            }
+        };
         let output = grid::show(
             ui,
             id,
@@ -2010,6 +2055,7 @@ pub fn show(
                 block,
                 said: said.as_deref(),
                 menu: Some(grid::Menu(&menu_rows)),
+                about: Some(grid::About(&about)),
             },
             keys,
             &palette,
@@ -2951,19 +2997,6 @@ pub struct Shown<'z> {
     pub zone: Option<&'z jiff::tz::TimeZone>,
 }
 
-/// Whether `name` is a column of the table's primary key or of one of its
-/// foreign keys: a number that names a row, which grouping would only make
-/// harder to read. Nothing is, until the table is described.
-fn is_key(name: &str, structure: Option<&tabletist_db::Structure>) -> bool {
-    structure.is_some_and(|structure| {
-        structure.primary_key.iter().any(|column| column == name)
-            || structure
-                .foreign_keys
-                .iter()
-                .any(|foreign| foreign.columns.iter().any(|column| column == name))
-    })
-}
-
 /// A cell of a result grid, a table's or a SQL editor's: a value from its
 /// column's closed set (`tags`) as its tag, and anything else as
 /// [`plain_cell`] reads it. NULL is never a tag, and a colour is a colour
@@ -3540,23 +3573,6 @@ mod tests {
         assert!(cell.text.starts_with("111,111,111,"), "{}", cell.text);
         assert!(cell.text.ends_with('…'), "{}", cell.text);
         assert_eq!(cell.text.chars().count(), format::CELL_MAX_CHARS + 1);
-    }
-
-    #[test]
-    fn a_key_is_a_column_of_the_primary_key_or_of_a_foreign_one() {
-        let structure = tabletist_db::Structure {
-            primary_key: vec!["id".into()],
-            foreign_keys: vec![tabletist_db::ForeignKeyInfo {
-                columns: vec!["publisher_id".into()],
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        assert!(is_key("id", Some(&structure)));
-        assert!(is_key("publisher_id", Some(&structure)));
-        assert!(!is_key("price", Some(&structure)));
-        // Not described yet: nothing is known to be a key.
-        assert!(!is_key("id", None));
     }
 
     #[test]

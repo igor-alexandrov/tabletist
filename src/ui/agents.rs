@@ -18,19 +18,49 @@ use crate::ui::{Paint, states, widgets};
 /// What the app says once the command is on the clipboard.
 pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 
-/// Puts the command that connects an agent on the clipboard, and says so.
-/// Nothing while it is still being worked out, which takes a moment once,
-/// as the app starts.
-pub fn copy_command(ctx: &egui::Context, locale: crate::i18n::Locale) {
-    if let Some(command) = crate::endpoint::agent_command_ready() {
-        ctx.copy_text(command.to_owned());
+/// The command that tries the command line on `connection`, by the name
+/// the command line knows it by, for what it allows: `tabletist tables
+/// "Bookshop · dev"` where it reads, `tabletist queries "Bookshop · dev"`
+/// where only its published queries run (it lists no tables).
+pub fn command_for(
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+) -> Option<String> {
+    let word = &crate::endpoint::command_line_ready()?.word;
+    // A name that starts with `-` comes after `--`, so it is not an option:
+    // the name as the program gets it, past the shell's quotes.
+    let quoted = crate::endpoint::shell_argument(connection);
+    let past_options = match &quoted {
+        Some(_) if connection.starts_with('-') => "-- ",
+        _ => "",
+    };
+    let connection = quoted.unwrap_or_else(|| "<connection>".to_owned());
+    let command = match allowed {
+        Some(crate::connections::AgentAccess::Published) => "queries",
+        Some(crate::connections::AgentAccess::Read | crate::connections::AgentAccess::Off)
+        | None => "tables",
+    };
+    Some(format!("{word} {command} {past_options}{connection}"))
+}
+
+/// Puts the command that tries the command line on `connection` on the
+/// clipboard, and says so. Nothing while it is still being worked out,
+/// which takes a moment once, as the app starts.
+pub fn copy_command(
+    ctx: &egui::Context,
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+    locale: crate::i18n::Locale,
+) {
+    if let Some(command) = command_for(connection, allowed) {
+        ctx.copy_text(command);
         crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
 }
 
 /// What the Nobody here state's buttons ask for.
 enum NoneAsk {
-    /// Other agents…: Settings › Agents.
+    /// Agent instructions…: Settings › Agents.
     Settings,
     Log,
 }
@@ -41,6 +71,15 @@ const SEGMENT: f32 = 64.0;
 /// The height of the tab's line at its top, and of its status bar.
 const HEADER: f32 = 40.0;
 const STATUS: f32 = 33.0;
+
+/// The Proposals view of a tab not open yet: the list.
+static NONE_SHOWN: crate::model::ProposalsShown = crate::model::ProposalsShown {
+    open: None,
+    checked: None,
+    changed: None,
+    status: None,
+    not_taken: None,
+};
 
 /// What the Agents tab asks of the app, answered by its caller.
 pub struct Asked {
@@ -54,13 +93,19 @@ pub struct Asked {
     pub allowed: Option<crate::connections::AgentAccess>,
     /// The sessions here, those that work elsewhere and the calls made
     /// here.
-    pub sessions: Vec<tabletist_mcp::SessionInfo>,
+    pub sessions: Vec<tabletist_access::SessionInfo>,
     pub elsewhere: Vec<Elsewhere>,
-    pub calls: Vec<tabletist_mcp::Call>,
+    pub calls: Vec<tabletist_access::Call>,
     /// The session the terminal look's list has selected.
     pub selected: Option<String>,
     /// How many days the log keeps.
     pub log_days: u32,
+    /// Every proposal kept, and the reviews opened of pending ones.
+    pub proposals: Vec<crate::proposals::review::Card>,
+    pub reviews: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        std::sync::Arc<crate::proposals::review::Review>,
+    >,
 }
 
 /// Draws the Agents tab of the workspace `tab`, and returns what it asks
@@ -89,6 +134,8 @@ pub fn show(
         calls,
         selected,
         log_days,
+        proposals,
+        reviews,
     } = asked;
     let conn = workspace.conn_id.clone();
     // As the saved connection is, which the agent's session is opened as:
@@ -99,6 +146,7 @@ pub fn show(
     let runs_as = environment.named(crate::env::Platform::Native);
     let access = look.label(&match allowed {
         Some(crate::connections::AgentAccess::Read) => gettext(locale, "Read"),
+        Some(crate::connections::AgentAccess::Published) => gettext(locale, "Published queries"),
         Some(crate::connections::AgentAccess::Off) | None => gettext(locale, "Off"),
     });
     // Which view shows, and the log's page: borrowed, as it may be long.
@@ -206,22 +254,40 @@ pub fn show(
             // look has `l`.
             let mut left = full.left() + 16.0;
             if !look.terminal {
-                let names = [gettext(locale, "Activity"), gettext(locale, "Log")];
+                let waiting = proposals
+                    .iter()
+                    .filter(|card| card.status == tabletist_access::proposals::Status::Pending)
+                    .count();
+                let proposals_name = match waiting {
+                    0 => gettext(locale, "Proposals").into_owned(),
+                    n => gettext(locale, "Proposals ({n})").replace("{n}", &n.to_string()),
+                };
+                let names = [
+                    gettext(locale, "Activity").into_owned(),
+                    proposals_name,
+                    gettext(locale, "Log").into_owned(),
+                ];
                 let parts = [
                     widgets::Segment::Text(&names[0]),
                     widgets::Segment::Text(&names[1]),
+                    widgets::Segment::Text(&names[2]),
                 ];
-                let chosen = usize::from(view == AgentsView::Log);
+                let chosen = match view {
+                    AgentsView::Activity => 0,
+                    AgentsView::Proposals => 1,
+                    AgentsView::Log => 2,
+                };
                 let place = Rect::from_min_size(
                     pos2(left, full.center().y - 12.0),
-                    vec2(2.0 * SEGMENT, 24.0),
+                    vec2(3.0 * SEGMENT + 20.0, 24.0),
                 );
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
                 let segment = vec2(SEGMENT, 24.0);
                 if let Some(index) =
                     widgets::segmented(&mut child, &parts, chosen, segment, None, &look, &palette)
                 {
-                    let view = [AgentsView::Activity, AgentsView::Log][index];
+                    let view =
+                        [AgentsView::Activity, AgentsView::Proposals, AgentsView::Log][index];
                     actions.push(Action::ShowAgentsView { tab, view });
                 }
                 left = child.min_rect().right().max(place.right()) + 12.0;
@@ -265,6 +331,16 @@ pub fn show(
             let rect = ui.max_rect();
             // The log, whatever the state: past calls stay readable with
             // the server off and access Off.
+            if view == AgentsView::Proposals {
+                let shown = super::proposals::Shown {
+                    cards: &proposals,
+                    reviews: &reviews,
+                    state: agents_tab.map_or(&NONE_SHOWN, |agents| &agents.proposals),
+                };
+                let asked = super::proposals::show(ui, rect, tab, &shown, paint);
+                actions.extend(asked);
+                return;
+            }
             if view == AgentsView::Log {
                 let days = log_days;
                 let keys = LogKeys {
@@ -308,10 +384,10 @@ pub fn show(
                 AgentsHere::ServerOff => {
                     let notice = states::Notice {
                         icon: Icon::SquareTerminal,
-                        title: &gettext(locale, "The agent server is off"),
+                        title: &gettext(locale, "Programmatic access is off"),
                         text: &gettext(
                             locale,
-                            "Turn it on to let agents like Claude Code use the connections you allow. It runs only while Tabletist is open, on this computer.",
+                            "Turn it on to let scripts and coding agents read the connections you allow with the tabletist command line. It runs only while Tabletist is open, on this computer.",
                         ),
                     };
                     let (settings_label, label) =
@@ -368,7 +444,7 @@ pub fn show(
                         .show(ui, |ui| {
                             let rect = ui.max_rect();
                             let keys = (&copy_key, &log_key, &settings_key);
-                            let said = (&connection[..], &name[..], &access[..]);
+                            let said = (&connection[..], &name[..], &access[..], allowed);
                             let style = (&look, &palette, locale);
                             match none_connected(ui, rect, said, keys, style) {
                                 Some(NoneAsk::Log) => {
@@ -383,7 +459,7 @@ pub fn show(
                 AgentsHere::NoneConnected => {
                     let name = workspace.name.clone();
                     let keys = (&copy_key, &log_key, &settings_key);
-                    let said = (&connection[..], &name[..], &access[..]);
+                    let said = (&connection[..], &name[..], &access[..], allowed);
                     match none_connected(ui, rect, said, keys, (&look, &palette, locale)) {
                         Some(NoneAsk::Log) => {
                             let view = AgentsView::Log;
@@ -464,14 +540,20 @@ fn status_bar(
         });
 }
 
-/// Nobody here: how to connect an agent, the command with Copy beside it,
-/// and what agents may do on this connection, with Other agents… and Show
+/// Nobody here: how to read it with the command line, a command with Copy
+/// beside it, and what agents may do on this connection, with Agent
+/// instructions… and Show
 /// log under them. Centred under an icon tile, or in the terminal look
 /// from the top left without one, as an empty state is (`states::empty`).
 fn none_connected(
     ui: &mut egui::Ui,
     rect: Rect,
-    (connection, name, access): (&str, &str, &str),
+    (connection, name, access, allowed): (
+        &str,
+        &str,
+        &str,
+        Option<crate::connections::AgentAccess>,
+    ),
     (copy_key, log_key, settings_key): (
         &crate::keymap::Written,
         &crate::keymap::Written,
@@ -495,10 +577,16 @@ fn none_connected(
     };
     let title =
         gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
-    let text = gettext(
-        locale,
-        "Agents like Claude Code can read this database. Connect one with this command, then ask it about {name}.",
-    )
+    let text = match allowed {
+        Some(crate::connections::AgentAccess::Published) => gettext(
+            locale,
+            "Scripts and coding agents run the queries you published on this database with the tabletist command line, and nothing else. Try this in a terminal, then ask your agent about {name}.",
+        ),
+        _ => gettext(
+            locale,
+            "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
+        ),
+    }
     .replace("{name}", name);
     let title_laid = lay(states::title_role(look), &title, palette.text);
     let text_laid = lay(widgets::body(look), &text, palette.secondary);
@@ -511,13 +599,13 @@ fn none_connected(
     let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
     // Worked out off the UI thread as the app starts: a moment's "…" until
     // then, and a frame asked for to show it.
-    let command = crate::endpoint::agent_command_ready().unwrap_or_else(|| {
+    let command = command_for(connection, allowed).unwrap_or_else(|| {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
-        "…"
+        "…".to_owned()
     });
     let fits = (room - 8.0 - copy_width - 24.0).clamp(0.0, 520.0);
-    let shown = crate::ui::grid::ellipsize(command, fits, true, |text| {
+    let shown = crate::ui::grid::ellipsize(&command, fits, true, |text| {
         mono.width(&ctx, look.faces, text)
     });
     let command_laid = Text::one(look, mono, &shown, palette.text).layout(&ctx);
@@ -582,10 +670,10 @@ fn none_connected(
     let boxed = Rect::from_min_size(pos2(row_left, y), vec2(command_laid.width() + 24.0, height));
     widgets::card(ui, boxed, false, look, palette);
     command_laid.paint_left(ui.painter(), boxed.left() + 12.0, boxed.center().y);
-    widgets::announce(ui, boxed, command);
+    widgets::announce(ui, boxed, &command);
     let at = Rect::from_min_size(pos2(boxed.right() + 8.0, y), vec2(copy_width, height));
     if copy.show_at(ui, at, look, palette).clicked() {
-        copy_command(ui.ctx(), locale);
+        copy_command(ui.ctx(), connection, allowed, locale);
     }
     y += height + 18.0;
     let facts_left = left(facts.width());
@@ -599,7 +687,7 @@ fn none_connected(
     // here before.
     y += facts.height() + 18.0;
     let (other_label, label) = (
-        gettext(locale, "Other agents…"),
+        gettext(locale, "Agent instructions…"),
         gettext(locale, "Show log"),
     );
     let other = states::key_button(&other_label, settings_key, look);
@@ -628,7 +716,7 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    pub fn of(saved: &[SavedConnection], session: &tabletist_mcp::SessionInfo) -> Self {
+    pub fn of(saved: &[SavedConnection], session: &tabletist_access::SessionInfo) -> Self {
         let names = crate::backend::agent_names(saved);
         let on = session.connections.iter().rev().find_map(|id| {
             saved
@@ -728,7 +816,7 @@ fn also(
 fn activity(
     ui: &mut egui::Ui,
     rect: Rect,
-    (sessions, calls): (&[tabletist_mcp::SessionInfo], &[tabletist_mcp::Call]),
+    (sessions, calls): (&[tabletist_access::SessionInfo], &[tabletist_access::Call]),
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Vec<String> {
@@ -761,7 +849,7 @@ const SESSION_ROW: f32 = 44.0;
 fn session_rows(
     ui: &mut egui::Ui,
     rect: Rect,
-    sessions: &[tabletist_mcp::SessionInfo],
+    sessions: &[tabletist_access::SessionInfo],
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Vec<String> {
@@ -819,7 +907,7 @@ fn session_rows(
 
 /// Where a session was started, since when by the clock, and how many
 /// calls it made.
-fn session_facts(session: &tabletist_mcp::SessionInfo, locale: crate::i18n::Locale) -> String {
+fn session_facts(session: &tabletist_access::SessionInfo, locale: crate::i18n::Locale) -> String {
     let mut facts = Vec::new();
     if let Some(project) = &session.project {
         facts.push(project.clone());
@@ -841,8 +929,8 @@ fn session_facts(session: &tabletist_mcp::SessionInfo, locale: crate::i18n::Loca
 fn terminal_activity(
     ui: &mut egui::Ui,
     tab: ConnTabId,
-    (here, elsewhere, selected): (&[tabletist_mcp::SessionInfo], &[Elsewhere], Option<&str>),
-    calls: &[tabletist_mcp::Call],
+    (here, elsewhere, selected): (&[tabletist_access::SessionInfo], &[Elsewhere], Option<&str>),
+    calls: &[tabletist_access::Call],
     (stop_key, show_key): (&crate::keymap::Written, &crate::keymap::Written),
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
@@ -928,7 +1016,7 @@ fn terminal_activity(
 fn terminal_nav(
     ui: &mut egui::Ui,
     tab: ConnTabId,
-    (here, elsewhere, selected): (&[tabletist_mcp::SessionInfo], &[Elsewhere], Option<&str>),
+    (here, elsewhere, selected): (&[tabletist_access::SessionInfo], &[Elsewhere], Option<&str>),
     show_key: &crate::keymap::Written,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
@@ -1413,10 +1501,14 @@ fn log_view(
                     }
                 }
                 let at = crate::clock::of_millis(entry.at_ms);
-                let asked = entry
-                    .sql
-                    .as_deref()
-                    .or(entry.request.as_deref())
+                // The assistant's row is the person's words, as they wrote
+                // them; an agent's, the statement it ran.
+                let assistant = entry.tool == "ask";
+                let asked = match assistant {
+                    true => entry.request.as_deref(),
+                    false => entry.sql.as_deref().or(entry.request.as_deref()),
+                };
+                let asked = asked
                     .map(|asked| {
                         let start: String = asked.chars().take(400).collect();
                         start.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1442,7 +1534,11 @@ fn log_view(
                 }
                 texts.extend([
                     (entry.tool.clone(), body, palette.text),
-                    (asked.clone(), mono, palette.text),
+                    (
+                        asked.clone(),
+                        if assistant { body } else { mono },
+                        palette.text,
+                    ),
                     (number(entry.rows), small, palette.secondary),
                     (number(entry.took_ms), small, palette.secondary),
                     (word.clone(), small, color),
@@ -1522,11 +1618,13 @@ fn closed(ui: &egui::Ui, look: &Look) -> bool {
 /// called and when, the request (a statement in its dialect's colours, or
 /// the tables asked for), and what it came to, line by line; that rows are
 /// never logged; and Open in SQL editor where it has a statement, off for
-/// a connection deleted since. What was asked of it.
+/// a connection deleted since. A request to the assistant shows the
+/// person's words over the statement that came back, and says what the
+/// log leaves out of it. What was asked of it.
 fn log_pane(
     ui: &mut egui::Ui,
     rect: Rect,
-    logged: &tabletist_mcp::Logged,
+    logged: &tabletist_access::Logged,
     (all, call): (bool, LogCall),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Option<LogAsk> {
@@ -1563,7 +1661,16 @@ fn log_pane(
                 .wrap(width)
                 .layout(ui.ctx())
                 .label(ui);
-            // The statement, as it ran.
+            // The person's words, as they asked.
+            if entry.tool == "ask"
+                && let Some(words) = &entry.request
+            {
+                Text::one(look, body, words, palette.text)
+                    .wrap(width)
+                    .layout(ui.ctx())
+                    .label(ui);
+            }
+            // The statement, as it ran or as it came back.
             if let Some(sql) = &entry.sql {
                 let frame = egui::Frame::new()
                     .fill(palette.window)
@@ -1608,8 +1715,15 @@ fn log_pane(
                         .label(ui);
                 });
             }
-            if entry.tool == "run_query" {
-                let note = gettext(locale, "Rows themselves are not logged.");
+            let note = match entry.tool.as_str() {
+                "run_query" => Some(gettext(locale, "Rows themselves are not logged.")),
+                "ask" => Some(gettext(
+                    locale,
+                    "The editor's script and the schema text are not logged.",
+                )),
+                _ => None,
+            };
+            if let Some(note) = note {
                 Text::one(look, small, &look.label(&note), palette.dim)
                     .wrap(width)
                     .layout(ui.ctx())
@@ -1633,8 +1747,15 @@ fn log_pane(
 
 /// What a call came to, line by line, as the pane says it: its values, the
 /// tables asked for, what it returned, the columns masked, how it ran and
-/// for how long; or why it ended as it did; and the agent's project.
-fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(String, String)> {
+/// for how long; or why it ended as it did; and the agent's project. A
+/// request to the assistant says its own.
+fn log_facts(
+    entry: &tabletist_access::Entry,
+    locale: crate::i18n::Locale,
+) -> Vec<(String, String)> {
+    if entry.tool == "ask" {
+        return assistant_facts(entry, locale);
+    }
     // A phrase from `ngettext` with its count put in.
     let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
         phrase.replace("{n}", &crate::i18n::number(locale, n))
@@ -1662,17 +1783,44 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
         };
         facts.push((say(msgid("Params")), value));
     }
-    if let Some(tables) = &entry.request {
-        facts.push((say(msgid("Tables")), tables.clone()));
+    // What was asked for: the tables described, or the text searched.
+    if let Some(request) = &entry.request {
+        let label = match entry.tool.as_str() {
+            "search_schema" => msgid("Searched for"),
+            _ => msgid("Tables"),
+        };
+        facts.push((say(label), request.clone()));
     }
     if entry.result == "ok" {
         match (entry.tool.as_str(), entry.rows) {
-            ("describe_schema", Some(tables)) => {
+            ("describe_schema" | "describe_table", Some(tables)) => {
                 facts.push((
                     say(msgid("Described")),
                     count(ngettext(locale, "{n} table", "{n} tables", tables), tables),
                 ));
             }
+            ("list_tables", Some(tables)) => {
+                facts.push((
+                    say(msgid("Listed")),
+                    count(ngettext(locale, "{n} table", "{n} tables", tables), tables),
+                ));
+            }
+            ("list_schemas", Some(schemas)) => {
+                facts.push((
+                    say(msgid("Listed")),
+                    count(
+                        ngettext(locale, "{n} schema", "{n} schemas", schemas),
+                        schemas,
+                    ),
+                ));
+            }
+            ("search_schema", Some(found)) => {
+                facts.push((
+                    say(msgid("Found")),
+                    count(ngettext(locale, "{n} match", "{n} matches", found), found),
+                ));
+            }
+            ("connection_capabilities", _) => {}
             ("list_connections", Some(listed)) => {
                 facts.push((
                     say(msgid("Listed")),
@@ -1725,6 +1873,87 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
     }
     if let Some(project) = &entry.project {
         facts.push((say(msgid("Project")), project.clone()));
+    }
+    // How the call came: which protocol, never who sent it.
+    let via = match entry.transport.as_str() {
+        "stdio" => Some(msgid("MCP (legacy)")),
+        "cli" => Some(msgid("command line")),
+        _ => None,
+    };
+    if let Some(via) = via {
+        facts.push((say(msgid("Via")), say(via)));
+    }
+    facts
+}
+
+/// What a request to the assistant sent and came to, line by line: the
+/// tables whose columns went, how many names went beside them, the
+/// columns masked, the tokens each way, the model, why it failed and how
+/// long it took. The facts the log has no column for are in `params`, as
+/// JSON; one that is not says none of them.
+fn assistant_facts(
+    entry: &tabletist_access::Entry,
+    locale: crate::i18n::Locale,
+) -> Vec<(String, String)> {
+    let say = |text: Msgid| text.say(locale).into_owned();
+    let params = entry
+        .params
+        .as_deref()
+        .and_then(|params| serde_json::from_str::<serde_json::Value>(params).ok())
+        .unwrap_or_default();
+    let mut facts = Vec::new();
+    let tables: Vec<&str> = params["tables"]
+        .as_array()
+        .map(|tables| {
+            tables
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !tables.is_empty() {
+        facts.push((say(msgid("Columns sent")), tables.join(", ")));
+    }
+    if let Some(names) = params["names"].as_u64() {
+        facts.push((
+            say(msgid("Names beside")),
+            crate::i18n::number(locale, names),
+        ));
+    }
+    let masked = entry
+        .masked
+        .as_deref()
+        .and_then(|masked| serde_json::from_str::<Vec<String>>(masked).ok())
+        .filter(|masked| !masked.is_empty());
+    if let Some(masked) = masked {
+        facts.push((say(msgid("Masked")), masked.join(", ")));
+    }
+    let tokens = &params["tokens"];
+    if let (Some(sent), Some(back)) = (tokens["in"].as_u64(), tokens["out"].as_u64()) {
+        let count = |n: u64| crate::i18n::numbers::compact_count(locale, n);
+        // Translators: the tokens a request to the assistant sent and got
+        // back: "912 in · 204 out".
+        let both = gettext(locale, "{in} in · {out} out");
+        let both = crate::i18n::fill(&both, &[("{in}", &count(sent)), ("{out}", &count(back))]);
+        facts.push((say(msgid("Tokens")), both));
+    }
+    if let Some(model) = params["model"].as_str() {
+        facts.push((say(msgid("Model")), model.to_owned()));
+    }
+    if entry.result != "ok" {
+        if let Some(message) = &entry.message {
+            let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+            facts.push((say(msgid("Why")), message));
+        }
+        if let Some(code) = &entry.code {
+            facts.push((say(msgid("Code")), code.clone()));
+        }
+    }
+    if let Some(took) = entry.took_ms {
+        facts.push((
+            say(msgid("Took")),
+            crate::i18n::numbers::millis(locale, took),
+        ));
     }
     facts
 }
@@ -2132,7 +2361,7 @@ fn result_word(result: &str, locale: crate::i18n::Locale) -> String {
 
 /// The selected call's line: who, when to the second, and what it came
 /// to. A read says its rows are not logged.
-fn log_detail(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> String {
+fn log_detail(entry: &tabletist_access::Entry, locale: crate::i18n::Locale) -> String {
     let at = crate::clock::of_millis(entry.at_ms);
     // A phrase from `ngettext` with its count put in.
     let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
@@ -2150,6 +2379,13 @@ fn log_detail(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Stri
                         tables,
                     ),
                     tables,
+                ));
+            }
+            // Names found, not rows.
+            ("search_schema", Some(found)) => {
+                said.push(count(
+                    ngettext(locale, "{n} match", "{n} matches", found),
+                    found,
                 ));
             }
             (_, Some(rows)) => {
@@ -2203,7 +2439,7 @@ fn feed_height(calls: usize, look: &Look) -> f32 {
 fn feed(
     ui: &egui::Ui,
     rect: Rect,
-    calls: &[tabletist_mcp::Call],
+    calls: &[tabletist_access::Call],
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
     let row = feed_row(look);
@@ -2295,7 +2531,7 @@ fn feed(
 /// How a call ended, as the feed says it, and its colour: what it
 /// returned, or why it did not.
 fn ended(
-    call: &tabletist_mcp::Call,
+    call: &tabletist_access::Call,
     palette: &Palette,
     locale: crate::i18n::Locale,
 ) -> (String, egui::Color32) {
@@ -2318,6 +2554,14 @@ fn ended(
                 }
                 said
             }
+            ("search_schema", Some(found)) => format!(
+                "{} · {}",
+                count(ngettext(locale, "{n} match", "{n} matches", found), found),
+                crate::i18n::numbers::millis(
+                    locale,
+                    u64::try_from(call.took.as_millis()).unwrap_or(u64::MAX)
+                )
+            ),
             (_, Some(rows)) => format!(
                 "{} · {}",
                 count(ngettext(locale, "{n} row", "{n} rows", rows), rows),
@@ -2344,6 +2588,47 @@ fn ended(
 
 #[cfg(test)]
 mod tests {
+    /// A search's summaries count the names it found, and a query's the
+    /// rows it returned.
+    #[test]
+    fn a_search_is_summed_up_in_matches_and_a_query_in_rows() {
+        let locale = crate::i18n::Locale::default();
+        let entry = |tool: &str| tabletist_access::Entry {
+            tool: tool.into(),
+            result: "ok".into(),
+            rows: Some(4),
+            took_ms: Some(7),
+            ..tabletist_access::Entry::default()
+        };
+        let said = super::log_detail(&entry("search_schema"), locale);
+        assert!(
+            said.contains("4 matches") && !said.contains("row"),
+            "{said}"
+        );
+        let said = super::log_detail(&entry("run_query"), locale);
+        assert!(said.contains("4 rows returned"), "{said}");
+        let call = |tool: &str| tabletist_access::Call {
+            at: std::time::SystemTime::UNIX_EPOCH,
+            session: String::new(),
+            agent: String::new(),
+            connection: None,
+            tool: tool.into(),
+            statement: false,
+            logged: None,
+            request: None,
+            result: "ok".into(),
+            message: None,
+            rows: Some(4),
+            columns: None,
+            took: std::time::Duration::from_millis(7),
+        };
+        let palette = super::Palette::dark();
+        let (said, _) = super::ended(&call("search_schema"), &palette, locale);
+        assert!(said.starts_with("4 matches · "), "{said}");
+        let (said, _) = super::ended(&call("run_query"), &palette, locale);
+        assert!(said.starts_with("4 rows · "), "{said}");
+    }
+
     /// Where agents cannot reach the app, nothing of them shows: no entry,
     /// and no tab.
     #[cfg(not(any(unix, windows)))]

@@ -98,6 +98,16 @@ impl Environment {
         }
     }
 
+    /// Whether programs may propose changes on a connection in this
+    /// environment: one labelled as not production. A connection with no
+    /// environment may be anything, so it takes none.
+    pub fn takes_proposals(self) -> bool {
+        match self {
+            Self::Local | Self::Dev | Self::Staging => true,
+            Self::Production | Self::None => false,
+        }
+    }
+
     /// Whether a save to a connection in this environment is confirmed
     /// first, with its statements on screen.
     pub fn confirms_writes(self) -> bool {

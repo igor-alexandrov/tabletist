@@ -24,8 +24,20 @@ pub fn ssh_account(id: &ConnectionId) -> String {
     format!("connection/{}/ssh-secret", id.0)
 }
 
+/// The keyring account of the approvals' anchor (`crate::approvals`) for
+/// the state directory `state`: its absolute path's SHA-256, so that two
+/// profiles never share an anchor.
+pub fn approvals_account(state: &std::path::Path) -> String {
+    let absolute = std::path::absolute(state).unwrap_or_else(|_| state.to_path_buf());
+    let digest = crate::util::sha256(absolute.as_os_str().as_encoded_bytes());
+    format!(
+        "approvals/{}",
+        digest.strip_prefix("sha256:").unwrap_or(&digest)
+    )
+}
+
 /// A password in transit. Prints as `SecretString(..)`.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretString(pub String);
 
 impl fmt::Debug for SecretString {

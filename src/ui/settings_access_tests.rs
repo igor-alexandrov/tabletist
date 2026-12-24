@@ -11,7 +11,7 @@ use crate::settings::OptionId;
 use crate::testing::Harness;
 use crate::theme::Look;
 
-use super::settings::{helper, label, terminal_label};
+use super::settings::{helper, label, terminal_name};
 
 fn looks() -> [Look; 2] {
     [Look::macos(), Look::omarchy()]
@@ -29,11 +29,12 @@ fn pane(look: Look, pane: SettingsPane) -> Harness {
 }
 
 /// What `option` is called in `harness`'s look: the row's label, which
-/// names its controls, with the keys it names written in.
+/// names its controls, with the keys it names written in. The terminal
+/// look's switch of the assistant is called as the other looks' is.
 fn name(harness: &Harness, option: OptionId) -> String {
     let look = &harness.app.look;
     let label = if look.terminal {
-        terminal_label(option)
+        terminal_name(option)
     } else {
         label(option)
     };
@@ -85,8 +86,8 @@ fn every_rows_controls_are_described_by_its_small_print() {
             let tree = harness.settle();
             for option in OptionId::ALL {
                 // The pane's title has it, described by the words under
-                // the title (the next test).
-                if option == OptionId::AgentsOn {
+                // the title (the next test, and the AI assistant's own).
+                if matches!(option, OptionId::AgentsOn | OptionId::AiEnabled) {
                     continue;
                 }
                 let found = controls(&tree, &name(&harness, option));
@@ -182,14 +183,16 @@ fn the_agents_panes_own_controls_are_described_by_what_is_written_beside_them() 
     }
     let mut harness = pane(Look::macos(), SettingsPane::Agents);
     let tree = harness.settle();
-    let buttons = radio_buttons(&tree, "Connect an agent").expect("the agent's radio group");
-    assert_eq!(buttons.len(), 3);
-    for node in buttons {
-        assert_eq!(
-            node.description(),
-            Some("Run this once in your project:"),
-            "{:?}",
-            node.label()
+    // No agent's MCP setup to choose: the command line is everyone's.
+    assert!(radio_buttons(&tree, "Connect an agent").is_none());
+    for button in [
+        "Copy agent instructions",
+        "Test command line",
+        "Migration guide",
+    ] {
+        assert!(
+            crate::testing::node(&tree, button, Role::Button).is_some(),
+            "{button}"
         );
     }
     let switch = tree
@@ -202,9 +205,9 @@ fn the_agents_panes_own_controls_are_described_by_what_is_written_beside_them() 
         })
         .expect("the server's switch");
     assert!(
-        switch
-            .description()
-            .is_some_and(|said| said.starts_with("Let coding agents query your databases")),
+        switch.description().is_some_and(
+            |said| said.starts_with("Allow programmatic access: scripts and coding agents")
+        ),
         "{:?}",
         switch.description()
     );
@@ -307,6 +310,45 @@ fn the_terminal_generals_rows_are_described_by_their_hints() {
             (OptionId::IdleDisconnect, Some("tabs reconnect on use")),
         ],
     );
+}
+
+#[test]
+fn the_terminal_assistants_rows_are_described_by_their_hints() {
+    let mut harness = pane(Look::omarchy(), SettingsPane::Assistant);
+    described_by_hints(
+        &mut harness,
+        SettingsPane::Assistant,
+        &[
+            (OptionId::AiEnabled, Some("your own account")),
+            (
+                OptionId::AiProvider,
+                Some("openai and local models: coming soon"),
+            ),
+        ],
+    );
+    // The rows that are no options', by theirs.
+    let tree = harness.settle();
+    let described = |name: &str| {
+        tree.nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.role() == Role::Button && node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {name}"))
+            .description()
+            .map(str::to_owned)
+    };
+    let test = key(&harness, Command::SettingsTestKey);
+    assert_eq!(
+        described("API key"),
+        Some(format!("or a command, as for a password · {test} test"))
+    );
+    for name in ["Model", "Model: previous", "Model: next"] {
+        assert_eq!(
+            described(name).as_deref(),
+            Some("test the key to list its models"),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -421,21 +463,24 @@ fn the_terminal_agents_rows_are_described_by_their_hints() {
             (OptionId::AgentsNotify, Some("a desktop notification")),
         ],
     );
-    // The rows that are no option's: their buttons, and the line for other
-    // agents, which the cursor passes, its hint said as its value is,
-    // whether the command beside it leaves the room to paint it or not.
+    // The rows that are no option's: their buttons, each described by its
+    // hint, whether the window leaves the room to paint it or not.
     let access = format!("{} on a row", key(&harness, Command::ChangeAgentAccess));
+    let enter = key(&harness, Command::SettingsOpenRow);
+    let test = format!("{enter} tests · no query runs");
+    let guide = format!("{enter} opens the migration guide");
     let tree = harness.settle();
     for (row, said) in [
-        ("Status", "agents can't connect"),
+        ("Status", "nothing can connect"),
+        ("Test command line", test.as_str()),
         ("Set for each connection", access.as_str()),
+        ("MCP (deprecated)", guide.as_str()),
     ] {
         let id = crate::testing::node(&tree, row, Role::Button)
             .unwrap_or_else(|| panic!("no row {row}"));
         let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).expect(row);
         assert_eq!(node.description(), Some(said), "{row}");
     }
-    assert!(crate::testing::node(&tree, "same server, stdio", Role::Label).is_some());
 }
 
 /// Whether `said` is in the tree as a polite live region: read out as it

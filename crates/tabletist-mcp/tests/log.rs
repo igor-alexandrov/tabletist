@@ -8,7 +8,7 @@ mod support;
 
 use serde_json::json;
 use support::{Agent, Shop, entries, server};
-use tabletist_mcp::Entry;
+use tabletist_access::Entry;
 
 const DEV: &str = "Bookshop · dev";
 

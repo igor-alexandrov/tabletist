@@ -10,7 +10,7 @@ use egui::{CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, 
 use crate::app::{PinState, Work};
 use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Bind, Command, Keymap, Layout};
-use crate::model::{Action, SettingsDialog, SettingsPane, SettingsRow};
+use crate::model::{Action, CliTest, SettingsDialog, SettingsPane, SettingsRow};
 use crate::settings::{Idle, OptionId, OptionValue, Settings, SettingsFile};
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -18,7 +18,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::value_tags::terminal_slots;
 use crate::ui::widgets::{self, ButtonSpec};
 
-use super::{Said, choices, file_pane, sample_timestamp, terminal_label};
+use super::{Said, choices, file_pane, sample_timestamp, terminal_label, terminal_name};
 
 /// The header's and the footer's heights, each without its rule.
 const HEADER: f32 = 40.0;
@@ -118,6 +118,9 @@ pub(super) struct Asked<'a> {
     pub(super) shown: Settings,
     /// The server, as the Agents pane's status says it.
     pub(super) server: super::agents::Server,
+    /// What is known of the provider's key, as the AI assistant pane's
+    /// rows say it.
+    pub(super) assistant: &'a crate::app::Assistant,
     /// Where updates stand, which the nav's dot and the Updates pane read.
     pub(super) status: super::updates::Status<'a>,
     /// What Enter does on the cursor's row, where it does something
@@ -229,6 +232,8 @@ pub(super) fn show(
                 .id_salt(pane.name())
                 .auto_shrink([false, false])
                 .show(&mut list, |ui| match pane {
+                    // The terminal look lists no Changed pane yet.
+                    SettingsPane::Changed => {}
                     SettingsPane::General => rows(ui, settings, row, skin, actions),
                     SettingsPane::Appearance => appearance_rows(ui, settings, row, skin, actions),
                     SettingsPane::Editor => editor_rows(ui, settings, row, skin, actions),
@@ -241,8 +246,19 @@ pub(super) fn show(
                             actions,
                         );
                     }
+                    SettingsPane::Assistant => {
+                        let status = super::assistant::Status {
+                            assistant: asked.assistant,
+                            typed: &dialog.ai_key.0,
+                        };
+                        let cursor = (row, dialog.ai_key_open);
+                        super::assistant_terminal::rows(
+                            ui, status, settings, cursor, skin, actions,
+                        );
+                    }
                     SettingsPane::Agents => {
-                        agent_rows(ui, asked.server, settings, row, skin, actions);
+                        let state = (&asked.server, &dialog.cli_test);
+                        agent_rows(ui, state, settings, row, skin, actions);
                     }
                     SettingsPane::Updates => {
                         super::updates_terminal::rows(
@@ -274,13 +290,22 @@ pub(super) fn show(
             let question = dialog.history_question;
             let update = dialog.update_question.as_deref();
             let update = update.filter(|_| pane == SettingsPane::Updates);
+            // The key the keyring keeps, which the footer offers to forget.
+            let forgets = pane == SettingsPane::Assistant
+                && super::assistant_terminal::forgets(asked.assistant, settings.ai_key_from);
             match (question, update) {
                 (Some(question), _) => history_question(ui, question, skin, actions),
                 (None, Some(version)) => update_question(ui, version, skin, actions),
                 (None, None) if pane == SettingsPane::Keyboard => {
                     keyboard_footer(ui, asked.keymap, &dialog.keyboard, skin, actions);
                 }
-                (None, None) => footer(ui, pane, option, opens, settings, skin, actions),
+                (None, None) if pane == SettingsPane::Assistant && dialog.ai_key_open => {
+                    key_line_footer(ui, skin);
+                }
+                (None, None) => {
+                    let shown = (pane, forgets);
+                    footer(ui, shown, cursor, opens, settings, skin, actions);
+                }
             }
         });
 }
@@ -300,14 +325,22 @@ fn history_question(
         .rect_filled(rect, CornerRadius::ZERO, palette.panel);
     widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.outline);
     let y = rect.top() + 1.0 + FOOTER / 2.0;
-    let asks = skin.say(match question {
-        crate::model::HistoryQuestion::ClearAll => {
-            msgid("clear the history of every connection? this can't be undone")
+    let asks = match question {
+        crate::model::HistoryQuestion::ClearAll => skin.say(msgid(
+            "clear the history of every connection? this can't be undone",
+        )),
+        crate::model::HistoryQuestion::Forget => skin.say(msgid(
+            "history is off · delete the statements it kept on this computer?",
+        )),
+        // Asked from Settings › Changed alone, which this look lists not.
+        crate::model::HistoryQuestion::Shorten { keep, .. } => {
+            let loss = skin.say(super::sheet::SHORTEN_LOSS);
+            format!(
+                "{} {loss}",
+                super::sheet::shorten_question(skin.look, skin.locale, keep)
+            )
         }
-        crate::model::HistoryQuestion::Forget => {
-            msgid("history is off · delete the statements it kept on this computer?")
-        }
-    });
+    };
     let mut left = rect.left() + 12.0;
     left += widgets::paint_label(
         ui,
@@ -510,7 +543,7 @@ fn nav(
     widgets::vline(ui, rect.right() + 0.5, rect.y_range(), palette.outline);
     // An item is its line of text, with 3 above and below.
     let line = TextRole::OBody.row_height(ui.ctx(), look.faces);
-    let listed = SettingsPane::listed();
+    let listed = SettingsPane::listed_in(true);
     for (index, pane) in listed.iter().copied().enumerate() {
         let item = Rect::from_min_size(
             pos2(rect.left(), rect.top() + 10.0 + index as f32 * (line + 6.0)),
@@ -867,32 +900,25 @@ fn font_value(settings: &Settings, skin: &Skin) -> String {
     }
 }
 
-/// The Agents pane: the server's switch and its status, how to connect an
-/// agent, where access is set, and the log. Its rows are
-/// [`SettingsPane::rows`]'s, in order; the command, the line for other
-/// agents and the note under them are no rows of the cursor's. `server`
-/// is what the status row says.
+/// The Agents pane: programmatic access's switch and its status, the
+/// command line with Test command line, where access is set, MCP as a
+/// legacy integration, and the log. Its rows are [`SettingsPane::rows`]'s,
+/// in order; the commands and the note are no rows of the cursor's.
+/// `server` is what the status row says, and `test` what the test found.
 fn agent_rows(
     ui: &mut Ui,
-    server: super::agents::Server,
+    (server, test): (&super::agents::Server, &CliTest),
     settings: &Settings,
     cursor: usize,
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let Skin {
-        look,
-        palette,
-        locale,
-        ..
-    } = *skin;
+    let Skin { look, locale, .. } = *skin;
     let role = TextRole::OBody;
     let room = ui.available_width() - 2.0 * ROW_SIDE;
-    let other = crate::endpoint::agent_setup_ready(crate::endpoint::Agent::Other).unwrap_or("…");
     // The rows that are no options', each its label, value and hint: made
-    // again for each use, as a text is laid out once. The command for other
-    // agents gives way in its middle to what `fits`, and is copied whole.
-    let text_of = |ui: &Ui, which: usize, fits: f32| -> (Msgid, Text, Text) {
+    // again for each use, as a text is laid out once.
+    let text_of = |ui: &Ui, which: usize| -> (Msgid, Text, Text) {
         match which {
             0 => {
                 let (value, hint) = status_text(server.on, server.connected, skin);
@@ -902,55 +928,53 @@ fn agent_rows(
                 let (value, hint) = access_text(ui, skin);
                 (msgid("Set for each connection"), value, hint)
             }
+            2 => {
+                let (value, hint) = test_text(ui, test, skin);
+                (msgid("Test command line"), value, hint)
+            }
             _ => {
-                let ctx = ui.ctx().clone();
-                let shown = crate::ui::grid::ellipsize(other, fits, true, |text| {
-                    role.width(&ctx, look.faces, text)
-                });
-                (
-                    msgid("Cursor, others"),
-                    Text::one(look, role, &shown, palette.text),
-                    dim(skin, msgid("same server, stdio")),
-                )
+                let (value, hint) = legacy_text(ui, skin);
+                (msgid("MCP (deprecated)"), value, hint)
             }
         }
     };
     // Their labels and values with the options': all of the pane's columns
-    // line up. The command is as long as the path it holds, and lines up
-    // with nothing.
+    // line up.
     let mut widest = widths(ui, &OptionId::AGENTS, settings, skin);
-    for which in 0..2 {
-        let (name, value, hint) = text_of(ui, which, f32::INFINITY);
+    for which in 0..4 {
+        let (name, value, hint) = text_of(ui, which);
         let label = role.width(ui.ctx(), look.faces, &format!("▌{}", skin.say(name)));
         widest.0 = widest.0.max(label);
         widest.1 = widest.1.max(value.layout(ui.ctx()).width());
         widest.2 = widest.2.max(hint.layout(ui.ctx()).width());
     }
-    // The status as it may come to read, not only as it does: the columns
-    // stay where they are when the server is turned on or off, or agents
-    // come and go.
+    // The status and the test as they may come to read, not only as they
+    // do: the columns stay where they are when access is turned on or off,
+    // agents come and go, or a test ends.
     for (on, count) in [(false, 0), (true, 0), (true, 999)] {
         let (value, hint) = status_text(on, count, skin);
         widest.1 = widest.1.max(value.layout(ui.ctx()).width());
         widest.2 = widest.2.max(hint.layout(ui.ctx()).width());
     }
+    for asked in [CliTest::Untested, CliTest::Testing] {
+        let (value, _) = test_text(ui, &asked, skin);
+        widest.1 = widest.1.max(value.layout(ui.ctx()).width());
+    }
     let columns = columns(ui, room, widest, skin);
     let on = |index: usize| index == cursor;
-    let fits = (room - columns.0).max(0.0);
     let text = |ui: &mut Ui, index: usize, which: usize, actions: &mut Vec<Action>| {
-        let (name, value, hint) = text_of(ui, which, fits);
-        let on_cursor = index != usize::MAX && on(index);
+        let (name, value, hint) = text_of(ui, which);
         text_row(
             ui,
             (index, name),
-            on_cursor,
+            on(index),
             columns,
             (value, hint),
             skin,
             actions,
         );
     };
-    heading(ui, msgid("MCP server"), 8.0, skin);
+    heading(ui, msgid("Programmatic access"), 8.0, skin);
     option_row(
         ui,
         (0, OptionId::AgentsOn),
@@ -962,18 +986,24 @@ fn agent_rows(
     );
     text(ui, 1, 0, actions);
 
-    heading(ui, msgid("Connect an agent"), 12.0, skin);
-    command_box(ui, skin, locale);
-    text(ui, usize::MAX, 2, actions);
+    heading(ui, msgid("Command line"), 12.0, skin);
+    let example = server.example.as_ref();
+    let example = (
+        example.map(|(name, _)| name.as_str()),
+        example.is_some_and(|(_, published)| *published),
+    );
+    command_box(ui, example, skin, locale);
+    text(ui, 2, 2, actions);
+    text(ui, 3, 1, actions);
 
-    heading(ui, msgid("Access"), 12.0, skin);
-    text(ui, 2, 1, actions);
+    heading(ui, msgid("Legacy integrations"), 12.0, skin);
+    text(ui, 4, 3, actions);
 
     heading(ui, msgid("Log"), 12.0, skin);
     option_row(
         ui,
-        (3, OptionId::LogDays),
-        on(3),
+        (5, OptionId::LogDays),
+        on(5),
         columns,
         settings,
         skin,
@@ -981,8 +1011,8 @@ fn agent_rows(
     );
     option_row(
         ui,
-        (4, OptionId::AgentsNotify),
-        on(4),
+        (6, OptionId::AgentsNotify),
+        on(6),
         columns,
         settings,
         skin,
@@ -991,6 +1021,57 @@ fn agent_rows(
 
     ui.add_space(14.0);
     note(ui, skin);
+}
+
+/// The test row's value and hint: what Test command line found, and the
+/// key that tests.
+fn test_text(ui: &Ui, test: &CliTest, skin: &Skin) -> (Text, Text) {
+    let Skin {
+        look,
+        palette,
+        locale,
+        ..
+    } = *skin;
+    let role = TextRole::OBody;
+    let (said, _, tone) = super::cli_test::said(test, true, locale);
+    let color = match tone {
+        super::cli_test::Tone::Quiet => palette.dim,
+        super::cli_test::Tone::Good => palette.success,
+        super::cli_test::Tone::Warning => palette.warning,
+        super::cli_test::Tone::Bad => palette.danger,
+    };
+    let value = Text::one(look, role, &said, color);
+    let enter = key(ui, look, Command::SettingsOpenRow);
+    let what = match test {
+        CliTest::Tested(_) => msgid("tests again · no query runs"),
+        CliTest::Untested | CliTest::Testing => msgid("tests · no query runs"),
+    };
+    let hint = Text::new(look).add(role, &enter, palette.accent).add(
+        role,
+        &format!(" {}", skin.say(what)),
+        palette.dim,
+    );
+    (value, hint)
+}
+
+/// The legacy row's value and hint: MCP keeps working, and the key that
+/// opens the migration guide.
+fn legacy_text(ui: &Ui, skin: &Skin) -> (Text, Text) {
+    let Skin { look, palette, .. } = *skin;
+    let role = TextRole::OBody;
+    let value = Text::one(
+        look,
+        role,
+        &skin.say(msgid("tabletist mcp keeps working")),
+        palette.text,
+    );
+    let enter = key(ui, look, Command::SettingsOpenRow);
+    let hint = Text::new(look).add(role, &enter, palette.accent).add(
+        role,
+        &format!(" {}", skin.say(msgid("opens the migration guide"))),
+        palette.dim,
+    );
+    (value, hint)
 }
 
 /// A dim hint.
@@ -1020,7 +1101,7 @@ fn status_text(on: bool, count: usize, skin: &Skin) -> (Text, Text) {
             &format!("● {}", skin.say(msgid("off"))),
             palette.dim,
         );
-        return (value, dim(skin, msgid("agents can't connect")));
+        return (value, dim(skin, msgid("nothing can connect")));
     }
     let agents = match count {
         0 => skin.say(msgid("no agents")),
@@ -1036,7 +1117,7 @@ fn status_text(on: bool, count: usize, skin: &Skin) -> (Text, Text) {
             palette.success,
         )
         .add(role, &format!(" · {agents}"), palette.text);
-    (value, dim(skin, msgid("stdio · this computer")))
+    (value, dim(skin, msgid("this computer only")))
 }
 
 /// The access row's value and hint: where access is set, and the key
@@ -1054,13 +1135,23 @@ fn access_text(ui: &Ui, skin: &Skin) -> (Text, Text) {
     (value, hint)
 }
 
-/// The command that connects Claude Code, boxed, with the key that copies
-/// it at the box's right.
-fn command_box(ui: &mut Ui, skin: &Skin, locale: Locale) {
+/// The commands to run, boxed, a line at a time, with the key that copies
+/// the agent instructions at the box's right.
+fn command_box(
+    ui: &mut Ui,
+    (example, published): (Option<&str>, bool),
+    skin: &Skin,
+    locale: Locale,
+) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let line = role.row_height(ui.ctx(), look.faces);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), line + 22.0), Sense::hover());
+    let shown = super::cli_test::commands(super::cli_test::word(ui.ctx()), example, published);
+    let lines = shown.lines().count().max(1) as f32;
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), lines * line + 22.0),
+        Sense::hover(),
+    );
     let boxed = Rect::from_min_max(
         pos2(rect.left() + ROW_SIDE, rect.top() + 4.0),
         pos2(
@@ -1080,35 +1171,35 @@ fn command_box(ui: &mut Ui, skin: &Skin, locale: Locale) {
     let hint = Text::new(look)
         .add(role, &copy, palette.accent)
         .space(role, " ")
-        .add(role, &skin.say(msgid("copy")), palette.dim)
+        .add(
+            role,
+            &skin.say(msgid("copy agent instructions")),
+            palette.dim,
+        )
         .layout(ui.ctx());
     let right = boxed.right() - 12.0;
-    hint.paint_right(ui.painter(), right, boxed.center().y);
-    // The command gives way in its middle to a pane too narrow for it, and
-    // is copied whole.
-    let command = crate::endpoint::agent_command_ready().unwrap_or_else(|| {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
-        "…"
-    });
+    let first = boxed.top() + 9.0 + line / 2.0;
+    hint.paint_right(ui.painter(), right, first);
+    // A line gives way in its middle to a pane too narrow for it.
     let fits = (right - hint.width() - 16.0 - boxed.left() - 12.0).max(0.0);
     let ctx = ui.ctx().clone();
-    let shown = crate::ui::grid::ellipsize(command, fits, true, |text| {
-        role.width(&ctx, look.faces, text)
-    });
-    widgets::paint_text(
-        ui,
-        boxed.left() + 12.0,
-        boxed.center().y,
-        Text::one(look, role, &shown, palette.text),
-    );
-    widgets::announce(ui, boxed, command);
-    let name = gettext(locale, "Copy");
+    for (index, text) in shown.lines().enumerate() {
+        let cut =
+            crate::ui::grid::ellipsize(text, fits, true, |text| role.width(&ctx, look.faces, text));
+        widgets::paint_text(
+            ui,
+            boxed.left() + 12.0,
+            first + index as f32 * line,
+            Text::one(look, role, &cut, palette.text),
+        );
+    }
+    widgets::announce(ui, boxed, &shown);
+    let name = gettext(locale, "Copy agent instructions");
     if ButtonSpec::new(&name)
         .hidden_at(ui, boxed.with_min_x(right - hint.width()))
         .clicked()
     {
-        crate::ui::agents::copy_command(ui.ctx(), locale);
+        super::cli_test::copy_instructions(ui.ctx(), locale);
     }
 }
 
@@ -1117,6 +1208,11 @@ fn note(ui: &mut Ui, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let lines = [
+        // The levels a connection may be set to, as the other looks'
+        // Access paragraph names them.
+        msgid(
+            "every connection has an agents section: off, published queries or read, with limits on rows and time; new connections start off",
+        ),
         msgid("reads run in a read-only transaction with each connection's limits"),
         msgid("no ddl, no multiple statements, no copy, no secrets sent"),
     ];
@@ -1260,7 +1356,8 @@ fn value_width(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> f
         | OptionId::Timeout
         | OptionId::Indent
         | OptionId::HistoryKeep
-        | OptionId::UpdatesCheck => {
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => {
             let value = stepped_text(option, settings, skin);
             match range(option, skin) {
                 Some(range) => width(&format!("‹ {value} › {range}")),
@@ -1294,6 +1391,7 @@ fn value_width(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> f
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1351,6 +1449,8 @@ fn stepped_text(option: OptionId, settings: &Settings, skin: &Skin) -> String {
         },
         // As the file writes it: `daily`.
         OptionId::UpdatesCheck => settings.update_check.name().to_owned(),
+        // And `anthropic`.
+        OptionId::AiProvider => settings.ai_provider.name().to_owned(),
         // A connection by its name as it is saved, and where it points:
         // three of one name are told apart.
         OptionId::OnLaunch => {
@@ -1389,9 +1489,21 @@ fn segment(ui: &Ui, word: Said, skin: &Skin) -> f32 {
 /// A row's frame: its button, which puts the cursor on it (none for a row
 /// at `usize::MAX`, which the cursor is never on), the cursor's mark, and
 /// its label. Returns the row, and where its words stand between.
-fn row_frame(
+pub(super) fn row_frame(
     ui: &mut Ui,
     (index, name): (usize, Msgid),
+    on_cursor: bool,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) -> (Rect, f32, f32, Option<egui::Response>) {
+    row_frame_called(ui, (index, name, name), on_cursor, skin, actions)
+}
+
+/// [`row_frame`] whose button a screen reader hears as `called`, where
+/// that is not the label the row writes.
+fn row_frame_called(
+    ui: &mut Ui,
+    (index, name, called): (usize, Msgid, Msgid),
     on_cursor: bool,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -1405,7 +1517,7 @@ fn row_frame(
     let role = TextRole::OBody;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let button = (index != usize::MAX).then(|| {
-        let said = super::said(ui.ctx(), look, locale, name);
+        let said = super::said(ui.ctx(), look, locale, called);
         let button = ButtonSpec::new(&said).hidden_at(ui, row);
         // A row of a list: a ring outside it would be cut where the list
         // ends.
@@ -1496,9 +1608,9 @@ pub(super) fn option_row(
     let described = painted(&hint);
     // The row's button comes before its values', so that a click on a
     // value is the value's.
-    let (row, left, right, button) = row_frame(
+    let (row, left, right, button) = row_frame_called(
         ui,
-        (index, terminal_label(option)),
+        (index, terminal_label(option), terminal_name(option)),
         on_cursor,
         skin,
         actions,
@@ -1523,9 +1635,10 @@ pub(super) fn option_row(
                 | OptionId::Indent
                 | OptionId::HistoryKeep
                 | OptionId::UpdatesCheck
+                | OptionId::AiProvider
         )
     {
-        let name = super::said(ui.ctx(), skin.look, locale, terminal_label(option));
+        let name = super::said(ui.ctx(), skin.look, locale, terminal_name(option));
         let value = stepped_text(option, settings, skin);
         button.widget_info(|| {
             let mut info = WidgetInfo::labeled(Role::Button, true, &name);
@@ -1556,7 +1669,8 @@ pub(super) fn option_row(
         | OptionId::Timeout
         | OptionId::Indent
         | OptionId::HistoryKeep
-        | OptionId::UpdatesCheck => stepper(ui, cell, option, settings, skin, actions),
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => stepper(ui, cell, option, settings, skin, actions),
         // Nothing to step to: a name is set in the file.
         OptionId::Font => {
             let value = Text::one(
@@ -1590,6 +1704,7 @@ pub(super) fn option_row(
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1615,7 +1730,7 @@ pub(super) fn option_row(
 }
 
 /// What a hint laid out says, where it says anything.
-fn painted(hint: &crate::typography::Laid) -> Option<&str> {
+pub(super) fn painted(hint: &crate::typography::Laid) -> Option<&str> {
     Some(hint.galley.text()).filter(|said| !said.is_empty())
 }
 
@@ -1816,6 +1931,8 @@ fn hint(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> Text {
         OptionId::ConfirmCloseEdits => Text::new(look),
         OptionId::IdleDisconnect => dim(&skin.say(msgid("tabs reconnect on use"))),
         OptionId::AgentsOn => dim(&skin.say(msgid("while tabletist is open"))),
+        OptionId::AiEnabled => dim(&skin.say(msgid("your own account"))),
+        OptionId::AiProvider => dim(&skin.say(msgid("openai and local models: coming soon"))),
         // The key that shows the log, from this row, where there is a
         // window to show it in.
         OptionId::LogDays if !skin.window => dim(&skin.say(msgid("on this computer"))),
@@ -1962,11 +2079,16 @@ type Button = (Msgid, Option<Vec<Action>>);
 
 /// The screen's keys at the left. A hint whose key does one thing is that
 /// thing's button too. On the Agents pane: Enter, on a row that opens
-/// something (`opens`), and the key that copies the command.
+/// something (`opens`), and the key that copies the command. On the AI
+/// assistant pane, first: the key that tests the API key, the one that
+/// forgets it while the keyring keeps one (`forgets`), and Enter on the
+/// key's row. `cursor` is the cursor's row: the keys that change an
+/// option are buttons of its option, and on the model's row the one that
+/// resets puts the provider's default back.
 fn footer(
     ui: &mut Ui,
-    pane: SettingsPane,
-    option: Option<OptionId>,
+    (pane, forgets): (SettingsPane, bool),
+    cursor: Option<SettingsRow>,
     opens: Option<(SettingsRow, Vec<Action>)>,
     settings: &Settings,
     skin: &Skin,
@@ -1986,6 +2108,7 @@ fn footer(
     let y = rect.top() + 1.0 + FOOTER / 2.0;
     // What the keys would do on the cursor's row. Space has nothing to
     // flip on an option of more than two values.
+    let option = cursor.and_then(SettingsRow::option);
     let flip = option
         .and_then(|option| settings.flipped(option))
         .map(Action::SetOption);
@@ -1994,6 +2117,14 @@ fn footer(
     let reset = option
         .filter(|option| *option != OptionId::AgentsOn)
         .map(|option| Action::SetOption(option.default_value()));
+    // The model's row is no option: its default is the provider's.
+    let reset = match cursor {
+        Some(SettingsRow::AiModel) => settings
+            .ai_model
+            .is_some()
+            .then_some(Action::SetAiModel(None)),
+        _ => reset,
+    };
     let edit = Some(Action::EditSettingsFile);
     // `$EDITOR` is a name: the look does not lower-case it.
     let in_editor = skin
@@ -2024,13 +2155,40 @@ fn footer(
             Some((msgid("Show History"), Some(shows))),
         ));
     }
+    if pane == SettingsPane::Assistant {
+        let mut own = vec![(
+            Command::SettingsTestKey,
+            skin.say(msgid("test key")),
+            Some((msgid("Test the API key"), Some(vec![Action::TestAiKey]))),
+        )];
+        if forgets {
+            own.push((
+                Command::SettingsForgetKey,
+                skin.say(msgid("forget key")),
+                Some((msgid("Remove the API key"), Some(vec![Action::ForgetAiKey]))),
+            ));
+        }
+        if let Some((_, types)) = opens.take() {
+            own.push((
+                Command::SettingsOpenRow,
+                skin.say(msgid("type a key")),
+                Some((msgid("Type an API key"), Some(types))),
+            ));
+        }
+        keys.splice(0..0, own);
+    }
+    // Enter on MCP's row opens the migration guide, which is no action's.
+    let mut guide = false;
     if pane == SettingsPane::Agents {
         if let Some((row, opens)) = opens {
             let (what, name) = match row {
                 SettingsRow::AgentsAccess => (msgid("open connections"), msgid("Open Connections")),
                 SettingsRow::Option(OptionId::LogDays) => (msgid("show log"), msgid("Show log")),
+                SettingsRow::AgentsTest => (msgid("test"), msgid("Test command line")),
+                SettingsRow::AgentsLegacy => (msgid("open guide"), msgid("Migration guide")),
                 _ => (msgid("show agents tab"), msgid("Show Agents tab")),
             };
+            guide = row == SettingsRow::AgentsLegacy;
             keys.push((
                 Command::SettingsOpenRow,
                 skin.say(what),
@@ -2039,8 +2197,8 @@ fn footer(
         }
         keys.push((
             Command::SettingsCopyCommand,
-            skin.say(msgid("copy command")),
-            Some((msgid("Copy the command"), None)),
+            skin.say(msgid("copy agent instructions")),
+            Some((msgid("Copy agent instructions"), None)),
         ));
     }
     keys.extend([
@@ -2092,11 +2250,36 @@ fn footer(
             let name = name.say(locale);
             if ButtonSpec::new(&name).hidden_at(ui, place).clicked() {
                 if command == Command::SettingsCopyCommand {
-                    crate::ui::agents::copy_command(ui.ctx(), locale);
+                    super::cli_test::copy_instructions(ui.ctx(), locale);
+                }
+                if command == Command::SettingsOpenRow && guide {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(super::cli_test::MIGRATION));
                 }
                 actions.extend(action.into_iter().flatten());
             }
         }
+    }
+}
+
+/// The footer while the AI assistant pane's key line is open: the two
+/// keys that end it, which the line has.
+fn key_line_footer(ui: &mut Ui, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), FOOTER + 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, palette.panel);
+    widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.outline);
+    let y = rect.top() + 1.0 + FOOTER / 2.0;
+    let mut left = rect.left() + 12.0;
+    for (command, what) in [
+        (Command::SettingsOpenRow, skin.say(msgid("save"))),
+        (Command::SettingsClose, skin.say(msgid("cancel"))),
+    ] {
+        let key = key(ui, look, command);
+        let hint = [(&key, what.as_str(), true)];
+        left += widgets::key_hints(ui, (left, y), &hint, 0.0, look, palette) + 16.0;
     }
 }
 
@@ -2246,7 +2429,7 @@ fn choice(
             ui.ctx(),
             skin.look,
             skin.locale,
-            terminal_label(value.option())
+            terminal_name(value.option())
         ),
         word.name(ui.ctx(), skin.look, skin.locale)
     );
@@ -2273,7 +2456,7 @@ fn choice(
 /// Gives a row's hint, where it has one, to `control` as its description:
 /// what a screen reader reads after its name, as the macOS look's controls
 /// have their small print. The words as the row paints them.
-fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
+pub(super) fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
     if let Some(said) = hint {
         ui.ctx().accesskit_node_builder(control.id, |node| {
             node.set_description(said);
@@ -2286,7 +2469,7 @@ fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
 /// Ui, not a scope: the row's places are painted, nothing is allocated,
 /// and the rows under it stay where they are.
 fn radio_group(ui: &mut Ui, cell: Cell, option: OptionId, skin: &Skin) -> Ui {
-    let label = terminal_label(option);
+    let label = terminal_name(option);
     let builder = egui::UiBuilder::new()
         .id_salt(("values", label))
         .max_rect(cell.row);

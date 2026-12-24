@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use tabletist_db::plan::{Plan, ResultPlan, read_result};
 use tabletist_db::{
     Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets, TlsMode,
 };
@@ -981,7 +982,10 @@ async fn a_cancel_lands_before_it_returns_over_tls() {
     a_cancel_lands_before_it_returns(TlsMode::Require).await;
 }
 
-use tabletist_db::{Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag};
+use tabletist_db::{
+    ColumnOrigin, Dialect, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
+    StopFlag, TableOrigin,
+};
 
 /// A writable session for arranging and probing, outside the adapter.
 async fn admin() -> tokio_postgres::Client {
@@ -1200,6 +1204,201 @@ async fn a_writable_session_keeps_the_servers_default_and_a_script_still_runs_re
 }
 
 #[tokio::test]
+async fn a_typed_explain_reads_as_a_plan_in_text_and_in_json() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let query = "SELECT bucket, count(*) FROM big GROUP BY bucket ORDER BY 2 DESC";
+    for (options, analyzed) in [
+        ("", false),
+        ("(ANALYZE, BUFFERS) ", true),
+        ("(ANALYZE, BUFFERS, FORMAT JSON) ", true),
+        ("(ANALYZE, COSTS OFF, TIMING OFF) ", true),
+    ] {
+        let text = format!("EXPLAIN {options}{query}");
+        let plan = explained(&connection, &text).await;
+        assert_eq!(plan.analyzed(), analyzed, "{text}");
+        assert_eq!(plan.nodes[0].parent, None, "{text}");
+        assert!(plan.nodes.len() >= 2, "{text}: {:?}", plan.nodes);
+        if analyzed {
+            assert!(plan.execution_ms.is_some(), "{text}");
+        }
+        if options.contains("BUFFERS") {
+            assert!(
+                plan.nodes.iter().any(|node| node.buffers.is_some()),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// Runs `text` (setup statements, then an EXPLAIN last) and reads the last
+/// statement's rows as a plan.
+async fn explained(connection: &Connection, text: &str) -> Plan {
+    let outcome = run(connection, text, 1000).await.unwrap();
+    let last = outcome.results.last().unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &last.outcome
+    else {
+        panic!("{text}: {:?}", last.outcome);
+    };
+    match read_result(
+        Some(tabletist_db::plan::Engine::Postgres),
+        columns,
+        rows,
+        *truncated,
+    ) {
+        ResultPlan::Plan { plan, .. } => plan,
+        _ => panic!("{text}: no plan in {rows:?}"),
+    }
+}
+
+/// Every node's operation, target and depth, in order.
+fn shape(plan: &Plan) -> Vec<(&str, &str, usize)> {
+    plan.nodes
+        .iter()
+        .map(|node| (&*node.operation, &*node.target, node.depth))
+        .collect()
+}
+
+#[tokio::test]
+async fn text_and_json_plans_read_alike() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // A fixed planner, so the two runs of a query choose the same plan:
+    // no workers, and for the bitmap scan no other way in. Each run is its
+    // own transaction, so a SET LOCAL ends with it.
+    let fixed = "SET LOCAL max_parallel_workers_per_gather = 0; ";
+    let bitmap = "SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; ";
+    let shapes: [(&str, &str, &str, &str, &[&str]); 11] = [
+        (
+            "bitmap",
+            "SELECT * FROM big WHERE id < 50",
+            bitmap,
+            "",
+            &["Bitmap Index Scan"],
+        ),
+        (
+            "join",
+            "SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id",
+            "",
+            "",
+            &["Join", "Nested Loop"],
+        ),
+        (
+            "left join",
+            "SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id",
+            "",
+            "",
+            // Or the planner hashes the users and joins the other way.
+            &["Left Join", "Right Join"],
+        ),
+        (
+            "exists",
+            "SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
+            "",
+            "",
+            // Or the planner makes the orders unique and joins them plainly.
+            &["Semi Join", "Aggregate", "Unique"],
+        ),
+        (
+            "values",
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)",
+            "",
+            "",
+            &["Values Scan"],
+        ),
+        (
+            "union all",
+            "SELECT id FROM users UNION ALL SELECT id FROM orders",
+            "",
+            "",
+            &["Append"],
+        ),
+        (
+            "cte",
+            "WITH c AS MATERIALIZED (SELECT bucket, count(*) AS n FROM big GROUP BY bucket) \
+             SELECT * FROM c WHERE n > 0",
+            "",
+            "",
+            &["CTE Scan"],
+        ),
+        (
+            "aggregate",
+            "SELECT bucket, count(*) FROM big GROUP BY bucket",
+            "",
+            "",
+            &["HashAggregate", "GroupAggregate"],
+        ),
+        (
+            "except",
+            "SELECT id FROM users EXCEPT SELECT user_id FROM orders",
+            "",
+            "",
+            &["SetOp Except"],
+        ),
+        (
+            "keyword aliases",
+            "SELECT \"user\".name FROM users AS \"user\" \
+             JOIN orders AS \"order\" ON \"order\".user_id = \"user\".id",
+            "",
+            "",
+            &["Join", "Nested Loop"],
+        ),
+        (
+            "verbose join",
+            "SELECT i.amount, u.name FROM billing.invoices i JOIN users u ON u.id = i.user_id",
+            "",
+            ", VERBOSE",
+            &["Join", "Nested Loop"],
+        ),
+    ];
+    for (name, query, setup, verbose, wanted) in shapes {
+        let text = format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}) {query}");
+        let json =
+            format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}, FORMAT JSON) {query}");
+        let (from_text, from_json) = (
+            explained(&connection, &text).await,
+            explained(&connection, &json).await,
+        );
+        assert_eq!(shape(&from_text), shape(&from_json), "{name}");
+        // The query got the plan it is named for.
+        assert!(
+            from_text.nodes.iter().any(|node| wanted
+                .iter()
+                .any(|operation| node.operation.contains(operation))),
+            "{name}: {:?}",
+            shape(&from_text)
+        );
+        if verbose.is_empty() {
+            continue;
+        }
+        // VERBOSE writes the schema in front of every relation.
+        assert!(
+            from_text
+                .nodes
+                .iter()
+                .any(|node| node.target.contains("public.users")),
+            "{name}: {:?}",
+            shape(&from_text)
+        );
+        assert!(
+            from_json
+                .nodes
+                .iter()
+                .any(|node| node.target.contains("billing.invoices")),
+            "{name}: {:?}",
+            shape(&from_json)
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_script_has_typed_columns_and_truncates_at_the_limit() {
     let Some(connection) = connect().await else {
         return;
@@ -1211,6 +1410,7 @@ async fn a_script_has_typed_columns_and_truncates_at_the_limit() {
         columns,
         rows,
         truncated,
+        ..
     } = &outcome.results[0].outcome
     else {
         panic!("rows");
@@ -2200,6 +2400,16 @@ async fn a_run_that_writes_leaves_the_session_as_it_connected() {
     assert_eq!(outcome.end, ScriptEnd::RolledBack);
     assert_eq!(session_state(&connection).await, connected, "rolled back");
     assert!(is_fenced(&connection, "script_session").await);
+    // After a run that is always rolled back: every statement succeeds,
+    // and still nothing is committed and the session is put back.
+    let outcome = rolled_back(&connection, &leaves).await.unwrap();
+    assert_eq!(outcome.end, ScriptEnd::RolledBack);
+    assert_eq!(outcome.broken, None);
+    assert_eq!(
+        session_state(&connection).await,
+        connected,
+        "always rolled back"
+    );
     assert_eq!(
         counted(&admin, "SELECT count(*) FROM script_session").await,
         1
@@ -2208,6 +2418,119 @@ async fn a_run_that_writes_leaves_the_session_as_it_connected() {
         .batch_execute("DROP TABLE script_session")
         .await
         .unwrap();
+}
+
+/// Runs `text` as a write that is always rolled back, with a fresh stop
+/// flag.
+async fn rolled_back(connection: &Connection, text: &str) -> tabletist_db::Result<ScriptOutcome> {
+    within(connection.run_script(
+        &script(text),
+        u32::MAX,
+        ScriptMode::WriteRolledBack,
+        &StopFlag::new(),
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn explain_analyze_of_a_write_is_refused_read_only_and_measured_rolled_back() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let admin = admin().await;
+    scratch(&admin, "explain_rolled_back").await;
+    admin
+        .batch_execute("INSERT INTO explain_rolled_back SELECT generate_series(1, 20)")
+        .await
+        .unwrap();
+    let text = "EXPLAIN (ANALYZE, BUFFERS) UPDATE explain_rolled_back SET n = n + 100";
+    // In the read-only transaction PostgreSQL refuses it as a write.
+    let refused = run(&connection, text, u32::MAX).await.unwrap();
+    assert!(
+        matches!(
+            &refused.results[0].outcome,
+            StatementOutcome::Error { error: Error::Query { code: Some(code), .. }, .. }
+                if code == "25006"
+        ),
+        "{refused:?}"
+    );
+    // Rolled back, it runs and its plan reads as measured.
+    let measured = rolled_back(&connection, text).await.unwrap();
+    assert_eq!(measured.end, ScriptEnd::RolledBack);
+    assert_eq!(measured.broken, None);
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &measured.results[0].outcome
+    else {
+        panic!("{measured:?}");
+    };
+    let ResultPlan::Plan { plan, .. } = read_result(
+        Some(tabletist_db::plan::Engine::Postgres),
+        columns,
+        rows,
+        *truncated,
+    ) else {
+        panic!("no plan in {rows:?}");
+    };
+    assert!(plan.analyzed());
+    assert!(plan.execution_ms.is_some());
+    // Nothing of it stayed.
+    assert_eq!(
+        counted(
+            &admin,
+            "SELECT count(*) FROM explain_rolled_back WHERE n > 100"
+        )
+        .await,
+        0
+    );
+    // The session is put back: its next read-only run still refuses a write.
+    assert!(is_fenced(&connection, "explain_rolled_back").await);
+    admin
+        .batch_execute("DROP TABLE explain_rolled_back")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn plain_explain_of_a_write_runs_in_the_read_only_transaction() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let plan = explained(&connection, "EXPLAIN UPDATE big SET bucket = 0").await;
+    assert!(!plan.analyzed());
+    assert!(!plan.nodes.is_empty());
+}
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_on_a_read_only_postgres_session() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    assert_eq!(
+        rolled_back(&connection, "EXPLAIN (ANALYZE) UPDATE big SET bucket = 0").await,
+        Err(Error::ReadOnly)
+    );
+}
+
+#[tokio::test]
+async fn a_rolled_back_run_that_fails_ends_rolled_back_with_its_error() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = rolled_back(
+        &connection,
+        "EXPLAIN (ANALYZE) UPDATE no_such_table SET n = 1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.end, ScriptEnd::RolledBack);
+    assert!(matches!(
+        outcome.results[0].outcome,
+        StatementOutcome::Error { .. }
+    ));
 }
 
 use std::future::Future;
@@ -4236,4 +4559,407 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
     assert_eq!(orders.ref_columns, ["id"]);
     assert_eq!(orders.name.as_deref(), Some("orders_user_id_fkey"));
     assert_eq!(orders.acts(), Some(tabletist_db::Acts::Deletes));
+}
+
+/// A partitioned table that has a key is listed once. And a partition of a
+/// table that is pointed at is pointed at by the same keys: its rows are
+/// the whole table's.
+#[tokio::test]
+async fn a_partition_lists_the_keys_that_point_at_the_whole_table() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP SCHEMA IF EXISTS refs_parts CASCADE; CREATE SCHEMA refs_parts;
+             SET search_path TO refs_parts;
+             CREATE TABLE orders (id int, year int, PRIMARY KEY (id, year))
+                 PARTITION BY LIST (year);
+             CREATE TABLE orders_2025 PARTITION OF orders FOR VALUES IN (2025);
+             CREATE TABLE orders_2026 PARTITION OF orders FOR VALUES IN (2026)
+                 PARTITION BY LIST (id);
+             CREATE TABLE orders_2026_1 PARTITION OF orders_2026 FOR VALUES IN (1);
+             CREATE TABLE lines (order_id int, year int,
+                 FOREIGN KEY (order_id, year) REFERENCES orders (id, year))
+                 PARTITION BY LIST (year);
+             CREATE TABLE lines_2025 PARTITION OF lines FOR VALUES IN (2025);
+             CREATE TABLE lines_2026 PARTITION OF lines FOR VALUES IN (2026)",
+        )
+        .await
+        .unwrap();
+    for table in ["orders", "orders_2025", "orders_2026", "orders_2026_1"] {
+        let object = ObjectRef::new("refs_parts", table);
+        let keys = connection.describe(&object).await.unwrap().referenced_by;
+        let said: Vec<_> = keys.iter().map(|key| key.table.as_str()).collect();
+        assert_eq!(said, ["lines"], "{table}");
+        assert_eq!(keys[0].columns, ["order_id", "year"], "{table}");
+    }
+    admin
+        .batch_execute("DROP SCHEMA refs_parts CASCADE")
+        .await
+        .unwrap();
+}
+
+/// The rows of the last statement of `outcome`.
+fn last_rows(outcome: &ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let outcome = run(
+        &connection,
+        "SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id",
+        10,
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    let Some(TableOrigin::Oid(users)) = rows.table_of(0).cloned() else {
+        panic!("a column of users says its table: {rows:?}");
+    };
+    assert_eq!(
+        rows.table_of(1),
+        Some(&TableOrigin::Oid(users)),
+        "through an alias"
+    );
+    assert_eq!(rows.table_of(2), None, "an expression");
+    // The column's number in `users` (`id`, then `email`), through an alias.
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
+    );
+    assert_eq!(
+        rows.origin_of(1).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "through an alias"
+    );
+    assert_eq!(rows.origin_of(2), None, "an expression");
+    // The column shown as `id` is read from `email`: the table alone looks
+    // right, the column says otherwise.
+    let outcome = run(&connection, "SELECT email AS id FROM users", 10)
+        .await
+        .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&TableOrigin::Oid(users)));
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "a column shown under another's name"
+    );
+    // A run that writes reads its rows another way (no cursor), and says
+    // the same.
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(&writable, "SELECT id FROM users", 10).await.unwrap();
+    assert_eq!(
+        last_rows(&outcome).table_of(0),
+        Some(&TableOrigin::Oid(users))
+    );
+    assert_eq!(
+        last_rows(&outcome)
+            .origin_of(0)
+            .map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
+    );
+}
+
+#[tokio::test]
+async fn a_table_found_through_the_runs_own_search_path_is_the_one_read() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // The run's SET is rolled back with it: afterwards `invoices` names
+    // nothing. The OID still says which table was read.
+    let outcome = run(
+        &connection,
+        "SET search_path = billing; SELECT * FROM invoices",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(TableOrigin::Oid(_)) = last_rows(&outcome).table_of(0) else {
+        panic!(
+            "billing.invoices is named by its OID: {:?}",
+            last_rows(&outcome)
+        );
+    };
+}
+
+/// The table the first column of `text`'s last statement was read from.
+async fn first_origin(connection: &Connection, text: &str) -> TableOrigin {
+    let outcome = run(connection, text, 10).await.unwrap();
+    last_rows(&outcome)
+        .table_of(0)
+        .cloned()
+        .expect("a column of a relation")
+}
+
+#[tokio::test]
+async fn a_results_table_is_named_by_its_oid() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let origin = |text| first_origin(&connection, text);
+    let users = origin("SELECT id FROM users").await;
+    let mut table = connection.result_table(&users).await.unwrap();
+    assert_eq!(&table.columns[..2], [(1, "id".into()), (2, "email".into())]);
+    table.columns.clear();
+    assert_eq!(
+        table,
+        ResultTable {
+            origin: users.clone(),
+            object: ObjectRef::new("public", "users"),
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: Vec::new(),
+            session_schema: None,
+        }
+    );
+    let invoices = origin("SET search_path = billing; SELECT * FROM invoices").await;
+    assert_eq!(
+        connection.result_table(&invoices).await.unwrap().object,
+        ObjectRef::new("billing", "invoices"),
+        "the table the run read, not the one the name finds now"
+    );
+    let view = origin("SELECT id FROM active_users").await;
+    assert_eq!(
+        connection.result_table(&view).await.unwrap().kind,
+        ObjectKind::View
+    );
+    let counts = origin("SELECT n FROM user_counts").await;
+    assert_eq!(
+        connection.result_table(&counts).await.unwrap().kind,
+        ObjectKind::MaterializedView
+    );
+    assert!(connection.result_table(&TableOrigin::Oid(0)).await.is_err());
+    let named = TableOrigin::Named(ObjectRef::new("public", "users"));
+    assert!(connection.result_table(&named).await.is_err());
+}
+
+#[tokio::test]
+async fn a_results_table_does_not_list_a_dropped_column() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP TABLE IF EXISTS result_columns_scratch;
+             CREATE TABLE result_columns_scratch (a int, b int, c int);
+             ALTER TABLE result_columns_scratch DROP COLUMN b",
+        )
+        .await
+        .unwrap();
+    let scratch = first_origin(&connection, "SELECT a FROM result_columns_scratch").await;
+    let table = connection.result_table(&scratch).await.unwrap();
+    admin
+        .batch_execute("DROP TABLE result_columns_scratch")
+        .await
+        .unwrap();
+    assert_eq!(table.columns, [(1, "a".into()), (3, "c".into())]);
+}
+
+#[tokio::test]
+async fn a_temporary_tables_result_is_apart() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(
+        &connection,
+        "CREATE TEMP TABLE scratch_t (id int); SELECT id FROM scratch_t",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(origin) = last_rows(&outcome).table_of(0).cloned() else {
+        panic!("a column of a relation: {:?}", last_rows(&outcome));
+    };
+    // The run's end does not drop a temporary table, which belongs to the
+    // session, so a later look on the same connection finds it and sets it
+    // apart.
+    let table = connection.result_table(&origin).await.unwrap();
+    assert!(table.apart, "a temporary table is apart");
+    assert_eq!(table.object.name, "scratch_t");
+}
+
+#[tokio::test]
+async fn a_result_that_is_not_a_table_or_view_is_refused() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP SEQUENCE IF EXISTS result_seq_scratch;
+             CREATE SEQUENCE result_seq_scratch",
+        )
+        .await
+        .unwrap();
+    let origin = first_origin(&connection, "SELECT last_value FROM result_seq_scratch").await;
+    let result = connection.result_table(&origin).await;
+    admin
+        .batch_execute("DROP SEQUENCE result_seq_scratch")
+        .await
+        .unwrap();
+    assert!(result.is_err(), "a sequence is neither table nor view");
+}
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names, its structure's key, and the key's
+/// columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let run = tabletist_db::sql::Run {
+        statements: &statements,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::Postgres, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::Postgres, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    // The table the run's own search path found, by its OID.
+    assert_eq!(
+        deletable(
+            &connection,
+            "SET search_path = billing; SELECT * FROM invoices",
+            read,
+            1
+        )
+        .await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotATable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    assert_eq!(
+        deletable(
+            &writable,
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            ScriptMode::Write,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotLast)
+    );
+}
+
+/// The two answers to the question before Explain analyze of a write, sent
+/// as the app sends them: Explain without running plans it and runs
+/// nothing; Run and roll back measures it and leaves nothing changed.
+#[tokio::test]
+async fn the_explain_answers_send_what_they_say() {
+    use tabletist_db::plan::Explain;
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let admin = admin().await;
+    scratch(&admin, "explain_answers").await;
+    admin
+        .batch_execute("INSERT INTO explain_answers VALUES (1), (2)")
+        .await
+        .unwrap();
+    let statement = script("DELETE FROM explain_answers").remove(0);
+    let send = |how, mode| {
+        let sent = vec![
+            tabletist_db::plan::explained(tabletist_db::plan::Engine::Postgres, &statement, how)
+                .unwrap(),
+        ];
+        let connection = &connection;
+        async move {
+            within(connection.run_script(&sent, u32::MAX, mode, &StopFlag::new()))
+                .await
+                .unwrap()
+        }
+    };
+    let estimate = send(Explain::Estimate, ScriptMode::ReadOnly).await;
+    assert!(
+        matches!(estimate.results[0].outcome, StatementOutcome::Rows { .. }),
+        "{estimate:?}"
+    );
+    let measured = send(Explain::Analyze, ScriptMode::WriteRolledBack).await;
+    assert!(
+        matches!(measured.results[0].outcome, StatementOutcome::Rows { .. }),
+        "{measured:?}"
+    );
+    assert_eq!(measured.end, ScriptEnd::RolledBack);
+    assert_eq!(
+        counted(&admin, "SELECT count(*) FROM explain_answers").await,
+        2
+    );
+    admin
+        .batch_execute("DROP TABLE explain_answers")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let columns = connection.list_columns("public").await.unwrap().unwrap();
+    let find = |table: &str, name: &str| {
+        columns
+            .iter()
+            .find(|column| column.table == table && column.name == name)
+            .map(|column| column.type_name.as_str())
+    };
+    assert_eq!(find("users", "id"), Some("integer"));
+    assert_eq!(find("users", "balance"), Some("numeric(14,2)"));
+    assert_eq!(find("active_users", "email"), Some("text"));
+    assert_eq!(find("user_counts", "n"), Some("bigint"));
+    let users: Vec<&str> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(&users[..3], ["id", "email", "name"]);
 }

@@ -3,7 +3,8 @@
 //!
 //! The crate writes to a connected database in two places:
 //! [`Connection::write`], which saves edited rows, and
-//! [`Connection::run_script`] in [`ScriptMode::Write`]. Both only on a
+//! [`Connection::run_script`] in [`ScriptMode::Write`] (and in
+//! [`ScriptMode::WriteRolledBack`], which is always rolled back). Both only on a
 //! session opened [`Access::Writable`]. Everything else stays fenced there
 //! as on a read-only session: row fetches, counts and lookups run in read-only
 //! transactions (on SQLite under `query_only`), and a script run in
@@ -14,6 +15,7 @@
 mod adapter;
 pub mod agent;
 mod bigquery;
+pub mod capabilities;
 mod catalog;
 mod check;
 mod class;
@@ -30,6 +32,8 @@ pub mod fixtures;
 mod lookup;
 mod mysql;
 mod pg;
+pub mod plan;
+pub mod proposal;
 mod query;
 pub mod redis;
 mod reserved;
@@ -39,6 +43,8 @@ pub mod sql;
 mod sqlite;
 mod ssh;
 pub mod ssh_config;
+#[cfg(any(test, feature = "testing"))]
+pub mod stepping;
 mod stream;
 mod tls;
 mod value;
@@ -55,8 +61,8 @@ pub type DatabaseProbe =
 
 use adapter::Adapter;
 pub use catalog::{
-    Acts, ColumnInfo, ForeignKeyInfo, IndexInfo, MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef,
-    ReferencingKey, Structure,
+    Acts, ColumnEntry, ColumnInfo, ForeignKeyInfo, IndexInfo, MAX_COLUMNS_LISTED, MAX_LISTED,
+    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Structure,
 };
 pub use class::{ColumnClass, Temporal, column_class, temporal};
 pub use ddl::Ddl;
@@ -67,9 +73,10 @@ pub use dialect::{
 pub use duck::{FILE_COPY, FILE_POSITION, FileFacts, FilesRead, Unedited, set_extension_directory};
 pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved};
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
-pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
+pub use query::{Counted, Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
-    ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    ColumnOrigin, Origin, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
+    StatementResult, StopFlag, TableOrigin,
 };
 pub use spec::{
     Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,
@@ -84,7 +91,8 @@ pub use write::{
 };
 
 /// Whether a session may write. [`Connection::write`] and a script run in
-/// [`ScriptMode::Write`] are the calls that do, and both are refused on a
+/// [`ScriptMode::Write`] (and [`ScriptMode::WriteRolledBack`], which is
+/// always rolled back) are the calls that do, and both are refused on a
 /// read-only session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Access {
@@ -271,8 +279,11 @@ impl Connection {
     /// transaction is read-only and always rolled back. In
     /// [`ScriptMode::Write`] it is read-write, committed when every
     /// statement succeeded and rolled back otherwise; the outcome's `end`
-    /// says which. A `Write` run on a session opened
-    /// [`Access::ReadOnly`] is [`Error::ReadOnly`], with nothing sent.
+    /// says which. In [`ScriptMode::WriteRolledBack`] it is read-write and
+    /// always rolled back; only PostgreSQL runs it, and every other session
+    /// answers [`Error::Unsupported`] with nothing sent. A `Write` or
+    /// `WriteRolledBack` run on a session opened [`Access::ReadOnly`] is
+    /// [`Error::ReadOnly`], with nothing sent.
     ///
     /// Refuses the whole script, running nothing, when a statement could
     /// leave the transaction (see [`sql::refusal`]). `stop` ends the run
@@ -285,8 +296,24 @@ impl Connection {
         mode: ScriptMode,
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
-        if mode == ScriptMode::Write && self.access == Access::ReadOnly {
+        let writes = match mode {
+            ScriptMode::ReadOnly => false,
+            ScriptMode::Write | ScriptMode::WriteRolledBack => true,
+        };
+        if writes && self.access == Access::ReadOnly {
             return Err(Error::ReadOnly);
+        }
+        if mode == ScriptMode::WriteRolledBack {
+            match self.driver() {
+                Driver::Postgres => {}
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::Files => {
+                    return Err(Error::Unsupported(script::ROLLED_BACK_WRITES));
+                }
+            }
         }
         let dialect = self.sql_dialect()?;
         for statement in statements {
@@ -347,6 +374,9 @@ impl Connection {
     /// database says where it comes from, answers [`agent::MASKED`] in
     /// every row, and is marked so ([`agent::Answer::masked`]).
     ///
+    /// Where the administrator's policy could not be read
+    /// ([`agent::Sources::policy_unread`]) every read is refused.
+    ///
     /// The future must be awaited to its end, as [`Self::run_script`]'s.
     pub async fn run_agent_read(
         &self,
@@ -359,6 +389,17 @@ impl Connection {
             return Err(Error::query(
                 "the statement was checked for another kind of database",
             ));
+        }
+        // No rule of a policy that could not be read is among the
+        // sources, so no engine's check would stop the read.
+        if sources.policy_unread {
+            return Err(Error::Agent(agent::Refusal::PolicyNeedsFixing));
+        }
+        // An engine that cannot keep a table hidden or a column masked
+        // reads nothing while anything is: fail closed, whatever its
+        // adapter does with the sources.
+        if let Some(refusal) = agent::unguarded(read.dialect(), sources) {
+            return Err(Error::Agent(refusal));
         }
         let (outcome, masked) = match &self.inner {
             Inner::Sqlite(conn) => conn.run_read(read, limits, sources, stop).await,
@@ -486,6 +527,22 @@ impl Connection {
         }
     }
 
+    /// Every column of `schema`'s tables and views, with its table and its
+    /// type, in one round trip, at most [`MAX_COLUMNS_LISTED`] of them: what
+    /// a search over names reads. None where the engine has no such listing
+    /// ([`capabilities::Support::column_search`]): a search there names
+    /// tables and views only.
+    pub async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn.list_columns(schema).await,
+            Inner::Postgres(conn) => conn.list_columns(schema).await,
+            Inner::MySql(conn) => conn.list_columns(schema).await,
+            Inner::BigQuery(conn) => conn.list_columns(schema).await,
+            Inner::Redis(conn) => conn.list_columns(schema).await,
+            Inner::Files(conn) => conn.list_columns(schema).await,
+        }
+    }
+
     /// The schemas and `schema`'s tables and views, in one round trip where
     /// the adapter can: the same results as [`Connection::list_schemas`]
     /// and then [`Connection::list_objects`], each its own. Where the
@@ -503,6 +560,30 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_tree(schema).await,
             Inner::Redis(conn) => conn.list_tree(schema).await,
             Inner::Files(conn) => conn.list_tree(schema).await,
+        }
+    }
+
+    /// The table `origin` names, with its kind, and whether a save would
+    /// write it ([`ResultTable::apart`]): what deleting a SQL editor's
+    /// result's rows needs before it describes the table. An error for an
+    /// origin of another engine's kind, for a table that is gone, and for
+    /// a PostgreSQL relation that is no table or view (a foreign table).
+    pub async fn result_table(&self, origin: &TableOrigin) -> Result<ResultTable> {
+        match (&self.inner, origin) {
+            (Inner::Postgres(conn), TableOrigin::Oid(oid)) => conn.result_table(*oid).await,
+            (Inner::MySql(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (Inner::Sqlite(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (
+                Inner::Postgres(_)
+                | Inner::MySql(_)
+                | Inner::Sqlite(_)
+                | Inner::BigQuery(_)
+                | Inner::Redis(_)
+                | Inner::Files(_),
+                _,
+            ) => Err(Error::query(
+                "This connection does not name a result's table",
+            )),
         }
     }
 
@@ -675,13 +756,28 @@ impl Connection {
     }
 
     pub async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+        self.count(query, None).await
+    }
+
+    /// How many rows of `query`'s table its filters keep, counted no
+    /// further than `most`: a count whose answer is read, not added up,
+    /// need not read a large table to its end.
+    pub async fn count_up_to(&self, query: &RowQuery, most: u64) -> Result<Counted> {
+        let found = self.count(query, Some(most.saturating_add(1))).await?;
+        Ok(Counted {
+            rows: found.min(most),
+            more: found > most,
+        })
+    }
+
+    async fn count(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         match &self.inner {
-            Inner::Sqlite(conn) => conn.count_rows(query).await,
-            Inner::Postgres(conn) => conn.count_rows(query).await,
-            Inner::MySql(conn) => conn.count_rows(query).await,
-            Inner::BigQuery(conn) => conn.count_rows(query).await,
-            Inner::Redis(conn) => conn.count_rows(query).await,
-            Inner::Files(conn) => conn.count_rows(query).await,
+            Inner::Sqlite(conn) => conn.count_rows(query, most).await,
+            Inner::Postgres(conn) => conn.count_rows(query, most).await,
+            Inner::MySql(conn) => conn.count_rows(query, most).await,
+            Inner::BigQuery(conn) => conn.count_rows(query, most).await,
+            Inner::Redis(conn) => conn.count_rows(query, most).await,
+            Inner::Files(conn) => conn.count_rows(query, most).await,
         }
     }
 

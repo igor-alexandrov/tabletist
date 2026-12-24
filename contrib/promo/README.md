@@ -85,8 +85,11 @@ is also a column header: the menu's item is taken, see Labels).
 
 - `database`: `bookshop` (the default) is the Bookshop the site's
   screenshots and the MCP tests use. A path, relative to the scenario, names
-  another SQLite file. Every SQLite session is read-only: nothing is written
-  to it. `bookshop-exports` is the Bookshop's exports (`orders.csv`,
+  another SQLite file. A path ending in `.sql` names a SQL script instead:
+  a SQLite file is made by it afresh for each run, in `/tmp` (as
+  `promo-<name>.sqlite`), and the
+  connection is named after the script (`Bookshop.sql` is "Bookshop").
+  Every SQLite session is read-only: nothing is written to it. `bookshop-exports` is the Bookshop's exports (`orders.csv`,
   `returns.csv`, `customers.parquet` and the rest), written afresh to
   `/tmp/bookshop-exports` and opened as a Files connection, "Bookshop
   exports", read-only. It has no `[[connection]]` and no `meanwhile`.
@@ -147,10 +150,30 @@ is also a column header: the menu's item is taken, see Labels).
   0.3 s a word and at least 1.6 s. Its subtitles show in a reel too.
 - `music`: `"band"` unless the scenario says `music = "calm"`. Then the
   pad plays alone, quieter, for a video that is read, not heard (see
-  What a video looks and sounds like).
+  What a video looks and sounds like). `music = "none"` makes a video
+  with no sound at all, and no audio track, timed as a calm one; it needs
+  `speak = false`.
 - `camera`: `"follow"` unless the scenario says `camera = "still"`. Then
   the camera shows the whole window throughout, with no zoom and no
-  drift, in cuts too; only the spotlight follows what is done.
+  drift, in cuts too; only the spotlight follows what is done, but where
+  a shot has a `focus` (below).
+- `backdrop`: `"plain"` unless the scenario says `backdrop = "dark"`, for
+  macOS's look only. Then the window stands on near-black, with an indigo
+  glow at the top left, a teal one at the bottom right and a faint dot
+  grid, and the cards are the same; a hook's words fade from white to
+  indigo.
+- A shot of a still camera may have a `focus`: a rect of the window, in
+  window points (`x0, y0, x1, y1`, inside 1200 by 750), that the camera
+  springs in on at `zoom` (1 to 3, 1.8 unless it says), from `after`
+  seconds into the shot (0.3 unless it says) until `until` seconds into it,
+  or until the shot ends. Two shots in a row with the same focus hold it
+  over the cut. The camera lets go of it before the outro.
+
+  ```toml
+  [[scene]]
+  beats = 10
+  focus = { rect = [700, 540, 1200, 680], zoom = 1.7, after = 2.0 }
+  ```
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them, and `[intro]` and `[outro]` may each
@@ -279,6 +302,13 @@ Esc goes to normal mode (a second Esc where the completions are open).
   subtitles when there are some. The pointer moves on a slight arc and clicks with a blue ripple.
 - The outro is the blue card again: "Download Tabletist. It's free.", the
   engines and the platforms, and `igor.works/tabletist` in a white pill.
+  In Omarchy's look, `[outro]` may name a `wallpaper`: a picture, relative
+  to the scenario or from the home folder (`~/`), that fills the card,
+  darkened a little, with the words on a frosted Tokyo Night panel edged
+  in the accent. Omarchy's own are in
+  `~/.local/share/omarchy/themes/<theme>/backgrounds/`; they are not in
+  this repository, so a scenario that names one renders only where they
+  are installed.
 - The voice is evened out by a slow, gentle compressor, lifted a little
   round 3 kHz, and given a short, quiet room of its own.
 - The music is synthesized, light and upbeat, in the scenario's tempo: an
@@ -366,3 +396,19 @@ the look and the sound, add `--reuse` to skip the steps.
 
 `scenarios/smoke.toml` is a few seconds: an open, a click, a command and a
 hold. Use it to check that the pipeline works.
+
+## The 0.11 feature videos
+
+`scenarios/0.11/` holds six short videos of features new in 0.11, each in
+both looks (`<name>.toml` for macOS, `<name>-omarchy.toml`): selection
+totals, filter by a cell's value, the rows pointing at a row, when a
+UUIDv7 or ULID was made, colour swatches, and SQL tabs that come back.
+They are about 12.5 s each, silent (`music = "none"`) with their lines as
+subtitles, filmed by a still camera that zooms in on the feature, on the
+dark backdrop in macOS's look and ending on an Omarchy wallpaper in
+Omarchy's. Their database, `Bookshop.sql`, is the Bookshop with the
+columns and tables the features need.
+
+```sh
+for f in contrib/promo/scenarios/0.11/*.toml; do contrib/promo/make "$f" --final; done
+```

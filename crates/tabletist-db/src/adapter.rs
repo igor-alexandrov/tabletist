@@ -2,8 +2,8 @@
 
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    CancelHandle, ChangeSet, Ddl, Lookup, LookupPage, ObjectInfo, ObjectRef, Result, RowPage,
-    RowQuery, ScriptMode, ScriptOutcome, StopFlag, Structure, WriteOutcome,
+    CancelHandle, ChangeSet, ColumnEntry, Ddl, Lookup, LookupPage, ObjectInfo, ObjectRef, Result,
+    RowPage, RowQuery, ScriptMode, ScriptOutcome, StopFlag, Structure, WriteOutcome,
 };
 
 /// An open session with one kind of database. [`crate::Connection`] holds
@@ -29,6 +29,9 @@ pub(crate) trait Adapter {
     async fn list_schemas(&self) -> Result<Vec<String>>;
 
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>>;
+
+    /// See [`crate::Connection::list_columns`].
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>>;
 
     /// See [`crate::Connection::list_tree`]. The schemas are listed first
     /// and `schema`'s objects after them, apart: the objects are listed
@@ -60,7 +63,9 @@ pub(crate) trait Adapter {
         (structure, page)
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64>;
+    /// See [`crate::Connection::count_rows`]. With `most`, no row past that
+    /// many is counted.
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64>;
 
     /// See [`crate::Connection::export_statement`].
     async fn export_statement(&self, query: &RowQuery, columns: &[String]) -> Result<String>;

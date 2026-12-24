@@ -120,15 +120,6 @@ fn in_list(harness: &Harness) -> Vec<(String, Rect)> {
         .collect()
 }
 
-/// Where `text` is painted in the list last frame, if it is.
-fn visible(harness: &Harness, text: &str) -> Vec<Rect> {
-    in_list(harness)
-        .into_iter()
-        .filter(|(painted, _)| painted == text)
-        .map(|(_, rect)| rect)
-        .collect()
-}
-
 /// What the list shows, top to bottom: each heading and each command's
 /// name painted in it, with where it stands.
 fn shown(harness: &mut Harness, rows: &[(Group, Command)]) -> Vec<(Shown, Rect)> {
@@ -454,14 +445,19 @@ fn keys_stand_at_the_right_after_their_names() {
         harness.settle();
         let layout = harness.app.layout();
         let rows = crate::ui::help::rows(&harness.app.keymap, layout);
+        // Every command is checked against the same frame. Find its
+        // scroll area once, keeping the first occurrence of each label.
+        let list = in_list(&harness);
+        let first = |label: &str| {
+            list.iter()
+                .find(|(text, _)| text == label)
+                .map(|(_, rect)| *rect)
+        };
         let mut rights = Vec::new();
         for (_, command, keys) in &rows {
-            let (Some(what), Some(keys)) = (
-                visible(&harness, command.info().name.english())
-                    .first()
-                    .copied(),
-                visible(&harness, keys.as_str()).first().copied(),
-            ) else {
+            let (Some(what), Some(keys)) =
+                (first(command.info().name.english()), first(keys.as_str()))
+            else {
                 continue;
             };
             assert!(keys.left() >= what.right() + 20.0, "{name}: {command:?}");
@@ -502,9 +498,7 @@ fn a_heading_stays_on_top_while_its_group_scrolls() {
                 },
             ]);
         }
-        for _ in 0..5 {
-            harness.finish_animations();
-        }
+        harness.finish_scroll();
         let after = shown(&mut harness, &rows);
         // A heading stands where the first one did: the group of the rows
         // under it.
@@ -529,9 +523,10 @@ fn a_heading_stays_on_top_while_its_group_scrolls() {
         // It scrolled: the list's first row is not under it any more.
         let first_row = rows[0].1.info().name;
         assert!(
-            visible(&harness, first_row.english())
+            in_list(&harness)
                 .iter()
-                .all(|rect| rect.top() < at.bottom()),
+                .filter(|(text, _)| text == first_row.english())
+                .all(|(_, rect)| rect.top() < at.bottom()),
             "{name}"
         );
     }

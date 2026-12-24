@@ -1,0 +1,37 @@
+# 0.11, #459: the sum, average, smallest and largest of the cells selected.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+look = "omarchy"
+tempo = 120
+
+[intro]
+title = "Add up any cells"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 17
+focus = { rect = [0, 690, 620, 750], zoom = 1.8, after = 2.6 }
+say = "Select numbers: sum, average, min and max."
+steps = [
+  { open = "books" },
+  { hold = 0.3 },
+  { click = "The Salt Road" },
+  { command = "move_column", key = "l" },
+  { hold = 0.4 },
+  { command = "select_cells" },
+  { command = "move_row", key = "j", times = 4 },
+  { hold = 0.4 },
+  { command = "move_row", key = "j", times = 4 },
+  { hold = 0.4 },
+  { command = "move_row", key = "j", times = 3 },
+  { hold = 1.4 },
+]
+
+[outro]
+# The wallpaper is Omarchy's own: the video is filmed on Omarchy, with its themes installed.
+wallpaper = "~/.local/share/omarchy/themes/hackerman/backgrounds/1-synth-scape.jpg"
+beats = 5

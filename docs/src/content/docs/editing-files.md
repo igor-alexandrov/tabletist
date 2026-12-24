@@ -3,6 +3,8 @@ title: Editing files
 description: Edit the tables of a Files connection, what a save writes back to a CSV or other file, and editing a .duckdb file.
 ---
 
+For a worked example, [correct a quantity in a sample Parquet file](/tabletist/parquet-editor/).
+
 A Files connection opens read-only until you turn **Open read-only** off
 in its form. Then a file's table is edited like any other: change values,
 add rows and delete rows, then save. The first time a file's table opens,

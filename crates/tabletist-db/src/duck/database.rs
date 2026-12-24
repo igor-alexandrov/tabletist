@@ -689,7 +689,10 @@ mod tests {
                     new: crate::NewValue::Text("9".to_owned()),
                 }],
             }],
-            deletes: vec![crate::RowDelete { key: key(2) }],
+            deletes: vec![crate::RowDelete {
+                key: key(2),
+                expected: None,
+            }],
         }
     }
 

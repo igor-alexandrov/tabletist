@@ -290,6 +290,19 @@ impl Live {
                     .runtime
                     .block_on(opened(&self.connection, *session, command)?.count_rows(query)),
             }],
+            Command::CountUpTo {
+                session,
+                request,
+                query,
+                most,
+                ..
+            } => vec![Event::CountedUpTo {
+                session: *session,
+                request: *request,
+                result: self.runtime.block_on(
+                    opened(&self.connection, *session, command)?.count_up_to(query, *most),
+                ),
+            }],
             Command::Lookup {
                 session,
                 request,
@@ -400,6 +413,9 @@ impl Live {
             // exported, revealed, notified or closed here. The promo's
             // scenes are of a SQL database: no Redis.
             Command::StopCheck { .. }
+            | Command::DescribeResultTable { .. }
+            | Command::Ask { .. }
+            | Command::Preview { .. }
             | Command::Redis { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }
@@ -423,6 +439,9 @@ impl Live {
             | Command::Flush { .. }
             | Command::Agents(_)
             | Command::Updates(_)
+            | Command::Assistant(_)
+            | Command::Stored(_)
+            | Command::Library(_)
             | Command::History(
                 HistoryCommand::Clear { .. }
                 | HistoryCommand::Trim { .. }

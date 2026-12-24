@@ -15,11 +15,11 @@ use tokio_postgres::{SimpleQueryMessage, Socket};
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptMode,
-    ScriptOutcome, Secrets, Sql, StopFlag, Structure, Value, ValueKind, WriteOutcome,
-    value_from_pg_text,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, ReferencingKey,
+    Result, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag,
+    Structure, TableOrigin, Value, ValueKind, WriteOutcome, value_from_pg_text,
 };
 use tokio_postgres::error::SqlState;
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -71,6 +71,19 @@ struct Shape {
     bytea: Vec<String>,
 }
 
+/// A relation by its OID: its schema, name, kind and persistence.
+const RESULT_TABLE_SQL: &str = "\
+SELECT n.nspname::text, c.relname::text, c.relkind::text, c.relpersistence::text
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = $1";
+
+/// A relation's live columns by number.
+const RESULT_COLUMNS_SQL: &str = "\
+SELECT attnum, attname::text FROM pg_attribute
+WHERE attrelid = $1 AND attnum > 0 AND NOT attisdropped
+ORDER BY attnum";
+
 /// The query [`Shape`] reads, with the table's schema and name as `$1` and
 /// `$2`. Only the key's own columns: `INCLUDE` puts more after them in
 /// `indkey`, and those are no part of the key. Their count, `indnkeyatts`,
@@ -95,6 +108,20 @@ const SHAPE_SQL: &str = "SELECT a.attname::text, k.ord IS NOT NULL, a.atttypid =
 /// The schemas [`Adapter::list_schemas`] lists, by name.
 fn schemas_sql() -> String {
     format!("SELECT nspname::text FROM pg_namespace ORDER BY nspname LIMIT {MAX_LISTED}")
+}
+
+/// The columns of the tables and views of the schema `$1`, as
+/// `Adapter::list_columns` lists them: the relations `listed_relations`
+/// names, but bounded by their columns.
+fn listed_columns_sql() -> String {
+    format!(
+        "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod) \
+         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'f', 'v', 'm') \
+           AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY c.relname, a.attnum LIMIT {MAX_COLUMNS_LISTED}"
+    )
 }
 
 /// The names in the rows [`schemas_sql`] answers.
@@ -667,6 +694,47 @@ impl Conn {
     ) -> Result<Vec<tokio_postgres::Row>> {
         let client = self.client.lock().await;
         client.query_typed(sql, params).await.map_err(query_error)
+    }
+
+    /// See [`crate::Connection::result_table`].
+    pub(crate) async fn result_table(&self, oid: u32) -> Result<ResultTable> {
+        let rows = self.catalog(RESULT_TABLE_SQL, &[(&oid, Type::OID)]).await?;
+        let Some(row) = rows.first() else {
+            return Err(Error::query(
+                "The table this result was read from no longer exists",
+            ));
+        };
+        let schema: String = column(row, 0)?;
+        let name: String = column(row, 1)?;
+        let kind: String = column(row, 2)?;
+        let persistence: String = column(row, 3)?;
+        let kind = match kind.as_str() {
+            "r" | "p" => ObjectKind::Table,
+            "v" => ObjectKind::View,
+            "m" => ObjectKind::MaterializedView,
+            _ => {
+                return Err(Error::query(
+                    "This result was not read from a table or a view",
+                ));
+            }
+        };
+        // A DROP between the two queries leaves `columns` empty, which is
+        // safe: no key column then resolves.
+        let mut columns = Vec::new();
+        for row in self
+            .catalog(RESULT_COLUMNS_SQL, &[(&oid, Type::OID)])
+            .await?
+        {
+            columns.push((column::<i16>(&row, 0)?, column::<String>(&row, 1)?));
+        }
+        Ok(ResultTable {
+            origin: TableOrigin::Oid(oid),
+            object: ObjectRef::new(schema, name),
+            kind,
+            apart: persistence == "t",
+            columns,
+            session_schema: None,
+        })
     }
 
     /// PgBouncer's reserved admin database is the protocol-level source of
@@ -1415,8 +1483,10 @@ async fn structure_reads(
         // The keys that point at the table: the same catalog, read from
         // the other end. A partitioned table that has such a key has a
         // row for each of its partitions too, all pointing here: only the
-        // key itself is listed. The copies name their parent in a column
-        // servers before version 11 do not have.
+        // key itself is listed. A table that is a partition is pointed at
+        // by a copy alone, of the key that points at the whole: a copy is
+        // left out only where its parent points here too. The copies name
+        // their parent in a column servers before version 11 do not have.
         client.query_typed(
             concat!(
                 "SELECT con.conname::text, cn.nspname::text, cc.relname::text, \
@@ -1431,7 +1501,10 @@ async fn structure_reads(
              JOIN pg_class cc ON cc.oid = con.conrelid \
              JOIN pg_namespace cn ON cn.oid = cc.relnamespace \
              WHERE con.confrelid = ", relation!(), " AND con.contype = 'f' \
-               AND COALESCE((to_jsonb(con) ->> 'conparentid')::oid, 0) = 0 \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM pg_constraint up \
+                   WHERE up.oid = (to_jsonb(con) ->> 'conparentid')::oid \
+                     AND up.confrelid = con.confrelid) \
              ORDER BY cn.nspname, cc.relname, con.conname"
             ),
             params,
@@ -1488,6 +1561,25 @@ impl Adapter for Conn {
     /// is then one round trip too (see `open`). See [`Conn::listed_with`].
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
         self.listed_with(schema, &listed_shapes_sql()).await
+    }
+
+    /// From `pg_attribute`, of the relations `list_objects` lists, in
+    /// their order and each in its columns'.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let rows = self
+            .catalog(&listed_columns_sql(), &[(&schema, Type::TEXT)])
+            .await?;
+        let columns = rows
+            .iter()
+            .map(|row| {
+                Ok(ColumnEntry {
+                    table: column(row, 0)?,
+                    name: column(row, 1)?,
+                    type_name: column(row, 2)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(columns))
     }
 
     /// The schemas and `schema`'s tables in one round trip: the schemas'
@@ -1676,9 +1768,9 @@ impl Adapter for Conn {
         self.stream_text(text, batch, to, stop).await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let binary = self.binary_columns(query).await?;
-        let sql = Dialect::Postgres.count_rows(query, &binary)?;
+        let sql = Dialect::Postgres.count_rows(query, &binary, most)?;
         let client = self.client.lock().await;
         let (_, messages) = read_statement(&client, &sql.text).await?;
         messages
@@ -2251,7 +2343,7 @@ mod tests {
         assert_eq!(conn.shape(&page).await.unwrap().1, Vec::new());
 
         for (query, expected, asks) in [(&page, 2, 1), (&by_bytes, 1, 2)] {
-            let (count, asked) = counted(&trips, conn.count_rows(query)).await;
+            let (count, asked) = counted(&trips, conn.count_rows(query, None)).await;
             assert_eq!(count.unwrap(), expected, "{query:?}");
             assert_eq!(asked, asks, "{query:?}");
         }

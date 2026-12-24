@@ -61,10 +61,10 @@ const SAVING: Msgid = msgid(
 
 /// How a prompt draws.
 #[derive(Clone, Copy)]
-pub(super) struct Skin<'a> {
-    pub(super) look: &'a Look,
-    pub(super) palette: &'a Palette,
-    pub(super) locale: Locale,
+pub(crate) struct Skin<'a> {
+    pub(crate) look: &'a Look,
+    pub(crate) palette: &'a Palette,
+    pub(crate) locale: Locale,
 }
 
 impl Skin<'_> {
@@ -98,6 +98,7 @@ fn doing(held: &Held) -> Msgid {
             Action::ApplyFilters { .. }
             | Action::ClearFilters { .. }
             | Action::DropFilter { .. }
+            | Action::FilterByValue { .. }
             | Action::FollowForeignKey { .. }
             | Action::OpenFiltered { .. } => msgid("filtering with pending edits"),
             Action::SwitchDatabase { .. } => msgid("switching database with pending edits"),
@@ -140,6 +141,7 @@ fn before_title(held: &Held, save: bool, locale: Locale) -> std::borrow::Cow<'st
             Action::ApplyFilters { .. }
             | Action::ClearFilters { .. }
             | Action::DropFilter { .. }
+            | Action::FilterByValue { .. }
             | Action::FollowForeignKey { .. }
             | Action::OpenFiltered { .. } => either(
                 gettext(locale, "Save {changes} before filtering?"),
@@ -171,14 +173,14 @@ fn before_title(held: &Held, save: bool, locale: Locale) -> std::borrow::Cow<'st
 }
 
 /// `width`, or what a small window leaves of it: 24 clear at each side.
-pub(super) fn fitted(ctx: &egui::Context, width: f32) -> f32 {
+pub(crate) fn fitted(ctx: &egui::Context, width: f32) -> f32 {
     width.min(ctx.content_rect().width() - 48.0).max(240.0)
 }
 
 /// Buttons at the right end of a row, 8 apart. They are made
 /// from the left, so the keyboard reaches them in the order they are read.
 /// Returns the row and the place in `buttons` of the one pressed.
-pub(super) fn button_row(
+pub(crate) fn button_row(
     ui: &mut egui::Ui,
     buttons: Vec<ButtonSpec<'_>>,
     skin: Skin<'_>,

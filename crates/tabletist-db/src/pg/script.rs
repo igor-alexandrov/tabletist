@@ -2,7 +2,7 @@
 //! hand, the guard's savepoint around every statement, and the close that
 //! asks the server where the session stands. This file is the run that
 //! only reads, in a read-only transaction that is rolled back; `write` is
-//! the run that commits.
+//! the run that commits, or that is always rolled back.
 
 use std::time::{Duration, Instant};
 
@@ -16,8 +16,8 @@ use crate::agent::views::View;
 use crate::agent::{Limits, Param, Read, Sent, count_mismatch};
 use crate::script::{cannot_start, cleanup_failed, retry_cancelled, statement_failed};
 use crate::{
-    ColumnMeta, Dialect, Error, Result, ScriptMode, ScriptOutcome, StatementOutcome,
-    StatementResult, StopFlag, Value,
+    ColumnMeta, ColumnOrigin, Dialect, Error, Origin, Result, ScriptMode, ScriptOutcome,
+    StatementOutcome, StatementResult, StopFlag, TableOrigin, Value,
 };
 
 mod write;
@@ -37,8 +37,11 @@ impl Conn {
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
         let client = self.client.lock().await;
-        if mode == ScriptMode::Write {
-            return write::run(&client, texts, limit as usize, stop).await;
+        match mode {
+            ScriptMode::ReadOnly => {}
+            ScriptMode::Write | ScriptMode::WriteRolledBack => {
+                return write::run(&client, texts, limit as usize, mode, stop).await;
+            }
         }
         let (outcome, _) = read_only(&client, texts, limit as usize, stop, None, None).await?;
         Ok(outcome)
@@ -283,12 +286,16 @@ impl ToSql for Param {
         out: &mut BytesMut,
     ) -> std::result::Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
         let text = match self {
-            Self::Null => return Ok(IsNull::Yes),
+            Self::Null | Self::NullOf(_) => return Ok(IsNull::Yes),
             Self::Bool(true) => "true".to_owned(),
             Self::Bool(false) => "false".to_owned(),
             Self::Int(number) => number.to_string(),
             Self::Float(number) => number.to_string(),
-            Self::Text(text) => text.clone(),
+            // Sent in text format: the server reads each as the
+            // placeholder's type, every digit kept.
+            Self::Text(text) | Self::Decimal(text) | Self::Date(text) | Self::Timestamp(text) => {
+                text.clone()
+            }
         };
         out.extend_from_slice(text.as_bytes());
         Ok(IsNull::No)
@@ -980,10 +987,30 @@ fn flies(text: &str, mode: ScriptMode, params: Option<&[Param]>) -> bool {
         && cursor_statement(text)
 }
 
+/// Each result column's table and column number in it, as the server said
+/// of the prepared statement (`RowDescription`'s table OID and attribute
+/// number). None for an expression's column: tokio-postgres reads the 0 of
+/// either as `None`.
+fn result_origins(prepared: &tokio_postgres::Statement) -> Vec<Option<Origin>> {
+    prepared
+        .columns()
+        .iter()
+        .map(|column| {
+            let oid = column.table_oid()?;
+            let number = column.column_id()?;
+            Some(Origin {
+                table: TableOrigin::Oid(oid),
+                column: ColumnOrigin::Number(number),
+            })
+        })
+        .collect()
+}
+
 /// A row statement's outcome from the rows kept: at most `limit` of them,
 /// and `truncated` when one more was read.
 fn rows_outcome(
     columns: Vec<ColumnMeta>,
+    origins: Vec<Option<Origin>>,
     kept: &[tokio_postgres::SimpleQueryRow],
     limit: usize,
 ) -> StatementOutcome {
@@ -996,6 +1023,7 @@ fn rows_outcome(
                 columns,
                 rows,
                 truncated,
+                origins,
             }
         }
         Err(error) => StatementOutcome::Error {
@@ -1025,6 +1053,7 @@ fn plan_outcome(
             columns,
             rows,
             truncated: answered.len() > limit,
+            origins: Vec::new(),
         },
         Err(error) => StatementOutcome::Error {
             error,
@@ -1082,6 +1111,7 @@ async fn run_statement(
         Err(error) => return failed(error, Some(0)),
     };
     let columns = column_metas(&prepared);
+    let origins = result_origins(&prepared);
     if let Some(params) = params {
         // The server's own count, which is the one that holds. Nothing
         // ran: the transaction stays open.
@@ -1178,7 +1208,7 @@ async fn run_statement(
             }
         }
     }
-    Ok((rows_outcome(columns, &kept, limit), Tx::Open))
+    Ok((rows_outcome(columns, origins, &kept, limit), Tx::Open))
 }
 
 /// What came back from a row statement's flight (see [`cursor_flight`]).
@@ -1324,6 +1354,7 @@ fn cursor_outcome(
         Err(error) => return failed(error, Some(0)),
     };
     let columns = column_metas(&prepared);
+    let origins = result_origins(&prepared);
     // Its close goes out on its own, waited on by nobody.
     drop(prepared);
     // A statement without columns (`SELECT FROM shelves`) is done, as the
@@ -1345,7 +1376,7 @@ fn cursor_outcome(
             _ => None,
         })
         .collect();
-    Ok((rows_outcome(columns, &kept, limit), Tx::Open))
+    Ok((rows_outcome(columns, origins, &kept, limit), Tx::Open))
 }
 
 /// A flight's statement whose guard's swap failed with `error`: nothing of
@@ -2179,6 +2210,7 @@ mod tests {
             columns,
             rows,
             truncated: false,
+            ..
         } = outcome
         else {
             panic!("{outcome:?}");

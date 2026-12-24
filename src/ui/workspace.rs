@@ -60,7 +60,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         ui,
         super::Paint::of(app),
         app.notice.as_deref(),
-        &app.agents_held,
+        &app.held_shown(),
         &app.connections.connections,
     );
     app.actions.extend(asked);
@@ -210,15 +210,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 }
 
 /// The sidebar, handed its workspace, the keymap, whether the system's
-/// schemas are listed and what its Agents entry says: its terminal filter
-/// line edits the tree's filter in place.
+/// schemas are listed, what its Agents entry says and whether quick open
+/// shows: its terminal filter line edits the tree's filter in place.
 fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let paint = super::Paint::of(app);
-    let show_system = app.settings.show_system_schemas;
-    let agents = app.agents_here(tab);
+    let around = super::sidebar::Around {
+        show_system: app.settings.show_system_schemas,
+        agents: app.agents_here(tab),
+        waiting: app.agents.waiting(),
+        quick_open: matches!(app.dialog, Some(crate::model::Dialog::QuickOpen(_))),
+        // The connection's saved queries, under its tree.
+        queries: app.query_rows(tab),
+    };
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
-        let asked =
-            super::sidebar::show(ui, paint, tab, workspace, &app.keymap, show_system, agents);
+        let asked = super::sidebar::show(ui, paint, tab, workspace, &app.keymap, around);
         app.actions.extend(asked);
     }
 }
@@ -270,6 +275,12 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let Some(asked) = agents_asked(app, tab) else {
         return;
     };
+    // The connection's publications, and what holds them.
+    let published = app.publication_lines(tab);
+    if !published.is_empty() {
+        let asked = publications(ui, paint, tab, &published);
+        app.actions.extend(asked);
+    }
     if let Some(workspace) = app.workspace(tab) {
         let asked = super::agents::show(
             ui,
@@ -282,6 +293,82 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         );
         app.actions.extend(asked);
     }
+}
+
+/// The publications of `tab`'s connection, under its Agents tab: each
+/// query's line (`published`, by its query's id) with its Unpublish, and
+/// what is pressed as actions.
+fn publications(
+    ui: &mut egui::Ui,
+    paint: super::Paint,
+    tab: ConnTabId,
+    published: &[(String, String)],
+) -> Vec<Action> {
+    let super::Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let mut actions = Vec::new();
+    egui::Panel::bottom(egui::Id::unique(("agents-publications", tab.0)))
+        .resizable(false)
+        .show_separator_line(true)
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+        .show(ui, |ui| {
+            let heading = crate::i18n::gettext(locale, "Published queries");
+            super::widgets::section_label(&heading, &look, &palette)
+                .layout(ui.ctx())
+                .label(ui);
+            let unpublish = crate::i18n::gettext(locale, "Unpublish");
+            // Many publications scroll in at most a third of the tab: the
+            // Agents state over them keeps its room.
+            let most = (ui.ctx().content_rect().height() / 3.0).max(80.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("agents-publications-list", tab.0))
+                .max_height(most)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (query, line) in published {
+                        // The button first, at the right: the line takes
+                        // the room left of it, wrapped to it, so a long one
+                        // never pushes the button out of the window.
+                        ui.horizontal(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let button = super::widgets::button(ui, &unpublish, &look);
+                                    // Each button is named for its query, for a
+                                    // screen reader and for the tests.
+                                    let named = crate::i18n::gettext(locale, "Unpublish {query}")
+                                        .replace("{query}", line);
+                                    button.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Button, true, &named)
+                                    });
+                                    if button.clicked() {
+                                        actions.push(Action::UnpublishPublication(query.clone()));
+                                    }
+                                    let room = ui.available_width();
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            crate::typography::Text::one(
+                                                &look,
+                                                super::widgets::body(&look),
+                                                line,
+                                                palette.text,
+                                            )
+                                            .wrap(room)
+                                            .layout(ui.ctx())
+                                            .label(ui);
+                                        },
+                                    );
+                                },
+                            );
+                        });
+                    }
+                });
+        });
+    actions
 }
 
 /// What the Agents tab of `tab` asks of the app: none where the workspace
@@ -307,6 +394,8 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
         calls: app.agents.calls_on(conn).cloned().collect(),
         selected: app.agents_selected(tab).map(|session| session.id.clone()),
         log_days: app.settings.mcp_log_days,
+        proposals: app.agents.proposals.clone(),
+        reviews: app.agents.reviews.clone(),
     })
 }
 
@@ -314,7 +403,8 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
 fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let paint = super::Paint::of(app);
     if let Some(workspace) = app.workspace(tab) {
-        let asked = super::object_tabs::show(ui, paint, tab, workspace, &app.keymap);
+        let waiting = app.agents.waiting();
+        let asked = super::object_tabs::show(ui, paint, tab, workspace, &app.keymap, waiting);
         app.actions.extend(asked);
     }
 }
@@ -323,15 +413,36 @@ fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 /// the editor edits its tab's text in place.
 fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) {
     let paint = super::Paint::of(app);
+    // The terminal look's field has no Context line: its "+ table" list
+    // reads it.
+    let context = super::ask::context_of(ui.ctx(), tab, sql_tab, |kept| {
+        app.ask_context(tab, sql_tab, kept)
+    });
+    // A saved query's bar, over its editor.
+    if let Some(status) = app.query_status(tab, sql_tab) {
+        let asked = super::queries::query_bar(ui, paint, (tab, sql_tab), &status);
+        app.actions.extend(asked);
+    }
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sql_editor::show(
             ui,
             paint,
-            tab,
-            sql_tab,
+            (tab, sql_tab),
             workspace,
             &app.settings,
+            (
+                app.explain,
+                app.dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.explain_open(tab, sql_tab)),
+            ),
             &app.keymap,
+            (
+                context.as_deref().map(|(_, context)| context),
+                app.readings
+                    .get(&workspace.conn_id.0)
+                    .map_or(&[][..], Vec::as_slice),
+            ),
         );
         app.actions.extend(asked);
     }
@@ -494,7 +605,19 @@ fn structure(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, object_tab: TabId
         return;
     };
     let label = app.structure_label(tab, object_tab);
-    let asked = super::structure::show(ui, paint, tab, workspace, object, label, &app.keymap);
+    let notes = app.notes_view(tab, object_tab);
+    let asked = super::structure::show(
+        ui,
+        paint,
+        tab,
+        workspace,
+        object,
+        super::structure::Kept {
+            label,
+            notes: &notes,
+        },
+        &app.keymap,
+    );
     app.actions.extend(asked);
 }
 
@@ -2854,6 +2977,14 @@ struct StatusAsked {
     /// The exports' line, and its colour, while one runs or an end is
     /// told.
     export: Option<(String, egui::Color32)>,
+    /// The Explain button's menu or question, open over the editor in
+    /// front: read off the dialog.
+    explain_open: Option<crate::model::ExplainOpen>,
+    /// Whether the question before Explain analyze of a write offers Run
+    /// and roll back, and whether it has its `e` (not MySQL's, which has
+    /// Enter alone): read off the dialog too.
+    explain_runs: bool,
+    explain_e: bool,
 }
 
 /// The terminal look's line for the exports, as the progress and states
@@ -3045,6 +3176,21 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
         labels,
         editing: editing_asked(app, tab),
         export: export_line(app),
+        explain_open: app
+            .dialog
+            .as_ref()
+            .zip(workspace.active_tab)
+            .and_then(|(dialog, id)| dialog.explain_open(tab, id)),
+        explain_runs: match &app.dialog {
+            Some(crate::model::Dialog::ExplainWrite(ask)) => ask.runs(),
+            _ => true,
+        },
+        explain_e: match &app.dialog {
+            Some(crate::model::Dialog::ExplainWrite(ask)) => {
+                ask.writes.is_err() || ask.engine.rolls_back()
+            }
+            _ => true,
+        },
     })
 }
 
@@ -3052,7 +3198,7 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
 /// call selected in it.
 fn shown_log(
     workspace: &crate::model::Workspace,
-) -> Option<(&crate::model::AgentsLog, Option<&tabletist_mcp::Logged>)> {
+) -> Option<(&crate::model::AgentsLog, Option<&tabletist_access::Logged>)> {
     workspace.tabs.iter().find_map(|open| match open {
         crate::model::Tab::Agents(agents) if agents.view == crate::model::AgentsView::Log => {
             let log = &agents.log;
@@ -3217,7 +3363,11 @@ fn status_line(
         return;
     }
     let read_only = workspace.access == tabletist_db::Access::ReadOnly;
-    let editor = super::sql_editor::status_summary(workspace, locale);
+    let asking = matches!(
+        asked.explain_open,
+        Some(crate::model::ExplainOpen::Asking { .. })
+    );
+    let editor = super::sql_editor::status_summary(workspace, locale, asking);
     let on_editor = editor.is_some();
     // Vim's mode, where the editor has the keyboard: the line starts with
     // it, as vim's does, and out of normal mode Esc goes to normal mode.
@@ -3396,6 +3546,16 @@ fn status_line(
     let results_shown = workspace
         .active_sql_tab()
         .is_some_and(crate::ui::keys::shows_grid);
+    // Or a plan in the rows' place, and whether its tree shows: its own
+    // mode and keys while it has them.
+    let plan_shown = workspace
+        .active_sql_tab()
+        .and_then(crate::ui::keys::shows_plan);
+    // A plan of steps alone (SQLite's) has no details to open.
+    let plan_details = workspace
+        .active_sql_tab()
+        .and_then(|sql| sql.shown_plan())
+        .is_some_and(|(plan, _)| !plan.shape_only());
     let (results_key, editor_key) = (key(Command::FocusResults), key(Command::PaneUp));
     egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
@@ -3496,7 +3656,122 @@ fn status_line(
             // to the script, its copy in a format, and its export (spec
             // 4), the first to give way.
             let result_keys = !ui.ctx().text_edit_focused() && results_shown;
-            let mut editor_hints: Vec<widgets::Hint<'_>> = if result_keys {
+            // A plan has them in the rows' place: the tree's details or
+            // the text's way back to it, the switch, the copy, and the way
+            // up to the script.
+            let plan_mode = plan_shown.filter(|_| !ui.ctx().text_edit_focused());
+            let copy_plan = (
+                Command::CopyPlan,
+                // Translators: a key hint, what `yy` does to a plan
+                // shown in Results: copies all of its text.
+                msgid("copy plan"),
+            );
+            let mut plan_pairs: Vec<(Command, Msgid)> = match plan_mode {
+                Some(true) => vec![
+                    (
+                        Command::OpenPlanDetails,
+                        // Translators: a key hint, what Enter does on a
+                        // plan's node: opens its details.
+                        msgid("details"),
+                    ),
+                    (
+                        Command::ShowPlanRaw,
+                        // Translators: a key hint: shows the plan as the
+                        // text the database wrote, not as a tree.
+                        msgid("raw"),
+                    ),
+                    copy_plan,
+                ],
+                Some(false) => vec![
+                    (
+                        Command::ShowPlanTree,
+                        // Translators: a key hint: shows the plan as a
+                        // tree again, not as its text.
+                        msgid("tree"),
+                    ),
+                    copy_plan,
+                ],
+                None => Vec::new(),
+            };
+            if !plan_details {
+                plan_pairs.retain(|(command, _)| *command != Command::OpenPlanDetails);
+            }
+            let plan_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = plan_pairs
+                .into_iter()
+                .map(|(command, word)| (key(command), word.say(locale)))
+                .collect();
+            // The Explain menu, open over the editor, has the keys.
+            let explain_open = asked.explain_open;
+            let menu_pairs: Vec<(Command, Msgid)> = match explain_open {
+                Some(crate::model::ExplainOpen::Menu) => vec![
+                    (
+                        Command::MoveInExplainMenu,
+                        // Translators: a key hint, what j/k do in the
+                        // Explain menu: move between its modes.
+                        msgid("move"),
+                    ),
+                    (
+                        Command::PickExplain,
+                        // Translators: a key hint: runs the Explain mode
+                        // highlighted in the menu.
+                        msgid("pick"),
+                    ),
+                    (
+                        Command::CloseExplainMenu,
+                        // Translators: a key hint: closes the Explain menu.
+                        msgid("close"),
+                    ),
+                ],
+                Some(crate::model::ExplainOpen::Asking { .. }) => {
+                    let mut pairs = vec![
+                        (
+                            Command::ExplainRunAndRollBack,
+                            // Translators: a key hint: runs the statement
+                            // Explain analyze asked about in a write
+                            // transaction, and rolls it back.
+                            msgid("run and roll back"),
+                        ),
+                        (
+                            Command::ExplainWithoutRunning,
+                            // Translators: a key hint: plain Explain, the
+                            // estimates, in place of Explain analyze.
+                            msgid("explain without running"),
+                        ),
+                        (
+                            Command::CancelExplain,
+                            // Translators: a key hint: closes the question
+                            // and runs nothing.
+                            msgid("cancel"),
+                        ),
+                    ];
+                    // Where the question offers no write, its Enter
+                    // explains without running, and so does its hint.
+                    if !asked.explain_runs {
+                        pairs[0].1 = msgid("explain without running");
+                    }
+                    if !asked.explain_e {
+                        pairs.remove(1);
+                    }
+                    pairs
+                }
+                None => Vec::new(),
+            };
+            let menu_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = menu_pairs
+                .into_iter()
+                .map(|(command, word)| (key(command), word.say(locale)))
+                .collect();
+            let mut editor_hints: Vec<widgets::Hint<'_>> = if explain_open.is_some() {
+                menu_hints
+                    .iter()
+                    .map(|(key, word)| -> widgets::Hint<'_> { (key, &**word, true) })
+                    .collect()
+            } else if plan_mode.is_some() {
+                plan_hints
+                    .iter()
+                    .map(|(key, word)| -> widgets::Hint<'_> { (key, &**word, true) })
+                    .chain([(&editor_key, &*words[7], true)])
+                    .collect()
+            } else if result_keys {
                 vec![
                     (&rows_key, &*row_word, true),
                     (&cols_key, &*col_word, true),
@@ -3513,19 +3788,37 @@ fn status_line(
                     (&leave_key, &*words[3], true),
                 ]
             };
-            if result_keys {
-                editor_hints.extend(panes_hint);
-                editor_hints.push((&export_key, &*export_result_word, true));
-            } else {
-                // The script's: down to the results, where they show rows.
-                if results_shown {
-                    editor_hints.push((&results_key, &*words[6], true));
+            match (plan_mode, result_keys) {
+                // The menu's are its own: no more.
+                _ if explain_open.is_some() => {}
+                // A plan's are as the board has them: no more.
+                (Some(_), _) => {}
+                (None, true) => {
+                    editor_hints.extend(panes_hint);
+                    editor_hints.push((&export_key, &*export_result_word, true));
                 }
-                editor_hints.push((&sidebar_key, &*words[4], true));
+                (None, false) => {
+                    // The script's: down to the results, where they show
+                    // rows or a plan.
+                    if results_shown || plan_shown.is_some() {
+                        editor_hints.push((&results_key, &*words[6], true));
+                    }
+                    editor_hints.push((&sidebar_key, &*words[4], true));
+                }
             }
             // An open completion list: its key leads.
             if completing {
                 editor_hints.insert(0, (&complete_key, &*words[5], true));
+            }
+            // The `ask>` line has the keyboard: none of the script's keys
+            // do anything from it, and the line's own (Enter and Esc) are
+            // said where it says anything of them.
+            let asking = workspace
+                .active_tab
+                .and_then(|id| workspace.sql_tab(id))
+                .is_some_and(|sql| super::ask::has_keyboard(ui.ctx(), tab, sql));
+            if asking {
+                editor_hints.clear();
             }
             // The Structure view's keys: a row's do nothing on it.
             let structure_words = [
@@ -3755,6 +4048,36 @@ fn status_line(
             // before the range gives way: the last hint (the export), then
             // the pane keys, then the rest from the end.
             let gap = 18.0;
+            // What the numbers selected come to, as much of it as fits
+            // `room` beside keys `keys` wide, after the selection's size.
+            // The sum alone has the keys give way. Says the room it took.
+            let totals_text = |ui: &egui::Ui, (x, y): (f32, f32), room: f32, keys: f32| {
+                let totals = match workspace.active_object_tab() {
+                    Some(object) => object.totals(),
+                    None => workspace
+                        .active_sql_tab()
+                        .and_then(crate::model::SqlTab::totals),
+                };
+                let Some(totals) = totals else {
+                    return 0.0;
+                };
+                let fitted = |room: f32| {
+                    let mut pieces = super::totals::pieces(totals, paint, settings);
+                    super::totals::fit(&mut pieces, room - gap, measure(" · "), measure);
+                    pieces
+                };
+                let mut pieces = fitted(room - keys);
+                if pieces.is_empty() {
+                    pieces = fitted(room);
+                    super::totals::sum_alone(&mut pieces);
+                }
+                let said: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+                if said.is_empty() {
+                    return 0.0;
+                }
+                let text = Text::one(&look, role, &said.join(" · "), palette.secondary);
+                widgets::paint_label(ui, x, y, text) + gap
+            };
             let fit = |limit: f32| {
                 pane_hints::giving_way(hints, locale, |shown| {
                     rect.left() + 12.0 + widgets::key_hints_width(ui, shown, gap, &look, &palette)
@@ -3772,7 +4095,22 @@ fn status_line(
                 };
                 let summary_width = measure(&summary);
                 let mut left = rect.left() + 12.0;
-                if let Some(mode) =
+                if let Some(open) = explain_open {
+                    // The menu has the keys, not the script: its mode
+                    // names it, in the accent as the plan's is.
+                    let label = match open {
+                        // Translators: the terminal status line's mode
+                        // while the Explain menu is open, in capitals as
+                        // vim's modes are.
+                        crate::model::ExplainOpen::Menu => msgid("MENU").say(locale),
+                        // Translators: the terminal status line's mode
+                        // while the question before Explain analyze of a
+                        // write is open, in capitals as vim's modes are.
+                        crate::model::ExplainOpen::Asking { .. } => msgid("ASK").say(locale),
+                    };
+                    let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
+                    left += widgets::paint_label(ui, left, y, text) + gap;
+                } else if let Some(mode) =
                     vim_mode.and_then(|mode| mode.label().map(|label| (mode, label)))
                 {
                     let (mode, label) = mode;
@@ -3784,10 +4122,19 @@ fn status_line(
                     let label = label.say(locale);
                     let text = Text::one(&look, TextRole::OModeLine, &label, color);
                     left += widgets::paint_label(ui, left, y, text) + gap;
+                } else if plan_mode.is_some() {
+                    // A plan has the keys: its mode names it.
+                    // Translators: the terminal status line's mode while a
+                    // plan in Results has the keys, in capitals as vim's
+                    // modes are.
+                    let label = msgid("PLAN").say(locale);
+                    let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
+                    left += widgets::paint_label(ui, left, y, text) + gap;
                 }
                 // A visual selection of the result: its mode, its size and
-                // its keys, in place of the editor's.
-                if let Some((visual, held)) = &editing.visual {
+                // its keys, in place of the editor's. Not while the `ask>`
+                // line has the keyboard: none of them does anything there.
+                if let Some((visual, held)) = editing.visual.as_ref().filter(|_| !asking) {
                     let mode = visual.mode().say(locale);
                     let mode = Text::one(&look, TextRole::OModeLine, &mode, palette.magenta);
                     left += widgets::paint_label(ui, left, y, mode) + gap;
@@ -3809,9 +4156,10 @@ fn status_line(
                             .space(role, " ")
                             .add(role, &normal, palette.dim)
                     };
-                    if left + widgets::measure(ui, keys())
-                        <= rect.right() - 12.0 - summary_width - gap
-                    {
+                    let keys_width = widgets::measure(ui, keys());
+                    let end = rect.right() - 12.0 - summary_width - gap;
+                    left += totals_text(ui, (left, y), end - left, keys_width);
+                    if left + keys_width <= end {
                         widgets::paint_label(ui, left, y, keys());
                     }
                 } else {
@@ -3893,6 +4241,12 @@ fn status_line(
                 let mut x = left + widgets::paint_label(ui, left, y, mode()) + gap;
                 let text = Text::one(&look, role, held, palette.secondary);
                 x += widgets::paint_label(ui, x, y, text) + gap;
+                // What the line has to say comes before the totals, and
+                // what is pending is never dropped for them.
+                if editing.said.is_none() {
+                    let room = right - x - pending_room - errors_room;
+                    x += totals_text(ui, (x, y), room, widgets::measure(ui, keys()));
+                }
                 x = counts(ui, x);
                 if let Some(said) = &editing.said {
                     // What the line has to say, in place of the keys: why

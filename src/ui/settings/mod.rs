@@ -6,6 +6,10 @@
 //! (`sheet.rs`, and `agents.rs` for the Agents pane).
 
 mod agents;
+mod assistant;
+mod assistant_terminal;
+mod changed_sheet;
+mod cli_test;
 mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
@@ -27,9 +31,9 @@ use crate::i18n::{LanguageTag, Locale, Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Keymap, Layout, Scope, Spelled, Stroke};
 use crate::model::{Action, AgentsView, Dialog, SettingsDialog, SettingsPane, SettingsRow};
 use crate::settings::{
-    Autocomplete, Commas, EditorKeys, EnvBar, Idle, KeywordCase, Language, Launch, LineNumbers,
-    LookChoice, Mode, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings, TableList,
-    Theme, ThemeChoice, Timestamps, UpdateCheck, Zone,
+    AiKeyFrom, Autocomplete, Commas, EditorKeys, EnvBar, Idle, KeywordCase, Language, Launch,
+    LineNumbers, LookChoice, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
+    TableList, Theme, ThemeChoice, Timestamps, UpdateCheck, Zone,
 };
 
 /// The label of an option's row, marked: the caller says it, and the
@@ -48,7 +52,7 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::ProductionReadOnly => msgid("New production connections open read-only"),
         OptionId::ConfirmCloseEdits => msgid("Ask before closing with unsaved edits"),
         OptionId::IdleDisconnect => msgid("Disconnect when idle"),
-        OptionId::AgentsOn => msgid("Let agents use Tabletist"),
+        OptionId::AgentsOn => msgid("Allow programmatic access"),
         OptionId::LogDays => msgid("Keep the activity log"),
         OptionId::AgentsNotify => msgid("Notify when an agent connects"),
         OptionId::Look => msgid("Interface"),
@@ -78,6 +82,9 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::Commas => msgid("Commas"),
         OptionId::HistoryKeep => msgid("Keep query history"),
         OptionId::UpdatesCheck => msgid("Check for updates"),
+        // Not the pane's title, which the list of panes says too.
+        OptionId::AiEnabled => msgid("Use the AI assistant"),
+        OptionId::AiProvider => msgid("Provider"),
     }
 }
 
@@ -150,7 +157,19 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         | OptionId::Keywords
         | OptionId::Commas
         | OptionId::Language
-        | OptionId::UpdatesCheck => label(option),
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => label(option),
+        OptionId::AiEnabled => msgid("AI assistant"),
+    }
+}
+
+/// What an option's controls are called in the terminal look: its row's
+/// label, but for the assistant's switch, whose label is its pane's name
+/// in the list of panes.
+pub(super) fn terminal_name(option: OptionId) -> Msgid {
+    match option {
+        OptionId::AiEnabled => label(option),
+        _ => terminal_label(option),
     }
 }
 
@@ -159,7 +178,7 @@ pub(super) fn small_print(option: OptionId) -> Option<Msgid> {
     match option {
         // As the board writes it, though hiding columns is not built: what
         // the option will cover once it is.
-        OptionId::RestoreTabs => Some(msgid("Per connection, including sort and hidden columns")),
+        OptionId::RestoreTabs => Some(msgid("Per connection: sort, hidden columns, SQL scripts")),
         OptionId::Language => Some(LANGUAGE_PRINT),
         // The board's hint: beside the menu it has no room in the sheet.
         OptionId::OnLaunch => Some(msgid("Or: show Connections · open a chosen connection")),
@@ -224,6 +243,9 @@ pub(super) fn small_print(option: OptionId) -> Option<Msgid> {
         | OptionId::FontSize
         | OptionId::RowHeight
         | OptionId::Zebra => None,
+        // The pane says what the assistant is under its title, and draws
+        // its providers itself.
+        OptionId::AiEnabled | OptionId::AiProvider => None,
     }
 }
 
@@ -423,6 +445,7 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
             | OptionValue::ProductionReadOnly(true)
             | OptionValue::ConfirmCloseEdits(true)
             | OptionValue::AgentsOn(true)
+            | OptionValue::AiEnabled(true)
             | OptionValue::AgentsNotify(true)
             | OptionValue::Zebra(Some(true))
             | OptionValue::ColumnTypes(true)
@@ -441,22 +464,20 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
 /// not set, the look as it is drawn, and the theme as the look reads it:
 /// a value of the other looks' is the desktop followed.
 pub(super) fn shown(app: &App) -> Settings {
-    let mut settings = app.settings.clone();
-    settings.look = Some(LookChoice::of(app.look.terminal));
+    let mut settings = shown_in(&app.settings, &app.look);
     settings.mcp_enabled = app.agents_on();
-    settings.group_digits = Some(app.settings.grouped(app.layout()));
-    settings.zebra = Some(settings.zebra_in(app.look.terminal));
-    settings.font_size = Some(settings.font_size_in(app.look.terminal));
-    settings.editor_keys = Some(settings.editor_keys_in(app.look.terminal));
-    settings.line_numbers = Some(settings.line_numbers_in(app.look.terminal));
-    settings.keywords = Some(settings.keywords_in(app.look.terminal));
-    settings.theme = match (app.look.terminal, settings.theme.mode()) {
-        (true, _) if settings.theme.pin().is_some() => settings.theme,
-        (true, _) => Theme::Omarchy,
-        (false, Mode::System) => Theme::System,
-        (false, Mode::Light) => Theme::Light,
-        (false, Mode::Dark) => Theme::Dark,
-    };
+    settings
+}
+
+/// Returns `settings` as `look` shows them. It follows the rules of
+/// [`shown`], except for the agents' server switch, which only the app
+/// knows. Each value that follows the look is settled to the look's value,
+/// as Settings › Changed compares them (see [`Settings::seen_in`]). The
+/// look is the one drawn, because the Interface row's control shows that
+/// one.
+pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
+    let mut settings = crate::changed::Seen::of(look).settled(settings);
+    settings.look = Some(LookChoice::of(look.terminal));
     settings
 }
 
@@ -502,6 +523,18 @@ fn server(app: &App) -> agents::Server {
         on: app.agents_on(),
         connected: app.agents.sessions.len(),
         window: app.agents_window().is_some(),
+        // The first connection open to programs, whether for SQL or for
+        // its published queries alone, as the command line names it.
+        example: crate::backend::offering(&app.connections.connections)
+            .into_iter()
+            .next()
+            .map(|open| {
+                let published = app
+                    .connections
+                    .get(&open.id)
+                    .is_some_and(|saved| !saved.agents.access.reads());
+                (open.name, published)
+            }),
     }
 }
 
@@ -526,9 +559,10 @@ fn sheet_skin<'a>(app: &'a App, dialog: &SettingsDialog) -> sheet::Skin<'a> {
 
 /// What the sheet reads of the app beside its skin: `interrupted` is
 /// `App::work_in_progress`, which the sheet asks only while the Updates
-/// card is held.
+/// card is held. `dialog` has the rows the Changed pane keeps for a visit.
 fn sheet_asked<'a>(
     app: &'a App,
+    dialog: &SettingsDialog,
     interrupted: &'a dyn Fn() -> Vec<crate::app::Work>,
 ) -> sheet::Asked<'a> {
     sheet::Asked {
@@ -536,9 +570,16 @@ fn sheet_asked<'a>(
         ignored: &app.settings_file.invalid,
         shown: shown(app),
         server: server(app),
+        assistant: &app.assistant,
         status: update_status(app),
         path: path_shown(app),
         interrupted,
+        changed: crate::changed::listed(
+            &app.changed_settings(),
+            &app.keymap,
+            crate::changed::Seen::of(&app.look),
+            &dialog.changed.kept,
+        ),
     }
 }
 
@@ -607,6 +648,7 @@ fn terminal_asked<'a>(
         binds: &app.settings.keys.binds,
         shown: shown(app),
         server: server(app),
+        assistant: &app.assistant,
         status: update_status(app),
         opened: cursor.and_then(|row| opened(app, row)),
         interrupted,
@@ -727,9 +769,18 @@ pub(super) fn choices(
             (Word(msgid("off")), OptionValue::AgentsOn(false)),
             (Word(msgid("on")), OptionValue::AgentsOn(true)),
         ],
+        OptionId::AiEnabled => vec![
+            (Word(msgid("off")), OptionValue::AiEnabled(false)),
+            (Word(msgid("on")), OptionValue::AiEnabled(true)),
+        ],
         OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => vec![
             (Word(msgid("fewer")), settings.stepped(option, false)),
             (Word(msgid("more")), settings.stepped(option, true)),
+        ],
+        // A provider is no count: the one before, and the next.
+        OptionId::AiProvider => vec![
+            (Word(msgid("previous")), settings.stepped(option, false)),
+            (Word(msgid("next")), settings.stepped(option, true)),
         ],
         OptionId::AgentsNotify => vec![
             (Word(msgid("off")), OptionValue::AgentsNotify(false)),
@@ -904,7 +955,8 @@ pub(super) fn choices(
 }
 
 /// What Enter does on `row`, where it does something: the Agents tab, its
-/// log, or Connections. Showing the tab needs a window: with none open,
+/// log, or Connections, and in the terminal look the line a key for the
+/// keyring is typed on. Showing the tab needs a window: with none open,
 /// nothing.
 pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
     let show = |view| {
@@ -915,10 +967,17 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         SettingsRow::AgentsStatus => show(AgentsView::Activity),
         SettingsRow::Option(OptionId::LogDays) => show(AgentsView::Log),
         SettingsRow::AgentsAccess => Some(vec![Action::CloseDialog, Action::ShowConnections]),
+        SettingsRow::AgentsTest => Some(vec![Action::TestCli]),
+        // The guide is on the website: the screen's keys open it.
+        SettingsRow::AgentsLegacy => Some(Vec::new()),
         SettingsRow::Option(OptionId::HistoryKeep) => app
             .agents_window()
             .map(|_| vec![Action::ShowHistoryFromSettings]),
-        SettingsRow::Option(_) => None,
+        // A command's key is not typed here, and the sheet has its field.
+        SettingsRow::AiKey => (app.look.terminal && app.settings.ai_key_from == AiKeyFrom::Keyring)
+            .then(|| vec![Action::AiKeyLine(true)]),
+        // The model's steps are the pane's own.
+        SettingsRow::Option(_) | SettingsRow::AiModel => None,
     }
 }
 
@@ -960,6 +1019,9 @@ enum Asked {
     CancelDownload,
     /// Answer `:update`'s question: install and restart, or not.
     Answer(bool),
+    /// The AI assistant pane's: test the key, and forget the kept one.
+    TestKey,
+    ForgetKey,
 }
 
 /// What `event` asks of the screen, if it is a press of one of its keys,
@@ -977,10 +1039,10 @@ fn asked(
 ) -> Option<Asked> {
     // The screen is Omarchy's.
     let layout = Layout::Omarchy;
-    // The Updates pane's own come first there, and are read nowhere else:
-    // its `n` is the notes, which the history's question has elsewhere.
-    // While `:update` asks, its answers come before them: Esc and `n`
-    // say no.
+    // A pane's own commands come first on it, and are read nowhere else.
+    // The Updates pane's: its `n` is the notes, which the history's
+    // question has elsewhere. While `:update` asks, its answers come
+    // before them: Esc and `n` say no.
     let updates = [
         Command::SettingsInstallYes,
         Command::SettingsInstallNo,
@@ -990,12 +1052,15 @@ fn asked(
         Command::SettingsInstallUpdate,
         Command::SettingsCancelDownload,
     ];
-    let updates = match (pane, question) {
+    // The AI assistant pane's.
+    let assistant = [Command::SettingsTestKey, Command::SettingsForgetKey];
+    let own = match (pane, question) {
         (SettingsPane::Updates, true) => &updates[..],
         (SettingsPane::Updates, false) => &updates[2..],
+        (SettingsPane::Assistant, _) => &assistant[..],
         _ => &[],
     };
-    let commands = updates.iter().copied().chain([
+    let commands = own.iter().copied().chain([
         Command::SettingsOpenFile,
         Command::SettingsReset,
         Command::SettingsClose,
@@ -1063,6 +1128,8 @@ fn asked(
                 Command::SettingsCancelDownload => Asked::CancelDownload,
                 Command::SettingsInstallYes => Asked::Answer(true),
                 Command::SettingsInstallNo => Asked::Answer(false),
+                Command::SettingsTestKey => Asked::TestKey,
+                Command::SettingsForgetKey => Asked::ForgetKey,
                 _ => Asked::Flip,
             });
         }
@@ -1097,10 +1164,18 @@ fn keys(
     let keymap = app.keymap.clone();
     // Copied once the input is let go: the clipboard is the context's.
     let mut copy = false;
+    // Enter on MCP's row: the migration guide, on the website.
+    let mut guide = false;
     let mut update_command = None;
+    // The line a key is typed on, opened by a key of this pass: the keys
+    // after it are the line's, as they are once it shows.
+    let mut key_line = false;
     ctx.input_mut(|input| {
         let held = input.modifiers;
         input.events.retain(|event| {
+            if key_line {
+                return true;
+            }
             let question = pane == SettingsPane::Updates && dialog.update_question.is_some();
             let Some(asked) = asked(&keymap, event, held, (free, pane, question)) else {
                 return true;
@@ -1118,13 +1193,15 @@ fn keys(
                     }
                 }
                 Asked::Close => actions.push(Action::CloseDialog),
+                // A pane of no rows (Changed) has no cursor to move.
                 Asked::Move(by) => {
-                    let last = pane.rows().len() - 1;
-                    cursor = cursor.saturating_add_signed(by).min(last);
-                    actions.push(Action::MoveSettingsRow(by));
+                    if let Some(last) = pane.rows().len().checked_sub(1) {
+                        cursor = cursor.saturating_add_signed(by).min(last);
+                        actions.push(Action::MoveSettingsRow(by));
+                    }
                 }
                 Asked::Pane { forward } => {
-                    let listed = SettingsPane::listed();
+                    let listed = SettingsPane::listed_in(app.look.terminal);
                     let at = listed.iter().position(|shown| *shown == pane).unwrap_or(0);
                     let next = match forward {
                         true => (at + 1).min(listed.len() - 1),
@@ -1146,6 +1223,10 @@ fn keys(
                     // A fresh press only: a held Enter would go on to the
                     // screen it opened.
                     if !repeat {
+                        key_line = opens
+                            .iter()
+                            .any(|action| matches!(action, Action::AiKeyLine(true)));
+                        guide |= pane.rows().get(cursor) == Some(&SettingsRow::AgentsLegacy);
                         actions.extend(opens);
                     }
                 }
@@ -1205,6 +1286,21 @@ fn keys(
                         actions.push(Action::AnswerUpdateQuestion(yes));
                     }
                 }
+                Asked::TestKey => {
+                    if !repeat {
+                        actions.push(Action::TestAiKey);
+                    }
+                }
+                // Only a key the keyring keeps is forgotten: else the key
+                // is left.
+                Asked::ForgetKey => {
+                    if !assistant_terminal::forgets(&app.assistant, settings.ai_key_from) {
+                        return true;
+                    }
+                    if !repeat {
+                        actions.push(Action::ForgetAiKey);
+                    }
+                }
                 // Only while the question stands.
                 Asked::History(delete) => {
                     if dialog.history_question.is_none() || repeat {
@@ -1217,6 +1313,24 @@ fn keys(
                     // key is left, and the ones above still close the
                     // screen or move it back onto a row.
                     let row = pane.rows().get(cursor);
+                    // The model's row is no option: it steps through the
+                    // models, and its default is the provider's.
+                    if row == Some(&SettingsRow::AiModel) {
+                        let current = settings.ai_model.as_deref();
+                        let models = &app.assistant.models;
+                        let next = match asked {
+                            Asked::Reset => None,
+                            Asked::Step { forward } => {
+                                assistant::stepped_model(models, current, forward)
+                            }
+                            _ => return true,
+                        };
+                        if next != settings.ai_model {
+                            settings.ai_model.clone_from(&next);
+                            actions.push(Action::SetAiModel(next));
+                        }
+                        return false;
+                    }
                     let Some(option) = row.and_then(|row| row.option()) else {
                         return true;
                     };
@@ -1261,7 +1375,10 @@ fn keys(
         });
     });
     if copy {
-        crate::ui::agents::copy_command(ctx, app.locale);
+        cli_test::copy_instructions(ctx, app.locale);
+    }
+    if guide {
+        ctx.open_url(egui::OpenUrl::new_tab(cli_test::MIGRATION));
     }
     if let Some(command) = update_command {
         updates::copy_command(ctx, command, app.locale);
@@ -1286,7 +1403,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // key is the row's, whatever it would do otherwise. A button of the
     // refusal's line keeps the keys that press it.
     let keyboard = dialog.pane == SettingsPane::Keyboard;
-    if keyboard && let Some(recording) = &dialog.keyboard.recording {
+    // The sheet's Changed pane records a shortcut row's keys too.
+    let records = keyboard || (dialog.pane == SettingsPane::Changed && !app.look.terminal);
+    if records && let Some(recording) = &dialog.keyboard.recording {
         let on_buttons = keyboard_sheet::on_refusal(ctx);
         keyboard::record(
             ctx,
@@ -1299,7 +1418,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.look.terminal {
         // The screen's keys act on its cursor. The sheet has none: its
         // controls are reached with Tab. The Keyboard pane's are its own,
-        // and its `/` line's field has them while it is open.
+        // and its `/` line's field has them while it is open, as the AI
+        // assistant pane's key line has.
         // The editor's preview, while it has the keyboard, has the
         // screen's letters and Esc: they are its own, as in the editor.
         let in_preview = ctx.memory(|memory| memory.has_focus(editor_preview::field_id()));
@@ -1308,7 +1428,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let (keymap, layout) = (&app.keymap, app.layout());
                 keyboard_terminal::keys(ctx, keymap, layout, app.locale, dialog, &mut actions);
             }
-        } else {
+        } else if !(dialog.pane == SettingsPane::Assistant && dialog.ai_key_open) {
+            // The line the key is typed on has the keys while it is open:
+            // the screen's letters are letters of the key.
             keys(app, ctx, dialog, in_preview, &mut actions);
         }
         let interrupted = || app.work_in_progress();
@@ -1319,7 +1441,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         terminal::show(ctx, &skin, dialog, asked, &mut actions);
     } else {
         let interrupted = || app.work_in_progress();
-        let asked = sheet_asked(app, &interrupted);
+        let asked = sheet_asked(app, dialog, &interrupted);
         sheet::show(ctx, &sheet_skin(app, dialog), dialog, &asked, &mut actions);
     }
     app.actions.extend(actions);

@@ -116,8 +116,11 @@ SQL editor, a run that would change every row of a table (an `UPDATE` or
 
 ### Agents
 
-Agents read only the connections you allow, within the rows and the
-time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
+Agents never write. Where you let them, they
+[propose a change](/tabletist/proposed-changes/), and Tabletist writes it
+only when you approve it, after reading the rows again under a lock and
+finding them as you reviewed them. Otherwise, agents read only the
+connections you allow, within the rows and the time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
 that is rolled back, and on BigQuery only the statements Tabletist can
 tell are reads. They never reach a Redis connection, and never get
 a connection's password. Tables you hide and the values of columns you
@@ -125,7 +128,7 @@ mask are kept from them, and so are views that would read what they may
 not. Every call goes into a log you can read, which keeps what was asked
 and never a row. On Linux and macOS, an administrator can set limits in a
 policy file that an agent running as you cannot change.
-[Connect an agent](/tabletist/agents/) and read about
+[Connect an agent](/tabletist/agents/#connect-an-agent) and read about
 [the administrator's policy](/tabletist/administrator-policy/).
 
 ### Releases and updates

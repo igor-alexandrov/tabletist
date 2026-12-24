@@ -12,8 +12,8 @@ use rmcp::model::ErrorCode;
 use rmcp::service::ServiceError;
 use serde_json::{Value as Json, json};
 use support::{Agent, LIMITS, Shop, request, server};
+use tabletist_access::{MAX_ANSWER_BYTES, MAX_CELL_CHARS};
 use tabletist_db::agent::{Limits, TableName, Tables};
-use tabletist_mcp::{MAX_ANSWER_BYTES, MAX_CELL_CHARS};
 
 const DEV: &str = "Bookshop · dev";
 
@@ -67,8 +67,19 @@ async fn list_connections_names_what_an_agent_may_use() {
             "connections": [{
                 "name": DEV,
                 "engine": "SQLite",
+                "environment": "dev",
                 "parameters": "?",
                 "access": "read",
+                "execution": "read_only_transaction",
+                "capabilities": {
+                    "list_schemas": true,
+                    "list_tables": true,
+                    "describe_tables": true,
+                    "query": true,
+                    "parameters": true,
+                    "explain": true,
+                    "write": false,
+                },
                 "rows": 500,
                 "timeout_s": 10,
             }]

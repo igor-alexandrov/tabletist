@@ -67,11 +67,13 @@ Hyprland first), macOS and Windows.
   Export a table or a result to a file in those formats or JSON Lines.
   Exports run in the background, several at once if you like.
   [Copy and export](/tabletist/browsing-data/#copying).
-- **Lets agents read your databases.** Claude Code, Cursor and other
-  agents ask Tabletist over MCP. They read only the connections you
+- **Lets scripts and agents read your databases.** Claude Code, Codex,
+  Cursor and shell scripts ask Tabletist with its
+  [command line](/tabletist/command-line/). They read only the connections you
   allow, never get the connection's password, and are kept from what is
   in the tables you hide and the values of the columns you mask. You can
-  read a log of their calls.
+  read a log of their calls. Where you let them, they can propose a
+  change, which is written only when you approve it in Tabletist.
   [Connect an agent](/tabletist/agents/).
 - **Is careful with production.** PostgreSQL, MySQL and SQLite keep
   read-only themselves, not a guess from the SQL. A production connection opens read-only unless
@@ -112,6 +114,13 @@ Tabletist is young. These are the limits you are most likely to meet:
   grid. Excel files open read-only, and only their first sheet.
 - The Brazilian Portuguese translation has not had a native speaker's
   review yet.
+
+## Compare desktop clients
+
+The [TablePlus comparison](/tabletist/tableplus-alternative/) walks through
+reviewing a pending edit. The [DBeaver comparison](/tabletist/dbeaver-alternative/)
+takes a query from schema inspection to CSV export. Both use the sample
+database and cover which engines each client supports.
 
 ## Open source
 

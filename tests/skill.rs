@@ -1,0 +1,422 @@
+//! The skill in `skills/tabletist` teaches commands the program parses,
+//! and the exit codes it ends with, and so do the website's pages on the
+//! command line: an example that drifts from clap fails here.
+
+// `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
+#![allow(clippy::unwrap_used)]
+
+use clap::Parser;
+use tabletist::entrypoint::Cli;
+
+const SKILL: &str = include_str!("../skills/tabletist/SKILL.md");
+
+/// The website's pages that show commands.
+const PAGES: [(&str, &str); 4] = [
+    (
+        "command-line",
+        include_str!("../docs/src/content/docs/command-line.md"),
+    ),
+    ("agents", include_str!("../docs/src/content/docs/agents.md")),
+    (
+        "mcp-migration",
+        include_str!("../docs/src/content/docs/mcp-migration.md"),
+    ),
+    (
+        "database-mcp-server",
+        include_str!("../docs/src/content/docs/database-mcp-server.md"),
+    ),
+];
+
+/// The `tabletist` command in a shell line: what a pipe gives it to read
+/// and what it writes to are left off, outside quotes.
+fn program_part(line: &str) -> Option<String> {
+    let mut parts = vec![String::new()];
+    let mut quote = None;
+    for character in line.chars() {
+        match (quote, character) {
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if character == open => quote = None,
+            (None, '|') => {
+                parts.push(String::new());
+                continue;
+            }
+            (None, '>') => break,
+            _ => {}
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(character);
+        }
+    }
+    parts
+        .into_iter()
+        .map(|part| part.trim().to_owned())
+        .find(|part| part.starts_with("tabletist "))
+}
+
+/// Splits a shell line as `sh` would for these examples: words, single
+/// and double quotes, and nothing else.
+fn words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut started = false;
+    for character in line.chars() {
+        match (quote, character) {
+            (None, '\'' | '"') => {
+                quote = Some(character);
+                started = true;
+            }
+            (Some(open), _) if character == open => quote = None,
+            (None, ' ') => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(character);
+                started = true;
+            }
+        }
+    }
+    assert!(quote.is_none(), "an unclosed quote in {line}");
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+/// Each command in the skill's `sh` blocks, its continued lines joined
+/// and a here-document's redirection left off.
+fn commands() -> Vec<String> {
+    commands_in(SKILL)
+}
+
+/// `command` split at its here-document's `<<`, where it has one: not
+/// one inside quotes, as SQL's shift is.
+fn here_document(command: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '<') if command[at..].starts_with("<<") => {
+                return Some((&command[..at], &command[at + 2..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `command` split at its input redirection from a file, `< file`: not
+/// one inside quotes, as SQL's comparison is.
+fn from_file(command: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '<') => return Some((&command[..at], &command[at + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn values_read_from_a_file_are_left_out() {
+    let text = "```sh\n\
+                tabletist run Bookshop q --params-stdin < month.json\n\
+                tabletist query Bookshop \"SELECT 1 < 2\"\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist run Bookshop q --params-stdin",
+            "tabletist query Bookshop \"SELECT 1 < 2\""
+        ]
+    );
+}
+
+/// Each `tabletist` command in `text`'s `sh` blocks.
+fn commands_in(text: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut in_block = false;
+    // The word that ends the here-document being read, if one is.
+    let mut in_document: Option<String> = None;
+    let mut pending = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            in_block = line == "```sh";
+            in_document = None;
+            continue;
+        }
+        if !in_block {
+            continue;
+        }
+        if let Some(end) = &in_document {
+            if line == end {
+                in_document = None;
+            }
+            continue;
+        }
+        let (line, continued) = match line.strip_suffix('\\') {
+            Some(line) => (line.trim_end(), true),
+            None => (line, false),
+        };
+        pending.push_str(line);
+        pending.push(' ');
+        if continued {
+            continue;
+        }
+        let mut command = pending.trim().to_owned();
+        pending.clear();
+        if let Some((before, after)) = here_document(&command) {
+            let end = after
+                .trim()
+                .trim_start_matches('-')
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_matches(['\'', '"']);
+            in_document = Some(end.to_owned());
+            command = before.trim().to_owned();
+        }
+        // Values read from a file, `< month.json`: the shell's, not the
+        // program's.
+        if let Some((before, _)) = from_file(&command) {
+            command = before.trim().to_owned();
+        }
+        if let Some(command) = program_part(&command) {
+            commands.push(command);
+        }
+    }
+    commands
+}
+
+#[test]
+fn a_here_document_is_left_out_and_what_follows_it_is_read() {
+    let text = "```sh\n\
+                tabletist query Bookshop --stdin --format json <<'SQL'\n\
+                SELECT 1\n\
+                tabletist not-in-the-document\n\
+                SQL\n\
+                tabletist describe Bookshop orders\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist query Bookshop --stdin --format json",
+            "tabletist describe Bookshop orders"
+        ]
+    );
+}
+
+#[test]
+fn a_shift_in_quoted_sql_is_no_here_document() {
+    let text = "```sh\n\
+                printf '%s\\n' 'SELECT 1 << 2' | tabletist query Bookshop --stdin\n\
+                tabletist describe Bookshop orders\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist query Bookshop --stdin",
+            "tabletist describe Bookshop orders"
+        ]
+    );
+}
+
+#[test]
+fn every_example_in_the_skill_parses() {
+    let commands = commands();
+    assert!(commands.len() >= 10, "{commands:?}");
+    for command in &commands {
+        let words = words(command);
+        if let Err(error) = Cli::try_parse_from(&words) {
+            panic!("{command}: {error}");
+        }
+    }
+    // The commands it teaches are all there.
+    for taught in [
+        "doctor",
+        "connections",
+        "queries",
+        "run",
+        "search",
+        "describe",
+        "query",
+        "propose",
+        "proposal",
+    ] {
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.starts_with(&format!("tabletist {taught} "))),
+            "{taught}"
+        );
+    }
+}
+
+#[test]
+fn the_agent_instructions_name_commands_that_parse() {
+    let (_, rest) = SKILL
+        .split_once("<!-- agent-instructions:start -->")
+        .unwrap();
+    let (instructions, _) = rest.split_once("<!-- agent-instructions:end -->").unwrap();
+    let mut found = 0;
+    for span in instructions.split('`').skip(1).step_by(2) {
+        let span = span.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !span.starts_with("tabletist ") {
+            continue;
+        }
+        let filled = span
+            .replace("<connection>", "Bookshop")
+            .replace("<text>", "orders")
+            .replace("<table>", "orders")
+            .replace("<query>", "monthly_revenue")
+            .replace("<token>", "pub_7Qx2mT9a")
+            .replace("<json array>", "[1]")
+            .replace("<id>", "prop_0123456789abcdef0123456789abcdef");
+        if let Err(error) = Cli::try_parse_from(words(&filled)) {
+            panic!("{span}: {error}");
+        }
+        found += 1;
+    }
+    assert_eq!(found, 10);
+}
+
+#[test]
+fn the_skills_exit_codes_are_the_programs() {
+    let taught: Vec<u8> = SKILL
+        .lines()
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|line| line.split(" |").next()?.parse().ok())
+        .collect();
+    let codes: Vec<u8> = tabletist::cli::exit::ALL
+        .iter()
+        .map(|(code, _)| *code)
+        .collect();
+    assert_eq!(taught, codes);
+}
+
+#[test]
+fn the_front_matter_is_an_agent_skill() {
+    let (front, _) = SKILL
+        .strip_prefix("---\n")
+        .unwrap()
+        .split_once("\n---\n")
+        .unwrap();
+    let field = |name: &str| {
+        front
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}: ")))
+            .unwrap()
+    };
+    // The name is the folder's, in lowercase letters and hyphens.
+    assert_eq!(field("name"), "tabletist");
+    let description = field("description");
+    assert!((1..=1024).contains(&description.len()));
+    for word in ["Use it", "tabletist"] {
+        assert!(description.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn every_example_on_the_website_parses() {
+    for (page, text) in PAGES {
+        for command in commands_in(text) {
+            if let Err(error) = Cli::try_parse_from(words(&command)) {
+                panic!("{page}: {command}: {error}");
+            }
+        }
+    }
+    assert!(commands_in(PAGES[0].1).len() >= 30);
+}
+
+#[test]
+fn the_command_line_page_quotes_the_agent_instructions_as_they_are() {
+    let (_, rest) = SKILL
+        .split_once("<!-- agent-instructions:start -->\n")
+        .unwrap();
+    let (instructions, _) = rest.split_once("<!-- agent-instructions:end -->").unwrap();
+    assert!(
+        PAGES[0].1.contains(&format!("```md\n{instructions}```")),
+        "command-line.md's For coding agents quotes another text"
+    );
+}
+
+#[test]
+fn the_skill_puts_published_queries_first_and_respects_their_refusals() {
+    let (workflow, _) = SKILL.split_once("## Exit codes").unwrap();
+    // Published queries come before the connection's own SQL.
+    let queries = workflow.find("tabletist queries").unwrap();
+    let search = workflow.find("tabletist search").unwrap();
+    assert!(queries < search, "queries are taught first");
+    for taught in [
+        "capabilities.queries",
+        "--publication",
+        "--params-stdin",
+        "operations_only",
+        "query_changed",
+        "ask the person",
+    ] {
+        assert!(workflow.contains(taught), "{taught}");
+    }
+    // A query is read before it is run.
+    let read = workflow
+        .find("tabletist queries \"Bookshop · production\" monthly_revenue")
+        .unwrap();
+    let run = workflow.find("tabletist run").unwrap();
+    assert!(read < run);
+}
+
+/// Proposing is taught as spec §14 has it: read first, values on
+/// standard input, nothing written until the person approves, a status
+/// asked for and never resent, and a refusal taken as the answer.
+#[test]
+fn the_skill_proposes_only_what_was_asked_and_never_resends() {
+    let (_, proposing) = SKILL.split_once("## Proposing a change").unwrap();
+    let (proposing, _) = proposing.split_once("## Workflow").unwrap();
+    for taught in [
+        "Propose only what the person asked",
+        "Read first",
+        "--json-stdin",
+        "--sql-stdin",
+        "--stdin",
+        "Nothing has been written. A person must approve it in Tabletist.",
+        "tabletist proposal",
+        "Never in a loop",
+        "uncertain",
+        "Never propose it again",
+        "unknown_proposal",
+        "never send the change again",
+        "stale",
+        "propose anew only if the person still wants it",
+        "proposals_off",
+        "never look for another way to write",
+        "invalid_statement",
+        "side_effects",
+        "The statement itself never runs",
+    ] {
+        assert!(flat(proposing).contains(&flat(taught)), "{taught}");
+    }
+    // The pending note is the program's own.
+    assert!(flat(proposing).contains(tabletist::cli::output::NOTHING_WRITTEN));
+    // Each status the program can read is in the table.
+    for status in tabletist_access::proposals::Status::ALL {
+        assert!(
+            proposing.contains(&format!("`{}`", status.key())),
+            "{}",
+            status.key()
+        );
+    }
+}
+
+/// `text` with every run of white space one space: a phrase found whatever
+/// line it was wrapped at.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

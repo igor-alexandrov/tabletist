@@ -16,7 +16,7 @@ use crate::model::{
 };
 
 /// Milliseconds of Unix time now.
-pub(super) fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -209,6 +209,16 @@ pub(super) fn saved(
             entry.message = Some(format!(
                 "{} changed on the server since it was loaded; nothing was saved",
                 match conflicts.len() {
+                    1 => "a row".to_owned(),
+                    rows => format!("{rows} rows"),
+                }
+            ));
+        }
+        Ok(WriteOutcome::Changed { deletes }) => {
+            entry.outcome = Outcome::Error;
+            entry.message = Some(format!(
+                "{} changed since it was read; nothing was saved",
+                match deletes.len() {
                     1 => "a row".to_owned(),
                     rows => format!("{rows} rows"),
                 }
@@ -560,7 +570,7 @@ impl App {
                     Source::Sql | Source::Filter | Source::Agent | Source::Export => sql,
                 };
                 if let Some(editor) = self.sql_tab_mut(tab, id) {
-                    editor.text = sql;
+                    editor.replace_text(sql);
                     if read_only {
                         editor.mode = RunMode::ReadOnly;
                     }
@@ -720,7 +730,7 @@ impl App {
             return;
         };
         if let Some(editor) = self.sql_tab_mut(tab, id) {
-            editor.text = sql;
+            editor.replace_text(sql);
             editor.cursor = 0;
             if guarded {
                 editor.mode = RunMode::ReadOnly;
@@ -775,7 +785,7 @@ impl App {
     /// An agent's call that ended, as its entry: on the connection it
     /// named, where it brought a statement. What it sent stays in the
     /// Agents Log, which the entry names the call's place in.
-    pub(super) fn record_call(&mut self, call: &tabletist_mcp::Call) {
+    pub(super) fn record_call(&mut self, call: &tabletist_access::Call) {
         let Some(connection) = call.connection.clone().filter(|_| call.statement) else {
             return;
         };

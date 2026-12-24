@@ -13,8 +13,9 @@ use crate::typography::{Text, TextRole};
 use crate::ui::{Paint, terminal_dialog, widgets};
 
 /// The levels, as the box lists them.
-const LEVELS: [(AgentAccess, Msgid); 2] = [
+const LEVELS: [(AgentAccess, Msgid); 3] = [
     (AgentAccess::Off, msgid("off")),
+    (AgentAccess::Published, msgid("published queries")),
     (AgentAccess::Read, msgid("read")),
 ];
 

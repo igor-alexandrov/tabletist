@@ -56,6 +56,7 @@ impl Shop {
 fn by_id(id: i64) -> RowDelete {
     RowDelete {
         key: vec![("id".to_owned(), Value::Int(id))],
+        expected: None,
     }
 }
 
@@ -253,6 +254,7 @@ async fn a_key_of_two_columns_finds_its_row(connection: &Connection, shop: &Shop
                 ("book_id".to_owned(), Value::Int(101)),
                 ("author".to_owned(), Value::Text("Sam O'Neil".into())),
             ],
+            expected: None,
         }],
     );
     let outcome = save(connection, &changes).await;
@@ -321,6 +323,7 @@ async fn a_run_by_a_key_of_two_columns_finds_its_rows(connection: &Connection, s
             ("book_id".to_owned(), Value::Int(book)),
             ("author".to_owned(), Value::Text(author.into())),
         ],
+        expected: None,
     };
     let changes = deleting(
         authors.clone(),
@@ -583,6 +586,7 @@ mod sqlite {
             covers.clone(),
             vec![RowDelete {
                 key: vec![("ID".to_owned(), Value::Int(2))],
+                expected: None,
             }],
         );
         let outcome = connection.write(&changes, &StopFlag::new()).await;

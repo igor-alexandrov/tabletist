@@ -1,12 +1,12 @@
 [workspace]
-members = [".", "crates/tabletist-appkit", "crates/tabletist-core", "crates/tabletist-db", "crates/tabletist-mcp", "crates/tabletist-menubar", "crates/tabletist-sqlite-ffi"]
+members = [".", "crates/tabletist-access", "crates/tabletist-appkit", "crates/tabletist-core", "crates/tabletist-db", "crates/tabletist-mcp", "crates/tabletist-menubar", "crates/tabletist-sqlite-ffi"]
 resolver = "3"
 
 [workspace.package]
 # The app's version, which every release bumps (AGENTS.md, Releasing).
 # Each package whose `CARGO_PKG_VERSION` is the app's takes it from here,
 # so they cannot disagree.
-version = "0.10.0"
+version = "0.11.1"
 edition = "2024"
 rust-version = "1.98"
 
@@ -39,11 +39,26 @@ path = "src/lib.rs"
 name = "tabletist"
 path = "src/main.rs"
 
+# The console program a Windows release ships beside the windowed one, as
+# `tabletist.com`: a console waits for it and takes its exit code, and runs
+# it first when `tabletist` is typed (src/console.rs). Built only with the
+# `console` feature, which release.yml turns on for Windows: elsewhere the
+# one program is a console program already.
+[[bin]]
+name = "tabletist-console"
+path = "src/console.rs"
+required-features = ["console"]
+
 [dependencies]
 # Errors at the binary edge (startup, eframe) where callers only report them.
 anyhow = "1"
-# Command-line flags: --verbose and the demo/screenshot flags.
+# Command-line flags: --verbose and the demo/screenshot flags, and the
+# commands (`tabletist query`, …).
 clap = { version = "4.5", features = ["derive"] }
+# `tabletist completions <shell>`: the completion scripts for bash, zsh,
+# fish and PowerShell, written from the commands clap knows, so they never
+# fall behind them. New: it depends on clap alone.
+clap_complete = "4.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
@@ -86,10 +101,11 @@ fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0"
 tabletist-core = { path = "crates/tabletist-core" }
 # The database layer (no UI dependencies).
 tabletist-db = { path = "crates/tabletist-db" }
-# The MCP server agents reach the saved connections through. The backend
-# runs it, and is its gateway to the databases (tabletist-core's
-# `backend::agents`); `tabletist mcp` and the Agents views name its types.
-tabletist-mcp = { path = "crates/tabletist-mcp" }
+# The local access service the command line and agents reach the saved
+# connections through. The backend runs it (tabletist-core's
+# `backend::agents`); the command line and the Agents views name its
+# types.
+tabletist-access = { path = "crates/tabletist-access" }
 # The menu bar on macOS and Windows, built with muda from `src/menu.rs`'s
 # model. Empty elsewhere.
 tabletist-menubar = { path = "crates/tabletist-menubar" }
@@ -124,6 +140,12 @@ winit = { version = "0.30.13", default-features = false, features = ["macos-quit
 [dev-dependencies]
 # The test hooks and the data fixtures the interface's tests stand on.
 tabletist-core = { path = "crates/tabletist-core", features = ["testing"] }
+# Tells the command line's tests when a published query steps at SQLite.
+tabletist-db = { path = "crates/tabletist-db", features = ["testing"] }
+# Reads and holds a proposal test's SQLite file beside the app
+# (src/ui/proposals_live_tests.rs). The version and the features the core
+# builds.
+rusqlite = { version = "0.41", features = ["bundled"] }
 # The promo's runtime, which serves its scenes to the recorder
 # (src/promo/). The core builds every feature it needs already.
 tokio = { version = "1", features = ["rt"] }
@@ -152,6 +174,8 @@ winresource = { version = "0.1.31", default-features = false }
 
 [features]
 shots = ["dep:egui_kittest"]
+# Builds `tabletist-console` (see its [[bin]] above).
+console = []
 
 [profile.release]
 lto = "thin"
@@ -180,6 +204,11 @@ opt-level = 2
 # as a release is, in every profile.
 [profile.dev.package.libduckdb-sys]
 debug = false
+
+# Keep file names and line numbers in test backtraces without linking
+# full type information into every integration test.
+[profile.test]
+debug = "line-tables-only"
 
 [patch.crates-io]
 # crmne/egui apps-0.38 at f10a3930, the revision fastframe 0.20's guide

@@ -1,0 +1,24 @@
+Sort  (cost=48210.11..48210.61 rows=200 width=40) (actual time=1284.104..1284.206 rows=412 loops=1)
+  Sort Key: (count(*)) DESC
+  Sort Method: quicksort  Memory: 49kB
+  Buffers: shared hit=12212 read=19190
+  ->  HashAggregate  (cost=48200.47..48202.47 rows=200 width=40) (actual time=1280.903..1281.192 rows=412 loops=1)
+        Group Key: p.name
+        Batches: 1  Memory Usage: 73kB
+        Buffers: shared hit=12212 read=19190
+        ->  Hash Join  (cost=14.50..48199.87 rows=120 width=32) (actual time=9.281..1260.177 rows=18204 loops=1)
+              Hash Cond: (c.publisher_id = p.id)
+              Buffers: shared hit=12212 read=19190
+              ->  Seq Scan on book_covers c  (cost=0.00..48183.00 rows=17900 width=8) (actual time=0.019..1187.304 rows=18204 loops=1)
+                    Filter: ((kind = 'ebook'::text) AND (created_at >= (now() - '90 days'::interval)))
+                    Rows Removed by Filter: 2381796
+                    Buffers: shared hit=12180 read=19190
+              ->  Hash  (cost=9.00..9.00 rows=412 width=40) (actual time=8.712..8.860 rows=412 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 37kB
+                    Buffers: shared hit=32
+                    ->  Seq Scan on publishers p  (cost=0.00..9.00 rows=412 width=40) (actual time=0.006..0.141 rows=412 loops=1)
+                          Buffers: shared hit=32
+Planning:
+  Buffers: shared hit=12
+Planning Time: 3.104 ms
+Execution Time: 1284.402 ms
