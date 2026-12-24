@@ -106,7 +106,13 @@ impl Session {
             }),
         };
         let read = self.read_rows(sql, limit, &id).await;
-        running.ended();
+        match &read {
+            // A lost connection says nothing of the statement, which may
+            // run on: it is stopped as a dropped one is, its `query_id`
+            // kept and the session's turn held until it ends.
+            Err(Error::ConnectionLost(_)) => drop(running),
+            _ => running.ended(),
+        }
         let (columns, mut rows) = read?;
         let has_more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
@@ -193,7 +199,7 @@ async fn stop(http: &Http, id: &str) -> Result<()> {
     match tokio::time::timeout(STOP_TIMEOUT, killed(http, id)).await {
         Ok(Ok(true)) => Ok(()),
         _ => Err(Error::ConnectionLost(format!(
-            "a statement dropped mid-run may still run on the server ({id})"
+            "a statement dropped or cut off mid-run may still run on the server ({id})"
         ))),
     }
 }
@@ -238,7 +244,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// later cancel kills nothing.
 ///
 /// A dropped connection does not stop a query, so a statement whose
-/// future is dropped mid-run is stopped first: its `query_id` stays for a
+/// future is dropped mid-run, or whose connection is lost, is stopped
+/// first: its `query_id` stays for a
 /// [`Canceller`], and the session takes no other statement, until the
 /// server says it ended. When it cannot say so, the `query_id` stays, and
 /// the next statement stops it before it runs or fails. A kill that finds
@@ -354,11 +361,12 @@ mod tests {
 
     type Heard = Arc<Mutex<Vec<String>>>;
 
-    /// A server that never answers a statement, and answers each
-    /// `KILL QUERY` with the next of `answers` (the last one again once
-    /// they run out). Gives its port, the kills' texts and the texts of
-    /// the statements whose connections closed.
-    async fn kill_server(answers: Vec<&'static str>) -> (u16, Heard, Heard) {
+    /// A server that never answers a statement (or with `cut`, begins its
+    /// answer and closes the connection), and answers each `KILL QUERY`
+    /// with the next of `answers` (the last one again once they run out).
+    /// Gives its port, the kills' texts and the texts of the statements
+    /// whose connections closed.
+    async fn kill_server(answers: Vec<&'static str>, cut: bool) -> (u16, Heard, Heard) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let kills = Heard::default();
@@ -388,6 +396,12 @@ mod tests {
                             }
                             if request.ends_with(b"SYNC FORMAT TabSeparatedWithNames") {
                                 break;
+                            }
+                            if cut && request.ends_with(b"\r\n\r\nSELECT 1") {
+                                let begun =
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nx\nUInt8\n";
+                                let _ = socket.write_all(begun).await;
+                                return;
                             }
                         }
                         let answer = {
@@ -444,7 +458,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_statement_dropped_mid_run_is_stopped_before_the_next() {
-        let (port, kills, statements) = kill_server(vec![FINISHED]).await;
+        let (port, kills, statements) = kill_server(vec![FINISHED], false).await;
         let session = session_on(port).await;
         let id = drop_mid_run(&session).await;
 
@@ -485,11 +499,10 @@ mod tests {
     async fn a_statement_not_known_to_have_stopped_blocks_the_next_until_it_has() {
         // The kill is refused, then the server's answer is no kill's, then
         // the statement ends.
-        let (port, kills, _) = kill_server(vec![
-            CANT_CANCEL,
-            "Code: 497. Not enough privileges\n",
-            FINISHED,
-        ])
+        let (port, kills, _) = kill_server(
+            vec![CANT_CANCEL, "Code: 497. Not enough privileges\n", FINISHED],
+            false,
+        )
         .await;
         let session = session_on(port).await;
         let id = drop_mid_run(&session).await;
@@ -515,8 +528,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_statement_cut_off_mid_answer_is_stopped_before_the_next() {
+        let (port, kills, _) = kill_server(vec![FINISHED], true).await;
+        let session = session_on(port).await;
+        let error = session.select_page("SELECT 1", 1).await.unwrap_err();
+        assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
+
+        // Its `query_id` was kept for the kill, and the next statement
+        // waits for it.
+        let turn = session.one_at_a_time.lock().await;
+        let kills = kills.lock().unwrap().clone();
+        assert_eq!(kills.len(), 1, "{kills:?}");
+        assert!(
+            kills[0].contains("KILL QUERY WHERE query_id = 'tabletist-"),
+            "{kills:?}"
+        );
+        assert_eq!(session.running.lock().unwrap().clone(), None);
+        drop(turn);
+    }
+
+    #[tokio::test]
     async fn a_statement_that_was_never_there_needs_no_stopping() {
-        let (port, kills, _) = kill_server(vec![NAMES]).await;
+        let (port, kills, _) = kill_server(vec![NAMES], false).await;
         let session = session_on(port).await;
         drop_mid_run(&session).await;
         drop(session.one_at_a_time.lock().await);

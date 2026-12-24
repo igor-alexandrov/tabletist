@@ -152,6 +152,16 @@ fn may_be_empty(columns: &[ColumnMeta]) -> bool {
     !never_empty
 }
 
+/// The most of an error's message read after the line that began it: a
+/// server's message is a few lines, and one with no end would hold all it
+/// sends.
+const MAX_EXCEPTION: u64 = 64 * 1024;
+
+/// How long the rest of an error's message is waited for: the old servers
+/// end it by closing the connection, which one that stays silent and open
+/// never does.
+const EXCEPTION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The next line into `line`, without its `\n`.
 async fn next(body: &mut (impl AsyncBufRead + Unpin), line: &mut Vec<u8>) -> Result<Line> {
     line.clear();
@@ -159,8 +169,10 @@ async fn next(body: &mut (impl AsyncBufRead + Unpin), line: &mut Vec<u8>) -> Res
         Ok(0) => Ok(Line::End),
         Ok(_) if line.ends_with(b"\r\n") => {
             let mut rest = std::mem::take(line);
-            // The old servers close the connection after the message.
-            let _ = body.read_to_end(&mut rest).await;
+            // The old servers close the connection after the message. What
+            // came before a cap or the wait ran out is kept.
+            let mut message = (&mut *body).take(MAX_EXCEPTION);
+            let _ = tokio::time::timeout(EXCEPTION_WAIT, message.read_to_end(&mut rest)).await;
             Ok(Line::Exception(rest))
         }
         Ok(_) if line.last() == Some(&b'\n') => {
@@ -444,6 +456,38 @@ mod tests {
                 "Code: 395. DB::Exception: boom. (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO)"
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_whose_message_has_no_end_is_cut_short() {
+        use tokio::io::{AsyncWriteExt, BufReader};
+        let begun = "n\nUInt64\n1\n__exception__\r\nCode: 395. DB::Exception: boom.\n";
+        let expect = |error: Error| {
+            let Error::Query { code, message, .. } = error else {
+                panic!("{error:?}");
+            };
+            assert_eq!(code.as_deref(), Some("395"));
+            assert!(message.starts_with("Code: 395. DB::Exception: boom."));
+            assert!(message.len() <= MAX_EXCEPTION as usize + begun.len());
+        };
+
+        // More than the cap, and no end.
+        let endless = begun.as_bytes().chain(tokio::io::repeat(b'x'));
+        expect(
+            read_tsv(BufReader::new(endless), 10, None)
+                .await
+                .unwrap_err(),
+        );
+
+        // Silent, with the connection open: the wait ends it.
+        let (mut server, client) = tokio::io::duplex(1024);
+        server.write_all(begun.as_bytes()).await.unwrap();
+        expect(
+            read_tsv(BufReader::new(client), 10, None)
+                .await
+                .unwrap_err(),
+        );
+        drop(server);
     }
 
     #[tokio::test]
