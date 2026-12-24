@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 08:53-0500\n"
+"POT-Creation-Date: 2026-12-24 09:21-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -849,6 +849,12 @@ msgstr ""
 
 #: crates/tabletist-core/src/import.rs
 msgid "It names a host and a different address to connect to."
+msgstr ""
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Its driver settings name another host, port or database than its address "
+"does."
 msgstr ""
 
 #: crates/tabletist-core/src/import.rs

@@ -11,12 +11,12 @@
 //! libpq's default root certificate exists is asked too ([`Trust`]), since
 //! an entry that names none is checked against it.
 //!
-//! An entry is skipped, with the reason shown, when connecting as Tabletist
-//! can would go another way than the file says (a proxy, a jump host, a
-//! Unix socket, several hosts) or would check less than the file asks for
-//! (a TLS mode or a requirement Tabletist does not know). What is left out
-//! that changes nothing about the way in (a comment, a colour, a timeout)
-//! is noted on the entry instead.
+//! Tabletist skips an entry and shows the reason if it would take a
+//! different route than the file specifies (a proxy, a jump host, a Unix
+//! socket, several hosts) or perform fewer checks than the file requires (a
+//! TLS mode or a requirement Tabletist does not know). What is left out that
+//! changes nothing about the way in (a comment, a colour, a timeout) is noted
+//! on the entry instead.
 
 use std::path::{Path, PathBuf};
 
@@ -295,6 +295,9 @@ pub enum Why {
     SeveralHosts,
     /// A host name and a different address to connect to.
     HostAddress,
+    /// Driver settings that name another server or database than the
+    /// entry's address, or name it in a way that cannot be told.
+    Target,
     /// A port that is not one.
     Port(String),
     /// A database Tabletist does not open.
@@ -341,6 +344,9 @@ impl Why {
             }
             Self::SeveralHosts => msgid("It names several hosts to try in turn."),
             Self::HostAddress => msgid("It names a host and a different address to connect to."),
+            Self::Target => msgid(
+                "Its driver settings name another host, port or database than its address does.",
+            ),
             Self::Port(_) => msgid("Its port, {what}, is not a port number."),
             Self::Engine(_) => msgid("Tabletist does not open {what} databases."),
             Self::Route(_) => msgid("It connects through {what}, which Tabletist does not use."),
@@ -387,6 +393,7 @@ impl Why {
             | Self::Socket
             | Self::SeveralHosts
             | Self::HostAddress
+            | Self::Target
             | Self::JumpHosts
             | Self::NoCertificate
             | Self::Variables

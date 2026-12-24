@@ -68,15 +68,14 @@ what was last open on it.
 
 Connections you already keep in PostgreSQL's files or in another app can
 be brought in rather than typed again. **Import…** in the picker's
-header, **Import connections** on the empty picker,
-:key[Mod+Shift+I]{omarchy="`I`"} in the picker, or **File › Import
-Connections…** opens the dialog. It lists the files it found where they
+header, **Import connections** on the empty picker, or
+:key[Mod+Shift+I]{omarchy="`I`"} in the picker opens the dialog:look[, and so does **File › Import Connections…** in the menu bar on macOS and Windows]{mac win all}. It lists the files it found where they
 usually are, and **Choose a file…** opens any other. Tabletist reads:
 
 | File | Where it usually is |
 | --- | --- |
 | PostgreSQL's password file | `~/.pgpass`, or `PGPASSFILE`; `%APPDATA%\postgresql\pgpass.conf` on Windows |
-| PostgreSQL's service file | `~/.pg_service.conf`, or `PGSERVICEFILE` |
+| PostgreSQL's service file | `~/.pg_service.conf`, or `PGSERVICEFILE`; `%APPDATA%\postgresql\.pg_service.conf` on Windows |
 | A pgAdmin servers export | wherever you saved it from pgAdmin's **Tools › Import/Export Servers…** |
 | DBeaver's connections | `data-sources.json` in DBeaver's workspace, under `General/.dbeaver/` |
 
@@ -123,7 +122,9 @@ imported**:
   cannot take over: one kept inside the file, in a Java keystore, or at a
   path written with DBeaver's variables;
 - an engine Tabletist does not open, and one that takes its settings from
-  a `pg_service.conf` service (import that file instead).
+  a `pg_service.conf` service (import that file instead);
+- a PostgreSQL connection of DBeaver's whose driver properties name
+  another host, port or database than its address does.
 
 When a file names a TLS mode in two places, the stricter one is kept.
 

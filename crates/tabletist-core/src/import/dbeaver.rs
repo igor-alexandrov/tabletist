@@ -58,6 +58,54 @@ fn engine(entry: &Value) -> Result<Driver, Why> {
     }
 }
 
+/// What of a connection's address a pgJDBC setting names.
+enum Target {
+    Host,
+    Port,
+    Database,
+}
+
+impl Target {
+    fn of(key: &str) -> Option<Self> {
+        match key.to_ascii_lowercase().as_str() {
+            "host" | "pghost" => Some(Self::Host),
+            "port" | "pgport" => Some(Self::Port),
+            "dbname" | "pgdbname" => Some(Self::Database),
+            _ => None,
+        }
+    }
+}
+
+/// A host without the brackets of an IPv6 address.
+fn bare(host: &str) -> &str {
+    host.trim().trim_start_matches('[').trim_end_matches(']')
+}
+
+/// Puts the `host`, `port` and `dbname` of a pgJDBC URL's query over its
+/// address, the last of each, as pgJDBC does. One with no value, or spelled
+/// as pgJDBC does not read it, is refused rather than passed over.
+fn override_target(read: &mut jdbc::Jdbc) -> Result<(), Why> {
+    for (key, value) in &read.params {
+        let Some(target) = Target::of(key) else {
+            continue;
+        };
+        let known = matches!(
+            key.as_str(),
+            "host" | "PGHOST" | "port" | "PGPORT" | "dbname" | "PGDBNAME"
+        );
+        if !known || value.trim().is_empty() {
+            return Err(Why::Target);
+        }
+        match target {
+            Target::Host => read.host = bare(value).to_owned(),
+            Target::Port if value.contains(',') => return Err(Why::SeveralHosts),
+            Target::Port => read.port = Some(super::port(value, Driver::Postgres)?),
+            Target::Database => read.database = value.clone(),
+        }
+    }
+    Ok(())
+}
+
 /// Whether MariaDB's driver opens it, by the entry's provider, its driver
 /// or its URL.
 fn mariadb(entry: &Value, url: Option<&str>) -> bool {
@@ -87,7 +135,12 @@ fn connection(
         Some(other) => return Err(Why::Auth(other.to_owned())),
     }
     let mut notes = Vec::new();
+    let postgres = match driver {
+        Driver::Postgres => true,
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => false,
+    };
     let mut tls = Tls {
+        postgres,
         mariadb: mariadb(entry, field("url").as_deref()),
         ..Tls::default()
     };
@@ -158,7 +211,10 @@ fn connection(
                 if !same_engine(named, driver) {
                     return Err(Why::Url);
                 }
-                let read = jdbc::server(driver, rest)?;
+                let mut read = jdbc::server(driver, rest)?;
+                if postgres {
+                    override_target(&mut read)?;
+                }
                 let port = read.port.unwrap_or(driver.default_port());
                 (read.host.clone(), port, read.database.clone(), Some(read))
             };
@@ -181,9 +237,26 @@ fn connection(
             }
             if let Some(properties) = config.get("properties").and_then(Value::as_object) {
                 for (key, value) in properties {
-                    if let Some(value) = text(Some(value)) {
-                        tls.property(key, &value, &mut notes, &mut user)?;
+                    let written = match text(Some(value)) {
+                        Some(written) => written,
+                        // pgJDBC takes an empty `ssl` as turned on.
+                        None if key.eq_ignore_ascii_case("ssl") && value.is_string() => {
+                            String::new()
+                        }
+                        None => continue,
+                    };
+                    // pgJDBC keeps the address it has over a property's: one
+                    // that says otherwise is refused, not guessed at.
+                    let same = match Target::of(key).filter(|_| postgres) {
+                        Some(Target::Host) => bare(&written).eq_ignore_ascii_case(&host),
+                        Some(Target::Port) => written.parse() == Ok(port),
+                        Some(Target::Database) => written == database,
+                        None => true,
+                    };
+                    if !same {
+                        return Err(Why::Target);
                     }
+                    tls.property(key, &written, &mut notes, &mut user)?;
                 }
             }
             // Wherever it came from: a property or the URL may name it too.
@@ -359,6 +432,8 @@ fn ssh(properties: Option<&Map<String, Value>>, notes: &mut Vec<Note>) -> Result
 /// and its URL: the strictest of what they say.
 #[derive(Default)]
 struct Tls {
+    /// pgJDBC, whose settings are not the MySQL drivers'.
+    postgres: bool,
     /// MariaDB's driver, whose TLS properties are not Connector/J's.
     mariadb: bool,
     mode: Option<TlsMode>,
@@ -490,7 +565,12 @@ impl Tls {
                 let mode = tls_mode(value).ok_or_else(|| Why::TlsMode(value.to_owned()))?;
                 self.raise(mode);
             }
-            "ssl" if truth => self.ssl_on = true,
+            // pgJDBC reads `?ssl` and `?ssl=` as `ssl=true`.
+            "ssl" if truth || (self.postgres && value.is_empty()) => self.ssl_on = true,
+            // Its settings, the TLS mode perhaps, are in pg_service.conf.
+            "service" if self.postgres && !value.is_empty() => {
+                return Err(Why::Service(value.to_owned()));
+            }
             "sslfactory" if value.contains("NonValidatingFactory") => self.no_validation = true,
             "trustservercertificate" if truth => self.no_validation = true,
             // MariaDB's takes the certificate itself too.
@@ -1002,6 +1082,124 @@ mod tests {
         let found = handled("mysql", r#"{"sslMode": "REQUIRED"}"#).unwrap();
         assert_eq!(found.spec.tls, TlsMode::Require);
         assert!(!found.notes.contains(&Note::NameChecked));
+    }
+
+    /// A PostgreSQL entry whose connection is `url`, with `properties`.
+    fn by_url(url: &str, properties: &str) -> Result<Candidate, Why> {
+        one(&format!(
+            r#"{{"configurationType": "URL", "url": "{url}", "properties": {properties}}}"#
+        ))
+    }
+
+    #[test]
+    fn a_pgjdbc_urls_target_parameters_stand_over_its_address() {
+        let target = |url: &str| {
+            by_url(url, "{}").map(|found| (found.spec.host, found.spec.port, found.spec.database))
+        };
+        let at = |host: &str, port, database: &str| Ok((host.into(), port, database.into()));
+        assert_eq!(
+            target("jdbc:postgresql://old/shop?host=new&port=6432&dbname=re%20ports"),
+            at("new", 6432, "re ports")
+        );
+        assert_eq!(
+            target("jdbc:postgresql://old:5433/shop?PGHOST=a&PGHOST=[::1]"),
+            at("::1", 5433, "shop")
+        );
+        assert_eq!(
+            target("jdbc:postgresql:shop?host=new"),
+            at("new", 5432, "shop")
+        );
+        assert_eq!(
+            target("jdbc:postgresql://old:5433/shop?sslmode=require"),
+            at("old", 5433, "shop")
+        );
+        // What they name is checked as the address is.
+        for (query, why) in [
+            ("host=a,b", Why::SeveralHosts),
+            ("port=1,2", Why::SeveralHosts),
+            ("host=%2Frun%2Fpostgresql", Why::Socket),
+            ("port=none", Why::Port("none".into())),
+            ("host=%24%7Bhost%7D", Why::Variables),
+            (
+                "dbname=postgresql%3A%2F%2Fme%3Ahunter2%40h%2Fdb",
+                Why::ConnectionString,
+            ),
+            // pgJDBC does not read these as the target: never guessed at.
+            ("Host=new", Why::Target),
+            ("host", Why::Target),
+            ("dbname=", Why::Target),
+        ] {
+            let url = format!("jdbc:postgresql://old/shop?{query}");
+            assert_eq!(target(&url).unwrap_err(), why, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_property_naming_another_target_is_refused() {
+        let url = "jdbc:postgresql://db:6432/shop";
+        assert!(
+            by_url(
+                url,
+                r#"{"PGHOST": "DB", "PGPORT": 6432, "PGDBNAME": "shop"}"#
+            )
+            .is_ok()
+        );
+        for properties in [
+            r#"{"PGHOST": "other"}"#,
+            r#"{"host": "other"}"#,
+            r#"{"PGPORT": "5432"}"#,
+            r#"{"PGDBNAME": "Shop"}"#,
+        ] {
+            assert_eq!(
+                by_url(url, properties).unwrap_err(),
+                Why::Target,
+                "{properties}"
+            );
+            let manual = format!(
+                r#"{{"host": "db", "port": "6432", "database": "shop", "properties": {properties}}}"#
+            );
+            assert_eq!(one(&manual).unwrap_err(), Why::Target, "{properties}");
+        }
+    }
+
+    #[test]
+    fn a_pgjdbc_service_is_refused_with_its_name() {
+        let service = Why::Service("corp".into());
+        assert_eq!(
+            by_url("jdbc:postgresql://db/shop?service=corp", "{}").unwrap_err(),
+            service
+        );
+        assert_eq!(
+            by_url("jdbc:postgresql://db/shop", r#"{"service": "corp"}"#).unwrap_err(),
+            service
+        );
+    }
+
+    #[test]
+    fn an_empty_ssl_is_turned_on_as_pgjdbc_takes_it() {
+        let tls = |query: &str, properties: &str| {
+            by_url(&format!("jdbc:postgresql://db/shop{query}"), properties)
+                .unwrap()
+                .spec
+                .tls
+        };
+        for query in ["?ssl", "?ssl="] {
+            assert_eq!(tls(query, "{}"), TlsMode::VerifyFull, "{query}");
+        }
+        assert_eq!(tls("", r#"{"ssl": ""}"#), TlsMode::VerifyFull);
+        // Off, not set, and a mode named beside it.
+        assert_eq!(tls("?ssl=false", "{}"), TlsMode::Prefer);
+        assert_eq!(tls("", r#"{"ssl": null}"#), TlsMode::Prefer);
+        assert_eq!(tls("?ssl&sslmode=require", "{}"), TlsMode::Require);
+        assert_eq!(
+            tls("", r#"{"ssl": "", "sslmode": "require"}"#),
+            TlsMode::Require
+        );
+        // Other properties left empty are not set.
+        assert_eq!(
+            tls("", r#"{"sslmode": "", "service": ""}"#),
+            TlsMode::Prefer
+        );
     }
 
     #[test]

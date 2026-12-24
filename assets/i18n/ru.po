@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 08:53-0500\n"
+"POT-Creation-Date: 2026-12-24 09:21-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -857,6 +857,14 @@ msgstr "Не удалось прочитать URL подключения."
 msgid "Its database name is a whole connection string, which is not imported."
 msgstr ""
 "Имя базы данных содержит целую строку подключения, она не импортируется."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Its driver settings name another host, port or database than its address "
+"does."
+msgstr ""
+"Настройки его драйвера называют другой хост, порт или базу данных, чем его "
+"адрес."
 
 #: crates/tabletist-core/src/import.rs
 msgid "Its entry could not be read."
