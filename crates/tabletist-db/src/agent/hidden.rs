@@ -159,6 +159,71 @@ impl Sources {
     }
 }
 
+impl Sources {
+    /// Whether these sources keep from programs at least what `approved`
+    /// kept: every table it hid is hidden by a source here, no table is
+    /// shown that its "Only" lists left out, and every column it masked is
+    /// masked here. Compared as written, names folded as names are, and
+    /// on the safe side: what it cannot prove covered is not covered, and
+    /// an administrator's policy that could not be read covers nothing.
+    pub fn covers(&self, approved: &Sources) -> bool {
+        if self.policy_unread || approved.policy_unread {
+            return false;
+        }
+        let now: Vec<&Source> = self.each().map(|(_, source)| source).collect();
+        approved.each().all(|(_, then)| covered(&now, then))
+    }
+}
+
+/// Whether one of `now` keeps hidden and masked what `then` did, the
+/// tables by one source and the columns by any.
+fn covered(now: &[&Source], then: &Source) -> bool {
+    let tables = match &then.tables {
+        Tables::All => true,
+        Tables::AllExcept(hidden) => hidden.iter().all(|table| {
+            now.iter().any(|source| match &source.tables {
+                Tables::All => false,
+                Tables::AllExcept(names) => names.iter().any(|name| reaches(name, table)),
+                // Hidden unless the "Only" list names a table of that name
+                // in any schema: what it shows is decided by name.
+                Tables::Only(names) => !names.iter().any(|name| same(&name.name, &table.name)),
+            })
+        }),
+        Tables::Only(shown) => now.iter().any(|source| match &source.tables {
+            Tables::All | Tables::AllExcept(_) => false,
+            Tables::Only(names) => names
+                .iter()
+                .all(|name| shown.iter().any(|then| reaches(then, name))),
+        }),
+    };
+    let masked = then.masked.iter().all(|column| {
+        now.iter().any(|source| {
+            source.masked.iter().any(|now| {
+                same(&now.column, &column.column)
+                    && same(&now.table, &column.table)
+                    && wider(now.schema.as_deref(), column.schema.as_deref())
+            })
+        })
+    });
+    tables && masked
+}
+
+/// Whether entry `wide` names every table `narrow` names: the same name,
+/// in the same schema or in every schema.
+fn reaches(wide: &TableName, narrow: &TableName) -> bool {
+    same(&wide.name, &narrow.name) && wider(wide.schema.as_deref(), narrow.schema.as_deref())
+}
+
+/// Whether a schema as an entry gives it, `wide`, takes in `narrow`: none
+/// is every schema.
+fn wider(wide: Option<&str>, narrow: Option<&str>) -> bool {
+    match (wide, narrow) {
+        (None, _) => true,
+        (Some(wide), Some(narrow)) => same(wide, narrow),
+        (Some(_), None) => false,
+    }
+}
+
 /// A table as the person names it: in its schema, or by its name alone,
 /// which is that name in every schema.
 #[derive(Debug, Clone, PartialEq, Eq)]

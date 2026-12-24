@@ -17,9 +17,14 @@
 //! [`Service`].
 
 mod answer;
+pub mod contract;
 mod gateway;
 mod log;
+pub mod notes;
 pub mod operations;
+pub mod proposals;
+pub mod proposed;
+pub mod published;
 mod refusal;
 pub mod requests;
 pub mod search;
@@ -28,11 +33,13 @@ mod stop;
 pub mod wire;
 
 pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
-pub use gateway::{Failure, Gateway, Listed, Schemas, Session};
+pub use gateway::{
+    Approved, ApprovedColumn, Failure, Gateway, Level, Listed, Offered, Schemas, Session,
+};
 pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
 pub use operations::{
-    Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard, Index,
-    Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
+    Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard,
+    GuidanceInfo, Index, Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
 };
 pub use refusal::{Refused, code};
 pub use service::{

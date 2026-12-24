@@ -39,7 +39,9 @@ pub(super) struct Server {
     pub(super) on: bool,
     pub(super) connected: usize,
     pub(super) window: bool,
-    pub(super) example: Option<String>,
+    /// The first connection open to programs, and whether it is open for
+    /// its published queries alone.
+    pub(super) example: Option<(String, bool)>,
 }
 
 /// The pane, from the top of `ui` down, with `settings` as the window
@@ -64,9 +66,20 @@ pub(super) fn content(
         .show(ui, |ui| {
             status(ui, server, skin, actions);
             heading(ui, msgid("Command line"), skin);
-            command_line(ui, server.example.as_deref(), test, skin, actions);
+            let example = server.example.as_ref();
+            let example = (
+                example.map(|(name, _)| name.as_str()),
+                example.is_some_and(|(_, published)| *published),
+            );
+            command_line(ui, example, test, skin, actions);
             heading(ui, msgid("Access"), skin);
             access(ui, skin, actions);
+            ui.add_space(8.0);
+            // What this computer approved, against what the files ask.
+            let review = gettext(skin.locale, "Review programmatic access");
+            if crate::ui::widgets::button(ui, &review, skin.look).clicked() {
+                actions.push(Action::ReviewAccess);
+            }
             ui.add_space(GROUP_GAP - 4.0);
             safety(ui, skin);
             heading(ui, msgid("Legacy integrations"), skin);
@@ -265,7 +278,7 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
 /// connection.
 fn command_line(
     ui: &mut Ui,
-    example: Option<&str>,
+    (example, published): (Option<&str>, bool),
     test: &CliTest,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -287,7 +300,7 @@ fn command_line(
     );
     ui.add_space(8.0);
     // A long path is cut by the box in its middle.
-    let shown = cli_test::commands(cli_test::word(ui.ctx()), example);
+    let shown = cli_test::commands(cli_test::word(ui.ctx()), example, published);
     let mono = TextRole::MonoSecondary;
     let line = (mono.row_height(ui.ctx(), look.faces) * 1.25).round();
     let lines = shown.lines().count().max(1);
@@ -412,7 +425,7 @@ fn access(ui: &mut Ui, skin: &Skin, actions: &mut Vec<Action>) {
     let said = Text::one(
         look,
         TextRole::Secondary,
-        &skin.say(msgid("Every connection has an Agents section: Off or Read, with limits on rows and time. New connections start Off.")),
+        &skin.say(msgid("Every connection has an Agents section: Off, Published queries or Read, with limits on rows and time. New connections start Off.")),
         palette.dim,
     )
     .wrap(words)

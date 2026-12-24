@@ -51,6 +51,12 @@ pub struct Sent {
     /// Masked columns that went as name and type, as `table.column`, with
     /// the schema before it for a table outside the home schema.
     pub masked: Vec<String>,
+    /// The person's words that went with the schema, where the
+    /// connection's Ask switch is on ([`super::knowledge`]).
+    pub knowledge: Vec<super::knowledge::Item>,
+    /// Those left out whole: too long to go alone, or past
+    /// [`super::knowledge::MAX_CHARS`].
+    pub knowledge_left: Vec<super::knowledge::Told>,
 }
 
 impl std::fmt::Debug for Sent {
@@ -62,6 +68,8 @@ impl std::fmt::Debug for Sent {
             .field("names", &self.names)
             .field("left_out", &self.left_out.len())
             .field("masked", &self.masked.len())
+            .field("knowledge", &self.knowledge.len())
+            .field("knowledge_left", &self.knowledge_left.len())
             .finish()
     }
 }

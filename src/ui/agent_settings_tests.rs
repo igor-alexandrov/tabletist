@@ -697,3 +697,32 @@ fn the_settings_footer_keeps_close_in_the_narrowest_window() {
         .map(|(_, rect)| *rect);
     assert!(close.is_some_and(|rect| rect.right() <= 720.0), "{close:?}");
 }
+
+/// Settings › Agents names every level a connection may be set to,
+/// Published queries among them.
+#[test]
+fn the_agents_pane_names_every_level_of_a_connection() {
+    for look in looks() {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        on_the_pane(&mut harness, 0);
+        let tree = harness.settle();
+        // Omarchy says it in its own words, in the band under the rows.
+        let (starts, levels) = match look.terminal {
+            true => (
+                "every connection has an agents section",
+                "off, published queries or read",
+            ),
+            false => (
+                "Every connection has an Agents section",
+                "Off, Published queries or Read",
+            ),
+        };
+        let said: Vec<String> = crate::testing::labels(&tree)
+            .into_iter()
+            .filter(|label| label.starts_with(starts))
+            .collect();
+        assert_eq!(said.len(), 1, "{}: {said:?}", look.name);
+        assert!(said[0].contains(levels), "{}: {}", look.name, said[0]);
+    }
+}

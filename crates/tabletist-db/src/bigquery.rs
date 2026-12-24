@@ -25,7 +25,7 @@ use gcp_bigquery_client::model::table_field_schema::TableFieldSchema;
 use gcp_bigquery_client::model::table_row::TableRow;
 
 use crate::adapter::Adapter;
-use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Sources};
+use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Sources, Typed};
 use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
     ConnectSpec, Ddl, Dialect, Error, FilterOp, Lookup, LookupPage, MAX_LISTED, ObjectInfo,
@@ -329,30 +329,7 @@ impl Conn {
         job_id: String,
     ) -> Result<(Vec<ColumnMeta>, Vec<Vec<Value>>)> {
         let clamped = i32::try_from(limit).unwrap_or(i32::MAX);
-        let params: Vec<QueryParameter> = read
-            .params()
-            .iter()
-            .map(|param| {
-                let (kind, value) = match param {
-                    Param::Null => ("STRING", None),
-                    Param::Bool(flag) => ("BOOL", Some(flag.to_string())),
-                    Param::Int(number) => ("INT64", Some(number.to_string())),
-                    Param::Float(number) => ("FLOAT64", Some(number.to_string())),
-                    Param::Text(text) => ("STRING", Some(text.clone())),
-                };
-                QueryParameter {
-                    name: None,
-                    parameter_type: Some(QueryParameterType {
-                        r#type: kind.to_owned(),
-                        ..Default::default()
-                    }),
-                    parameter_value: Some(QueryParameterValue {
-                        value,
-                        ..Default::default()
-                    }),
-                }
-            })
-            .collect();
+        let params: Vec<QueryParameter> = read.params().iter().map(query_parameter).collect();
         let reference = self
             .insert_job(
                 job_id,
@@ -913,9 +890,69 @@ impl Adapter for Conn {
     }
 }
 
+/// A value of a checked read as BigQuery is sent it: of its type, a null
+/// too where its type is declared (`? + 1` takes a null decimal as a
+/// number); an untyped null as a STRING, as before.
+fn query_parameter(param: &Param) -> QueryParameter {
+    let (kind, value) = match param {
+        Param::Null | Param::NullOf(Typed::Text) => ("STRING", None),
+        Param::NullOf(Typed::Bool) => ("BOOL", None),
+        Param::NullOf(Typed::Int) => ("INT64", None),
+        Param::NullOf(Typed::Decimal) => ("BIGNUMERIC", None),
+        Param::NullOf(Typed::Date) => ("DATE", None),
+        Param::NullOf(Typed::Timestamp) => ("DATETIME", None),
+        Param::Bool(flag) => ("BOOL", Some(flag.to_string())),
+        Param::Int(number) => ("INT64", Some(number.to_string())),
+        Param::Float(number) => ("FLOAT64", Some(number.to_string())),
+        Param::Text(text) => ("STRING", Some(text.clone())),
+        Param::Decimal(text) => ("BIGNUMERIC", Some(text.clone())),
+        Param::Date(text) => ("DATE", Some(text.clone())),
+        Param::Timestamp(text) => ("DATETIME", Some(text.clone())),
+    };
+    QueryParameter {
+        name: None,
+        parameter_type: Some(QueryParameterType {
+            r#type: kind.to_owned(),
+            ..Default::default()
+        }),
+        parameter_value: Some(QueryParameterValue {
+            value,
+            ..Default::default()
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_null_is_sent_as_its_type() {
+        let sent = |param: Param| {
+            let parameter = query_parameter(&param);
+            let kind = parameter.parameter_type.unwrap().r#type;
+            (kind, parameter.parameter_value.unwrap().value)
+        };
+        // A null decimal is a numeric null: `? + 1` reads it as a number.
+        assert_eq!(
+            sent(Param::NullOf(Typed::Decimal)),
+            ("BIGNUMERIC".into(), None)
+        );
+        assert_eq!(sent(Param::NullOf(Typed::Int)), ("INT64".into(), None));
+        assert_eq!(sent(Param::NullOf(Typed::Date)), ("DATE".into(), None));
+        assert_eq!(
+            sent(Param::NullOf(Typed::Timestamp)),
+            ("DATETIME".into(), None)
+        );
+        assert_eq!(sent(Param::NullOf(Typed::Bool)), ("BOOL".into(), None));
+        // Text, and a null of no declared type, as before.
+        assert_eq!(sent(Param::NullOf(Typed::Text)), ("STRING".into(), None));
+        assert_eq!(sent(Param::Null), ("STRING".into(), None));
+        assert_eq!(
+            sent(Param::Decimal("1.25".into())),
+            ("BIGNUMERIC".into(), Some("1.25".into()))
+        );
+    }
     use gcp_bigquery_client::model::field_type::FieldType;
 
     fn field(kind: FieldType, mode: Option<&str>) -> TableFieldSchema {

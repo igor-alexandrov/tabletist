@@ -122,6 +122,9 @@ In the connection dialog:
 | Mod+Shift+' | Move the keyboard to the newest [export's toast](/tabletist/browsing-data/#exporting). :key[Tab] and :key[Shift+Tab] go round every toast's buttons, :key[Esc] gives the keyboard back.:look[ The Omarchy look has no such key: its status line has no buttons]{all} |
 | Mod+B | Show or hide the sidebar |
 | Mod+Alt+A | Show the Agents tab |
+| Mod+Alt+Shift+A | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| Mod+Alt+Shift+P | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | Mod+Y | Show the [History tab](/tabletist/sql-editor/#history). Not while you type in a text field, where it is redo |
 | Mod+W | Close the tab |
 | Mod+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
@@ -254,6 +257,9 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+Shift+F | Format |
 | Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
 | Mod+G | In Ask's line: What is sent? |
+| Mod+Shift+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Mod+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
+| Mod+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
 | Up, Down; Enter; Esc | In the list of Ask's **+ table**: move; add the highlighted table; close |
 | Up, Down; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
@@ -334,6 +340,8 @@ second Esc gives the keyboard back.
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger and smaller text, or back to 13: the whole window, under a dialog too |
 | `:agents` | Show the Agents tab |
 | `:agents log` | Show the Agents tab's log |
+| `:review` | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
+| `:proposals` | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
 | `:history` | Show the [History tab](/tabletist/sql-editor/#history) |
 | `:history clear` | Clear this connection's history, once you answer `y` |
 | `:keys default` | Open every key in force in your editor, as `settings.toml` spells them, commented: a file to copy lines from, written again each time and never read |
@@ -504,6 +512,8 @@ With the search open, the matches replace the start lists:
 | `s` | Settings › Agents, while access is off or no agent is here |
 | `e` | Allow agents on this connection, while their access is off |
 | `j` / `k` | Move among the agents' sessions: those here, then those elsewhere |
+| `p` | Show the changes programs proposed |
+| Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
 | `S` | Stop the selected session, wherever it works |
 | `X` | Stop every agent here, and turn this connection's access off |
 | Enter | Show the window of the connection the selected agent works on |
@@ -646,7 +656,10 @@ A save can ask you something first. Each question has its own keys:
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
 | Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes. With a suggested block showing, the `refine>` line refines it |
-| Ctrl+G | In the `ask>` line: what is sent, under it. There `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings and Esc goes back to the line |
+| Ctrl+G | In the `ask>` line: what is sent, under it. There `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings, `n` turns [your descriptions and published queries](/tabletist/sql-editor/#your-descriptions-and-published-queries) on or off for the connection, and Esc goes back to the line |
+| Ctrl+Alt+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Ctrl+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
+| Ctrl+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
 | `j` `k`; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Ctrl+N, Ctrl+P; Enter; Esc | In the `add table>` list: move; add the highlighted table; back to what is sent |
 | Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 15:24-0500\n"
+"POT-Creation-Date: 2026-12-24 08:44-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -76,15 +76,15 @@ msgid "{done} of {total} rows"
 msgstr ""
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
-#: src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
+#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs src/ui/queries.rs
 #: src/ui/settings/updates.rs
 msgid "Try again"
 msgstr ""
@@ -949,7 +949,7 @@ msgstr ""
 msgid "Sidebar"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs src/ui/proposals.rs
 msgid "Table"
 msgstr ""
 
@@ -1146,6 +1146,11 @@ msgstr ""
 msgid "Show the Agents tab"
 msgstr ""
 
+#: crates/tabletist-core/src/keymap.rs src/ui/access_review.rs
+#: src/ui/settings/agents.rs
+msgid "Review programmatic access"
+msgstr ""
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the command that tries the command line"
 msgstr ""
@@ -1172,6 +1177,19 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the log, or what agents do now"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the changes programs proposed"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid ""
+"Tick the box, approve or reject the proposed change that has the keyboard"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of what programs may propose"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -1996,6 +2014,18 @@ msgstr ""
 msgid "Format SQL or JSON"
 msgstr ""
 
+#: crates/tabletist-core/src/keymap.rs src/ui/queries.rs
+msgid "Save as query"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the saved query"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Publish the saved query"
+msgstr ""
+
 #: crates/tabletist-core/src/keymap.rs src/ui/settings/mod.rs
 msgid "Indent"
 msgstr ""
@@ -2229,6 +2259,10 @@ msgid "Forget remembered readings"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Send or stop sending your approved descriptions with Ask"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Confirm production write"
 msgstr ""
 
@@ -2328,8 +2362,9 @@ msgstr ""
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/password_prompt.rs
-#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/redis.rs
+#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
+#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
+#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
@@ -2760,6 +2795,54 @@ msgstr ""
 msgid "Give the command that prints the password."
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "The table's name {why}."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Name the table with its schema, as in public.{name}."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "{table} is listed already."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Programs may propose changes to at most {n} table."
+msgid_plural "Programs may propose changes to at most {n} tables."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Add a table programs may propose changes to, or turn proposed changes off."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Tick at least one operation for each table programs may propose changes to."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "Rows per proposal is a number from 1 to 100."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "Waiting at once is a number from 1 to 10."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "Expires after is a number of minutes from 1 to 60."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "Programs may propose changes to these tables only as the rules allow."
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/changed_sheet.rs
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Changed"
@@ -2988,6 +3071,13 @@ msgstr ""
 
 #: src/app.rs
 #, rust-format
+msgid ""
+"{names} changed again since it was shown. Look at what it asks now, then "
+"keep it."
+msgstr ""
+
+#: src/app.rs
+#, rust-format
 msgid "{agent} connected to Tabletist"
 msgstr ""
 
@@ -3058,6 +3148,39 @@ msgid "statement"
 msgid_plural "statements"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/app/approvals.rs
+msgid "Look at what programs would get, then keep it in the review."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid ""
+"Could not save the change to programmatic access. What was taken away is "
+"off; what was given is not, until it is saved."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid ""
+"Programmatic access was changed by another Tabletist. Nothing is given to "
+"programs until you review it again."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid "That change to programmatic access could not be approved."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid ""
+"The query changed since its preview. Nothing was published: preview it again."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid "Publishing needs the system keyring, which did not answer at the start."
+msgstr ""
+
+#: src/app/approvals.rs
+msgid "Another publication is being saved. Publish again once it is."
+msgstr ""
 
 #: src/app/ask.rs
 msgid "Copied the request"
@@ -3187,6 +3310,198 @@ msgstr ""
 #, rust-format
 msgid "Imported {n} connection"
 msgid_plural "Imported {n} connections"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/app/library.rs src/ui/queries_tests.rs
+#, rust-format
+msgid "{name} · revision {n} · not offered: the connection is Off for programs"
+msgstr ""
+
+#: src/app/library.rs
+#, rust-format
+msgid "{name} · revision {n}"
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"Saved as it was when you pressed Save. What you changed since is not saved "
+"yet."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Saved."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Programs' runs would take this statement."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The statement changed while it was being saved. Nothing was saved: save it "
+"again."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The statement's placeholders changed: check the parameters, then save."
+msgstr ""
+
+#: src/app/library.rs
+#, rust-format
+msgid "No placeholder uses {names}. Point a placeholder at it, or remove it."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The connection is closed."
+msgstr ""
+
+#: src/app/library.rs
+msgid "This query belongs to another connection."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The connection is no longer saved."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"This query was saved for another database than the one its connection opens. "
+"Programs, and runs from here, use the connection's own database."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The query changed since this form opened. Close it and open it again."
+msgstr ""
+
+#: src/app/library.rs
+#, rust-format
+msgid "Give this column a name with AS: {label}"
+msgstr ""
+
+#: src/app/library.rs
+msgid "The query was not deleted: its publication could not be withdrawn."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"Not deleted: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"Not saved: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Save the query before you publish it."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"Programs cannot use this connection: its policy or its target does not read."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The query changed since this review opened. Close it and open it again."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"What programs get of this connection changed since this review opened. Close "
+"it and open it again."
+msgstr ""
+
+#: src/app/library.rs src/ui/queries.rs
+msgid "Preview it as programs first."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The query changed since the preview. Preview it again."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The connection changed since the preview. Preview it again."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"What programs may do on this connection changed since the preview. Preview "
+"it again."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Nothing was published."
+msgstr ""
+
+#: src/app/library.rs
+msgid "This connection runs no SQL."
+msgstr ""
+
+#: src/app/library.rs
+#, rust-format
+msgid "Programs' runs would refuse this statement: {why}"
+msgstr ""
+
+#: src/app/library.rs
+msgid "A saved query cannot be an EXPLAIN."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"What programs may not read of this connection cannot be kept on its engine, "
+"so programs read nothing of it."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"This connection asks for its password each time, and a saved query runs on a "
+"session of its own, which has none. Keep its password in the keyring to run "
+"it here."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The keyring has no password for this connection. Save its password again, "
+"then run it."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The system keyring did not give this connection's password: it may be "
+"locked. Unlock it, then run the query again."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Could not open the connection."
+msgstr ""
+
+#: src/app/library.rs
+msgid "Cancelled."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The query took longer than its time limit."
+msgstr ""
+
+#: src/app/library.rs
+msgid "The database refused or failed the query."
+msgstr ""
+
+#: src/app/notes.rs
+msgid "Guidance"
+msgstr ""
+
+#: src/app/notes.rs
+msgid "The description is no longer there: nothing was shared."
+msgstr ""
+
+#: src/app/proposals.rs
+#, rust-format
+msgid "Approved a proposed change ({n} row)"
+msgid_plural "Approved a proposed change ({n} rows)"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -3450,8 +3765,8 @@ msgid "License"
 msgstr ""
 
 #: src/ui/about.rs src/ui/connect_dialog/sheet.rs src/ui/help.rs
-#: src/ui/object_tabs.rs src/ui/redis.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/object_tabs.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "Close"
 msgstr ""
 
@@ -3459,8 +3774,163 @@ msgstr ""
 msgid "Font licenses"
 msgstr ""
 
+#: src/ui/access_review.rs
+msgid ""
+"a file named by a relative path, which programs are never given: give its "
+"full path"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "password from the keyring"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "password asked each time"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "password from a command"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "no saved connection"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "attaches {name}: {target}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "through SSH {host}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH key file from the SSH config"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "SSH key file {path}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH agent"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/connect_dialog/mod.rs src/ui/picker.rs
+msgid "SSH password"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret from the keyring"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret asked each time"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret from a command"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "every table but {tables}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{n} row, {secs} s"
+msgid_plural "{n} rows, {secs} s"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{name} · Proposed changes"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Review…"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Programs may propose changes only once you confirm them here."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Needs its own confirmation: Keep all does not keep it."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Nothing is waiting for your approval."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid ""
+"Tabletist's files give programs more than this computer approved. Until you "
+"keep it, programs get none of it."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Programmatic access is turned on."
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs
+msgid "Read"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs src/ui/workspace.rs
+msgid "Published queries"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/mod.rs src/ui/settings/mod.rs
+#: src/ui/settings/sheet.rs
+msgid "Keep"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Approved: {target}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Now: {target}"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Hidden: {tables}"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Masked: {columns}"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/settings/updates.rs
+msgid "Later"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Turn off"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Keep all"
+msgstr ""
+
 #: src/ui/agent_access.rs src/ui/settings/mod.rs src/ui/settings/terminal.rs
 msgid "off"
+msgstr ""
+
+#: src/ui/agent_access.rs
+msgid "published queries"
 msgstr ""
 
 #: src/ui/agent_access.rs
@@ -3484,10 +3954,6 @@ msgstr ""
 msgid "Copied the command"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/picker.rs
-msgid "Read"
-msgstr ""
-
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
 #: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
@@ -3497,6 +3963,15 @@ msgstr ""
 
 #: src/ui/agents.rs
 msgid "Stop agents here"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Proposals"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Proposals ({n})"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -3571,6 +4046,14 @@ msgstr ""
 #: src/ui/agents.rs
 #, rust-format
 msgid "No agents connected to {connection}"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents run the queries you published on this database "
+"with the tabletist command line, and nothing else. Try this in a terminal, "
+"then ask your agent about {name}."
 msgstr ""
 
 #: src/ui/agents.rs
@@ -3735,7 +4218,7 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
 msgid "Connection"
 msgstr ""
 
@@ -3804,7 +4287,7 @@ msgid "Searched for"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
-#: src/ui/quick_open.rs src/ui/start.rs
+#: src/ui/propose_confirm.rs src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr ""
 
@@ -3859,7 +4342,7 @@ msgstr[1] ""
 msgid "Returned"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/propose_confirm.rs
 msgid "Masked"
 msgstr ""
 
@@ -4068,6 +4551,12 @@ msgid "The tables' schema could not be read."
 msgstr ""
 
 #: src/ui/ask.rs
+msgid ""
+"What Ask may send changed while the request waited, so nothing was sent. "
+"Send it again to send what is allowed now."
+msgstr ""
+
+#: src/ui/ask.rs
 #, rust-format
 msgid "writing… {esc} cancel"
 msgstr ""
@@ -4162,6 +4651,10 @@ msgstr ""
 msgid "Forget"
 msgstr ""
 
+#: src/ui/ask.rs
+msgid "Send my approved descriptions and published queries with Ask"
+msgstr ""
+
 #. Translators: {model} is the AI model's name, such as
 #. claude-opus-5-5.
 #: src/ui/ask.rs
@@ -4190,6 +4683,14 @@ msgid "the editor's script · {n} line"
 msgid_plural "the editor's script · {n} lines"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/ask.rs
+msgid "The saved query's SQL · never"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "the saved query's sql · never"
+msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4269,6 +4770,58 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid "rows, column stats, results, credentials, host · never"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · off"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · off"
+msgstr ""
+
+#. Translators: marks a description or a query description cut to fit
+#. what one request sends: orders (cut).
+#: src/ui/ask.rs
+msgid "cut"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Your description: {items}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "your description: {items}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Published query: {items} · no SQL"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "published query: {items} · no sql"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Left out, too long to send: {items}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "left out, too long to send: {items}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · none bear on this request"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · none bear on this request"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -4456,6 +5009,14 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid "forget readings"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "stop sending descriptions"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "send descriptions"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -5135,11 +5696,6 @@ msgid ""
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "The table's name {why}."
-msgstr ""
-
-#: src/ui/connect_dialog/agents.rs
 msgid "not in this database"
 msgstr ""
 
@@ -5150,6 +5706,10 @@ msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Read · agents can query the files, never change them"
+msgstr ""
+
+#: src/ui/connect_dialog/agents.rs
+msgid "Published queries · programs run only the queries you published"
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
@@ -5417,10 +5977,6 @@ msgstr ""
 msgid "Choose a CA certificate"
 msgstr ""
 
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
-msgid "SSH password"
-msgstr ""
-
 #: src/ui/connect_dialog/mod.rs
 msgid "Passphrase"
 msgstr ""
@@ -5519,6 +6075,61 @@ msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Proposed changes"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs src/ui/propose_confirm.rs
+msgid "Let programs propose changes to these tables"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs src/ui/file_list.rs src/ui/notes.rs
+#: src/ui/queries.rs src/ui/settings/assistant.rs
+msgid "Remove"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid "Remove {table}"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Add table"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "schema.table"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Table programs may propose changes to"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Rows per proposal"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Waiting at once"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Expires after, minutes"
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid ""
+"The file asks for {seconds} s: saved as it is unless the minutes are changed."
+msgstr ""
+
+#: src/ui/connect_dialog/proposals.rs
+msgid ""
+"Programs only propose: you approve each change in the connection's Agents "
+"tab. Saving asks you to confirm these tables and limits, and turning this "
+"off takes them back at once."
+msgstr ""
 
 #: src/ui/connect_dialog/reading.rs
 msgid "Defaults for every CSV in this connection"
@@ -5729,7 +6340,8 @@ msgid "Port"
 msgstr ""
 
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
+#: src/ui/workspace.rs
 msgid "Database"
 msgstr ""
 
@@ -5825,7 +6437,7 @@ msgstr ""
 msgid "Only matching"
 msgstr ""
 
-#: src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/queries.rs
 msgid "Parameters"
 msgstr ""
 
@@ -5857,7 +6469,7 @@ msgid "Type"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/structure.rs
+#: src/ui/import_dialog.rs src/ui/queries.rs src/ui/structure.rs
 msgid "Name"
 msgstr ""
 
@@ -5867,7 +6479,8 @@ msgid "Group"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/settings/terminal.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/propose_confirm.rs
+#: src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr ""
 
@@ -5950,7 +6563,8 @@ msgid ""
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/pending_bar.rs src/ui/write_prompts.rs
+#: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
+#: src/ui/write_prompts.rs
 msgid "Save"
 msgstr ""
 
@@ -5963,8 +6577,8 @@ msgstr ""
 msgid "Test"
 msgstr ""
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/row_panel.rs
-#: src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr ""
 
@@ -7139,7 +7753,8 @@ msgstr ""
 msgid "Format"
 msgstr ""
 
-#: src/ui/export.rs src/ui/label_chooser.rs src/ui/structure.rs
+#: src/ui/export.rs src/ui/label_chooser.rs src/ui/queries.rs
+#: src/ui/structure.rs
 msgid "Columns"
 msgstr ""
 
@@ -7600,10 +8215,6 @@ msgstr ""
 msgid "missing"
 msgstr ""
 
-#: src/ui/file_list.rs src/ui/settings/assistant.rs
-msgid "Remove"
-msgstr ""
-
 #: src/ui/filter_bar.rs
 msgid "contains"
 msgstr ""
@@ -7919,7 +8530,7 @@ msgstr ""
 msgid "one transaction"
 msgstr ""
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/propose_confirm.rs
 msgid "none"
 msgstr ""
 
@@ -8007,7 +8618,7 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/proposals.rs
 msgid "Saved"
 msgstr ""
 
@@ -8509,10 +9120,6 @@ msgstr ""
 msgid "Automatic and No label work now"
 msgstr ""
 
-#: src/ui/mod.rs src/ui/settings/mod.rs src/ui/settings/sheet.rs
-msgid "Keep"
-msgstr ""
-
 #: src/ui/mod.rs
 msgid "Put back"
 msgstr ""
@@ -8523,12 +9130,27 @@ msgstr ""
 
 #: src/ui/mod.rs
 #, rust-format
+msgid "programs may run the published queries of {name}"
+msgstr ""
+
+#: src/ui/mod.rs
+#, rust-format
 msgid "agents may read {name}"
 msgstr ""
 
 #: src/ui/mod.rs
 #, rust-format
 msgid "agents may read more of {name}"
+msgstr ""
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "{name} reaches another database or server"
+msgstr ""
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "programs may take more rows or time on {name}"
 msgstr ""
 
 #: src/ui/mod.rs
@@ -8563,6 +9185,154 @@ msgstr ""
 #: src/ui/not_allowed.rs src/ui/partial.rs
 msgid "Open Privacy & Security"
 msgstr ""
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}"
+msgstr ""
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}.{column}"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "Edit guidance"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "Add guidance"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"A business definition or a way to join tables. Name each table or column it "
+"is about, as schema.table or schema.table.column, one a line."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"What it holds, in your words. Kept on this computer; private until you share "
+"it."
+msgstr ""
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Title"
+msgstr ""
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Description"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "About"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "What programs may use is still being read. Share it in a moment."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"Programs cannot be given this connection, so nothing of it can be shared."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"This table is in another database than the one this connection opens for "
+"programs, so it cannot be shared."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "Reading the columns of the tables it names…"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "A column it names is not in its table. Edit it, then share it."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"A connection this one attaches is no longer saved. Attach it again or remove "
+"it, then share."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"This connection changed since this tab opened it. Close the tab and open the "
+"connection again, then share."
+msgstr ""
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "Share {name}"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"This changed since you opened it. Look at it again, then save: what it shows "
+"now is what is shared."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "Exactly these words are shared:"
+msgstr ""
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "About {objects}"
+msgstr ""
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Only while these stay as they are now: {columns}"
+msgstr ""
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Programs, in tabletist describe on {connection}"
+msgstr ""
+
+#: src/ui/notes.rs src/ui/sql_editor.rs
+msgid "Ask"
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with programs: not shared. Tick it to share "
+"these words."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with Ask: not shared. Tick it to share these "
+"words."
+msgstr ""
+
+#: src/ui/notes.rs
+#, rust-format
+msgid ""
+"Programs get descriptions only of a connection open to them at Read. Until "
+"{connection} is, nothing is sent."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"Never sent: a description of a hidden table, of a masked column or of a "
+"table that masks one or reads one, or of a table or column that changed "
+"since you shared it."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid "Save sharing"
+msgstr ""
+
+#: src/ui/object_tabs.rs
+#, rust-format
+msgid "Agents ({n} waiting)"
+msgid_plural "Agents ({n} waiting)"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/object_tabs.rs
 msgid "Show or hide the sidebar"
@@ -8955,7 +9725,7 @@ msgstr[1] ""
 msgid "written {what}"
 msgstr ""
 
-#: src/ui/pending_bar.rs
+#: src/ui/pending_bar.rs src/ui/proposals.rs
 msgid "Saving…"
 msgstr ""
 
@@ -9071,8 +9841,8 @@ msgstr ""
 msgid "duplicate"
 msgstr ""
 
-#: src/ui/picker.rs src/ui/row_panel.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/row_panel.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "delete"
 msgstr ""
 
@@ -9165,7 +9935,7 @@ msgstr ""
 msgid "Open another"
 msgstr ""
 
-#: src/ui/picker.rs
+#: src/ui/picker.rs src/ui/structure.rs
 msgid "Edit…"
 msgstr ""
 
@@ -9527,7 +10297,7 @@ msgstr ""
 msgid "Rows (est.)"
 msgstr ""
 
-#: src/ui/plan_view.rs
+#: src/ui/plan_view.rs src/ui/proposals.rs
 msgid "Operation"
 msgstr ""
 
@@ -9703,6 +10473,759 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Plan view"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row in {table}"
+msgid_plural "Update {n} rows in {table}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row into {table}"
+msgid_plural "Insert {n} rows into {table}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row from {table}"
+msgid_plural "Delete {n} rows from {table}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Waits for you · {n} min left"
+msgid_plural "Waits for you · {n} min left"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+msgid "Committing…"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Rejected"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Expired"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Revoked"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Not saved: changed since"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Not saved: failed"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "May have been saved"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”, in "
+"the project “{project}”: Tabletist cannot check either."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”: "
+"Tabletist cannot check this."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Sent by a program through the command line."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "No proposed changes"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"When a program proposes a change with tabletist propose, it waits here for "
+"you. Nothing is written until you approve it here."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Nothing of it is written now. The program can check its outcome, or propose "
+"it again."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "All proposals"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Where it writes"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Engine"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Writes as"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "the file's owner (SQLite has no roles)"
+msgstr ""
+
+#: src/ui/proposals.rs src/ui/sidebar.rs
+msgid "Schema"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+msgid "From"
+msgstr ""
+
+#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
+msgid "Status"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Reading the proposal…"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Its rows and statements are no longer kept: only what came of it."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Reason, in the program's words"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Rows: {n} row, before and after"
+msgid_plural "Rows: {n} rows, before and after"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{n} value changes."
+msgid_plural "{n} values change."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, updated"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, deleted"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column} (key)"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  →  changes to  {after}"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {value}  (unchanged)"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "What will run, in one transaction"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Each statement as Tabletist will send it, each placeholder with the value "
+"bound to it. Nothing is written into the SQL."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Opens the transaction"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Holds the table"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Checks the table is the one reviewed"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Reads the rows again, to compare"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Writes a row"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Reads the row back, to compare"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Every name and value is shown whole. A hidden character is written as "
+"\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
+"name that is not plain letters is in double quotes."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "As sent: a structured change"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, set {changes}"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "I have checked the {n} row above"
+msgid_plural "I have checked the {n} rows above"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+msgid "Approve and save"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Tick the box first"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Approve waits a moment after the review changes"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Reject"
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Saving… It can still be stopped before it commits, by turning programmatic "
+"access off."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Committing… Nothing stops it now."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Saved: {n} row written."
+msgid_plural "Saved: {n} rows written."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/proposals.rs
+msgid "Rejected. Nothing was written."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Expired before it was saved. Nothing was written."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"Revoked: what programs may do on this connection changed. Nothing was "
+"written."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Not saved: the rows or the table changed since the review ({code}). "
+"Everything was rolled back. Nothing overwrites what changed: the program can "
+"propose it again."
+msgstr ""
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Not saved ({code}). Nothing was written."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"No answer came to COMMIT: the change may have been written. Tabletist does "
+"not send it again. Read the table to know."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "This proposal can no longer be answered as shown."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "It expired before it was approved."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "It was revoked: what programs may do here changed."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid "Too many writes are under way. Approve it again in a moment."
+msgstr ""
+
+#: src/ui/propose_confirm.rs src/ui/sql_complete.rs
+msgid "insert"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "update"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid "{table}: {operations}"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {size} KB a proposal, {pending} waiting at once, "
+"each expiring after {minutes} min"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, "
+"each expiring after {seconds} s"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Yes: the connection is not read-only"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "No: the connection is read-only"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Writable"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Hidden"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Limits"
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"Programs may then propose changes to {name}. Nothing is written until you "
+"approve each one in its Agents tab; programs never write by themselves."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Proposed changes need the system keyring, which did not answer at the start. "
+"Nothing is kept."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Programs may not read this connection with your approval, so they cannot "
+"propose changes to it."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"This connection is read-only or labelled production: programs cannot propose "
+"changes to it."
+msgstr ""
+
+#: src/ui/propose_confirm.rs
+msgid "Let programs propose"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Draft"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Published · revision {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Changed since publishing"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Validate"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Details…"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Run…"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Review changes…"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Publish…"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Duplicate…"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Delete…"
+msgstr ""
+
+#: src/ui/queries.rs src/ui/workspace.rs
+msgid "Unpublish"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Queries"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Choices: {choices}"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} → {name}"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Remove parameter {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"A placeholder uses it. Point the placeholder at another parameter first."
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Name of parameter {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Type of parameter {n}"
+msgstr ""
+
+#: src/ui/queries.rs src/ui/structure.rs
+msgid "Nullable"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n} may be null"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Description of parameter {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"No placeholder uses it: it is not saved until one does, or it is removed."
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Duplicate query"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Query details"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Add parameter"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Placeholders"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} →"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Save query"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Null"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Running…"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{n} row shown, more were cut"
+msgid_plural "{n} rows shown, more were cut"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Run {name}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Cancel run"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Run query"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Review changes to {name}"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Publish {name}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Programs can't use this until the connection is set to Published queries or "
+"Read."
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Programs: published queries"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Programs: read"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Which parameter each placeholder takes, for you to check:"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Programs will see:"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type}, may be null)"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type})"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "The preview shows them, as programs will get them."
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Ask, where it is turned on for this connection, is given the same but the "
+"columns."
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Preview as programs"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Publish"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "This query was changed somewhere else"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid ""
+"Since you opened it, it was changed somewhere else, and the library did not "
+"read again to show how: {error}"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Delete it as it is now, or keep theirs?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Keep yours over it, or take theirs?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, it was deleted somewhere else. Keep yours as a new "
+"query, or let it go?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Delete it"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Keep theirs"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Keep mine"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Take theirs"
+msgstr ""
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Delete {name}?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Its publication is withdrawn first: programs can no longer run it."
 msgstr ""
 
 #: src/ui/quick_open.rs
@@ -10559,8 +12082,8 @@ msgstr ""
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off or Read, with limits on rows and "
-"time. New connections start Off."
+"Every connection has an Agents section: Off, Published queries or Read, with "
+"limits on rows and time. New connections start Off."
 msgstr ""
 
 #: src/ui/settings/agents.rs
@@ -12029,10 +13552,6 @@ msgstr ""
 msgid "system monospace"
 msgstr ""
 
-#: src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr ""
-
 #: src/ui/settings/terminal.rs
 msgid "Set for each connection"
 msgstr ""
@@ -12090,6 +13609,12 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "copy agent instructions"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid ""
+"every connection has an agents section: off, published queries or read, with "
+"limits on rows and time; new connections start off"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -12621,10 +14146,6 @@ msgid "Restart now"
 msgstr ""
 
 #: src/ui/settings/updates.rs
-msgid "Later"
-msgstr ""
-
-#: src/ui/settings/updates.rs
 msgid "Restart when done"
 msgstr ""
 
@@ -12762,15 +14283,18 @@ msgid "None connected"
 msgstr ""
 
 #: src/ui/sidebar.rs
+#, rust-format
+msgid "{n} waiting"
+msgid_plural "{n} waiting"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/sidebar.rs
 msgid "SQL Editor"
 msgstr ""
 
 #: src/ui/sidebar.rs
 msgid "Open a new SQL editor"
-msgstr ""
-
-#: src/ui/sidebar.rs
-msgid "Schema"
 msgstr ""
 
 #: src/ui/sidebar.rs
@@ -12827,10 +14351,6 @@ msgstr ""
 
 #: src/ui/sql_complete.rs src/ui/workspace.rs
 msgid "complete"
-msgstr ""
-
-#: src/ui/sql_complete.rs
-msgid "insert"
 msgstr ""
 
 #: src/ui/sql_editor.rs
@@ -12909,10 +14429,6 @@ msgstr ""
 
 #: src/ui/sql_editor.rs
 msgid "Run"
-msgstr ""
-
-#: src/ui/sql_editor.rs
-msgid "Ask"
 msgstr ""
 
 #: src/ui/sql_editor.rs
@@ -13385,10 +14901,6 @@ msgid "{column} cannot be the label ({reason})"
 msgstr ""
 
 #: src/ui/structure.rs
-msgid "Nullable"
-msgstr ""
-
-#: src/ui/structure.rs
 msgid "Key"
 msgstr ""
 
@@ -13454,6 +14966,87 @@ msgstr ""
 
 #: src/ui/structure.rs
 msgid "Read with"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Shared with programs"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with programs: not shared"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Shared with Ask"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with Ask: not shared"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Private"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Not in the table now: never sent"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Share…"
+msgstr ""
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "Edit {name}"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Descriptions"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid ""
+"Your own words about this table, kept on this computer. Private until you "
+"share them with programs or Ask."
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "the table's description"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "No description of this table."
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Describe table…"
+msgstr ""
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the description of {column}"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Describe a column from its menu."
+msgstr ""
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the guidance {title}"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Add guidance…"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Add guidance about this table"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid "Describe column…"
 msgstr ""
 
 #: src/ui/structure.rs
@@ -13532,6 +15125,11 @@ msgstr ""
 
 #: src/ui/totals.rs
 msgid "Click to copy"
+msgstr ""
+
+#: src/ui/workspace.rs
+#, rust-format
+msgid "Unpublish {query}"
 msgstr ""
 
 #: src/ui/workspace.rs

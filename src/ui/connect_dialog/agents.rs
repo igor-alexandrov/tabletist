@@ -1,8 +1,8 @@
 //! The connection editor's Agents part: what agents may do on the
-//! connection (Off or Read), the tables they may not read, the columns
-//! whose values they get masked, how many rows an answer holds, and how
-//! long a statement may run. The boards' rows but the third level, which
-//! comes with writes. A Files connection keeps no hidden tables and no
+//! connection (Off, Published queries or Read), the tables they may not
+//! read, the columns whose values they get masked, how many rows an
+//! answer holds, and how long a statement may run. The boards' rows but
+//! the third level, which comes with writes. A Files connection keeps no hidden tables and no
 //! masked columns: its part has the access, the rows and the timeout.
 
 use egui::{Align, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
@@ -20,8 +20,9 @@ use crate::ui::disclosure::{self, Section};
 use crate::ui::widgets::{self, ButtonSpec};
 
 /// The levels, as the switch says them.
-const LEVELS: [(AgentAccess, Msgid); 2] = [
+const LEVELS: [(AgentAccess, Msgid); 3] = [
     (AgentAccess::Off, msgid("Off")),
+    (AgentAccess::Published, msgid("Published queries")),
     (AgentAccess::Read, msgid("Read")),
 ];
 
@@ -97,7 +98,7 @@ fn guards_tables(form: &ConnectionForm) -> bool {
 fn left_out(form: &ConnectionForm, skin: &Skin) -> Vec<String> {
     match form.agents.access {
         AgentAccess::Off => return Vec::new(),
-        AgentAccess::Read => {}
+        AgentAccess::Published | AgentAccess::Read => {}
     }
     form.agents_left_out
         .iter()
@@ -988,6 +989,9 @@ pub(super) fn sheet(
 fn closed_summary(form: &ConnectionForm) -> Msgid {
     match form.agents.access {
         AgentAccess::Read => msgid("Read · agents can query the files, never change them"),
+        AgentAccess::Published => {
+            msgid("Published queries · programs run only the queries you published")
+        }
         AgentAccess::Off => msgid("Off · agents can't reach this connection"),
     }
 }
@@ -1059,6 +1063,10 @@ fn sheet_rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
     for line in left_out(form, skin) {
         ui.add_space(4.0);
         sentence(ui, small, &line, skin);
+    }
+    if super::proposals::shows(form) {
+        ui.add_space(12.0);
+        super::proposals::rows(ui, form, skin);
     }
 }
 
@@ -1145,6 +1153,10 @@ fn terminal_rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &
     sentence(ui, TextRole::OSecondary, &said, skin);
     for line in left_out(form, skin) {
         sentence(ui, TextRole::OSecondary, &line, skin);
+    }
+    if super::proposals::shows(form) {
+        ui.add_space(8.0);
+        super::proposals::rows(ui, form, skin);
     }
 }
 

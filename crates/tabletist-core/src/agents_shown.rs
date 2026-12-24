@@ -66,11 +66,81 @@ pub enum Raised {
         id: ConnectionId,
         to: Vec<ColumnName>,
     },
+    /// A connection reaches another target than was approved: another
+    /// host, database, file, route, credential or attachment.
+    Target { id: ConnectionId },
+    /// A connection gives more rows, or more time, than was approved.
+    Limits {
+        id: ConnectionId,
+        rows: u32,
+        timeout_secs: u32,
+    },
+}
+
+impl Raised {
+    /// The connection it is of; `None` for the server.
+    pub fn connection(&self) -> Option<&ConnectionId> {
+        match self {
+            Self::Server => None,
+            Self::Access { id, .. }
+            | Self::Tables { id, .. }
+            | Self::Masked { id, .. }
+            | Self::Target { id }
+            | Self::Limits { id, .. } => Some(id),
+        }
+    }
 }
 
 impl Shown {
+    /// Read by older versions only: this one writes it from the verified
+    /// approvals ([`Self::of_record`]) and never takes it as an approval.
     pub fn load(path: &Path) -> Self {
         crate::util::load_json(path)
+    }
+
+    /// What `record` approves, as the held-changes checks read it.
+    pub fn of_record(record: &crate::approvals::Record) -> Self {
+        use crate::approvals::Level;
+        let mut shown = Self {
+            enabled: record.server,
+            ..Self::default()
+        };
+        for (id, granted) in &record.connections {
+            match granted.level {
+                Level::Read => {
+                    shown.access.insert(id.clone(), AgentAccess::Read);
+                }
+                Level::Published => {
+                    shown.access.insert(id.clone(), AgentAccess::Published);
+                }
+                Level::Off => {}
+            }
+            let person = &granted.guards.person;
+            match person.tables.as_str() {
+                "all_except" if !person.list.is_empty() => {
+                    shown
+                        .tables
+                        .insert(id.clone(), ShownTables::Hidden(person.list.clone()));
+                }
+                "only" => {
+                    shown
+                        .tables
+                        .insert(id.clone(), ShownTables::Only(person.list.clone()));
+                }
+                // An unknown word hides every table, as an entry that does
+                // not read does.
+                "all" | "all_except" => {}
+                _ => {
+                    shown
+                        .tables
+                        .insert(id.clone(), ShownTables::Hidden(vec!["\"".into()]));
+                }
+            }
+            if !person.masked.is_empty() {
+                shown.masked.insert(id.clone(), person.masked.clone());
+            }
+        }
+        shown
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -206,6 +276,8 @@ impl Shown {
                 Raised::Access { id, to } => self.set(id, *to),
                 Raised::Tables { id, to } => self.set_tables(id, to),
                 Raised::Masked { id, to } => self.set_masked(id, to),
+                // Not kept here: the approvals hold them.
+                Raised::Target { .. } | Raised::Limits { .. } => {}
             }
         }
     }
@@ -244,7 +316,7 @@ impl Shown {
             AgentAccess::Off => {
                 self.access.remove(&id.0);
             }
-            AgentAccess::Read => {
+            AgentAccess::Published | AgentAccess::Read => {
                 self.access.insert(id.0.clone(), access);
             }
         }

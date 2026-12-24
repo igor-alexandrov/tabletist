@@ -31,11 +31,23 @@ use crate::util::toml_string;
 /// connections a Files connection attaches (`[[connections.attach]]`), 11
 /// a password a command prints (`password = "command"`,
 /// `password_command`), and 12 Redis connections (`[connections.redis]`).
+/// 13 the level that offers programs only the published queries
+/// (`access = "published"`), which an older Tabletist would read as no
+/// level it knows and refuse the file for, as it should. 14 what programs
+/// may propose on a connection (`propose`, and its `propose_*` limits):
+/// an older Tabletist refuses the key, and a file of an older version that
+/// holds it is refused here, since that version never wrote it.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 12;
+pub(super) const VERSION: u32 = 14;
+
+/// The version that has the Published level and no proposals.
+const PUBLISHED_VERSION: u32 = 13;
+
+/// The version that has Redis connections and no Published level.
+const REDIS_VERSION: u32 = 12;
 
 /// The version that has a password command and no Redis connection.
 const COMMAND_VERSION: u32 = 11;
@@ -416,6 +428,13 @@ struct AgentsTable {
     only: Option<Vec<String>>,
     /// The columns whose values agents get masked.
     masked: Option<Vec<String>>,
+    /// The tables programs may propose changes to, and the operations on
+    /// each.
+    propose: Option<Vec<crate::proposals::AllowedTable>>,
+    propose_rows: Option<u32>,
+    propose_bytes: Option<u32>,
+    propose_pending: Option<u32>,
+    propose_expiry_secs: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -498,6 +517,19 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
             )));
         }
         connections.push(connection);
+    }
+    // A version before proposals never wrote them: a file that says one
+    // and holds them is not what it says.
+    if file.version < VERSION
+        && connections
+            .iter()
+            .any(|connection| connection.agents.proposals.is_some())
+    {
+        return Err(whole(format!(
+            "it says version {}, which has no `propose`; a file that lets programs propose \
+             changes is version {VERSION}",
+            file.version
+        )));
     }
     Ok(Read { connections, named })
 }
@@ -583,6 +615,19 @@ impl Entry {
                 ));
             }
         };
+        // Only the engines that take proposals are asked for them.
+        if agents.proposals.is_some() {
+            match self.driver {
+                Driver::Postgres | Driver::MySql | Driver::Sqlite => {}
+                Driver::BigQuery | Driver::Files | Driver::Redis => {
+                    return Err(format!(
+                        "connection {:?}: this type of connection takes no proposals; remove \
+                         `propose` from its [connections.agents] table",
+                        self.name
+                    ));
+                }
+            }
+        }
         // A Files connection keeps neither: nothing could hold a statement
         // to them, and the dialog has no control to take them off.
         let guards = agents.tables.hides_anything() || !agents.masked.is_empty();
@@ -804,7 +849,38 @@ impl AgentsTable {
             (None, Some(only)) => Tables::Only(entries::<TableName>(connection, "only", only)?),
             (None, None) => Tables::All,
         };
+        let limits = [
+            self.propose_rows,
+            self.propose_bytes,
+            self.propose_pending,
+            self.propose_expiry_secs,
+        ];
+        let proposals = match self.propose {
+            Some(tables) => {
+                let starts = crate::proposals::Limits::default();
+                let proposals = crate::proposals::Proposals {
+                    tables,
+                    limits: crate::proposals::Limits {
+                        rows: self.propose_rows.unwrap_or(starts.rows),
+                        bytes: self.propose_bytes.unwrap_or(starts.bytes),
+                        pending: self.propose_pending.unwrap_or(starts.pending),
+                        expiry_secs: self.propose_expiry_secs.unwrap_or(starts.expiry_secs),
+                    },
+                };
+                proposals.check().map_err(|why| {
+                    format!("connection {connection:?}: agents' `propose`: {why}")
+                })?;
+                Some(proposals)
+            }
+            None if limits.iter().any(Option::is_some) => {
+                return Err(format!(
+                    "connection {connection:?}: agents have `propose_*` limits and no `propose`"
+                ));
+            }
+            None => None,
+        };
         let agents = Agents {
+            proposals,
             access: self.access,
             rows: self.rows.unwrap_or(starts.rows),
             timeout_secs: self.timeout_secs.unwrap_or(starts.timeout_secs),
@@ -1027,8 +1103,17 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
             false
         }
     });
+    let published = connections.iter().any(|saved| match saved.agents.access {
+        AgentAccess::Published => true,
+        AgentAccess::Off | AgentAccess::Read => false,
+    });
+    let proposals = connections
+        .iter()
+        .any(|saved| saved.agents.proposals.is_some());
     let version = [
-        (redis, VERSION),
+        (proposals, VERSION),
+        (published, PUBLISHED_VERSION),
+        (redis, REDIS_VERSION),
         (commands, COMMAND_VERSION),
         (attaches, ATTACH_VERSION),
         (groups, GROUPS_VERSION),
@@ -1155,6 +1240,13 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
             if !connection.agents.masked.is_empty() {
                 lines.bare("masked", entries(&connection.agents.masked));
             }
+            if let Some(proposals) = &connection.agents.proposals {
+                lines.bare("propose", proposed_tables(&proposals.tables));
+                lines.bare("propose_rows", proposals.limits.rows);
+                lines.bare("propose_bytes", proposals.limits.bytes);
+                lines.bare("propose_pending", proposals.limits.pending);
+                lines.bare("propose_expiry_secs", proposals.limits.expiry_secs);
+            }
             out.push_str("\n[connections.agents]\n");
             lines.write(&mut out);
         }
@@ -1174,6 +1266,27 @@ fn home_tilde(path: &Path) -> PathBuf {
         true => PathBuf::from(shown),
         false => path.to_owned(),
     }
+}
+
+/// The tables programs may propose changes to, as an array of inline
+/// tables: `[{ table = "public.orders", operations = ["update"] }]`.
+fn proposed_tables(tables: &[crate::proposals::AllowedTable]) -> String {
+    let written: Vec<String> = tables
+        .iter()
+        .map(|allowed| {
+            let operations: Vec<String> = allowed
+                .operations
+                .iter()
+                .map(|operation| toml_string(operation.key()))
+                .collect();
+            format!(
+                "{{ table = {}, operations = [{}] }}",
+                toml_string(&allowed.table.to_string()),
+                operations.join(", ")
+            )
+        })
+        .collect();
+    format!("[{}]", written.join(", "))
 }
 
 /// Tables or columns as a list of TOML strings, each written as the person
@@ -1649,8 +1762,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 13\n"),
-            "it is version 13 of the file, written by a newer Tabletist; this one reads version 12"
+            said("version = 15\n"),
+            "it is version 15 of the file, written by a newer Tabletist; this one reads version 14"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -1667,6 +1780,137 @@ auth = "key-file"
             ..Agents::default()
         };
         connections
+    }
+
+    #[test]
+    fn a_connection_of_published_queries_is_written_as_version_thirteen() {
+        let connections = with_agents(AgentAccess::Published, 500, 10);
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 13\n"), "{text}");
+        assert!(text.contains("access       = \"published\""), "{text}");
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Without a Published connection the file stays one an older
+        // Tabletist reads; with one, an older Tabletist refuses it whole
+        // (version 13 is newer than it reads), never taking it for Read.
+        let read_only = with_agents(AgentAccess::Read, 500, 10);
+        let text = write(&read_only).unwrap();
+        assert!(!text.contains("\nversion = 13\n"), "{text}");
+    }
+
+    fn proposing() -> Vec<SavedConnection> {
+        let mut connections = with_agents(AgentAccess::Read, 500, 10);
+        connections[2].agents.proposals = Some(crate::proposals::Proposals {
+            tables: vec![
+                crate::proposals::AllowedTable {
+                    table: "main.orders".parse().unwrap(),
+                    operations: vec![
+                        crate::proposals::Operation::Update,
+                        crate::proposals::Operation::Delete,
+                    ],
+                },
+                crate::proposals::AllowedTable {
+                    table: "main.notes".parse().unwrap(),
+                    operations: vec![crate::proposals::Operation::Insert],
+                },
+            ],
+            limits: crate::proposals::Limits {
+                rows: 20,
+                ..crate::proposals::Limits::default()
+            },
+        });
+        connections
+    }
+
+    #[test]
+    fn what_programs_may_propose_is_version_fourteen_and_only_then() {
+        let connections = proposing();
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 14\n"), "{text}");
+        assert!(
+            text.ends_with(
+                r#"[connections.agents]
+access              = "read"
+rows                = 500
+timeout_secs        = 10
+propose             = [{ table = "main.orders", operations = ["update", "delete"] }, { table = "main.notes", operations = ["insert"] }]
+propose_rows        = 20
+propose_bytes       = 262144
+propose_pending     = 10
+propose_expiry_secs = 900
+"#
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Without, the file is what it was before proposals, byte for byte.
+        let before = with_agents(AgentAccess::Published, 500, 10);
+        let text = write(&before).unwrap();
+        assert!(text.contains("\nversion = 13\n"), "{text}");
+        assert!(!text.contains("propose"), "{text}");
+        // Limits left out start where a connection starts.
+        let short = write(&connections)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("propose_"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let read_back = read(&short).unwrap().connections;
+        let limits = read_back[2].agents.proposals.as_ref().unwrap().limits;
+        assert_eq!(limits, crate::proposals::Limits::default());
+    }
+
+    #[test]
+    fn an_older_version_holding_propose_is_refused() {
+        let text = write(&proposing()).unwrap();
+        for older in ["13", "12", "4"] {
+            let smuggled = text.replacen("\nversion = 14\n", &format!("\nversion = {older}\n"), 1);
+            let said = read(&smuggled).unwrap_err().to_string();
+            assert!(said.contains("has no `propose`"), "{older}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_propose_that_breaks_a_rule_is_refused() {
+        let text = write(&proposing()).unwrap();
+        for (from, to) in [
+            ("\"main.notes\"", "\"notes\""),
+            ("[\"insert\"]", "[]"),
+            ("[\"insert\"]", "[\"upsert\"]"),
+            ("[\"update\", \"delete\"]", "[\"delete\", \"update\"]"),
+            ("\"main.notes\"", "\"main.orders\""),
+            ("propose_rows        = 20", "propose_rows        = 101"),
+            ("propose_rows        = 20", "propose_rows        = 0"),
+            ("propose_pending     = 10", "propose_pending     = 11"),
+            ("propose_expiry_secs = 900", "propose_expiry_secs = 59"),
+            (
+                "propose_bytes       = 262144",
+                "propose_bytes       = 1048577",
+            ),
+            (
+                "operations = [\"insert\"] }",
+                "operations = [\"insert\"], sql = \"x\" }",
+            ),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let bad = text.replacen(from, to, 1);
+            assert!(read(&bad).is_err(), "{to}");
+        }
+        // Limits with nothing to limit.
+        let limits_only = write(&with_agents(AgentAccess::Read, 500, 10))
+            .unwrap()
+            .replacen("\nversion = 4\n", "\nversion = 14\n", 1)
+            + "propose_rows = 5\n";
+        let said = read(&limits_only).unwrap_err().to_string();
+        assert!(said.contains("no `propose`"), "{said}");
+        // An engine that takes no proposals.
+        let mut redis = proposing();
+        redis[2].spec = ConnectSpec {
+            driver: Driver::BigQuery,
+            ..redis[2].spec.clone()
+        };
+        if let Ok(text) = write(&redis) {
+            assert!(read(&text).is_err(), "{text}");
+        }
     }
 
     #[test]

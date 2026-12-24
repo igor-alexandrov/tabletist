@@ -343,6 +343,9 @@ async fn a_status_asks_no_database_and_is_not_logged() {
         Response::Status {
             version: server.version().to_owned(),
             connections: 1,
+            // A session that names no revision is told nothing of
+            // proposals.
+            proposals: None,
         }
     );
     assert!(entries(&log).await.is_empty());

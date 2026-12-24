@@ -78,6 +78,7 @@ pub(super) fn dropped_under_a_prompt(action: &Action) -> bool {
             | Action::NewConnection
             | Action::Import(crate::import::Action::Open)
             | Action::EditConnection(_)
+            | Action::ReviewAccess
             // These two take the dialog before they look at its kind.
             | Action::CancelPassword
             | Action::TrustHostKey
@@ -2074,6 +2075,8 @@ impl App {
             (Typed::Command(Command::ShowAgents), _) if crate::endpoint::AVAILABLE => {
                 Action::ShowAgents(tab)
             }
+            // What this computer approved, against what the files ask.
+            (Typed::Command(Command::ReviewAccess), _) => Action::ReviewAccess,
             (Typed::Command(Command::ShowAgentsLog), _) if crate::endpoint::AVAILABLE => {
                 Action::ShowAgentsView {
                     tab,

@@ -116,8 +116,11 @@ SQL editor, a run that would change every row of a table (an `UPDATE` or
 
 ### Agents
 
-Agents read only the connections you allow, within the rows and the
-time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
+Agents never write. Where you let them, they
+[propose a change](/tabletist/proposed-changes/), and Tabletist writes it
+only when you approve it, after reading the rows again under a lock and
+finding them as you reviewed them. Otherwise, agents read only the
+connections you allow, within the rows and the time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
 that is rolled back, and on BigQuery only the statements Tabletist can
 tell are reads. They never reach a Redis connection, and never get
 a connection's password. Tables you hide and the values of columns you

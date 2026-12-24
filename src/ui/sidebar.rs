@@ -210,8 +210,14 @@ pub struct Around {
     pub show_system: bool,
     /// What the Agents entry says, where it has one.
     pub agents: Option<AgentsHere>,
+    /// How many proposed changes wait for the person: said by the Agents
+    /// entry before anything else, never by taking the keyboard.
+    pub waiting: usize,
     /// Quick open shows: the find button is lit.
     pub quick_open: bool,
+    /// The connection's saved queries, listed under the tree: none where
+    /// it has none.
+    pub queries: Vec<(String, String, crate::ui::queries::Standing)>,
 }
 
 /// Draws the sidebar of the workspace `tab`, and returns what it asks for.
@@ -233,7 +239,9 @@ pub fn show(
     let Around {
         show_system,
         agents,
+        waiting,
         quick_open,
+        queries,
     } = around;
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
@@ -482,7 +490,16 @@ pub fn show(
                 )
             });
             let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
-            let body = ui.available_height() - footer;
+            // The saved queries take a strip under the tree, as tall as
+            // they are and at most a third of the sidebar: they scroll
+            // past it.
+            let listed = match queries.is_empty() {
+                true => 0.0,
+                false => (QUERIES_HEADING + QUERY_ROW * queries.len() as f32)
+                    .min((ui.available_height() - footer) / 3.0)
+                    .max(0.0),
+            };
+            let body = ui.available_height() - footer - listed;
             ui.allocate_ui(vec2(full.width(), body.max(0.0)), |ui| {
                 // The tree is one Tab stop, not one for each row: with the
                 // keyboard on it the arrows move its cursor.
@@ -554,6 +571,26 @@ pub fn show(
                         ui.add_space(8.0);
                     });
             });
+            if listed > 0.0 {
+                ui.allocate_ui(vec2(full.width(), listed), |ui| {
+                    let top = ui.cursor().top();
+                    widgets::hline(ui, full.x_range(), top, palette.outline);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("sidebar-queries-rows", tab.0))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width((full.width() - 2.0 * pad).max(0.0));
+                                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                                    let asked = super::queries::section(ui, paint, tab, &queries);
+                                    actions.extend(asked);
+                                });
+                            });
+                        });
+                });
+            }
             let skin = (locale, &look, &palette);
             if let Some(laid) = &terminal_hints {
                 terminal_footer(ui, full, laid, &palette);
@@ -563,7 +600,7 @@ pub fn show(
                         ui,
                         full,
                         tab,
-                        (here, key, agents_front, above),
+                        (here, key, agents_front, above, waiting),
                         skin,
                         &mut actions,
                     );
@@ -572,7 +609,8 @@ pub fn show(
                 let keys = (&sql_key, &history_key, history_front);
                 sql_button(ui, full, tab, keys, skin, &mut actions);
                 if let Some((here, key)) = &agents {
-                    agents_button(ui, full, tab, (here, key, agents_front), skin, &mut actions);
+                    let entry = (here, key, agents_front, waiting);
+                    agents_button(ui, full, tab, entry, skin, &mut actions);
                 }
             }
             if lit {
@@ -698,6 +736,11 @@ const AGENTS_LINE: f32 = 22.0 + 6.0;
 
 /// The room under the tree, with the Agents entry where it shows: the
 /// terminal look's hints as they wrap, or the SQL Editor button.
+/// The Queries heading's height in the sidebar, its space above included,
+/// and each query's row's.
+const QUERIES_HEADING: f32 = 30.0;
+const QUERY_ROW: f32 = 22.0;
+
 fn footer_height(terminal: Option<&TerminalHints>, agents: bool) -> f32 {
     match (terminal, agents) {
         (Some(hints), false) => hints.height(),
@@ -731,6 +774,20 @@ pub(super) fn agents_said(
     (said, color, matches!(here, AgentsHere::Connected { .. }))
 }
 
+/// What the Agents entry says while proposed changes wait: their count,
+/// in the warning colour, before whoever is here.
+fn waiting_said(
+    waiting: usize,
+    palette: &Palette,
+    locale: Locale,
+) -> Option<(String, egui::Color32, bool)> {
+    (waiting > 0).then(|| {
+        let said = crate::i18n::ngettext(locale, "{n} waiting", "{n} waiting", waiting)
+            .replace("{n}", &waiting.to_string());
+        (said, palette.warning, true)
+    })
+}
+
 /// The dot that leads an agent's name: painted, as not every face has
 /// the glyph. Its right edge at `right`.
 fn agent_dot(ui: &egui::Ui, right: f32, y: f32, color: egui::Color32) {
@@ -744,7 +801,7 @@ fn agents_button(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front): (&crate::model::AgentsHere, &Written, bool),
+    (here, key, front, waiting): (&crate::model::AgentsHere, &Written, bool, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
@@ -754,7 +811,8 @@ fn agents_button(
         vec2(full.width() - 24.0, 34.0),
     );
     let label = gettext(locale, "Agents");
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let read = format!("{label}, {said}");
     let response = ButtonSpec::new(&label)
         .label(&read)
@@ -798,7 +856,7 @@ fn agents_line(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front, above): (&crate::model::AgentsHere, &Written, bool, f32),
+    (here, key, front, above, waiting): (&crate::model::AgentsHere, &Written, bool, f32, usize),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
@@ -808,7 +866,8 @@ fn agents_line(
         vec2(full.width() - 16.0, 22.0),
     );
     let label = look.label(&gettext(locale, "Agents"));
-    let (said, color, dot) = agents_said(here, look, palette, locale);
+    let (said, color, dot) = waiting_said(waiting, palette, locale)
+        .unwrap_or_else(|| agents_said(here, look, palette, locale));
     let response = ui.interact(rect, Id::unique(("agents-entry", tab.0)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}, {said}")));
     let fill = if front || response.hovered() {

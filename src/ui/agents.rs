@@ -19,8 +19,13 @@ use crate::ui::{Paint, states, widgets};
 pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 
 /// The command that tries the command line on `connection`, by the name
-/// the command line knows it by: `tabletist tables "Bookshop · dev"`.
-pub fn command_for(connection: &str) -> Option<String> {
+/// the command line knows it by, for what it allows: `tabletist tables
+/// "Bookshop · dev"` where it reads, `tabletist queries "Bookshop · dev"`
+/// where only its published queries run (it lists no tables).
+pub fn command_for(
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+) -> Option<String> {
     let word = &crate::endpoint::command_line_ready()?.word;
     // A name that starts with `-` comes after `--`, so it is not an option:
     // the name as the program gets it, past the shell's quotes.
@@ -30,14 +35,24 @@ pub fn command_for(connection: &str) -> Option<String> {
         _ => "",
     };
     let connection = quoted.unwrap_or_else(|| "<connection>".to_owned());
-    Some(format!("{word} tables {past_options}{connection}"))
+    let command = match allowed {
+        Some(crate::connections::AgentAccess::Published) => "queries",
+        Some(crate::connections::AgentAccess::Read | crate::connections::AgentAccess::Off)
+        | None => "tables",
+    };
+    Some(format!("{word} {command} {past_options}{connection}"))
 }
 
 /// Puts the command that tries the command line on `connection` on the
 /// clipboard, and says so. Nothing while it is still being worked out,
 /// which takes a moment once, as the app starts.
-pub fn copy_command(ctx: &egui::Context, connection: &str, locale: crate::i18n::Locale) {
-    if let Some(command) = command_for(connection) {
+pub fn copy_command(
+    ctx: &egui::Context,
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+    locale: crate::i18n::Locale,
+) {
+    if let Some(command) = command_for(connection, allowed) {
         ctx.copy_text(command);
         crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
@@ -56,6 +71,15 @@ const SEGMENT: f32 = 64.0;
 /// The height of the tab's line at its top, and of its status bar.
 const HEADER: f32 = 40.0;
 const STATUS: f32 = 33.0;
+
+/// The Proposals view of a tab not open yet: the list.
+static NONE_SHOWN: crate::model::ProposalsShown = crate::model::ProposalsShown {
+    open: None,
+    checked: None,
+    changed: None,
+    status: None,
+    not_taken: None,
+};
 
 /// What the Agents tab asks of the app, answered by its caller.
 pub struct Asked {
@@ -76,6 +100,12 @@ pub struct Asked {
     pub selected: Option<String>,
     /// How many days the log keeps.
     pub log_days: u32,
+    /// Every proposal kept, and the reviews opened of pending ones.
+    pub proposals: Vec<crate::proposals::review::Card>,
+    pub reviews: std::collections::HashMap<
+        tabletist_access::proposals::ProposalId,
+        std::sync::Arc<crate::proposals::review::Review>,
+    >,
 }
 
 /// Draws the Agents tab of the workspace `tab`, and returns what it asks
@@ -104,6 +134,8 @@ pub fn show(
         calls,
         selected,
         log_days,
+        proposals,
+        reviews,
     } = asked;
     let conn = workspace.conn_id.clone();
     // As the saved connection is, which the agent's session is opened as:
@@ -114,6 +146,7 @@ pub fn show(
     let runs_as = environment.named(crate::env::Platform::Native);
     let access = look.label(&match allowed {
         Some(crate::connections::AgentAccess::Read) => gettext(locale, "Read"),
+        Some(crate::connections::AgentAccess::Published) => gettext(locale, "Published queries"),
         Some(crate::connections::AgentAccess::Off) | None => gettext(locale, "Off"),
     });
     // Which view shows, and the log's page: borrowed, as it may be long.
@@ -221,22 +254,40 @@ pub fn show(
             // look has `l`.
             let mut left = full.left() + 16.0;
             if !look.terminal {
-                let names = [gettext(locale, "Activity"), gettext(locale, "Log")];
+                let waiting = proposals
+                    .iter()
+                    .filter(|card| card.status == tabletist_access::proposals::Status::Pending)
+                    .count();
+                let proposals_name = match waiting {
+                    0 => gettext(locale, "Proposals").into_owned(),
+                    n => gettext(locale, "Proposals ({n})").replace("{n}", &n.to_string()),
+                };
+                let names = [
+                    gettext(locale, "Activity").into_owned(),
+                    proposals_name,
+                    gettext(locale, "Log").into_owned(),
+                ];
                 let parts = [
                     widgets::Segment::Text(&names[0]),
                     widgets::Segment::Text(&names[1]),
+                    widgets::Segment::Text(&names[2]),
                 ];
-                let chosen = usize::from(view == AgentsView::Log);
+                let chosen = match view {
+                    AgentsView::Activity => 0,
+                    AgentsView::Proposals => 1,
+                    AgentsView::Log => 2,
+                };
                 let place = Rect::from_min_size(
                     pos2(left, full.center().y - 12.0),
-                    vec2(2.0 * SEGMENT, 24.0),
+                    vec2(3.0 * SEGMENT + 20.0, 24.0),
                 );
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
                 let segment = vec2(SEGMENT, 24.0);
                 if let Some(index) =
                     widgets::segmented(&mut child, &parts, chosen, segment, None, &look, &palette)
                 {
-                    let view = [AgentsView::Activity, AgentsView::Log][index];
+                    let view =
+                        [AgentsView::Activity, AgentsView::Proposals, AgentsView::Log][index];
                     actions.push(Action::ShowAgentsView { tab, view });
                 }
                 left = child.min_rect().right().max(place.right()) + 12.0;
@@ -280,6 +331,16 @@ pub fn show(
             let rect = ui.max_rect();
             // The log, whatever the state: past calls stay readable with
             // the server off and access Off.
+            if view == AgentsView::Proposals {
+                let shown = super::proposals::Shown {
+                    cards: &proposals,
+                    reviews: &reviews,
+                    state: agents_tab.map_or(&NONE_SHOWN, |agents| &agents.proposals),
+                };
+                let asked = super::proposals::show(ui, rect, tab, &shown, paint);
+                actions.extend(asked);
+                return;
+            }
             if view == AgentsView::Log {
                 let days = log_days;
                 let keys = LogKeys {
@@ -383,7 +444,7 @@ pub fn show(
                         .show(ui, |ui| {
                             let rect = ui.max_rect();
                             let keys = (&copy_key, &log_key, &settings_key);
-                            let said = (&connection[..], &name[..], &access[..]);
+                            let said = (&connection[..], &name[..], &access[..], allowed);
                             let style = (&look, &palette, locale);
                             match none_connected(ui, rect, said, keys, style) {
                                 Some(NoneAsk::Log) => {
@@ -398,7 +459,7 @@ pub fn show(
                 AgentsHere::NoneConnected => {
                     let name = workspace.name.clone();
                     let keys = (&copy_key, &log_key, &settings_key);
-                    let said = (&connection[..], &name[..], &access[..]);
+                    let said = (&connection[..], &name[..], &access[..], allowed);
                     match none_connected(ui, rect, said, keys, (&look, &palette, locale)) {
                         Some(NoneAsk::Log) => {
                             let view = AgentsView::Log;
@@ -487,7 +548,12 @@ fn status_bar(
 fn none_connected(
     ui: &mut egui::Ui,
     rect: Rect,
-    (connection, name, access): (&str, &str, &str),
+    (connection, name, access, allowed): (
+        &str,
+        &str,
+        &str,
+        Option<crate::connections::AgentAccess>,
+    ),
     (copy_key, log_key, settings_key): (
         &crate::keymap::Written,
         &crate::keymap::Written,
@@ -511,10 +577,16 @@ fn none_connected(
     };
     let title =
         gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
-    let text = gettext(
-        locale,
-        "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
-    )
+    let text = match allowed {
+        Some(crate::connections::AgentAccess::Published) => gettext(
+            locale,
+            "Scripts and coding agents run the queries you published on this database with the tabletist command line, and nothing else. Try this in a terminal, then ask your agent about {name}.",
+        ),
+        _ => gettext(
+            locale,
+            "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
+        ),
+    }
     .replace("{name}", name);
     let title_laid = lay(states::title_role(look), &title, palette.text);
     let text_laid = lay(widgets::body(look), &text, palette.secondary);
@@ -527,7 +599,7 @@ fn none_connected(
     let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
     // Worked out off the UI thread as the app starts: a moment's "…" until
     // then, and a frame asked for to show it.
-    let command = command_for(connection).unwrap_or_else(|| {
+    let command = command_for(connection, allowed).unwrap_or_else(|| {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
         "…".to_owned()
@@ -601,7 +673,7 @@ fn none_connected(
     widgets::announce(ui, boxed, &command);
     let at = Rect::from_min_size(pos2(boxed.right() + 8.0, y), vec2(copy_width, height));
     if copy.show_at(ui, at, look, palette).clicked() {
-        copy_command(ui.ctx(), connection, locale);
+        copy_command(ui.ctx(), connection, allowed, locale);
     }
     y += height + 18.0;
     let facts_left = left(facts.width());

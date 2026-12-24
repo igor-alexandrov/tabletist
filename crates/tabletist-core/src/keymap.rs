@@ -264,6 +264,10 @@ pub enum When {
     Leaving,
     /// The question before a run that changes every row of a table.
     EveryRow,
+    /// The confirmation of what programs may propose on a connection.
+    ProposalsConfirm,
+    /// A proposed change's review, with its box, Approve and Reject.
+    ProposalReview,
     /// The settings footer asks whether to install an update and restart,
     /// as `:update` has it.
     UpdateQuestion,
@@ -541,6 +545,7 @@ commands! {
     NewSqlTab = "new_sql_tab",
     ReopenClosedTab = "reopen_closed_tab",
     ShowAgents = "show_agents",
+    ReviewAccess = "review_access",
     CopyAgentCommand = "copy_agent_command",
     TurnAgentsOn = "turn_agents_on",
     MoveInAgentSessions = "move_in_agent_sessions",
@@ -548,6 +553,9 @@ commands! {
     StopAgentsHere = "stop_agents_here",
     ShowAgentsElsewhere = "show_agents_elsewhere",
     ShowAgentsLog = "show_agents_log",
+    ShowProposals = "show_proposals",
+    PressProposalControl = "press_proposal_control",
+    CloseProposalsConfirm = "close_proposals_confirm",
     ToggleAgentsLogScope = "toggle_agents_log_scope",
     FilterAgentsLog = "filter_agents_log",
     CloseAgentsLogPane = "close_agents_log_pane",
@@ -756,6 +764,9 @@ commands! {
     StepDown = "step_down",
     Format = "format",
     // SQL editor.
+    SaveQuery = "save_query",
+    RunQueryForm = "run_query_form",
+    PublishQuery = "publish_query",
     IndentLines = "indent_lines",
     OutdentLines = "outdent_lines",
     RunStatement = "run_statement",
@@ -816,6 +827,7 @@ commands! {
     PickReading = "pick_reading",
     DropQuestion = "drop_question",
     ForgetReadings = "forget_readings",
+    AskNotes = "ask_notes",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -1017,6 +1029,7 @@ impl Command {
             C::ReopenClosedTab => info(msgid("Reopen closed tabs"), "", Navigation),
             // Nothing of agents answers where they cannot reach the app.
             C::ShowAgents => agents(info(msgid("Show the Agents tab"), "", Navigation)),
+            C::ReviewAccess => info(msgid("Review programmatic access"), "", Navigation),
             C::CopyAgentCommand => agents(info(
                 msgid("Copy the command that tries the command line"),
                 "",
@@ -1044,6 +1057,21 @@ impl Command {
                 "",
                 Window,
             )),
+            C::ShowProposals => agents(info(
+                msgid("Show the changes programs proposed"),
+                "",
+                Navigation,
+            )),
+            C::PressProposalControl => agents(info(
+                msgid("Tick the box, approve or reject the proposed change that has the keyboard"),
+                "",
+                Window,
+            )),
+            C::CloseProposalsConfirm => info(
+                msgid("Close the confirmation of what programs may propose"),
+                "",
+                Prompts,
+            ),
             C::AllowAgents => agents(info(msgid("Allow agents on this connection…"), "", Window)),
             C::ShowAgentSettings => agents(info(msgid("Show the agents' settings"), "", Window)),
             C::ChangeAgentAccess => agents(info(
@@ -1336,6 +1364,9 @@ impl Command {
             C::StepUp => info(msgid("Step up"), STEP, Editing).reserved(),
             C::StepDown => info(msgid("Step down"), STEP, Editing).reserved(),
             C::Format => info(msgid("Format SQL or JSON"), "Format SQL or JSON", Sql),
+            C::SaveQuery => info(msgid("Save as query"), "", Sql),
+            C::RunQueryForm => info(msgid("Run the saved query"), "", Sql),
+            C::PublishQuery => info(msgid("Publish the saved query"), "", Sql),
             C::IndentLines => info(msgid("Indent"), "", Sql),
             C::OutdentLines => info(msgid("Outdent"), "", Sql),
             C::RunStatement => info(msgid("Run statement"), "Run statement", Sql),
@@ -1410,6 +1441,11 @@ impl Command {
             C::PickReading => info(msgid("Pick the reading"), "", Ai),
             C::DropQuestion => info(msgid("Drop the question"), "", Ai),
             C::ForgetReadings => info(msgid("Forget remembered readings"), "", Ai),
+            C::AskNotes => info(
+                msgid("Send or stop sending your approved descriptions with Ask"),
+                "",
+                Ai,
+            ),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -1917,6 +1953,12 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k(":agents")]),
         ),
         bind(C::ShowAgents, TREE_AND_GRID, NONE, keys(&[k("ga")])),
+        bind(
+            C::ReviewAccess,
+            GLOBAL,
+            keys(&[k("cmd+alt+shift+a")]).any(),
+            keys(&[k(":review")]),
+        ),
         bind(C::CopyAgentCommand, AGENTS, NONE, keys(&[k("y")])),
         bind(C::TurnAgentsOn, AGENTS, NONE, keys(&[k("o")])),
         bind(
@@ -1929,6 +1971,30 @@ pub const BINDINGS: &[Binding] = {
         bind(C::StopAgentsHere, AGENTS, NONE, keys(&[k("X")])),
         bind(C::ShowAgentsElsewhere, AGENTS, NONE, keys(&[k("enter")])),
         bind(C::ShowAgentsLog, GLOBAL, NONE, keys(&[k(":agents log")])),
+        bind(
+            C::ShowProposals,
+            GLOBAL,
+            keys(&[k("cmd+alt+shift+p")]),
+            keys(&[k(":proposals")]),
+        ),
+        bind(C::ShowProposals, AGENTS, NONE, keys(&[k("p")])),
+        // A control of the review is pressed by Space alone, never Enter:
+        // a press of its own, with the keyboard on it since the frame
+        // before (spec §12).
+        bind(
+            C::PressProposalControl,
+            AGENTS,
+            keys(&[k("space")]),
+            keys(&[k("space")]),
+        )
+        .when(When::ProposalReview),
+        bind(
+            C::CloseProposalsConfirm,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ProposalsConfirm),
         bind(C::ShowAgentsLog, AGENTS, NONE, keys(&[k("l")])),
         bind(C::ToggleAgentsLogScope, AGENTS, NONE, keys(&[k("L")])),
         bind(C::FilterAgentsLog, AGENTS, NONE, keys(&[k("/")])),
@@ -2911,6 +2977,25 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("ctrl+shift+e")]).any(),
         ),
         bind(C::ComparePreviousRun, SQL_EDITOR, NONE, NONE),
+        // The query library, from the editor.
+        bind(
+            C::SaveQuery,
+            SQL_EDITOR,
+            keys(&[k("cmd+shift+s")]).any(),
+            keys(&[k("ctrl+alt+s")]).any(),
+        ),
+        bind(
+            C::RunQueryForm,
+            SQL_EDITOR,
+            keys(&[k("cmd+alt+enter")]).any(),
+            keys(&[k("ctrl+alt+enter")]).any(),
+        ),
+        bind(
+            C::PublishQuery,
+            SQL_EDITOR,
+            keys(&[k("cmd+alt+p")]).any(),
+            keys(&[k("ctrl+alt+p")]).any(),
+        ),
         bind(
             C::CancelQuery,
             SQL_EDITOR,
@@ -3122,6 +3207,10 @@ pub const BINDINGS: &[Binding] = {
         // And its `f` forgets the readings remembered for the connection.
         // The classic popover has a link for it.
         bind(C::ForgetReadings, PROMPT, NONE, keys(&[k("f")])).when(When::SentCard),
+        // And its `n` turns the connection's Ask switch on or off: the
+        // person's approved descriptions and published queries go with
+        // a request, or none do. The classic popover has a checkbox.
+        bind(C::AskNotes, PROMPT, NONE, keys(&[k("n")])).when(When::SentCard),
         // The assistant's question: its card holds the keyboard over the
         // field, so Omarchy's j and k are its own and type nothing.
         bind(
@@ -4719,7 +4808,15 @@ const DIRECTIONS: [Command; 13] = [
 ];
 
 /// The commands read where nothing asks the keymap for another key.
-const OWN: [Command; 3] = [Command::Help, Command::LeaveEditor, Command::LeaveFilter];
+const OWN: [Command; 5] = [
+    Command::Help,
+    Command::LeaveEditor,
+    Command::LeaveFilter,
+    // What approves a write is Space alone, and its review's Esc: no
+    // file gives them another key (spec §12 of the proposed changes).
+    Command::PressProposalControl,
+    Command::CloseProposalsConfirm,
+];
 
 /// The rows with no key in one look whose chords the key handler reads in
 /// every look: there a chord can be given them. Any other row with no key
@@ -6223,6 +6320,13 @@ mod tests {
         }
         // Built, from any tab of the window.
         assert_eq!(ex(Scope::SqlEditor, "history"), command(Command::History));
+        for scope in [Scope::Sidebar, Scope::Grid, Scope::SqlEditor] {
+            assert_eq!(
+                ex(scope, "review"),
+                command(Command::ReviewAccess),
+                "{scope:?}"
+            );
+        }
         assert_eq!(
             ex(Scope::Grid, "history clear"),
             command(Command::ClearHistory)

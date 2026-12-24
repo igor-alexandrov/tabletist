@@ -58,6 +58,17 @@ temporary SQLite database and leaves your saved connections alone.
   [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP
   server, `tabletist mcp`, is deprecated and keeps working: see the
   [migration guide](https://igor.works/tabletist/mcp-migration/).
+- **Publish the reports agents may run.** Save a query with typed
+  parameters, preview what programs would get, and publish that exact
+  revision. Scripts and agents run it by name with
+  `tabletist run "Bookshop · dev" monthly_revenue --param month=2026-12-01`,
+  and never see its SQL. A connection can allow its
+  [published queries](https://igor.works/tabletist/saved-queries/) and
+  nothing else. Tabletist keeps what you approved checked against the
+  system keyring, so a program that edits its files but cannot reach
+  that keyring gets nothing more. A program running with all your rights
+  can; [what it protects against](https://igor.works/tabletist/agents/#what-it-protects-against)
+  says where the line is.
 
 If Tabletist makes your work easier, **star it on GitHub** to help other
 developers find it.

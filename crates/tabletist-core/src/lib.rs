@@ -5,6 +5,7 @@
 //! module at its own root; nothing here names them.
 
 pub mod agents_shown;
+pub mod approvals;
 pub mod assistant;
 pub mod backend;
 pub mod cell_filter;
@@ -16,6 +17,7 @@ pub mod completion;
 pub mod connections;
 pub mod css_color;
 pub mod dates;
+pub mod descriptions;
 pub mod desktop_theme;
 pub mod edit;
 pub mod endpoint;
@@ -42,6 +44,8 @@ pub mod model;
 pub mod password_command;
 pub mod paths;
 pub mod plan_view;
+pub mod proposals;
+pub mod queries;
 pub mod recents;
 pub mod references;
 pub mod relay;

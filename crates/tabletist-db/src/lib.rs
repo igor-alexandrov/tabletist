@@ -30,6 +30,7 @@ mod lookup;
 mod mysql;
 mod pg;
 pub mod plan;
+pub mod proposal;
 mod query;
 pub mod redis;
 mod reserved;
@@ -39,6 +40,8 @@ pub mod sql;
 mod sqlite;
 mod ssh;
 pub mod ssh_config;
+#[cfg(any(test, feature = "testing"))]
+pub mod stepping;
 mod stream;
 mod tls;
 mod value;

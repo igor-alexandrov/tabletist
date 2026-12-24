@@ -86,6 +86,145 @@ pub trait Gateway: Send + Sync + 'static {
         id: &str,
         stop: &CancellationToken,
     ) -> impl Future<Output = Result<Self::Session, Failure>> + Send;
+
+    /// The connections programs may run published queries on, Read ones
+    /// among them, with the publications in force on each. None, unless
+    /// the gateway offers operations: an MCP client never gets one.
+    fn offered(&self) -> Vec<Offered> {
+        Vec::new()
+    }
+
+    /// The person's descriptions of `listed` that are shared with programs
+    /// ([`crate::notes`]): only while the gateway serves `listed` for
+    /// reading exactly as given, both read at one instant. None, unless the
+    /// gateway has them: an MCP client is never told any.
+    ///
+    /// Each change of what programs get is a new value: a caller that took
+    /// one before it waited asks again after, and tells what it read only
+    /// where the same value ([`std::sync::Arc::ptr_eq`]) is served still.
+    fn notes(&self, listed: &Listed) -> Option<std::sync::Arc<crate::notes::Notes>> {
+        let _ = listed;
+        None
+    }
+
+    /// The session to run `publication` on the connection with this id,
+    /// for one call. [`Failure::Unavailable`] unless, when the call gets
+    /// its turn, that connection still offers that publication; from then
+    /// on the call is among those a change of what is offered ends, as
+    /// [`Gateway::open`]'s are.
+    fn open_operation(
+        &self,
+        id: &str,
+        publication: &str,
+        stop: &CancellationToken,
+    ) -> impl Future<Output = Result<Self::Session, Failure>> + Send {
+        let _ = (id, publication, stop);
+        std::future::ready(Err(Failure::Unavailable))
+    }
+
+    /// How many connections programs may propose changes on now: granted,
+    /// writable, in an environment that takes proposals, of an engine that
+    /// does, while proposals are served. None from a gateway that holds no
+    /// proposals (the MCP server's).
+    fn proposable(&self) -> usize {
+        0
+    }
+
+    /// Previews `proposal`, a program's proposal on the connection `listed`
+    /// names, made by `by` for `reason`, and holds it for the person to
+    /// approve or reject in the app. Nothing is written: no request ever
+    /// writes, and no request approves. Answers where it stands
+    /// (`pending`), or why it was not taken. A gateway that holds no
+    /// proposals (the MCP server's) refuses every one `proposals_off`.
+    fn propose(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        proposal: &tabletist_db::proposal::Proposal,
+        by: &crate::proposals::By,
+        stop: &CancellationToken,
+    ) -> impl Future<Output = Result<crate::proposed::ProposalStatus, crate::Refused>> + Send {
+        let _ = (listed, reason, proposal, by, stop);
+        std::future::ready(Err(crate::Refused::new(
+            crate::code::PROPOSALS_OFF,
+            "Programs may not propose changes on this connection.",
+        )))
+    }
+
+    /// Where the proposal `id` stands, where the caller may be told: its
+    /// connection is still served to programs as it was when it was made,
+    /// and its table still visible. Anything else is not told apart from
+    /// an id that is no proposal's (`unknown_proposal`).
+    fn proposal(
+        &self,
+        id: &crate::proposals::ProposalId,
+    ) -> Result<crate::proposed::ProposalStatus, crate::Refused> {
+        let _ = id;
+        Err(crate::proposed::unknown_proposal())
+    }
+}
+
+/// How much of a connection programs are offered: its published queries
+/// only, or those and everything [`Gateway::connections`] gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Published,
+    Read,
+}
+
+/// A column of a published query's answer, as the person approved it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ApprovedColumn {
+    pub name: String,
+    /// The answer's word for its kind ([`crate::Kind`]), as the preview
+    /// gave it.
+    pub kind: String,
+}
+
+/// A publication in force: exactly what the person approved, which a
+/// program runs by its token and never sees the SQL of.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Approved {
+    /// `pub_` and a random id, new for each approval and never reused.
+    pub publication: String,
+    /// The library query's id.
+    pub query: String,
+    /// The saved connection's id.
+    pub connection: String,
+    pub revision: u64,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub parameters: Vec<crate::contract::Parameter>,
+    pub slots: Vec<usize>,
+    pub sql: String,
+    pub dialect: Dialect,
+    pub columns: Vec<ApprovedColumn>,
+    /// The least of the approved limits and the connection's now.
+    pub limits: Limits,
+}
+
+/// Without the SQL, which nothing that prints this may show.
+impl std::fmt::Debug for Approved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Approved")
+            .field("publication", &self.publication)
+            .field("connection", &self.connection)
+            .field("revision", &self.revision)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A connection programs may run published queries on, with the
+/// publications in force on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    /// As [`Gateway::connections`] would list it: what is hidden and
+    /// masked, and its limits now.
+    pub listed: Listed,
+    pub level: Level,
+    pub operations: Vec<Approved>,
 }
 
 /// A connection's session, held for one call. It is read-only at the

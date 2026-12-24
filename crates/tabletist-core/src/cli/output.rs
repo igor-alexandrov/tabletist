@@ -11,6 +11,7 @@
 use std::io::{self, Write};
 
 use serde_json::{Map, Value as Json, json};
+use tabletist_access::published::{PublishedInfo, QueryInfo, Ran};
 use tabletist_access::search::{Columns, Found, Match};
 use tabletist_access::wire::Response;
 use tabletist_access::{
@@ -43,23 +44,127 @@ pub fn write(
     notes: &mut dyn Write,
 ) -> io::Result<()> {
     match response {
-        Response::Connections { connections } => connections_out(connections, format, style, out),
+        Response::Connections {
+            connections,
+            published,
+        } => connections_out(connections, published, format, style, out),
+        Response::Offered { connection } => offered_out(connection, format, style, out),
+        Response::Queries {
+            connection,
+            queries,
+        } => queries_out(connection, queries, format, style, out),
+        Response::Inspected { query } => inspected_out(query, format, style, out),
+        Response::Ran { query, rows } => rows_out(rows, Some(query), format, style, out, notes),
         Response::Capabilities { connection } => capabilities_out(connection, format, style, out),
         Response::Schemas { schemas } => schemas_out(schemas, format, style, out),
         Response::Tables { schema, tables } => tables_out(schema, tables, format, style, out),
         Response::Described { table } => described_out(table, format, style, out, notes),
-        Response::Rows { rows } => rows_out(rows, format, style, out, notes),
+        Response::Rows { rows } => rows_out(rows, None, format, style, out, notes),
         Response::Found { found } => found_out(found, format, style, out, notes),
+        Response::Guidance {
+            connection,
+            guidance,
+            cut,
+        } => guidance_out(connection, guidance, *cut, format, style, out, notes),
         Response::Status {
             version,
             connections,
+            proposals,
         } => document(
             out,
-            &json!({ "version": version, "connections": connections }),
+            &json!({ "version": version, "connections": connections, "proposals": proposals }),
         ),
+        Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
     }
+}
+
+/// What a pending proposal's answer says beside its status.
+pub const NOTHING_WRITTEN: &str =
+    "Nothing has been written. A person must approve it in Tabletist.";
+
+/// What a proposal's answer says beside its status, on standard error,
+/// for a program that reads only the words: whether anything was written,
+/// and what to do. A status this command line does not know says nothing.
+pub fn proposal_note(status: &str) -> Option<&'static str> {
+    use tabletist_access::proposals::Status;
+    let status = Status::ALL
+        .into_iter()
+        .find(|known| known.key() == status)?;
+    match status {
+        Status::Pending => Some(NOTHING_WRITTEN),
+        Status::Executing | Status::Committing => Some(
+            "A person approved it, and Tabletist is saving it now. Ask again with `tabletist proposal`.",
+        ),
+        Status::Committed => None,
+        Status::Rejected => Some("The person rejected it. Nothing was written."),
+        Status::Expired => Some(
+            "Its time ran out before it was saved, whether it was approved or not. Nothing was written.",
+        ),
+        Status::Revoked => Some(
+            "What programs may propose on this connection changed after it was proposed. Nothing was written.",
+        ),
+        Status::Stale => Some(
+            "The rows or the table were not as they were when it was proposed. Nothing was written. Read them again, and propose it anew only if the person still wants it.",
+        ),
+        Status::Failed => Some(
+            "It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.",
+        ),
+        Status::Uncertain => Some(
+            "It may have been saved: the database did not answer as it was saved. Do not propose it again. Ask the person to check the data in Tabletist.",
+        ),
+    }
+}
+
+/// A proposal's status: its JSON as the wire has it, or its facts. While
+/// it is pending, `notes` says nothing has been written.
+fn proposal_out(
+    proposal: &tabletist_access::proposed::ProposalStatus,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let json = serde_json::to_value(proposal).unwrap_or_default();
+    match format {
+        Format::Json => document(out, &json)?,
+        Format::Jsonl => line(out, &json)?,
+        Format::Csv | Format::Table => {
+            let outcome = proposal.outcome.as_ref();
+            let facts: Vec<(String, String)> = vec![
+                ("proposal".into(), proposal.proposal.clone()),
+                ("connection".into(), proposal.connection.clone()),
+                ("status".into(), proposal.status.clone()),
+                ("created_at".into(), proposal.created_at.clone()),
+                ("expires_at".into(), proposal.expires_at.clone()),
+                ("operation".into(), proposal.impact.operation.clone()),
+                ("rows".into(), proposal.impact.rows.to_string()),
+                (
+                    "outcome".into(),
+                    outcome.map(|told| told.code.clone()).unwrap_or_default(),
+                ),
+                (
+                    "rows_written".into(),
+                    outcome
+                        .and_then(|told| told.rows_written)
+                        .map(|rows| rows.to_string())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "database_code".into(),
+                    outcome
+                        .and_then(|told| told.database_code.clone())
+                        .unwrap_or_default(),
+                ),
+            ];
+            facts_out(&facts, format, style, out)?;
+        }
+    }
+    if let Some(note) = proposal_note(&proposal.status) {
+        writeln!(notes, "{note}")?;
+    }
+    Ok(())
 }
 
 /// One JSON value, on a line of its own.
@@ -96,20 +201,44 @@ fn seconds(millis: u64) -> Json {
     }
 }
 
+/// A connection that offers only its published queries: its entry, with
+/// its `limits` as a Read connection's has them.
+pub fn published_json(info: &PublishedInfo) -> Json {
+    let mut entry = serde_json::to_value(info).unwrap_or_default();
+    if let Json::Object(map) = &mut entry {
+        map.insert(
+            "limits".into(),
+            json!({
+                "rows": info.rows,
+                "timeout_seconds": seconds(info.timeout_ms),
+            }),
+        );
+    }
+    entry
+}
+
+/// The connections a caller may use: those it may read, then those that
+/// offer only their published queries. Where none of the second is told,
+/// each format is what it was before there were any.
 fn connections_out(
     connections: &[ConnectionInfo],
+    published: &[PublishedInfo],
     format: Format,
     style: Style,
     out: &mut dyn Write,
 ) -> io::Result<()> {
+    let entries = || {
+        connections
+            .iter()
+            .map(connection_json)
+            .chain(published.iter().map(published_json))
+    };
     match format {
         Format::Json => document(
             out,
-            &json!({ "connections": connections.iter().map(connection_json).collect::<Vec<_>>() }),
+            &json!({ "connections": entries().collect::<Vec<_>>() }),
         ),
-        Format::Jsonl => connections
-            .iter()
-            .try_for_each(|info| line(out, &connection_json(info))),
+        Format::Jsonl => entries().try_for_each(|entry| line(out, &entry)),
         Format::Csv => {
             csv_row(
                 out,
@@ -140,37 +269,301 @@ fn connections_out(
                     ],
                 )?;
             }
+            for info in published {
+                csv_row(
+                    out,
+                    [
+                        Some(info.name.as_str()),
+                        Some(&info.engine),
+                        info.environment.as_deref(),
+                        Some("published"),
+                        Some(""),
+                        Some(yes(info.capabilities.query)),
+                        Some(&info.rows.to_string()),
+                        Some(&seconds(info.timeout_ms).to_string()),
+                    ],
+                )?;
+            }
             Ok(())
         }
         Format::Table => {
-            if connections.is_empty() {
+            if connections.is_empty() && published.is_empty() {
                 return writeln!(
                     out,
                     "No connection is open to agents. In Tabletist, set a connection's Agents \
                      access to Read."
                 );
             }
-            let rows = connections
-                .iter()
-                .map(|info| {
+            let read = connections.iter().map(|info| {
+                vec![
+                    Shown::text(&info.name),
+                    Shown::text(&info.engine),
+                    Shown::text(info.environment.as_deref().unwrap_or("")),
+                    Shown::number(&info.rows.to_string()),
+                    Shown::text(&timeout(info.timeout_ms)),
+                    Shown::text(guarded(info)),
+                ]
+            });
+            if published.is_empty() {
+                return grid(
+                    out,
+                    &["name", "engine", "environment", "rows", "timeout", "guards"],
+                    read.collect(),
+                    style,
+                );
+            }
+            // With a connection of published queries, each says its access.
+            let rows = read
+                .map(|mut row| {
+                    row.insert(3, Shown::text("read"));
+                    row
+                })
+                .chain(published.iter().map(|info| {
                     vec![
                         Shown::text(&info.name),
                         Shown::text(&info.engine),
                         Shown::text(info.environment.as_deref().unwrap_or("")),
+                        Shown::text("published queries"),
                         Shown::number(&info.rows.to_string()),
                         Shown::text(&timeout(info.timeout_ms)),
-                        Shown::text(guarded(info)),
+                        Shown::text(""),
                     ]
-                })
+                }))
                 .collect();
             grid(
                 out,
-                &["name", "engine", "environment", "rows", "timeout", "guards"],
+                &[
+                    "name",
+                    "engine",
+                    "environment",
+                    "access",
+                    "rows",
+                    "timeout",
+                    "guards",
+                ],
                 rows,
                 style,
             )
         }
     }
+}
+
+/// What a connection of published queries lets the caller do.
+fn offered_out(
+    info: &PublishedInfo,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    match format {
+        Format::Json => document(out, &published_json(info)),
+        Format::Jsonl => line(out, &published_json(info)),
+        Format::Csv | Format::Table => {
+            let facts: Vec<(String, String)> = vec![
+                ("name".into(), info.name.clone()),
+                ("engine".into(), info.engine.clone()),
+                (
+                    "environment".into(),
+                    info.environment.clone().unwrap_or_default(),
+                ),
+                ("access".into(), "published".into()),
+                (
+                    "queries".into(),
+                    yes(info.capabilities.queries == Some(true)).into(),
+                ),
+                ("query".into(), "no".into()),
+                ("rows".into(), info.rows.to_string()),
+                (
+                    "timeout_seconds".into(),
+                    seconds(info.timeout_ms).to_string(),
+                ),
+            ];
+            facts_out(&facts, format, style, out)
+        }
+    }
+}
+
+/// Key and value lines: a CSV of two columns, or a table without headers.
+fn facts_out(
+    facts: &[(String, String)],
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    match format {
+        Format::Csv => {
+            csv_row(out, [Some("key"), Some("value")])?;
+            facts.iter().try_for_each(|(key, value)| {
+                csv_row(out, [Some(key.as_str()), Some(value.as_str())])
+            })
+        }
+        Format::Table | Format::Json | Format::Jsonl => {
+            let rows = facts
+                .iter()
+                .map(|(key, value)| vec![Shown::text(key), Shown::text(value)])
+                .collect();
+            grid(out, &["", ""], rows, style)
+        }
+    }
+}
+
+/// A query's parameters in a word each: `month (date)`, `note (text, or
+/// null)`.
+fn parameters_said(query: &QueryInfo) -> String {
+    query
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let kind = parameter.kind.key();
+            match parameter.nullable {
+                true => format!("{} ({kind}, or null)", parameter.name),
+                false => format!("{} ({kind})", parameter.name),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The published queries of a connection.
+fn queries_out(
+    connection: &str,
+    queries: &[QueryInfo],
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let entry = |query: &QueryInfo| serde_json::to_value(query).unwrap_or_default();
+    match format {
+        Format::Json => document(
+            out,
+            &json!({
+                "connection": connection,
+                "queries": queries.iter().map(entry).collect::<Vec<_>>(),
+            }),
+        ),
+        Format::Jsonl => queries
+            .iter()
+            .try_for_each(|query| line(out, &entry(query))),
+        Format::Csv => {
+            csv_row(
+                out,
+                ["name", "title", "revision", "publication", "parameters"].map(Some),
+            )?;
+            queries.iter().try_for_each(|query| {
+                csv_row(
+                    out,
+                    [
+                        Some(query.name.as_str()),
+                        Some(&query.title),
+                        Some(&query.revision.to_string()),
+                        Some(&query.publication),
+                        Some(&parameters_said(query)),
+                    ],
+                )
+            })
+        }
+        Format::Table => {
+            if queries.is_empty() {
+                return writeln!(
+                    out,
+                    "No query is published on {}. In Tabletist, save a query and publish it.",
+                    plain(connection)
+                );
+            }
+            let rows = queries
+                .iter()
+                .map(|query| {
+                    vec![
+                        Shown::text(&query.name),
+                        Shown::text(&query.title),
+                        Shown::number(&query.revision.to_string()),
+                        Shown::text(&parameters_said(query)),
+                    ]
+                })
+                .collect();
+            grid(
+                out,
+                &["name", "title", "revision", "parameters"],
+                rows,
+                style,
+            )
+        }
+    }
+}
+
+/// One published query: its words, what it takes, what it answers and
+/// its limits now.
+fn inspected_out(
+    query: &QueryInfo,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let entry = serde_json::to_value(query).unwrap_or_default();
+    match format {
+        Format::Json => document(out, &entry),
+        Format::Jsonl => line(out, &entry),
+        Format::Csv | Format::Table => {
+            let mut facts: Vec<(String, String)> = vec![
+                ("name".into(), query.name.clone()),
+                ("title".into(), query.title.clone()),
+                ("description".into(), query.description.clone()),
+                ("revision".into(), query.revision.to_string()),
+                ("publication".into(), query.publication.clone()),
+            ];
+            if let Some(rows) = query.rows {
+                facts.push(("rows".into(), rows.to_string()));
+            }
+            if let Some(millis) = query.timeout_ms {
+                facts.push(("timeout_seconds".into(), seconds(millis).to_string()));
+            }
+            for parameter in &query.parameters {
+                let mut said = parameter.kind.key().to_owned();
+                if parameter.nullable {
+                    said.push_str(", or null");
+                }
+                if let Some(choices) = &parameter.choices {
+                    said = format!("{said}: one of {}", choices.join(", "));
+                }
+                if !parameter.description.is_empty() {
+                    said = format!("{said}. {}", parameter.description);
+                }
+                facts.push((format!("parameter {}", parameter.name), said));
+            }
+            for column in &query.columns {
+                facts.push((format!("column {}", column.name), column.kind.clone()));
+            }
+            match format {
+                // Every word of it: a description or a choice cut short
+                // would hide what a run takes.
+                Format::Table => facts_whole(&facts, out),
+                _ => facts_out(&facts, format, style, out),
+            }
+        }
+    }
+}
+
+/// Key and value lines with each value whole, however long: the keys in
+/// a column of their own, each value on its key's line.
+fn facts_whole(facts: &[(String, String)], out: &mut dyn Write) -> io::Result<()> {
+    let keys: Vec<String> = facts.iter().map(|(key, _)| plain(key)).collect();
+    let widest = keys.iter().map(|key| key.width()).max().unwrap_or(0);
+    for (key, (_, value)) in keys.iter().zip(facts) {
+        let pad = " ".repeat(widest - key.width());
+        writeln!(out, "{key}{pad}  {}", plain(value))?;
+    }
+    Ok(())
+}
+
+/// Which publication ran, in words: `monthly_revenue, revision 3
+/// (pub_…)`.
+fn ran_said(ran: &Ran) -> String {
+    format!(
+        "{}, revision {} ({})",
+        plain(&ran.name),
+        ran.revision,
+        plain(&ran.publication)
+    )
 }
 
 fn yes(said: bool) -> &'static str {
@@ -405,9 +798,10 @@ fn found_out(
     let mut caveats = Vec::new();
     if found.truncated {
         caveats.push(
-            "There may be more matches than these: more matched than --limit, or a schema \
-             had more names than one listing reads. Narrow the pattern, name a --schema, \
-             or raise --limit."
+            "There may be more matches than these: more matched than --limit, a schema had \
+             more names than one listing reads, or more tables were described than one \
+             search of descriptions reads (20). Narrow the pattern, name a --schema, or \
+             raise --limit."
                 .to_owned(),
         );
     }
@@ -511,8 +905,103 @@ fn described_json(table: &TableDescription) -> Json {
     let mut entry = table.json();
     if let Json::Object(map) = &mut entry {
         map.insert("schema".into(), json!(table.schema));
+        // The person's descriptions, where any was shared: an answer
+        // without one is the one it always was.
+        if let Some(description) = &table.description {
+            map.insert("description".into(), json!(description));
+        }
+        if table.descriptions_cut {
+            map.insert("descriptions_cut".into(), json!(true));
+        }
+        if let Some(Json::Array(columns)) = map.get_mut("columns") {
+            for (entry, column) in columns.iter_mut().zip(&table.columns) {
+                if let (Json::Object(entry), Some(description)) = (entry, &column.description) {
+                    entry.insert("description".into(), json!(description));
+                }
+            }
+        }
     }
     entry
+}
+
+/// The person's guidance shared with programs: as JSON one document; as
+/// JSON Lines one line each; as CSV `title,about,text` (the objects joined
+/// with spaces); as a table each title, its objects and its words.
+fn guidance_out(
+    connection: &str,
+    guidance: &[tabletist_access::GuidanceInfo],
+    cut: bool,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let entry = |guide: &tabletist_access::GuidanceInfo| json!({ "title": guide.title, "text": guide.text, "about": guide.about });
+    let left_out = "Some guidance was left out: it names more tables than one answer reads.";
+    match format {
+        Format::Json => {
+            let mut document = Map::new();
+            document.insert("connection".into(), json!(connection));
+            document.insert(
+                "guidance".into(),
+                Json::Array(guidance.iter().map(entry).collect()),
+            );
+            if cut {
+                document.insert("cut".into(), json!(true));
+            }
+            self::document(out, &Json::Object(document))
+        }
+        Format::Jsonl => {
+            guidance
+                .iter()
+                .try_for_each(|guide| line(out, &entry(guide)))?;
+            match cut {
+                true => line(out, &json!({ "cut": true })),
+                false => Ok(()),
+            }
+        }
+        Format::Csv => {
+            csv_row(out, ["title", "about", "text"].map(Some))?;
+            for guide in guidance {
+                let about = guide.about.join(" ");
+                csv_row(
+                    out,
+                    [Some(guide.title.as_str()), Some(&about), Some(&guide.text)],
+                )?;
+            }
+            match cut {
+                true => writeln!(notes, "tabletist: {left_out}"),
+                false => Ok(()),
+            }
+        }
+        Format::Table => {
+            // None shared, which a cut answer cannot say: some was.
+            if guidance.is_empty() && !cut {
+                writeln!(
+                    out,
+                    "No guidance about {} is shared with programs. In Tabletist, describe how \
+                     its data fits together in a table's Structure, and share it.",
+                    plain(connection)
+                )?;
+            }
+            for (at, guide) in guidance.iter().enumerate() {
+                if at > 0 {
+                    writeln!(out)?;
+                }
+                writeln!(out, "{}", plain(&guide.title))?;
+                writeln!(out, "  about {}", plain(&guide.about.join(", ")))?;
+                for said in guide.text.lines() {
+                    writeln!(out, "  {}", plain(said))?;
+                }
+            }
+            let mut said = count(guidance.len(), "piece of guidance", "pieces of guidance");
+            if cut {
+                said.push_str(". ");
+                said.push_str(left_out.trim_end_matches('.'));
+            }
+            footer(out, &said, style)
+        }
+    }
 }
 
 fn column_json(column: &tabletist_access::ColumnDescription) -> Json {
@@ -531,7 +1020,24 @@ fn column_json(column: &tabletist_access::ColumnDescription) -> Json {
     if let Some(comment) = &column.comment {
         entry.insert("comment".into(), comment.json());
     }
+    if let Some(description) = &column.description {
+        entry.insert("description".into(), json!(description));
+    }
     Json::Object(entry)
+}
+
+/// Where descriptions were left out of `table`, said beside a CSV or
+/// JSON lines answer, whose rows have no room for it: a column without
+/// one is then not known to have none.
+fn descriptions_cut_note(table: &TableDescription, notes: &mut dyn Write) -> io::Result<()> {
+    match table.descriptions_cut {
+        true => writeln!(
+            notes,
+            "tabletist: Some descriptions were left out: they are more than one answer gives. \
+             A column without one may have one."
+        ),
+        false => Ok(()),
+    }
 }
 
 fn described_out(
@@ -543,25 +1049,36 @@ fn described_out(
 ) -> io::Result<()> {
     match format {
         Format::Json => document(out, &described_json(table)),
-        Format::Jsonl => table
-            .columns
-            .iter()
-            .try_for_each(|column| line(out, &column_json(column))),
+        Format::Jsonl => {
+            table
+                .columns
+                .iter()
+                .try_for_each(|column| line(out, &column_json(column)))?;
+            descriptions_cut_note(table, notes)
+        }
         Format::Csv => {
-            csv_row(
-                out,
-                [
-                    "name",
-                    "type",
-                    "nullable",
-                    "masked",
-                    "generated",
-                    "default",
-                    "values",
-                    "comment",
-                ]
-                .map(Some),
-            )?;
+            // A `description` column only where a column has one: the
+            // columns of an answer without are the ones they always were.
+            let described = table
+                .columns
+                .iter()
+                .any(|column| column.description.is_some());
+            let titles = [
+                "name",
+                "type",
+                "nullable",
+                "masked",
+                "generated",
+                "default",
+                "values",
+                "comment",
+                "description",
+            ];
+            let titles = match described {
+                true => &titles[..],
+                false => &titles[..8],
+            };
+            csv_row(out, titles.iter().copied().map(Some))?;
             for column in &table.columns {
                 // The values a column may hold, as a JSON list: a value
                 // may have a comma in it.
@@ -569,19 +1086,18 @@ fn described_out(
                     .values
                     .as_ref()
                     .map(|values| json!(values).to_string());
-                csv_row(
-                    out,
-                    [
-                        Some(column.name.as_str()),
-                        Some(&column.type_name),
-                        Some(yes(column.nullable)),
-                        Some(yes(column.masked)),
-                        Some(yes(column.generated)),
-                        column.default.as_ref().map(Text::as_str),
-                        values.as_deref(),
-                        column.comment.as_ref().map(Text::as_str),
-                    ],
-                )?;
+                let cells = [
+                    Some(column.name.as_str()),
+                    Some(&column.type_name),
+                    Some(yes(column.nullable)),
+                    Some(yes(column.masked)),
+                    Some(yes(column.generated)),
+                    column.default.as_ref().map(Text::as_str),
+                    values.as_deref(),
+                    column.comment.as_ref().map(Text::as_str),
+                    column.description.as_deref(),
+                ];
+                csv_row(out, cells[..titles.len()].iter().copied())?;
             }
             // CSV has no room to say a text was cut: it is said beside it.
             let cut = table
@@ -598,7 +1114,7 @@ fn described_out(
                     count(cut, "default or comment was", "defaults or comments were")
                 )?;
             }
-            Ok(())
+            descriptions_cut_note(table, notes)
         }
         Format::Table => {
             writeln!(
@@ -610,6 +1126,15 @@ fn described_out(
             )?;
             if let Some(comment) = &table.comment {
                 writeln!(out, "{}", plain(&shown_text(comment)))?;
+            }
+            if let Some(description) = &table.description {
+                writeln!(out, "Described: {}", plain(description))?;
+            }
+            if table.descriptions_cut {
+                writeln!(
+                    out,
+                    "Some descriptions were left out: they are more than one answer gives."
+                )?;
             }
             if let Some(column) = &table.reads_masked {
                 writeln!(
@@ -638,6 +1163,9 @@ fn described_out(
                     }
                     if let Some(comment) = &column.comment {
                         notes.push(shown_text(comment));
+                    }
+                    if let Some(description) = &column.description {
+                        notes.push(format!("described: {description}"));
                     }
                     vec![
                         Shown::text(&column.name),
@@ -737,17 +1265,25 @@ pub fn rows_json(rows: &Rows) -> Map<String, Json> {
     json
 }
 
+/// An answer's rows; for a published query's, which publication ran (a
+/// `query` key in JSON and in the last line of JSON Lines, a line after a
+/// table, a note beside CSV).
 fn rows_out(
     rows: &Rows,
+    ran: Option<&Ran>,
     format: Format,
     style: Style,
     out: &mut dyn Write,
     notes: &mut dyn Write,
 ) -> io::Result<()> {
+    let ran_json = |ran: &Ran| serde_json::to_value(ran).unwrap_or_default();
     match format {
         Format::Json => {
-            let json = Json::Object(rows_json(rows));
-            line(out, &json)
+            let mut json = rows_json(rows);
+            if let Some(ran) = ran {
+                json.insert("query".into(), ran_json(ran));
+            }
+            line(out, &Json::Object(json))
         }
         Format::Jsonl => {
             let json = rows_json(rows);
@@ -760,6 +1296,9 @@ fn rows_out(
                 if let Some(value) = json.get(key) {
                     trailer.insert(key.into(), value.clone());
                 }
+            }
+            if let Some(ran) = ran {
+                trailer.insert("query".into(), ran_json(ran));
             }
             line(out, &Json::Object(trailer))
         }
@@ -793,6 +1332,9 @@ fn rows_out(
                     count(cut, "value was", "values were")
                 )?;
             }
+            if let Some(ran) = ran {
+                writeln!(notes, "tabletist: ran {}", ran_said(ran))?;
+            }
             Ok(())
         }
         Format::Table => {
@@ -819,6 +1361,9 @@ fn rows_out(
             );
             if let Some(why) = rows.cut {
                 said = format!("{said}. {}", left_out(rows.rows.len(), why));
+            }
+            if let Some(ran) = ran {
+                said = format!("{said}. Ran {}", ran_said(ran));
             }
             footer(out, &said, style)
         }
@@ -1268,6 +1813,7 @@ mod tests {
                 parameters: true,
                 explain: true,
                 write: false,
+                queries: None,
             },
             rows: 500,
             timeout_ms: 10_000,
@@ -1283,6 +1829,7 @@ mod tests {
     #[test]
     fn a_connection_is_told_as_list_connections_tells_it_with_its_limits() {
         let response = Response::Connections {
+            published: Vec::new(),
             connections: vec![info()],
         };
         let json: Json = serde_json::from_str(&written(&response, Format::Json).0).unwrap();
@@ -1305,6 +1852,7 @@ mod tests {
             Some("Bookshop · dev,SQLite,dev,read,read_only_transaction,yes,500,10")
         );
         let none = Response::Connections {
+            published: Vec::new(),
             connections: Vec::new(),
         };
         assert!(
@@ -1348,6 +1896,7 @@ mod tests {
             default: None,
             values: None,
             comment: None,
+            description: None,
         };
         TableDescription {
             name: "ord\x1b[2Jers".into(),
@@ -1373,6 +1922,8 @@ mod tests {
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             indexes: Vec::new(),
+            description: None,
+            descriptions_cut: false,
         }
     }
 
@@ -1405,6 +1956,98 @@ mod tests {
     }
 
     #[test]
+    fn a_description_whose_descriptions_were_cut_says_so_beside_csv_and_json_lines() {
+        let mut table = orders();
+        table.descriptions_cut = true;
+        let described = Response::Described { table };
+        for format in [Format::Csv, Format::Jsonl] {
+            let (_, notes) = written(&described, format);
+            assert!(
+                notes.contains("Some descriptions were left out"),
+                "{format:?}: {notes}"
+            );
+        }
+        let (_, notes) = written(&Response::Described { table: orders() }, Format::Jsonl);
+        assert!(notes.is_empty(), "{notes}");
+    }
+
+    #[test]
+    fn guidance_cut_to_nothing_is_not_said_to_be_none() {
+        let asked = |cut: bool| Response::Guidance {
+            connection: "Shop".into(),
+            guidance: Vec::new(),
+            cut,
+        };
+        let (out, _) = written(&asked(true), Format::Table);
+        assert!(!out.contains("No guidance"), "{out}");
+        assert!(out.contains("Some guidance was left out"), "{out}");
+        let (out, _) = written(&asked(false), Format::Table);
+        assert!(
+            out.contains("No guidance about Shop is shared with programs. In Tabletist, describe how its data"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_query_inspected_as_a_table_keeps_every_word() {
+        let long = "word ".repeat(40);
+        let query = QueryInfo {
+            name: "monthly_revenue".into(),
+            title: "Orders and revenue".into(),
+            description: format!("{long}end of the description"),
+            revision: 2,
+            publication: format!("pub_{:0>32}", "ab"),
+            parameters: vec![tabletist_access::contract::Parameter {
+                name: "status".into(),
+                kind: tabletist_access::contract::ParamType::Text,
+                nullable: false,
+                description: format!("{long}end of the parameter"),
+                choices: Some((0..20).map(|n| format!("choice{n}")).collect()),
+            }],
+            columns: Vec::new(),
+            rows: Some(500),
+            timeout_ms: Some(30_000),
+        };
+        let (out, _) = written(&Response::Inspected { query }, Format::Table);
+        assert!(out.contains("end of the description"), "{out}");
+        assert!(out.contains("choice19. word"), "{out}");
+        assert!(out.contains("end of the parameter"), "{out}");
+        assert!(!out.contains('…'), "{out}");
+    }
+
+    #[test]
+    fn a_published_connection_says_queries_only_while_it_has_one() {
+        let info = |queries: Option<bool>| PublishedInfo {
+            name: "Shop".into(),
+            engine: "SQLite".into(),
+            environment: None,
+            access: "published".into(),
+            capabilities: Capabilities {
+                list_schemas: false,
+                list_tables: false,
+                describe_tables: false,
+                query: false,
+                parameters: false,
+                explain: false,
+                write: false,
+                queries,
+            },
+            rows: 500,
+            timeout_ms: 30_000,
+        };
+        for (queries, said) in [(Some(true), "queries,yes"), (None, "queries,no")] {
+            let offered = Response::Offered {
+                connection: info(queries),
+            };
+            let (out, _) = written(&offered, Format::Csv);
+            assert!(out.contains(said), "{out}");
+            assert!(out.contains("access,published"), "{out}");
+            let (json, _) = written(&offered, Format::Json);
+            assert_eq!(json.contains("\"queries\""), queries.is_some(), "{json}");
+        }
+    }
+
+    #[test]
     fn a_closed_reader_ends_the_writing() {
         struct Closed;
         impl Write for Closed {
@@ -1423,5 +2066,40 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// Each status's note says whether anything was written: never for
+    /// one that may have been, and nothing beside a commit, whose answer
+    /// says so itself.
+    #[test]
+    fn each_proposal_status_says_whether_anything_was_written() {
+        use tabletist_access::proposals::Status;
+        for status in Status::ALL {
+            let note = proposal_note(status.key());
+            let nothing = note.is_some_and(|note| note.contains("Nothing"));
+            match status {
+                Status::Committed => assert_eq!(note, None),
+                Status::Uncertain => {
+                    let note = note.unwrap();
+                    assert!(note.contains("may have been saved"), "{note}");
+                    assert!(note.contains("Do not propose it again"), "{note}");
+                    assert!(!nothing, "{note}");
+                }
+                Status::Executing | Status::Committing => assert!(!nothing, "{note:?}"),
+                // Expired as it was written, after the approval; failed
+                // before any transaction as well as in one.
+                Status::Expired | Status::Failed => {
+                    let note = note.unwrap();
+                    assert!(nothing, "{note}");
+                    for never in ["approved in time", "rolled back", "did not take"] {
+                        assert!(!note.contains(never), "{note}");
+                    }
+                }
+                Status::Pending | Status::Rejected | Status::Revoked | Status::Stale => {
+                    assert!(nothing, "{status:?}: {note:?}")
+                }
+            }
+        }
+        assert_eq!(proposal_note("written by a later app"), None);
     }
 }

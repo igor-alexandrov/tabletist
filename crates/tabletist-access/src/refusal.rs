@@ -34,6 +34,42 @@ pub mod code {
     /// Something the connection's engine cannot do, such as a search for
     /// columns where it lists none together (the command line's).
     pub const NOT_SUPPORTED: &str = "not_supported";
+    /// No published query of that name on the connection (revision 3).
+    pub const UNKNOWN_QUERY: &str = "unknown_query";
+    /// Another publication of the query is in force than the one the
+    /// caller pinned (revision 3).
+    pub const QUERY_CHANGED: &str = "query_changed";
+    /// The connection offers its published queries and nothing else
+    /// (revision 3).
+    pub const OPERATIONS_ONLY: &str = "operations_only";
+    /// The publication no longer passes the checks it was approved by,
+    /// or answers other columns than were approved (revision 3).
+    pub const OPERATIONS_PAUSED: &str = "operations_paused";
+    /// Programs may not propose changes on the connection now, or not this
+    /// operation on this table (revision 4).
+    pub const PROPOSALS_OFF: &str = "proposals_off";
+    /// A proposed statement is not one of the subset as written, or does
+    /// not take the values sent (revision 4).
+    pub const INVALID_STATEMENT: &str = "invalid_statement";
+    /// A proposed change this table does not take: a key that is not its
+    /// primary key, a value of another kind, an operation its user may not
+    /// run (revision 4).
+    pub const NOT_ALLOWED: &str = "not_allowed";
+    /// No proposal of that id that the caller may be told of (revision 4).
+    pub const UNKNOWN_PROPOSAL: &str = "unknown_proposal";
+    /// A change names a row the table does not have (revision 4).
+    pub const UNKNOWN_ROW: &str = "unknown_row";
+    /// Too many proposals wait or are being written (revision 4).
+    pub const QUEUE_FULL: &str = "queue_full";
+    /// More rows than the grant or a proposal allows (revision 4).
+    pub const TOO_MANY_ROWS: &str = "too_many_rows";
+    /// The change would do more than it says: a trigger, a rule, a
+    /// reference's action, an index or column the app cannot account for
+    /// (revision 4).
+    pub const SIDE_EFFECTS: &str = "side_effects";
+    /// What rules side effects out is not visible to the connection's user
+    /// (revision 4).
+    pub const METADATA_NOT_VISIBLE: &str = "metadata_not_visible";
 }
 
 /// A call that was not answered.

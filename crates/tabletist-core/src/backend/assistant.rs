@@ -41,6 +41,10 @@ pub enum AssistantCommand {
         from: KeyFrom,
         timeout: Duration,
     },
+    /// The window's word on an Ask that asked for it
+    /// ([`AssistantEvent::Sending`]): `go` where what it would send may
+    /// still be sent. Without it, nothing is.
+    Send { request: super::RequestId, go: bool },
 }
 
 /// What a good Test brought.
@@ -84,6 +88,13 @@ pub enum AssistantEvent {
     Tested {
         asked: u64,
         result: Result<Tested, TestFailed>,
+    },
+    /// An Ask is about to be sent: the window answers
+    /// [`AssistantCommand::Send`], with whether what it worked out is
+    /// still what may go.
+    Sending {
+        session: super::SessionId,
+        request: super::RequestId,
     },
 }
 
@@ -157,10 +168,16 @@ pub(super) fn logged(failed: &TestFailed) -> String {
 
 /// Starts `command`. Each read and write of the keyring is queued here,
 /// before anything is spawned, so they run in the order they were asked.
-pub(super) fn handle(command: AssistantCommand, keyring: &Keyring, outbox: &super::Outbox) {
+pub(super) fn handle(
+    command: AssistantCommand,
+    keyring: &Keyring,
+    asks: &super::ask::Asks,
+    outbox: &super::Outbox,
+) {
     let outbox = outbox.clone();
     let emit = move |event| outbox.emit(super::Event::Assistant(event));
     match command {
+        AssistantCommand::Send { request, go } => asks.confirm(request, go),
         // Looking has no side effects: the command is never run.
         AssistantCommand::Look {
             asked,

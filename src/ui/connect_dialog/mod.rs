@@ -10,6 +10,7 @@ mod files;
 pub(crate) use files::source_line_id;
 mod group;
 mod join;
+mod proposals;
 mod reading;
 mod redis;
 mod sheet;

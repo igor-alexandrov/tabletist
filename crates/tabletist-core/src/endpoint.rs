@@ -145,6 +145,13 @@ pub struct Reply {
     /// before the command line leave it, it is MCP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<Client>,
+    /// The revision of the command line's protocol it speaks
+    /// (`tabletist_access::wire::REVISION`). Left out, as every relay and
+    /// command line before revision 3 leave it, it is 1: a session that
+    /// is told of no connection that offers only published queries, and
+    /// may ask for none. An older app ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
 }
 
 /// What speaks once the greeting is over. It says which protocol the

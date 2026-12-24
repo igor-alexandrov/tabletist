@@ -240,7 +240,9 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         // connection, by the name it knows it by, and Copy.
         crate::endpoint::command_line();
         let name = harness.app.agents_name(tab).unwrap();
-        let command = crate::ui::agents::command_for(&name).unwrap();
+        let command =
+            crate::ui::agents::command_for(&name, Some(crate::connections::AgentAccess::Read))
+                .unwrap();
         assert!(
             command.ends_with(&format!(
                 " tables {}",
@@ -446,7 +448,17 @@ fn the_held_bar_says_what_changed_and_its_buttons_answer_it() {
         assert!(shown.top() >= bar.bottom(), "{}", look.name);
         // Held, the entry says what is in force.
         assert!(harness.has(&entry(&look, "Server off")), "{}", look.name);
+        // A first grant is kept in the review, which shows what it
+        // reaches: the bar's Keep opens it, and keeps nothing yet.
         harness.click("Keep");
+        harness.settle();
+        assert!(
+            matches!(harness.app.dialog, Some(crate::model::Dialog::AccessReview)),
+            "{}",
+            look.name
+        );
+        assert!(!harness.app.agents_held.is_empty(), "{}", look.name);
+        harness.click("Keep all");
         harness.settle();
         assert!(harness.app.agents_held.is_empty(), "{}", look.name);
         assert!(!harness.has(&said), "{}", look.name);
@@ -792,7 +804,12 @@ fn omarchy_lists_who_works_elsewhere_while_nobody_is_here() {
     crate::endpoint::command_line();
     let name = harness.app.agents_name(tab).unwrap();
     harness.settle();
-    assert!(harness.has(&crate::ui::agents::command_for(&name).unwrap()));
+    assert!(
+        harness.has(
+            &crate::ui::agents::command_for(&name, Some(crate::connections::AgentAccess::Read))
+                .unwrap()
+        )
+    );
     // `X` has nobody here to stop: nothing changes.
     super::tests::type_key(&mut harness, egui::Key::X, "X");
     let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
@@ -1746,7 +1763,13 @@ fn omarchys_box_sets_what_agents_may_do_from_the_list() {
         Some(crate::model::Dialog::AgentAccess(_))
     ));
     assert!(harness.has("agents · Shop · dev"));
-    // `j` to read, Enter sets it.
+    // `j` to published queries, `j` again to read, Enter sets it.
+    super::tests::type_key(&mut harness, egui::Key::J, "j");
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(crate::model::Dialog::AgentAccess(asked)) if asked.chosen == AgentAccess::Published
+    ));
+    assert!(harness.has("Agents published queries"));
     super::tests::type_key(&mut harness, egui::Key::J, "j");
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     assert!(harness.app.dialog.is_none());
@@ -2719,6 +2742,8 @@ fn an_enter_held_or_shifted_in_the_box_does_nothing_behind_it() {
     let (mut harness, conn) = on_the_list(Look::omarchy());
     let windows = harness.app.tabs.len();
     super::tests::type_key(&mut harness, Key::A, "a");
+    // Past published queries, to read.
+    super::tests::type_key(&mut harness, Key::J, "j");
     super::tests::type_key(&mut harness, Key::J, "j");
     // Shift+Enter is no answer.
     harness.press(Key::Enter, Modifiers::SHIFT);
@@ -2845,14 +2870,56 @@ fn the_held_bar_writes_a_braced_connection_name_as_it_is() {
 #[test]
 fn a_name_read_as_an_option_comes_after_the_options() {
     crate::endpoint::command_line();
-    let command = crate::ui::agents::command_for("-Production").unwrap();
+    let command = crate::ui::agents::command_for("-Production", None).unwrap();
     assert!(command.ends_with(" tables -- -Production"), "{command}");
     let name = crate::endpoint::shell_argument("-Production · dev").unwrap();
-    let command = crate::ui::agents::command_for("-Production · dev").unwrap();
+    let command = crate::ui::agents::command_for("-Production · dev", None).unwrap();
     assert!(
         command.ends_with(&format!(" tables -- {name}")),
         "{command}"
     );
-    let command = crate::ui::agents::command_for("Production").unwrap();
+    let command = crate::ui::agents::command_for("Production", None).unwrap();
     assert!(command.ends_with(" tables Production"), "{command}");
+}
+
+/// Where only published queries run, Nobody here gives the command that
+/// lists them, `queries`, and says so: `tables` would list nothing there.
+#[test]
+fn nobody_here_on_published_queries_gives_the_queries_command() {
+    for look in looks() {
+        let (mut harness, tab) = connected(look);
+        harness.app.settings.mcp_enabled = true;
+        allow(&mut harness, tab, AgentAccess::Published);
+        harness.app.apply(Action::ShowAgents(tab));
+        harness.settle();
+        assert_eq!(
+            harness.app.agents_here(tab),
+            Some(AgentsHere::NoneConnected),
+            "{}",
+            look.name
+        );
+        crate::endpoint::command_line();
+        let name = harness.app.agents_name(tab).unwrap();
+        let command = crate::ui::agents::command_for(&name, Some(AgentAccess::Published)).unwrap();
+        assert!(
+            command.ends_with(&format!(
+                " queries {}",
+                crate::endpoint::shell_argument(&name).unwrap()
+            )),
+            "{command}"
+        );
+        harness.settle();
+        assert!(harness.has(&command), "{}", look.name);
+        let tree = harness.settle();
+        assert!(
+            crate::testing::labels(&tree)
+                .iter()
+                .any(|label| label.contains("run the queries you published")),
+            "{}",
+            look.name
+        );
+        harness.click("Copy");
+        harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some(command.as_str()));
+    }
 }

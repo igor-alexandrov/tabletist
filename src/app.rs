@@ -29,6 +29,7 @@ use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
+mod approvals;
 mod changed;
 mod closed;
 mod commands;
@@ -44,9 +45,13 @@ mod keyboard;
 #[cfg(test)]
 mod keyboard_tests;
 mod labels;
+mod library;
 mod menu;
+mod notes;
 #[cfg(test)]
 mod null_block_tests;
+mod programs;
+mod proposals;
 mod quick_open;
 mod redis;
 mod references;
@@ -364,12 +369,30 @@ pub struct App {
     serves_agents: bool,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
-    /// What agents may do, as the app last showed it (`agents_shown.json`).
+    /// What agents may do as the approved record says it, in the form the
+    /// held-changes checks read (and `agents_shown.json`, which only an
+    /// older Tabletist reads).
     agents_shown: crate::agents_shown::Shown,
+    /// The approved record and its writes ([`approvals`]).
+    pub(crate) approvals: approvals::State,
+    /// The query library ([`library`]).
+    pub(crate) library: library::State,
+    /// The person's descriptions (`descriptions.json`), as last read.
+    pub(crate) notes: notes::State,
+    /// The connections as the app last saved them, or as the start read
+    /// them: what the app's own next save is compared with.
+    connections_seen: Vec<SavedConnection>,
     /// What was changed outside the app and lets agents do more than that:
     /// held, the narrower setting in force, until the person keeps it or
     /// puts it back.
     pub agents_held: Vec<crate::agents_shown::Raised>,
+    /// What the proposals confirmation open now was shown from, pinned
+    /// when it opened: its button grants exactly this, or nothing.
+    pub(crate) proposals_pinned: Option<proposals::Pinned>,
+    /// A connection whose proposals confirmation waits for an approval
+    /// still being written (its Read, kept in the same Save), and whether
+    /// that write lasted: shown only then, once no dialog is open.
+    pub(crate) proposals_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
@@ -494,7 +517,8 @@ impl App {
             let spec = &saved.spec;
             Some(crate::labels::database_key(spec.driver, &spec.database))
         });
-        let agents_shown = crate::agents_shown::Shown::load(&dirs.agents_shown_file());
+        // Never read as an approval: the record is ([`approvals`]).
+        let agents_shown = crate::agents_shown::Shown::default();
         let managed = crate::managed::Managed::load(dirs.managed.as_deref());
         let named_zone = match &settings.tz {
             crate::settings::Zone::Named(name) => Some(name.clone()),
@@ -609,7 +633,13 @@ impl App {
             serves_agents: false,
             agents: crate::model::AgentsState::default(),
             agents_shown,
+            approvals: approvals::State::default(),
+            library: library::State::default(),
+            notes: notes::State::default(),
+            connections_seen: Vec::new(),
             agents_held: Vec::new(),
+            proposals_pinned: None,
+            proposals_confirm_after: None,
             managed,
             assistant: Assistant::default(),
             assistant_url: crate::assistant::provider::API.to_owned(),
@@ -643,8 +673,12 @@ impl App {
                 file: StateFile::ConnectionsMoved,
             });
         }
-        // What the files let agents do against what was last shown: the
-        // connections are read now alone, the settings at every edit too.
+        // What the files let agents do against what was approved: the
+        // record is read first, and until it is nothing is served.
+        app.connections_seen = app.connections.connections.clone();
+        app.read_approvals();
+        app.read_library();
+        app.read_descriptions();
         app.check_agents();
         app.read_sources();
         if adopted {
@@ -1072,6 +1106,9 @@ impl App {
         self.format_rows();
         self.total_selections();
         self.make_reviews();
+        // A grant's confirmation that waited for a write, or for a dialog
+        // to close, is shown in the frame both are done.
+        self.confirm_proposals_after_write();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
     }
@@ -1164,6 +1201,7 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         self.apply_action(action);
         self.stop_stale_check();
+        self.stop_orphaned_run();
         self.follow_assistant_pane();
         self.follow_suggestions();
     }
@@ -2665,6 +2703,19 @@ impl App {
                     self.read_agents_log(tab, false);
                 }
             }
+            Action::OpenProposal { tab, id } => self.open_proposal(tab, id),
+            Action::CheckProposal {
+                tab,
+                id,
+                digest,
+                checked,
+            } => self.check_proposal(tab, &id, &digest, checked),
+            Action::ApproveProposal { tab, id, digest } => {
+                self.approve_proposal(tab, &id, &digest);
+            }
+            Action::RejectProposal { tab, id, digest } => {
+                self.reject_proposal(tab, &id, &digest);
+            }
             Action::ToggleAgentsLogScope(tab) => {
                 if let Some(agents) = self
                     .workspace_mut(tab)
@@ -2762,6 +2813,37 @@ impl App {
                 }
             }
             Action::KeepAgentChanges(said) => self.keep_agent_changes(&said),
+            Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
+            Action::ConfirmProposals(id) => self.confirm_proposals(&id),
+            Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
+            Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
+            action @ (Action::SaveQueryAs(..)
+            | Action::OpenQuery(..)
+            | Action::SaveQuery(..)
+            | Action::ValidateQuery(..)
+            | Action::QueryDetails(..)
+            | Action::SubmitQueryDetails
+            | Action::AddQueryParam
+            | Action::RemoveQueryParam(_)
+            | Action::RunQueryForm(..)
+            | Action::RunQuery
+            | Action::CancelQueryRun
+            | Action::DuplicateQuery(..)
+            | Action::DeleteQuery(..)
+            | Action::ConfirmDeleteQuery
+            | Action::PublishQuery(..)
+            | Action::PreviewAsPrograms
+            | Action::Publish
+            | Action::Unpublish(..)
+            | Action::UnpublishPublication(..)
+            | Action::AnswerQueryConflict(_)) => self.apply_library(action),
+            action @ (Action::DescribeTable { .. }
+            | Action::DescribeColumn { .. }
+            | Action::DescribeGuidance { .. }
+            | Action::SubmitDescribe
+            | Action::RemoveDescribed
+            | Action::ShareDescription { .. }
+            | Action::SubmitShare) => self.apply_notes(action),
             Action::PutBackAgentChanges(said) => self.put_back_agent_changes(&said),
             Action::RunSql { tab, sql_tab, all } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
@@ -2844,6 +2926,7 @@ impl App {
             | Action::DiscardAi { .. }
             | Action::SuggestionTypedOver { .. }
             | Action::ShowWhatIsSent { .. }
+            | Action::SetAskNotes { .. }
             | Action::CloseWhatIsSent { .. }
             | Action::CopyAskPayload { .. }
             | Action::MoveChoice { .. }
@@ -3727,7 +3810,7 @@ impl App {
             Action::MoveAgentAccess(step) => {
                 use crate::connections::AgentAccess;
                 if let Some(Dialog::AgentAccess(asked)) = &mut self.dialog {
-                    let levels = [AgentAccess::Off, AgentAccess::Read];
+                    let levels = [AgentAccess::Off, AgentAccess::Published, AgentAccess::Read];
                     let at = levels.iter().position(|level| *level == asked.chosen);
                     let to = at
                         .unwrap_or_default()
@@ -3804,6 +3887,10 @@ impl App {
                 }
             }
             Action::CloseDialog => {
+                // What a proposals confirmation pinned goes with it.
+                if matches!(self.dialog, Some(Dialog::ConfirmProposals(_))) {
+                    self.proposals_pinned = None;
+                }
                 // The question before Explain analyze of a write closes as
                 // its Cancel does.
                 if matches!(self.dialog, Some(Dialog::ExplainWrite(_))) {
@@ -5744,6 +5831,8 @@ impl App {
                 }
                 // A picker that waited for these columns learns them.
                 self.picker_columns(tab);
+                // So does a share form that waited for a table's shape.
+                self.refresh_open_share();
             }
             Event::Ddl {
                 session,
@@ -5988,6 +6077,11 @@ impl App {
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
+                AgentsEvent::Proposals(cards) => self.proposals_told(cards),
+                AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
+                AgentsEvent::ProposalAnswered { id, answer } => {
+                    self.proposal_answered(&id, answer);
+                }
                 // For the Settings window that asked, while it waits, and of
                 // the switch as it is now.
                 // Only the answer of the test awaited: one asked before
@@ -6113,6 +6207,10 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
+            // Nothing asks for these yet: the library and the approvals
+            // reach the app in a later step.
+            Event::Stored(event) => self.apply_stored(event),
+            Event::Library(event) => self.library_ran(event),
             Event::Assistant(event) => {
                 self.assistant_event(event);
                 self.asks_follow_the_key();
@@ -6591,6 +6689,9 @@ impl App {
     /// Saves the connections on the backend (writing syncs the disk, which
     /// can stall a frame).
     fn save_connections(&mut self) {
+        // The app's own change: a target or limits it changed is approved
+        // with it, as the person made it.
+        self.approve_own_edits();
         self.backend.send(Command::Save {
             path: self.dirs.connections_file(),
             file: StateFile::Connections(self.connections.clone()),
@@ -6639,7 +6740,8 @@ impl App {
     /// held, and the administrator's policy allows it.
     pub fn agents_on(&self) -> bool {
         use crate::agents_shown::Raised;
-        self.settings.mcp_enabled
+        self.approvals.loaded
+            && self.settings.mcp_enabled
             && !self.agents_held.contains(&Raised::Server)
             && self.managed.server_allowed()
     }
@@ -6656,6 +6758,14 @@ impl App {
             .iter()
             .any(|raise| matches!(raise, Raised::Masked { id, .. } if *id == saved.id));
         if masked && self.agents_shown.masked_of(&saved.id).unread {
+            return crate::connections::AgentAccess::Off;
+        }
+        // Another target than was approved: nothing of it until kept.
+        let moved = self
+            .agents_held
+            .iter()
+            .any(|raise| matches!(raise, Raised::Target { id } if *id == saved.id));
+        if moved || !self.approvals.loaded {
             return crate::connections::AgentAccess::Off;
         }
         let held = self
@@ -6710,10 +6820,26 @@ impl App {
         if !crate::endpoint::AVAILABLE {
             return;
         }
+        if !self.approvals.loaded {
+            self.agents_held.clear();
+            return;
+        }
+        // What was approved, as the checks below and what is served read it.
+        self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
         let enabled = self.settings.mcp_enabled;
-        let (raised, lowered) = self
-            .agents_shown
-            .compare(enabled, &self.connections.connections);
+        let (raised, _) = crate::approvals::standing::compare(
+            &self.approvals.record,
+            enabled,
+            &self.connections.connections,
+            &|saved| self.approval_now(saved),
+        );
+        // What the files lower, against the record with what is on its way.
+        let (_, lowered) = crate::approvals::standing::compare(
+            &self.pending_record(),
+            enabled,
+            &self.connections.connections,
+            &|saved| self.approval_now(saved),
+        );
         if !raised.is_empty() && raised != self.agents_held {
             // Which connections, and to what, is the person's to read.
             log::warn!(
@@ -6721,8 +6847,28 @@ impl App {
             );
         }
         self.agents_held = raised;
-        if lowered {
-            self.save_agents_shown();
+        // Each held connection pinned as it was first held: what is shown,
+        // and all Keep approves.
+        let held: Vec<crate::connections::ConnectionId> = self
+            .agents_held
+            .iter()
+            .filter_map(|raise| raise.connection().cloned())
+            .collect();
+        self.approvals
+            .pins
+            .retain(|id, _| held.iter().any(|each| each.0 == *id));
+        for id in held {
+            if self.approvals.pins.contains_key(&id.0) {
+                continue;
+            }
+            if let Some(saved) = self.connections.get(&id).cloned() {
+                let now = self.approval_now(&saved);
+                self.approvals.pins.insert(id.0.clone(), (saved, now));
+            }
+        }
+        // What the files take away is taken into the record.
+        if !lowered.is_empty() {
+            self.approve(lowered, Vec::new());
         }
     }
 
@@ -6747,15 +6893,86 @@ impl App {
     /// The person keeps what was changed outside the app, as the bar said
     /// it: it is what they were shown from now on, and in force.
     fn keep_agent_changes(&mut self, said: &[crate::agents_shown::Raised]) {
+        use crate::agents_shown::Raised;
         let kept = self.held_of(said);
         if kept.is_empty() {
             return;
         }
-        let was_on = self.agents_on();
-        self.agents_shown.keep(&kept);
-        self.save_agents_shown();
-        self.check_agents();
-        self.agents_changed(was_on);
+        // Each connection is approved as it was pinned and shown, and only
+        // while the files still ask exactly that: a change since is pinned
+        // anew, shown, and kept only by another Keep.
+        let mut edits = Vec::new();
+        let mut approved: Vec<Raised> = Vec::new();
+        let mut moved = Vec::new();
+        if kept.contains(&Raised::Server) {
+            edits.push(crate::approvals::Edit::Server(true));
+            approved.push(Raised::Server);
+        }
+        let mut done: Vec<crate::connections::ConnectionId> = Vec::new();
+        for raise in &kept {
+            let Some(id) = raise.connection() else {
+                continue;
+            };
+            if done.contains(id) {
+                continue;
+            }
+            done.push(id.clone());
+            let (Some(current), Some((pinned, shown))) = (
+                self.connections.get(id).cloned(),
+                self.approvals.pins.get(&id.0).cloned(),
+            ) else {
+                continue;
+            };
+            let asked = self.approval_now(&current);
+            if asked != shown || current.agents != pinned.agents {
+                self.approvals
+                    .pins
+                    .insert(id.0.clone(), (current.clone(), asked));
+                moved.push(current.name.clone());
+                continue;
+            }
+            let for_it: Vec<Raised> = kept
+                .iter()
+                .filter(|each| each.connection() == Some(id))
+                .cloned()
+                .collect();
+            if let Some(granted) = crate::approvals::standing::grant_for(
+                &self.approvals.record,
+                &pinned,
+                &for_it,
+                &shown,
+            ) {
+                edits.push(crate::approvals::Edit::Grant {
+                    connection: id.0.clone(),
+                    granted: Box::new(granted),
+                });
+                approved.extend(for_it);
+            }
+        }
+        if !moved.is_empty() {
+            self.notice = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "{names} changed again since it was shown. Look at what it asks now, then keep it.",
+                )
+                .replace("{names}", &moved.join(", ")),
+            );
+            self.open_access_review();
+        }
+        self.approve(edits, approved);
+    }
+
+    /// The saved connections as the review shows them: each held one as
+    /// it was pinned.
+    pub fn review_connections(&self) -> Vec<SavedConnection> {
+        self.connections
+            .connections
+            .iter()
+            .map(|saved| match self.approvals.pins.get(&saved.id.0) {
+                Some((pinned, _)) => pinned.clone(),
+                None => saved.clone(),
+            })
+            .collect()
     }
 
     /// The person puts back what was changed outside the app, as the bar
@@ -6764,16 +6981,14 @@ impl App {
     fn put_back_agent_changes(&mut self, said: &[crate::agents_shown::Raised]) {
         use crate::agents_shown::Raised;
         let back = self.held_of(said);
+        let mut resync = Vec::new();
         if back.contains(&Raised::Server) {
             self.change_settings(|settings| settings.mcp_enabled = false);
         }
         let mut changed = false;
         for raise in back {
-            let id = match &raise {
-                Raised::Server => continue,
-                Raised::Access { id, .. }
-                | Raised::Tables { id, .. }
-                | Raised::Masked { id, .. } => id.clone(),
+            let Some(id) = raise.connection().cloned() else {
+                continue;
             };
             if let Some(mut saved) = self.connections.get(&id).cloned() {
                 match raise {
@@ -6782,14 +6997,27 @@ impl App {
                     Raised::Tables { .. } => saved.agents.tables = self.agents_shown.tables_of(&id),
                     // What was shown that does not read cannot be written
                     // back: the rest is, and is what was shown from now on.
+                    // What was approved that does not read cannot be
+                    // written back: the rest is, and the record takes it.
                     Raised::Masked { .. } => {
-                        let columns = self.agents_shown.masked_of(&id).columns;
-                        saved.agents.masked = columns.clone();
-                        self.agents_shown.keep(&[Raised::Masked {
+                        saved.agents.masked = self.agents_shown.masked_of(&id).columns;
+                        resync.push(Raised::Masked {
                             id: id.clone(),
-                            to: columns,
-                        }]);
-                        self.save_agents_shown();
+                            to: saved.agents.masked.clone(),
+                        });
+                    }
+                    // A target is not written back: the connection is
+                    // what the person made it. Agents lose it instead.
+                    Raised::Target { .. } => {
+                        saved.agents.access = crate::connections::AgentAccess::Off;
+                    }
+                    Raised::Limits { .. } => {
+                        if let Some(granted) = self.approvals.record.connections.get(&id.0) {
+                            saved.agents.rows = granted.limits.rows;
+                            saved.agents.timeout_secs =
+                                u32::try_from(granted.limits.timeout_ms / 1_000)
+                                    .unwrap_or(u32::MAX);
+                        }
                     }
                 }
                 self.connections.upsert(saved);
@@ -6799,6 +7027,7 @@ impl App {
         if changed {
             self.save_connections();
         }
+        self.approve_raised(resync);
         self.check_agents();
     }
 
@@ -6859,11 +7088,7 @@ impl App {
             self.change_settings(|settings| settings.mcp_enabled = true);
             return;
         }
-        let was_on = self.agents_on();
-        self.agents_shown.keep(&[Raised::Server]);
-        self.save_agents_shown();
-        self.check_agents();
-        self.agents_changed(was_on);
+        self.approve_raised(vec![Raised::Server]);
     }
 
     /// Tells the backend what agents may use, and starts or stops the
@@ -6895,17 +7120,19 @@ impl App {
     /// Tells the backend which connections agents may use, and the SSH host
     /// keys the person trusts. Sent while the server is off too: it keeps
     /// them for when it starts.
-    fn send_agents_policy(&mut self) {
+    pub(crate) fn send_agents_policy(&mut self) {
         if !self.serves_agents {
             return;
         }
-        let (shown, mut connections) = self.agents_connections();
-        // A Files connection's agents' session attaches what each of its
-        // attachments' own settings let agents read.
-        crate::backend::reach_attachments(&mut connections, &shown);
+        // What programs get, from the one place the reviews read it too
+        // (`app::programs`): the connections served for SQL, those that
+        // offer published queries, and the publications in force.
+        let programs = self.programs();
         self.backend.send(Command::Agents(AgentsCommand::Policy {
-            connections,
+            connections: programs.readable,
+            offered: programs.offered,
             host_keys: self.host_keys.clone(),
+            notes: programs.notes,
         }));
     }
 
@@ -6927,16 +7154,122 @@ impl App {
                 now.agents.tables = self.agents_tables(saved);
                 now.agents.masked = self.agents_masked(saved);
                 self.managed.floor(&saved.spec, home, &mut now.agents);
+                self.within_approval(&mut now);
                 now
             })
             .collect();
         let mut connections = crate::backend::agentable(&shown);
         // A rule's tables and columns, which the checks take beside the
-        // person's.
+        // person's; and what programs may propose, as in force (see
+        // `within_approval`), on a connection the person may write to.
         for agentable in &mut connections {
             agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
+            if let Some(now) = shown.iter().find(|saved| saved.id == agentable.id) {
+                agentable.writable =
+                    !(now.read_only() || self.managed.forces_read_only(&now.spec, home));
+                agentable.proposals = now.agents.proposals.clone().filter(|_| agentable.writable);
+            }
         }
         (shown, connections)
+    }
+
+    /// Takes `now`, what agents get of a connection, down to what the
+    /// record approves of it: its level and its limits, the least of the
+    /// two. Where its target or guards are not the approved ones, nothing.
+    fn within_approval(&self, now: &mut SavedConnection) {
+        use crate::approvals::{Asked, in_force};
+        let level = crate::approvals::standing::level_of(now.agents.access);
+        let mut asked = self.approval_now(now);
+        let asked = Asked {
+            level,
+            target: asked.target.take(),
+            sources: asked.sources,
+            limits: asked.limits,
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let in_force = in_force(record, &now.id.0, &asked);
+        now.agents.access = crate::approvals::standing::access_of(in_force.level);
+        now.agents.rows = in_force.limits.rows;
+        now.agents.timeout_secs =
+            u32::try_from(in_force.limits.timeout_ms / 1_000).unwrap_or(u32::MAX);
+        now.agents.proposals = self.proposals_in_force(now, in_force.level, &asked);
+    }
+
+    /// What programs may propose on `now` (already within the
+    /// administrator's limits): what the files ask and an anchored record
+    /// grants, both; nothing elsewhere.
+    fn proposals_in_force(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> Option<crate::proposals::Proposals> {
+        self.proposable_of(now, level, asked).allowed.ok()
+    }
+
+    /// What programs may propose on `saved` as agents get it now, and
+    /// whether the files ask more than that: the held part waits for its
+    /// own confirmation.
+    pub(crate) fn proposable_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> crate::approvals::ProposeInForce {
+        let (now, level, asked) = self.agents_now(saved);
+        self.proposable_of(&now, level, &asked)
+    }
+
+    /// `saved` as agents get it now, the level in force, and what it asks:
+    /// the target and the guards a proposals grant is bound to, as
+    /// [`App::proposable_now`] checks them.
+    pub(crate) fn agents_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> (
+        SavedConnection,
+        crate::approvals::Level,
+        crate::approvals::Asked,
+    ) {
+        use crate::approvals::{Asked, in_force};
+        let home = self.dirs.home.as_deref();
+        let mut now = saved.clone();
+        now.agents.access = self.agents_access(saved);
+        now.agents.tables = self.agents_tables(saved);
+        now.agents.masked = self.agents_masked(saved);
+        self.managed.floor(&saved.spec, home, &mut now.agents);
+        let level = crate::approvals::standing::level_of(now.agents.access);
+        let mut asked = self.approval_now(&now);
+        let asked = Asked {
+            level,
+            target: asked.target.take(),
+            sources: asked.sources,
+            limits: asked.limits,
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let level = in_force(record, &now.id.0, &asked).level;
+        (now, level, asked)
+    }
+
+    fn proposable_of(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> crate::approvals::ProposeInForce {
+        let home = self.dirs.home.as_deref();
+        let read_only = now.read_only() || self.managed.forces_read_only(&now.spec, home);
+        let propose_now = crate::approvals::ProposeNow {
+            authority: self.approvals.authority(),
+            level,
+            driver: now.spec.driver,
+            target: asked.target.as_ref(),
+            sources: &asked.sources,
+            environment: now.environment,
+            read_only,
+            administrator_forbids: self.managed.forbids_proposals(&now.spec, home),
+            asked: now.agents.proposals.as_ref(),
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        crate::approvals::proposable(record, &now.id.0, &propose_now)
     }
 
     fn start_agents(&mut self) {
@@ -7061,11 +7394,13 @@ impl App {
         // it stays turned down, and its line ignored.
         self.refuse_unknown_zone(&mut settings, changed.tz.clone());
         // The app's own controls show what they turn on: never held.
-        if !self.settings.mcp_enabled && settings.mcp_enabled {
-            self.agents_shown.enabled = true;
-            self.save_agents_shown();
-        }
+        // Approved once the settings say so: what is approved is what the
+        // files then say.
+        let turned_on = !self.settings.mcp_enabled && settings.mcp_enabled;
         self.apply_settings(settings);
+        if turned_on {
+            self.approve_raised(vec![crate::agents_shown::Raised::Server]);
+        }
         self.save_settings();
         self.record_changed_undo(kept);
     }
@@ -7305,6 +7640,22 @@ impl App {
             form.show_agents = true;
             return;
         }
+        // A table typed for proposals and not yet added likewise; and what
+        // the part asks is said in the person's language. Only where the
+        // part shows: a hidden one is saved as none.
+        if form.proposals_shown() {
+            if let Err(why) = form.proposals.add_typed() {
+                form.message = Some(why.say(locale));
+                form.show_agents = true;
+                return;
+            }
+            if let Err(why) = form.proposals.to_saved() {
+                form.message = Some(why.say(locale).into_owned());
+                form.show_agents = true;
+                return;
+            }
+        }
+        let proposals_opened = form.proposals.opened.clone();
         // Tables the file changed while the dialog was open are not saved
         // over: what the person changes is what they saw. They are shown
         // as they are now, to be changed again.
@@ -7401,6 +7752,9 @@ impl App {
         // The tables and the masked columns likewise: those the person
         // changed are their own and shown, wider or narrower; the same ones
         // keep what the file says.
+        // Approved once the connection is saved: what is approved is
+        // what the files then say.
+        let mut raised = Vec::new();
         if let Some(was) = self
             .connections
             .get(&saved.id)
@@ -7409,24 +7763,25 @@ impl App {
             if crate::agents_shown::same_columns(&saved.agents.masked, &masked_opened) {
                 saved.agents.masked = was.masked;
             } else {
-                self.agents_shown
-                    .keep(&[crate::agents_shown::Raised::Masked {
-                        id: saved.id.clone(),
-                        to: saved.agents.masked.clone(),
-                    }]);
-                self.save_agents_shown();
+                raised.push(crate::agents_shown::Raised::Masked {
+                    id: saved.id.clone(),
+                    to: saved.agents.masked.clone(),
+                });
+            }
+            // What programs may propose likewise: the same as opened keeps
+            // what the file says now.
+            if saved.agents.proposals == proposals_opened {
+                saved.agents.proposals = was.proposals.clone();
             }
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
                 == crate::model::TablesChoice::of(&tables_opened);
             if same {
                 saved.agents.tables = was.tables;
             } else {
-                self.agents_shown
-                    .keep(&[crate::agents_shown::Raised::Tables {
-                        id: saved.id.clone(),
-                        to: saved.agents.tables.clone(),
-                    }]);
-                self.save_agents_shown();
+                raised.push(crate::agents_shown::Raised::Tables {
+                    id: saved.id.clone(),
+                    to: saved.agents.tables.clone(),
+                });
             }
         }
         match self.connections.get(&saved.id) {
@@ -7435,22 +7790,26 @@ impl App {
             }
             was => {
                 let in_force = was.map(|was| self.agents_access(was)).unwrap_or_default();
-                if saved.agents.access > in_force {
-                    self.agents_shown
-                        .keep(&[crate::agents_shown::Raised::Access {
-                            id: saved.id.clone(),
-                            to: saved.agents.access,
-                        }]);
-                    self.save_agents_shown();
+                if saved.agents.access.above(in_force) {
+                    raised.push(crate::agents_shown::Raised::Access {
+                        id: saved.id.clone(),
+                        to: saved.agents.access,
+                    });
                 }
             }
         }
         // A group that is the one the rule gives it anyway is none: the
         // connection then follows the rule, as its name or server change.
         saved.group = crate::connections::groups::keep(&saved, &self.connections.connections);
+        let proposals_was = self
+            .connections
+            .get(&saved.id)
+            .and_then(|was| was.agents.proposals.clone());
         self.connections.upsert(saved.clone());
+        self.approve_raised(raised);
         self.save_connections();
         self.rename_launch(&saved);
+        self.proposals_saved(&saved.id, proposals_was.as_ref());
         // An open tab that still points at the same server gets its
         // password the saved way from its next connect: a Reconnect after
         // the command failed runs the command as it was fixed. A tab of an
@@ -8235,22 +8594,25 @@ impl App {
         let Some(mut saved) = self.connections.get(conn).cloned() else {
             return;
         };
-        if access > self.agents_access(&saved) {
-            self.agents_shown
-                .keep(&[crate::agents_shown::Raised::Access {
-                    id: conn.clone(),
-                    to: access,
-                }]);
-            self.save_agents_shown();
-        }
+        let raise = access.above(self.agents_access(&saved));
+        let raised = vec![crate::agents_shown::Raised::Access {
+            id: conn.clone(),
+            to: access,
+        }];
         if saved.agents.access == access {
-            // Kept as it was in the file: what was held is in force now.
+            // Kept as it was in the file: what was held is approved now.
+            if raise {
+                self.approve_raised(raised);
+            }
             self.check_agents();
             self.send_agents_policy();
             return;
         }
         saved.agents.access = access;
         self.connections.upsert(saved);
+        if raise {
+            self.approve_raised(raised);
+        }
         self.save_connections();
     }
 
@@ -8311,7 +8673,7 @@ impl App {
             self.stop_agent_session(id);
         }
         if let Some(mut saved) = self.connections.get(&conn).cloned()
-            && saved.agents.access != crate::connections::AgentAccess::Off
+            && saved.agents.access.offers()
         {
             saved.agents.access = crate::connections::AgentAccess::Off;
             self.connections.upsert(saved);
@@ -10678,11 +11040,16 @@ impl App {
         self.note_use(ui.ctx());
         self.poll_backend();
         self.apply_actions();
+        // Before it is drawn: "What is sent?" never shows what would not
+        // go.
+        self.refresh_what_is_sent();
         self.tick_lookups(ui.ctx());
         self.tick_export();
         // Before anything is drawn: a close request that pending changes
         // hold back is asked about in this frame.
         self.hold_close(ui.ctx());
+        // A conflict read while another dialog was open, once none is.
+        self.ask_waiting_conflict();
         // Before anything is drawn: a look the settings chose.
         self.switch_look(ui.ctx());
         // Before anything names a key: the keymap its labels are read from,
@@ -14042,6 +14409,157 @@ mod tests {
         }
     }
 
+    /// The connections the last policy sent offer published queries on.
+    fn offered_sent(app: &App) -> Vec<crate::backend::Offering> {
+        match agents_sent(app)
+            .into_iter()
+            .rev()
+            .find(|sent| matches!(sent, AgentsCommand::Policy { .. }))
+        {
+            Some(AgentsCommand::Policy { offered, .. }) => offered.clone(),
+            _ => panic!("no policy was sent"),
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_policys_ceiling_holds_each_level_to_it() {
+        use crate::connections::AgentAccess;
+        use tabletist_access::Level as Offered;
+        // The ceiling, the person's level, then what is served for SQL and
+        // what is offered as published queries.
+        let cases = [
+            ("off", AgentAccess::Read, false, None),
+            ("off", AgentAccess::Published, false, None),
+            (
+                "published",
+                AgentAccess::Read,
+                false,
+                Some(Offered::Published),
+            ),
+            (
+                "published",
+                AgentAccess::Published,
+                false,
+                Some(Offered::Published),
+            ),
+            (
+                "read",
+                AgentAccess::Published,
+                false,
+                Some(Offered::Published),
+            ),
+            ("read", AgentAccess::Read, true, Some(Offered::Read)),
+        ];
+        for (ceiling, access, served, offered) in cases {
+            let (mut app, _dir) = app_under(&format!(
+                "version = 1\n[[rules]]\nname = \"Files\"\nmatch = {{ driver = \"sqlite\" }}\naccess_max = \"{ceiling}\"\n"
+            ));
+            app.serve_agents();
+            let conn = with_saved(&mut app);
+            app.apply(Action::SetAgentAccess {
+                conn: conn.clone(),
+                access,
+            });
+            let said = format!("{ceiling} over {access:?}");
+            assert_eq!(!agentable_sent(&app).is_empty(), served, "{said}");
+            let levels: Vec<Offered> = offered_sent(&app)
+                .into_iter()
+                .map(|offering| offering.level)
+                .collect();
+            assert_eq!(levels, offered.into_iter().collect::<Vec<_>>(), "{said}");
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn the_receipt_is_what_programs_get_not_what_the_files_say() {
+        use crate::connections::AgentAccess;
+        use tabletist_db::agent::Tables;
+        let (mut app, _dir) = app_under(
+            "version = 1\n[[rules]]\nname = \"Files\"\nmatch = { driver = \"sqlite\" }\naccess_max = \"published\"\nrows_max = 100\n",
+        );
+        app.serve_agents();
+        let conn = with_saved(&mut app);
+        let mut saved = app.connections.get(&conn).unwrap().clone();
+        saved.agents.tables = Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        app.connections.upsert(saved);
+        app.apply(Action::SetAgentAccess {
+            conn: conn.clone(),
+            access: AgentAccess::Read,
+        });
+        let query =
+            crate::queries::Query::new(&conn.0, "order_count", "SELECT count(*) AS n FROM orders");
+        let receipt = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        // The administrator's ceiling: Published, and 100 rows.
+        assert_eq!(receipt.level, crate::approvals::Level::Published);
+        assert_eq!(receipt.limits.rows, 100);
+        assert_eq!(
+            receipt.guards.person.list,
+            ["customers"],
+            "{:?}",
+            receipt.guards
+        );
+        // The files loosen the tables outside the app: held, the receipt
+        // keeps the tables the record approved.
+        let mut loosened = app.connections.get(&conn).unwrap().clone();
+        loosened.agents.tables = Tables::All;
+        app.connections.upsert(loosened);
+        app.check_agents();
+        assert!(!app.agents_held.is_empty());
+        let held = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        assert_eq!(held.guards, receipt.guards);
+        // Published from the receipt: offered from a verified record only.
+        app.approvals
+            .record
+            .operations
+            .push(crate::approvals::Publication {
+                publication: format!("pub_{:0>32}", "a1"),
+                query: query.id.clone(),
+                connection: conn.0.clone(),
+                revision: 1,
+                name: query.name.clone(),
+                title: String::new(),
+                description: String::new(),
+                parameters: Vec::new(),
+                slots: Vec::new(),
+                sql: query.sql.clone(),
+                dialect: "sqlite".into(),
+                columns: Vec::new(),
+                target: receipt.target.clone(),
+                guards: receipt.guards.clone(),
+                limits: receipt.limits,
+                attached: Vec::new(),
+                approved_ms: 1,
+            });
+        let operations = |app: &App| -> usize {
+            app.programs()
+                .offered
+                .iter()
+                .map(|offering| offering.operations.len())
+                .sum()
+        };
+        app.approvals.loaded = true;
+        assert_eq!(operations(&app), 1);
+        app.approvals.loaded = false;
+        assert_eq!(operations(&app), 0);
+        app.approvals.loaded = true;
+        // Another file: another target, which the receipt names.
+        let mut moved = app.connections.get(&conn).unwrap().clone();
+        moved.spec = ConnectSpec::sqlite("/tmp/elsewhere.db");
+        app.connections.upsert(moved);
+        let retargeted = app
+            .receipt_now(&query, crate::approvals::Level::Read)
+            .unwrap();
+        assert_ne!(retargeted.target, receipt.target);
+        // And what was published on the old one is not offered.
+        assert_eq!(operations(&app), 0);
+    }
+
     #[cfg(any(unix, windows))]
     #[test]
     fn a_policy_caps_the_access_rows_and_timeout_sent_to_the_gateway() {
@@ -14565,10 +15083,18 @@ masked = ["orders.email"]
         saved.agents.masked = vec!["orders.email".parse().unwrap()];
         app.connections.upsert(saved);
         app.check_agents();
-        // A hand writes an entry that does not read into what was shown.
-        app.agents_shown
+        // The approved record holds an entry that does not read (a newer
+        // version's, or a hand's that the anchor somehow took): what was
+        // shown is now the record, and `agents_shown.json` is read no more.
+        app.approvals
+            .record
+            .connections
+            .get_mut(&conn.0)
+            .unwrap()
+            .guards
+            .person
             .masked
-            .insert(conn.0.clone(), vec!["orders.email".into(), "bad".into()]);
+            .push("bad".into());
         app.check_agents();
         assert!(matches!(
             app.agents_held.as_slice(),
@@ -14590,6 +15116,7 @@ masked = ["orders.email"]
             Some(AgentsCommand::Policy {
                 connections,
                 host_keys,
+                ..
             }) => (
                 connections
                     .iter()
@@ -28617,6 +29144,30 @@ masked = ["orders.email"]
                 Some((at(2, 1), EditorPlace::Panel, false))
             );
             assert_eq!(object(&harness, tab, id).edits.cells.len(), 1);
+        }
+
+        #[test]
+        fn reviewing_access_waits_for_a_prompt_about_the_changes() {
+            let mut harness = Harness::new();
+            let (tab, id) = harness.editable();
+            type_into(&mut harness, tab, id, at(1, 1), "bob@example.com");
+            harness.app.apply(Action::CloseTab { tab, id });
+            assert!(leave_prompt(&harness).is_some());
+            harness.app.apply(Action::ReviewAccess);
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
+            // Nor does Keep in the bar, for a change it cannot keep whole.
+            harness.app.apply(Action::KeepAgentChangesFromBar(vec![
+                crate::agents_shown::Raised::Target {
+                    id: crate::connections::ConnectionId("conn-shop".into()),
+                },
+            ]));
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
         }
 
         #[test]

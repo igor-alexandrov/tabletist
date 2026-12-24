@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tabletist_access::{Entry, Failure, Gateway, Listed, Log, Schemas, Session};
+use tabletist_access::{
+    Approved, Entry, Failure, Gateway, Level, Listed, Log, Offered, Schemas, Session,
+};
 use tabletist_db::agent::{Answer, ColumnName, Hidden, Limits, Read, Source, Sources, Tables};
 use tabletist_db::{
     Access, ColumnEntry, ConnectSpec, Connection, Dialect, Error, HostKeys, ObjectInfo, ObjectRef,
@@ -25,6 +27,13 @@ pub const LIMITS: Limits = Limits {
     timeout: Duration::from_secs(10),
 };
 
+/// A call held at the database: see [`Shop::hold`].
+#[derive(Clone, Default)]
+pub struct Hold {
+    pub reached: Arc<tokio::sync::Notify>,
+    pub release: Arc<tokio::sync::Notify>,
+}
+
 /// A gateway over SQLite files in a directory of its own. A clone is the
 /// same gateway.
 #[derive(Clone)]
@@ -35,9 +44,18 @@ pub struct Shop {
 struct Inner {
     dir: tempfile::TempDir,
     connections: Mutex<Vec<Kept>>,
+    /// What programs may run published queries on: a connection at
+    /// Published is here only, one at Read in `connections` too.
+    offered: Mutex<Vec<(Kept, Level, Vec<Approved>)>>,
     /// The comments the tests gave tables, by name, whatever their schema:
     /// what PostgreSQL and MySQL would describe and SQLite cannot.
     comments: Mutex<Vec<(String, String)>>,
+    /// The descriptions shared with programs, by connection name: given
+    /// for any connection, so that the service's own checks are tested.
+    notes: Mutex<Vec<(String, Arc<tabletist_access::notes::Notes>)>>,
+    /// A hold on the next table a session describes: told when it is
+    /// reached, and let go when released.
+    held: Mutex<Option<Hold>>,
     /// Whether the database is given the connection's timeout. Without it
     /// only the server's own timer ends a statement.
     database_times_out: AtomicBool,
@@ -68,7 +86,10 @@ impl Shop {
             inner: Arc::new(Inner {
                 dir,
                 connections: Mutex::default(),
+                offered: Mutex::default(),
                 comments: Mutex::default(),
+                notes: Mutex::default(),
+                held: Mutex::default(),
                 database_times_out: AtomicBool::new(true),
                 reads_begun: AtomicUsize::new(0),
                 opened: AtomicUsize::new(0),
@@ -98,6 +119,65 @@ impl Shop {
             path: path.to_owned(),
             turn: Arc::default(),
         });
+    }
+
+    /// Offers published queries on the connection `name` at `level`,
+    /// over the file at `path`: at Read it is listed too, at Published only
+    /// offered. What it offered before is replaced.
+    pub fn offer(&self, name: &str, path: &Path, level: Level, operations: Vec<Approved>) {
+        self.withdraw(name);
+        match level {
+            Level::Read => self.list(name, path, LIMITS),
+            Level::Published => self.unlist(name),
+        }
+        let kept = Kept {
+            listed: Listed {
+                id: format!("id:{name}"),
+                name: name.to_owned(),
+                environment: name
+                    .split_once(" · ")
+                    .map(|(_, environment)| environment.to_owned()),
+                dialect: Dialect::Sqlite,
+                limits: LIMITS,
+                sources: Sources::default(),
+            },
+            path: path.to_owned(),
+            turn: Arc::default(),
+        };
+        self.inner
+            .offered
+            .lock()
+            .unwrap()
+            .push((kept, level, operations));
+    }
+
+    /// The publications offered on `name` from now on.
+    pub fn publications(&self, name: &str, operations: Vec<Approved>) {
+        let mut offered = self.inner.offered.lock().unwrap();
+        for (kept, _, now) in offered.iter_mut() {
+            if kept.listed.name == name {
+                *now = operations.clone();
+            }
+        }
+    }
+
+    /// Sets what programs may not read of an offered connection.
+    pub fn guard_offered(&self, name: &str, sources: Sources) {
+        let mut offered = self.inner.offered.lock().unwrap();
+        for (kept, _, _) in offered.iter_mut() {
+            if kept.listed.name == name {
+                kept.listed.sources = sources.clone();
+            }
+        }
+    }
+
+    /// Offers nothing on `name` any more.
+    pub fn withdraw(&self, name: &str) {
+        self.inner
+            .offered
+            .lock()
+            .unwrap()
+            .retain(|(kept, _, _)| kept.listed.name != name);
     }
 
     /// Sets what agents may not read of a listed connection.
@@ -130,6 +210,23 @@ impl Shop {
         let mut comments = self.inner.comments.lock().unwrap();
         comments.retain(|(name, _)| name != table);
         comments.push((table.to_owned(), words.to_owned()));
+    }
+
+    /// Shares `notes` with programs on the connection `name`, whatever its
+    /// level: the gateway gives them; the service decides who is told.
+    pub fn note(&self, name: &str, notes: tabletist_access::notes::Notes) {
+        let mut kept = self.inner.notes.lock().unwrap();
+        kept.retain(|(of, _)| of != name);
+        kept.push((name.to_owned(), Arc::new(notes)));
+    }
+
+    /// Holds the next table a session describes, before the database is
+    /// asked: `reached` is told once a call waits there, and the call goes
+    /// on once `release` is told.
+    pub fn hold(&self) -> Hold {
+        let hold = Hold::default();
+        *self.inner.held.lock().unwrap() = Some(hold.clone());
+        hold
     }
 
     /// Adds a rule of an administrator's policy to a listed connection,
@@ -207,6 +304,76 @@ impl Gateway for Shop {
         connections.iter().map(|kept| kept.listed.clone()).collect()
     }
 
+    /// Given while `listed` is served for reading as it is, as the app's
+    /// gateway gives them.
+    fn notes(&self, listed: &Listed) -> Option<Arc<tabletist_access::notes::Notes>> {
+        let connections = self.inner.connections.lock().unwrap();
+        let served = connections.iter().any(|kept| kept.listed == *listed);
+        if !served {
+            return None;
+        }
+        let notes = self.inner.notes.lock().unwrap();
+        notes
+            .iter()
+            .find(|(name, _)| format!("id:{name}") == listed.id)
+            .map(|(_, notes)| notes.clone())
+    }
+
+    fn offered(&self) -> Vec<Offered> {
+        let offered = self.inner.offered.lock().unwrap();
+        offered
+            .iter()
+            .map(|(kept, level, operations)| Offered {
+                listed: kept.listed.clone(),
+                level: *level,
+                operations: operations.clone(),
+            })
+            .collect()
+    }
+
+    async fn open_operation(
+        &self,
+        id: &str,
+        publication: &str,
+        stop: &CancellationToken,
+    ) -> Result<ShopSession, Failure> {
+        self.inner.opened.fetch_add(1, Ordering::SeqCst);
+        let offers = |shop: &Shop| {
+            let offered = shop.inner.offered.lock().unwrap();
+            offered
+                .iter()
+                .find(|(kept, _, operations)| {
+                    kept.listed.id == id
+                        && operations
+                            .iter()
+                            .any(|approved| approved.publication == publication)
+                })
+                .map(|(kept, _, _)| kept.clone())
+        };
+        let kept = offers(self).ok_or(Failure::Unavailable)?;
+        let turn = tokio::select! {
+            turn = tokio::time::timeout(kept.listed.limits.timeout, kept.turn.clone().lock_owned()) => {
+                turn.map_err(|_| Failure::Busy)?
+            }
+            () = stop.cancelled() => return Err(Error::Cancelled.into()),
+        };
+        // Its turn come, the publication is offered still, or nothing.
+        offers(self).ok_or(Failure::Unavailable)?;
+        let connection = Connection::connect_with(
+            &ConnectSpec::sqlite(&kept.path),
+            &Secrets::default(),
+            &HostKeys::default(),
+            Access::ReadOnly,
+        )
+        .await?;
+        Ok(ShopSession {
+            connection,
+            stop: stop.clone(),
+            shop: self.clone(),
+            _turn: turn,
+        })
+    }
+
     async fn open(&self, id: &str, stop: &CancellationToken) -> Result<ShopSession, Failure> {
         self.inner.opened.fetch_add(1, Ordering::SeqCst);
         let kept = {
@@ -267,6 +434,11 @@ impl Session for ShopSession {
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure, Failure> {
+        let held = self.shop.inner.held.lock().unwrap().take();
+        if let Some(hold) = held {
+            hold.reached.notify_one();
+            hold.release.notified().await;
+        }
         let mut structure = self.connection.describe(object).await?;
         let comments = self.shop.inner.comments.lock().unwrap();
         structure.comment = comments

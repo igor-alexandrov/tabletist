@@ -523,10 +523,18 @@ fn server(app: &App) -> agents::Server {
         on: app.agents_on(),
         connected: app.agents.sessions.len(),
         window: app.agents_window().is_some(),
-        example: crate::backend::agentable(&app.connections.connections)
+        // The first connection open to programs, whether for SQL or for
+        // its published queries alone, as the command line names it.
+        example: crate::backend::offering(&app.connections.connections)
             .into_iter()
             .next()
-            .map(|open| open.name),
+            .map(|open| {
+                let published = app
+                    .connections
+                    .get(&open.id)
+                    .is_some_and(|saved| !saved.agents.access.reads());
+                (open.name, published)
+            }),
     }
 }
 

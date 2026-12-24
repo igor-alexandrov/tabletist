@@ -64,6 +64,10 @@ pub struct App {
     pub version: Option<String>,
     /// How many connections the caller may use, where it said.
     pub connections: Option<usize>,
+    /// How many of them programs may propose changes on, where it said
+    /// (an app of protocol revision 4 or later).
+    #[serde(default)]
+    pub proposals: Option<usize>,
     /// Why it could not be asked: the command line's error code.
     pub problem: Option<String>,
 }
@@ -164,22 +168,26 @@ fn app_of(asked: Outcome) -> App {
             Response::Status {
                 version,
                 connections,
+                proposals,
             } => App {
                 reached: true,
                 version: Some(version),
                 connections: Some(connections),
+                proposals,
                 problem: None,
             },
             Response::Refused { code, .. } => App {
                 reached: true,
                 version: None,
                 connections: None,
+                proposals: None,
                 problem: Some(code),
             },
             _ => App {
                 reached: true,
                 version: None,
                 connections: None,
+                proposals: None,
                 problem: Some("transport".to_owned()),
             },
         },
@@ -189,18 +197,21 @@ fn app_of(asked: Outcome) -> App {
             reached: false,
             version: None,
             connections: None,
+            proposals: None,
             problem: Some(code),
         },
         Outcome::Broke(Failed { code, .. }) => App {
             reached: true,
             version: None,
             connections: None,
+            proposals: None,
             problem: Some(code),
         },
         Outcome::Interrupted => App {
             reached: false,
             version: None,
             connections: None,
+            proposals: None,
             problem: Some("cancelled".to_owned()),
         },
     }
@@ -296,6 +307,9 @@ pub fn text(report: &Report) -> String {
     }
     if let Some(connections) = report.app.connections {
         lines.push(format!("connections     {connections}"));
+    }
+    if let Some(proposals) = report.app.proposals {
+        lines.push(format!("proposals       {proposals}"));
     }
     if let Some(problem) = &report.app.problem {
         lines.push(format!("problem         {problem}"));
@@ -523,6 +537,7 @@ mod tests {
                 reached: true,
                 version: Some("0.12.0".into()),
                 connections: Some(2),
+                proposals: None,
                 problem: None,
             },
             actions: Vec::new(),

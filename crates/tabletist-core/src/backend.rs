@@ -24,17 +24,23 @@ mod assistant;
 pub mod attach;
 pub mod export;
 mod history;
+pub mod library;
+mod proposals;
 mod redis;
+mod stored;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, CliTested, LOG_PAGE, LeftOut, agent_names,
-    agentable, reach_attachments, reaching,
+    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_PAGE, LeftOut,
+    NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
+    reach_attachments_within, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
+pub use proposals::NotApproved;
 pub use redis::{RedisAnswer, RedisAsk};
+pub use stored::{StoredCommand, StoredEvent};
 pub use updates::{UpdatesCommand, UpdatesEvent};
 
 /// Wakes the UI from any thread. The default does nothing (tests).
@@ -394,7 +400,8 @@ pub enum Command {
         /// The names the line offers.
         keep: crate::source_names::Keep,
     },
-    /// Signals `done` once every save sent before it is on disk.
+    /// Signals `done` once every save sent before it is on disk, and every
+    /// library, description and approval command sent before it is done.
     Flush {
         done: mpsc::Sender<()>,
     },
@@ -406,6 +413,10 @@ pub enum Command {
     Updates(UpdatesCommand),
     /// The assistant's key: look, keep, test.
     Assistant(AssistantCommand),
+    /// The query library and the approval record.
+    Stored(StoredCommand),
+    /// The library's own sessions ([`library`]).
+    Library(library::LibraryCommand),
 }
 
 /// The contents of a state file the backend saves.
@@ -503,7 +514,10 @@ pub enum Event {
         answer: RedisAnswer,
     },
     /// The session died; later commands to it fail until a reconnect.
-    Disconnected { session: SessionId, error: Error },
+    Disconnected {
+        session: SessionId,
+        error: Error,
+    },
     Schemas {
         session: SessionId,
         request: RequestId,
@@ -706,7 +720,9 @@ pub enum Event {
     /// can be made. Sent again when that changes: a symbolic link turned to
     /// a directory that cannot be watched, or such a directory that can be
     /// watched after all.
-    SettingsWatch { live: bool },
+    SettingsWatch {
+        live: bool,
+    },
     /// What the [`Command::ReadTheme`] numbered `asked` read.
     Theme {
         asked: u64,
@@ -728,14 +744,20 @@ pub enum Event {
     /// The settings file changed on disk: its text. `own` when it is, byte
     /// for byte, what the backend itself wrote there last: the app's own
     /// save coming back, which it must not take for someone else's change.
-    SettingsFile { text: String, own: bool },
+    SettingsFile {
+        text: String,
+        own: bool,
+    },
     /// A program was started on the settings file, or why it was not.
     SettingsFileOpened {
         with: Opened,
         result: Result<(), String>,
     },
     /// The full list of the keys could not be written or opened.
-    KeysListOpened { path: PathBuf, error: String },
+    KeysListOpened {
+        path: PathBuf,
+        error: String,
+    },
     /// What came of an [`AgentsCommand`].
     Agents(AgentsEvent),
     /// What came of a [`HistoryCommand`].
@@ -744,6 +766,9 @@ pub enum Event {
     Updates(UpdatesEvent),
     /// What came of an [`AssistantCommand`].
     Assistant(AssistantEvent),
+    /// What came of a [`StoredCommand`].
+    Stored(StoredEvent),
+    Library(library::LibraryEvent),
 }
 
 /// What the settings file was handed to.
@@ -807,6 +832,13 @@ pub struct Backend {
     /// The files of connections a test asked to read for an import.
     #[cfg(any(test, feature = "testing"))]
     pub imports_read: Vec<PathBuf>,
+    /// The keyring a recording backend answers the approvals with, at
+    /// once: `None` leaves them unanswered, for a test to answer.
+    #[cfg(any(test, feature = "testing"))]
+    pub anchor: Option<crate::approvals::store::MemoryAnchor>,
+    /// What a recording backend answered at once, for the app to take.
+    #[cfg(any(test, feature = "testing"))]
+    pub answered: Vec<Event>,
     #[cfg(test)]
     watched: Watched,
 }
@@ -886,6 +918,10 @@ impl Backend {
             sources_read: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             imports_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            anchor: None,
+            #[cfg(any(test, feature = "testing"))]
+            answered: Vec::new(),
             #[cfg(test)]
             watched,
         }
@@ -915,15 +951,49 @@ impl Backend {
             sources_read: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             imports_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            anchor: Some(crate::approvals::store::MemoryAnchor::default()),
+            #[cfg(any(test, feature = "testing"))]
+            answered: Vec::new(),
             #[cfg(test)]
             watched: Watched::default(),
         }
     }
 
+    /// Answers, with `anchor`, the stored commands a recording backend
+    /// left unanswered (a test's delayed replies), oldest first, and takes
+    /// them from what was sent.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn answer_stored(
+        &mut self,
+        anchor: &mut crate::approvals::store::MemoryAnchor,
+    ) -> Vec<Event> {
+        let (stored, rest): (Vec<Command>, Vec<Command>) = std::mem::take(&mut self.sent)
+            .into_iter()
+            .partition(|command| matches!(command, Command::Stored(_)));
+        self.sent = rest;
+        stored
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Stored(stored) => Some(Event::Stored(stored::answer(stored, anchor))),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn send(&mut self, command: Command) {
         let Some(commands) = &self.commands else {
             #[cfg(any(test, feature = "testing"))]
-            self.sent.push(command);
+            {
+                // Answered at once where a test gave a keyring: not among
+                // what is sent, which a test answers itself.
+                if let (Command::Stored(stored), Some(anchor)) = (&command, &mut self.anchor) {
+                    let event = stored::answer(stored.clone(), anchor);
+                    self.answered.push(Event::Stored(event));
+                    return;
+                }
+                self.sent.push(command);
+            }
             return;
         };
         if commands.send(command).is_err() {
@@ -1308,7 +1378,7 @@ impl Backend {
         let (done, flushed) = mpsc::channel();
         self.send(Command::Flush { done });
         if flushed.recv_timeout(timeout).is_err() {
-            log::error!("state files were still being saved at exit");
+            log::error!("state files or stored changes were still being saved at exit");
         }
     }
 
@@ -1644,6 +1714,10 @@ struct Ready {
 #[derive(Clone, Default)]
 struct Saves {
     pending: Arc<Mutex<HashMap<PathBuf, Option<StateFile>>>>,
+    /// The library, description and approval commands still running
+    /// (`stored::handle`): a flush waits for them too, so quitting right
+    /// after a save or an approval keeps it.
+    stored: Arc<std::sync::atomic::AtomicUsize>,
     /// Woken whenever a writer finishes.
     idle: Arc<tokio::sync::Notify>,
     settings_written: Written,
@@ -1710,17 +1784,39 @@ impl Saves {
         self.idle.notify_waiters();
     }
 
-    /// Resolves once no file is being written.
+    /// Counts a stored command as running until the guard drops.
+    fn running(&self) -> StoredRunning {
+        self.stored
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StoredRunning(self.clone())
+    }
+
+    /// Resolves once no file is being written and no stored command runs.
     async fn flushed(self) {
         loop {
             // Registered before the check, so a writer finishing in between
             // still wakes it.
             let idle = self.idle.notified();
-            if lock(&self.pending).is_empty() {
+            if lock(&self.pending).is_empty()
+                && self.stored.load(std::sync::atomic::Ordering::SeqCst) == 0
+            {
                 return;
             }
             idle.await;
         }
+    }
+}
+
+/// A stored command running: counted by [`Saves::flushed`] until dropped,
+/// on its end or its panic.
+struct StoredRunning(Saves);
+
+impl Drop for StoredRunning {
+    fn drop(&mut self) {
+        self.0
+            .stored
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.idle.notify_waiters();
     }
 }
 
@@ -2478,6 +2574,8 @@ struct Worker {
     checks: HashMap<RequestId, tokio::task::AbortHandle>,
     /// The Asks whose answer the provider still owes, of every session.
     asks: ask::Asks,
+    /// The library's own sessions and runs.
+    library: library::Sessions,
     #[cfg(test)]
     watched: Watched,
 }
@@ -2488,6 +2586,7 @@ impl Worker {
         let worker = Self {
             agents: agents::Agents::new(keyring.clone()),
             asks: ask::Asks::new(keyring.clone()),
+            library: library::Sessions::default(),
             outbox,
             keyring,
             saves: Saves::default(),
@@ -3055,7 +3154,15 @@ impl Worker {
             Command::Agents(command) => self.agents.handle(command, &self.outbox),
             Command::History(command) => self.history.handle(command, &self.outbox),
             Command::Updates(command) => self.updates.handle(command, &self.saves, &self.outbox),
-            Command::Assistant(command) => assistant::handle(command, &self.keyring, &self.outbox),
+            Command::Assistant(command) => {
+                assistant::handle(command, &self.keyring, &self.asks, &self.outbox);
+            }
+            Command::Stored(command) => {
+                stored::handle(command, &self.keyring, &self.saves, &self.outbox);
+            }
+            Command::Library(command) => {
+                library::handle(command, &self.library, &self.keyring, &self.outbox);
+            }
             query => {
                 let session = session_of(&query);
                 match self.sessions.get(&session) {
@@ -3128,7 +3235,9 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Agents(_)
         | Command::History(_)
         | Command::Updates(_)
-        | Command::Assistant(_) => SessionId(0),
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => SessionId(0),
     }
 }
 
@@ -3211,7 +3320,9 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::Agents(_)
         | Command::History(_)
         | Command::Updates(_)
-        | Command::Assistant(_) => Vec::new(),
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => Vec::new(),
     }
 }
 
@@ -3400,7 +3511,9 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Agents(_)
         | Command::History(_)
         | Command::Updates(_)
-        | Command::Assistant(_) => return,
+        | Command::Assistant(_)
+        | Command::Stored(_)
+        | Command::Library(_) => return,
     };
     outbox.emit(event);
 }
@@ -3933,7 +4046,9 @@ async fn run_session(
             | Command::Agents(_)
             | Command::History(_)
             | Command::Updates(_)
-            | Command::Assistant(_) => None,
+            | Command::Assistant(_)
+            | Command::Stored(_)
+            | Command::Library(_) => None,
         };
         let ran = end.command.take();
         // Under the lock that ends the command: a Cancel that came since
@@ -6044,6 +6159,19 @@ mod tests {
             assert_eq!(sent_at(&sent, start), [0]);
             assert!(lock(&running).skip.contains(&RequestId(3)));
         });
+    }
+
+    #[tokio::test]
+    async fn a_flush_waits_for_a_stored_command_still_running() {
+        let saves = Saves::default();
+        let running = saves.running();
+        let flushed = tokio::spawn(saves.clone().flushed());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!flushed.is_finished(), "flushed with a command running");
+        drop(running);
+        tokio::time::timeout(WAIT, flushed).await.unwrap().unwrap();
+        // Nothing running: at once.
+        tokio::time::timeout(WAIT, saves.flushed()).await.unwrap();
     }
 
     #[tokio::test]

@@ -625,7 +625,9 @@ connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
 production.
 **Read** lets them read it, in read-only transactions, while
-programmatic access is on.
+programmatic access is on. **Published queries** lets them run only the
+[queries you published](/tabletist/saved-queries/) on it: see
+[access levels](/tabletist/agents/#access-levels).
 
 - In the picker, the **Agents** column says each connection's access, and
   its "…" menu changes it. Its **Tables, columns and limits…** opens the

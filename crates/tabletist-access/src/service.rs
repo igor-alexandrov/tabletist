@@ -401,6 +401,17 @@ impl<G: Gateway> Service<G> {
     where
         T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        self.serve_cli_at(io, origin, 2).await;
+    }
+
+    /// [`Service::serve_cli`] for a command line that said, in its
+    /// greeting, it speaks revision `revision` of the protocol
+    /// ([`wire::REVISION`]): from [`wire::OPERATIONS_REVISION`] on it may
+    /// list and run published queries ([`crate::requests::run`]).
+    pub async fn serve_cli_at<T>(&self, io: T, origin: Origin, revision: u32)
+    where
+        T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
         let open = self.open_session(origin, Some(CLI_AGENT));
         let live = open.live().clone();
         let (reader, mut writer) = tokio::io::split(io);
@@ -413,19 +424,46 @@ impl<G: Gateway> Service<G> {
         let response = match read {
             // Stopped, or gone, before it asked: nothing to answer.
             None | Some(Ok(Ok(None))) => None,
-            Some(Ok(Ok(Some(line)))) => match serde_json::from_slice::<wire::Request>(&line) {
+            Some(Ok(Ok(Some(line)))) => match wire::read_request(&line) {
                 // Asks no database and reads nothing of one: not a call,
                 // and not in the log.
+                // What a client of this revision cannot send is a line it
+                // did not send: refused as one that does not read, whatever
+                // the two numbers.
+                Ok(request) if request.revision() > revision => {
+                    let refused = crate::requests::unreadable();
+                    Some(wire::Response::Refused {
+                        code: refused.code.to_owned(),
+                        message: refused.message,
+                    })
+                }
+                // The connections the session may use: from revision 3,
+                // those that offer only their published queries too. An
+                // older session is told what it was told before.
                 Ok(wire::Request::Status) => Some(wire::Response::Status {
                     version: self.version().to_owned(),
-                    connections: self.inner.gateway.connections().len(),
+                    connections: self.inner.gateway.connections().len()
+                        + match revision >= wire::OPERATIONS_REVISION {
+                            true => self
+                                .inner
+                                .gateway
+                                .offered()
+                                .iter()
+                                .filter(|offered| offered.level == crate::Level::Published)
+                                .count(),
+                            false => 0,
+                        },
+                    proposals: match revision >= wire::PROPOSALS_REVISION {
+                        true => Some(self.inner.gateway.proposable()),
+                        false => None,
+                    },
                 }),
                 Ok(request) => {
                     // Its end, or anything more it sends, is that it is gone.
                     let gone = CancellationToken::new();
                     // Boxed, as an MCP session is: the call's future is
                     // deep, too deep to lay out on a thread's stack.
-                    let mut call = Box::pin(self.cli_call(&live, &request, &gone));
+                    let mut call = Box::pin(self.cli_call(&live, &request, revision, &gone));
                     let mut more = [0u8; 1];
                     let response = tokio::select! {
                         response = &mut call => response,
@@ -538,6 +576,26 @@ impl<G: Gateway> Service<G> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Notes the connection a command-line call names where it is offered
+    /// for its published queries only, which [`Service::call`] knows of
+    /// none of: a session of revision 3 uses it, and a run that takes
+    /// seconds is there the while. An MCP session and an older command
+    /// line are never told of one.
+    fn published_named(&self, live: &Live, connection: Option<&str>) {
+        let gateway = &self.inner.gateway;
+        let Some(name) = connection else { return };
+        if gateway
+            .connections()
+            .iter()
+            .any(|listed| listed.name == name)
+        {
+            return;
+        }
+        if let Some(offered) = crate::published::published_only(gateway, name) {
+            live.called(SystemTime::now(), Some(&offered.listed.id));
+        }
+    }
+
     /// Counts a call of `live`'s in, and notes the connection it names.
     async fn begin<'a>(&self, live: &'a Live, connection: Option<&str>) -> Begun<'a> {
         let arrived = SystemTime::now();
@@ -632,10 +690,22 @@ impl<G: Gateway> Service<G> {
         &self,
         live: &Live,
         request: &wire::Request,
+        revision: u32,
         cancelled: &CancellationToken,
     ) -> wire::Response {
         let size =
             |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
+        if revision >= wire::OPERATIONS_REVISION {
+            self.published_named(live, request.connection());
+        }
+        // Who a proposal is by: the session, and what its client called
+        // itself, which is a label, not an identity.
+        let by = crate::proposals::By::Program {
+            session: live.id.clone(),
+            agent: live.agent.get().map_or(UNNAMED, String::as_str).to_owned(),
+            project: live.origin.project.clone(),
+            transport: live.origin.transport.as_str().to_owned(),
+        };
         let called = self
             .call(
                 live,
@@ -644,7 +714,8 @@ impl<G: Gateway> Service<G> {
                 cancelled,
                 size,
                 async |gateway, stop| {
-                    let (answer, note) = crate::requests::run(gateway, &stop, request).await;
+                    let (answer, note) =
+                        crate::requests::run_by(gateway, &stop, request, revision, &by).await;
                     Ok::<_, std::convert::Infallible>(Done { answer, note })
                 },
             )
@@ -797,6 +868,20 @@ fn count(count: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// A line of [`super::MAX_MESSAGE_BYTES`] and its end is read; one
+    /// byte longer is not: what the command line checks before it sends.
+    #[tokio::test]
+    async fn a_line_is_read_up_to_the_most_bytes_before_its_end() {
+        let most = vec![b'x'; super::MAX_MESSAGE_BYTES];
+        let mut sent = most.clone();
+        sent.push(b'\n');
+        let read = super::read_line(&mut sent.as_slice()).await.unwrap();
+        assert_eq!(read, Some(most));
+        let mut over = vec![b'x'; super::MAX_MESSAGE_BYTES + 1];
+        over.push(b'\n');
+        assert!(super::read_line(&mut over.as_slice()).await.is_err());
+    }
+
     #[test]
     fn a_request_is_told_on_one_line_and_cut() {
         assert_eq!(
