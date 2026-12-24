@@ -67,7 +67,7 @@ of the old folder.
 ## Linux
 
 To try Tabletist before installing it, [run the Linux demo and compare
-the two interfaces](/tabletist/linux-database-client/).
+the two interfaces](/linux-database-client/).
 
 ### Arch Linux and Omarchy
 
@@ -157,8 +157,8 @@ remove Tabletist, delete the three files.
 
 The Linux binaries are built on Ubuntu 24.04 and need glibc 2.39 or newer
 (Ubuntu 24.04, Debian 13, Fedora 40 or later). On an older system,
-[build from source](/tabletist/build-from-source/).
+[build from source](/build-from-source/).
 
 ## Next
 
-[Open Tabletist and make your first connection](/tabletist/getting-started/).
+[Open Tabletist and make your first connection](/getting-started/).

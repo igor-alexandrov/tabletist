@@ -8,9 +8,9 @@ compare a local CSV against a live PostgreSQL table in one query.
 DuckDB runs the join in a **Files** connection and reads PostgreSQL
 through a saved connection. The CSV needs no staging table.
 
-[Download Tabletist](/tabletist/download/) and save
-[returns.csv](/tabletist/examples/returns.csv). It contains order IDs
-101, 103 and 104. You can also [make the file by hand](/tabletist/csv-sql/).
+[Download Tabletist](/download/) and save
+[returns.csv](/examples/returns.csv). It contains order IDs
+101, 103 and 104. You can also [make the file by hand](/csv-sql/).
 
 ## Set up three sample orders
 
@@ -31,9 +31,9 @@ INSERT INTO public.sample_orders (id)
 VALUES (101), (102), (103);
 ```
 
-[Save a PostgreSQL connection](/tabletist/getting-started/#add-a-connection)
+[Save a PostgreSQL connection](/getting-started/#add-a-connection)
 with permission to read that table. For password authentication use the
-keyring or a [password command](/tabletist/connections/#a-password-from-a-command).
+keyring or a [password command](/connections/#a-password-from-a-command).
 A connection that prompts for a password each time cannot be attached.
 
 ## Find the unmatched return
@@ -43,7 +43,7 @@ A connection that prompts for a password each time cannot be attached.
 2. Expand **Join with saved connections**, select the PostgreSQL
    connection and change its attachment name to `store`. Choose **Test**.
    The first use downloads DuckDB's PostgreSQL reader.
-3. Choose **Save & Connect**. Open the [SQL editor](/tabletist/sql-editor/)
+3. Choose **Save & Connect**. Open the [SQL editor](/sql-editor/)
    on the **Files** connection and run the following query.
 
 ```sql
@@ -64,6 +64,6 @@ The short name `store.sample_orders` looks in `public`. For another
 schema, use all three parts, such as `store.sales.orders`. Check the
 types of both IDs before joining, especially if leading zeros matter.
 
-[Attached tables](/tabletist/connections/#files) stay read-only even if
+[Attached tables](/connections/#files) stay read-only even if
 you enable file editing. For a recurring import that must write orders
 back to PostgreSQL, use a separate import process.

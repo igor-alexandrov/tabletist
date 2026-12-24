@@ -16,7 +16,7 @@ opened on.
   selected.
 - :key[Mod+.]{omarchy="Ctrl+C"} cancels a run.
 
-<a class="shot" href="/tabletist/assets/images/macos-sql.webp"><img src="/tabletist/assets/images/macos-sql.webp" alt="A SQL editor with two statements, the result of the one at the cursor under it" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-sql.webp"><img src="/assets/images/macos-sql.webp" alt="A SQL editor with two statements, the result of the one at the cursor under it" width="2560" height="1600" loading="lazy"></a>
 
 Two menus in the toolbar bound every run:
 
@@ -43,7 +43,7 @@ After a run the footer names the mode it ran in and how it ended:
 "Read-only · rolled back", "Read-write · committed", "Read-write ·
 nothing to commit".
 
-<a class="shot" href="/tabletist/assets/images/macos-sql-committed.webp"><img src="/tabletist/assets/images/macos-sql-committed.webp" alt="A read-write run of two statements, with Messages saying how many rows each changed and that the run was committed" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-sql-committed.webp"><img src="/assets/images/macos-sql-committed.webp" alt="A read-write run of two statements, with Messages saying how many rows each changed and that the run was committed" width="2560" height="1600" loading="lazy"></a>
 
 A run in Read-write that would change every row of a table asks first:
 an `UPDATE` or a `DELETE` with no `WHERE` or `LIMIT` of its own (a
@@ -84,7 +84,7 @@ while the editor holds the text that ran and the tab is on the database
 it ran on.
 
 **Copy as** and **Export…**, at the bar's right, copy the cells you
-picked in a format and [export the result](/tabletist/browsing-data/#exporting-a-sql-result)
+picked in a format and [export the result](/browsing-data/#exporting-a-sql-result)
 to a file or the clipboard; its export can run the statement again
 without the limit, as **Show all** does, straight into the file.
 
@@ -204,7 +204,7 @@ anywhere:look[, and so does Cmd/Ctrl+I on macOS and Windows]{all}:look[, and so 
 Editor** can have the list open only when you ask, or never, and sets
 the case keywords are offered in.
 
-<a class="shot" href="/tabletist/assets/images/macos-sql-complete.webp"><img src="/tabletist/assets/images/macos-sql-complete.webp" alt="The completion list under a table name being typed, offering the tables that match" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-sql-complete.webp"><img src="/assets/images/macos-sql-complete.webp" alt="The completion list under a table name being typed, offering the tables that match" width="2560" height="1600" loading="lazy"></a>
 
 :key[Tab] accepts the highlighted row, and :key[Esc] closes the list. :key[Enter] accepts
 too once you moved in the list or asked for it. When the list opened by
@@ -239,11 +239,11 @@ schema: the columns and keys of the tables you name, and the names of
 the schema's other tables, up to 200. A column goes with its name, its
 type, its default, the values it may hold and its comment. Rows are
 never sent, so a value goes only where your request or your script
-holds it. A table [hidden from agents](/tabletist/agents/) is not sent,
+holds it. A table [hidden from agents](/agents/) is not sent,
 and a masked column goes as its name and type alone, without its
 default, its values or its comment. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
 connection's own settings cannot be read, nothing is sent. Every request
-is a row of the [Agents Log](/tabletist/agents/#the-assistants-requests)
+is a row of the [Agents Log](/agents/#the-assistants-requests)
 under **Assistant**, with your words and the suggested statement, never
 the script.
 
@@ -314,12 +314,12 @@ Readings go with the schema: never a value of your tables.
 ### Your descriptions and published queries
 
 Ask can also send the assistant your own words about the data: the
-[descriptions and guidance](/tabletist/saved-queries/#descriptions-and-guidance)
-you shared with Ask, and the [queries you published](/tabletist/saved-queries/)
+[descriptions and guidance](/saved-queries/#descriptions-and-guidance)
+you shared with Ask, and the [queries you published](/saved-queries/)
 on the connection. It is off until you turn it on, for each connection:
 :look[the box **Send my approved descriptions and published queries with Ask** in what is sent (on macOS, Windows and Linux), or `n` in what is sent (in the Omarchy look).]{all}:look[the box **Send my approved descriptions and published queries with Ask** in what is sent.]{mac win linux}:look[`n` in what is sent.]{omarchy}
 Turning it on is an approval, kept in the
-[approval record](/tabletist/agents/#the-approval-record) with what the
+[approval record](/agents/#the-approval-record) with what the
 connection reaches: it holds only while the window reaches the same
 database, so a connection edited to reach another, or a window switched to
 another database of the server, sends none of them.
@@ -333,7 +333,7 @@ What goes with a request, and only what bears on it:
 - a published query whose name or title shares a word with your request:
   its name, title and description, and each parameter with its type,
   whether it may be null, its description and its choices: what
-  [Publish…'s review](/tabletist/saved-queries/#publish) shows under
+  [Publish…'s review](/saved-queries/#publish) shows under
   **Programs will see:**, but the columns. Never its SQL, which
   placeholder takes which parameter, its revision, its token or its
   columns.
@@ -348,7 +348,7 @@ What is sent lists them before they go: "Your description: …",
 "Published query: monthly_revenue(month: date) · no SQL", "Left out, too
 long to send: …" for what did not fit, or "Your descriptions and
 published queries · off" while the switch is off. In a
-[saved query's editor](/tabletist/saved-queries/#save-a-query), it says
+[saved query's editor](/saved-queries/#save-a-query), it says
 "The saved query's SQL · never": its SQL is not sent, and neither is the
 rest of its text.
 
@@ -359,7 +359,7 @@ changed, nothing is sent: "What Ask may send changed while the request
 waited, so nothing was sent. Send it again to send what is allowed now."
 
 Ask needs the assistant set up in
-[Settings › AI assistant](/tabletist/settings-window/): until a key is
+[Settings › AI assistant](/settings-window/): until a key is
 there the line says so and offers the pane. With the assistant switched
 off there is no Ask, and a Redis connection has none.
 
@@ -380,7 +380,7 @@ A script over 1 MB is not kept. Tabletist says so once, when the script
 gets that long.
 
 Scripts are kept on this computer, in
-[`scripts.json`](/tabletist/files-and-command-line/), which only your
+[`scripts.json`](/files-and-command-line/), which only your
 account can read. They can hold passwords and customers' data that you
 typed. Deleting a connection deletes its scripts. **Settings › General ›
 Restore tabs and filters**, turned off, keeps none and deletes those kept.
@@ -412,12 +412,12 @@ It keeps every source, each marked as such:
 - **Filter**: the `SELECT` a table ran for a filter or a sort you set,
   with the filter and the sort.
 - **Agent**: an agent's run, marked in the accent colour. What the agent
-  sent stays in the [Agents Log](/tabletist/agents/#the-log) alone:
+  sent stays in the [Agents Log](/agents/#the-log) alone:
   the entry keeps when it ran, the tool, its rows, how long it took and how
   it ended, and **Show in Agents Log** opens its call there. The agent's
   name is read from the log while it holds the call. Once the log drops
   the call, the entry says it is no longer there.
-- **Export**: the `SELECT` a [table's export](/tabletist/browsing-data/#exporting)
+- **Export**: the `SELECT` a [table's export](/browsing-data/#exporting)
   ran, with the rows it wrote and how it ended. Never the rows, nor the
   file's name.
 

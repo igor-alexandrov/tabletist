@@ -4,8 +4,8 @@ description: What Tabletist does, which databases and systems it works with, and
 ---
 
 Why Tabletist exists, what it does, what it works with, and what it does
-not do yet. To try it, go to [Download](/tabletist/download/) or
-[Getting started](/tabletist/getting-started/).
+not do yet. To try it, go to [Download](/download/) or
+[Getting started](/getting-started/).
 
 ## Why Tabletist
 
@@ -15,7 +15,7 @@ Parquet, JSON and Excel files as tables. It is written in Rust and draws its
 own window, so there is no browser inside. It runs on Linux (Omarchy and
 Hyprland first), macOS and Windows.
 
-<a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="Tabletist with a table's data grid, the sidebar of tables on the left and the row panel on the right" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-table.webp"><img src="/assets/images/macos-table.webp" alt="Tabletist with a table's data grid, the sidebar of tables on the left and the row panel on the right" width="2560" height="1600" loading="lazy"></a>
 
 ## What it does
 
@@ -23,7 +23,7 @@ Hyprland first), macOS and Windows.
   MariaDB, opening a table, loading a page, counting rows and running a
   read-only `SELECT` usually wait on the server once. On every database
   the window keeps answering while the database works.
-  [Read about speed and security](/tabletist/speed-and-security/).
+  [Read about speed and security](/speed-and-security/).
 - **Keeps your connections.** Saved connections sit in a picker, in groups
   you name, each tagged with its environment (local, dev, staging,
   production) and when it was last used. Open more than one and each is a
@@ -36,12 +36,12 @@ Hyprland first), macOS and Windows.
   when you connect, and a MySQL password asked for in plain text goes
   only over TLS. BigQuery signs in
   with a service-account key file or Google Cloud's default credentials.
-  [Read about connections](/tabletist/connections/).
+  [Read about connections](/connections/).
 - **Browses tables.** A sidebar of one schema's tables and views, quick
   open to find any of them by name, a data grid with sorting, filters and
   paging done by the server, a row panel that shows every field of a row,
   and Structure and DDL views.
-  [Browse a table](/tabletist/browsing-data/).
+  [Browse a table](/browsing-data/).
 - **Opens data files as tables.** A Files connection reads a folder, or a
   list, of CSV, TSV, Parquet, JSON, NDJSON, Excel and DuckDB files. It can
   attach your saved PostgreSQL, MySQL and SQLite connections, so one query
@@ -50,31 +50,31 @@ Hyprland first), macOS and Windows.
   read the column as text, read the value as empty, or skip the file. A
   file that fails another way can be skipped. Turn off **Open read-only**
   to edit the files.
-  [Read about Files connections](/tabletist/connections/#files).
+  [Read about Files connections](/connections/#files).
 - **Edits data safely.** Change values, and add, duplicate and delete
   rows. Dates have a calendar, and a foreign key of one column searches
   the table it points at as you type. Changes stay pending until you
   save. A save is
   one transaction. When someone else changed the same row, the save
   writes nothing and asks you what to do.
-  [See how editing works](/tabletist/editing-data/).
+  [See how editing works](/editing-data/).
 - **Runs SQL.** An editor per connection with completion, a formatter,
   Vim keys if you want them, a row limit and a timeout, read-only or
   read-write, and a History tab of what ran on the connection lately.
-  [Open the SQL editor guide](/tabletist/sql-editor/).
+  [Open the SQL editor guide](/sql-editor/).
 - **Copies and exports.** Select cells or rows in a table's grid or a
   SQL result, and copy them as CSV, TSV, JSON, Markdown or SQL INSERT.
   Export a table or a result to a file in those formats or JSON Lines.
   Exports run in the background, several at once if you like.
-  [Copy and export](/tabletist/browsing-data/#copying).
+  [Copy and export](/browsing-data/#copying).
 - **Lets scripts and agents read your databases.** Claude Code, Codex,
   Cursor and shell scripts ask Tabletist with its
-  [command line](/tabletist/command-line/). They read only the connections you
+  [command line](/command-line/). They read only the connections you
   allow, never get the connection's password, and are kept from what is
   in the tables you hide and the values of the columns you mask. You can
   read a log of their calls. Where you let them, they can propose a
   change, which is written only when you approve it in Tabletist.
-  [Connect an agent](/tabletist/agents/).
+  [Connect an agent](/agents/).
 - **Is careful with production.** PostgreSQL, MySQL and SQLite keep
   read-only themselves, not a guess from the SQL. A production connection opens read-only unless
   you turn that off, and a save to production asks first, with the
@@ -82,17 +82,17 @@ Hyprland first), macOS and Windows.
 - **Looks at home.** A macOS look in IBM Plex, and on Linux the Omarchy
   look: square, keyboard first, with vim keys. **Settings › Keyboard**
   changes the keys.
-  [Your look](/tabletist/your-look/) says how each look works on its
+  [Your look](/your-look/) says how each look works on its
   system.
 - **Speaks your language.** The app is in English, Português (Brasil) and
   Русский: **Settings › General › Language**, or your system's language.
-  [Help translate it](/tabletist/translating/).
+  [Help translate it](/translating/).
 - **Keeps itself up to date.** It checks GitHub for a new version. On
   macOS from Applications, and on Linux from the AppImage or the unpacked
   archive, it installs the new version when you restart, once the
   release's signature and the file's checksum check out; on Windows it
   links to the release.
-  [See the download page](/tabletist/download/).
+  [See the download page](/download/).
 
 ## What it does not do yet
 
@@ -117,8 +117,8 @@ Tabletist is young. These are the limits you are most likely to meet:
 
 ## Compare desktop clients
 
-The [TablePlus comparison](/tabletist/tableplus-alternative/) walks through
-reviewing a pending edit. The [DBeaver comparison](/tabletist/dbeaver-alternative/)
+The [TablePlus comparison](/tableplus-alternative/) walks through
+reviewing a pending edit. The [DBeaver comparison](/dbeaver-alternative/)
 takes a query from schema inspection to CSV export. Both use the sample
 database and cover which engines each client supports.
 

@@ -19,13 +19,13 @@ which Tabletist opens read-only.
 
 If you rely on Microsoft SQL Server, Oracle or MongoDB, keep that in mind
 before switching. TablePlus lists those engines and Tabletist has no
-connection type for them. Check [Tabletist's current limits](/tabletist/what-is-tabletist/#what-it-does-not-do-yet)
+connection type for them. Check [Tabletist's current limits](/what-is-tabletist/#what-it-does-not-do-yet)
 against the work you do each day.
 
 ## Try a change without touching your database
 
-[Download Tabletist](/tabletist/download/) and open the
-[sample database](/tabletist/getting-started/#look-around-first) from a terminal.
+[Download Tabletist](/download/) and open the
+[sample database](/getting-started/#look-around-first) from a terminal.
 If you installed the macOS app in **Applications**, run
 
 ```sh
@@ -41,9 +41,9 @@ If `tabletist` is on your `PATH`, run `tabletist --demo`.
 3. Close the review and choose **Discard all**. The name returns to
    `Bob`. Repeat the edit and choose **Save** this time.
 
-<a class="shot" href="/tabletist/assets/images/macos-edit-review.webp"><img src="/tabletist/assets/images/macos-edit-review.webp" alt="Review SQL showing a pending Bookshop edit before saving" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-edit-review.webp"><img src="/assets/images/macos-edit-review.webp" alt="Review SQL showing a pending Bookshop edit before saving" width="2560" height="1600" loading="lazy"></a>
 
-Open a [SQL editor](/tabletist/sql-editor/) on the demo connection and run
+Open a [SQL editor](/sql-editor/) on the demo connection and run
 
 ```sql
 SELECT name FROM users WHERE id = 2;
@@ -53,8 +53,8 @@ The saved value is **Robert**. Quitting removes the demo database.
 
 ## Move one connection at a time
 
-Start normally and [add a development connection](/tabletist/getting-started/#add-a-connection).
+Start normally and [add a development connection](/getting-started/#add-a-connection).
 Check your SSH and TLS settings and try the same edit on test data.
 A production connection starts read-only. If you enable grid writes,
-a [production save](/tabletist/editing-data/#save) asks for confirmation
+a [production save](/editing-data/#save) asks for confirmation
 with the SQL on screen.

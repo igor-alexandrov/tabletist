@@ -65,7 +65,7 @@ to a CSV file in about 1.8 seconds, the connection included.
 - **TLS.** Choose `verify-full` and Tabletist checks the server's
   certificate and its host name. When the mode you chose would let
   someone on the network read the password, the connection dialog says
-  so. [Read about TLS](/tabletist/connections/#tls).
+  so. [Read about TLS](/connections/#tls).
 - **No password in plain text.** When a MySQL server asks for the
   password in plain text, as AWS RDS IAM authentication does, Tabletist
   sends it only over TLS. Without TLS the connection fails instead.
@@ -74,12 +74,12 @@ to a CSV file in about 1.8 seconds, the connection included.
   hosts your `~/.ssh/config` names. For a `ProxyCommand`, a host name or
   user with a character the shell would read is refused, not put into
   the command.
-  [Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
+  [Read about SSH tunnels](/connections/#ssh-tunnels).
 - **Host keys.** The first time you connect to an SSH server, Tabletist
   shows its key's fingerprint and asks whether to trust it. If the key
   changes later, Tabletist refuses to connect, since that can mean
   someone is in the middle.
-  [Read about host keys](/tabletist/connections/#host-keys).
+  [Read about host keys](/connections/#host-keys).
 
 ### Passwords
 
@@ -88,7 +88,7 @@ kept in the system keyring (the Keychain on macOS, Credential Manager on
 Windows, the Secret Service on Linux), or asked for each time you
 connect. A password you type when asked is saved only once the server
 accepted it, and agents never get it.
-[Read about passwords](/tabletist/connections/#passwords).
+[Read about passwords](/connections/#passwords).
 
 ### Read-only, kept by the database
 
@@ -112,12 +112,12 @@ changed the same row it writes nothing and asks you what to do. In the
 SQL editor, a run that would change every row of a table (an `UPDATE` or
 `DELETE` with no `WHERE`, or a `TRUNCATE`) asks before it runs.
 
-[Read about Open read-only](/tabletist/connections/#open-read-only).
+[Read about Open read-only](/connections/#open-read-only).
 
 ### Agents
 
 Agents never write. Where you let them, they
-[propose a change](/tabletist/proposed-changes/), and Tabletist writes it
+[propose a change](/proposed-changes/), and Tabletist writes it
 only when you approve it, after reading the rows again under a lock and
 finding them as you reviewed them. Otherwise, agents read only the
 connections you allow, within the rows and the time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
@@ -128,21 +128,21 @@ mask are kept from them, and so are views that would read what they may
 not. Every call goes into a log you can read, which keeps what was asked
 and never a row. On Linux and macOS, an administrator can set limits in a
 policy file that an agent running as you cannot change.
-[Connect an agent](/tabletist/agents/#connect-an-agent) and read about
-[the administrator's policy](/tabletist/administrator-policy/).
+[Connect an agent](/agents/#connect-an-agent) and read about
+[the administrator's policy](/administrator-policy/).
 
 ### Releases and updates
 
 - Each release lists its files in a `checksums.txt` signed with the
   Tabletist release key. The macOS app is signed by its developer and
   notarized by Apple.
-  [See the download page](/tabletist/download/).
+  [See the download page](/download/).
 - Before an update is installed, Tabletist checks the signature of the
   release's checksums, the file's checksum, and that the new version
   starts; on macOS also that it is Tabletist, signed by its developer and
   approved by Gatekeeper. A file that fails is deleted, and nothing is
   installed.
-  [Read about updates](/tabletist/settings-window/)
+  [Read about updates](/settings-window/)
   (the Updates pane).
 
 ### The code
