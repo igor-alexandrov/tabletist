@@ -124,9 +124,30 @@ imported**:
 - an engine Tabletist does not open, and one that takes its settings from
   a `pg_service.conf` service (import that file instead);
 - a PostgreSQL connection of DBeaver's whose driver properties name
-  another host, port or database than its address does.
+  another host, port or database than its address does;
+- one whose TLS settings and driver properties name different CA
+  certificates, where its URL names none, or whose URL has an empty
+  `sslrootcert`;
+- one with its own `sslhostnameverifier`, or an `sslfactory` other than
+  the PostgreSQL driver's `LibPQFactory` and `NonValidatingFactory`:
+  Tabletist cannot tell what it checks;
+- one whose URL the PostgreSQL driver would not open as written: with
+  `user:password@` before the host, a second `/` in the path, or a `%`
+  that encodes nothing.
 
 When a file names a TLS mode in two places, the stricter one is kept.
+
+Tabletist reads a PostgreSQL URL of DBeaver's as the PostgreSQL driver
+does:
+
+- `host`, `port` and `dbname` in its query replace the ones in its
+  address, and the last of a repeated parameter counts:
+  `jdbc:postgresql://db/shop?port=6432` connects to port 6432;
+- its `user` and `sslrootcert` are used before those in DBeaver's own
+  fields and driver properties;
+- in the database's name and in the parameters' values, `%20` and `+` are
+  a space and `%2B` is a plus. A parameter's name is taken as written:
+  `%68ost` is not `host`.
 
 A PostgreSQL entry that names no CA certificate gets PostgreSQL's default
 one (`~/.postgresql/root.crt`, or `%APPDATA%\postgresql\root.crt` on

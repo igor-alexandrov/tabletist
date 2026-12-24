@@ -10,12 +10,13 @@
 //! Network handlers other than an SSH tunnel and the TLS settings, and a
 //! network profile (`config-profile`), are ways in Tabletist does not take.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use tabletist_db::{ConnectSpec, Driver, SshAuth, TlsMode};
 
-use super::jdbc;
+use super::jdbc::{self, Target, bare};
 use super::{
     Candidate, Note, Problem, Skipped, Trust, Tunnel, Why, connection_string, flag, has_variables,
     strictest, text, tls_mode,
@@ -56,74 +57,6 @@ fn engine(entry: &Value) -> Result<Driver, Why> {
         _ if driver.is_empty() => Err(Why::Engine(provider)),
         _ => Err(Why::Engine(driver)),
     }
-}
-
-/// What of a connection's address a pgJDBC setting names.
-enum Target {
-    Host,
-    Port,
-    Database,
-}
-
-impl Target {
-    fn of(key: &str) -> Option<Self> {
-        match key.to_ascii_lowercase().as_str() {
-            "host" | "pghost" => Some(Self::Host),
-            "port" | "pgport" => Some(Self::Port),
-            "dbname" | "pgdbname" => Some(Self::Database),
-            _ => None,
-        }
-    }
-}
-
-/// A host without the brackets of an IPv6 address.
-fn bare(host: &str) -> &str {
-    host.trim().trim_start_matches('[').trim_end_matches(']')
-}
-
-/// Puts the `host`, `port` and `dbname` of a pgJDBC URL's query over its
-/// address, the last of each under either of its names, as pgJDBC does: only
-/// that one is checked. One left with no value, or any spelled as pgJDBC does
-/// not read it, is refused rather than passed over.
-fn override_target(read: &mut jdbc::Jdbc) -> Result<(), Why> {
-    let (mut host, mut port, mut database) = (None, None, None);
-    for (key, value) in &read.params {
-        let Some(target) = Target::of(key) else {
-            continue;
-        };
-        let known = matches!(
-            key.as_str(),
-            "host" | "PGHOST" | "port" | "PGPORT" | "dbname" | "PGDBNAME"
-        );
-        if !known {
-            return Err(Why::Target);
-        }
-        match target {
-            Target::Host => host = Some(value),
-            Target::Port => port = Some(value),
-            Target::Database => database = Some(value),
-        }
-    }
-    if [host, port, database]
-        .into_iter()
-        .flatten()
-        .any(|value| value.trim().is_empty())
-    {
-        return Err(Why::Target);
-    }
-    if let Some(host) = host {
-        read.host = bare(host).to_owned();
-    }
-    if let Some(port) = port {
-        if port.contains(',') {
-            return Err(Why::SeveralHosts);
-        }
-        read.port = Some(super::port(port, Driver::Postgres)?);
-    }
-    if let Some(database) = database {
-        read.database = database.clone();
-    }
-    Ok(())
 }
 
 /// Whether MariaDB's driver opens it, by the entry's provider, its driver
@@ -231,10 +164,7 @@ fn connection(
                 if !same_engine(named, driver) {
                     return Err(Why::Url);
                 }
-                let mut read = jdbc::server(driver, rest)?;
-                if postgres {
-                    override_target(&mut read)?;
-                }
+                let read = jdbc::server(driver, rest)?;
                 let port = read.port.unwrap_or(driver.default_port());
                 (read.host.clone(), port, read.database.clone(), Some(read))
             };
@@ -250,11 +180,24 @@ fn connection(
                 if read.password {
                     notes.push(Note::PasswordLeft);
                 }
-                user = user.or(read.user.clone());
+                // pgJDBC keeps what its URL says over what DBeaver gives it
+                // beside the URL.
+                user = if postgres {
+                    read.user.clone().or(user)
+                } else {
+                    user.or(read.user.clone())
+                };
+                for (key, value) in &read.replaced {
+                    tls.replaced(key, value, &mut notes);
+                }
                 for (key, value) in &read.params {
                     tls.property(key, value, &mut notes, &mut user)?;
                 }
             }
+            let in_url: HashSet<&str> = from_url
+                .iter()
+                .flat_map(|read| read.params.iter().map(|(key, _)| key.as_str()))
+                .collect();
             if let Some(properties) = config.get("properties").and_then(Value::as_object) {
                 for (key, value) in properties {
                     let written = match text(Some(value)) {
@@ -275,6 +218,22 @@ fn connection(
                     };
                     if !same {
                         return Err(Why::Target);
+                    }
+                    if postgres {
+                        if in_url.contains(key.as_str()) {
+                            tls.replaced(key, &written, &mut notes);
+                            continue;
+                        }
+                        // The TLS handler's CA and another beside it: which
+                        // one DBeaver gives the driver is not guessed at.
+                        if key == "sslrootcert"
+                            && tls
+                                .ca_file
+                                .as_ref()
+                                .is_some_and(|ca| ca.as_path() != Path::new(&written))
+                        {
+                            return Err(Why::Requirement(key.clone()));
+                        }
                     }
                     tls.property(key, &written, &mut notes, &mut user)?;
                 }
@@ -461,6 +420,11 @@ struct Tls {
     /// and MariaDB's driver `useSsl=true`, unless told not to validate.
     ssl_on: bool,
     no_validation: bool,
+    /// pgJDBC's validating factory named, which stands over the other.
+    validating: bool,
+    /// The least a pgJDBC mode asks for that pgJDBC itself passes over: one
+    /// replaced, or not spelled `sslmode`.
+    floor: Option<TlsMode>,
     /// PostgreSQL's handler turned on with no mode: TLS at least, whatever
     /// less a property asks for.
     required: bool,
@@ -502,7 +466,9 @@ impl Tls {
     /// `DefaultJavaSSLFactory`'s Java trust store), so it is refused.
     fn factory(&mut self, key: &str, class: &str) -> Result<(), Why> {
         match class.trim() {
-            "org.postgresql.ssl.LibPQFactory" | "org.postgresql.ssl.jdbc4.LibPQFactory" => {}
+            "org.postgresql.ssl.LibPQFactory" | "org.postgresql.ssl.jdbc4.LibPQFactory" => {
+                self.validating = true;
+            }
             "org.postgresql.ssl.NonValidatingFactory" => self.no_validation = true,
             _ => return Err(Why::Requirement(key.to_owned())),
         }
@@ -585,6 +551,25 @@ impl Tls {
         }
     }
 
+    fn at_least(&mut self, mode: TlsMode) {
+        self.floor = Some(self.floor.map_or(mode, |was| strictest(was, mode)));
+    }
+
+    /// A pgJDBC setting that another of the same name stands over: only a
+    /// stricter TLS mode is kept of it.
+    fn replaced(&mut self, key: &str, value: &str, notes: &mut Vec<Note>) {
+        match key {
+            "sslmode" => {
+                if let Some(mode) = tls_mode(value) {
+                    self.at_least(mode);
+                }
+            }
+            "ssl" if value.is_empty() || value.eq_ignore_ascii_case("true") => self.ssl_on = true,
+            "password" if !value.is_empty() => notes.push(Note::PasswordLeft),
+            _ => {}
+        }
+    }
+
     /// A driver property or a URL parameter. A user named there is taken.
     fn property(
         &mut self,
@@ -594,10 +579,23 @@ impl Tls {
         user: &mut Option<String>,
     ) -> Result<(), Why> {
         let truth = matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes");
-        match key.to_ascii_lowercase().as_str() {
+        let name = key.to_ascii_lowercase();
+        // pgJDBC reads its names only as they are: these, spelled otherwise,
+        // would change who connects or what is checked.
+        if self.postgres
+            && key != name
+            && matches!(name.as_str(), "user" | "sslrootcert" | "sslfactory")
+        {
+            return Ok(());
+        }
+        match name.as_str() {
             "sslmode" | "ssl-mode" => {
                 let mode = tls_mode(value).ok_or_else(|| Why::TlsMode(value.to_owned()))?;
-                self.raise(mode);
+                if self.postgres && key != "sslmode" {
+                    self.at_least(mode);
+                } else {
+                    self.raise(mode);
+                }
             }
             // pgJDBC reads `?ssl` and `?ssl=` as `ssl=true`.
             "ssl" if truth || (self.postgres && value.is_empty()) => self.ssl_on = true,
@@ -614,6 +612,18 @@ impl Tls {
             "socketfactory" | "socksproxyhost" if !value.trim().is_empty() => {
                 return Err(Why::Route(key.to_owned()));
             }
+            // It may check more than the name, which is not known.
+            "sslhostnameverifier" if self.postgres && !value.trim().is_empty() => {
+                return Err(Why::Requirement(key.to_owned()));
+            }
+            // Named in the URL and left empty, it is no file, and pgJDBC
+            // does not take its default one instead.
+            "sslrootcert" if self.postgres && value.trim().is_empty() => {
+                return Err(Why::Requirement(key.to_owned()));
+            }
+            // The MySQL drivers' own, which pgJDBC passes over.
+            "trustservercertificate" | "serversslcert" if self.postgres => {}
+            "usessl" if self.postgres && !truth => {}
             "trustservercertificate" if truth => self.no_validation = true,
             // MariaDB's takes the certificate itself too.
             "serversslcert" if value.contains("-----BEGIN") => self.ca_unread(key),
@@ -645,9 +655,14 @@ impl Tls {
     /// The mode it comes to: Prefer, the drivers' default, where nothing
     /// was said.
     fn mode(&self) -> TlsMode {
+        let asked = self.asked();
+        self.floor.map_or(asked, |floor| strictest(asked, floor))
+    }
+
+    fn asked(&self) -> TlsMode {
         let mut mode = self.mode;
         if self.ssl_on && mode.is_none() {
-            mode = Some(if self.no_validation {
+            mode = Some(if self.no_validation && !self.validating {
                 TlsMode::Require
             } else {
                 TlsMode::VerifyFull
@@ -720,7 +735,6 @@ impl Tls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
         super::parse(text, &Trust::default())
@@ -1173,6 +1187,9 @@ mod tests {
                 at("old", 5432, "shop"),
             ),
             ("%68ost=new&host=other", at("other", 5432, "shop")),
+            // But it reads these in any case.
+            ("Host=new&PORT=6432", at("new", 6432, "shop")),
+            ("Host=new&host=other", at("other", 5432, "shop")),
         ] {
             let url = format!("jdbc:postgresql://old/shop?{query}");
             assert_eq!(target(&url), to, "{query}");
@@ -1189,14 +1206,15 @@ mod tests {
                 Why::ConnectionString,
             ),
             // pgJDBC does not read these as the target: never guessed at.
-            ("Host=new", Why::Target),
+            ("pghost=new", Why::Target),
             ("host", Why::Target),
+            ("PGHOST", Why::Target),
             ("dbname=", Why::Target),
             // The last is the one refused, though an earlier one is sound.
             ("port=6432&PGPORT=bad", Why::Port("bad".into())),
             ("PGHOST=new&host=a,b", Why::SeveralHosts),
             ("host=new&PGHOST=", Why::Target),
-            ("Host=new&host=other", Why::Target),
+            ("PgHost=new&host=other", Why::Target),
         ] {
             let url = format!("jdbc:postgresql://old/shop?{query}");
             assert_eq!(target(&url).unwrap_err(), why, "{query}");
@@ -1229,6 +1247,122 @@ mod tests {
             );
             assert_eq!(one(&manual).unwrap_err(), Why::Target, "{properties}");
         }
+    }
+
+    #[test]
+    fn a_pgjdbc_urls_user_stands_over_the_entrys_and_the_properties() {
+        let user = |query: &str, field: &str| {
+            let configuration = format!(
+                r#"{{"configurationType": "URL", "url": "jdbc:postgresql://db/shop{query}",
+                    {field} "properties": {{"user": "property"}}}}"#
+            );
+            one(&configuration).unwrap().spec.user
+        };
+        let field = r#""user": "field","#;
+        for field in [field, ""] {
+            assert_eq!(user("?user=first&user=reader", field), "reader");
+            assert_eq!(user("?user=re+ader", field), "re ader");
+        }
+        // None in the URL, or a name pgJDBC does not read as one.
+        for query in ["", "?User=other", "?%75ser=other"] {
+            assert_eq!(user(query, field), "field", "{query}");
+            assert_eq!(user(query, ""), "property", "{query}");
+        }
+        // Connector/J's entry keeps DBeaver's.
+        let found = of(
+            "mysql",
+            r#"{"configurationType": "URL", "url": "jdbc:mysql://db/shop?user=other",
+                "user": "field"}"#,
+            &Trust::default(),
+        );
+        assert_eq!(found.unwrap().spec.user, "field");
+    }
+
+    #[test]
+    fn a_pgjdbc_urls_ca_stands_over_a_property_and_two_others_are_refused() {
+        let ca = |query: &str, handler: &str, properties: &str| {
+            one(&format!(
+                r#"{{"configurationType": "URL",
+                    "url": "jdbc:postgresql://db/shop?sslmode=verify-full{query}",
+                    "handlers": {{"postgre_ssl": {{"enabled": true, "properties": {handler}}}}},
+                    "properties": {properties}}}"#
+            ))
+            .map(|found| found.spec.ca_file.unwrap())
+        };
+        let (none, pin) = ("{}", "&sslrootcert=/pin.pem");
+        let bundle = r#"{"sslrootcert": "/bundle.pem"}"#;
+        let handler = r#"{"ssl.ca.cert": "/bundle.pem"}"#;
+        for (handler, properties) in [(none, none), (none, bundle), (handler, none)] {
+            assert_eq!(ca(pin, handler, properties), Ok("/pin.pem".into()));
+        }
+        assert_eq!(
+            ca("&sslrootcert=/old.pem&sslrootcert=/pin.pem", none, bundle),
+            Ok("/pin.pem".into())
+        );
+        // A name pgJDBC does not read is no CA.
+        assert_eq!(
+            ca("&SSLRootCert=/x.pem", none, bundle),
+            Ok("/bundle.pem".into())
+        );
+        assert_eq!(ca("", handler, bundle), Ok("/bundle.pem".into()));
+        let refused = Err(Why::Requirement("sslrootcert".into()));
+        assert_eq!(ca("", handler, r#"{"sslrootcert": "/other.pem"}"#), refused);
+        // Named and left empty: not the default, nor the property's.
+        assert_eq!(ca("&sslrootcert=", none, bundle), refused);
+    }
+
+    #[test]
+    fn nothing_pgjdbc_passes_over_lessens_its_tls() {
+        let tls = |query: &str, properties: &str| {
+            by_url(&format!("jdbc:postgresql://db/shop?{query}"), properties)
+                .unwrap()
+                .spec
+                .tls
+        };
+        let loose = "org.postgresql.ssl.NonValidatingFactory";
+        let default = "org.postgresql.ssl.LibPQFactory";
+        // Another driver's names, and its own spelled otherwise.
+        for query in [
+            "ssl=true&trustServerCertificate=true".to_owned(),
+            "ssl=true&sslMode=disable".to_owned(),
+            "ssl=true&ssl-mode=disable".to_owned(),
+            format!("ssl=true&sslFactory={loose}"),
+        ] {
+            assert_eq!(tls(&query, "{}"), TlsMode::VerifyFull, "{query}");
+        }
+        assert_eq!(tls("useSSL=false", "{}"), TlsMode::Prefer);
+        // The URL's factory is the one used.
+        assert_eq!(
+            tls(
+                &format!("ssl=true&sslfactory={default}"),
+                &format!(r#"{{"sslfactory": "{loose}"}}"#)
+            ),
+            TlsMode::VerifyFull
+        );
+        assert_eq!(
+            tls(
+                &format!("ssl=true&sslfactory=com.example.Other&sslfactory={loose}"),
+                "{}"
+            ),
+            TlsMode::Require
+        );
+        // A mode replaced is kept where it is stricter, and not read where
+        // it is none.
+        let full = r#"{"sslmode": "verify-full"}"#;
+        assert_eq!(tls("sslmode=require", full), TlsMode::VerifyFull);
+        assert_eq!(
+            tls("sslmode=verify-full&sslmode=disable", "{}"),
+            TlsMode::VerifyFull
+        );
+        assert_eq!(tls("sslmode=bogus&sslmode=require", "{}"), TlsMode::Require);
+        assert_eq!(
+            by_url(
+                "jdbc:postgresql://db/shop?sslhostnameverifier=com.example.V",
+                "{}"
+            )
+            .unwrap_err(),
+            Why::Requirement("sslhostnameverifier".into())
+        );
     }
 
     #[test]
@@ -1360,9 +1494,10 @@ mod tests {
         assert_eq!(found.spec.user, "me");
         assert_eq!(found.notes, vec![Note::PasswordLeft]);
         let found = one(r#"{"configurationType": "URL",
-                "url": "jdbc:postgresql://me:hunter4@h/db?password=hunter5"}"#)
+                "url": "jdbc:postgresql://h/db?user=me&password=hunter4&password=hunter5"}"#)
         .unwrap();
         assert_eq!(found.spec.user, "me");
+        assert_eq!(found.notes, vec![Note::PasswordLeft]);
         assert!(!format!("{found:?}").contains("hunter"));
         assert_eq!(
             one(r#"{"host": "h", "database": "postgresql://me:hunter6@h/db"}"#).unwrap_err(),
