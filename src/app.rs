@@ -3671,11 +3671,13 @@ impl App {
             }
             Action::Backend(event) => self.apply_event(event),
             Action::Redis(tab, action) => self.apply_redis(tab, action),
-            Action::Import(action) => self.apply_import(action),
-            // Not over a question about deleting a connection: a form opened
-            // there would take the form the question holds.
-            Action::NewConnection | Action::EditConnection(_)
+            // Not over a question about deleting a connection: a dialog opened
+            // there would take the place of the form the question holds.
+            Action::NewConnection
+            | Action::EditConnection(_)
+            | Action::Import(crate::import::Action::Open)
                 if self.picker_asks() == Some(self.active_tab_id()) => {}
+            Action::Import(action) => self.apply_import(action),
             Action::NewConnection => {
                 self.dialog = Some(Dialog::Connection(Box::new(ConnectionForm {
                     production_read_only: self.settings.production_read_only,

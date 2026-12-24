@@ -3988,6 +3988,50 @@ value_tags   = true
     }
 
     #[test]
+    fn import_does_not_open_while_the_picker_asks() {
+        use crate::model::Dialog;
+        for look in desktop_looks() {
+            let mut harness = picker_with_one(look);
+            let tab = harness.app.active_tab_id();
+            let conn = harness.app.connections.connections[0].id.clone();
+            harness.app.apply(Action::EditConnection(conn.clone()));
+            let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+                panic!("{}: no form", look.name);
+            };
+            form.name = "Edited".into();
+            harness.app.apply(Action::AskDeleteConnection(conn));
+            // The menu bar, the command palette and the picker's button all
+            // open it by this action.
+            harness
+                .app
+                .apply(Action::Import(crate::import::Action::Open));
+            assert!(
+                harness.app.dialog.is_none(),
+                "{}: no import over it",
+                look.name
+            );
+            assert!(asks_to_delete(&harness), "{}", look.name);
+            harness
+                .app
+                .apply(Action::AnswerDeleteConnection { tab, delete: false });
+            let Some(Dialog::Connection(form)) = &harness.app.dialog else {
+                panic!("{}: the form did not come back", look.name);
+            };
+            assert_eq!(form.name, "Edited", "{}: as it was", look.name);
+            // With the question answered, Import opens again.
+            harness.app.dialog = None;
+            harness
+                .app
+                .apply(Action::Import(crate::import::Action::Open));
+            assert!(
+                matches!(harness.app.dialog, Some(Dialog::Import(_))),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    #[test]
     fn asking_shows_a_row_a_search_or_a_folded_group_hid() {
         let mut harness = Harness::new();
         let tab = harness.app.active_tab_id();
