@@ -121,6 +121,47 @@ pub trait Gateway: Send + Sync + 'static {
         let _ = (id, publication, stop);
         std::future::ready(Err(Failure::Unavailable))
     }
+
+    /// How many connections programs may propose changes on now: granted,
+    /// writable, in an environment that takes proposals, of an engine that
+    /// does, while proposals are served. None from a gateway that holds no
+    /// proposals (the MCP server's).
+    fn proposable(&self) -> usize {
+        0
+    }
+
+    /// Previews `proposal`, a program's proposal on the connection `listed`
+    /// names, made by `by` for `reason`, and holds it for the person to
+    /// approve or reject in the app. Nothing is written: no request ever
+    /// writes, and no request approves. Answers where it stands
+    /// (`pending`), or why it was not taken. A gateway that holds no
+    /// proposals (the MCP server's) refuses every one `proposals_off`.
+    fn propose(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        proposal: &tabletist_db::proposal::Proposal,
+        by: &crate::proposals::By,
+        stop: &CancellationToken,
+    ) -> impl Future<Output = Result<crate::proposed::ProposalStatus, crate::Refused>> + Send {
+        let _ = (listed, reason, proposal, by, stop);
+        std::future::ready(Err(crate::Refused::new(
+            crate::code::PROPOSALS_OFF,
+            "Programs may not propose changes on this connection.",
+        )))
+    }
+
+    /// Where the proposal `id` stands, where the caller may be told: its
+    /// connection is still served to programs as it was when it was made,
+    /// and its table still visible. Anything else is not told apart from
+    /// an id that is no proposal's (`unknown_proposal`).
+    fn proposal(
+        &self,
+        id: &crate::proposals::ProposalId,
+    ) -> Result<crate::proposed::ProposalStatus, crate::Refused> {
+        let _ = id;
+        Err(crate::proposed::unknown_proposal())
+    }
 }
 
 /// How much of a connection programs are offered: its published queries

@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: Read the connections you open to programmatic access from a terminal, a script or a coding agent with tabletist connections, search, describe and query, or run the queries you published with tabletist run, through the running app and with an agent's rights.
+description: Read the connections you open to programmatic access from a terminal, a script or a coding agent with tabletist connections, search, describe and query, run the queries you published with tabletist run, or propose a change for you to approve with tabletist propose, through the running app and with an agent's rights.
 ---
 
 The `tabletist` program that opens the window also reads your databases
@@ -32,7 +32,9 @@ statement with an agent's rights and limits, and writes the call to its
 - A command sees the connections agents may use, and nothing more:
   whatever the connection lets you do in the app, it reads only, and
   never what is [hidden](/tabletist/agents/#hide-tables) or
-  [masked](/tabletist/agents/#mask-columns).
+  [masked](/tabletist/agents/#mask-columns). Where you let programs
+  propose changes, `tabletist propose` submits one for you to approve in
+  Tabletist: the command writes nothing.
 
 ## Get started
 
@@ -413,6 +415,154 @@ them in Tabletist (its target changed, it hides or masks less than you
 approved, or a file raised its level), is answered as a connection that
 does not exist, `unknown_connection`.
 
+## Propose a change
+
+Where you let programs [propose changes](/tabletist/proposed-changes/) on
+a connection, `propose` sends one: Tabletist reads the rows it would
+change, keeps it, and shows it to you. Nothing is written until you
+approve it in Tabletist, and no command approves it.
+
+```sh
+tabletist propose "Bookshop · dev" --json-stdin < proposal.json
+tabletist propose "Bookshop · dev" --sql-stdin --reason "Drop early phones" --params '[5, 12]' < change.sql
+```
+
+`--json-stdin` reads one JSON object from standard input: `reason`, the
+words you are shown, and either `changes`, keyed changes to one table,
+
+```json
+{"reason": "The customer gave a new number",
+ "changes": [{"op": "update", "table": "orders",
+              "key": {"id": 12}, "set": {"phone": "+1 555 0112"}}]}
+```
+
+each an `update` (`key`, `set`), a `delete` (`key`) or an `insert`
+(`values`, every column), with an optional `schema`; or `sql`, one
+statement, with `params`, its values in order:
+
+```json
+{"reason": "Drop the phones of a customer's early orders",
+ "sql": "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?",
+ "params": [5, 12]}
+```
+
+`--sql-stdin`, or its alias `--stdin`, reads the statement alone, with
+`--reason` and `--params`. Values given with `--params` are in the
+process list, where other programs of yours can read them:
+`--json-stdin` keeps them out of it. Each value is typed JSON, read as
+its column's type: an integer for an integer column, a string for a text
+column, or `null`. [What a program can propose](/tabletist/proposed-changes/#what-a-program-can-propose)
+lists the statements taken and the tables that take none.
+
+The answer is the proposal, pending, and on standard error a line that
+nothing has been written:
+
+```
+proposal       prop_9dab29a07ba64dbab6f8405be47e00c4
+connection     Bookshop · dev
+status         pending
+created_at     2026-12-23T17:59:10Z
+expires_at     2026-12-23T18:14:10Z
+operation      update
+rows           1
+outcome
+rows_written
+database_code
+```
+
+```
+Nothing has been written. A person must approve it in Tabletist.
+```
+
+With `--format json`:
+
+```json
+{
+  "connection": "Bookshop · dev",
+  "created_at": "2026-12-23T17:59:10Z",
+  "expires_at": "2026-12-23T18:14:10Z",
+  "impact": {
+    "operation": "update",
+    "rows": 1
+  },
+  "outcome": null,
+  "proposal": "prop_c98deec1b62c4be7a5cbe889602166c4",
+  "status": "pending"
+}
+```
+
+Closing the command leaves the proposal waiting. Exit 0 means it was
+submitted: the status is in the answer.
+
+### Where it stands
+
+```sh
+tabletist proposal prop_0123456789abcdef0123456789abcdef --format json
+```
+
+`proposal` says where a proposal stands, as Tabletist knows it now. Once
+you approved and it was saved:
+
+```json
+{
+  "connection": "Bookshop · dev",
+  "created_at": "2026-12-23T17:59:10Z",
+  "expires_at": "2026-12-23T18:14:10Z",
+  "impact": {
+    "operation": "update",
+    "rows": 1
+  },
+  "outcome": {
+    "code": "committed",
+    "rows_written": 1
+  },
+  "proposal": "prop_c98deec1b62c4be7a5cbe889602166c4",
+  "status": "committed"
+}
+```
+
+`status` is one of these, and each but `committed` comes with a line on
+standard error that says whether anything was written:
+
+| `status` | What it means |
+| --- | --- |
+| `pending` | Waiting for you. Nothing written |
+| `executing`, `committing` | Approved, being saved |
+| `committed` | Saved: `outcome.rows_written` rows |
+| `rejected` | You rejected it. Nothing written |
+| `expired` | Its time ran out before it was saved: not approved in time, or approved and still being written. Nothing written |
+| `revoked` | What programs may propose there changed. Nothing written |
+| `stale` | The rows or the table were not as reviewed (`outcome.code` `rows_changed` or `table_changed`). Rolled back, nothing written |
+| `failed` | The database refused (`database_error`, with its `database_code`), a lock was not had in time (`busy`), it ran out of time (`timeout`), it was cancelled (`cancelled`), a row read back was not what was written (`unexpected_effect`), or it could not open its session (no `outcome.code`). Nothing written, rolled back where a transaction had begun |
+| `uncertain` | It passed the check before `COMMIT` and no answer came (`no_answer`): it may have been saved. Tabletist never sends it again, and a program should not propose it again: read the rows to know |
+
+An answer names no value, row, key, SQL, table or column, and no
+database's words: only codes and counts.
+
+Tabletist keeps a proposal only while it runs, and a finished one for an
+hour. A proposal it does not know is `unknown_proposal` (exit 4): after
+Tabletist restarted, an hour after it ended, or once the connection is
+not as it was when it was proposed (another level, target, environment,
+read-only state, or its table hidden). That says nothing of whether it
+was saved: read the rows.
+
+### When it is refused
+
+Nothing is written, and nothing waits for you:
+
+| Code | Exit | What it means |
+| --- | --- | --- |
+| `proposals_off` | 5 | You have not let programs propose this operation on this table, or the connection does not take proposals now |
+| `invalid_statement` | 2 | The statement is not one a proposal takes, or its values do not fit it |
+| `not_allowed` | 5 | Outside what may be proposed on the table: not its primary key, a value of the wrong type, an operation the database user may not run |
+| `side_effects` | 5 | The table has a trigger, a cascade, a generated value, a check, or another effect beyond the rows named |
+| `metadata_not_visible` | 5 | The database user cannot see enough of the table to rule its effects out |
+| `table_hidden`, `not_supported` | 5, 2 | The table is hidden from programs, or has a masked column, or the engine takes no proposals |
+| `unknown_row` | 4 | A change names a row the table does not have |
+| `too_many_rows`, `too_large` | 5, 2 | Over the rows or bytes a proposal may have |
+| `queue_full` | 5 | As many proposals wait as may |
+| `app_too_old` | 3 | The Tabletist running is older than this command, and takes no proposals |
+
 ## Doctor
 
 ```sh
@@ -436,14 +586,17 @@ policy allows   yes
 app reached     yes
 app version     0.12.0
 connections     2
+proposals       1
 ```
 
 With `--format json` it writes the same as an object, with
 `schema_version`, `status`, `version`, `platform`, `executable`,
 `protocol`, `revision`, `access_enabled`, `policy_allows`, `app` (with
-`reached`, `version`, `connections` and `problem`) and `actions`, the
-things to do in words. It never writes the key the app and the command
-line share, or anything of a connection's but how many there are.
+`reached`, `version`, `connections`, `proposals` and `problem`) and
+`actions`, the things to do in words. `proposals` is how many of the
+connections take proposals now, and is left out by an app older than
+proposals. It never writes the key the app and the command line share,
+or anything of a connection's but how many there are.
 
 | `status` | What it means | Exit code |
 | --- | --- | --- |
@@ -598,6 +751,11 @@ Tabletist's limits.
 - `tabletist query <connection> --stdin --params '<json array>' --format json`
   runs one read-only statement from standard input. Put values in
   `--params`, never in the SQL.
+- `tabletist propose <connection> --json-stdin --format json` proposes a
+  change the person asked for, where they let programs propose: nothing is
+  written until they approve it in Tabletist.
+- `tabletist proposal <id> --format json` says where a proposal stands.
+  Never send one again that is `uncertain` or unknown: ask the person.
 
 A refused command (exit code 5) is the answer: do not work around it.
 `operations_only` means only the published queries are allowed: ask the
@@ -624,10 +782,10 @@ same log, marked as the command line's.
 | --- | --- | --- |
 | 0 | Success | |
 | 1 | Tabletist's answer could not be read, or the connection to it broke | `transport`, `internal` |
-| 2 | Invalid arguments | `invalid_arguments`, `invalid_params`, `too_large`, `not_supported` |
+| 2 | Invalid arguments | `invalid_arguments`, `invalid_params`, `invalid_statement`, `too_large`, `not_supported` |
 | 3 | Tabletist is not running, programmatic access is off, or it could not be reached | `not_running`, `not_proven`, `endpoint_busy`, `no_answer`, `app_too_old`, `app_too_new` |
-| 4 | No connection, schema, table or published query of that name that you may use | `unknown_connection`, `unknown_schema`, `unknown_table`, `unknown_query` |
-| 5 | Refused: not a statement an agent may run, it reads what is hidden or masked, only published queries are allowed, or not the publication pinned | `not_read_only`, `too_many_statements`, `not_allowed`, `table_hidden`, `masked_column_used`, `operations_only`, `query_changed`, … |
+| 4 | No connection, schema, table, published query, row or proposal of that name that you may use | `unknown_connection`, `unknown_schema`, `unknown_table`, `unknown_query`, `unknown_row`, `unknown_proposal` |
+| 5 | Refused: not a statement an agent may run, it reads what is hidden or masked, only published queries are allowed, not the publication pinned, or not a change programs may propose | `not_read_only`, `too_many_statements`, `not_allowed`, `table_hidden`, `masked_column_used`, `operations_only`, `query_changed`, `proposals_off`, `side_effects`, `metadata_not_visible`, `too_many_rows`, `queue_full`, … |
 | 6 | The database refused the statement | `query_failed` |
 | 7 | The statement ran past its time | `timeout` |
 | 8 | Cancelled, or stopped in Tabletist | `cancelled`, `server_stopped` |
@@ -667,7 +825,9 @@ completed: that would ask the running app on each press of Tab.
 
 - A command has an agent's rights and no more. A connection you may write
   to in the app is read only here, and there is no option, variable or
-  name that changes that. A command line with more rights would need its
+  name that changes that. `tabletist propose` writes nothing: a proposal
+  is written only when you approve it in Tabletist's window, and no
+  command, option or file approves one. A command line with more rights would need its
   own way of saying who you are, which this version does not have. A
   terminal, the program's name, the folder it runs in, a variable and
   the name a caller gives are not that.
@@ -695,7 +855,10 @@ MCP and `app` for the assistant. Its tools are `list_connections`,
 `connection_capabilities`, `list_schemas`, `list_tables`,
 `describe_table`, `search_schema` and `run_query`. A search's row keeps
 the text searched for and how many matches it found, never the names it
-found. `doctor` is not logged. A command's session lasts one command,
+found. A proposal is logged under `proposal`, once as it is submitted
+and again as its status changes, with counts and codes only, never its
+SQL, values, keys, rows, reason, or table and column names. `doctor` is
+not logged. A command's session lasts one command,
 and Tabletist does not notify you of it as it does of an agent.
 
 ## Troubleshooting

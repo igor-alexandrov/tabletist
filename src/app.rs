@@ -50,6 +50,7 @@ mod notes;
 #[cfg(test)]
 mod null_block_tests;
 mod programs;
+mod proposals;
 mod quick_open;
 mod redis;
 mod references;
@@ -384,6 +385,13 @@ pub struct App {
     /// held, the narrower setting in force, until the person keeps it or
     /// puts it back.
     pub agents_held: Vec<crate::agents_shown::Raised>,
+    /// What the proposals confirmation open now was shown from, pinned
+    /// when it opened: its button grants exactly this, or nothing.
+    pub(crate) proposals_pinned: Option<proposals::Pinned>,
+    /// A connection whose proposals confirmation waits for an approval
+    /// still being written (its Read, kept in the same Save), and whether
+    /// that write lasted: shown only then, once no dialog is open.
+    pub(crate) proposals_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
@@ -629,6 +637,8 @@ impl App {
             notes: notes::State::default(),
             connections_seen: Vec::new(),
             agents_held: Vec::new(),
+            proposals_pinned: None,
+            proposals_confirm_after: None,
             managed,
             assistant: Assistant::default(),
             assistant_url: crate::assistant::provider::API.to_owned(),
@@ -1095,6 +1105,9 @@ impl App {
         self.format_rows();
         self.total_selections();
         self.make_reviews();
+        // A grant's confirmation that waited for a write, or for a dialog
+        // to close, is shown in the frame both are done.
+        self.confirm_proposals_after_write();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
     }
@@ -2689,6 +2702,19 @@ impl App {
                     self.read_agents_log(tab, false);
                 }
             }
+            Action::OpenProposal { tab, id } => self.open_proposal(tab, id),
+            Action::CheckProposal {
+                tab,
+                id,
+                digest,
+                checked,
+            } => self.check_proposal(tab, &id, &digest, checked),
+            Action::ApproveProposal { tab, id, digest } => {
+                self.approve_proposal(tab, &id, &digest);
+            }
+            Action::RejectProposal { tab, id, digest } => {
+                self.reject_proposal(tab, &id, &digest);
+            }
             Action::ToggleAgentsLogScope(tab) => {
                 if let Some(agents) = self
                     .workspace_mut(tab)
@@ -2787,6 +2813,8 @@ impl App {
             }
             Action::KeepAgentChanges(said) => self.keep_agent_changes(&said),
             Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
+            Action::ConfirmProposals(id) => self.confirm_proposals(&id),
+            Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
             Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
             action @ (Action::SaveQueryAs(..)
             | Action::OpenQuery(..)
@@ -3857,6 +3885,10 @@ impl App {
                 }
             }
             Action::CloseDialog => {
+                // What a proposals confirmation pinned goes with it.
+                if matches!(self.dialog, Some(Dialog::ConfirmProposals(_))) {
+                    self.proposals_pinned = None;
+                }
                 // The question before Explain analyze of a write closes as
                 // its Cancel does.
                 if matches!(self.dialog, Some(Dialog::ExplainWrite(_))) {
@@ -6036,6 +6068,11 @@ impl App {
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
+                AgentsEvent::Proposals(cards) => self.proposals_told(cards),
+                AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
+                AgentsEvent::ProposalAnswered { id, answer } => {
+                    self.proposal_answered(&id, answer);
+                }
                 // For the Settings window that asked, while it waits, and of
                 // the switch as it is now.
                 // Only the answer of the test awaited: one asked before
@@ -7074,7 +7111,7 @@ impl App {
     /// Tells the backend which connections agents may use, and the SSH host
     /// keys the person trusts. Sent while the server is off too: it keeps
     /// them for when it starts.
-    fn send_agents_policy(&mut self) {
+    pub(crate) fn send_agents_policy(&mut self) {
         if !self.serves_agents {
             return;
         }
@@ -7114,9 +7151,15 @@ impl App {
             .collect();
         let mut connections = crate::backend::agentable(&shown);
         // A rule's tables and columns, which the checks take beside the
-        // person's.
+        // person's; and what programs may propose, as in force (see
+        // `within_approval`), on a connection the person may write to.
         for agentable in &mut connections {
             agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
+            if let Some(now) = shown.iter().find(|saved| saved.id == agentable.id) {
+                agentable.writable =
+                    !(now.read_only() || self.managed.forces_read_only(&now.spec, home));
+                agentable.proposals = now.agents.proposals.clone().filter(|_| agentable.writable);
+            }
         }
         (shown, connections)
     }
@@ -7140,6 +7183,84 @@ impl App {
         now.agents.rows = in_force.limits.rows;
         now.agents.timeout_secs =
             u32::try_from(in_force.limits.timeout_ms / 1_000).unwrap_or(u32::MAX);
+        now.agents.proposals = self.proposals_in_force(now, in_force.level, &asked);
+    }
+
+    /// What programs may propose on `now` (already within the
+    /// administrator's limits): what the files ask and an anchored record
+    /// grants, both; nothing elsewhere.
+    fn proposals_in_force(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> Option<crate::proposals::Proposals> {
+        self.proposable_of(now, level, asked).allowed.ok()
+    }
+
+    /// What programs may propose on `saved` as agents get it now, and
+    /// whether the files ask more than that: the held part waits for its
+    /// own confirmation.
+    pub(crate) fn proposable_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> crate::approvals::ProposeInForce {
+        let (now, level, asked) = self.agents_now(saved);
+        self.proposable_of(&now, level, &asked)
+    }
+
+    /// `saved` as agents get it now, the level in force, and what it asks:
+    /// the target and the guards a proposals grant is bound to, as
+    /// [`App::proposable_now`] checks them.
+    pub(crate) fn agents_now(
+        &self,
+        saved: &SavedConnection,
+    ) -> (
+        SavedConnection,
+        crate::approvals::Level,
+        crate::approvals::Asked,
+    ) {
+        use crate::approvals::{Asked, in_force};
+        let home = self.dirs.home.as_deref();
+        let mut now = saved.clone();
+        now.agents.access = self.agents_access(saved);
+        now.agents.tables = self.agents_tables(saved);
+        now.agents.masked = self.agents_masked(saved);
+        self.managed.floor(&saved.spec, home, &mut now.agents);
+        let level = crate::approvals::standing::level_of(now.agents.access);
+        let mut asked = self.approval_now(&now);
+        let asked = Asked {
+            level,
+            target: asked.target.take(),
+            sources: asked.sources,
+            limits: asked.limits,
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let level = in_force(record, &now.id.0, &asked).level;
+        (now, level, asked)
+    }
+
+    fn proposable_of(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> crate::approvals::ProposeInForce {
+        let home = self.dirs.home.as_deref();
+        let read_only = now.read_only() || self.managed.forces_read_only(&now.spec, home);
+        let propose_now = crate::approvals::ProposeNow {
+            authority: self.approvals.authority(),
+            level,
+            driver: now.spec.driver,
+            target: asked.target.as_ref(),
+            sources: &asked.sources,
+            environment: now.environment,
+            read_only,
+            administrator_forbids: self.managed.forbids_proposals(&now.spec, home),
+            asked: now.agents.proposals.as_ref(),
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        crate::approvals::proposable(record, &now.id.0, &propose_now)
     }
 
     fn start_agents(&mut self) {
@@ -7510,6 +7631,22 @@ impl App {
             form.show_agents = true;
             return;
         }
+        // A table typed for proposals and not yet added likewise; and what
+        // the part asks is said in the person's language. Only where the
+        // part shows: a hidden one is saved as none.
+        if form.proposals_shown() {
+            if let Err(why) = form.proposals.add_typed() {
+                form.message = Some(why.say(locale));
+                form.show_agents = true;
+                return;
+            }
+            if let Err(why) = form.proposals.to_saved() {
+                form.message = Some(why.say(locale).into_owned());
+                form.show_agents = true;
+                return;
+            }
+        }
+        let proposals_opened = form.proposals.opened.clone();
         // Tables the file changed while the dialog was open are not saved
         // over: what the person changes is what they saw. They are shown
         // as they are now, to be changed again.
@@ -7622,6 +7759,11 @@ impl App {
                     to: saved.agents.masked.clone(),
                 });
             }
+            // What programs may propose likewise: the same as opened keeps
+            // what the file says now.
+            if saved.agents.proposals == proposals_opened {
+                saved.agents.proposals = was.proposals.clone();
+            }
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
                 == crate::model::TablesChoice::of(&tables_opened);
             if same {
@@ -7650,10 +7792,15 @@ impl App {
         // A group that is the one the rule gives it anyway is none: the
         // connection then follows the rule, as its name or server change.
         saved.group = crate::connections::groups::keep(&saved, &self.connections.connections);
+        let proposals_was = self
+            .connections
+            .get(&saved.id)
+            .and_then(|was| was.agents.proposals.clone());
         self.connections.upsert(saved.clone());
         self.approve_raised(raised);
         self.save_connections();
         self.rename_launch(&saved);
+        self.proposals_saved(&saved.id, proposals_was.as_ref());
         // An open tab that still points at the same server gets its
         // password the saved way from its next connect: a Reconnect after
         // the command failed runs the command as it was fixed. A tab of an

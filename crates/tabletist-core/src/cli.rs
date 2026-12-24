@@ -118,12 +118,12 @@ pub mod exit {
 pub fn exit_code(code: &str) -> u8 {
     match code {
         "transport" | "internal" => exit::INTERNAL,
-        "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
+        "invalid_arguments" | "invalid_params" | "invalid_statement" | "too_large"
+        | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
-        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query" => {
-            exit::UNKNOWN
-        }
+        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query"
+        | "unknown_proposal" | "unknown_row" => exit::UNKNOWN,
         "query_changed" | "operations_only" => exit::REFUSED,
         "query_failed" => exit::QUERY_FAILED,
         "timeout" => exit::TIMEOUT,
@@ -272,6 +272,73 @@ impl Failed {
             message: message.into(),
         }
     }
+}
+
+/// What `tabletist propose --json-stdin` reads: one proposal of at most
+/// [`tabletist_access::proposed::MAX_PROPOSAL_BYTES`], read and checked
+/// as the app reads and checks it, before anything is sent. What it holds
+/// is never said back.
+pub fn proposal(
+    stdin: &mut dyn std::io::Read,
+) -> Result<tabletist_access::proposed::Proposed, Failed> {
+    use std::io::Read;
+    use tabletist_access::proposed::{MAX_PROPOSAL_BYTES, read_proposed};
+    let mut bytes = Vec::new();
+    stdin
+        .take(MAX_PROPOSAL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "Standard input could not be read."))?;
+    let refused = |refused: tabletist_access::Refused| Failed::new(refused.code, refused.message);
+    let proposed = read_proposed(&bytes).map_err(refused)?;
+    proposed.check().map_err(refused)?;
+    Ok(proposed)
+}
+
+/// What `tabletist propose --sql-stdin` reads: one statement from `stdin`,
+/// its values from `params` (one JSON list) and why from `reason`, checked
+/// as the app checks them before anything is sent. What it holds is never
+/// said back.
+pub fn sql_proposal(
+    stdin: &mut dyn std::io::Read,
+    reason: String,
+    params: Option<&str>,
+) -> Result<tabletist_access::proposed::Proposed, Failed> {
+    use std::io::Read;
+    use tabletist_db::proposal::sql::MAX_SQL_BYTES;
+    let mut bytes = Vec::new();
+    stdin
+        .take(MAX_SQL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "Standard input could not be read."))?;
+    if bytes.len() > MAX_SQL_BYTES {
+        return Err(Failed::new(
+            "too_large",
+            "A proposal's statement is at most 20 kB.",
+        ));
+    }
+    let sql = String::from_utf8(bytes)
+        .map_err(|_| Failed::new("invalid_arguments", "The statement is not UTF-8 text."))?;
+    let params = match params {
+        None => None,
+        // An object in the list is refused by the check, whatever its keys.
+        Some(text) => {
+            Some(serde_json::from_str::<Vec<serde_json::Value>>(text).map_err(|_| {
+                Failed::new(
+                    "invalid_arguments",
+                    "--params is one JSON list of the statement's values: integers, strings or null.",
+                )
+            })?)
+        }
+    };
+    let proposed = tabletist_access::proposed::Proposed {
+        reason,
+        changes: None,
+        sql: Some(sql),
+        params,
+    };
+    let refused = |refused: tabletist_access::Refused| Failed::new(refused.code, refused.message);
+    proposed.check().map_err(refused)?;
+    Ok(proposed)
 }
 
 /// Where `tabletist query` takes its statement from: one of them.
@@ -546,6 +613,11 @@ async fn asked(dir: &Path, invocation: &Invocation) -> Outcome {
 #[cfg(any(unix, windows))]
 async fn ask(dir: &Path, request: &Request) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    // Too long for the app to read: said before anything is sent.
+    let line = match line(request) {
+        Ok(line) => line,
+        Err(failed) => return Outcome::Failed(failed),
+    };
     let (stream, answer) = match crate::endpoint::reach::greet_telling(
         dir,
         Some(crate::endpoint::Client::Cli),
@@ -595,11 +667,6 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
             format!("The connection to Tabletist {what}."),
         ))
     };
-    // A request is a line of JSON: serde escapes every line end in it.
-    let Ok(mut line) = serde_json::to_vec(request) else {
-        return lost("could not be written to");
-    };
-    line.push(b'\n');
     if writer.write_all(&line).await.is_err() || writer.flush().await.is_err() {
         return lost("closed before the request was sent");
     }
@@ -623,6 +690,24 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     }
 }
 
+/// `request` as the line it is sent on: its JSON, in which serde escapes
+/// every line end, and `\n`. The app reads at most
+/// [`tabletist_access::MAX_MESSAGE_BYTES`] before the line's end: a
+/// longer request is `too_large`, never sent.
+fn line(request: &Request) -> Result<Vec<u8>, Failed> {
+    let mut line = serde_json::to_vec(request)
+        .map_err(|_| Failed::new("internal", "The request could not be written."))?;
+    if line.len() > tabletist_access::MAX_MESSAGE_BYTES {
+        return Err(Failed::new(
+            "too_large",
+            "The request is larger than Tabletist reads, 1 MB as sent: propose fewer or \
+             smaller changes.",
+        ));
+    }
+    line.push(b'\n');
+    Ok(line)
+}
+
 /// Nothing to reach here (`endpoint::AVAILABLE`).
 #[cfg(not(any(unix, windows)))]
 async fn ask(_dir: &Path, _request: &Request) -> Outcome {
@@ -636,6 +721,33 @@ async fn ask(_dir: &Path, _request: &Request) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request is sent whole up to the most the app reads before the
+    /// line's end, and one byte more is `too_large`, not a broken
+    /// connection.
+    #[test]
+    fn a_request_longer_than_the_app_reads_is_too_large_and_never_sent() {
+        use tabletist_access::proposed::{ProposeAsked, Proposed};
+        let request = |statement: usize| {
+            Request::Propose(ProposeAsked {
+                connection: "Shop".into(),
+                proposal: Proposed {
+                    reason: "x".into(),
+                    changes: None,
+                    sql: Some("x".repeat(statement)),
+                    params: None,
+                },
+            })
+        };
+        let around = serde_json::to_vec(&request(0)).unwrap().len();
+        let most = tabletist_access::MAX_MESSAGE_BYTES - around;
+        let sent = line(&request(most)).unwrap();
+        assert_eq!(sent.len(), tabletist_access::MAX_MESSAGE_BYTES + 1);
+        assert_eq!(sent.last(), Some(&b'\n'));
+        let over = line(&request(most + 1)).unwrap_err();
+        assert_eq!(over.code, "too_large");
+        assert_eq!(exit_code(&over.code), exit::USAGE);
+    }
 
     #[test]
     fn the_agent_instructions_name_the_program_as_a_shell_finds_it() {

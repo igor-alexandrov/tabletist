@@ -26,6 +26,6 @@ pub use tabletist_core::{
     completion, connections, css_color, dates, descriptions, desktop_theme, edit, endpoint, env,
     export, export_sheet, font_files, format, history, i18n, ids, json, json_part, key_picker,
     keymap, keyspace, known_hosts, labels, managed, model, password_command, paths, plan_view,
-    queries, recents, references, relay, review, scripts, search, secrets, selection, session,
-    settings, source_names, theme, totals, update, util, vim, zones,
+    proposals, queries, recents, references, relay, review, scripts, search, secrets, selection,
+    session, settings, source_names, theme, totals, update, util, vim, zones,
 };

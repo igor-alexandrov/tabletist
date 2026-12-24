@@ -529,6 +529,15 @@ table without a primary key or unique index. The key and the button say
 why.
 :::
 
+## Changes programs propose
+
+A coding agent or a script never edits a table. Where you let it, it
+can [propose a change](/tabletist/proposed-changes/) instead: Tabletist
+shows you the rows before and after, the statement as it was sent and
+what will run, and writes it only when you tick the box and click
+**Approve and save**. If a row changed since, it writes nothing, as
+below.
+
 ## When someone else changed the row
 
 A save does not overwrite a row that changed after you loaded it unless

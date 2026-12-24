@@ -111,6 +111,8 @@ pub async fn run<G: Gateway>(
 ) -> (Result<Response, Refused>, Note) {
     let mut note = Note::default();
     let answer = match revision >= wire::OPERATIONS_REVISION {
+        // A proposal is made by someone: [`run_by`].
+        true if request.revision() >= wire::PROPOSALS_REVISION => Err(unreadable()),
         true => operations(gateway, stop, request, &mut note)
             .await
             .and_then(within_a_message),
@@ -118,6 +120,66 @@ pub async fn run<G: Gateway>(
     };
     let answer = answer.map_err(|refused| refused.reworded(in_its_words));
     (answer, note)
+}
+
+/// [`run`], for a command line of a known session, `by`: from
+/// [`wire::PROPOSALS_REVISION`] on, it may propose changes and ask where
+/// one stands.
+pub async fn run_by<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    request: &Request,
+    revision: u32,
+    by: &crate::proposals::By,
+) -> (Result<Response, Refused>, Note) {
+    let proposing = match request {
+        Request::Propose(_) | Request::Proposal(_) => revision >= wire::PROPOSALS_REVISION,
+        _ => false,
+    };
+    if !proposing {
+        return run(gateway, stop, request, revision).await;
+    }
+    let mut note = Note::default();
+    let answer = match request {
+        Request::Propose(asked) => match published::published_only(gateway, &asked.connection) {
+            Some(offered) => {
+                note.connection = Some((offered.listed.id.clone(), offered.listed.name.clone()));
+                Err(published::operations_only(&offered.listed.name))
+            }
+            None => propose(gateway, stop, asked, by, &mut note).await,
+        },
+        Request::Proposal(asked) => crate::proposals::ProposalId::parse(&asked.id)
+            .ok_or_else(crate::proposed::unknown_proposal)
+            .and_then(|id| gateway.proposal(&id))
+            .map(|proposal| Response::Proposal { proposal }),
+        _ => Err(unreadable()),
+    };
+    (answer, note)
+}
+
+/// A program's proposal: checked as it came, then previewed and held by
+/// the app. The log keeps its connection and its count of changes, never
+/// a value, a name or its reason.
+async fn propose<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    asked: &crate::proposed::ProposeAsked,
+    by: &crate::proposals::By,
+    note: &mut Note,
+) -> Result<Response, Refused> {
+    let listed = operations::find(gateway, &asked.connection)
+        .map_err(|_| unknown_connection(&asked.connection))?;
+    note.connection = Some((listed.id.clone(), listed.name.clone()));
+    let crate::proposed::Checked { reason, proposal } = asked.proposal.check()?;
+    // A statement's rows are counted by the preview, not here.
+    note.rows = match &proposal {
+        tabletist_db::proposal::Proposal::Changes(request) => Some(request.changes.len() as u64),
+        tabletist_db::proposal::Proposal::Sql(_) => None,
+    };
+    let proposal = gateway
+        .propose(&listed, &reason, &proposal, by, stop.token())
+        .await?;
+    Ok(Response::Proposal { proposal })
 }
 
 /// What a Read-only session is answered: as before, and nothing of
@@ -129,9 +191,12 @@ async fn old<G: Gateway>(
     note: &mut Note,
 ) -> Result<Response, Refused> {
     match request {
-        Request::Queries(_) | Request::Inspect(_) | Request::Run(_) | Request::Guidance(_) => {
-            Err(unreadable())
-        }
+        Request::Queries(_)
+        | Request::Inspect(_)
+        | Request::Run(_)
+        | Request::Guidance(_)
+        | Request::Propose(_)
+        | Request::Proposal(_) => Err(unreadable()),
         // A field its client cannot send.
         Request::Search { asked, .. } if asked.descriptions => Err(unreadable()),
         _ => answer(gateway, stop, request, note, false).await,
@@ -250,6 +315,7 @@ fn within_a_message(response: Response) -> Result<Response, Refused> {
         | Response::Rows { .. }
         | Response::Found { .. }
         | Response::Status { .. }
+        | Response::Proposal { .. }
         | Response::Refused { .. } => false,
     };
     if !discovery {
@@ -459,10 +525,14 @@ async fn answer<G: Gateway>(
         Request::Status => Ok(Response::Status {
             version: String::new(),
             connections: gateway.connections().len(),
+            proposals: None,
         }),
-        Request::Queries(_) | Request::Inspect(_) | Request::Run(_) | Request::Guidance(_) => {
-            Err(unreadable())
-        }
+        Request::Queries(_)
+        | Request::Inspect(_)
+        | Request::Run(_)
+        | Request::Guidance(_)
+        | Request::Propose(_)
+        | Request::Proposal(_) => Err(unreadable()),
     }
 }
 

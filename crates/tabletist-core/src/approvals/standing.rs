@@ -50,6 +50,7 @@ pub fn compare(
     if record.server && !mirror.enabled {
         edits.push(Edit::Server(false));
     }
+    edits.extend(proposals_lowered(record, connections));
     for (id, granted) in &record.connections {
         let Some(saved) = connections.iter().find(|saved| saved.id.0 == *id) else {
             edits.push(Edit::Forget {
@@ -124,6 +125,37 @@ pub fn compare(
         }
     }
     (raised, edits)
+}
+
+/// What the files take away of the record's proposal grants: a grant the
+/// files no longer ask for, or ask for on a connection no longer in the
+/// environment or writable state it was confirmed for, is withdrawn; one
+/// they ask less of is narrowed to what they ask. Each is an edit that
+/// only lowers, in force at once, so asking again later is held.
+fn proposals_lowered(record: &Record, connections: &[SavedConnection]) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for (id, grant) in &record.proposals {
+        let Some(saved) = connections.iter().find(|saved| saved.id.0 == *id) else {
+            // `Forget` above takes the connection and its grant with it.
+            continue;
+        };
+        let asked = saved.agents.proposals.as_ref();
+        let same = saved.environment == grant.environment && !saved.read_only();
+        match asked {
+            Some(asked) if same => {
+                if !grant.proposals.within(asked) {
+                    edits.push(Edit::NarrowPropose {
+                        connection: id.clone(),
+                        within: Box::new(asked.clone()),
+                    });
+                }
+            }
+            Some(_) | None => edits.push(Edit::Unpropose {
+                connection: id.clone(),
+            }),
+        }
+    }
+    edits
 }
 
 /// The record's grant for `saved` with what the person keeps of `said`

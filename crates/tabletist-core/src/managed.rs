@@ -58,6 +58,13 @@ pub struct Rule {
     pub access_max: Option<AgentAccess>,
     pub rows_max: Option<u32>,
     pub timeout_max_secs: Option<u32>,
+    /// Whether programs may propose changes on what it matches: `false`
+    /// forbids them, whatever the person and the record say. A policy only
+    /// forbids, so `proposals = true` is refused.
+    pub proposals_forbidden: bool,
+    /// The most rows one proposal may touch, and the most pending at once.
+    pub proposal_rows_max: Option<u32>,
+    pub proposal_pending_max: Option<u32>,
     /// Tables agents may not read ("All except").
     pub hidden: Vec<TableName>,
     /// The only tables agents may read ("Only"). An empty list is no table.
@@ -351,6 +358,9 @@ struct RuleTable {
     access_max: Option<AgentAccess>,
     rows_max: Option<u32>,
     timeout_max_secs: Option<u32>,
+    proposals: Option<bool>,
+    proposal_rows_max: Option<u32>,
+    proposal_pending_max: Option<u32>,
     hidden: Option<Vec<String>>,
     visible_only: Option<Vec<String>>,
     masked: Option<Vec<String>>,
@@ -455,6 +465,19 @@ impl RuleTable {
             self.timeout_max_secs,
             MAX_AGENT_TIMEOUT_SECS,
         )?;
+        if self.proposals == Some(true) {
+            return Err("proposals = true: a policy can forbid proposals, never allow them".into());
+        }
+        let proposal_rows_max = within(
+            "proposal_rows_max",
+            self.proposal_rows_max,
+            crate::proposals::MAX_ROWS,
+        )?;
+        let proposal_pending_max = within(
+            "proposal_pending_max",
+            self.proposal_pending_max,
+            crate::proposals::MAX_PENDING,
+        )?;
         if self.hidden.is_some() && self.visible_only.is_some() {
             return Err("it has both hidden and visible_only; a rule has one of them".into());
         }
@@ -492,6 +515,9 @@ impl RuleTable {
             access_max: self.access_max,
             rows_max,
             timeout_max_secs,
+            proposals_forbidden: self.proposals == Some(false),
+            proposal_rows_max,
+            proposal_pending_max,
             hidden,
             visible_only,
             masked,
@@ -642,11 +668,13 @@ impl Managed {
             Self::Read { policy, .. } => policy,
             Self::Unreadable { .. } => {
                 agents.access = AgentAccess::Off;
+                agents.proposals = None;
                 return;
             }
         };
         if !policy.allowed {
             agents.access = AgentAccess::Off;
+            agents.proposals = None;
         }
         let mut matched = false;
         for rule in policy
@@ -664,10 +692,50 @@ impl Managed {
             if let Some(most) = rule.timeout_max_secs {
                 agents.timeout_secs = agents.timeout_secs.min(most);
             }
+            if rule.proposals_forbidden {
+                agents.proposals = None;
+            }
+            if let Some(proposals) = &mut agents.proposals {
+                if let Some(most) = rule.proposal_rows_max {
+                    proposals.limits.rows = proposals.limits.rows.min(most);
+                }
+                if let Some(most) = rule.proposal_pending_max {
+                    proposals.limits.pending = proposals.limits.pending.min(most);
+                }
+            }
         }
         if !matched && policy.unmatched_off {
             agents.access = AgentAccess::Off;
+            agents.proposals = None;
         }
+        // Proposals go with Read alone: a ceiling of Published or Off takes
+        // them too.
+        match agents.access {
+            AgentAccess::Read => {}
+            AgentAccess::Published | AgentAccess::Off => agents.proposals = None,
+        }
+    }
+
+    /// Whether the policy forbids proposals on `spec`: a matching rule says
+    /// `proposals = false`, programs are not allowed at all, a connection
+    /// no rule matches is off for them, or the policy could not be read.
+    pub fn forbids_proposals(&self, spec: &ConnectSpec, home: Option<&Path>) -> bool {
+        let mut agents = Agents {
+            access: AgentAccess::Read,
+            proposals: Some(crate::proposals::Proposals {
+                tables: vec![crate::proposals::AllowedTable {
+                    table: TableName {
+                        schema: Some(String::new()),
+                        name: String::new(),
+                    },
+                    operations: vec![crate::proposals::Operation::Update],
+                }],
+                limits: crate::proposals::Limits::default(),
+            }),
+            ..Agents::default()
+        };
+        self.floor(spec, home, &mut agents);
+        agents.proposals.is_none()
     }
 
     /// What each rule that matches `spec` hides and masks, for the agent
@@ -1173,6 +1241,73 @@ timeout_max_secs = 5
         managed.floor(&postgres("elsewhere", "bookshop_x"), None, &mut agents);
         assert_eq!(agents.access, AgentAccess::Off);
         assert_eq!(agents.rows, 500, "only the access is lowered");
+    }
+
+    fn proposing() -> Agents {
+        Agents {
+            proposals: Some(crate::proposals::Proposals {
+                tables: vec![crate::proposals::AllowedTable {
+                    table: "public.orders".parse().unwrap(),
+                    operations: vec![crate::proposals::Operation::Update],
+                }],
+                limits: crate::proposals::Limits::default(),
+            }),
+            ..read_agents(500, 10)
+        }
+    }
+
+    #[test]
+    fn a_policy_can_forbid_and_limit_proposals_and_never_allow_them() {
+        let rule = |body: &str| {
+            format!("version = 1\n[[rules]]\nname = \"a\"\nmatch = {{ driver = \"*\" }}\n{body}\n")
+        };
+        let said = problem(&rule("proposals = true"));
+        assert!(said.contains("never allow them"), "{said}");
+        for (key, value) in [
+            ("proposal_rows_max", 0),
+            ("proposal_rows_max", 101),
+            ("proposal_pending_max", 0),
+            ("proposal_pending_max", 11),
+        ] {
+            let said = problem(&rule(&format!("{key} = {value}")));
+            assert!(
+                said.contains(&format!("{key} is out of its range")),
+                "{said}"
+            );
+        }
+        let spec = postgres("db.example.com", "bookshop");
+        let off = policy(&rule("proposals = false"));
+        let mut agents = proposing();
+        off.floor(&spec, None, &mut agents);
+        assert_eq!((agents.access, agents.proposals), (AgentAccess::Read, None));
+        assert!(off.forbids_proposals(&spec, None));
+
+        let limited = policy(&rule("proposal_rows_max = 5\nproposal_pending_max = 2"));
+        let mut agents = proposing();
+        limited.floor(&spec, None, &mut agents);
+        let limits = agents.proposals.unwrap().limits;
+        assert_eq!((limits.rows, limits.pending), (5, 2));
+        assert!(!limited.forbids_proposals(&spec, None));
+
+        // Below Read, unmatched, not allowed, unreadable: none.
+        for text in [
+            rule("access_max = \"published\""),
+            "version = 1\n[[rules]]\nname = \"a\"\nmatch = { host = \"elsewhere\" }\n".into(),
+            "version = 1\n[agents]\nallowed = false\n".into(),
+        ] {
+            let managed = policy(&text);
+            let mut agents = proposing();
+            managed.floor(&spec, None, &mut agents);
+            assert_eq!(agents.proposals, None, "{text}");
+            assert!(managed.forbids_proposals(&spec, None), "{text}");
+        }
+        let unreadable = Managed::Unreadable {
+            path: PathBuf::from("/etc/tabletist/managed.toml"),
+            problem: "unreadable".into(),
+        };
+        assert!(unreadable.forbids_proposals(&spec, None));
+        // No policy forbids nothing.
+        assert!(!Managed::None.forbids_proposals(&spec, None));
     }
 
     #[test]

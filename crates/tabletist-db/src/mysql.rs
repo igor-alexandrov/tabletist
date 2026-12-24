@@ -3550,7 +3550,7 @@ fn same_server(session: &str, reached: &str) -> Result<()> {
     }
 }
 
-fn params(values: &[Value]) -> Params {
+pub(crate) fn params(values: &[Value]) -> Params {
     if values.is_empty() {
         Params::Empty
     } else {

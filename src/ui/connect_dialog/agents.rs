@@ -1064,6 +1064,10 @@ fn sheet_rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
         ui.add_space(4.0);
         sentence(ui, small, &line, skin);
     }
+    if super::proposals::shows(form) {
+        ui.add_space(12.0);
+        super::proposals::rows(ui, form, skin);
+    }
 }
 
 /// The terminal look: an "agents" section after Safety; on a Files form,
@@ -1149,6 +1153,10 @@ fn terminal_rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &
     sentence(ui, TextRole::OSecondary, &said, skin);
     for line in left_out(form, skin) {
         sentence(ui, TextRole::OSecondary, &line, skin);
+    }
+    if super::proposals::shows(form) {
+        ui.add_space(8.0);
+        super::proposals::rows(ui, form, skin);
     }
 }
 

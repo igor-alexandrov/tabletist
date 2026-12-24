@@ -72,7 +72,8 @@ Hyprland first), macOS and Windows.
   [command line](/tabletist/command-line/). They read only the connections you
   allow, never get the connection's password, and are kept from what is
   in the tables you hide and the values of the columns you mask. You can
-  read a log of their calls.
+  read a log of their calls. Where you let them, they can propose a
+  change, which is written only when you approve it in Tabletist.
   [Connect an agent](/tabletist/agents/).
 - **Is careful with production.** PostgreSQL, MySQL and SQLite keep
   read-only themselves, not a guess from the SQL. A production connection opens read-only unless

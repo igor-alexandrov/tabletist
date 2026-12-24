@@ -672,6 +672,18 @@ pub fn checkbox(
     look: &Look,
     palette: &Palette,
 ) -> Response {
+    checkbox_within(ui, checked, text, f32::INFINITY, look, palette)
+}
+
+/// [`checkbox`], its words wrapped at `wrap` points.
+pub fn checkbox_within(
+    ui: &mut Ui,
+    checked: &mut bool,
+    text: &str,
+    wrap: f32,
+    look: &Look,
+    palette: &Palette,
+) -> Response {
     ui.scope(|ui| {
         let corner = checkbox_corner(look);
         let stroke = checkbox_stroke(look, palette);
@@ -686,7 +698,9 @@ pub fn checkbox(
                 state.bg_stroke = stroke;
             }
         }
-        let laid = Text::one(look, body(look), text, Color32::PLACEHOLDER).layout(ui.ctx());
+        let laid = Text::one(look, body(look), text, Color32::PLACEHOLDER)
+            .wrap(wrap)
+            .layout(ui.ctx());
         ui.add(egui::Checkbox::new(checked, laid.galley))
     })
     .inner

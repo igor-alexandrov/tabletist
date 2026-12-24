@@ -93,19 +93,52 @@ fn lock_file(dir: &Path) -> std::io::Result<std::fs::File> {
     options.open(dir.join(endpoint::LOCK))
 }
 
-/// Whether another Tabletist is serving its agents in `dir`: it holds the
-/// directory's lock. Asks nothing of its socket, so that its log has no
-/// line of the asking.
-pub(super) fn served_by_another(dir: &Path) -> bool {
-    dir.is_dir()
-        && lock_file(dir)
-            .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+/// How long a lock found held may take to be let go before it is taken
+/// for another Tabletist's. A process this app starts gets a copy of every
+/// descriptor, the lock's too, until it runs its program and closes the
+/// copy: for that moment a lock let go is still held. Another Tabletist
+/// holds it for as long as it serves.
+const LOCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Takes the lock, waiting out [`LOCK_GRACE`] while it is held. Blocks.
+fn lock_within_grace(file: &std::fs::File) -> Result<(), std::fs::TryLockError> {
+    let deadline = std::time::Instant::now() + LOCK_GRACE;
+    loop {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            taken => return taken,
+        }
+    }
 }
 
-/// Listens in `dir` for `server`: makes the directory private, a new key,
-/// and the socket, or on Windows the pipe. Why it could not, for the
-/// person.
+/// Whether another Tabletist is serving its agents in `dir`: it holds the
+/// directory's lock, past [`LOCK_GRACE`]. Asks nothing of its socket, so
+/// that its log has no line of the asking. Blocks.
+pub(super) fn served_by_another(dir: &Path) -> bool {
+    dir.is_dir()
+        && lock_file(dir).is_ok_and(|file| {
+            matches!(
+                lock_within_grace(&file),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        })
+}
+
+/// Listens in `dir` for `server`: [`lock_dir`], then [`listen_locked`].
+/// Blocks while a lock found held is waited on.
+#[cfg(test)]
 pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listening, String> {
+    let locked = lock_dir(dir)?;
+    listen_locked(dir, locked, server)
+}
+
+/// The directory `dir`, made private, and its lock, taken: held for as long
+/// as a server listens there. Blocks for up to [`LOCK_GRACE`] while the lock
+/// is held, so it runs off the runtime and holds nothing else meanwhile.
+/// Why it could not, for the person.
+pub(super) fn lock_dir(dir: &Path) -> Result<std::fs::File, String> {
     let shown = dir.display();
     crate::util::create_private_dir(dir)
         .map_err(|error| format!("could not make the folder {shown}: {error}"))?;
@@ -116,14 +149,15 @@ pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listenin
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
         .map_err(|error| format!("the folder {shown} is not yours to use: {error}"))?;
     // Held for as long as it listens: a second start stops here, before
-    // it can write its key over this one's.
+    // it can write its key over this one's. A lock a stop just let go may
+    // still be held by a process being started (see `LOCK_GRACE`).
     let locked = lock_file(dir).map_err(|error| {
         format!(
             "could not open {}: {error}",
             dir.join(endpoint::LOCK).display()
         )
     })?;
-    match locked.try_lock() {
+    match lock_within_grace(&locked) {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Err(endpoint::ANOTHER_SERVES.into()),
         Err(std::fs::TryLockError::Error(error)) => {
@@ -133,6 +167,16 @@ pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listenin
             ));
         }
     }
+    Ok(locked)
+}
+
+/// Listens in `dir`, whose lock [`lock_dir`] took, for `server`: a new key,
+/// and the socket, or on Windows the pipe. Waits for nothing.
+pub(super) fn listen_locked(
+    dir: &Path,
+    locked: std::fs::File,
+    server: Service<AppGateway>,
+) -> Result<Listening, String> {
     #[cfg(unix)]
     return listen_on_socket(dir, locked, server);
     #[cfg(windows)]
@@ -444,7 +488,10 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         // app names MCP's crate, which a later release removes.
         endpoint::Client::Mcp => Box::pin(tabletist_mcp::serve(server, stream, origin)).await,
         endpoint::Client::Cli => {
-            let revision = reply.revision.unwrap_or(1);
+            // A greeting said its revision from revision 3 on: one that
+            // says none is of revision 2 at most, which asks for
+            // `status` and `search`, and is served as 2.
+            let revision = reply.revision.unwrap_or(2);
             Box::pin(server.serve_cli_at(stream, origin, revision)).await;
         }
     }
@@ -775,5 +822,58 @@ mod tests {
         drop(held);
         assert_eq!(open.load(Ordering::SeqCst), 0);
         assert!(Held::take(&open).1);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::{lock_file, served_by_another};
+
+    /// A lock let go while this process starts others is free at once, as
+    /// far as a start can tell: a started process's copy of it goes when
+    /// it runs its program. 4 threads start `true` without pause meanwhile;
+    /// without the grace most of these found it held.
+    #[test]
+    fn a_lock_let_go_is_not_taken_for_another_while_processes_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let starting: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = std::sync::Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                })
+            })
+            .collect();
+        let mut taken_for_another = 0;
+        for _ in 0..500 {
+            let file = lock_file(dir.path()).unwrap();
+            // Taken within the grace, as `listen` takes it.
+            super::lock_within_grace(&file).unwrap();
+            drop(file);
+            if served_by_another(dir.path()) {
+                taken_for_another += 1;
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        for thread in starting {
+            thread.join().unwrap();
+        }
+        assert_eq!(taken_for_another, 0);
+    }
+
+    /// One that stays held is another's, once the grace is over.
+    #[test]
+    fn a_lock_that_stays_held_is_another_tabletists() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock_file(dir.path()).unwrap();
+        held.try_lock().unwrap();
+        let asked = std::time::Instant::now();
+        assert!(served_by_another(dir.path()));
+        assert!(asked.elapsed() >= super::LOCK_GRACE);
+        drop(held);
+        assert!(!served_by_another(dir.path()));
     }
 }

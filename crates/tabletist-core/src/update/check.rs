@@ -91,10 +91,7 @@ pub fn latest(url: &str, user_agent: &str, timeout: Duration) -> Result<Latest, 
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", user_agent)
             .call()
-            .map_err(|error| match error {
-                ureq::Error::Timeout(_) => Failed::TimedOut(timeout),
-                _ => Failed::Unreachable,
-            })?;
+            .map_err(|error| failed_of(&error, timeout))?;
         let status = response.status().as_u16();
         let location = response
             .headers()
@@ -133,6 +130,15 @@ pub fn latest(url: &str, user_agent: &str, timeout: Duration) -> Result<Latest, 
         return Err(Failed::Unreadable);
     }
     Ok(latest)
+}
+
+/// What a request that came to no answer is: out of time, or no
+/// connection (refused, closed, a name that did not resolve).
+fn failed_of(error: &ureq::Error, timeout: Duration) -> Failed {
+    match error {
+        ureq::Error::Timeout(_) => Failed::TimedOut(timeout),
+        _ => Failed::Unreachable,
+    }
 }
 
 /// What the check says of this copy: `Tabletist/0.3.0 (macOS 15.1;
@@ -280,19 +286,29 @@ pub(crate) mod tests {
         server.join().unwrap();
     }
 
+    /// A connection refused, or any other that came to nothing, is
+    /// unreachable; only running out of time is a timeout.
     #[test]
-    fn no_server_is_unreachable() {
-        // A port nothing listens on.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let url = format!("http://127.0.0.1:{port}/releases/latest");
+    fn a_refused_connection_is_unreachable_and_only_time_a_timeout() {
+        let refused = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        assert_eq!(failed_of(&refused, TIMEOUT), Failed::Unreachable);
+        let reset = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert_eq!(failed_of(&reset, TIMEOUT), Failed::Unreachable);
+        let late = ureq::Error::Timeout(ureq::Timeout::Global);
+        assert_eq!(failed_of(&late, TIMEOUT), Failed::TimedOut(TIMEOUT));
+    }
+
+    /// A server that takes the request and closes without a byte of an
+    /// answer: the check reached nothing that answers.
+    #[test]
+    fn a_server_that_closes_without_answering_is_unreachable() {
+        let (url, server) = serve_once(String::new(), Duration::ZERO);
         assert_eq!(
             latest(&url, "Tabletist/0.3.0", TIMEOUT),
             Err(Failed::Unreachable)
         );
+        let head = server.join().unwrap();
+        assert!(head.iter().any(|line| line.starts_with("GET ")), "{head:?}");
     }
 
     #[test]

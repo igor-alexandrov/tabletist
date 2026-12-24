@@ -94,6 +94,10 @@ jobs:
         shell: bash
         run: rm -rf target/duckdb-sources
       - run: cargo test --locked --workspace --all-targets
+        env:
+          # The program built for tests/cli.rs, which the proposals' end to
+          # end tests then run rather than building it again.
+          TABLETIST_TEST_PROGRAM: ${{ github.workspace }}/target/debug/tabletist${{ runner.os == 'Windows' && '.exe' || '' }}
       # The quality job's clippy runs on Linux, which compiles none of the
       # macOS and Windows `unsafe` (`fonts.rs`, `macos/opening.rs`,
       # `windows.rs`): this holds their SAFETY notes.
@@ -158,7 +162,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
@@ -185,9 +189,34 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
+      # The tests' user holds no PROCESS, so above a proposal's preview is
+      # checked to say so, and its write is not tried. Here, as the
+      # compose's root (its credentials are the compose's, public), every
+      # proposal test runs, and one that would stop short fails.
+      - name: Proposals as an administrator
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      # Partial revokes on, for this server's last step: a global TRIGGER no
+      # longer counts, so the same root is granted TRIGGER on the tests'
+      # database (a trigger is made only by a SUPER user, with the binary
+      # log on), and runs the suite and the test of a revoke on that
+      # database alone.
+      - name: Turn partial revokes on
+        run: |
+          docker compose exec -T mysql mysql -uroot -ptabletist-root -e "
+            SET GLOBAL partial_revokes = ON;
+            GRANT TRIGGER ON tabletist.* TO 'root'@'%';"
+      - name: Proposals with partial revokes on
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
 
   # The MySQL tests again, against MariaDB.
   mariadb:
@@ -219,9 +248,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
+      # As in the mysql job: every proposal test, as the compose's root.
+      - name: Proposals as an administrator
+        run: cargo test --locked -p tabletist-db --test proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
 
   ssh:
     name: ssh integration

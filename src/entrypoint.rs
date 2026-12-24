@@ -1,6 +1,6 @@
 //! Command line, logging, and the native window.
 
-mod help;
+pub(crate) mod help;
 
 use std::path::PathBuf;
 
@@ -198,6 +198,40 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// Propose changes to a connection's rows, or one statement, read from
+    /// standard input: nothing is written until a person approves them in Tabletist.
+    #[command(
+        group(ArgGroup::new("input").required(true).args(["json_stdin", "sql_stdin"])),
+        after_help = help::PROPOSE_EXAMPLES
+    )]
+    Propose {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// Read the proposal as one JSON object from standard input: keyed
+        /// changes, or a statement with its values.
+        #[arg(long)]
+        json_stdin: bool,
+        /// Read one INSERT, UPDATE or DELETE from standard input, its values
+        /// with --params and why with --reason.
+        #[arg(long, visible_alias = "stdin", requires = "reason")]
+        sql_stdin: bool,
+        /// Why, for the person who approves it: with --sql-stdin.
+        #[arg(long, value_name = "TEXT", requires = "sql_stdin")]
+        reason: Option<String>,
+        /// The statement's values as one JSON list: '[3, "x", null]'. They
+        /// are in the process list: --json-stdin keeps them out of it.
+        #[arg(long, value_name = "JSON", requires = "sql_stdin")]
+        params: Option<String>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show where a proposal stands: pending, approved and written, or why not.
+    Proposal {
+        /// The proposal's id, as `tabletist propose` gave it.
+        id: String,
+        #[command(flatten)]
+        common: Common,
+    },
     /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
     #[command(after_help = help::DOCTOR_AFTER)]
     Doctor {
@@ -306,8 +340,8 @@ fn parse_seconds(text: &str) -> Result<u64, String> {
     })
 }
 
-/// The arguments, read by clap. Where `run`'s are wrong, what is said
-/// names the kind of mistake and none of what was typed: a word clap did
+/// The arguments, read by clap. Where those of `run`, `propose` or
+/// `proposal` are wrong, what is said names the kind of mistake and none of what was typed: a word clap did
 /// not expect there may be a value (`month=2026-12-01` without its
 /// `--param`), and a value is the caller's to keep. Help, a version and
 /// every other command's mistakes are clap's own words.
@@ -323,19 +357,38 @@ pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
             | ErrorKind::DisplayVersion
             | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     );
-    if said_by_clap || !runs(arguments) {
+    let Some(command) = keeps_values(arguments).filter(|_| !said_by_clap) else {
         error.exit();
-    }
-    eprintln!("{}", redacted(error.kind()));
+    };
+    eprintln!("{}", redacted(error.kind(), command));
     std::process::exit(i32::from(crate::cli::exit::USAGE));
 }
 
-/// Whether `arguments` may ask for `tabletist run`: its name is the
+/// The commands whose arguments may hold what is the caller's to keep: a
+/// value of `run`, a proposal's JSON or reason given where `propose` takes
+/// none, an id followed by anything to `proposal`. Clap's words for their
+/// mistakes repeat the argument; theirs are said redacted.
+const KEEPING: [&str; 3] = ["run", "propose", "proposal"];
+
+/// Which of [`KEEPING`] `arguments` may ask for: see [`asks_for`].
+fn keeps_values(arguments: &[std::ffi::OsString]) -> Option<&'static str> {
+    KEEPING
+        .into_iter()
+        .find(|command| asks_for(arguments, command))
+}
+
+/// Whether `arguments` may ask for `tabletist run`: see [`asks_for`].
+#[cfg(test)]
+fn runs(arguments: &[std::ffi::OsString]) -> bool {
+    asks_for(arguments, "run")
+}
+
+/// Whether `arguments` may ask for `tabletist {name}`: its name is the
 /// first word that is neither an option nor the value of one
 /// (`--demo-shot shot.png run …`). Past an option clap does not know,
-/// whose value it cannot tell, any later `run` counts: a value is never
-/// said for a `run` that was not one.
-fn runs(arguments: &[std::ffi::OsString]) -> bool {
+/// whose value it cannot tell, any later `name` counts: a value is never
+/// said for a command that was not one.
+fn asks_for(arguments: &[std::ffi::OsString], name: &str) -> bool {
     let command = Cli::command();
     let takes_value = |name: &str| {
         command
@@ -348,10 +401,10 @@ fn runs(arguments: &[std::ffi::OsString]) -> bool {
     let mut words = arguments.iter().skip(1).map(|word| word.to_string_lossy());
     while let Some(word) = words.next() {
         if word == "--" {
-            return words.next().is_some_and(|word| word == "run");
+            return words.next().is_some_and(|word| word == name);
         }
         let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) else {
-            return word == "run";
+            return word == name;
         };
         if option.contains('=') {
             continue;
@@ -361,19 +414,28 @@ fn runs(arguments: &[std::ffi::OsString]) -> bool {
                 words.next();
             }
             Some(false) => {}
-            None => return words.any(|word| word == "run"),
+            None => return words.any(|word| word == name),
         }
     }
     false
 }
 
-/// What `run` says of arguments clap refused: the kind of mistake alone.
-pub fn redacted(kind: clap::error::ErrorKind) -> String {
+/// What `command`, one of `run`, `propose` and `proposal`, says of
+/// arguments clap refused:
+/// the kind of mistake alone, and where its input goes.
+pub fn redacted(kind: clap::error::ErrorKind, command: &str) -> String {
     let what = kind.as_str().unwrap_or("the arguments are not right");
+    let input = match command {
+        "run" => "values go in --param NAME=VALUE, --params-json or --params-stdin",
+        "propose" => {
+            "the proposal goes on standard input, with --json-stdin, or a statement with \
+             --sql-stdin"
+        }
+        _ => "it takes one proposal's id",
+    };
     format!(
-        "tabletist: the arguments of `run` are not right: {what}. `tabletist help run` says what \
-         it takes; values go in --param NAME=VALUE, --params-json or --params-stdin. \
-         (invalid_arguments)"
+        "tabletist: the arguments of `{command}` are not right: {what}. `tabletist help \
+         {command}` says what it takes; {input}. (invalid_arguments)"
     )
 }
 
@@ -496,6 +558,40 @@ fn command(sub: Sub) -> std::process::ExitCode {
             invocation.pins = pins;
             invocation
         }
+        Sub::Propose {
+            connection,
+            json_stdin: _,
+            sql_stdin,
+            reason,
+            params,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            let stdin = &mut std::io::stdin().lock();
+            let read = match (sql_stdin, reason) {
+                (true, Some(reason)) => crate::cli::sql_proposal(stdin, reason, params.as_deref()),
+                // clap asks for the reason beside --sql-stdin.
+                (true, None) | (false, _) => crate::cli::proposal(stdin),
+            };
+            let proposal = match read {
+                Ok(proposal) => proposal,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            invocation(
+                Request::Propose(tabletist_access::proposed::ProposeAsked {
+                    connection,
+                    proposal,
+                }),
+                common,
+            )
+        }
+        Sub::Proposal { id, common } => invocation(
+            Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
+            common,
+        ),
         Sub::Capabilities { connection, common } => {
             invocation(Request::Capabilities { connection }, common)
         }
@@ -1142,6 +1238,49 @@ mod tests {
         assert!(!runs(&["--demo-shot", "run", "tables", "Shop"]));
         assert!(!runs(&["--verbose"]));
         assert!(!runs(&[]));
+    }
+
+    /// A proposal's JSON, its reason, or anything after an id, given where
+    /// `propose` or `proposal` takes none, is never said back: their
+    /// mistakes are said as `run`'s are, by kind.
+    #[test]
+    fn a_proposal_s_mistaken_arguments_are_said_without_them() {
+        use clap::Parser as _;
+        let words = |words: &[&str]| -> Vec<std::ffi::OsString> {
+            std::iter::once("tabletist")
+                .chain(words.iter().copied())
+                .map(Into::into)
+                .collect()
+        };
+        let secret = r#"{"reason": "zzsecret", "changes": []}"#;
+        for (asked, command) in [
+            (
+                words(&["propose", "Shop", secret, "--json-stdin"]),
+                "propose",
+            ),
+            (
+                words(&["propose", "Shop", "--sql-stdin", "--reasn", "zzsecret"]),
+                "propose",
+            ),
+            (words(&["proposal", "pr_1", "zzsecret"]), "proposal"),
+            (
+                words(&["--verbose", "proposal", "pr_1", "zzsecret"]),
+                "proposal",
+            ),
+            (words(&["run", "Shop", "q", "zzsecret"]), "run"),
+        ] {
+            let refused = super::Cli::try_parse_from(&asked).unwrap_err();
+            assert_eq!(super::keeps_values(&asked), Some(command), "{asked:?}");
+            let said = super::redacted(refused.kind(), command);
+            assert!(!said.contains("zzsecret"), "{said}");
+            assert!(
+                said.contains(&format!("`tabletist help {command}`")),
+                "{said}"
+            );
+            assert!(said.ends_with("(invalid_arguments)"), "{said}");
+        }
+        assert_eq!(super::keeps_values(&words(&["tables", "propose"])), None);
+        assert_eq!(super::keeps_values(&words(&["connections", "x"])), None);
     }
 
     #[test]

@@ -69,13 +69,102 @@ pub fn write(
         Response::Status {
             version,
             connections,
+            proposals,
         } => document(
             out,
-            &json!({ "version": version, "connections": connections }),
+            &json!({ "version": version, "connections": connections, "proposals": proposals }),
         ),
+        Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
     }
+}
+
+/// What a pending proposal's answer says beside its status.
+pub const NOTHING_WRITTEN: &str =
+    "Nothing has been written. A person must approve it in Tabletist.";
+
+/// What a proposal's answer says beside its status, on standard error,
+/// for a program that reads only the words: whether anything was written,
+/// and what to do. A status this command line does not know says nothing.
+pub fn proposal_note(status: &str) -> Option<&'static str> {
+    use tabletist_access::proposals::Status;
+    let status = Status::ALL
+        .into_iter()
+        .find(|known| known.key() == status)?;
+    match status {
+        Status::Pending => Some(NOTHING_WRITTEN),
+        Status::Executing | Status::Committing => Some(
+            "A person approved it, and Tabletist is saving it now. Ask again with `tabletist proposal`.",
+        ),
+        Status::Committed => None,
+        Status::Rejected => Some("The person rejected it. Nothing was written."),
+        Status::Expired => Some(
+            "Its time ran out before it was saved, whether it was approved or not. Nothing was written.",
+        ),
+        Status::Revoked => Some(
+            "What programs may propose on this connection changed after it was proposed. Nothing was written.",
+        ),
+        Status::Stale => Some(
+            "The rows or the table were not as they were when it was proposed. Nothing was written. Read them again, and propose it anew only if the person still wants it.",
+        ),
+        Status::Failed => Some(
+            "It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.",
+        ),
+        Status::Uncertain => Some(
+            "It may have been saved: the database did not answer as it was saved. Do not propose it again. Ask the person to check the data in Tabletist.",
+        ),
+    }
+}
+
+/// A proposal's status: its JSON as the wire has it, or its facts. While
+/// it is pending, `notes` says nothing has been written.
+fn proposal_out(
+    proposal: &tabletist_access::proposed::ProposalStatus,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let json = serde_json::to_value(proposal).unwrap_or_default();
+    match format {
+        Format::Json => document(out, &json)?,
+        Format::Jsonl => line(out, &json)?,
+        Format::Csv | Format::Table => {
+            let outcome = proposal.outcome.as_ref();
+            let facts: Vec<(String, String)> = vec![
+                ("proposal".into(), proposal.proposal.clone()),
+                ("connection".into(), proposal.connection.clone()),
+                ("status".into(), proposal.status.clone()),
+                ("created_at".into(), proposal.created_at.clone()),
+                ("expires_at".into(), proposal.expires_at.clone()),
+                ("operation".into(), proposal.impact.operation.clone()),
+                ("rows".into(), proposal.impact.rows.to_string()),
+                (
+                    "outcome".into(),
+                    outcome.map(|told| told.code.clone()).unwrap_or_default(),
+                ),
+                (
+                    "rows_written".into(),
+                    outcome
+                        .and_then(|told| told.rows_written)
+                        .map(|rows| rows.to_string())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "database_code".into(),
+                    outcome
+                        .and_then(|told| told.database_code.clone())
+                        .unwrap_or_default(),
+                ),
+            ];
+            facts_out(&facts, format, style, out)?;
+        }
+    }
+    if let Some(note) = proposal_note(&proposal.status) {
+        writeln!(notes, "{note}")?;
+    }
+    Ok(())
 }
 
 /// One JSON value, on a line of its own.
@@ -1977,5 +2066,40 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// Each status's note says whether anything was written: never for
+    /// one that may have been, and nothing beside a commit, whose answer
+    /// says so itself.
+    #[test]
+    fn each_proposal_status_says_whether_anything_was_written() {
+        use tabletist_access::proposals::Status;
+        for status in Status::ALL {
+            let note = proposal_note(status.key());
+            let nothing = note.is_some_and(|note| note.contains("Nothing"));
+            match status {
+                Status::Committed => assert_eq!(note, None),
+                Status::Uncertain => {
+                    let note = note.unwrap();
+                    assert!(note.contains("may have been saved"), "{note}");
+                    assert!(note.contains("Do not propose it again"), "{note}");
+                    assert!(!nothing, "{note}");
+                }
+                Status::Executing | Status::Committing => assert!(!nothing, "{note:?}"),
+                // Expired as it was written, after the approval; failed
+                // before any transaction as well as in one.
+                Status::Expired | Status::Failed => {
+                    let note = note.unwrap();
+                    assert!(nothing, "{note}");
+                    for never in ["approved in time", "rolled back", "did not take"] {
+                        assert!(!note.contains(never), "{note}");
+                    }
+                }
+                Status::Pending | Status::Rejected | Status::Revoked | Status::Stale => {
+                    assert!(nothing, "{status:?}: {note:?}")
+                }
+            }
+        }
+        assert_eq!(proposal_note("written by a later app"), None);
     }
 }

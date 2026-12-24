@@ -20,13 +20,19 @@ pub const PROTOCOL: u32 = 1;
 /// with it: 1 had the first six requests, 2 added [`Request::Status`] and
 /// [`Request::Search`], 3 the published queries ([`Request::Queries`],
 /// [`Request::Inspect`], [`Request::Run`]) and connections that offer only
-/// those. A command line asks an app of an older revision nothing it would
-/// not read. One that says no revision is 1.
-pub const REVISION: u32 = 3;
+/// those, 4 proposed changes ([`Request::Propose`], [`Request::Proposal`]).
+/// A command line asks an app of an older revision nothing it would not
+/// read, and an app answers a request above a session's revision as a
+/// line it could not read. A greeting said its revision from 3 on: one
+/// that says none is served as 2.
+pub const REVISION: u32 = 4;
 
 /// The first revision that may ask for published queries, and is told of
 /// connections that offer only those.
 pub const OPERATIONS_REVISION: u32 = 3;
+
+/// The first revision that may propose changes and ask where one stands.
+pub const PROPOSALS_REVISION: u32 = 4;
 
 /// What the command line asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +85,11 @@ pub enum Request {
     /// The person's guidance about a Read connection's data, shared with
     /// programs (revision 3).
     Guidance(GuidanceAsked),
+    /// Changes a program proposes, which a person approves, or not, in
+    /// the app: nothing is written by the request (revision 4).
+    Propose(crate::proposed::ProposeAsked),
+    /// Where a proposal stands (revision 4).
+    Proposal(crate::proposed::ProposalAsked),
 }
 
 /// [`Request::Guidance`].
@@ -182,6 +193,8 @@ impl Request {
             Self::Inspect(_) => "inspect_query",
             Self::Run(_) => "run_query_operation",
             Self::Guidance(_) => "list_guidance",
+            Self::Propose(_) => "propose_changes",
+            Self::Proposal(_) => "proposal_status",
         }
     }
 
@@ -200,13 +213,16 @@ impl Request {
             Self::Queries(_) | Self::Inspect(_) | Self::Run(_) | Self::Guidance(_) => {
                 OPERATIONS_REVISION
             }
+            Self::Propose(_) | Self::Proposal(_) => PROPOSALS_REVISION,
         }
     }
 
     /// The connection it names.
     pub fn connection(&self) -> Option<&str> {
         match self {
-            Self::Connections | Self::Status => None,
+            // An id says no connection: the app knows which, and tells
+            // nothing of one the caller may not use.
+            Self::Connections | Self::Status | Self::Proposal(_) => None,
             Self::Capabilities { connection }
             | Self::Schemas { connection }
             | Self::Tables { connection, .. }
@@ -216,7 +232,8 @@ impl Request {
             Self::Queries(QueriesAsked { connection })
             | Self::Inspect(InspectAsked { connection, .. })
             | Self::Run(RunAsked { connection, .. })
-            | Self::Guidance(GuidanceAsked { connection }) => Some(connection),
+            | Self::Guidance(GuidanceAsked { connection })
+            | Self::Propose(crate::proposed::ProposeAsked { connection, .. }) => Some(connection),
         }
     }
 }
@@ -276,11 +293,19 @@ pub enum Response {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cut: bool,
     },
+    /// Where a proposal stands (revision 4).
+    Proposal {
+        proposal: crate::proposed::ProposalStatus,
+    },
     Status {
         /// The app's version.
         version: String,
         /// How many connections the caller may use.
         connections: usize,
+        /// How many of them programs may propose changes on now: from
+        /// revision 4. A count, never which.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proposals: Option<usize>,
     },
     /// Why there is no answer: a code that does not change, and a sentence
     /// the caller can act on.
@@ -373,7 +398,7 @@ pub fn read_values(bytes: &[u8]) -> Result<Values, ValuesUnread> {
 
 /// Whether `line` is JSON with a key twice in one of its objects, or
 /// nested deeper than a request is.
-fn duplicate_key(line: &[u8]) -> bool {
+pub(crate) fn duplicate_key(line: &[u8]) -> bool {
     let mut deserializer = serde_json::Deserializer::from_slice(line);
     match serde::de::DeserializeSeed::deserialize(Unique { depth: 0 }, &mut deserializer) {
         Ok(()) => false,

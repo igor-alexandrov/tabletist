@@ -62,6 +62,17 @@ pub struct Agentable {
     /// attaches, those whose own setting lets agents read them whole (see
     /// [`reaching`]). Empty for any other connection.
     pub attach: Vec<AttachTo>,
+    /// What programs may propose on it now: what its files ask and the
+    /// approvals record grants, both. `None` from [`agentable`]: the app
+    /// gives it.
+    pub proposals: Option<crate::proposals::Proposals>,
+    /// Whether the person may write to it: not read-only by its own
+    /// setting nor the administrator's. `false` from [`agentable`].
+    pub writable: bool,
+    /// Whether its environment takes proposals, as [`agentable`] reads it
+    /// from the saved connection: checked here, in the backend, whatever
+    /// `proposals` the app gives.
+    pub takes_proposals: bool,
 }
 
 /// A connection programs may run published queries on, as the app gives
@@ -180,6 +191,9 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             },
             sources: Sources::person(saved.agents.tables.clone(), saved.agents.masked.clone()),
             attach: Vec::new(),
+            proposals: None,
+            writable: false,
+            takes_proposals: saved.environment.takes_proposals(),
         })
         .collect()
 }
@@ -363,6 +377,22 @@ pub enum AgentsCommand {
     /// Tells the person an agent connected, where the desktop takes a
     /// notification (Linux). Its Review is [`AgentsEvent::Reviewed`].
     Notify { summary: String, body: String },
+    /// The person opened the review of a pending proposal. Answered with
+    /// [`AgentsEvent::ProposalReview`].
+    ReviewProposal(tabletist_access::proposals::ProposalId),
+    /// The person approved, in the app, the plan of `id` whose digest
+    /// they were shown. No request a program sends becomes this. Answered
+    /// with [`AgentsEvent::ProposalAnswered`].
+    ApproveProposal {
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
+    /// The person rejected the proposal whose plan's digest they were
+    /// shown. Answered with [`AgentsEvent::ProposalAnswered`].
+    RejectProposal {
+        id: tabletist_access::proposals::ProposalId,
+        digest: String,
+    },
     /// Stops it: every session ends, and the connections are closed.
     /// Answered with [`AgentsEvent::Stopped`].
     Stop,
@@ -406,6 +436,29 @@ pub enum AgentsEvent {
         tested: CliTested,
         asked: u64,
     },
+    /// Every proposal kept, the newest first: said at the backend's start
+    /// and after each step of any one's life.
+    Proposals(Vec<crate::proposals::review::Card>),
+    /// The review of `id`; `None` where it is no longer pending.
+    ProposalReview {
+        id: tabletist_access::proposals::ProposalId,
+        review: Option<Box<crate::proposals::review::Review>>,
+    },
+    /// What came of the person's approval or rejection of `id`.
+    ProposalAnswered {
+        id: tabletist_access::proposals::ProposalId,
+        answer: Answered,
+    },
+}
+
+/// What the person's answer to a proposal came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// Approved: its write goes on.
+    Approved,
+    Rejected,
+    /// Not taken, and why.
+    NotTaken(super::proposals::NotApproved),
 }
 
 /// How many calls a page of the log holds.
@@ -451,6 +504,8 @@ pub(super) struct Agents {
     starting: Arc<tokio::sync::Mutex<()>>,
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
+    /// Tells the app of proposals as they change, from the first command.
+    proposals_told: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Agents {
@@ -461,11 +516,46 @@ impl Agents {
             turn: Arc::default(),
             starting: Arc::default(),
             log_days: Arc::default(),
+            proposals_told: None,
         }
     }
 
     pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
+        if self.proposals_told.is_none() {
+            let actor = self.gateway.proposals().clone();
+            // The worker made the actor off the runtime: its expiry keeps
+            // time from the first command, on it.
+            actor.keep_time();
+            self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
+        }
         match command {
+            AgentsCommand::ReviewProposal(id) => {
+                let review = self.gateway.proposals().review_of(&id).map(Box::new);
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalReview {
+                    id,
+                    review,
+                }));
+            }
+            AgentsCommand::ApproveProposal { id, digest } => {
+                let answer = match self.gateway.approve_proposal(&id, &digest) {
+                    Ok(()) => Answered::Approved,
+                    Err(why) => Answered::NotTaken(why),
+                };
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
+                    id,
+                    answer,
+                }));
+            }
+            AgentsCommand::RejectProposal { id, digest } => {
+                let answer = match self.gateway.proposals().reject(&id, &digest) {
+                    Ok(()) => Answered::Rejected,
+                    Err(why) => Answered::NotTaken(why),
+                };
+                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
+                    id,
+                    answer,
+                }));
+            }
             AgentsCommand::Policy {
                 connections,
                 offered,
@@ -550,9 +640,21 @@ impl Agents {
                     }
                     // Before the log: another Tabletist's server has it open,
                     // and one of another version would set it aside.
-                    if lock(&running).is_none()
-                        && endpoint.as_deref().is_some_and(served_by_another)
+                    let asked = endpoint.clone();
+                    let idle = lock(&running).is_none();
+                    // Off the runtime: a lock found held is waited on.
+                    if idle
+                        && tokio::task::spawn_blocking(move || {
+                            asked.as_deref().is_some_and(served_by_another)
+                        })
+                        .await
+                        .unwrap_or(true)
                     {
+                        // A stop or a later start came while it waited:
+                        // theirs is the last word.
+                        if overtaken() {
+                            return;
+                        }
                         log::error!(
                             "the access service did not start: another Tabletist serves programmatic access"
                         );
@@ -589,20 +691,51 @@ impl Agents {
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
                     );
+                    // The server before it lets its endpoint go first. Until
+                    // this one listens nothing is served: proposals are
+                    // revoked, and none approved, before the old listener
+                    // stops, and stay so if this start fails from here on.
+                    {
+                        let mut running = lock(&running);
+                        // A stop came while the log was opening.
+                        if overtaken() {
+                            return;
+                        }
+                        if let Some(before) = running.take() {
+                            gateway.set_serving(false);
+                            gateway.proposals().set_log(None);
+                            before.stop();
+                            gateway.close_all();
+                        }
+                    }
+                    // Its lock is taken off the runtime, nothing held: one
+                    // let go a moment ago may be held for a moment still
+                    // by a process being started (`listen::LOCK_GRACE`).
+                    let dir = endpoint.clone();
+                    let locked = tokio::task::spawn_blocking(move || locking(dir.as_deref()))
+                        .await
+                        .unwrap_or_else(|_| Err("taking the folder's lock failed".to_owned()));
                     let mut running = lock(&running);
-                    // A stop came while the log was opening.
+                    // A stop, or a later start, came meanwhile: the lock
+                    // goes with this start.
                     if overtaken() {
+                        server.stop();
                         return;
                     }
-                    if let Some(before) = running.take() {
-                        before.stop();
-                    }
+                    let locked = match locked {
+                        Ok(locked) => locked,
+                        Err(error) => {
+                            log::error!("the access service did not start: {error}");
+                            server.stop();
+                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            return;
+                        }
+                    };
                     // Before it listens: no session opens unseen, and no
                     // call ends untold.
                     let changes = server.changes();
                     let calls = server.calls();
-                    // Once the server before it has let its socket go.
-                    let listening = match listening(endpoint.as_deref(), &server) {
+                    let listening = match listening(endpoint.as_deref(), locked, &server) {
                         Ok(listening) => listening,
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
@@ -613,6 +746,8 @@ impl Agents {
                     };
                     #[cfg(not(any(unix, windows)))]
                     let () = listening;
+                    gateway.proposals().set_log(Some(opened.log.clone()));
+                    gateway.set_serving(true);
                     let chores = tokio::spawn(chores(opened.log, gateway, log_days));
                     let watching = tokio::spawn(sessions(server.clone(), changes, outbox.clone()));
                     let telling = tokio::spawn(called(calls, outbox.clone()));
@@ -635,6 +770,10 @@ impl Agents {
             AgentsCommand::Stop => {
                 *lock(&self.turn) += 1;
                 let mut running = lock(&self.running);
+                // Revoked before the listener stops: no proposal is
+                // approved meanwhile.
+                self.gateway.set_serving(false);
+                self.gateway.proposals().set_log(None);
                 if let Some(running) = running.take() {
                     running.stop();
                 }
@@ -663,11 +802,27 @@ impl Running {
 #[cfg(any(unix, windows))]
 fn listening(
     endpoint: Option<&std::path::Path>,
+    locked: Option<std::fs::File>,
     server: &tabletist_access::Service<AppGateway>,
 ) -> Result<Option<listen::Listening>, String> {
-    endpoint
-        .map(|dir| listen::listen(dir, server.clone()))
-        .transpose()
+    match (endpoint, locked) {
+        (Some(dir), Some(locked)) => listen::listen_locked(dir, locked, server.clone()).map(Some),
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err("the folder's lock was not taken".to_owned()),
+    }
+}
+
+/// The lock of `endpoint`, where there is one. Blocks: see
+/// [`listen::lock_dir`].
+#[cfg(any(unix, windows))]
+fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<std::fs::File>, String> {
+    endpoint.map(listen::lock_dir).transpose()
+}
+
+/// Nothing to lock here (`endpoint::AVAILABLE`).
+#[cfg(not(any(unix, windows)))]
+fn locking(_endpoint: Option<&std::path::Path>) -> Result<(), String> {
+    Ok(())
 }
 
 /// Whether another Tabletist serves agents in `dir`.
@@ -686,11 +841,45 @@ fn served_by_another(_dir: &std::path::Path) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn listening(
     endpoint: Option<&std::path::Path>,
+    _locked: (),
     _server: &tabletist_access::Service<AppGateway>,
 ) -> Result<(), String> {
     match endpoint {
         Some(_) => Err("agents cannot reach Tabletist on this system".into()),
         None => Ok(()),
+    }
+}
+
+/// Whether programs may propose changes on `agentable` as the policy
+/// serves it: granted, in an environment that takes proposals, writable,
+/// of an engine that takes them. What a proposal is checked against
+/// first; the grant's tables and operations come after.
+fn proposes(agentable: &Agentable) -> bool {
+    agentable.proposals.is_some()
+        && agentable.takes_proposals
+        && match agentable.spec.driver {
+            Driver::Sqlite | Driver::Postgres | Driver::MySql => agentable.writable,
+            Driver::BigQuery | Driver::Redis | Driver::Files => false,
+        }
+}
+
+/// Tells the app of every proposal kept, now and after each step of any
+/// one's life, for as long as the backend runs.
+async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
+    let mut changes = actor.changes();
+    // None at the start is what the app knows already: nothing is said
+    // until there is something, and from then on each change.
+    let mut told = false;
+    loop {
+        changes.mark_unchanged();
+        let cards = actor.cards();
+        if told || !cards.is_empty() {
+            told = true;
+            outbox.emit(super::Event::Agents(AgentsEvent::Proposals(cards)));
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -975,6 +1164,8 @@ struct Inner {
     /// passed the checks it is offered on: parsed once, off the app's
     /// interface, and again only where the statement differs.
     checked: Mutex<HashMap<String, (Checked, bool)>>,
+    /// Every proposed change, and its writes.
+    proposals: super::proposals::Actor,
 }
 
 /// What a publication's checks read: its statement as it is offered.
@@ -1121,8 +1312,35 @@ impl AppGateway {
                 epoch: std::sync::atomic::AtomicU64::new(0),
                 holding: Mutex::default(),
                 checked: Mutex::default(),
+                proposals: super::proposals::Actor::default(),
             }),
         }
+    }
+
+    /// The proposals actor.
+    pub fn proposals(&self) -> &super::proposals::Actor {
+        &self.inner.proposals
+    }
+
+    /// The person approved, in the app, the plan of `id` whose digest they
+    /// were shown: it is written on a writable session opened for it
+    /// alone, its secrets read quietly. Never reached by a program: no
+    /// request approves.
+    pub fn approve_proposal(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+    ) -> Result<(), super::proposals::NotApproved> {
+        let keyring = self.inner.keyring.clone();
+        let host_keys = lock(&self.inner.policy).host_keys.clone();
+        let open: super::proposals::Opener = Box::new(move |agentable: Agentable| {
+            Box::pin(async move {
+                open_for_proposal(&keyring, &agentable, &host_keys, Access::Writable)
+                    .await
+                    .ok()
+            })
+        });
+        self.inner.proposals.approve(id, digest, open)
     }
 
     /// `offered` with each operation whose statement does not pass its
@@ -1183,12 +1401,21 @@ impl AppGateway {
             .into_iter()
             .map(|(id, notes)| (id, Arc::new((*notes).clone())))
             .collect();
-        *lock(&self.inner.policy) = Policy {
-            connections,
-            offered,
-            host_keys,
-            notes,
-        };
+        {
+            let mut policy = lock(&self.inner.policy);
+            *policy = Policy {
+                connections,
+                offered,
+                host_keys,
+                notes,
+            };
+            // Under the policy's lock: a proposal reads its connection and
+            // its epoch under it too, so a preview never pairs an epoch
+            // with a grant of another.
+            self.inner
+                .proposals
+                .set_grants(&policy.connections, &policy.host_keys);
+        }
         self.close_free(|open| !self.inner.keeps(&open.opened_for, open.epoch));
         // A call on a connection agents may not use any more, or not as it
         // was, is ended: what it reads was revoked.
@@ -1208,6 +1435,17 @@ impl AppGateway {
             .epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.close_free(|_| true);
+    }
+
+    /// Programmatic access turned on or off: off, every proposal not yet
+    /// committing is revoked, its write stopped, and none is made,
+    /// approved or told until it is on again; on, the connections are
+    /// granted as the policy serves them now, under new epochs.
+    pub fn set_serving(&self, on: bool) {
+        let policy = lock(&self.inner.policy);
+        self.inner
+            .proposals
+            .set_serving(on, &policy.connections, &policy.host_keys);
     }
 
     /// Closes each session no call holds that `closes` says to.
@@ -1274,6 +1512,18 @@ impl Gateway for AppGateway {
         policy.notes.get(&listed.id).cloned()
     }
 
+    fn proposable(&self) -> usize {
+        if !self.inner.proposals.serving() {
+            return 0;
+        }
+        let policy = lock(&self.inner.policy);
+        policy
+            .connections
+            .iter()
+            .filter(|agentable| proposes(agentable))
+            .count()
+    }
+
     fn offered(&self) -> Vec<tabletist_access::Offered> {
         let policy = lock(&self.inner.policy);
         policy
@@ -1308,6 +1558,179 @@ impl Gateway for AppGateway {
         stop: &CancellationToken,
     ) -> Result<AppSession, Failure> {
         self.open_as(id, Some(publication), stop).await
+    }
+
+    async fn propose(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        proposal: &tabletist_db::proposal::Proposal,
+        by: &tabletist_access::proposals::By,
+        stop: &CancellationToken,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        self.propose_on(listed, reason, proposal, by, stop).await
+    }
+
+    fn proposal(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        self.inner.proposals.tick();
+        // Under the policy's lock: told as the connection is served now,
+        // never as a copy taken before a change.
+        let policy = lock(&self.inner.policy);
+        self.inner.proposals.status(id, &policy.connections)
+    }
+}
+
+impl AppGateway {
+    /// A program's proposal on `listed`: previewed on a read-only session
+    /// opened for it alone and closed before it is answered, then held for
+    /// the person. The connection and its policy epoch are read together,
+    /// under the policy's lock, before the preview: a change of either
+    /// while it reads makes it refused, never held under the new grant.
+    async fn propose_on(
+        &self,
+        listed: &Listed,
+        reason: &str,
+        proposal: &tabletist_db::proposal::Proposal,
+        by: &tabletist_access::proposals::By,
+        stop: &CancellationToken,
+    ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
+        use super::proposals::{
+            GRACE_PREVIEW, Held, PREVIEW_TIME, failure_refused, proposals_off, refused_of,
+        };
+        use tabletist_access::{Refused, code};
+        let unavailable = || {
+            Refused::new(
+                code::CONNECTION_UNAVAILABLE,
+                "Tabletist could not open the connection for the proposal.",
+            )
+        };
+        let actor = &self.inner.proposals;
+        let (agentable, host_keys, epoch) = {
+            let policy = lock(&self.inner.policy);
+            if !actor.serving() {
+                return Err(proposals_off());
+            }
+            let agentable = policy
+                .connections
+                .iter()
+                .find(|agentable| agentable.id.0 == listed.id)
+                .filter(|agentable| listed_of(agentable).as_ref() == Some(listed))
+                .cloned()
+                .ok_or_else(unavailable)?;
+            let epoch = actor.epoch(&agentable.id.0);
+            (agentable, policy.host_keys.clone(), epoch)
+        };
+        // The grant, the environment as the backend read it from the saved
+        // connection whatever the app's grant says, writable, the engine.
+        if !proposes(&agentable) {
+            return Err(proposals_off());
+        }
+        let Some(proposals) = agentable.proposals.clone() else {
+            return Err(proposals_off());
+        };
+        let _previewing = actor.previewing(&agentable, &proposals)?;
+        // What an answer may say once the preview ends: a stop, then a grant
+        // changed or access turned off meanwhile, before anything it read.
+        let current = || -> Result<(), Refused> {
+            if stop.is_cancelled() {
+                return Err(failure_refused(tabletist_db::proposal::Failure::Cancelled));
+            }
+            match actor.still(&agentable.id.0, epoch) {
+                true => Ok(()),
+                false => Err(proposals_off()),
+            }
+        };
+        let opening = open_for_proposal(
+            &self.inner.keyring,
+            &agentable,
+            &host_keys,
+            Access::ReadOnly,
+        );
+        let conn = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Err(failure_refused(tabletist_db::proposal::Failure::Cancelled)),
+            conn = opening => conn,
+        };
+        let conn = match conn {
+            Ok(conn) => conn,
+            Err(()) => {
+                current()?;
+                return Err(unavailable());
+            }
+        };
+        // The guards' catalog read and the preview, within the connection's
+        // own time for a statement and never past the preview's.
+        let within = agentable.limits.timeout.min(PREVIEW_TIME);
+        // The table as the statement or the changes name it: with no
+        // schema, the session's own, as the grant's anchor says.
+        let home = match proposal {
+            tabletist_db::proposal::Proposal::Changes(request) => request.schema.is_none(),
+            // One the grammar refuses is refused by the preview too.
+            tabletist_db::proposal::Proposal::Sql(sql) => conn
+                .dialect()
+                .and_then(|dialect| tabletist_db::proposal::sql::read(dialect, &sql.text).ok())
+                .is_none_or(|parsed| parsed.schema.is_none()),
+        };
+        // Each operation the proposal holds, granted on its own.
+        let allows = |object: &tabletist_db::ObjectRef,
+                      operation: tabletist_db::proposal::Operation| {
+            let operation = match operation {
+                tabletist_db::proposal::Operation::Insert => crate::proposals::Operation::Insert,
+                tabletist_db::proposal::Operation::Update => crate::proposals::Operation::Update,
+                tabletist_db::proposal::Operation::Delete => crate::proposals::Operation::Delete,
+            };
+            proposals.allows_resolved(object, home, operation)
+        };
+        let bounds = tabletist_db::proposal::Bounds {
+            rows: proposals.limits.rows,
+            bytes: proposals.limits.bytes,
+        };
+        let cancel = conn.cancel_handle();
+        let mut reading = Box::pin(async {
+            let hidden = conn
+                .agent_hidden(&agentable.sources)
+                .await
+                .map_err(|_| unavailable())?;
+            tabletist_db::proposal::preview(&conn, proposal, &hidden, &allows, bounds)
+                .await
+                .map_err(refused_of)
+        });
+        let stopped = tokio::select! {
+            read = &mut reading => Ok(read),
+            () = stop.cancelled() => Err(tabletist_db::proposal::Failure::Cancelled),
+            () = tokio::time::sleep(within) => Err(tabletist_db::proposal::Failure::Timeout),
+        };
+        let read = match stopped {
+            Ok(read) => read,
+            Err(why) => {
+                // Its statement stopped, and its read-only transaction given
+                // its time to end, before the session goes.
+                let _ = cancel.cancel().await;
+                let _ = tokio::time::timeout(GRACE_PREVIEW, &mut reading).await;
+                drop(reading);
+                drop(conn);
+                current()?;
+                return Err(failure_refused(why));
+            }
+        };
+        // Closed before the answer: nothing of the preview stays open.
+        drop(reading);
+        drop(conn);
+        // A preview a stop or a change overtook says only that.
+        current()?;
+        let plan = read?;
+        self.inner.proposals.submit(
+            Held {
+                plan,
+                reason: reason.to_owned(),
+                by: by.clone(),
+                opened_for: agentable,
+            },
+            epoch,
+        )
     }
 }
 
@@ -1466,6 +1889,28 @@ fn open_time(agentable: &Agentable) -> Duration {
     CONNECT_TIME + crate::password_command::TIMEOUT * u32::try_from(commands).unwrap_or(u32::MAX)
 }
 
+/// Opens a proposal's session, its preview's (read-only) or its write's
+/// (writable), within [`open_time`]. Why it did not open goes to the log
+/// as a code alone: its words may name a host, a user or a path.
+async fn open_for_proposal(
+    keyring: &Keyring,
+    agentable: &Agentable,
+    host_keys: &HostKeys,
+    access: Access,
+) -> Result<Connection, ()> {
+    let opening = open_quietly(keyring, agentable, host_keys, access);
+    let code = match tokio::time::timeout(open_time(agentable), opening).await {
+        Ok(Ok(connection)) => return Ok(connection),
+        Ok(Err(OpenFailure::AsksPassword)) => "asks_password",
+        Ok(Err(OpenFailure::NoKeyringPassword)) => "no_keyring_password",
+        Ok(Err(OpenFailure::Keyring(_))) => "keyring",
+        Ok(Err(OpenFailure::Other(_))) => "other",
+        Err(_) => "timeout",
+    };
+    log::warn!("a proposal's session did not open ({code})");
+    Err(())
+}
+
 fn unavailable(why: &str) -> Failure {
     log::warn!("an agent's call could not open a connection: {why}");
     Failure::Unavailable
@@ -1476,7 +1921,7 @@ async fn opened(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
-    open_read_only(keyring, agentable, host_keys)
+    open_quietly(keyring, agentable, host_keys, Access::ReadOnly)
         .await
         .map_err(|why| unavailable(&why.to_string()))
 }
@@ -1513,6 +1958,17 @@ pub(super) async fn open_read_only(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, OpenFailure> {
+    open_quietly(keyring, agentable, host_keys, Access::ReadOnly).await
+}
+
+/// [`open_read_only`], with `access`: writable only for an approved
+/// proposal's write, opened for it alone.
+async fn open_quietly(
+    keyring: &Keyring,
+    agentable: &Agentable,
+    host_keys: &HostKeys,
+    access: Access,
+) -> Result<Connection, OpenFailure> {
     let other = |error: &dyn std::fmt::Display| OpenFailure::Other(error.to_string());
     // A Files connection keeps no secret of its own: those of the saved
     // connections its agents' session attaches, quietly as the rest.
@@ -1521,15 +1977,9 @@ pub(super) async fn open_read_only(
             let attaching = super::attach::attaching_quietly(agentable.attach.clone(), keyring)
                 .await
                 .map_err(|error| other(&error))?;
-            return Connection::connect_files(
-                &agentable.spec,
-                &attaching,
-                host_keys,
-                tabletist_db::Access::ReadOnly,
-                None,
-            )
-            .await
-            .map_err(|error| other(&error));
+            return Connection::connect_files(&agentable.spec, &attaching, host_keys, access, None)
+                .await
+                .map_err(|error| other(&error));
         }
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
@@ -1573,7 +2023,7 @@ pub(super) async fn open_read_only(
             }
         }
     }
-    Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
+    Connection::connect_with(&agentable.spec, &secrets, host_keys, access)
         .await
         .map_err(|error| other(&error))
 }
@@ -2756,6 +3206,289 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A restart meets the endpoint's lock still held a moment, as a
+    /// process being started holds it: the start waits it out and starts.
+    /// A stop sent while it waits is answered at once, nothing being held
+    /// meanwhile, and the start it overtook leaves nothing listening.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_waits_out_a_lock_held_a_moment_and_a_stop_meanwhile_is_answered_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("run");
+        let path = dir.path().join("agents.sqlite3");
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let start = |backend: &mut Backend| {
+            backend.send(Command::Agents(AgentsCommand::Start {
+                log: path.clone(),
+                log_days: 30,
+                endpoint: Some(at.clone()),
+            }));
+        };
+        start(&mut backend);
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Started { .. }))
+        ));
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        let hold = || {
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(at.join(crate::endpoint::LOCK))
+                .unwrap();
+            // As the app takes it: other tests start processes meanwhile.
+            let deadline = Instant::now() + WAIT;
+            while held.try_lock().is_err() {
+                assert!(Instant::now() < deadline, "the lock was never let go");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            held
+        };
+        // Let go after 300 ms: started.
+        let held = hold();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        start(&mut backend);
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Started { .. }))
+        ));
+        letting_go.join().unwrap();
+        assert!(at.join(crate::endpoint::KEY).exists());
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        // Held all along: a stop sent during the wait is answered well
+        // within the grace.
+        let held = hold();
+        start(&mut backend);
+        std::thread::sleep(Duration::from_millis(200));
+        let asked = Instant::now();
+        backend.send(Command::Agents(AgentsCommand::Stop));
+        assert!(matches!(
+            told(&mut backend, WAIT),
+            Some(Event::Agents(AgentsEvent::Stopped))
+        ));
+        assert!(
+            asked.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            asked.elapsed()
+        );
+        // The overtaken start says nothing, and listens nowhere.
+        let after = told(&mut backend, Duration::from_secs(3));
+        assert!(after.is_none(), "{after:?}");
+        drop(held);
+        assert!(!at.join(crate::endpoint::KEY).exists());
+        assert!(!at.join(crate::endpoint::SOCKET).exists());
+        assert!(!listen::served_by_another(&at));
+    }
+
+    /// The worker's next word of the server, by `handle`'s own outbox:
+    /// sessions, calls and proposals are said beside it.
+    async fn worker_said(
+        events: &std::sync::mpsc::Receiver<Event>,
+        wait: Duration,
+    ) -> Option<AgentsEvent> {
+        let deadline = Instant::now() + wait;
+        loop {
+            while let Ok(event) = events.try_recv() {
+                if let Event::Agents(
+                    event @ (AgentsEvent::Started { .. }
+                    | AgentsEvent::Failed(_)
+                    | AgentsEvent::Stopped),
+                ) = event
+                {
+                    return Some(event);
+                }
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A restart replaces a running server: proposals are revoked before
+    /// the old listener stops, nothing is approved while the new one waits
+    /// for its folder's lock, and nothing after it fails to get it. Only
+    /// a start that listens serves them again; a stop revokes them first.
+    #[cfg(any(unix, windows))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_restart_serves_no_proposal_and_a_stop_revokes_before_it_stops() {
+        use tabletist_access::Gateway;
+        use tabletist_access::proposals::{By, ProposalId, Status};
+        use tabletist_db::proposal::{Change, Proposal, Request, Scalar};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = bookshop(dir.path(), "shop.sqlite3");
+        let mut served = agentable(&[saved(
+            "shop",
+            "Shop",
+            Environment::Dev,
+            ConnectSpec::sqlite(&path),
+        )])
+        .pop()
+        .unwrap();
+        served.proposals = Some(crate::proposals::Proposals {
+            tables: vec![crate::proposals::AllowedTable {
+                table: tabletist_db::agent::TableName {
+                    schema: Some("main".into()),
+                    name: "orders".into(),
+                },
+                operations: vec![crate::proposals::Operation::Update],
+            }],
+            limits: crate::proposals::Limits::default(),
+        });
+        served.writable = true;
+        let mut agents = Agents::new(Keyring::memory());
+        agents.gateway.set_policy(vec![served], HostKeys::default());
+        let gateway = agents.gateway.clone();
+        let (sender, events) = std::sync::mpsc::channel();
+        let outbox = crate::backend::Outbox {
+            events: sender,
+            waker: Waker::default(),
+        };
+        let log = dir.path().join("agents.sqlite3");
+        let at = dir.path().join("run");
+        let start = |agents: &mut Agents, endpoint: &Path| {
+            agents.handle(
+                AgentsCommand::Start {
+                    log: log.clone(),
+                    log_days: 30,
+                    endpoint: Some(endpoint.to_owned()),
+                },
+                &outbox,
+            );
+        };
+        let propose = || async {
+            let listed = gateway.connections().pop().unwrap();
+            let request = Request {
+                schema: None,
+                table: "orders".into(),
+                changes: vec![Change::Update {
+                    key: vec![("id".into(), Scalar::Int(12))],
+                    set: vec![("phone".into(), Scalar::Null)],
+                }],
+            };
+            let by = By::Program {
+                session: "s1".into(),
+                agent: "test".into(),
+                project: None,
+                transport: "cli".into(),
+            };
+            gateway
+                .propose(
+                    &listed,
+                    "Phone of a closed order",
+                    &Proposal::Changes(request),
+                    &by,
+                    &CancellationToken::new(),
+                )
+                .await
+        };
+        let waiting = || async {
+            let id = ProposalId::parse(&propose().await.unwrap().proposal).unwrap();
+            let digest = gateway.proposals().review(&id).unwrap().1;
+            (id, digest)
+        };
+        let phones = || {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let mut statement = connection
+                .prepare("SELECT phone FROM orders ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, Option<String>>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>()
+        };
+        let before = phones();
+
+        start(&mut agents, &at);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Started { .. })
+        ));
+        assert!(gateway.proposals().serving());
+        let (pending, digest) = waiting().await;
+
+        // Another holds the new folder's lock: the restart waits for it,
+        // the old server already let go.
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let held = std::fs::File::create(other.join(crate::endpoint::LOCK)).unwrap();
+        held.lock().unwrap();
+        start(&mut agents, &other);
+        let deadline = Instant::now() + WAIT;
+        while gateway.proposals().serving() {
+            assert!(Instant::now() < deadline, "still served while restarting");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            gateway.proposals().status_now(&pending),
+            Some(Status::Revoked)
+        );
+        match worker_said(&events, WAIT).await {
+            Some(AgentsEvent::Failed(why)) => assert_eq!(why, crate::endpoint::ANOTHER_SERVES),
+            other => panic!("{other:?}"),
+        }
+        // Failed: nothing listens, and nothing is served or approved.
+        assert!(!gateway.proposals().serving());
+        assert!(!at.join(crate::endpoint::SOCKET).exists());
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            propose().await.unwrap_err().code,
+            tabletist_access::code::PROPOSALS_OFF
+        );
+        assert_eq!(phones(), before);
+        drop(held);
+
+        // A start that listens serves proposals again: new ones only.
+        start(&mut agents, &at);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Started { .. })
+        ));
+        assert!(gateway.proposals().serving());
+        assert_eq!(
+            gateway.approve_proposal(&pending, &digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        let (fresh, fresh_digest) = waiting().await;
+
+        // A stop revokes before it stops: the one waiting is never written.
+        agents.handle(AgentsCommand::Stop, &outbox);
+        assert!(matches!(
+            worker_said(&events, WAIT).await,
+            Some(AgentsEvent::Stopped)
+        ));
+        assert!(!gateway.proposals().serving());
+        assert_eq!(
+            gateway.approve_proposal(&fresh, &fresh_digest),
+            Err(super::super::proposals::NotApproved::NotNow)
+        );
+        assert_eq!(
+            gateway.proposals().status_now(&fresh),
+            Some(Status::Revoked)
+        );
+        assert_eq!(phones(), before);
     }
 
     /// Another Tabletist serves agents: this one's server does not start,

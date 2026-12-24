@@ -217,6 +217,7 @@ fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let around = super::sidebar::Around {
         show_system: app.settings.show_system_schemas,
         agents: app.agents_here(tab),
+        waiting: app.agents.waiting(),
         quick_open: matches!(app.dialog, Some(crate::model::Dialog::QuickOpen(_))),
         // The connection's saved queries, under its tree.
         queries: app.query_rows(tab),
@@ -393,6 +394,8 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
         calls: app.agents.calls_on(conn).cloned().collect(),
         selected: app.agents_selected(tab).map(|session| session.id.clone()),
         log_days: app.settings.mcp_log_days,
+        proposals: app.agents.proposals.clone(),
+        reviews: app.agents.reviews.clone(),
     })
 }
 
@@ -400,7 +403,8 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
 fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let paint = super::Paint::of(app);
     if let Some(workspace) = app.workspace(tab) {
-        let asked = super::object_tabs::show(ui, paint, tab, workspace, &app.keymap);
+        let waiting = app.agents.waiting();
+        let asked = super::object_tabs::show(ui, paint, tab, workspace, &app.keymap, waiting);
         app.actions.extend(asked);
     }
 }

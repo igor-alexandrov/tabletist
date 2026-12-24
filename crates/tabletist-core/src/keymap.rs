@@ -262,6 +262,10 @@ pub enum When {
     Leaving,
     /// The question before a run that changes every row of a table.
     EveryRow,
+    /// The confirmation of what programs may propose on a connection.
+    ProposalsConfirm,
+    /// A proposed change's review, with its box, Approve and Reject.
+    ProposalReview,
     /// The settings footer asks whether to install an update and restart,
     /// as `:update` has it.
     UpdateQuestion,
@@ -545,6 +549,9 @@ commands! {
     StopAgentsHere = "stop_agents_here",
     ShowAgentsElsewhere = "show_agents_elsewhere",
     ShowAgentsLog = "show_agents_log",
+    ShowProposals = "show_proposals",
+    PressProposalControl = "press_proposal_control",
+    CloseProposalsConfirm = "close_proposals_confirm",
     ToggleAgentsLogScope = "toggle_agents_log_scope",
     FilterAgentsLog = "filter_agents_log",
     CloseAgentsLogPane = "close_agents_log_pane",
@@ -1044,6 +1051,21 @@ impl Command {
                 "",
                 Window,
             )),
+            C::ShowProposals => agents(info(
+                msgid("Show the changes programs proposed"),
+                "",
+                Navigation,
+            )),
+            C::PressProposalControl => agents(info(
+                msgid("Tick the box, approve or reject the proposed change that has the keyboard"),
+                "",
+                Window,
+            )),
+            C::CloseProposalsConfirm => info(
+                msgid("Close the confirmation of what programs may propose"),
+                "",
+                Prompts,
+            ),
             C::AllowAgents => agents(info(msgid("Allow agents on this connection…"), "", Window)),
             C::ShowAgentSettings => agents(info(msgid("Show the agents' settings"), "", Window)),
             C::ChangeAgentAccess => agents(info(
@@ -1935,6 +1957,30 @@ pub const BINDINGS: &[Binding] = {
         bind(C::StopAgentsHere, AGENTS, NONE, keys(&[k("X")])),
         bind(C::ShowAgentsElsewhere, AGENTS, NONE, keys(&[k("enter")])),
         bind(C::ShowAgentsLog, GLOBAL, NONE, keys(&[k(":agents log")])),
+        bind(
+            C::ShowProposals,
+            GLOBAL,
+            keys(&[k("cmd+alt+shift+p")]),
+            keys(&[k(":proposals")]),
+        ),
+        bind(C::ShowProposals, AGENTS, NONE, keys(&[k("p")])),
+        // A control of the review is pressed by Space alone, never Enter:
+        // a press of its own, with the keyboard on it since the frame
+        // before (spec §12).
+        bind(
+            C::PressProposalControl,
+            AGENTS,
+            keys(&[k("space")]),
+            keys(&[k("space")]),
+        )
+        .when(When::ProposalReview),
+        bind(
+            C::CloseProposalsConfirm,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ProposalsConfirm),
         bind(C::ShowAgentsLog, AGENTS, NONE, keys(&[k("l")])),
         bind(C::ToggleAgentsLogScope, AGENTS, NONE, keys(&[k("L")])),
         bind(C::FilterAgentsLog, AGENTS, NONE, keys(&[k("/")])),
@@ -4748,7 +4794,15 @@ const DIRECTIONS: [Command; 13] = [
 ];
 
 /// The commands read where nothing asks the keymap for another key.
-const OWN: [Command; 3] = [Command::Help, Command::LeaveEditor, Command::LeaveFilter];
+const OWN: [Command; 5] = [
+    Command::Help,
+    Command::LeaveEditor,
+    Command::LeaveFilter,
+    // What approves a write is Space alone, and its review's Esc: no
+    // file gives them another key (spec §12 of the proposed changes).
+    Command::PressProposalControl,
+    Command::CloseProposalsConfirm,
+];
 
 /// The rows with no key in one look whose chords the key handler reads in
 /// every look: there a chord can be given them. Any other row with no key

@@ -30,6 +30,7 @@ mod lookup;
 mod mysql;
 mod pg;
 pub mod plan;
+pub mod proposal;
 mod query;
 pub mod redis;
 mod reserved;

@@ -786,13 +786,16 @@ async fn status_counts_a_published_connection_from_revision_three_only() {
     let status = br#"{"op":"status"}"#;
     // The shop's own connection is Read, and the offered one Published.
     let read = tabletist_access::Gateway::connections(&shop).len();
-    for (revision, counted) in [(1, read), (2, read), (3, read + 1)] {
+    for (revision, counted) in [(2, read), (3, read + 1), (4, read + 1)] {
         let answer = line(&server, status, revision).await;
         assert_eq!(
             answer["connections"], counted,
             "revision {revision}: {answer}"
         );
     }
+    // A request above the session's revision is a line it did not send.
+    let answer = line(&server, status, 1).await;
+    assert_eq!(answer["code"], "invalid_arguments", "{answer}");
 }
 
 /// A Read connection says it runs published queries only while it has

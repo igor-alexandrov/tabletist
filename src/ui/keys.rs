@@ -227,6 +227,37 @@ pub(crate) fn presses(input: &mut egui::InputState, layout: Layout, keys: &'stat
     pressed
 }
 
+/// Space as what presses a control that approves a write: how often a
+/// Space with no modifier went down this frame, whether one of those was
+/// a press of its own (not a repeat), and how many keys went down in all.
+/// Fixed, whatever the keymap's file says: no other key, and no Space held
+/// with a modifier, is ever such a press (spec §12 of the proposed
+/// changes). A key event that names its physical key must name Space there
+/// too: a layout that types a space from another key does not count.
+pub(crate) fn approving_space(input: &egui::InputState) -> (Presses, usize) {
+    let mut space = Presses::default();
+    let mut down = 0;
+    for event in &input.events {
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            repeat,
+            modifiers,
+        } = event
+        else {
+            continue;
+        };
+        down += 1;
+        let physical = physical_key.is_none_or(|physical| physical == Key::Space);
+        if *key == Key::Space && physical && modifiers.is_none() {
+            space.fresh |= !repeat;
+            space.count += 1;
+        }
+    }
+    (space, down)
+}
+
 /// How `command` was asked for in `scope` this frame, by any of the chords
 /// it has there in this mode (`normal`: no text field has the keyboard).
 pub(crate) fn asked(
@@ -1045,6 +1076,17 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         }
         if on(input, Command::ReviewAccess, Scope::Global).count > 0 {
             actions.push(Action::ReviewAccess);
+        }
+        // The changes programs proposed, in the Agents tab: the key shows
+        // them and takes the keyboard nowhere near Approve.
+        if in_workspace
+            && crate::endpoint::AVAILABLE
+            && on(input, Command::ShowProposals, Scope::Global).count > 0
+        {
+            actions.push(Action::OpenProposal {
+                tab: active,
+                id: None,
+            });
         }
         // Where agents can reach the app: nothing of them shows elsewhere.
         if in_workspace
@@ -4055,6 +4097,9 @@ fn letters(
             (Some(Command::OpenExportFolder), _) => actions.push(Action::RevealExport(None)),
             (Some(Command::ShowAgents), _) if crate::endpoint::AVAILABLE => {
                 actions.push(Action::ShowAgents(tab));
+            }
+            (Some(Command::ShowProposals), _) if crate::endpoint::AVAILABLE => {
+                actions.push(Action::OpenProposal { tab, id: None });
             }
             // The Agents tab's own letters, by the state it shows.
             (Some(Command::CopyAgentCommand), _) if agents_shows(app, tab, false) => {

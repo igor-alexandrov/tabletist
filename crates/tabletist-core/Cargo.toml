@@ -160,6 +160,8 @@ tokio = { version = "1", features = ["test-util"] }
 # filters a table by every value it shows (src/cell_filter/tests.rs).
 # As tabletist-db has it.
 duckdb = { version = "1.20000.1", features = ["bundled", "parquet", "json"] }
+# The proposals actor's tests pause a write between its steps.
+tabletist-db = { path = "../tabletist-db", features = ["testing"] }
 
 [build-dependencies]
 fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["build"] }

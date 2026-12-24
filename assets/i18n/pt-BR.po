@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-22 11:15-0500\n"
+"POT-Creation-Date: 2026-12-23 19:53-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -833,10 +833,11 @@ msgstr "Fim do DDL"
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
 #: src/ui/host_key_prompt.rs src/ui/notes.rs src/ui/password_prompt.rs
-#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/queries.rs src/ui/redis.rs
-#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
-#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/propose_confirm.rs
+#: src/ui/queries.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -963,6 +964,10 @@ msgstr "Fechar o menu Explain"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Fechar a lista de sugestões"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of what programs may propose"
+msgstr "Fechar a confirmação do que os programas podem propor"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the export"
@@ -2202,6 +2207,10 @@ msgid "Show the agents' settings"
 msgstr "Mostrar as configurações dos agentes"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Show the changes programs proposed"
+msgstr "Mostrar as alterações propostas por programas"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Show the connection's Agents tab"
 msgstr "Mostrar a aba Agentes da conexão"
 
@@ -2300,7 +2309,7 @@ msgstr "Trocar de banco de dados"
 msgid "Switch tab"
 msgstr "Trocar de aba"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs src/ui/proposals.rs
 msgid "Table"
 msgstr "Tabela"
 
@@ -2323,6 +2332,13 @@ msgstr "Testar a chave de API, nas configurações"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Test the connection"
 msgstr "Testar a conexão"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid ""
+"Tick the box, approve or reject the proposed change that has the keyboard"
+msgstr ""
+"Marcar a caixa, aprovar ou rejeitar a alteração proposta que está com o "
+"teclado"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Toggle sidebar"
@@ -2567,6 +2583,13 @@ msgstr[1] "{count} chaves"
 msgid "A quote in the password command is not closed."
 msgstr "Uma aspa no comando da senha não foi fechada."
 
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Add a table programs may propose changes to, or turn proposed changes off."
+msgstr ""
+"Adicione uma tabela em que os programas possam propor alterações, ou "
+"desligue as alterações propostas."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Agente"
@@ -2588,6 +2611,10 @@ msgstr "Dados"
 #: crates/tabletist-core/src/model.rs
 msgid "Environment color"
 msgstr "Cor do ambiente"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Expires after is a number of minutes from 1 to 60."
+msgstr "Expira após é um número de minutos de 1 a 60."
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/files.rs
 #: src/ui/plan_view.rs src/ui/workspace.rs
@@ -2630,10 +2657,32 @@ msgstr "Teclado"
 msgid "Language"
 msgstr "Idioma"
 
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Name the table with its schema, as in public.{name}."
+msgstr "Nomeie a tabela com o esquema, como em public.{name}."
+
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr "Senha"
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "Programs may propose changes to at most {n} table."
+msgid_plural "Programs may propose changes to at most {n} tables."
+msgstr[0] "Os programas podem propor alterações em no máximo {n} tabela."
+msgstr[1] "Os programas podem propor alterações em no máximo {n} tabelas."
+
+#: crates/tabletist-core/src/model.rs
+msgid "Programs may propose changes to these tables only as the rules allow."
+msgstr ""
+"Os programas só podem propor alterações nessas tabelas como as regras "
+"permitem."
+
+#: crates/tabletist-core/src/model.rs
+msgid "Rows per proposal is a number from 1 to 100."
+msgstr "Linhas por proposta é um número de 1 a 100."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Running queries"
@@ -2653,10 +2702,22 @@ msgstr "Inicialização"
 msgid "Text"
 msgstr "Texto"
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "The table's name {why}."
+msgstr "O nome da tabela não serve: {why}."
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/mod.rs
 #: src/ui/settings/terminal.rs
 msgid "Theme"
 msgstr "Tema"
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Tick at least one operation for each table programs may propose changes to."
+msgstr ""
+"Marque ao menos uma operação para cada tabela em que os programas podem "
+"propor alterações."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Typing"
@@ -2665,6 +2726,15 @@ msgstr "Digitação"
 #: crates/tabletist-core/src/model.rs src/ui/settings/updates.rs
 msgid "Updates"
 msgstr "Atualizações"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Waiting at once is a number from 1 to 10."
+msgstr "Aguardando ao mesmo tempo é um número de 1 a 10."
+
+#: crates/tabletist-core/src/model.rs
+#, rust-format
+msgid "{table} is listed already."
+msgstr "{table} já está na lista."
 
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
@@ -3282,6 +3352,13 @@ msgstr "Orientação"
 msgid "The description is no longer there: nothing was shared."
 msgstr "A descrição não existe mais: nada foi compartilhado."
 
+#: src/app/proposals.rs
+#, rust-format
+msgid "Approved a proposed change ({n} row)"
+msgid_plural "Approved a proposed change ({n} rows)"
+msgstr[0] "Alteração proposta aprovada ({n} linha)"
+msgstr[1] "Alteração proposta aprovada ({n} linhas)"
+
 #: src/app/quick_open.rs
 #, rust-format
 msgid "Cancel copying {name}"
@@ -3578,6 +3655,10 @@ msgid "Masked: {columns}"
 msgstr "Mascaradas: {columns}"
 
 #: src/ui/access_review.rs
+msgid "Needs its own confirmation: Keep all does not keep it."
+msgstr "Precisa de uma confirmação própria: Manter tudo não o mantém."
+
+#: src/ui/access_review.rs
 msgid "Nothing is waiting for your approval."
 msgstr "Nada aguarda a sua aprovação."
 
@@ -3590,6 +3671,11 @@ msgstr "Agora: {target}"
 msgid "Programmatic access is turned on."
 msgstr "O acesso programático está ligado."
 
+#: src/ui/access_review.rs
+msgid "Programs may propose changes only once you confirm them here."
+msgstr ""
+"Os programas só podem propor alterações depois que você confirmar aqui."
+
 #: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/picker.rs src/ui/workspace.rs
 msgid "Published queries"
@@ -3599,6 +3685,10 @@ msgstr "Consultas publicadas"
 #: src/ui/picker.rs
 msgid "Read"
 msgstr "Leitura"
+
+#: src/ui/access_review.rs
+msgid "Review…"
+msgstr "Revisar…"
 
 #: src/ui/access_review.rs
 msgid "SSH agent"
@@ -3679,6 +3769,11 @@ msgstr "senha do chaveiro"
 #, rust-format
 msgid "through SSH {host}"
 msgstr "via SSH {host}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{name} · Proposed changes"
+msgstr "{name} · Alterações propostas"
 
 #: src/ui/access_review.rs
 #, rust-format
@@ -3778,7 +3873,7 @@ msgstr "Código"
 msgid "Columns sent"
 msgstr "Colunas enviadas"
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
 msgid "Connection"
 msgstr "Conexão"
 
@@ -3814,7 +3909,7 @@ msgstr "Log"
 msgid "MCP (legacy)"
 msgstr "MCP (legado)"
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/propose_confirm.rs
 msgid "Masked"
 msgstr "Mascaradas"
 
@@ -3883,6 +3978,15 @@ msgstr "O acesso programático está desativado"
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
 msgid "Project"
 msgstr "Projeto"
+
+#: src/ui/agents.rs
+msgid "Proposals"
+msgstr "Propostas"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Proposals ({n})"
+msgstr "Propostas ({n})"
 
 #: src/ui/agents.rs
 msgid "Ran as"
@@ -3983,7 +4087,7 @@ msgstr[0] "{n} agente parado. O acesso agora está Desativado para {name}."
 msgstr[1] "{n} agentes parados. O acesso agora está Desativado para {name}."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
-#: src/ui/quick_open.rs src/ui/start.rs
+#: src/ui/propose_confirm.rs src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr "Tabelas"
 
@@ -5519,11 +5623,6 @@ msgid "The columns of {table} could not be read"
 msgstr "Não foi possível ler as colunas de {table}"
 
 #: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "The table's name {why}."
-msgstr "O nome da tabela não serve: {why}."
-
-#: src/ui/connect_dialog/agents.rs
 msgid "Timeout, seconds"
 msgstr "Tempo limite, em segundos"
 
@@ -5910,6 +6009,66 @@ msgid_plural "{n} failed"
 msgstr[0] "{n} falhou"
 msgstr[1] "{n} falharam"
 
+#: src/ui/connect_dialog/proposals.rs
+msgid "Add table"
+msgstr "Adicionar tabela"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Expires after, minutes"
+msgstr "Expira após, minutos"
+
+#: src/ui/connect_dialog/proposals.rs src/ui/propose_confirm.rs
+msgid "Let programs propose changes to these tables"
+msgstr "Permitir que programas proponham alterações nestas tabelas"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid ""
+"Programs only propose: you approve each change in the connection's Agents "
+"tab. Saving asks you to confirm these tables and limits, and turning this "
+"off takes them back at once."
+msgstr ""
+"Os programas apenas propõem: você aprova cada alteração na aba Agentes da "
+"conexão. Ao salvar, você confirma estas tabelas e limites, e desligar isto "
+"os retira na hora."
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Proposed changes"
+msgstr "Alterações propostas"
+
+#: src/ui/connect_dialog/proposals.rs src/ui/file_list.rs src/ui/notes.rs
+#: src/ui/queries.rs src/ui/settings/assistant.rs
+msgid "Remove"
+msgstr "Remover"
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid "Remove {table}"
+msgstr "Remover {table}"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Rows per proposal"
+msgstr "Linhas por proposta"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Table programs may propose changes to"
+msgstr "Tabela em que os programas podem propor alterações"
+
+#: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid ""
+"The file asks for {seconds} s: saved as it is unless the minutes are changed."
+msgstr ""
+"O arquivo pede {seconds} s: é salvo assim, a menos que os minutos sejam "
+"alterados."
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "Waiting at once"
+msgstr "Aguardando ao mesmo tempo"
+
+#: src/ui/connect_dialog/proposals.rs
+msgid "schema.table"
+msgstr "esquema.tabela"
+
 #: src/ui/connect_dialog/reading.rs
 msgid "All rows"
 msgstr "Todas as linhas"
@@ -6111,7 +6270,8 @@ msgid "Client key"
 msgstr "Chave do cliente"
 
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
+#: src/ui/workspace.rs
 msgid "Database"
 msgstr "Banco de dados"
 
@@ -6260,7 +6420,7 @@ msgid "Delete"
 msgstr "Excluir"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/picker.rs src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Ambiente"
 
@@ -8057,11 +8217,6 @@ msgstr "Mostrar no Finder"
 msgid "Show in folder"
 msgstr "Mostrar na pasta"
 
-#: src/ui/file_list.rs src/ui/notes.rs src/ui/queries.rs
-#: src/ui/settings/assistant.rs
-msgid "Remove"
-msgstr "Remover"
-
 #: src/ui/file_list.rs
 msgid "missing"
 msgstr "ausente"
@@ -8364,7 +8519,7 @@ msgstr ""
 "Executar novamente abre uma nova aba SQL e executa isto nos dados atuais. Os "
 "resultados nunca são armazenados, só a instrução."
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/proposals.rs
 msgid "Saved"
 msgstr "Salva"
 
@@ -8458,7 +8613,7 @@ msgstr "mantém as últimas {n}"
 msgid "last {n}"
 msgstr "últimas {n}"
 
-#: src/ui/history.rs
+#: src/ui/history.rs src/ui/propose_confirm.rs
 msgid "none"
 msgstr "nenhuma"
 
@@ -9154,6 +9309,13 @@ msgstr ""
 "O que os programas podem usar ainda está sendo lido. Compartilhe em um "
 "instante."
 
+#: src/ui/object_tabs.rs
+#, rust-format
+msgid "Agents ({n} waiting)"
+msgid_plural "Agents ({n} waiting)"
+msgstr[0] "Agentes ({n} aguardando)"
+msgstr[1] "Agentes ({n} aguardando)"
+
 #: src/ui/object_tabs.rs src/ui/sidebar.rs
 msgid "New SQL editor"
 msgstr "Novo editor SQL"
@@ -9429,7 +9591,7 @@ msgstr "A linha {row} já foi excluída."
 msgid "Save cancelled."
 msgstr "Salvamento cancelado."
 
-#: src/ui/pending_bar.rs
+#: src/ui/pending_bar.rs src/ui/proposals.rs
 msgid "Saving…"
 msgstr "Salvando…"
 
@@ -9800,8 +9962,8 @@ msgstr "conexões"
 msgid "default user"
 msgstr "usuário padrão"
 
-#: src/ui/picker.rs src/ui/row_panel.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/row_panel.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "delete"
 msgstr "excluir"
 
@@ -10049,7 +10211,7 @@ msgstr ""
 msgid "No costs, rows or times, nothing ran"
 msgstr "Sem custos, linhas ou tempos, nada foi executado"
 
-#: src/ui/plan_view.rs
+#: src/ui/plan_view.rs src/ui/proposals.rs
 msgid "Operation"
 msgstr "Operação"
 
@@ -10368,6 +10530,522 @@ msgstr "{scanned} de {all}"
 #, rust-format
 msgid "{times}× off"
 msgstr "erro de {times}×"
+
+#: src/ui/proposals.rs
+msgid "All proposals"
+msgstr "Todas as propostas"
+
+#: src/ui/proposals.rs
+msgid "Approve and save"
+msgstr "Aprovar e salvar"
+
+#: src/ui/proposals.rs
+msgid "Approve waits a moment after the review changes"
+msgstr "Aprovar espera um momento depois que a revisão muda"
+
+#: src/ui/proposals.rs
+msgid "As sent: a structured change"
+msgstr "Como enviado: uma alteração estruturada"
+
+#: src/ui/proposals.rs
+msgid "As sent: one statement"
+msgstr "Como enviado: uma instrução"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Change {n} row in {table}"
+msgid_plural "Change {n} rows in {table}"
+msgstr[0] "Alterar {n} linha em {table}"
+msgstr[1] "Alterar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+msgid "Checks the table is the one reviewed"
+msgstr "Verifica se a tabela é a revisada"
+
+#: src/ui/proposals.rs
+msgid "Committing…"
+msgstr "Confirmando…"
+
+#: src/ui/proposals.rs
+msgid "Committing… Nothing stops it now."
+msgstr "Confirmando… Nada a interrompe agora."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row"
+msgid_plural "Delete {n} rows"
+msgstr[0] "Excluir {n} linha"
+msgstr[1] "Excluir {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Delete {n} row from {table}"
+msgid_plural "Delete {n} rows from {table}"
+msgstr[0] "Excluir {n} linha de {table}"
+msgstr[1] "Excluir {n} linhas de {table}"
+
+#: src/ui/proposals.rs
+msgid ""
+"Each statement as Tabletist will send it, each placeholder with the value "
+"bound to it. Nothing is written into the SQL."
+msgstr ""
+"Cada instrução como o Tabletist vai enviá-la, cada marcador com o valor "
+"vinculado a ele. Nada é escrito dentro do SQL."
+
+#: src/ui/proposals.rs
+msgid "Engine"
+msgstr "Motor"
+
+#: src/ui/proposals.rs
+msgid ""
+"Every name and value is shown whole. A hidden character is written as "
+"\\u{…}, a backslash as \\\\, and a quote within quotes after a backslash; a "
+"name that is not plain letters is in double quotes."
+msgstr ""
+"Cada nome e valor aparece inteiro. Um caractere oculto é escrito como "
+"\\u{…}, uma barra invertida como \\\\, e uma aspa dentro de aspas vem depois "
+"de uma barra invertida; um nome que não é só de letras fica entre aspas "
+"duplas."
+
+#: src/ui/proposals.rs
+msgid ""
+"Exactly as the program sent it. It never runs: Tabletist reads the rows it "
+"finds and writes each by its key, below."
+msgstr ""
+"Exatamente como o programa a enviou. Ela nunca é executada: o Tabletist lê "
+"as linhas que ela encontra e grava cada uma pela sua chave, abaixo."
+
+#: src/ui/proposals.rs
+msgid "Expired"
+msgstr "Expirada"
+
+#: src/ui/proposals.rs
+msgid "Expired before it was saved. Nothing was written."
+msgstr "Expirou antes de ser salva. Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Finds no row with a key it inserts"
+msgstr "Confirma que nenhuma linha tem uma chave que ele insere"
+
+#: src/ui/proposals.rs
+msgid "From"
+msgstr "De"
+
+#: src/ui/proposals.rs
+msgid "Holds the table"
+msgstr "Bloqueia a tabela"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "I have checked the {n} row above"
+msgid_plural "I have checked the {n} rows above"
+msgstr[0] "Conferi a {n} linha acima"
+msgstr[1] "Conferi as {n} linhas acima"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row"
+msgid_plural "Insert {n} rows"
+msgstr[0] "Inserir {n} linha"
+msgstr[1] "Inserir {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Insert {n} row into {table}"
+msgid_plural "Insert {n} rows into {table}"
+msgstr[0] "Inserir {n} linha em {table}"
+msgstr[1] "Inserir {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+msgid "It expired before it was approved."
+msgstr "Expirou antes de ser aprovada."
+
+#: src/ui/proposals.rs
+msgid "It was revoked: what programs may do here changed."
+msgstr "Foi revogada: mudou o que os programas podem fazer aqui."
+
+#: src/ui/proposals.rs
+msgid "Its rows and statements are no longer kept: only what came of it."
+msgstr "Suas linhas e instruções não são mais guardadas: só o resultado."
+
+#: src/ui/proposals.rs
+msgid "May have been saved"
+msgstr "Pode ter sido salva"
+
+#: src/ui/proposals.rs
+msgid ""
+"No answer came to COMMIT: the change may have been written. Tabletist does "
+"not send it again. Read the table to know."
+msgstr ""
+"Não veio resposta ao COMMIT: a alteração pode ter sido gravada. O Tabletist "
+"não a envia de novo. Leia a tabela para saber."
+
+#: src/ui/proposals.rs
+msgid "No proposed changes"
+msgstr "Nenhuma alteração proposta"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Not saved ({code}). Nothing was written."
+msgstr "Não salva ({code}). Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Not saved: changed since"
+msgstr "Não salva: mudou desde então"
+
+#: src/ui/proposals.rs
+msgid "Not saved: failed"
+msgstr "Não salva: falhou"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Not saved: the rows or the table changed since the review ({code}). "
+"Everything was rolled back. Nothing overwrites what changed: the program can "
+"propose it again."
+msgstr ""
+"Não salva: as linhas ou a tabela mudaram desde a revisão ({code}). Tudo foi "
+"revertido. Nada sobrescreve o que mudou: o programa pode propor de novo."
+
+#: src/ui/proposals.rs
+msgid ""
+"Nothing of it is written now. The program can check its outcome, or propose "
+"it again."
+msgstr ""
+"Nada disso é gravado agora. O programa pode verificar o resultado ou propor "
+"de novo."
+
+#: src/ui/proposals.rs
+msgid "Opens the transaction"
+msgstr "Abre a transação"
+
+#: src/ui/proposals.rs
+msgid "Reading the proposal…"
+msgstr "Lendo a proposta…"
+
+#: src/ui/proposals.rs
+msgid "Reads the row back, to compare"
+msgstr "Lê a linha de volta, para comparar"
+
+#: src/ui/proposals.rs
+msgid "Reads the rows again, to compare"
+msgstr "Lê as linhas de novo, para comparar"
+
+#: src/ui/proposals.rs
+msgid "Reason, in the program's words"
+msgstr "Motivo, nas palavras do programa"
+
+#: src/ui/proposals.rs
+msgid "Reject"
+msgstr "Rejeitar"
+
+#: src/ui/proposals.rs
+msgid "Rejected"
+msgstr "Rejeitada"
+
+#: src/ui/proposals.rs
+msgid "Rejected. Nothing was written."
+msgstr "Rejeitada. Nada foi gravado."
+
+#: src/ui/proposals.rs
+msgid "Revoked"
+msgstr "Revogada"
+
+#: src/ui/proposals.rs
+msgid ""
+"Revoked: what programs may do on this connection changed. Nothing was "
+"written."
+msgstr ""
+"Revogada: mudou o que os programas podem fazer nesta conexão. Nada foi "
+"gravado."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, deleted"
+msgstr "Linha {n}, excluída"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, inserted"
+msgstr "Linha {n}, inserida"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Row {n}, updated"
+msgstr "Linha {n}, atualizada"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Rows: {n} row, before and after"
+msgid_plural "Rows: {n} rows, before and after"
+msgstr[0] "Linhas: {n} linha, antes e depois"
+msgstr[1] "Linhas: {n} linhas, antes e depois"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Saved: {n} row written."
+msgid_plural "Saved: {n} rows written."
+msgstr[0] "Salva: {n} linha gravada."
+msgstr[1] "Salva: {n} linhas gravadas."
+
+#: src/ui/proposals.rs
+msgid ""
+"Saving… It can still be stopped before it commits, by turning programmatic "
+"access off."
+msgstr ""
+"Salvando… Ainda pode ser interrompida antes de confirmar, desligando o "
+"acesso programático."
+
+#: src/ui/proposals.rs src/ui/sidebar.rs
+msgid "Schema"
+msgstr "Esquema"
+
+#: src/ui/proposals.rs
+msgid "Sent by a program through the command line."
+msgstr "Enviada por um programa pela linha de comando."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”, in "
+"the project “{project}”: Tabletist cannot check either."
+msgstr ""
+"Enviada por um programa pela linha de comando. Ele se chama “{agent}”, no "
+"projeto “{project}”: o Tabletist não pode verificar nenhum dos dois."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid ""
+"Sent by a program through the command line. It calls itself “{agent}”: "
+"Tabletist cannot check this."
+msgstr ""
+"Enviada por um programa pela linha de comando. Ele se chama “{agent}”: o "
+"Tabletist não pode verificar isso."
+
+#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
+msgid "Status"
+msgstr "Status"
+
+#: src/ui/proposals.rs
+msgid "This proposal can no longer be answered as shown."
+msgstr "Esta proposta não pode mais ser respondida como mostrada."
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept"
+msgstr "Esta proposta não é mais guardada"
+
+#: src/ui/proposals.rs
+msgid "This proposal is no longer kept."
+msgstr "Esta proposta não é mais guardada."
+
+#: src/ui/proposals.rs
+msgid "Tick the box first"
+msgstr "Marque a caixa primeiro"
+
+#: src/ui/proposals.rs
+msgid "Too many writes are under way. Approve it again in a moment."
+msgstr "Há gravações demais em andamento. Aprove de novo em um momento."
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row"
+msgid_plural "Update {n} rows"
+msgstr[0] "Atualizar {n} linha"
+msgstr[1] "Atualizar {n} linhas"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Update {n} row in {table}"
+msgid_plural "Update {n} rows in {table}"
+msgstr[0] "Atualizar {n} linha em {table}"
+msgstr[1] "Atualizar {n} linhas em {table}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Value {n}: {value}, for {columns}"
+msgstr "Valor {n}: {value}, para {columns}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "Waits for you · {n} min left"
+msgid_plural "Waits for you · {n} min left"
+msgstr[0] "Aguarda você · falta {n} min"
+msgstr[1] "Aguarda você · faltam {n} min"
+
+#: src/ui/proposals.rs
+msgid "What will run, in one transaction"
+msgstr "O que será executado, em uma transação"
+
+#: src/ui/proposals.rs
+msgid ""
+"When a program proposes a change with tabletist propose, it waits here for "
+"you. Nothing is written until you approve it here."
+msgstr ""
+"Quando um programa propõe uma alteração com tabletist propose, ela aguarda "
+"você aqui. Nada é gravado até você aprová-la aqui."
+
+#: src/ui/proposals.rs
+msgid "Where it writes"
+msgstr "Onde grava"
+
+#: src/ui/proposals.rs
+msgid "Writes a row"
+msgstr "Grava uma linha"
+
+#: src/ui/proposals.rs
+msgid "Writes as"
+msgstr "Grava como"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "a new row: {values}"
+msgstr "uma nova linha: {values}"
+
+#: src/ui/proposals.rs
+msgid "the file's owner (SQLite has no roles)"
+msgstr "o dono do arquivo (o SQLite não tem papéis)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, deleted"
+msgstr "a linha em que {key}, excluir"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "the row where {key}, set {changes}"
+msgstr "a linha em que {key}, definir {changes}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column} (key)"
+msgstr "{column} (chave)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {after}  (new)"
+msgstr "{column}:  {after}  (novo)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  (deleted)"
+msgstr "{column}:  {before}  (excluído)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {before}  →  changes to  {after}"
+msgstr "{column}:  {before}  →  passa a  {after}"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{column}:  {value}  (unchanged)"
+msgstr "{column}:  {value}  (sem alteração)"
+
+#: src/ui/proposals.rs
+#, rust-format
+msgid "{n} value changes."
+msgid_plural "{n} values change."
+msgstr[0] "{n} valor muda."
+msgstr[1] "{n} valores mudam."
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, "
+"each expiring after {seconds} s"
+msgstr ""
+"No máximo {rows} linhas e {bytes} bytes por proposta, {pending} aguardando "
+"ao mesmo tempo, cada uma expirando após {seconds} s"
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {size} KB a proposal, {pending} waiting at once, "
+"each expiring after {minutes} min"
+msgstr ""
+"No máximo {rows} linhas e {size} KB por proposta, {pending} aguardando ao "
+"mesmo tempo, cada uma expirando após {minutes} min"
+
+#: src/ui/propose_confirm.rs
+msgid "Hidden"
+msgstr "Ocultas"
+
+#: src/ui/propose_confirm.rs
+msgid "Let programs propose"
+msgstr "Permitir que proponham"
+
+#: src/ui/propose_confirm.rs
+msgid "Limits"
+msgstr "Limites"
+
+#: src/ui/propose_confirm.rs
+msgid "No: the connection is read-only"
+msgstr "Não: a conexão é somente leitura"
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Programs may not read this connection with your approval, so they cannot "
+"propose changes to it."
+msgstr ""
+"Os programas não têm sua aprovação para ler esta conexão, então não podem "
+"propor alterações nela."
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"Programs may then propose changes to {name}. Nothing is written until you "
+"approve each one in its Agents tab; programs never write by themselves."
+msgstr ""
+"Os programas poderão então propor alterações em {name}. Nada é gravado até "
+"você aprovar cada uma na aba Agentes; os programas nunca gravam sozinhos."
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"Proposed changes need the system keyring, which did not answer at the start. "
+"Nothing is kept."
+msgstr ""
+"Alterações propostas precisam do chaveiro do sistema, que não respondeu na "
+"abertura. Nada é mantido."
+
+#: src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr "Alcança"
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"This connection is read-only or labelled production: programs cannot propose "
+"changes to it."
+msgstr ""
+"Esta conexão é somente leitura ou marcada como produção: os programas não "
+"podem propor alterações nela."
+
+#: src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+"O que isto vincula mudou desde que foi mostrado, e nada foi mantido. Isto é "
+"como está agora."
+
+#: src/ui/propose_confirm.rs
+msgid "Writable"
+msgstr "Gravável"
+
+#: src/ui/propose_confirm.rs
+msgid "Yes: the connection is not read-only"
+msgstr "Sim: a conexão não é somente leitura"
+
+#: src/ui/propose_confirm.rs src/ui/sql_complete.rs
+msgid "insert"
+msgstr "inserir"
+
+#: src/ui/propose_confirm.rs
+msgid "update"
+msgstr "atualizar"
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid "{table}: {operations}"
+msgstr "{table}: {operations}"
 
 #: src/ui/queries.rs
 msgid ""
@@ -12995,10 +13673,6 @@ msgstr "Redefinir opção"
 msgid "Set for each connection"
 msgstr "Definido em cada conexão"
 
-#: src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr "Status"
-
 #: src/ui/settings/terminal.rs
 #, rust-format
 msgid "System ({zone})"
@@ -13807,10 +14481,6 @@ msgid "SQL Editor"
 msgstr "Editor SQL"
 
 #: src/ui/sidebar.rs
-msgid "Schema"
-msgstr "Esquema"
-
-#: src/ui/sidebar.rs
 msgid "Server off"
 msgstr "Servidor desativado"
 
@@ -13849,6 +14519,13 @@ msgid_plural "{name}, {n} tables"
 msgstr[0] "{name}, {n} tabela"
 msgstr[1] "{name}, {n} tabelas"
 
+#: src/ui/sidebar.rs
+#, rust-format
+msgid "{n} waiting"
+msgid_plural "{n} waiting"
+msgstr[0] "{n} aguardando"
+msgstr[1] "{n} aguardando"
+
 #: src/ui/sql_complete.rs
 msgid "Completions"
 msgstr "Sugestões"
@@ -13865,10 +14542,6 @@ msgstr "coluna"
 #: src/ui/sql_complete.rs src/ui/workspace.rs
 msgid "complete"
 msgstr "completar"
-
-#: src/ui/sql_complete.rs
-msgid "insert"
-msgstr "inserir"
 
 #: src/ui/sql_complete.rs
 msgid "keyword"

@@ -25,18 +25,20 @@ pub mod attach;
 pub mod export;
 mod history;
 pub mod library;
+mod proposals;
 mod redis;
 mod stored;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, CliTested, LOG_PAGE, LeftOut, NotesById,
-    Offering, Operation, agent_names, agentable, offering, reach_attachments,
+    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_PAGE, LeftOut,
+    NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
     reach_attachments_within, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
+pub use proposals::NotApproved;
 pub use redis::{RedisAnswer, RedisAsk};
 pub use stored::{StoredCommand, StoredEvent};
 pub use updates::{UpdatesCommand, UpdatesEvent};

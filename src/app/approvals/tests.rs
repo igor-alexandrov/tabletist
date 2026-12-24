@@ -539,3 +539,127 @@ fn the_same_lowering_asked_again_is_queued_once() {
     assert!(app.approvals.queued.is_empty());
     assert_eq!(app.backend.sent.len(), sent, "nothing more sent");
 }
+
+/// A writable dev connection whose files ask to let programs propose
+/// updates to `main.orders`, Read approved.
+fn proposing_shop(app: &mut App) -> crate::connections::ConnectionId {
+    let mut saved = crate::testing::fixture_connection();
+    saved.name = "Shop".into();
+    saved.read_only = Some(false);
+    saved.agents.access = AgentAccess::Read;
+    saved.agents.proposals = Some(orders());
+    let id = saved.id.clone();
+    app.connections.upsert(saved);
+    app.settings.mcp_enabled = true;
+    app.check_agents();
+    id
+}
+
+fn orders() -> crate::proposals::Proposals {
+    crate::proposals::Proposals {
+        tables: vec![crate::proposals::AllowedTable {
+            table: "main.orders".parse().unwrap(),
+            operations: vec![crate::proposals::Operation::Update],
+        }],
+        limits: crate::proposals::Limits::default(),
+    }
+}
+
+fn proposals_served(
+    app: &App,
+    id: &crate::connections::ConnectionId,
+) -> Option<crate::proposals::Proposals> {
+    let (shown, _) = app.agents_connections();
+    shown
+        .into_iter()
+        .find(|saved| saved.id == *id)
+        .and_then(|saved| saved.agents.proposals)
+}
+
+fn propose_edit(app: &App, id: &crate::connections::ConnectionId) -> crate::approvals::Edit {
+    let granted = app.approvals.record.connections[&id.0].clone();
+    crate::approvals::Edit::Propose {
+        connection: id.0.clone(),
+        grant: Box::new(crate::approvals::ProposeGrant {
+            target: granted.target,
+            guards: granted.guards,
+            environment: crate::env::Environment::Dev,
+            writable: true,
+            proposals: orders(),
+            approved_ms: 0,
+        }),
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn proposals_are_served_only_from_an_anchored_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on(dir.path(), MemoryAnchor::default());
+    let id = proposing_shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    // Keep approved Read; the files ask for proposals, and nothing grants
+    // them.
+    assert!(app.approvals.record.proposals.is_empty());
+    assert_eq!(proposals_served(&app, &id), None);
+    let edit = propose_edit(&app, &id);
+    app.approve(vec![edit], Vec::new());
+    assert_eq!(
+        app.approvals.authority(),
+        crate::approvals::Authority::Anchored
+    );
+    assert_eq!(proposals_served(&app, &id), Some(orders()));
+    // The files no longer ask: none, and the record lowered.
+    let mut saved = app.connections.get(&id).unwrap().clone();
+    saved.agents.proposals = None;
+    app.connections.upsert(saved.clone());
+    app.check_agents();
+    assert_eq!(proposals_served(&app, &id), None);
+    assert!(app.approvals.record.proposals.is_empty());
+    // Asking again is not given back.
+    saved.agents.proposals = Some(orders());
+    app.connections.upsert(saved);
+    app.check_agents();
+    assert_eq!(proposals_served(&app, &id), None);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn without_a_keyring_a_proposal_grant_kept_for_the_session_serves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    anchor
+        .refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut app = app_on(dir.path(), anchor);
+    let id = proposing_shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    let edit = propose_edit(&app, &id);
+    app.approve(vec![edit], Vec::new());
+    // In memory for this session, as every keep is without a keyring, and
+    // still no authority for a proposal.
+    assert!(app.approvals.record.proposals.contains_key(&id.0));
+    assert_eq!(
+        app.approvals.authority(),
+        crate::approvals::Authority::SessionOnly
+    );
+    assert_eq!(proposals_served(&app, &id), None);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_proposal_grant_being_written_serves_nothing_until_it_lasts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut anchor = MemoryAnchor::default();
+    let mut app = app_on(dir.path(), anchor.clone());
+    let id = proposing_shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    // The keyring answers late from here on.
+    app.backend.anchor = None;
+    let edit = propose_edit(&app, &id);
+    app.approve(vec![edit], Vec::new());
+    assert!(app.approvals.record.proposals.is_empty());
+    assert_eq!(proposals_served(&app, &id), None);
+    answer_late(&mut app, &mut anchor);
+    assert_eq!(proposals_served(&app, &id), Some(orders()));
+}

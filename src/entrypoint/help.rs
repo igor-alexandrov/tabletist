@@ -66,6 +66,33 @@ Examples:
   tabletist run \"Bookshop · dev\" monthly_revenue --params-json '{\"month\": \"2026-12-01\"}' --format json
   tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json";
 
+pub const PROPOSE_EXAMPLES: &str = "A proposal changes one table: keyed changes (up to 100 \
+inserts, updates and deletes, each row named by its primary key; an insert names every \
+column), or one INSERT … VALUES, UPDATE … SET … WHERE or DELETE … WHERE whose values are \
+placeholders ($1, $2 on PostgreSQL; ? on MySQL, MariaDB and SQLite) or NULL. Tabletist reads \
+the rows as they are now and keeps the proposal for the person, who approves or rejects it in \
+the app: nothing is written before that, and no command approves it. The statement itself \
+never runs: the rows it finds are written one by one, by their keys. Only a table the \
+connection lets programs propose each operation on, with an integer key, can be proposed; \
+values are written to and compared with integer and text columns. `tabletist proposal ID` \
+says where it stands later. --params puts the values in the process list; a JSON proposal \
+read with --json-stdin keeps them out of it. Proposals as JSON:
+
+  {\"reason\": \"Clear the phone of closed orders\",
+   \"changes\": [{\"op\": \"update\", \"table\": \"orders\",
+                \"key\": {\"id\": 12}, \"set\": {\"phone\": null}},
+               {\"op\": \"update\", \"table\": \"orders\",
+                \"key\": {\"id\": 4}, \"set\": {\"phone\": null}}]}
+
+  {\"reason\": \"Drop the phones of a customer's early orders\",
+   \"sql\": \"UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?\",
+   \"params\": [5, 12]}
+
+Examples:
+  tabletist propose \"Bookshop · dev\" --json-stdin < proposal.json
+  tabletist propose \"Bookshop · dev\" --sql-stdin --reason \"Drop early phones\" --params '[5, 12]' < change.sql
+  tabletist proposal prop_0123456789abcdef0123456789abcdef --format json";
+
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \
 settings and asks the running Tabletist how many connections you may use. Exit codes: 0 \
 ready, 3 Tabletist unavailable (not running, or programmatic access off), 4 no connection \

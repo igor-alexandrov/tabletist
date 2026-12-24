@@ -65,6 +65,29 @@ pub struct State {
     pub(crate) after: Vec<(Edit, After)>,
 }
 
+impl State {
+    /// Where the record in force comes from, for proposals: anchored only
+    /// where it was read, verified by the keyring's anchor at the start,
+    /// and its anchor is known now. A session without a keyring keeps what
+    /// the person approves in memory, and that grants no proposal; what is
+    /// being written is not in the record until its write lasts.
+    /// Whether an approval is being written, or waits to be.
+    pub(crate) fn writing(&self) -> bool {
+        self.asked.is_some() || !self.queued.is_empty()
+    }
+
+    pub fn authority(&self) -> crate::approvals::Authority {
+        use crate::approvals::Authority;
+        match (self.loaded, &self.why, self.session_only, &self.seen) {
+            (true, None, false, Some(_)) => Authority::Anchored,
+            (true, _, true, _) => Authority::SessionOnly,
+            (false, _, _, _) | (true, Some(_), false, _) | (true, None, false, None) => {
+                Authority::Unverified
+            }
+        }
+    }
+}
+
 /// What the app does once an edit's write lasted.
 #[derive(Debug, Clone)]
 pub(crate) enum After {
@@ -232,7 +255,10 @@ impl App {
             StoredEvent::Approved { asked, approved } => {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
+                    let lasted = approved.failure.is_none();
                     self.approvals_written(*approved);
+                    self.proposals_write_answered(lasted);
+                    self.confirm_proposals_after_write();
                 }
             }
             StoredEvent::Library { asked, result } => self.library_read(asked, result),
