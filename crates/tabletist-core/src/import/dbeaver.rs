@@ -400,11 +400,10 @@ struct Tls {
     mariadb: bool,
     mode: Option<TlsMode>,
     /// TLS turned on with no mode: verify-full, as pgJDBC takes `ssl=true`
-    /// and MariaDB's driver `useSsl=true`, unless told not to validate.
+    /// and MariaDB's driver `useSsl=true`.
     ssl_on: bool,
+    /// MariaDB's `trustServerCertificate`: TLS turned on checks nothing.
     no_validation: bool,
-    /// pgJDBC's validating factory named, which stands over the other.
-    validating: bool,
     /// The least a pgJDBC mode asks for that pgJDBC itself passes over: one
     /// replaced, or not spelled `sslmode`.
     floor: Option<TlsMode>,
@@ -442,20 +441,20 @@ impl Tls {
         self.ca_left = Some((Why::Requirement(key.to_owned()), Note::InlineCertificate));
     }
 
-    /// pgJDBC's TLS factory, named by `key`, which decides what is checked
-    /// whatever the mode says. Only its default and its non-validating one
-    /// are taken: another may check more, or against certificates Tabletist
-    /// does not have (`SingleCertValidatingFactory`'s one certificate,
-    /// `DefaultJavaSSLFactory`'s Java trust store), so it is refused.
-    fn factory(&mut self, key: &str, class: &str) -> Result<(), Why> {
+    /// Refuses a pgJDBC TLS factory, named by `key`, other than its default
+    /// and its non-validating one: another may check more than the mode
+    /// says, or against certificates Tabletist does not have
+    /// (`SingleCertValidatingFactory`'s one certificate,
+    /// `DefaultJavaSSLFactory`'s Java trust store). Neither of the two
+    /// lowers the mode: `ssl=true` still checks the server's name with the
+    /// non-validating one, which Tabletist does only with the certificate.
+    fn known_factory(key: &str, class: &str) -> Result<(), Why> {
         match class.trim() {
-            "org.postgresql.ssl.LibPQFactory" | "org.postgresql.ssl.jdbc4.LibPQFactory" => {
-                self.validating = true;
-            }
-            "org.postgresql.ssl.NonValidatingFactory" => self.no_validation = true,
-            _ => return Err(Why::Requirement(key.to_owned())),
+            "org.postgresql.ssl.LibPQFactory"
+            | "org.postgresql.ssl.jdbc4.LibPQFactory"
+            | "org.postgresql.ssl.NonValidatingFactory" => Ok(()),
+            _ => Err(Why::Requirement(key.to_owned())),
         }
-        Ok(())
     }
 
     /// `postgre_ssl`: DBeaver gives pgJDBC `ssl=true`, and the mode and the
@@ -474,7 +473,7 @@ impl Tls {
             }
         }
         if let Some(class) = field("sslFactory") {
-            self.factory("sslFactory", &class)?;
+            Self::known_factory("sslFactory", &class)?;
         }
         self.certificates(properties, notes);
         Ok(())
@@ -587,7 +586,7 @@ impl Tls {
                 return Err(Why::Service(value.to_owned()));
             }
             "sslfactory" if self.postgres && !value.trim().is_empty() => {
-                self.factory(key, value)?
+                Self::known_factory(key, value)?
             }
             // Another way to the server than its address: pgJDBC's and
             // Connector/J's own sockets, and Connector/J's proxy. What they
@@ -645,7 +644,7 @@ impl Tls {
     fn asked(&self) -> TlsMode {
         let mut mode = self.mode;
         if self.ssl_on && mode.is_none() {
-            mode = Some(if self.no_validation && !self.validating {
+            mode = Some(if self.no_validation {
                 TlsMode::Require
             } else {
                 TlsMode::VerifyFull
@@ -868,10 +867,11 @@ mod tests {
         // pgJDBC's ssl=true alone verifies fully.
         let found = one(r#"{"host": "h", "properties": {"ssl": "true"}}"#).unwrap();
         assert_eq!(found.spec.tls, TlsMode::VerifyFull);
+        // With its non-validating factory it still checks the name.
         let found = one(r#"{"host": "h", "properties": {"ssl": "true",
                 "sslfactory": "org.postgresql.ssl.NonValidatingFactory"}}"#)
         .unwrap();
-        assert_eq!(found.spec.tls, TlsMode::Require);
+        assert_eq!(found.spec.tls, TlsMode::VerifyFull);
         // The handler requires, the property asks less: the handler stands.
         let found = one(r#"{"host": "h", "properties": {"sslmode": "disable"},
                 "handlers": {"postgre_ssl": {"enabled": true, "properties": {}}}}"#)
@@ -1002,7 +1002,7 @@ mod tests {
                 "postgresql",
                 r#"{"sslFactory": "org.postgresql.ssl.NonValidatingFactory"}"#
             ),
-            TlsMode::Require
+            TlsMode::VerifyFull
         );
         // The older name of the CA certificate's path.
         let found = handled(
@@ -1303,7 +1303,6 @@ mod tests {
                 .tls
         };
         let loose = "org.postgresql.ssl.NonValidatingFactory";
-        let default = "org.postgresql.ssl.LibPQFactory";
         // Another driver's names, and its own spelled otherwise.
         for query in [
             "ssl=true&trustServerCertificate=true".to_owned(),
@@ -1314,20 +1313,11 @@ mod tests {
             assert_eq!(tls(&query, "{}"), TlsMode::VerifyFull, "{query}");
         }
         assert_eq!(tls("useSSL=false", "{}"), TlsMode::Prefer);
-        // The URL's factory is the one used.
+        // The URL's factory is the one used: one it replaces is not looked at.
+        let other = r#"{"sslfactory": "com.example.Other"}"#;
         assert_eq!(
-            tls(
-                &format!("ssl=true&sslfactory={default}"),
-                &format!(r#"{{"sslfactory": "{loose}"}}"#)
-            ),
+            tls(&format!("ssl=true&sslfactory={loose}"), other),
             TlsMode::VerifyFull
-        );
-        assert_eq!(
-            tls(
-                &format!("ssl=true&sslfactory=com.example.Other&sslfactory={loose}"),
-                "{}"
-            ),
-            TlsMode::Require
         );
         // A mode replaced is kept where it is stricter, and not read where
         // it is none.
@@ -1346,6 +1336,58 @@ mod tests {
             .unwrap_err(),
             Why::Requirement("sslhostnameverifier".into())
         );
+    }
+
+    #[test]
+    fn the_non_validating_factory_leaves_pgjdbcs_mode_as_it_is() {
+        let class = "org.postgresql.ssl.NonValidatingFactory";
+        for (ssl, mode, expected) in [
+            // Verify-full, which checks the name whatever the factory.
+            ("true", None, TlsMode::VerifyFull),
+            ("", None, TlsMode::VerifyFull),
+            // A mode named is the mode, with or without `ssl`.
+            ("true", Some("require"), TlsMode::Require),
+            ("", Some("prefer"), TlsMode::Prefer),
+            ("false", Some("require"), TlsMode::Require),
+            ("true", Some("verify-full"), TlsMode::VerifyFull),
+            ("false", None, TlsMode::Prefer),
+        ] {
+            let query = mode.map_or(String::new(), |mode| format!("&sslmode={mode}"));
+            let field = mode.map_or(String::new(), |mode| format!(r#", "sslmode": "{mode}""#));
+            let factory = format!(r#"{{"sslfactory": "{class}"}}"#);
+            let url = format!("jdbc:postgresql://db/shop?ssl={ssl}{query}");
+            for (place, found) in [
+                (
+                    "the URL",
+                    by_url(&format!("{url}&sslfactory={class}"), "{}"),
+                ),
+                ("both", by_url(&url, &factory)),
+                (
+                    "the properties",
+                    one(&format!(
+                        r#"{{"host": "h", "properties":
+                            {{"ssl": "{ssl}", "sslfactory": "{class}"{field}}}}}"#
+                    )),
+                ),
+            ] {
+                assert_eq!(
+                    found.unwrap().spec.tls,
+                    expected,
+                    "{place}: ssl={ssl} {mode:?}"
+                );
+            }
+        }
+        // DBeaver's handler turns `ssl` on, and may name the mode.
+        for (mode, expected) in [
+            ("", TlsMode::VerifyFull),
+            (r#", "sslMode": "require""#, TlsMode::Require),
+        ] {
+            let found = handled(
+                "postgresql",
+                &format!(r#"{{"sslFactory": "{class}"{mode}}}"#),
+            );
+            assert_eq!(found.unwrap().spec.tls, expected, "{mode}");
+        }
     }
 
     #[test]

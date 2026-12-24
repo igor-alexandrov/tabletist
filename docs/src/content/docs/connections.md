@@ -137,6 +137,13 @@ imported**:
 
 When a file names a TLS mode in two places, the stricter one is kept.
 
+A PostgreSQL connection of DBeaver's that turns TLS on without naming a
+mode is imported as `verify-full`, also with `NonValidatingFactory`. With
+that factory the PostgreSQL driver still checks the server's host name but
+not its certificate; Tabletist checks a host name only together with the
+certificate, so it checks both. A mode the entry names, such as
+`sslmode=require`, is kept.
+
 Tabletist reads a PostgreSQL URL of DBeaver's as the PostgreSQL driver
 does:
 
