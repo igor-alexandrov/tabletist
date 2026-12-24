@@ -28,13 +28,13 @@ const NOW: i64 = 1_793_092_320;
 /// A release far newer than this version, as the fake server gives it.
 fn offer() -> Offer {
     let json = crate::fixtures::RELEASE
-        .replace("v0.4.0", "v99.0.0")
-        .replace("0.4.0", "99.0.0");
+        .replace("v0.4.0", "v9999.12.1")
+        .replace("0.4.0", "9999.12.1");
     let latest: Latest = serde_json::from_str(&json).unwrap();
     let mut offer = release::offer(&latest, Os::current(), Some(Kind::Portable));
     offer
         .download
-        .get_or_insert(("tabletist-v99.0.0.tar.gz".into(), 31_200_000));
+        .get_or_insert(("tabletist-v9999.12.1.tar.gz".into(), 31_200_000));
     offer
 }
 
@@ -265,8 +265,8 @@ fn an_update_available_shows_its_notes_and_a_dot_on_updates() {
         harness.app.updates.seen.offer = Some(offer());
         // The terminal look's block says it as its board does.
         let title = match look.terminal {
-            true => "99.0.0 available",
-            false => "Tabletist 99.0.0 is available",
+            true => "9999.12.1 available",
+            false => "Tabletist 9999.12.1 is available",
         };
         assert!(harness.has(title), "{}", look.name);
         assert!(harness.has(dot), "{}", look.name);
@@ -320,12 +320,15 @@ fn release_notes_on_github_opens_the_page_and_skip_stops_offering_it() {
     harness.settle();
     assert_eq!(
         harness.opened.as_deref(),
-        Some("https://github.com/igor-alexandrov/tabletist/releases/tag/v99.0.0")
+        Some("https://github.com/igor-alexandrov/tabletist/releases/tag/v9999.12.1")
     );
     harness.click("Skip this version");
     harness.settle();
-    assert_eq!(harness.app.settings.update_skip.as_deref(), Some("99.0.0"));
-    assert!(!harness.has("Tabletist 99.0.0 is available"));
+    assert_eq!(
+        harness.app.settings.update_skip.as_deref(),
+        Some("9999.12.1")
+    );
+    assert!(!harness.has("Tabletist 9999.12.1 is available"));
     assert!(!harness.has("Update available"));
 }
 
@@ -338,7 +341,7 @@ fn a_release_with_no_build_here_offers_its_page_only() {
         offer.download = None;
         harness.app.updates.seen.offer = Some(offer);
         on_the_pane(&mut harness);
-        let said_here = said(&look, "99.0.0 has no build for this computer yet");
+        let said_here = said(&look, "9999.12.1 has no build for this computer yet");
         assert!(harness.has(&said_here), "{}", look.name);
     }
 }
@@ -354,7 +357,7 @@ fn a_copy_something_else_installed_says_what_updates_it_and_copies_the_command()
         harness.app.updates.seen.offer = Some(offer());
         on_the_pane(&mut harness);
         assert!(
-            harness.has(&said(&look, "99.0.0 is available")),
+            harness.has(&said(&look, "9999.12.1 is available")),
             "{}",
             look.name
         );
@@ -468,8 +471,8 @@ fn the_terminal_keys_check_show_the_notes_and_skip() {
     // The block's keys, as the keymap writes them: `U` where this copy
     // downloads, which Windows does not.
     let keys = match crate::update::DOWNLOADS {
-        true => "U update now  n release notes  S skip 99.0.0",
-        false => "n release notes  S skip 99.0.0",
+        true => "U update now  n release notes  S skip 9999.12.1",
+        false => "n release notes  S skip 9999.12.1",
     };
     assert!(harness.has(keys));
     crate::ui::tests::type_key(&mut harness, Key::N, "n");
@@ -481,7 +484,10 @@ fn the_terminal_keys_check_show_the_notes_and_skip() {
         .any(|sent| matches!(sent, Command::Updates(UpdatesCommand::ShowNotes { .. })));
     assert!(shown);
     capital(&mut harness, Key::S);
-    assert_eq!(harness.app.settings.update_skip.as_deref(), Some("99.0.0"));
+    assert_eq!(
+        harness.app.settings.update_skip.as_deref(),
+        Some("9999.12.1")
+    );
     // Off this pane, `n` is the history's, and `c` nothing.
     harness.press(Key::H, Modifiers::CTRL);
     harness.settle();
@@ -505,17 +511,17 @@ fn update_on_the_prompt_shows_the_pane_and_checks() {
 fn the_status_line_tells_of_a_version_for_eight_seconds() {
     let mut harness = harness(Look::omarchy());
     let _tab = harness.connect_fake();
-    harness.app.update_announcement = Some("99.0.0".into());
+    harness.app.update_announcement = Some("9999.12.1".into());
     let ctx = harness.ctx.clone();
     harness.app.say_updates(&ctx);
     assert_eq!(
         crate::ui::toast::said(&harness.ctx).as_deref(),
-        Some("99.0.0 available · :update")
+        Some("9999.12.1 available · :update")
     );
     // macOS and Windows say nothing of it but the dot.
     let mut mac = Harness::new();
     mac.set_look(Look::macos());
-    mac.app.update_announcement = Some("99.0.0".into());
+    mac.app.update_announcement = Some("9999.12.1".into());
     let ctx = mac.ctx.clone();
     mac.app.say_updates(&ctx);
     assert_eq!(crate::ui::toast::said(&mac.ctx), None);
@@ -537,18 +543,18 @@ fn the_status_line_names_the_key_the_keymap_holds() {
             "{:?}",
             harness.app.settings_file.invalid
         );
-        harness.app.update_announcement = Some("99.0.0".into());
+        harness.app.update_announcement = Some("9999.12.1".into());
         let ctx = harness.ctx.clone();
         harness.app.say_updates(&ctx);
         crate::ui::toast::said(&harness.ctx)
     };
     assert_eq!(
         said("[keys.window]\n\":upd\" = \"check_for_updates\"\n").as_deref(),
-        Some("99.0.0 available · :upd")
+        Some("9999.12.1 available · :upd")
     );
     assert_eq!(
         said("[keys.unbind]\nwindow = [\":update\"]\n").as_deref(),
-        Some("99.0.0 available")
+        Some("9999.12.1 available")
     );
 }
 
@@ -678,7 +684,7 @@ fn a_failed_check_asked_for_is_shown_over_a_version_found_before() {
 
 // The download and the restart.
 
-/// A harness offered 99.0.0, which this copy installs itself.
+/// A harness offered 9999.12.1, which this copy installs itself.
 fn installs(look: Look) -> Harness {
     let mut harness = harness(look);
     harness.app.updates.installed = Some(Installed::Itself(Kind::Portable));
@@ -698,7 +704,7 @@ fn downloads(harness: &Harness) -> usize {
 
 /// 18.4 of 31.2 MB, at 2 MB a second for the last five seconds.
 fn downloading() -> Downloading {
-    let mut downloading = Downloading::new(7, "99.0.0".into(), 31_200_000);
+    let mut downloading = Downloading::new(7, "9999.12.1".into(), 31_200_000);
     for (secs, received) in [(4, 8_400_000), (9, 18_400_000)] {
         downloading.progressed(received, 31_200_000, std::time::Duration::from_secs(secs));
     }
@@ -707,7 +713,7 @@ fn downloading() -> Downloading {
 
 fn ready() -> Install {
     Install::Ready {
-        version: "99.0.0".into(),
+        version: "9999.12.1".into(),
         handed: None,
     }
 }
@@ -726,7 +732,7 @@ fn available_offers_download_and_install_where_this_copy_installs_it() {
     harness.click("Download and install");
     harness.settle();
     assert_eq!(downloads(&harness), 1);
-    assert!(harness.has("Downloading 99.0.0…"));
+    assert!(harness.has("Downloading 9999.12.1…"));
 }
 
 #[test]
@@ -758,7 +764,7 @@ fn downloading_shows_how_much_came_and_the_time_left() {
         let mut harness = installs(look);
         harness.app.updates.install = Install::Downloading(downloading());
         on_the_pane(&mut harness);
-        let title = said(&look, "Downloading 99.0.0…");
+        let title = said(&look, "Downloading 9999.12.1…");
         assert!(harness.has(&title), "{}", look.name);
         let line = said(&look, "18.4 of 31.2 MB · about 10 s left");
         let tree = harness.settle();
@@ -827,7 +833,7 @@ fn cancel_and_ctrl_c_stop_the_download() {
         harness.app.updates.install = Install::Downloading(downloading());
         on_the_pane(&mut harness);
         if look.terminal {
-            assert!(harness.has(&said(&look, "Downloading 99.0.0…")));
+            assert!(harness.has(&said(&look, "Downloading 9999.12.1…")));
             harness.press(Key::C, Modifiers::CTRL);
         } else {
             harness.click("Cancel");
@@ -849,7 +855,7 @@ fn ready_offers_restart_now_and_later() {
     let mut harness = installs(Look::macos());
     harness.app.updates.install = ready();
     on_the_pane(&mut harness);
-    assert!(harness.has("99.0.0 is ready to install"));
+    assert!(harness.has("9999.12.1 is ready to install"));
     assert!(harness.has("Signature checked · restart to finish"));
     harness.click("Later");
     harness.settle();
@@ -873,7 +879,7 @@ fn the_start_screen_tells_of_an_update_ready() {
         let _tab = harness.connect_fake();
         harness.app.updates.install = ready();
         harness.settle();
-        let line = "99.0.0 is ready ·";
+        let line = "9999.12.1 is ready ·";
         assert_eq!(harness.has(line), !look.terminal, "{}", look.name);
         if !look.terminal {
             harness.click("Restart");
@@ -986,12 +992,12 @@ fn a_download_that_did_not_verify_says_what_failed_once() {
     for look in looks() {
         let mut harness = installs(look);
         harness.app.updates.install = Install::Failed {
-            version: "99.0.0".into(),
+            version: "9999.12.1".into(),
             failure: Failure::Unverified(Unverified::Signature),
         };
         on_the_pane(&mut harness);
         assert!(
-            harness.has(&said(&look, "The 99.0.0 download didn't verify")),
+            harness.has(&said(&look, "The 9999.12.1 download didn't verify")),
             "{}",
             look.name
         );
@@ -1025,11 +1031,11 @@ fn a_download_that_did_not_verify_says_what_failed_once() {
 fn a_download_that_never_came_whole_is_couldnt_download() {
     let mut harness = installs(Look::macos());
     harness.app.updates.install = Install::Failed {
-        version: "99.0.0".into(),
+        version: "9999.12.1".into(),
         failure: Failure::Undone(Undone::Lost),
     };
     on_the_pane(&mut harness);
-    assert!(harness.has("Couldn't download 99.0.0"));
+    assert!(harness.has("Couldn't download 9999.12.1"));
     assert!(harness.has("The connection was lost and didn't come back."));
     assert!(!harness.has("Report on GitHub"));
     harness.click("Try again");
@@ -1048,7 +1054,7 @@ fn u_downloads_then_restarts_in_the_terminal_look() {
     let mut harness = installs(Look::omarchy());
     with_an_unsaved_edit(&mut harness);
     on_the_pane(&mut harness);
-    assert!(harness.has("U update now  n release notes  S skip 99.0.0"));
+    assert!(harness.has("U update now  n release notes  S skip 9999.12.1"));
     capital(&mut harness, Key::U);
     assert_eq!(downloads(&harness), 1);
     harness.app.updates.install = ready();
@@ -1218,7 +1224,7 @@ fn an_export_that_ends_with_the_window_hidden_lets_the_restart_quit() {
     let mut harness = installs(Look::macos());
     let (_dir, job) = with_an_export(&mut harness);
     harness.app.updates.install = Install::Ready {
-        version: "99.0.0".into(),
+        version: "9999.12.1".into(),
         handed: Some(std::time::Instant::now()),
     };
     harness.app.apply(Action::RestartToUpdate);
@@ -1283,7 +1289,7 @@ fn s_skips_nothing_while_an_update_is_ready() {
     let mut harness = installs(Look::omarchy());
     harness.app.updates.install = ready();
     on_the_pane(&mut harness);
-    assert!(!harness.has("S skip 99.0.0"));
+    assert!(!harness.has("S skip 9999.12.1"));
     capital(&mut harness, Key::S);
     assert_eq!(harness.app.settings.update_skip, None);
     assert_eq!(harness.app.updates.install, ready());
@@ -1303,7 +1309,7 @@ fn a_work_list_that_empties_shows_ready_again() {
     harness.app.apply(Action::DiscardEdits { tab, id });
     harness.settle();
     assert!(!harness.has("Restart now would interrupt:"));
-    assert!(harness.has("99.0.0 is ready to install"));
+    assert!(harness.has("9999.12.1 is ready to install"));
 }
 
 /// The window turns ctrl+c into a copy on Linux and Windows: that too
@@ -1327,7 +1333,7 @@ fn ctrl_c_as_the_window_sends_it_cancels_the_download() {
 fn ready_after_the_handoff_says_a_quit_installs_it() {
     let mut harness = installs(Look::macos());
     harness.app.updates.install = Install::Ready {
-        version: "99.0.0".into(),
+        version: "9999.12.1".into(),
         handed: Some(std::time::Instant::now()),
     };
     on_the_pane(&mut harness);
@@ -1358,10 +1364,10 @@ fn update_on_the_prompt_asks_before_installing() {
             _ => None,
         })
         .expect("a check");
-    let json = crate::fixtures::RELEASE.replace("v0.4.0", "v99.0.0");
+    let json = crate::fixtures::RELEASE.replace("v0.4.0", "v9999.12.1");
     let mut latest: Latest = serde_json::from_str(&json).unwrap();
     // A build of this computer's, whatever it is.
-    let name = release::asset_name("99.0.0", Os::current(), Some(Kind::Portable))
+    let name = release::asset_name("9999.12.1", Os::current(), Some(Kind::Portable))
         .unwrap_or_else(|| "tabletist.tar.gz".into());
     latest.assets.push(release::Asset {
         name,
@@ -1375,7 +1381,7 @@ fn update_on_the_prompt_asks_before_installing() {
                 result: Ok(latest),
             },
         )));
-    assert!(harness.has("install 99.0.0 and restart?"));
+    assert!(harness.has("install 9999.12.1 and restart?"));
     assert!(harness.has("[y] yes"));
     assert!(harness.has("[N] no"));
     crate::ui::tests::type_key(&mut harness, Key::Y, "y");
@@ -1384,7 +1390,7 @@ fn update_on_the_prompt_asks_before_installing() {
         &harness.app.updates.install,
         Install::Downloading(downloading) if downloading.then_restart
     ));
-    assert!(!harness.has("install 99.0.0 and restart?"));
+    assert!(!harness.has("install 9999.12.1 and restart?"));
 }
 
 #[test]
@@ -1398,7 +1404,7 @@ fn no_to_the_question_installs_nothing() {
         let tab = harness.connect_fake();
         harness.app.workspace_mut(tab).unwrap().command = Some("update".into());
         harness.app.apply(Action::RunCommand(tab));
-        assert!(harness.has("install 99.0.0 and restart?"));
+        assert!(harness.has("install 9999.12.1 and restart?"));
         match text {
             Some(text) => crate::ui::tests::type_key(&mut harness, key, text),
             None => harness.press(key, Modifiers::NONE),
@@ -1407,7 +1413,7 @@ fn no_to_the_question_installs_nothing() {
         assert_eq!(harness.app.updates.install, ready(), "{key:?}");
         // The question went, and the pane stays.
         assert_eq!(pane(&harness), Some(SettingsPane::Updates), "{key:?}");
-        assert!(!harness.has("install 99.0.0 and restart?"), "{key:?}");
+        assert!(!harness.has("install 9999.12.1 and restart?"), "{key:?}");
     }
 }
 
@@ -1415,7 +1421,7 @@ fn no_to_the_question_installs_nothing() {
 #[test]
 fn the_dot_tells_of_an_update_ready() {
     let mut harness = installs(Look::macos());
-    harness.app.settings.update_skip = Some("99.0.0".into());
+    harness.app.settings.update_skip = Some("9999.12.1".into());
     harness.app.updates.install = ready();
     on_the_pane(&mut harness);
     assert!(harness.has("Update available"));

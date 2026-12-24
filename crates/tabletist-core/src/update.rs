@@ -394,17 +394,17 @@ mod tests {
     #[test]
     fn the_skipped_version_is_offered_only_after_a_check_that_was_asked_for() {
         let updates = Updates {
-            seen: offered("99.0.0"),
+            seen: offered("9999.12.1"),
             ..Updates::default()
         };
         assert!(updates.offer(None).is_some());
-        assert!(updates.offer(Some("99.0.0")).is_none());
-        assert!(updates.offer(Some("98.0.0")).is_some());
+        assert!(updates.offer(Some("9999.12.1")).is_none());
+        assert!(updates.offer(Some("9999.11.1")).is_some());
         let asked = Updates {
             asked_offer: updates.seen.offer.clone(),
             ..updates
         };
-        assert!(asked.offer(Some("99.0.0")).is_some());
+        assert!(asked.offer(Some("9999.12.1")).is_some());
         // Nothing older than this version, ever.
         let old = Updates {
             seen: offered("0.0.1"),
