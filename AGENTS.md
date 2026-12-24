@@ -304,6 +304,15 @@ uses 24).
 
 ## Releasing
 
+Tabletist uses calendar versions (`YYYY.M.RELEASE`). Use the UTC year and
+month of publication, with no leading zeros. Start at 1 each month and
+increment for every stable release, including hotfixes. For example,
+`2026.12.9` is followed by `2026.12.10`, then `2027.1.1` for the first
+release in January. Keep the counter within 1 to 99 for macOS bundle
+versions. A release candidate adds `-rc1`, `-rc2`, etc. to the planned
+stable version. Check the month and existing tags again before tagging
+if the version was prepared in advance.
+
 The version has one source: `version` under `[workspace.package]` in the
 root `Cargo.toml`, which each package whose version is the app's takes with
 `version.workspace = true`. The About window, `tabletist --version`, the log
@@ -314,7 +323,7 @@ other way round.
 - The bump lands on `main` before the tag exists. Tag the commit that carries
   it, nothing earlier.
 - The tag is `v` plus the version in `Cargo.toml`, character for character
-  (`0.2.0-rc1` is tagged `v0.2.0-rc1`). `release.yml` checks this first and
+  (`2027.1.1-rc1` is tagged `v2027.1.1-rc1`). `release.yml` checks this first and
   builds nothing for a tag that disagrees.
 - `Cargo.toml` and `Cargo.lock` change in the same commit: every release
   build is `--locked`. The whole `Cargo.lock` diff is the `version` line of
@@ -326,7 +335,7 @@ other way round.
   One made by hand has no packages, and its tag points at whatever `main` was.
 - Never move a tag a release was built from. If a tag went out on the wrong
   commit and nothing was built from it, delete it and tag again; otherwise
-  bump to the next patch version.
+  use the next release number.
 - A user-facing string that names a version ("read-only in 0.1.0") is not
   bumped with it. Check on each release whether it is still true.
 
@@ -334,14 +343,15 @@ other way round.
    `cargo update --workspace` (it updates the workspace's own entries, and
    leaves every locked dependency as it is; it would add only a package
    missing from `Cargo.lock`), commit, and get the commit onto `main`.
-2. On that commit: `git tag -s v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
+2. On that commit, sign and push the matching tag. For example, for
+   `2027.1.1` run `git tag -s v2027.1.1 -m v2027.1.1 && git push origin v2027.1.1`.
 3. `release.yml` builds Linux (x86_64, aarch64 `.tar.gz`, and `.AppImage`
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`, each with `tabletist.com`, the console program the
    `console` feature builds, beside the windowed `tabletist.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
-   builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a
+   builds the rpm in Fedora COPR. A tag with a `-` (`v2027.1.1-rc1`) is a
    pre-release and skips all four.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in

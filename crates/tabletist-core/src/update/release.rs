@@ -295,6 +295,23 @@ mod tests {
     }
 
     #[test]
+    fn calendar_releases_follow_the_old_versions_and_compare_numerically() {
+        let check = |tag: &str, current: &str| found(&latest(tag), current, None, Os::Linux, None);
+        for (older, newer) in [
+            ("0.11.1", "2026.12.1"),
+            ("2026.12.9", "2026.12.10"),
+            ("2026.12.10", "2027.1.1"),
+            ("2027.9.12", "2027.10.1"),
+        ] {
+            assert!(matches!(
+                check(&format!("v{newer}"), older),
+                Found::Newer(_)
+            ));
+            assert_eq!(check(&format!("v{older}"), newer), Found::UpToDate);
+        }
+    }
+
+    #[test]
     fn drafts_and_pre_releases_are_never_offered() {
         let mut draft = latest("v0.4.0");
         draft.draft = true;
