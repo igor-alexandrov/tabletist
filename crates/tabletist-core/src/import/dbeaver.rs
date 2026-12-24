@@ -441,6 +441,9 @@ struct Tls {
     /// and MariaDB's driver `useSsl=true`, unless told not to validate.
     ssl_on: bool,
     no_validation: bool,
+    /// pgJDBC's `DefaultJavaSSLFactory`, which checks the certificate
+    /// against Java's own ones whatever the mode.
+    java_roots: bool,
     /// PostgreSQL's handler turned on with no mode: TLS at least, whatever
     /// less a property asks for.
     required: bool,
@@ -475,6 +478,20 @@ impl Tls {
         self.ca_left = Some((Why::Requirement(key.to_owned()), Note::InlineCertificate));
     }
 
+    /// pgJDBC's TLS factory, named by `key`, which decides what is checked
+    /// whatever the mode says. One Tabletist does not know may check more
+    /// (`SingleCertValidatingFactory` takes one certificate alone), so it is
+    /// refused.
+    fn factory(&mut self, key: &str, class: &str) -> Result<(), Why> {
+        match class.trim() {
+            "org.postgresql.ssl.LibPQFactory" | "org.postgresql.ssl.jdbc4.LibPQFactory" => {}
+            "org.postgresql.ssl.NonValidatingFactory" => self.no_validation = true,
+            "org.postgresql.ssl.DefaultJavaSSLFactory" => self.java_roots = true,
+            _ => return Err(Why::Requirement(key.to_owned())),
+        }
+        Ok(())
+    }
+
     /// `postgre_ssl`: DBeaver gives pgJDBC `ssl=true`, and the mode and the
     /// factory where they are chosen.
     fn postgres_handler(
@@ -490,8 +507,8 @@ impl Tls {
                 self.required = true;
             }
         }
-        if field("sslFactory").is_some_and(|factory| factory.contains("NonValidatingFactory")) {
-            self.no_validation = true;
+        if let Some(class) = field("sslFactory") {
+            self.factory("sslFactory", &class)?;
         }
         self.certificates(properties, notes);
         Ok(())
@@ -571,7 +588,15 @@ impl Tls {
             "service" if self.postgres && !value.is_empty() => {
                 return Err(Why::Service(value.to_owned()));
             }
-            "sslfactory" if value.contains("NonValidatingFactory") => self.no_validation = true,
+            "sslfactory" if self.postgres && !value.trim().is_empty() => {
+                self.factory(key, value)?
+            }
+            // Another way to the server than its address: pgJDBC's and
+            // Connector/J's own sockets, and Connector/J's proxy. What they
+            // name is not shown.
+            "socketfactory" | "socksproxyhost" if !value.trim().is_empty() => {
+                return Err(Why::Route(key.to_owned()));
+            }
             "trustservercertificate" if truth => self.no_validation = true,
             // MariaDB's takes the certificate itself too.
             "serversslcert" if value.contains("-----BEGIN") => self.ca_unread(key),
@@ -635,7 +660,18 @@ impl Tls {
         trust: &Trust,
         notes: &mut Vec<Note>,
     ) -> Result<(TlsMode, Option<PathBuf>), Why> {
-        let mode = self.mode();
+        let mut mode = self.mode();
+        if self.java_roots {
+            match mode {
+                // The certificate is checked in these too. The system's
+                // certificates prove nothing without the name: both are.
+                TlsMode::Require | TlsMode::VerifyCa => {
+                    notes.push(Note::NameChecked);
+                    mode = TlsMode::VerifyFull;
+                }
+                TlsMode::Disable | TlsMode::Prefer | TlsMode::VerifyFull => {}
+            }
+        }
         let checks = match mode {
             TlsMode::VerifyCa | TlsMode::VerifyFull => true,
             TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => false,
@@ -650,8 +686,9 @@ impl Tls {
         match driver {
             Driver::Postgres => {
                 // pgJDBC's default, as libpq's, but only where the mode
-                // checks.
-                let ca_file = named.or_else(|| trust.root.clone().filter(|_| checks));
+                // checks, and not with Java's own certificates.
+                let default = checks && !self.java_roots;
+                let ca_file = named.or_else(|| trust.root.clone().filter(|_| default));
                 if mode == TlsMode::VerifyCa && ca_file.is_none() {
                     return Err(Why::NoCertificate);
                 }
@@ -1173,6 +1210,77 @@ mod tests {
             by_url("jdbc:postgresql://db/shop", r#"{"service": "corp"}"#).unwrap_err(),
             service
         );
+    }
+
+    #[test]
+    fn a_route_a_driver_setting_takes_is_refused_by_its_name_alone() {
+        let url = "jdbc:postgresql://db/shop";
+        for key in ["socketFactory", "socksProxyHost"] {
+            let route = Why::Route(key.into());
+            assert_eq!(
+                by_url(&format!("{url}?{key}=corp.Secret"), "{}").unwrap_err(),
+                route
+            );
+            let properties = format!(r#"{{"{key}": "corp.Secret"}}"#);
+            assert_eq!(by_url(url, &properties).unwrap_err(), route);
+            let manual = format!(r#"{{"host": "db", "properties": {properties}}}"#);
+            assert_eq!(one(&manual).unwrap_err(), route);
+            // Connector/J has both.
+            assert_eq!(of("mysql", &manual, &Trust::default()).unwrap_err(), route);
+            // Left empty, it is no route.
+            assert!(by_url(&format!("{url}?{key}="), "{}").is_ok());
+            assert!(by_url(url, &format!(r#"{{"{key}": ""}}"#)).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_tls_factory_checks_what_it_checks_whatever_the_mode() {
+        let trust = Trust {
+            root: Some("/home/a/.postgresql/root.crt".into()),
+            revocations: false,
+        };
+        let by_factory = |mode: &str, class: &str| {
+            let configuration = format!(
+                r#"{{"host": "h", "properties": {{"sslmode": "{mode}", "sslfactory": "{class}"}}}}"#
+            );
+            of("postgresql", &configuration, &trust)
+        };
+        // One not known may check more than the mode does.
+        for class in [
+            "org.postgresql.ssl.SingleCertValidatingFactory",
+            "com.example.NonValidatingFactory",
+        ] {
+            for mode in ["prefer", "require", "verify-full"] {
+                assert_eq!(
+                    by_factory(mode, class).unwrap_err(),
+                    Why::Requirement("sslfactory".into()),
+                    "{class} {mode}"
+                );
+            }
+            let refused = handled("postgresql", &format!(r#"{{"sslFactory": "{class}"}}"#));
+            assert_eq!(
+                refused.unwrap_err(),
+                Why::Requirement("sslFactory".into()),
+                "{class}"
+            );
+        }
+        // Java's own certificates are checked with require too, and never
+        // PostgreSQL's default one.
+        let java = "org.postgresql.ssl.DefaultJavaSSLFactory";
+        for mode in ["require", "verify-ca", "verify-full"] {
+            let found = by_factory(mode, java).unwrap();
+            assert_eq!(found.spec.tls, TlsMode::VerifyFull, "{mode}");
+            assert_eq!(found.spec.ca_file, None, "{mode}");
+            assert_eq!(
+                found.notes.contains(&Note::NameChecked),
+                mode != "verify-full",
+                "{mode}"
+            );
+        }
+        // The default factory named is the default.
+        let found = by_factory("verify-ca", "org.postgresql.ssl.LibPQFactory").unwrap();
+        assert_eq!(found.spec.tls, TlsMode::VerifyCa);
+        assert_eq!(found.spec.ca_file, trust.root);
     }
 
     #[test]
