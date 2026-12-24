@@ -75,6 +75,14 @@ fn keep_all_never_keeps_what_programs_may_propose() {
         asked_outside(&mut harness, &id);
         assert_eq!(harness.app.proposals_held(), vec![id.clone()], "{name}");
         assert_eq!(proposable(&harness, &id), None, "{name}");
+        // Another connection's Read held beside it, which Keep all keeps.
+        let mut other = crate::testing::fixture_connection();
+        other.id = ConnectionId("other".into());
+        other.name = "Other".into();
+        other.agents.access = AgentAccess::Read;
+        harness.app.connections.upsert(other);
+        harness.app.check_agents();
+        assert!(!harness.app.held_shown().is_empty(), "{name}");
         harness.app.apply(Action::ReviewAccess);
         harness.settle();
         assert!(harness.has("Fixture · dev · Proposed changes"), "{name}");
@@ -85,6 +93,7 @@ fn keep_all_never_keeps_what_programs_may_propose() {
         );
         harness.click("Keep all");
         harness.settle();
+        assert!(harness.app.held_shown().is_empty(), "{name}");
         assert_eq!(harness.app.proposals_held(), vec![id.clone()], "{name}");
         assert_eq!(proposable(&harness, &id), None, "{name}");
         assert!(
@@ -669,4 +678,196 @@ fn a_table_named_like_a_placeholder_is_shown_as_named() {
     };
     let lines = crate::ui::propose_confirm::table_lines(crate::i18n::Locale::default(), &lookalike);
     assert_eq!(lines, [r#"main."p\u{0430}yments": update"#]);
+}
+
+/// A keyring whose writes fail once `failing` is set.
+struct Refusing {
+    store: crate::secrets::MemoryStore,
+    failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::secrets::SecretStore for Refusing {
+    fn read(&mut self, account: &str) -> Result<Option<String>, crate::secrets::SecretError> {
+        self.store.read(account)
+    }
+
+    fn write(&mut self, account: &str, secret: &str) -> Result<(), crate::secrets::SecretError> {
+        match self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(crate::secrets::SecretError::Unavailable),
+            false => self.store.write(account, secret),
+        }
+    }
+
+    fn delete(&mut self, account: &str) -> Result<(), crate::secrets::SecretError> {
+        self.store.delete(account)
+    }
+}
+
+/// A connection programs may not read yet, the server on and kept, over
+/// a keyring that refuses writes once its switch is set; and the editor
+/// saved with Read and a table to propose on, whose Read is still being
+/// written when the Save ends.
+fn saved_with_read_and_proposals(
+    failing: bool,
+) -> (
+    Harness,
+    ConnectionId,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    let switch = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let keyring = crate::secrets::Keyring::start(Refusing {
+        store: crate::secrets::MemoryStore::default(),
+        failing: switch.clone(),
+    });
+    let backend = crate::backend::Backend::start_with(crate::backend::Waker::default(), keyring);
+    let mut harness = Harness::with_backend(egui::vec2(1280.0, 800.0), backend);
+    harness.set_look(Look::macos());
+    let mut saved = crate::testing::fixture_connection();
+    saved.read_only = Some(false);
+    saved.agents.access = AgentAccess::Off;
+    let id = saved.id.clone();
+    harness.app.connections.upsert(saved);
+    harness.app.settings.mcp_enabled = true;
+    assert!(
+        harness.run_until(std::time::Duration::from_secs(20), |app| app
+            .approvals
+            .loaded)
+    );
+    harness.app.check_agents();
+    harness.app.serve_agents();
+    harness.settle();
+    let held = harness.app.held_shown();
+    harness.app.apply(Action::KeepAgentChanges(held));
+    assert!(harness.run_until(
+        std::time::Duration::from_secs(20),
+        |app| app.agents_held.is_empty() && !app.approvals.writing()
+    ));
+    switch.store(failing, std::sync::atomic::Ordering::SeqCst);
+    harness.app.apply(Action::EditAgents {
+        conn: id.clone(),
+        allow: false,
+    });
+    harness.settle();
+    let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+        panic!("no editor");
+    };
+    form.agents.access = AgentAccess::Read;
+    form.proposals.on = true;
+    form.proposals.tables = orders().tables;
+    harness.app.apply(Action::SaveConnection { connect: false });
+    assert!(harness.app.approvals.writing(), "the Read is being written");
+    assert!(harness.app.proposals_confirm_after.is_some());
+    (harness, id, switch)
+}
+
+/// The confirmation that waits for the Read written in the same Save is
+/// shown once it is written; where another dialog opened meanwhile, once
+/// that dialog closes.
+#[test]
+fn a_confirmation_waiting_for_a_write_follows_a_dialog_opened_meanwhile() {
+    let (mut harness, _id, _switch) = saved_with_read_and_proposals(false);
+    harness.app.dialog = Some(Dialog::About);
+    assert!(
+        harness.run_until(std::time::Duration::from_secs(20), |app| !app
+            .approvals
+            .writing())
+    );
+    assert!(matches!(harness.app.dialog, Some(Dialog::About)));
+    harness.app.dialog = None;
+    harness.settle();
+    assert!(
+        matches!(harness.app.dialog, Some(Dialog::ConfirmProposals(_))),
+        "shown once the other is closed"
+    );
+}
+
+/// Where the Read written in the same Save did not last, the confirmation
+/// that waited for it is never shown: nothing it would build on holds.
+#[test]
+fn a_confirmation_waiting_for_a_write_that_failed_is_never_shown() {
+    let (mut harness, id, _switch) = saved_with_read_and_proposals(true);
+    assert!(
+        harness.run_until(std::time::Duration::from_secs(20), |app| !app
+            .approvals
+            .writing())
+    );
+    harness.settle();
+    assert!(harness.app.dialog.is_none(), "nothing is asked");
+    assert!(harness.app.proposals_confirm_after.is_none());
+    assert_eq!(proposable(&harness, &id), None);
+}
+
+/// A table's name too long for a line, written out in code points or
+/// not, wraps: the buttons stay in a small window, both of them.
+#[test]
+fn a_long_table_name_keeps_the_buttons_within_a_small_window() {
+    let names = ["t".repeat(120), "\u{0430}".repeat(120)];
+    for look in looks() {
+        for long in &names {
+            let label = look.name;
+            let mut harness = Harness::with_size(egui::vec2(640.0, 420.0));
+            harness.set_look(look);
+            let mut saved = crate::testing::fixture_connection();
+            saved.read_only = Some(false);
+            saved.agents.access = AgentAccess::Read;
+            let id = saved.id.clone();
+            harness.app.connections.upsert(saved);
+            harness.app.settings.mcp_enabled = true;
+            harness.app.check_agents();
+            harness.app.serve_agents();
+            let held = harness.app.held_shown();
+            harness.app.apply(Action::KeepAgentChanges(held));
+            let mut saved = harness.app.connections.get(&id).unwrap().clone();
+            saved.agents.proposals = Some(Proposals {
+                tables: vec![AllowedTable {
+                    table: tabletist_db::agent::TableName {
+                        schema: Some("main".into()),
+                        name: long.clone(),
+                    },
+                    operations: vec![Operation::Update],
+                }],
+                limits: Limits::default(),
+            });
+            harness.app.connections.upsert(saved);
+            harness.app.check_agents();
+            harness.app.apply(Action::ConfirmProposals(id.clone()));
+            let tree = harness.settle();
+            for button in ["Let programs propose", "Cancel"] {
+                let at = crate::testing::bounds(&tree, button, egui::accesskit::Role::Button)
+                    .unwrap_or_else(|| panic!("{label}: no {button}"));
+                assert!(
+                    at.left() >= 0.0
+                        && at.right() <= 640.0
+                        && at.top() >= 0.0
+                        && at.bottom() <= 420.0,
+                    "{label}: {button} at {at:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Where the review holds proposals alone, nothing ordinary: Keep all and
+/// Turn off would act on nothing, so Later is its one button, and Review…
+/// the way to the confirmation.
+#[test]
+fn a_review_of_proposals_alone_offers_later_and_its_review() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        asked_outside(&mut harness, &id);
+        harness.app.apply(Action::ReviewAccess);
+        let tree = harness.settle();
+        let button = |label: &str| {
+            crate::testing::bounds(&tree, label, egui::accesskit::Role::Button).is_some()
+        };
+        assert!(button("Later"), "{name}");
+        assert!(button("Review…"), "{name}");
+        assert!(!button("Keep all"), "{name}");
+        assert!(!button("Turn off"), "{name}");
+        assert!(
+            !harness.has("Needs its own confirmation: Keep all does not keep it."),
+            "{name}: no Keep all to speak of"
+        );
+    }
 }

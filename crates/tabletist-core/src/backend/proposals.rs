@@ -463,18 +463,25 @@ impl Actor {
 
     /// [`Actor::tick`] as at `now`.
     fn tick_at(&self, now: Instant) {
-        let expired = {
+        let (expired, forgotten) = {
             let mut state = lock(&self.shared.state);
             let expired = state.store.tick(now);
             let State { store, kept, .. } = &mut *state;
+            let before = kept.len();
             kept.retain(|id, _| store.get(id).is_some());
+            let forgotten = kept.len() < before;
             for id in &expired {
                 if let Some(stop) = state.running.get(id) {
                     stop.cancel();
                 }
             }
-            expired
+            (expired, forgotten)
         };
+        // A card forgotten is a change of the inbox's, though no step of
+        // a proposal's life told it.
+        if forgotten {
+            self.shared.changes.send_modify(|count| *count += 1);
+        }
         for id in expired {
             self.event(&id, By::Desktop, Happened::Expired, None, None);
         }

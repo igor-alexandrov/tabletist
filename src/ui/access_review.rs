@@ -263,10 +263,12 @@ pub fn limits(locale: crate::i18n::Locale, rows: u64, secs: u64) -> String {
 
 /// The connections whose files ask programs to propose more than was
 /// confirmed: each says so, and its Review… opens the confirmation that
-/// alone keeps it. Keep all and Turn off leave them as they are.
+/// alone keeps it. Keep all and Turn off leave them as they are, which
+/// each says where `keep_all` is shown.
 fn proposals_rows(
     ui: &mut egui::Ui,
     proposals: &[ConnectionId],
+    keep_all: bool,
     saved: &[SavedConnection],
     skin: Skin<'_>,
     actions: &mut Vec<Action>,
@@ -308,13 +310,15 @@ fn proposals_rows(
         let small = widgets::secondary(look);
         let mut lines = crate::ui::propose_confirm::table_lines(locale, asked);
         lines.push(crate::ui::propose_confirm::limits_line(locale, asked));
-        lines.push(
-            gettext(
-                locale,
-                "Needs its own confirmation: Keep all does not keep it.",
-            )
-            .into_owned(),
-        );
+        if keep_all {
+            lines.push(
+                gettext(
+                    locale,
+                    "Needs its own confirmation: Keep all does not keep it.",
+                )
+                .into_owned(),
+            );
+        }
         for line in lines {
             Text::one(look, small, &line, palette.secondary)
                 .wrap(ui.available_width())
@@ -447,7 +451,7 @@ pub fn show(
                     }
                     ui.add_space(10.0);
                 }
-                proposals_rows(ui, proposals, saved, skin, &mut actions);
+                proposals_rows(ui, proposals, !held.is_empty(), saved, skin, &mut actions);
             });
         ui.add_space(12.0);
         let (later, off, all) = (
@@ -455,7 +459,10 @@ pub fn show(
             gettext(locale, "Turn off"),
             gettext(locale, "Keep all"),
         );
-        let buttons = if nothing {
+        // Turn off and Keep all act on what is held alone: where only
+        // proposals wait, each kept by its own Review…, Later is all there
+        // is to say here.
+        let buttons = if held.is_empty() {
             vec![ButtonSpec::new(&later).primary()]
         } else {
             vec![

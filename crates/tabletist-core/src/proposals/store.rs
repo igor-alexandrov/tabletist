@@ -197,6 +197,13 @@ impl<P> Store<P> {
             .count()
     }
 
+    /// How many previews read on `connection` now: for tests, which wait
+    /// for one to have begun.
+    #[cfg(test)]
+    pub fn reading(&self, connection: &str) -> usize {
+        counted(&self.previews, Some(connection))
+    }
+
     /// Counts a preview on `connection` as reading, where one more may:
     /// within the previews' own bounds, and with each one reading counted
     /// as pending already, within the pending ones' (`limits`). Ended by

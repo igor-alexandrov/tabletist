@@ -389,8 +389,9 @@ pub struct App {
     /// when it opened: its button grants exactly this, or nothing.
     pub(crate) proposals_pinned: Option<proposals::Pinned>,
     /// A connection whose proposals confirmation waits for an approval
-    /// still being written (its Read, kept in the same Save).
-    pub(crate) proposals_confirm_after: Option<crate::connections::ConnectionId>,
+    /// still being written (its Read, kept in the same Save), and whether
+    /// that write lasted: shown only then, once no dialog is open.
+    pub(crate) proposals_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
@@ -1104,6 +1105,9 @@ impl App {
         self.format_rows();
         self.total_selections();
         self.make_reviews();
+        // A grant's confirmation that waited for a write, or for a dialog
+        // to close, is shown in the frame both are done.
+        self.confirm_proposals_after_write();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
     }

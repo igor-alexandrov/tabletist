@@ -648,7 +648,16 @@ async fn a_preview_overtaken_by_a_restart_is_refused() {
             let gateway = gateway.clone();
             async move { propose(&gateway, &request).await }
         });
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Its preview counted: read after the epoch, which it has then.
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while lock(&gateway.proposals().shared.state)
+            .store
+            .reading("shop")
+            == 0
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no preview began");
+            tokio::task::yield_now().await;
+        }
         gateway.set_serving(false);
         gateway.set_serving(true);
         holder.execute_batch("ROLLBACK").unwrap();
@@ -1232,4 +1241,23 @@ async fn a_step_told_after_its_proposal_ended_leaves_the_log_to_its_last() {
         logged_in_order(&log, &id, 3).await,
         ["submitted", "approved", "rejected"]
     );
+}
+
+/// A finished proposal forgotten with no step to tell (nothing expired at
+/// that tick) still tells the inbox, whose card goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_proposal_forgotten_tells_the_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let gateway = gateway(&served(&path));
+    let actor = gateway.proposals().clone();
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let digest = digest_of(&gateway, &id);
+    actor.reject(&id, &digest).unwrap();
+    assert_eq!(actor.cards().len(), 1);
+    let mut told = actor.changes();
+    told.borrow_and_update();
+    actor.tick_at(Instant::now() + crate::proposals::store::KEEP_FINISHED + Duration::from_secs(1));
+    assert!(actor.cards().is_empty());
+    assert!(told.has_changed().unwrap(), "the inbox is told");
 }

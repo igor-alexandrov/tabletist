@@ -255,7 +255,9 @@ impl App {
             StoredEvent::Approved { asked, approved } => {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
+                    let lasted = approved.failure.is_none();
                     self.approvals_written(*approved);
+                    self.proposals_write_answered(lasted);
                     self.confirm_proposals_after_write();
                 }
             }

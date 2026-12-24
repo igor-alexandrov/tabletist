@@ -475,14 +475,32 @@ impl App {
         );
     }
 
+    /// An approval write answered: a grant's confirmation that waited for
+    /// it is shown only where it lasted. One that failed (what the
+    /// confirmation would build on is not in force) drops it.
+    pub(super) fn proposals_write_answered(&mut self, lasted: bool) {
+        match lasted {
+            true => {
+                if let Some((_, written)) = &mut self.proposals_confirm_after {
+                    *written = true;
+                }
+            }
+            false => self.proposals_confirm_after = None,
+        }
+    }
+
     /// A confirmation that waited for an approval being written: shown once
-    /// nothing is being written, where nothing else is open.
+    /// the write lasted and nothing more is being written, where nothing
+    /// else is open (after another dialog, once it closes), and only
+    /// while the files still ask more than is granted.
     pub(super) fn confirm_proposals_after_write(&mut self) {
-        let writing = self.approvals.writing();
-        if writing || self.dialog.is_some() {
+        let Some((_, true)) = &self.proposals_confirm_after else {
+            return;
+        };
+        if self.approvals.writing() || self.dialog.is_some() {
             return;
         }
-        if let Some(id) = self.proposals_confirm_after.take()
+        if let Some((id, _)) = self.proposals_confirm_after.take()
             && self
                 .connections
                 .get(&id)
@@ -532,7 +550,7 @@ impl App {
         // keyring: the confirmation waits for it, and is shown then.
         let writing = self.approvals.writing();
         if writing {
-            self.proposals_confirm_after = Some(id.clone());
+            self.proposals_confirm_after = Some((id.clone(), false));
             return;
         }
         if self.proposable_now(&saved).held && self.dialog.is_none() {
