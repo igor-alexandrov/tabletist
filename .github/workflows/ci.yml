@@ -134,6 +134,39 @@ jobs:
           # --workspace reuses the build from the test step (same features).
           cargo test --locked --workspace --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
 
+  # Standalone mode through both built programs, each from its own
+  # package (`tabletist --standalone` and `tabletist-cli`), every command
+  # in a user namespace and chroot as uid 1000, and PostgreSQL, MySQL and
+  # MariaDB in rootless Podman with verify-full against a test CA.
+  # TABLETIST_STANDALONE_REQUIRED turns every skip into a failure: the
+  # workspace job above runs the same tests, skipped where the runner
+  # refuses user namespaces.
+  standalone:
+    name: standalone integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
+      # and marks them complete with an empty file, which a restored cache
+      # can come without: the build script then cannot unpack them again.
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf target/duckdb-sources
+      - name: GUI build dependencies, user namespaces and the server images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev uidmap podman
+          # Ubuntu holds unprivileged user namespaces back by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+          podman pull docker.io/library/postgres:17 docker.io/library/mysql:8.4 docker.io/library/mariadb:11.4
+      - run: cargo test --locked -p tabletist -p tabletist-cli --test standalone --no-fail-fast
+        env:
+          TABLETIST_STANDALONE_REQUIRED: "1"
+
   postgres:
     name: postgres integration
     runs-on: ubuntu-latest

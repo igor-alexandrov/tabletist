@@ -3,8 +3,10 @@
 //! profile's are root's, checked by the trusted walk; the user's own
 //! folder is the operator's too, owned by that user and 0700, and the
 //! process never makes it. The log's files are made by the process, 0600,
-//! never over a link; one that is there must be the user's and exactly
-//! 0600, and is never repaired.
+//! never over a link; one that is there must be the user's, exactly 0600
+//! and its only name (no hard link: no two logs, or another SQLite file,
+//! share it), and is never repaired. The rollback journal SQLite may make
+//! beside the log, the same way, is checked where it is there.
 
 use std::ffi::OsStr;
 use std::os::fd::OwnedFd;
@@ -22,6 +24,11 @@ pub const ROOT: &str = "/var/lib/tabletist/standalone/audit";
 
 /// The log's file, and the two SQLite keeps beside it in WAL.
 pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"];
+
+/// The rollback journal SQLite makes beside the log while it is not yet
+/// in WAL, with the log's owner and mode. Never made by the process;
+/// checked where it is there.
+pub const JOURNAL: &str = "audit.sqlite3-journal";
 
 /// The folder of `profile`'s log for the user `uid`, as the operator lays
 /// it out.
@@ -53,7 +60,7 @@ pub struct Checked {
 /// there, without making any.
 pub fn check(trust: &Trust, profile: &str, uid: u32) -> Result<Checked, Unavailable> {
     let (folder, logical) = user_folder(trust, profile, uid)?;
-    for name in FILES {
+    for name in FILES.into_iter().chain([JOURNAL]) {
         if let Some(problem) = existing(&folder, name, uid) {
             return Err(unavailable(&logical.join(name), &problem));
         }
@@ -72,13 +79,47 @@ pub fn open(trust: &Trust, profile: &str, uid: u32) -> Result<Log, Unavailable> 
         made_or_checked(&folder, name, uid)
             .map_err(|problem| unavailable(&logical.join(name), &problem))?;
     }
+    if let Some(problem) = existing(&folder, JOURNAL, uid) {
+        return Err(unavailable(&logical.join(JOURNAL), &problem));
+    }
+    let checked = identity(&folder, FILES[0])
+        .map_err(|problem| unavailable(&logical.join(FILES[0]), &problem))?;
     let real = trust.real(&logical.join(FILES[0]));
-    Log::open_shared(&real).map_err(|_| {
+    let log = Log::open_shared(&real).map_err(|_| {
         unavailable(
             &logical.join(FILES[0]),
             "it could not be opened as the audit log",
         )
-    })
+    })?;
+    // SQLite opened it by its path: the file there now must still be the
+    // one checked, and still its only name.
+    let after = identity(&folder, FILES[0])
+        .map_err(|problem| unavailable(&logical.join(FILES[0]), &problem))?;
+    if after != checked {
+        return Err(unavailable(
+            &logical.join(FILES[0]),
+            "it was replaced while it was opened",
+        ));
+    }
+    for name in FILES.into_iter().chain([JOURNAL]) {
+        if let Some(problem) = existing(&folder, name, uid) {
+            return Err(unavailable(&logical.join(name), &problem));
+        }
+    }
+    Ok(log)
+}
+
+/// The device and inode of `name` in `folder`, never through a link.
+fn identity(folder: &OwnedFd, name: &str) -> Result<(u64, u64), String> {
+    let found = rustix::fs::openat(
+        folder,
+        OsStr::new(name),
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| format!("it cannot be opened ({error})"))?;
+    let stat = rustix::fs::fstat(&found).map_err(|error| format!("it cannot be read ({error})"))?;
+    Ok((stat.st_dev, stat.st_ino))
 }
 
 /// Deletes from `log` the calls older than `days`: each process prunes its
@@ -203,6 +244,9 @@ fn as_it_must_be(found: &OwnedFd, uid: u32) -> Result<(), String> {
     }
     if stat.st_mode & 0o7777 != 0o600 {
         return Err("its mode is not 0600".into());
+    }
+    if stat.st_nlink != 1 {
+        return Err("it has another name (a hard link)".into());
     }
     Ok(())
 }

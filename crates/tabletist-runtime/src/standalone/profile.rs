@@ -100,18 +100,47 @@ impl Provisioned {
     pub fn driver(&self) -> Driver {
         match &self.target {
             Target::Sqlite { .. } => Driver::Sqlite,
-            Target::Server { driver, .. } => *driver,
+            Target::Server { engine, .. } => engine.driver(),
         }
     }
 
     pub fn dialect(&self) -> Dialect {
-        match self.driver() {
-            Driver::Sqlite => Dialect::Sqlite,
-            Driver::MySql => Dialect::MySql,
-            // Postgres; the others are never provisioned.
-            Driver::Postgres | Driver::BigQuery | Driver::Files | Driver::Redis => {
-                Dialect::Postgres
-            }
+        match &self.target {
+            Target::Sqlite { .. } => Dialect::Sqlite,
+            Target::Server { engine, .. } => engine.dialect(),
+        }
+    }
+}
+
+/// The servers a profile may name: no other engine can be provisioned,
+/// so none is ever served, labelled or matched as one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerEngine {
+    Postgres,
+    MySql,
+}
+
+impl ServerEngine {
+    pub fn driver(self) -> Driver {
+        match self {
+            Self::Postgres => Driver::Postgres,
+            Self::MySql => Driver::MySql,
+        }
+    }
+
+    pub fn dialect(self) -> Dialect {
+        match self {
+            Self::Postgres => Dialect::Postgres,
+            Self::MySql => Dialect::MySql,
+        }
+    }
+
+    /// The profile's word for it, as `engine` is written; the publication
+    /// token and `doctor` say it so.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::MySql => "mysql",
         }
     }
 }
@@ -123,7 +152,7 @@ pub enum Target {
     Sqlite { path: PathBuf },
     /// A PostgreSQL or MySQL server.
     Server {
-        driver: Driver,
+        engine: ServerEngine,
         host: String,
         port: u16,
         database: String,
@@ -371,10 +400,11 @@ fn connection(
     if !valid_key(key) {
         return Err("its name is not one a connection may have".into());
     }
-    let driver = match table.engine.as_str() {
-        "sqlite" => Driver::Sqlite,
-        "postgres" => Driver::Postgres,
-        "mysql" => Driver::MySql,
+    // `None` is SQLite.
+    let server = match table.engine.as_str() {
+        "sqlite" => None,
+        "postgres" => Some(ServerEngine::Postgres),
+        "mysql" => Some(ServerEngine::MySql),
         "files" | "duckdb" => {
             return Err(
                 "the Files engine is not supported in standalone profiles: its extensions and \
@@ -400,8 +430,8 @@ fn connection(
             )
         })
     };
-    let target = match driver {
-        Driver::Sqlite => {
+    let target = match server {
+        None => {
             let server_keys = [
                 ("host", table.host.is_some()),
                 ("port", table.port.is_some()),
@@ -426,7 +456,7 @@ fn connection(
                 path: path_of("path", &path)?,
             }
         }
-        Driver::Postgres | Driver::MySql => {
+        Some(engine) => {
             if table.path.is_some() {
                 return Err("path is SQLite's key; a server takes host and database".into());
             }
@@ -468,9 +498,9 @@ fn connection(
                 _ => return Err("tls is none of verify-full and disable".into()),
             };
             Target::Server {
-                driver,
+                engine,
                 host,
-                port: table.port.unwrap_or_else(|| driver.default_port()),
+                port: table.port.unwrap_or_else(|| engine.driver().default_port()),
                 database,
                 user,
                 password_file: table
@@ -480,7 +510,6 @@ fn connection(
                 tls,
             }
         }
-        Driver::BigQuery | Driver::Files | Driver::Redis => unreachable!("refused above"),
     };
     let within = |named: &str, value: Option<u32>, default: u32, most: u32| match value {
         None => Ok(default),

@@ -14,3 +14,6 @@ crates/tabletist-db/fixtures/plans/* text eol=lf
 # front matter are found by "\n", LF on every checkout.
 skills/** text eol=lf
 docs/src/content/docs/*.md text eol=lf
+
+# The answers both standalone programs must give, compared line by line: LF on every checkout.
+crates/tabletist-cli/tests/fixtures/standalone-transcript.txt text eol=lf

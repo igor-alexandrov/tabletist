@@ -1,0 +1,608 @@
+$ connections --format json
+exit 0
+--- stdout
+{
+  "connections": [
+    {
+      "access": "read",
+      "capabilities": {
+        "describe_tables": true,
+        "explain": true,
+        "list_schemas": true,
+        "list_tables": true,
+        "parameters": true,
+        "queries": true,
+        "query": true,
+        "write": false
+      },
+      "engine": "SQLite",
+      "execution": "read_only_transaction",
+      "hidden": [
+        "customers"
+      ],
+      "limits": {
+        "rows": 100,
+        "timeout_seconds": 10
+      },
+      "masked": [
+        "orders.email"
+      ],
+      "name": "shop",
+      "parameters": "?",
+      "rows": 100,
+      "timeout_s": 10
+    },
+    {
+      "access": "published",
+      "capabilities": {
+        "describe_tables": false,
+        "explain": false,
+        "list_schemas": false,
+        "list_tables": false,
+        "parameters": false,
+        "queries": true,
+        "query": false,
+        "write": false
+      },
+      "engine": "SQLite",
+      "limits": {
+        "rows": 500,
+        "timeout_seconds": 2
+      },
+      "name": "reports",
+      "rows": 500,
+      "timeout_ms": 2000
+    }
+  ]
+}
+--- stderr
+
+
+$ connections --format table
+exit 0
+--- stdout
+name    │ engine │ environment │ access            │ rows │ timeout │ guards
+────────┼────────┼─────────────┼───────────────────┼──────┼─────────┼─────────────────
+shop    │ SQLite │             │ read              │  100 │ 10 s    │ hidden or masked
+reports │ SQLite │             │ published queries │  500 │ 2 s     │
+--- stderr
+
+
+$ capabilities shop --format json
+exit 0
+--- stdout
+{
+  "access": "read",
+  "capabilities": {
+    "describe_tables": true,
+    "explain": true,
+    "list_schemas": true,
+    "list_tables": true,
+    "parameters": true,
+    "queries": true,
+    "query": true,
+    "write": false
+  },
+  "engine": "SQLite",
+  "execution": "read_only_transaction",
+  "hidden": [
+    "customers"
+  ],
+  "limits": {
+    "rows": 100,
+    "timeout_seconds": 10
+  },
+  "masked": [
+    "orders.email"
+  ],
+  "name": "shop",
+  "parameters": "?",
+  "rows": 100,
+  "timeout_s": 10
+}
+--- stderr
+
+
+$ capabilities reports --format json
+exit 0
+--- stdout
+{
+  "access": "published",
+  "capabilities": {
+    "describe_tables": false,
+    "explain": false,
+    "list_schemas": false,
+    "list_tables": false,
+    "parameters": false,
+    "queries": true,
+    "query": false,
+    "write": false
+  },
+  "engine": "SQLite",
+  "limits": {
+    "rows": 500,
+    "timeout_seconds": 2
+  },
+  "name": "reports",
+  "rows": 500,
+  "timeout_ms": 2000
+}
+--- stderr
+
+
+$ schemas shop --format json
+exit 0
+--- stdout
+{
+  "default": "main",
+  "schemas": [
+    "main"
+  ]
+}
+--- stderr
+
+
+$ tables shop --format json
+exit 0
+--- stdout
+{
+  "schema": "main",
+  "tables": [
+    {
+      "kind": "table",
+      "name": "authors",
+      "schema": "main"
+    },
+    {
+      "kind": "table",
+      "name": "book_covers",
+      "schema": "main"
+    },
+    {
+      "kind": "table",
+      "name": "books",
+      "schema": "main"
+    },
+    {
+      "kind": "view",
+      "name": "in_stock",
+      "schema": "main"
+    },
+    {
+      "kind": "table",
+      "name": "order_items",
+      "schema": "main"
+    },
+    {
+      "kind": "table",
+      "name": "orders",
+      "schema": "main"
+    },
+    {
+      "kind": "table",
+      "name": "publishers",
+      "schema": "main"
+    },
+    {
+      "kind": "view",
+      "name": "recent_orders",
+      "reads_masked": "orders.email",
+      "schema": "main"
+    }
+  ]
+}
+--- stderr
+
+
+$ tables shop --format csv
+exit 0
+--- stdout
+schema,name,kind,rows_estimate,reads_masked
+main,authors,table,,
+main,book_covers,table,,
+main,books,table,,
+main,in_stock,view,,
+main,order_items,table,,
+main,orders,table,,
+main,publishers,table,,
+main,recent_orders,view,,orders.email
+--- stderr
+
+
+$ describe shop books --format json
+exit 0
+--- stdout
+{
+  "columns": [
+    {
+      "name": "id",
+      "nullable": true,
+      "type": "INTEGER"
+    },
+    {
+      "description": "As printed on the cover.",
+      "name": "title",
+      "nullable": false,
+      "type": "TEXT"
+    },
+    {
+      "name": "author_id",
+      "nullable": false,
+      "type": "INTEGER"
+    },
+    {
+      "name": "publisher_id",
+      "nullable": false,
+      "type": "INTEGER"
+    },
+    {
+      "name": "price",
+      "nullable": false,
+      "type": "NUMERIC(8, 2)"
+    },
+    {
+      "name": "published",
+      "nullable": true,
+      "type": "DATE"
+    },
+    {
+      "default": "1",
+      "name": "in_print",
+      "nullable": false,
+      "type": "BOOLEAN"
+    }
+  ],
+  "description": "One row a book in the catalogue.",
+  "foreign_keys": [
+    {
+      "columns": [
+        "publisher_id"
+      ],
+      "on_delete": "NO ACTION",
+      "referenced_columns": [
+        "id"
+      ],
+      "references": "publishers"
+    },
+    {
+      "columns": [
+        "author_id"
+      ],
+      "on_delete": "NO ACTION",
+      "referenced_columns": [
+        "id"
+      ],
+      "references": "authors"
+    }
+  ],
+  "kind": "table",
+  "name": "books",
+  "primary_key": [
+    "id"
+  ],
+  "referenced_by": [
+    {
+      "columns": [
+        "book_id"
+      ],
+      "on_delete": "NO ACTION",
+      "table": "book_covers"
+    },
+    {
+      "columns": [
+        "book_id"
+      ],
+      "on_delete": "NO ACTION",
+      "table": "order_items"
+    }
+  ],
+  "schema": "main"
+}
+--- stderr
+
+
+$ describe shop --guidance --format json
+exit 0
+--- stdout
+{
+  "connection": "shop",
+  "guidance": [
+    {
+      "about": [
+        "main.books.title"
+      ],
+      "text": "The catalogue is the books table.",
+      "title": "Catalogue"
+    }
+  ]
+}
+--- stderr
+
+
+$ search shop title --format json
+exit 0
+--- stdout
+{
+  "columns": "searched",
+  "matches": [
+    {
+      "column": "title",
+      "kind": "column",
+      "schema": "main",
+      "table": "books",
+      "type": "TEXT"
+    },
+    {
+      "column": "title",
+      "kind": "column",
+      "schema": "main",
+      "table": "in_stock",
+      "type": "TEXT"
+    }
+  ],
+  "schemas_left_out": false,
+  "truncated": false
+}
+--- stderr
+
+
+$ search shop cover --descriptions --format json
+exit 0
+--- stdout
+{
+  "columns": "searched",
+  "matches": [
+    {
+      "column": "title",
+      "kind": "column",
+      "schema": "main",
+      "table": "books",
+      "type": "TEXT"
+    }
+  ],
+  "schemas_left_out": false,
+  "truncated": false
+}
+--- stderr
+
+
+$ query shop SELECT id, title FROM books ORDER BY id --limit 3 --format json
+exit 0
+--- stdout
+{"columns":[{"kind":"numeric","name":"id","type":"INTEGER"},{"kind":"text","name":"title","type":"TEXT"}],"row_count":3,"rows":[[1,"The Salt Road"],[2,"A Field Guide to Fog"],[3,"Lanterns"]],"took_ms":_,"truncated":true,"truncated_by":"row_limit"}
+--- stderr
+
+
+$ query shop SELECT id, title FROM books ORDER BY id --format jsonl
+exit 0
+--- stdout
+{"columns":[{"kind":"numeric","name":"id","type":"INTEGER"},{"kind":"text","name":"title","type":"TEXT"}]}
+[1,"The Salt Road"]
+[2,"A Field Guide to Fog"]
+[3,"Lanterns"]
+[4,"The Cartographer's Daughter"]
+[5,"Small Engines"]
+[6,"Winter Harbour"]
+[7,"Notes on Bread"]
+[8,"Ninety-One Doors"]
+[9,"The Quiet Ledger"]
+[10,"Tidewater"]
+[11,"An Atlas of Small Things"]
+[12,"100% Rain"]
+{"row_count":12,"took_ms":_,"truncated":false}
+--- stderr
+
+
+$ query shop SELECT id, title FROM books ORDER BY id --format csv
+exit 0
+--- stdout
+id,title
+1,The Salt Road
+2,A Field Guide to Fog
+3,Lanterns
+4,The Cartographer's Daughter
+5,Small Engines
+6,Winter Harbour
+7,Notes on Bread
+8,Ninety-One Doors
+9,The Quiet Ledger
+10,Tidewater
+11,An Atlas of Small Things
+12,100% Rain
+--- stderr
+
+
+$ query shop SELECT id, title FROM books ORDER BY id --limit 5 --format table
+exit 0
+--- stdout
+id │ title
+───┼────────────────────────────
+ 1 │ The Salt Road
+ 2 │ A Field Guide to Fog
+ 3 │ Lanterns
+ 4 │ The Cartographer's Daughter
+ 5 │ Small Engines
+(5 rows, 0 ms. The answer holds the first 5 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.)
+--- stderr
+
+
+$ query shop SELECT title FROM books WHERE id = ? --params [2] --format json
+exit 0
+--- stdout
+{"columns":[{"kind":"text","name":"title","type":"TEXT"}],"row_count":1,"rows":[["A Field Guide to Fog"]],"took_ms":_,"truncated":false}
+--- stderr
+
+
+$ query shop SELECT * FROM customers --format json
+exit 5
+--- stdout
+
+--- stderr
+{"error":{"code":"table_hidden","message":"customers is hidden for agents on this connection."}}
+
+$ query shop SELECT * FROM customers --format table
+exit 5
+--- stdout
+
+--- stderr
+<program>: customers is hidden for agents on this connection. (table_hidden)
+
+$ queries shop --format json
+exit 0
+--- stdout
+{
+  "connection": "shop",
+  "queries": [
+    {
+      "columns": [
+        {
+          "kind": "text",
+          "name": "title"
+        }
+      ],
+      "name": "books_by_author",
+      "parameters": [
+        {
+          "name": "author",
+          "nullable": false,
+          "type": "integer"
+        }
+      ],
+      "publication": "pub_c027e9f94845759a54aaf80fc0a89dea",
+      "revision": 1,
+      "title": "Books by an author"
+    }
+  ]
+}
+--- stderr
+
+
+$ queries reports --format json
+exit 0
+--- stdout
+{
+  "connection": "reports",
+  "queries": [
+    {
+      "columns": [
+        {
+          "kind": "text",
+          "name": "title"
+        }
+      ],
+      "name": "titles",
+      "parameters": [],
+      "publication": "pub_b51df72bf69a5e8a2ad0909aa83e3e3c",
+      "revision": 1,
+      "title": "Every title"
+    },
+    {
+      "columns": [
+        {
+          "kind": "text",
+          "name": "title"
+        }
+      ],
+      "name": "paused",
+      "parameters": [],
+      "publication": "pub_3745758d9cd4e9cdfafea8812715dbb3",
+      "revision": 1,
+      "title": "A query whose columns changed"
+    },
+    {
+      "columns": [
+        {
+          "kind": "numeric",
+          "name": "n"
+        }
+      ],
+      "name": "slow",
+      "parameters": [],
+      "publication": "pub_c0356f7c5e53fb57544b48ac9be5fa70",
+      "revision": 1,
+      "title": "Takes minutes"
+    }
+  ]
+}
+--- stderr
+
+
+$ queries reports titles --format json
+exit 0
+--- stdout
+{
+  "columns": [
+    {
+      "kind": "text",
+      "name": "title"
+    }
+  ],
+  "name": "titles",
+  "parameters": [],
+  "publication": "pub_b51df72bf69a5e8a2ad0909aa83e3e3c",
+  "revision": 1,
+  "rows": 500,
+  "timeout_ms": 2000,
+  "title": "Every title"
+}
+--- stderr
+
+
+$ run reports titles --format json
+exit 0
+--- stdout
+{"columns":[{"kind":"text","name":"title","type":"TEXT"}],"query":{"name":"titles","publication":"pub_b51df72bf69a5e8a2ad0909aa83e3e3c","revision":1},"row_count":12,"rows":[["The Salt Road"],["A Field Guide to Fog"],["Lanterns"],["The Cartographer's Daughter"],["Small Engines"],["Winter Harbour"],["Notes on Bread"],["Ninety-One Doors"],["The Quiet Ledger"],["Tidewater"],["An Atlas of Small Things"],["100% Rain"]],"took_ms":_,"truncated":false}
+--- stderr
+
+
+$ run reports titles --revision 1 --format json
+exit 2
+--- stdout
+
+--- stderr
+{"error":{"code":"invalid_arguments","message":"--revision needs --publication: a revision number alone may name another publication after the approvals are lost or restored. Pin the publication token `<program> queries` gives, with or without its revision."}}
+
+$ run shop books_by_author --param author=1 --format json
+exit 0
+--- stdout
+{"columns":[{"kind":"text","name":"title","type":"TEXT"}],"query":{"name":"books_by_author","publication":"pub_c027e9f94845759a54aaf80fc0a89dea","revision":1},"row_count":2,"rows":[["The Salt Road"],["Winter Harbour"]],"took_ms":_,"truncated":false}
+--- stderr
+
+
+$ run shop books_by_author --params-json {"author": 2} --format csv
+exit 0
+--- stdout
+title
+A Field Guide to Fog
+The Quiet Ledger
+--- stderr
+<program>: ran books_by_author, revision 1 (pub_c027e9f94845759a54aaf80fc0a89dea)
+
+$ run shop books_by_author --param 1 --format json
+exit 2
+--- stdout
+
+--- stderr
+{"error":{"code":"invalid_params","message":"--param takes NAME=VALUE."}}
+
+$ tables reports --format json
+exit 5
+--- stdout
+
+--- stderr
+{"error":{"code":"operations_only","message":"reports offers its published queries only. `<program> queries reports` lists them."}}
+
+$ tables archive --format json
+exit 4
+--- stdout
+
+--- stderr
+{"error":{"code":"unknown_connection","message":"No connection named archive. `<program> connections` lists the names."}}
+
+$ propose shop --json-stdin --format table
+exit 2
+--- stdout
+
+--- stderr
+<program>: `<program> propose` is not available in standalone mode: proposals are approved by a person in the app, and a profile serves reads alone. (not_in_standalone)
+

@@ -25,7 +25,7 @@ pub fn of(
             "path": path.to_string_lossy(),
         }),
         Target::Server {
-            driver,
+            engine,
             host,
             port,
             database,
@@ -33,15 +33,7 @@ pub fn of(
             password_file,
             tls,
         } => serde_json::json!({
-            "engine": match driver {
-                tabletist_db::Driver::MySql => "mysql",
-                // Postgres; no other engine is provisioned.
-                tabletist_db::Driver::Postgres
-                | tabletist_db::Driver::Sqlite
-                | tabletist_db::Driver::BigQuery
-                | tabletist_db::Driver::Files
-                | tabletist_db::Driver::Redis => "postgres",
-            },
+            "engine": engine.label(),
             "host": host,
             "port": port,
             "database": database,

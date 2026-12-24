@@ -344,25 +344,53 @@ unchanged.
   3 when the profile or a required audit log cannot be used.
 - The SQLite identity check is `gateway::same_snapshot`, tested with the
   same file, another file and none.
-- Binary tests (`tests/standalone.rs`) run each command in `unshare
-  --user --map-auto --map-root-user --mount` and `chroot
-  --userspec=1000:1000` into a tree of the test's, with `/usr` and the
-  library folders bound in. Bind mounts over `/etc/tabletist` were not
-  enough: the real `/`, `/etc` and `/var` belong to an unmapped root in
-  the namespace, and the walk trusts uid 0 alone. In the tree the test's
-  files are root's and the program runs as uid 1000, at the fixed paths.
-  The tests are skipped, and say so, where the namespace is refused. They
-  need `tabletist-cli` built beside `tabletist`: `cargo test -p tabletist
-  -p tabletist-cli --test standalone`, or the workspace.
+- Binary tests run each command in `unshare --user --map-auto
+  --map-root-user --mount` and `chroot --userspec=1000:1000` into a tree
+  of the test's, with `/usr` and the library folders bound in. Bind mounts
+  over `/etc/tabletist` were not enough: the real `/`, `/etc` and `/var`
+  belong to an unmapped root in the namespace, and the walk trusts uid 0
+  alone. In the tree the test's files are root's and the program runs as
+  uid 1000, at the fixed paths.
+- The jail and the scenarios live in
+  `crates/tabletist-cli/tests/standalone/` (`jail.rs`, `scenarios.rs`,
+  `servers.rs`) and are run twice, each time against a binary Cargo built
+  for that test's own package: `tests/standalone.rs` against `tabletist
+  --standalone`, `crates/tabletist-cli/tests/standalone.rs` against
+  `tabletist-cli`. Neither looks for the other package's binary, so a
+  clean `cargo test -p tabletist` needs nothing beside it. The two are
+  held alike by one transcript,
+  `crates/tabletist-cli/tests/fixtures/standalone-transcript.txt` (29
+  asks: stdout, stderr and exit code, the program's own name and
+  `took_ms` set aside), which each run must match; `TABLETIST_BLESS=1`
+  writes it.
+- A jailed test that cannot run says SKIPPED; with
+  `TABLETIST_STANDALONE_REQUIRED=1` it fails instead, and so does a server
+  test without Podman, openssl or its image. CI's `standalone` job sets
+  it, allows unprivileged user namespaces, pulls the three images and runs
+  both packages' tests; the workspace job runs them too, skipping where
+  the runner refuses.
 - Parity with the desktop is through its endpoint: the app's backend
   serves the same Bookshop with the equivalent settings and approvals, and
   23 commands answer alike in exit code, stderr and stdout, publication
   tokens set aside (the app's come from its approval record).
-- Servers run in rootless Podman from cached images, never pulled.
-  PostgreSQL also proves verify-full: refused while the server offers no
-  TLS, answered once it does with the test CA, and `connection_unavailable`
-  with another CA or a file that is not a certificate. MySQL and MariaDB
-  verify-full is skipped and said: only PostgreSQL is given a test CA.
+- Servers run in rootless Podman from cached images, never pulled by the
+  tests. Each engine proves verify-full against a CA the test makes (the
+  server's certificate names 127.0.0.1): answered with that CA,
+  `connection_unavailable` with another CA or a file that is no
+  certificate, the profile still served. PostgreSQL is also refused before
+  it offers TLS; MySQL and MariaDB start with the test certificate.
+- Review fixes (03b): a server target carries `ServerEngine` (PostgreSQL
+  or MySQL) instead of `Driver`, so no other engine can be labelled,
+  matched or tokened as one, and every match on it is exhaustive;
+  `tests/engines.rs` also scans `tabletist-runtime` and `tabletist-cli`.
+  An audit file with a second name (a hard link) is refused, the rollback
+  journal beside the log is checked as its files are, and the log's file
+  must be the one checked after SQLite opens it. An entry that cannot be
+  written after the log opened (a trigger refusing it, in the test)
+  withholds the answer where the audit is required. `tabletist-cli`
+  requires a command. Each program's notes and errors begin with its own
+  name, and the commands a refusal names are the running program's; no
+  refusal suggests another mode.
 
 ## Batch 4: packaging, CI and docs
 

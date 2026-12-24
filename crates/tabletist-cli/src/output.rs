@@ -860,9 +860,13 @@ fn found_out(
                     ],
                 )
             })?;
-            caveats
-                .iter()
-                .try_for_each(|caveat| writeln!(notes, "tabletist: {caveat}"))
+            caveats.iter().try_for_each(|caveat| {
+                writeln!(
+                    notes,
+                    "{program}: {caveat}",
+                    program = crate::front::program()
+                )
+            })
         }
         Format::Table => {
             let rows = found
@@ -970,7 +974,11 @@ fn guidance_out(
                 )?;
             }
             match cut {
-                true => writeln!(notes, "tabletist: {left_out}"),
+                true => writeln!(
+                    notes,
+                    "{program}: {left_out}",
+                    program = crate::front::program()
+                ),
                 false => Ok(()),
             }
         }
@@ -1033,8 +1041,9 @@ fn descriptions_cut_note(table: &TableDescription, notes: &mut dyn Write) -> io:
     match table.descriptions_cut {
         true => writeln!(
             notes,
-            "tabletist: Some descriptions were left out: they are more than one answer gives. \
-             A column without one may have one."
+            "{program}: Some descriptions were left out: they are more than one answer gives. \
+             A column without one may have one.",
+            program = crate::front::program()
         ),
         false => Ok(()),
     }
@@ -1109,9 +1118,10 @@ fn described_out(
             if cut > 0 {
                 writeln!(
                     notes,
-                    "tabletist: {} cut at {MAX_CELL_CHARS} characters. --format json says how \
+                    "{program}: {} cut at {MAX_CELL_CHARS} characters. --format json says how \
                      long each was.",
-                    count(cut, "default or comment was", "defaults or comments were")
+                    count(cut, "default or comment was", "defaults or comments were"),
+                    program = crate::front::program()
                 )?;
             }
             descriptions_cut_note(table, notes)
@@ -1322,18 +1332,29 @@ fn rows_out(
             }
             // CSV has no room for these: they go beside it.
             if let Some(why) = rows.cut {
-                writeln!(notes, "tabletist: {}", left_out(rows.rows.len(), why))?;
+                writeln!(
+                    notes,
+                    "{program}: {}",
+                    left_out(rows.rows.len(), why),
+                    program = crate::front::program()
+                )?;
             }
             if cut > 0 {
                 writeln!(
                     notes,
-                    "tabletist: {} cut at {MAX_CELL_CHARS} characters. --format json says how \
+                    "{program}: {} cut at {MAX_CELL_CHARS} characters. --format json says how \
                      long each was.",
-                    count(cut, "value was", "values were")
+                    count(cut, "value was", "values were"),
+                    program = crate::front::program()
                 )?;
             }
             if let Some(ran) = ran {
-                writeln!(notes, "tabletist: ran {}", ran_said(ran))?;
+                writeln!(
+                    notes,
+                    "{program}: ran {}",
+                    ran_said(ran),
+                    program = crate::front::program()
+                )?;
             }
             Ok(())
         }

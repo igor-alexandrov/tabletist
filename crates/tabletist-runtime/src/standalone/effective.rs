@@ -120,7 +120,7 @@ pub fn spec_of(provisioned: &Provisioned) -> ConnectSpec {
             ..ConnectSpec::default()
         },
         Target::Server {
-            driver,
+            engine,
             host,
             port,
             database,
@@ -128,7 +128,7 @@ pub fn spec_of(provisioned: &Provisioned) -> ConnectSpec {
             tls,
             ..
         } => ConnectSpec {
-            driver: *driver,
+            driver: engine.driver(),
             host: host.clone(),
             port: *port,
             user: user.clone(),

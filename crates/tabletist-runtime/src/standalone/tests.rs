@@ -341,7 +341,7 @@ fn a_profile_is_read_whole() {
     assert_eq!(
         reports.target,
         profile::Target::Server {
-            driver: tabletist_db::Driver::Postgres,
+            engine: profile::ServerEngine::Postgres,
             host: "db.example.com".into(),
             port: 5432,
             database: "bookshop".into(),
@@ -1276,4 +1276,116 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
     assert_eq!(said.verdict, Verdict::Unavailable);
     let text = format!("{:?}", said.checks);
     assert!(!text.contains("zz-sentinel"), "{text}");
+}
+
+/// Each server engine is itself everywhere: its driver, dialect, label and
+/// the token of its queries. A MySQL connection is never PostgreSQL's.
+#[test]
+fn each_server_engine_is_named_as_itself() {
+    use super::profile::ServerEngine;
+    let text = sqlite_profile(1000);
+    let postgres = parsed(&text).unwrap();
+    let mysql = parsed(&text.replacen("engine = \"postgres\"", "engine = \"mysql\"", 1)).unwrap();
+    let reports = |read: &profile::Profile| {
+        read.connections
+            .iter()
+            .find(|c| c.key == "reports")
+            .unwrap()
+            .clone()
+    };
+    let (p, m) = (reports(&postgres), reports(&mysql));
+    assert!(matches!(
+        p.target,
+        profile::Target::Server {
+            engine: ServerEngine::Postgres,
+            port: 5432,
+            ..
+        }
+    ));
+    assert!(matches!(
+        m.target,
+        profile::Target::Server {
+            engine: ServerEngine::MySql,
+            port: 3306,
+            ..
+        }
+    ));
+    // By name: the engine scan (tests/engines.rs) takes no comparison of
+    // a driver or a dialect, a test's either.
+    assert_eq!(format!("{:?} {:?}", m.driver(), m.dialect()), "MySql MySql");
+    assert_eq!(
+        format!("{:?} {:?}", p.driver(), p.dialect()),
+        "Postgres Postgres"
+    );
+    assert_eq!(ServerEngine::Postgres.label(), "postgres");
+    assert_eq!(ServerEngine::MySql.label(), "mysql");
+    let query = &p.queries[0];
+    assert_ne!(
+        super::token::of("bookshop", &p, Some("d"), query),
+        super::token::of("bookshop", &m, Some("d"), query),
+    );
+    for engine in ["files", "duckdb", "bigquery", "redis", "sqlserver"] {
+        let refused = parsed(&text.replacen(
+            "engine = \"postgres\"",
+            &format!("engine = \"{engine}\""),
+            1,
+        ));
+        assert!(refused.is_err(), "{engine}");
+    }
+}
+
+/// A log file with a second name is refused, so no two logs, nor a log and
+/// another SQLite file, share pages or retention; the rollback journal
+/// beside the log is held to the same rules.
+#[test]
+fn an_audit_file_with_another_name_or_a_journal_not_as_it_must_be_is_refused() {
+    let tree = audit_tree();
+    let folder = audit_folder(&tree);
+    let refused = |tree: &Tree| {
+        super::audit::open(&tree.trust(), "bookshop", tree.uid)
+            .unwrap_err()
+            .0
+    };
+    // Another SQLite file of the user's, hard-linked in as the log.
+    let other = tree.real("/srv/other.sqlite3");
+    tabletist_db::fixtures::write_sqlite_bookshop(&other).unwrap();
+    chmod(&other, 0o600);
+    let before = std::fs::read(&other).unwrap();
+    std::fs::hard_link(&other, folder.join("audit.sqlite3")).unwrap();
+    let why = refused(&tree);
+    assert!(why.contains("hard link"), "{why}");
+    assert!(super::audit::check(&tree.trust(), "bookshop", tree.uid).is_err());
+    assert_eq!(std::fs::read(&other).unwrap(), before, "never written");
+    std::fs::remove_file(folder.join("audit.sqlite3")).unwrap();
+    // A second profile's log linked in as this one's WAL.
+    let log = super::audit::open(&tree.trust(), "bookshop", tree.uid).unwrap();
+    drop(log);
+    let elsewhere = tree.real("/srv/elsewhere-wal");
+    std::fs::write(&elsewhere, "").unwrap();
+    chmod(&elsewhere, 0o600);
+    std::fs::remove_file(folder.join("audit.sqlite3-wal")).ok();
+    std::fs::hard_link(&elsewhere, folder.join("audit.sqlite3-wal")).unwrap();
+    assert!(refused(&tree).contains("hard link"), "{}", refused(&tree));
+    std::fs::remove_file(folder.join("audit.sqlite3-wal")).unwrap();
+    // A journal that is a link, or of another mode.
+    let target = tree.put("/srv/journal-target", "kept", 0o600);
+    symlink(&target, folder.join("audit.sqlite3-journal")).unwrap();
+    let why = refused(&tree);
+    assert!(
+        why.contains("audit.sqlite3-journal") && why.contains("link"),
+        "{why}"
+    );
+    assert!(super::audit::check(&tree.trust(), "bookshop", tree.uid).is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+    std::fs::remove_file(folder.join("audit.sqlite3-journal")).unwrap();
+    std::fs::write(folder.join("audit.sqlite3-journal"), "").unwrap();
+    chmod(&folder.join("audit.sqlite3-journal"), 0o644);
+    assert!(
+        refused(&tree).contains("its mode is not 0600"),
+        "{}",
+        refused(&tree)
+    );
+    // A journal as SQLite makes one: the log opens.
+    chmod(&folder.join("audit.sqlite3-journal"), 0o600);
+    super::audit::open(&tree.trust(), "bookshop", tree.uid).unwrap();
 }

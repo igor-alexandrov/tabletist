@@ -295,9 +295,12 @@ MCP; core may depend on them.
 | `mcp` | refused `not_in_standalone`, exit 2 | before anything is read |
 
   Refused commands say: "`tabletist propose` is not available in
-  standalone mode. Proposals are approved by a person in Tabletist: run it
-  without --standalone where Tabletist is open." No database is opened, no
-  audit entry is written. Writes, approvals and an inbox have no command in
+  standalone mode: proposals are approved by a person in the app, and a
+  profile serves reads alone." (`tabletist-cli propose` in that program.)
+  No refusal suggests another mode or program as a way around it. No
+  database is opened, no audit entry is written. Each program's notes and
+  errors on stderr begin with its own name, `tabletist:` or
+  `tabletist-cli:`. Writes, approvals and an inbox have no command in
   either mode beyond those.
 
 ### 3. In-process execution

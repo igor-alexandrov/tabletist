@@ -12,6 +12,20 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+/// The program's name, set once as it starts: what its notes and errors on
+/// stderr begin with. `tabletist` until a program says otherwise.
+static PROGRAM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The name the running program's notes and errors begin with.
+pub fn program() -> &'static str {
+    PROGRAM.get().copied().unwrap_or("tabletist")
+}
+
+/// Names the running program, once, before anything is said.
+pub fn set_program(name: &'static str) {
+    let _ = PROGRAM.set(name);
+}
+
 use tabletist_access::wire::{self, Request, Response};
 
 use crate::output;
@@ -147,9 +161,12 @@ impl Pins {
         match (&self.revision, &self.publication) {
             (Some(_), None) => Err(Failed::new(
                 "invalid_arguments",
-                "--revision needs --publication: a revision number alone may name another \
-                 publication after the approvals are lost or restored. Pin the publication \
-                 token `tabletist queries` gives, with or without its revision.",
+                format!(
+                    "--revision needs --publication: a revision number alone may name another \
+                     publication after the approvals are lost or restored. Pin the publication \
+                     token `{} queries` gives, with or without its revision.",
+                    program()
+                ),
             )),
             _ => Ok(self),
         }
@@ -189,10 +206,11 @@ pub fn values(from: ValuesFrom, stdin: &mut dyn std::io::Read) -> Result<wire::V
                     return Err(invalid("--param takes NAME=VALUE."));
                 };
                 if !valid_name(name) {
-                    return Err(invalid(
-                        "--param takes NAME=VALUE, and NAME is a parameter's name, as \
-                         `tabletist queries` lists it.",
-                    ));
+                    return Err(invalid(&format!(
+                        "--param takes NAME=VALUE, and NAME is a parameter's name, as `{} \
+                         queries` lists it.",
+                        program()
+                    )));
                 }
                 let given = wire::Given::Text(value.to_owned());
                 if values.insert(name.to_owned(), given).is_some() {
@@ -228,10 +246,11 @@ fn unpinned(pins: &Pins, now: &tabletist_access::published::QueryInfo) -> Option
             "query_changed",
             format!(
                 "{} is published as revision {} ({}) now, not the one you gave. Inspect it \
-                 again with `tabletist queries`, then run it.",
+                 again with `{} queries`, then run it.",
                 output::plain(&now.name),
                 now.revision,
                 output::plain(&now.publication),
+                program(),
             ),
         )
     })
@@ -517,18 +536,29 @@ fn report(format: Format, failed: &Failed) -> u8 {
     exit_code(&failed.code)
 }
 
+/// `message` with the commands it names, which the service names as
+/// `tabletist`'s, named as the running program's.
+fn as_this_program(message: &str) -> std::borrow::Cow<'_, str> {
+    match program() {
+        "tabletist" => message.into(),
+        other => message.replace("`tabletist ", &format!("`{other} ")).into(),
+    }
+}
+
 /// The line that says why a command failed.
 fn said(format: Format, failed: &Failed) -> String {
+    let message = as_this_program(&failed.message);
     match format {
         Format::Json | Format::Jsonl => serde_json::json!({
-            "error": { "code": failed.code, "message": failed.message }
+            "error": { "code": failed.code, "message": message }
         })
         .to_string(),
         // A database's error can quote a row's value: written as text,
         // never as what a terminal would act on.
         Format::Table | Format::Csv => format!(
-            "tabletist: {} ({})",
-            output::plain(&failed.message),
+            "{}: {} ({})",
+            program(),
+            output::plain(&message),
             failed.code
         ),
     }

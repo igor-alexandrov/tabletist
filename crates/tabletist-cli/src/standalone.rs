@@ -32,11 +32,13 @@ pub const PROGRAM: &str = "tabletist-cli";
     about = "Tabletist's command line, without the app: read-only access from an operator's profile",
     disable_help_subcommand = true,
     after_help = after_help(),
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    subcommand_required = true
 )]
 pub struct Cli {
+    /// Always one: the program never does anything without a command.
     #[command(subcommand)]
-    pub command: Option<Sub>,
+    pub command: Sub,
     /// Standalone mode: always on in this program, accepted so one command
     /// line works with `tabletist --standalone` too.
     #[arg(long, global = true)]
@@ -61,12 +63,9 @@ pub fn after_help() -> String {
 
 /// Runs the program with `arguments`, as the process got them.
 pub fn main(arguments: &[std::ffi::OsString]) -> ExitCode {
+    crate::front::set_program(PROGRAM);
     let cli = parse(arguments);
-    let Some(sub) = cli.command else {
-        // `arg_required_else_help` has shown the help already.
-        return ExitCode::SUCCESS;
-    };
-    match sub {
+    match cli.command {
         Sub::Help { command, json } => crate::help::main(Cli::command(), command.as_deref(), json),
         Sub::Completions { shell } => {
             let mut command = Cli::command();
@@ -113,18 +112,16 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
 /// What a command that needs the app says in standalone mode.
 pub fn not_in_standalone(sub: &Sub) -> Failed {
     let (name, why) = match sub {
-        Sub::Mcp { .. } => ("mcp", "MCP is served by Tabletist"),
-        Sub::Propose { .. } => ("propose", "Proposals are approved by a person in Tabletist"),
-        _ => (
-            "proposal",
-            "Proposals are approved by a person in Tabletist",
-        ),
+        Sub::Mcp { .. } => ("mcp", "MCP is served by the Tabletist app"),
+        Sub::Propose { .. } => ("propose", "proposals are approved by a person in the app"),
+        _ => ("proposal", "proposals are approved by a person in the app"),
     };
     Failed::new(
         "not_in_standalone",
         format!(
-            "`tabletist {name}` is not available in standalone mode. {why}: run it without \
-             --standalone where Tabletist is open."
+            "`{} {name}` is not available in standalone mode: {why}, and a profile serves \
+             reads alone.",
+            crate::front::program()
         ),
     )
 }
@@ -271,7 +268,8 @@ mod linux {
         if !SAID.swap(true, Ordering::Relaxed) {
             let _ = writeln!(
                 std::io::stderr(),
-                "tabletist: the call is not in the audit log, which the profile does not require: {}",
+                "{}: the call is not in the audit log, which the profile does not require: {}",
+                crate::front::program(),
                 crate::output::plain(why)
             );
         }

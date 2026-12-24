@@ -211,15 +211,12 @@ fn connection(trust: &Trust, served: &Served) -> Check {
             "sqlite, a root-held snapshot".to_owned()
         }
         Target::Server {
-            driver,
+            engine,
             password_file,
             tls,
             ..
         } => {
-            let engine = match driver {
-                tabletist_db::Driver::MySql => "mysql",
-                _ => "postgres",
-            };
+            let engine = engine.label();
             let transport = match tls {
                 Tls::VerifyFull { ca_file } => {
                     match trust.read(ca_file, Kind::Ca) {
