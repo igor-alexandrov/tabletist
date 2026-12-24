@@ -1803,3 +1803,85 @@ async fn the_projected_size_is_never_below_the_plans() {
         );
     }
 }
+
+/// What a keyed update writes counts against the grant's bytes with what
+/// it writes over, as on the statements' path: a cell of 200 KiB set to
+/// another of 200 KiB is more than 256 KiB, whatever else the batch does.
+#[tokio::test]
+async fn an_update_counts_what_it_writes_with_what_it_writes_over() {
+    let (_dir, path) = shop();
+    let old = "a".repeat(200 * 1024);
+    other(
+        &path,
+        &format!("UPDATE customers SET name = '{old}' WHERE id = 1"),
+    );
+    let batch = |new: &str| {
+        request(
+            "customers",
+            vec![
+                update(1, &[("name", text(new))]),
+                customer(90, "Ninety", Scalar::Null),
+            ],
+        )
+    };
+    let new = "b".repeat(200 * 1024);
+    assert_eq!(
+        proposed(&path, &Proposal::Changes(batch(&new))).await.err(),
+        Some(Refused::TooLarge)
+    );
+    // Within the grant: the old cell and a small new one.
+    assert!(
+        proposed(&path, &Proposal::Changes(batch("b")))
+            .await
+            .is_ok()
+    );
+    // As the statements' path counts the same write.
+    let set = sql(
+        "UPDATE customers SET name = ? WHERE id = ?",
+        vec![text(&new), Scalar::Int(1)],
+    );
+    assert_eq!(proposed(&path, &set).await.err(), Some(Refused::TooLarge));
+}
+
+/// A reader holding the file when `COMMIT` comes (a rollback journal: it
+/// cannot be taken from a reader): SQLite answers busy, keeps nothing,
+/// and the write fails, rolled back, never uncertain, never tried again.
+#[tokio::test]
+async fn a_commit_a_reader_holds_off_fails_and_writes_nothing() {
+    let (_dir, path) = shop();
+    other(&path, "PRAGMA journal_mode = DELETE");
+    let before = dump(&path, "orders");
+    let plan = previewed(&path, &phones_off()).await.unwrap();
+    let conn = open(&path, Access::Writable).await;
+    let reader: Arc<std::sync::Mutex<Option<rusqlite::Connection>>> = Arc::default();
+    let commits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hooks = Hooks::new({
+        let (reader, commits, path) = (reader.clone(), commits.clone(), path.clone());
+        move |step| {
+            if step == Step::Changed {
+                // A read under way: its shared lock until it ends.
+                let held = rusqlite::Connection::open(&path).unwrap();
+                held.execute_batch("BEGIN; SELECT COUNT(*) FROM orders;")
+                    .unwrap();
+                *reader.lock().unwrap() = Some(held);
+            }
+            if step == Step::Committing {
+                commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Box::pin(async { HookAction::Go })
+        }
+    });
+    assert_eq!(
+        apply(&conn, &plan, &|_| true, &hooks).await,
+        Applied::Failed(Failure::Busy)
+    );
+    assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    reader.lock().unwrap().take();
+    assert_eq!(dump(&path, "orders"), before);
+    // Rolled back: the file takes the same write after.
+    let again = previewed(&path, &phones_off()).await.unwrap();
+    assert_eq!(
+        apply(&conn, &again, &|_| true, &Hooks::default()).await,
+        Applied::Committed { rows: 2 }
+    );
+}

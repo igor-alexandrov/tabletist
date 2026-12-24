@@ -1796,12 +1796,16 @@ async fn plan(
             None => return Err(Refused::Failed(Failure::UnexpectedEffect)),
         }
     }
+    // The grant's bytes: each row's cells as they are, and every value
+    // written over them, as the statements' path counts them (a SET once
+    // per row it reaches), an update's as an insert's.
     let mut after = Vec::with_capacity(rows.len());
     let mut bytes = 0usize;
     for (row, keyed) in rows.iter().zip(&read) {
         bytes += row.iter().map(value_bytes).sum::<usize>();
         after.push(match &keyed.change {
             Change::Update { set, .. } => {
+                bytes += set.iter().map(|(_, value)| value.bytes()).sum::<usize>();
                 let mut written = row.clone();
                 for (column, value) in set {
                     if let Some((at, _)) = facts.column(column) {
@@ -2411,8 +2415,9 @@ async fn run(
     match (committed, lose) {
         (Ok(()), HookAction::Go) => Applied::Committed { rows: written },
         // The database answered that a constraint checked at the commit
-        // refused it: nothing was written, and the caller rolls back what
-        // SQLite keeps open.
+        // refused it, or (SQLite) that another holds the file: nothing was
+        // written, and the caller rolls back what SQLite keeps open. Never
+        // asked again.
         (Err(failure), HookAction::Go) if refused_at_commit(plan.dialect, &failure) => {
             Applied::Failed(failure)
         }
@@ -2422,14 +2427,19 @@ async fn run(
     }
 }
 
-/// Whether `COMMIT`'s failure is the database's own answer that a
-/// deferred constraint refused the transaction, which it then does not
-/// keep: PostgreSQL's integrity class (SQLSTATE 23), SQLite's
-/// `SQLITE_CONSTRAINT` and its extended codes. Anything else, a lost
+/// Whether `COMMIT`'s failure is the database's own answer that it did
+/// not keep the transaction: a deferred constraint refused it
+/// (PostgreSQL's integrity class, SQLSTATE 23; SQLite's
+/// `SQLITE_CONSTRAINT` and its extended codes), or SQLite could not take
+/// the file from a reader (`SQLITE_BUSY` or `SQLITE_LOCKED`, extended
+/// codes too: on SQLite, [`Failure::Busy`] is made only from its answer),
+/// which leaves the transaction open and unwritten. Anything else, a lost
 /// session above all, may have come after the commit took.
 fn refused_at_commit(dialect: Dialect, failure: &Failure) -> bool {
-    let Failure::Database(Some(code)) = failure else {
-        return false;
+    let code = match (dialect, failure) {
+        (Dialect::Sqlite, Failure::Busy) => return true,
+        (_, Failure::Database(Some(code))) => code,
+        _ => return false,
     };
     match dialect {
         Dialect::Postgres => code.len() == 5 && code.starts_with("23"),
