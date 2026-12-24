@@ -341,8 +341,7 @@ fn parse_seconds(text: &str) -> Result<u64, String> {
 }
 
 /// The arguments, read by clap. Where those of `run`, `propose` or
-/// `proposal` are wrong (see [`KEEPING`]), what is said
-/// names the kind of mistake and none of what was typed: a word clap did
+/// `proposal` are wrong, what is said names the kind of mistake and none of what was typed: a word clap did
 /// not expect there may be a value (`month=2026-12-01` without its
 /// `--param`), and a value is the caller's to keep. Help, a version and
 /// every other command's mistakes are clap's own words.
@@ -371,7 +370,7 @@ pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
 /// mistakes repeat the argument; theirs are said redacted.
 const KEEPING: [&str; 3] = ["run", "propose", "proposal"];
 
-/// Which of [`KEEPING`] `arguments` may ask for: see [`runs`].
+/// Which of [`KEEPING`] `arguments` may ask for: see [`asks_for`].
 fn keeps_values(arguments: &[std::ffi::OsString]) -> Option<&'static str> {
     KEEPING
         .into_iter()
@@ -421,7 +420,8 @@ fn asks_for(arguments: &[std::ffi::OsString], name: &str) -> bool {
     false
 }
 
-/// What `command`, one of [`KEEPING`], says of arguments clap refused:
+/// What `command`, one of `run`, `propose` and `proposal`, says of
+/// arguments clap refused:
 /// the kind of mistake alone, and where its input goes.
 pub fn redacted(kind: clap::error::ErrorKind, command: &str) -> String {
     let what = kind.as_str().unwrap_or("the arguments are not right");

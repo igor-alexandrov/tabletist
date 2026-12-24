@@ -2436,14 +2436,18 @@ async fn run(
 /// which leaves the transaction open and unwritten. Anything else, a lost
 /// session above all, may have come after the commit took.
 fn refused_at_commit(dialect: Dialect, failure: &Failure) -> bool {
-    let code = match (dialect, failure) {
-        (Dialect::Sqlite, Failure::Busy) => return true,
-        (_, Failure::Database(Some(code))) => code,
-        _ => return false,
-    };
     match dialect {
-        Dialect::Postgres => code.len() == 5 && code.starts_with("23"),
-        Dialect::Sqlite => code.parse::<i64>().is_ok_and(|code| code & 0xff == 19),
+        Dialect::Postgres => match failure {
+            Failure::Database(Some(code)) => code.len() == 5 && code.starts_with("23"),
+            _ => false,
+        },
+        Dialect::Sqlite => match failure {
+            Failure::Busy => true,
+            Failure::Database(Some(code)) => {
+                code.parse::<i64>().is_ok_and(|code| code & 0xff == 19)
+            }
+            _ => false,
+        },
         Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
     }
 }
