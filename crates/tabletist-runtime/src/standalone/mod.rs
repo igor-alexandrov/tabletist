@@ -4,6 +4,10 @@
 //! [`not_supported`], and nothing is read (design §2).
 
 #[cfg(target_os = "linux")]
+pub mod audit;
+#[cfg(target_os = "linux")]
+pub mod doctor;
+#[cfg(target_os = "linux")]
 pub mod effective;
 #[cfg(target_os = "linux")]
 pub mod gateway;
@@ -46,15 +50,22 @@ pub mod code {
     pub const PROFILE_INVALID: &str = "profile_invalid";
     pub const PROFILE_NOT_ALLOWED: &str = "profile_not_allowed";
     pub const ADMINISTRATOR_FORBIDS: &str = "administrator_forbids";
+    pub const AUDIT_UNAVAILABLE: &str = "audit_unavailable";
 }
 
 /// Reads the profile `name` and the administrator's policy through `trust`,
 /// and gives what they serve to the user `euid`.
 #[cfg(target_os = "linux")]
 pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Effective, Refused> {
-    use std::path::{Path, PathBuf};
+    let provisioned = read_profile(trust, name)?;
+    let managed = read_policy(trust);
+    served(trust, &provisioned, &managed, euid)
+}
 
-    use crate::policy::managed::Managed;
+/// The profile `name`, read through `trust` and checked whole.
+#[cfg(target_os = "linux")]
+pub fn read_profile(trust: &trust::Trust, name: &str) -> Result<profile::Profile, Refused> {
+    use std::path::PathBuf;
 
     if !profile::valid_key(name) {
         return Err(Refused::new(
@@ -84,14 +95,24 @@ pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Ef
             format!("The profile {name} is not UTF-8."),
         )
     })?;
-    let provisioned = profile::read(name, &text).map_err(|why| {
+    profile::read(name, &text).map_err(|why| {
         Refused::new(
             code::PROFILE_INVALID,
             format!("The profile {name} cannot be used: {why}."),
         )
-    })?;
+    })
+}
+
+/// The administrator's policy, read through `trust`: none only where the
+/// file is not there under trusted folders, and unreadable (forbidding
+/// everything) where it is there and cannot be trusted or read.
+#[cfg(target_os = "linux")]
+pub fn read_policy(trust: &trust::Trust) -> crate::policy::managed::Managed {
+    use crate::policy::managed::Managed;
+    use std::path::Path;
+
     let policy = Path::new(POLICY);
-    let managed = match trust.read(policy, trust::Kind::Policy) {
+    match trust.read(policy, trust::Kind::Policy) {
         Ok(file) => match String::from_utf8(file.bytes) {
             Ok(text) => Managed::parse(policy, &text, true),
             Err(_) => Managed::Unreadable {
@@ -106,14 +127,28 @@ pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Ef
             path: policy.to_path_buf(),
             problem: why.to_string(),
         },
-    };
+    }
+}
+
+/// What `provisioned` serves the user `euid` under `managed`, the CA files
+/// of the connections it serves read through `trust`.
+#[cfg(target_os = "linux")]
+pub fn served(
+    trust: &trust::Trust,
+    provisioned: &profile::Profile,
+    managed: &crate::policy::managed::Managed,
+    euid: u32,
+) -> Result<effective::Effective, Refused> {
+    use std::path::Path;
+
+    let name = provisioned.name.as_str();
     let ca = |file: &Path| {
         trust
             .read(file, trust::Kind::Ca)
             .map(|read| token::sha256(&read.bytes))
             .map_err(|why| why.to_string())
     };
-    effective::Effective::of(&provisioned, &managed, euid, &ca).map_err(|refusal| match refusal {
+    effective::Effective::of(provisioned, managed, euid, &ca).map_err(|refusal| match refusal {
         effective::Refusal::NotAllowed => Refused::new(
             code::PROFILE_NOT_ALLOWED,
             format!("The profile {name} is not for this user. Your administrator names its users."),
@@ -121,10 +156,6 @@ pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Ef
         effective::Refusal::AdministratorForbids(why) => Refused::new(
             code::ADMINISTRATOR_FORBIDS,
             format!("{}.", capitalized(&why)),
-        ),
-        effective::Refusal::Untrusted(why) => Refused::new(
-            code::PROFILE_UNTRUSTED,
-            format!("The profile {name} cannot be used: {why}."),
         ),
         effective::Refusal::Invalid(why) => Refused::new(
             code::PROFILE_INVALID,

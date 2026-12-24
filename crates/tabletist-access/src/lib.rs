@@ -44,6 +44,6 @@ pub use operations::{
 pub use refusal::{Refused, code};
 pub use service::{
     CALL_CHARS, CLI_AGENT, Call, Done, Live, MAX_CALLS_AT_ONCE, MAX_MESSAGE_BYTES, Note, Origin,
-    Service, SessionGuard, SessionInfo, Transport,
+    Service, SessionGuard, SessionInfo, Transport, project,
 };
 pub use stop::{Stop, Why};

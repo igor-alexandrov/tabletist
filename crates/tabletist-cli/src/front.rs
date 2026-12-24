@@ -90,8 +90,18 @@ pub fn exit_code(code: &str) -> u8 {
         "transport" | "internal" => exit::INTERNAL,
         "invalid_arguments" | "invalid_params" | "invalid_statement" | "too_large"
         | "not_supported" | "not_in_standalone" => exit::USAGE,
-        "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
-        | "app_too_new" => exit::UNAVAILABLE,
+        "not_running"
+        | "not_proven"
+        | "endpoint_busy"
+        | "no_answer"
+        | "app_too_old"
+        | "app_too_new"
+        | "unknown_profile"
+        | "profile_untrusted"
+        | "profile_invalid"
+        | "profile_not_allowed"
+        | "administrator_forbids"
+        | "audit_unavailable" => exit::UNAVAILABLE,
         "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query"
         | "unknown_proposal" | "unknown_row" => exit::UNKNOWN,
         "query_changed" | "operations_only" => exit::REFUSED,
@@ -397,6 +407,14 @@ pub enum Outcome {
 pub trait Asker {
     /// Asks `request`, and says what became of it.
     fn ask(&self, request: &Request) -> impl Future<Output = Outcome>;
+
+    /// Ctrl+C was pressed while a request was asked, and [`Self::ask`]'s
+    /// future was let go. The app ends a call whose connection went away,
+    /// so the desktop's asker has nothing to do; the standalone one stops
+    /// the call in this process and waits, bounded, for it to be recorded.
+    fn interrupted(&self) -> impl Future<Output = ()> {
+        async {}
+    }
 }
 
 /// Runs a command to its end through `asker`, and says how it ended.
@@ -445,6 +463,7 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
             },
             Outcome::Failed(failed) | Outcome::Broke(failed) => report(format, &failed),
             Outcome::Interrupted => {
+                asker.interrupted().await;
                 let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
                 report(format, &failed);
                 exit::INTERRUPTED
@@ -758,6 +777,12 @@ mod tests {
             ("query_changed", 5),
             ("operations_only", 5),
             ("operations_paused", 9),
+            ("unknown_profile", 3),
+            ("profile_untrusted", 3),
+            ("profile_invalid", 3),
+            ("profile_not_allowed", 3),
+            ("administrator_forbids", 3),
+            ("audit_unavailable", 3),
         ];
         for (code, exit) in cases {
             assert_eq!(exit_code(code), exit, "{code}");

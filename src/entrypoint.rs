@@ -35,6 +35,13 @@ pub struct Cli {
     /// says, with their SQL editors. Every later release accepts it.
     #[arg(long, hide = true)]
     pub relaunch: bool,
+    /// Serve the command in this process from a profile your administrator
+    /// provisioned, without the app: read-only, Linux only.
+    #[arg(long, global = true)]
+    pub standalone: bool,
+    /// With --standalone: the profile your administrator provisioned, by name.
+    #[arg(long, global = true, value_name = "NAME", requires = "standalone")]
+    pub profile: Option<String>,
 }
 
 // The commands, their flags and their help: shared with the standalone
@@ -73,20 +80,18 @@ pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
 /// Runs a command of `tabletist`'s own, before the logger, the settings
 /// and the window: none of them is needed, and stdout is the answer's.
 fn command(sub: Sub) -> std::process::ExitCode {
-    use crate::cli::{Invocation, Source};
-    use tabletist_access::wire::Request;
-    let invocation = |request: Request, common: Common| Invocation {
-        request,
-        format: common.format.map(Into::into),
-        endpoint: common.endpoint,
-        pins: crate::cli::Pins::default(),
+    use tabletist_cli::dispatch::{Built, build};
+    let sub = match build(sub) {
+        Built::Ask(invocation) => return crate::cli::main(invocation),
+        Built::Done(code) => return code,
+        Built::Own(sub) => sub,
     };
-    let invocation = match sub {
+    match sub {
         Sub::Mcp { endpoint } => {
             help::mcp_notice();
-            return crate::relay::main(endpoint);
+            crate::relay::main(endpoint)
         }
-        Sub::Help { command, json } => return help::main(Cli::command(), command.as_deref(), json),
+        Sub::Help { command, json } => help::main(Cli::command(), command.as_deref(), json),
         Sub::Doctor { format, endpoint } => {
             let format = format.map(Into::into).unwrap_or_else(|| {
                 use std::io::IsTerminal;
@@ -96,205 +101,69 @@ fn command(sub: Sub) -> std::process::ExitCode {
             if let Some(endpoint) = endpoint {
                 places.endpoint = endpoint;
             }
-            return crate::cli::doctor::main(format, places);
+            crate::cli::doctor::main(format, places)
         }
-        Sub::Search {
-            connection,
-            pattern,
-            schema,
-            kind,
-            limit,
-            descriptions,
-            common,
-        } => invocation(
-            Request::Search {
-                connection,
-                asked: tabletist_access::search::Asked {
-                    pattern,
-                    schema,
-                    kind: kind.map(Into::into),
-                    limit: Some(limit),
-                    descriptions,
-                },
-            },
-            common,
-        ),
         Sub::Completions { shell } => {
             let mut stdout = std::io::stdout();
             clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
-            return std::process::ExitCode::SUCCESS;
+            std::process::ExitCode::SUCCESS
         }
-        Sub::Connections { common } => invocation(Request::Connections, common),
-        Sub::Queries {
-            connection,
-            query,
-            common,
-        } => {
-            let request = match query {
-                None => Request::Queries(tabletist_access::wire::QueriesAsked { connection }),
-                Some(query) => {
-                    Request::Inspect(tabletist_access::wire::InspectAsked { connection, query })
-                }
-            };
-            invocation(request, common)
-        }
-        Sub::Run {
-            connection,
-            query,
-            param,
-            params_json,
-            params_stdin,
-            revision,
-            publication,
-            limit,
-            timeout,
-            common,
-        } => {
-            let format = common.format.map(Into::into).unwrap_or_else(|| {
-                use std::io::IsTerminal;
-                crate::cli::Format::default_for(std::io::stdout().is_terminal())
-            });
-            // Before anything is read or asked.
-            let pins = match (crate::cli::Pins {
-                revision,
-                publication,
-            })
-            .checked()
-            {
-                Ok(pins) => pins,
-                Err(failed) => return crate::cli::failed(format, &failed),
-            };
-            // clap lets one of the three through, or none: no values.
-            let from = match (params_json, params_stdin) {
-                (Some(json), _) => crate::cli::ValuesFrom::Json(json),
-                (None, true) => crate::cli::ValuesFrom::Stdin,
-                (None, false) => crate::cli::ValuesFrom::Params(param),
-            };
-            let values = match crate::cli::values(from, &mut std::io::stdin().lock()) {
-                Ok(values) => values,
-                Err(failed) => return crate::cli::failed(format, &failed),
-            };
-            let request = Request::Run(tabletist_access::wire::RunAsked {
-                connection,
-                query,
-                // The one `inspect` names, once the command has asked.
-                publication: String::new(),
-                values,
-                asked: tabletist_access::Asked {
-                    rows: limit,
-                    timeout_ms: timeout,
-                },
-            });
-            let mut invocation = invocation(request, common);
-            invocation.pins = pins;
-            invocation
-        }
-        Sub::Propose {
-            connection,
-            json_stdin: _,
-            sql_stdin,
-            reason,
-            params,
-            common,
-        } => {
-            let format = common.format.map(Into::into).unwrap_or_else(|| {
-                use std::io::IsTerminal;
-                crate::cli::Format::default_for(std::io::stdout().is_terminal())
-            });
-            let stdin = &mut std::io::stdin().lock();
-            let read = match (sql_stdin, reason) {
-                (true, Some(reason)) => crate::cli::sql_proposal(stdin, reason, params.as_deref()),
-                // clap asks for the reason beside --sql-stdin.
-                (true, None) | (false, _) => crate::cli::proposal(stdin),
-            };
-            let proposal = match read {
-                Ok(proposal) => proposal,
-                Err(failed) => return crate::cli::failed(format, &failed),
-            };
-            invocation(
-                Request::Propose(tabletist_access::proposed::ProposeAsked {
-                    connection,
-                    proposal,
-                }),
-                common,
-            )
-        }
-        Sub::Proposal { id, common } => invocation(
-            Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
-            common,
+        // `build` asks every other command.
+        other => crate::cli::failed(
+            tabletist_cli::dispatch::format_of(&other),
+            &crate::cli::Failed::new("internal", "That command is not asked here."),
         ),
-        Sub::Capabilities { connection, common } => {
-            invocation(Request::Capabilities { connection }, common)
-        }
-        Sub::Schemas { connection, common } => invocation(Request::Schemas { connection }, common),
-        Sub::Tables {
-            connection,
-            schema,
-            common,
-        } => invocation(Request::Tables { connection, schema }, common),
-        Sub::Describe {
-            connection,
-            table,
-            guidance,
-            common,
-        } => {
-            // clap lets one of the two through.
-            let request = match (guidance, table) {
-                (false, Some(table)) => Request::Describe { connection, table },
-                (true, _) | (false, None) => {
-                    Request::Guidance(tabletist_access::wire::GuidanceAsked { connection })
-                }
-            };
-            invocation(request, common)
-        }
-        Sub::Query {
-            connection,
-            sql,
-            file,
-            stdin,
-            params,
-            limit,
-            timeout,
-            common,
-        } => {
-            let format = common.format.map(Into::into).unwrap_or_else(|| {
-                use std::io::IsTerminal;
-                crate::cli::Format::default_for(std::io::stdout().is_terminal())
-            });
-            // clap lets exactly one of the three through.
-            let source = match (sql, file, stdin) {
-                (Some(sql), _, _) => Source::Text(sql),
-                (None, Some(file), _) => Source::File(file),
-                (None, None, _) => Source::Stdin,
-            };
-            let read =
-                crate::cli::statement(source, &mut std::io::stdin().lock()).and_then(|sql| {
-                    let params = match params {
-                        Some(text) => crate::cli::params(&text)?,
-                        None => Vec::new(),
-                    };
-                    Ok((sql, params))
-                });
-            let (sql, params) = match read {
-                Ok(read) => read,
-                Err(failed) => return crate::cli::failed(format, &failed),
-            };
-            let asked = tabletist_access::Asked {
-                rows: limit,
-                timeout_ms: timeout,
-            };
-            invocation(
-                Request::Query {
-                    connection,
-                    sql,
-                    params,
-                    asked,
-                },
-                common,
+    }
+}
+
+/// Whether `arguments` ask for standalone mode: `--standalone` anywhere
+/// before a `--`. Read before anything else, so that an update's flags
+/// beside it are clap's to refuse, never the updater's to act on.
+pub fn asks_standalone(arguments: &[std::ffi::OsString]) -> bool {
+    arguments
+        .iter()
+        .skip(1)
+        .take_while(|word| *word != "--")
+        .any(|word| word == "--standalone")
+}
+
+/// Runs a command in standalone mode (design §2): refused, as clap refuses
+/// a conflict, beside the window's flags or with no command, before
+/// anything is read.
+fn standalone(cli: Cli) -> std::process::ExitCode {
+    use clap::error::ErrorKind;
+    let window = [
+        ("--demo", cli.demo),
+        ("--demo-shot", cli.demo_shot.is_some()),
+        ("--demo-size", cli.demo_size.is_some()),
+        ("--relaunch", cli.relaunch),
+        ("--verbose", cli.verbose),
+    ];
+    if let Some((flag, _)) = window.iter().find(|(_, given)| *given) {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                format!("the argument '--standalone' cannot be used with '{flag}'"),
             )
-        }
+            .exit();
+    }
+    let Some(sub) = cli.command else {
+        Cli::command()
+            .error(
+                ErrorKind::MissingSubcommand,
+                "--standalone needs a command: it never opens the window",
+            )
+            .exit();
     };
-    crate::cli::main(invocation)
+    match sub {
+        Sub::Help { command, json } => help::main(Cli::command(), command.as_deref(), json),
+        Sub::Completions { shell } => {
+            let mut stdout = std::io::stdout();
+            clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
+            std::process::ExitCode::SUCCESS
+        }
+        sub => tabletist_cli::standalone::serve(Cli::command(), cli.profile, sub),
+    }
 }
 
 fn parse_size(text: &str) -> Result<[f32; 2], String> {
@@ -321,12 +190,23 @@ pub const APP_ID: &str = "dev.tabletist.Tabletist";
 /// build on Windows has no console, and an app launched from a menu has no
 /// terminal, so stderr alone would be a silent exit.
 pub fn run() -> std::process::ExitCode {
+    // Standalone mode is asked for before the updater is: never an update's
+    // helper, never a relaunch, and an update's flag beside it is an
+    // argument clap does not know (design §2).
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if asks_standalone(&arguments) {
+        return standalone(parse(&arguments));
+    }
     // First of all: `--apply-update <job>` makes this process an update's
     // helper, which installs it and exits. Otherwise the receipt or the
     // error an update's relaunch carries is taken out of the arguments
     // before clap reads them (`crate::update`).
     let launch = fastframe_update::intercept(&crate::update::CONFIG);
     let cli = parse(&launch.arguments);
+    // Never reached past the scan above; refused all the same.
+    if cli.standalone {
+        return standalone(cli);
+    }
     // Before the logger, the settings and the window: the relay writes
     // nothing but the protocol to stdout and shows no dialog, and a
     // command writes nothing but its answer.
@@ -351,6 +231,9 @@ pub fn run() -> std::process::ExitCode {
 pub fn run_in_console() -> std::process::ExitCode {
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let cli = parse(&arguments);
+    if cli.standalone {
+        return standalone(cli);
+    }
     match cli.command {
         Some(sub) => command(sub),
         None => open_the_window(arguments.get(1..).unwrap_or_default()),
@@ -843,17 +726,32 @@ mod tests {
     /// `standalone` key each command gained, and the version, which each
     /// release moves.
     #[test]
-    fn the_desktop_help_is_what_it_was_but_the_standalone_key() {
+    fn the_desktop_help_is_what_it_was_but_standalone_mode() {
         use serde_json::Value as Json;
+        // What standalone mode added: each command's `standalone` key, and
+        // the two global options every command now lists.
         fn kept(mut value: Json) -> Json {
             fn without(value: &mut Json) {
                 match value {
                     Json::Object(map) => {
                         map.remove("standalone");
                         map.remove("version");
+                        // A command with no option of its own now has the
+                        // global two: its usage says `[OPTIONS]`.
+                        if let Some(Json::String(usage)) = map.get_mut("usage") {
+                            *usage = usage.replace(" [OPTIONS]", "");
+                        }
                         map.values_mut().for_each(without);
                     }
-                    Json::Array(items) => items.iter_mut().for_each(without),
+                    Json::Array(items) => {
+                        items.retain(|item| {
+                            !matches!(
+                                item.get("long").and_then(Json::as_str),
+                                Some("--standalone" | "--profile")
+                            )
+                        });
+                        items.iter_mut().for_each(without);
+                    }
                     _ => {}
                 }
             }

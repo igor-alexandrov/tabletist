@@ -27,9 +27,6 @@ pub enum Refusal {
     /// A query of the profile fails its checks: the profile is one
     /// approval, all of it or none.
     Invalid(String),
-    /// A served connection's CA file is not trusted: the token binds its
-    /// digest, so nothing of the profile can be offered without it.
-    Untrusted(String),
 }
 
 /// The SHA-256 of a CA file, in hex, read through the trusted walk; or
@@ -46,9 +43,11 @@ pub struct Served {
     pub operations: Vec<Approved>,
     /// The descriptions programs get: a Read connection's alone.
     pub notes: Option<std::sync::Arc<Notes>>,
-    /// The SHA-256 of its CA file when the profile was read: the file the
-    /// tokens bind, which opening it must find again.
-    pub ca_digest: Option<String>,
+    /// The SHA-256 of its CA file when the profile was read (the file the
+    /// tokens bind, which opening it must find again), or why it could not
+    /// be read: then every call that opens it is `connection_unavailable`,
+    /// and its tokens bind that it was not.
+    pub ca_digest: Option<Result<String, String>>,
 }
 
 /// What the profile serves to this process.
@@ -205,16 +204,23 @@ fn serve(
         Target::Server {
             tls: Tls::VerifyFull { ca_file },
             ..
-        } => Some(ca(ca_file).map_err(|why| {
-            Refusal::Untrusted(format!("connections.{}: {why}", provisioned.key))
-        })?),
+        } => Some(ca(ca_file)),
         Target::Server { .. } | Target::Sqlite { .. } => None,
     };
     let operations = provisioned
         .queries
         .iter()
         .map(|query| {
-            let token = super::token::of(&profile.name, provisioned, ca_digest.as_deref(), query);
+            let token = super::token::of(
+                &profile.name,
+                provisioned,
+                ca_digest.as_ref().map(|digest| match digest {
+                    Ok(digest) => digest.as_str(),
+                    // No file's digest can be this.
+                    Err(_) => "unavailable",
+                }),
+                query,
+            );
             approved(provisioned, query, token, limits)
         })
         .collect();

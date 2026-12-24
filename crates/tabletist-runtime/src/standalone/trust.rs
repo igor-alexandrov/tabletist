@@ -226,6 +226,22 @@ impl Trust {
         })
     }
 
+    /// Checks the file at `logical` as [`Self::read`] would, without
+    /// opening it for reading: for `doctor`, which says whether a password
+    /// file is there and trusted and never reads it.
+    pub fn look(&self, logical: &Path, kind: Kind) -> Result<(), Untrusted> {
+        normal(logical)?;
+        let (folder, leaf) = self.folder_of(logical)?;
+        let seen = self.leaf(&folder, &leaf, logical)?;
+        if u64::try_from(seen.st_size).unwrap_or(u64::MAX) > kind.bound() {
+            return Err(Untrusted::TooLarge(logical.to_path_buf()));
+        }
+        if kind == Kind::Secret && seen.st_mode & 0o007 != 0 {
+            return Err(Untrusted::OthersMayRead(logical.to_path_buf()));
+        }
+        Ok(())
+    }
+
     /// Finds the file at `logical` as [`Self::read`] would, and reads its
     /// first `head` bytes alone: for a SQLite snapshot, which its driver
     /// opens.
@@ -293,6 +309,26 @@ impl Trust {
         let Some((leaf, folders)) = parts.split_last() else {
             return Err(Untrusted::NotNormal(logical.display().to_string()));
         };
+        Ok((self.walk(folders)?, leaf.to_os_string()))
+    }
+
+    /// Checks every folder from `/` to `logical` itself, and gives that
+    /// folder, opened as a path: for the audit log's place.
+    pub fn folder_at(&self, logical: &Path) -> Result<OwnedFd, Untrusted> {
+        normal(logical)?;
+        let parts: Vec<&OsStr> = logical
+            .components()
+            .filter_map(|part| match part {
+                Component::Normal(part) => Some(part),
+                _ => None,
+            })
+            .collect();
+        self.walk(&parts)
+    }
+
+    /// Opens `/`, then each of `folders` from the one before, checking
+    /// each, and gives the last.
+    fn walk(&self, folders: &[&OsStr]) -> Result<OwnedFd, Untrusted> {
         let unreadable =
             |at: &Path, error: Errno| Untrusted::Unreadable(at.to_path_buf(), error.to_string());
         let mut at = PathBuf::from("/");
@@ -320,7 +356,7 @@ impl Trust {
             })?;
             self.folder(&folder, &at)?;
         }
-        Ok((folder, leaf.to_os_string()))
+        Ok(folder)
     }
 
     /// Why `at`, which did not open as a folder, is not one: a link, or

@@ -292,6 +292,78 @@ source test reads the runtime's non-test code for `Root::at`).
 Gate: every executed assertion listed, every skip named, desktop tests
 unchanged.
 
+### Batch 3 as built
+
+- `tabletist_cli::standalone::serve` is the one runner of both programs.
+  In order, with nothing read before its step: `mcp`, `propose` and
+  `proposal` are `not_in_standalone` (2); `--endpoint` is clap's
+  argument conflict (2); elsewhere than Linux, `not_supported`; no
+  `--profile` or a malformed name is `invalid_arguments` (2); `doctor`
+  examines; then `load`, then the input (`dispatch::build`, moved out of
+  the desktop's entrypoint so both programs read arguments, files and
+  stdin alike), then the audit log, then `front::main`.
+- The desktop's `run()` scans the raw arguments for `--standalone` before
+  `fastframe_update::intercept`, so an update's flags beside it are
+  clap's unknown argument (2) in either order, and the updater never runs.
+  `--profile` requires `--standalone`; `--demo`, `--demo-shot`,
+  `--demo-size`, `--relaunch`, `--verbose` and no command are conflicts
+  (2). Without `--standalone` nothing changed: a command asks the app and
+  answers `not_running` when nothing listens. Help JSON gained the two
+  global options; the batch 1 parity fixtures are compared with them and
+  the `[OPTIONS]` they add to a usage line set aside.
+- `StandaloneAsker` runs each call on a task of its own, so Ctrl+C, which
+  lets the front end's future go, cancels the call's token instead of
+  dropping it; `Asker::interrupted` waits for the call to end and be
+  recorded, at most 5 s or until a second Ctrl+C, before the front end
+  says `cancelled` and exits 130. The asker drains `Service::calls()`
+  after each request: a call whose entry was not written answers
+  `audit_unavailable` and no rows when the profile requires its audit,
+  and otherwise is answered with one note on stderr. An audit log that
+  cannot be opened is `audit_unavailable` (3) before anything runs when
+  required; otherwise the call is answered and logged in memory, with the
+  same single note.
+- A CA file that cannot be used no longer refuses the profile: `Served`
+  keeps the reason per connection, the token binds "unavailable" in place
+  of a digest, and the call is `connection_unavailable` (9) at open. The
+  profile and its other connections are still served, and `doctor` names
+  the problem.
+- `Log::open_shared` sets `auto_vacuum` and WAL only where the file is not
+  in WAL yet, then makes or checks the schema under `BEGIN IMMEDIATE`. On
+  a cold start of many processes, taking a shared lock up to turn WAL on
+  is refused at once (SQLite does not wait where two waits would
+  deadlock), so the whole setup is tried again with a short varied sleep
+  until the same 5 s bound. A unit test opens one fresh file from 16
+  threads, 20 rounds; the binary test runs 16 processes.
+- `audit::check` makes nothing, for `doctor`; `audit::open` makes the
+  three files `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 or checks them, and
+  `audit::prune` forgets the profile's days after each call.
+- `doctor` (`standalone::doctor::examine`) checks the root, the profile,
+  the uid, the administrator, each served connection (snapshot at rest,
+  CA readable and a certificate, password file by `fstat` only),
+  publications and the audit log. Exit 0 ready, 4 when nothing is served,
+  3 when the profile or a required audit log cannot be used.
+- The SQLite identity check is `gateway::same_snapshot`, tested with the
+  same file, another file and none.
+- Binary tests (`tests/standalone.rs`) run each command in `unshare
+  --user --map-auto --map-root-user --mount` and `chroot
+  --userspec=1000:1000` into a tree of the test's, with `/usr` and the
+  library folders bound in. Bind mounts over `/etc/tabletist` were not
+  enough: the real `/`, `/etc` and `/var` belong to an unmapped root in
+  the namespace, and the walk trusts uid 0 alone. In the tree the test's
+  files are root's and the program runs as uid 1000, at the fixed paths.
+  The tests are skipped, and say so, where the namespace is refused. They
+  need `tabletist-cli` built beside `tabletist`: `cargo test -p tabletist
+  -p tabletist-cli --test standalone`, or the workspace.
+- Parity with the desktop is through its endpoint: the app's backend
+  serves the same Bookshop with the equivalent settings and approvals, and
+  23 commands answer alike in exit code, stderr and stdout, publication
+  tokens set aside (the app's come from its approval record).
+- Servers run in rootless Podman from cached images, never pulled.
+  PostgreSQL also proves verify-full: refused while the server offers no
+  TLS, answered once it does with the test CA, and `connection_unavailable`
+  with another CA or a file that is not a certificate. MySQL and MariaDB
+  verify-full is skipped and said: only PostgreSQL is given a test CA.
+
 ## Batch 4: packaging, CI and docs
 
 1. `packaging/cli/README-CLI.md` and `packaging/cli/archive.sh` (name

@@ -86,14 +86,28 @@ fn a_held_file_is_read_and_what_is_read_is_its_bytes() {
 
 #[test]
 fn the_system_walk_reads_a_root_file_and_refuses_a_device() {
+    // What the walk finds is what the system's own owners and modes say: in
+    // a container whose `/etc` is not root's, the walk refuses it.
+    use std::os::unix::fs::MetadataExt;
+    let held = |paths: &[&str]| {
+        paths.iter().all(|path| {
+            std::fs::symlink_metadata(path)
+                .is_ok_and(|found| found.uid() == 0 && found.mode() & 0o022 == 0)
+        })
+    };
     let system = Trust::system();
-    assert!(system.read(Path::new("/etc/passwd"), Kind::Policy).is_ok());
+    let passwd = system.read(Path::new("/etc/passwd"), Kind::Policy);
     assert_eq!(
-        system
-            .read(Path::new("/dev/null"), Kind::Profile)
-            .unwrap_err(),
-        Untrusted::NotAFile(PathBuf::from("/dev/null"))
+        passwd.is_ok(),
+        held(&["/", "/etc", "/etc/passwd"]) && Path::new("/etc/passwd").is_file(),
+        "{passwd:?}"
     );
+    let null = system
+        .read(Path::new("/dev/null"), Kind::Profile)
+        .unwrap_err();
+    if held(&["/", "/dev"]) {
+        assert_eq!(null, Untrusted::NotAFile(PathBuf::from("/dev/null")));
+    }
 }
 
 #[test]
@@ -710,6 +724,42 @@ fn gateway(tree: &Tree) -> StandaloneGateway {
     )
 }
 
+/// The file SQLite has open is compared with the one the walk found: the
+/// same file passes; another file, or none the driver can name, does not.
+#[tokio::test]
+async fn a_snapshot_opened_is_the_file_the_walk_found() {
+    let tree = shop_tree();
+    tabletist_db::fixtures::write_sqlite_bookshop(&tree.real("/srv/shop/other.db")).unwrap();
+    chmod(&tree.real("/srv/shop/other.db"), 0o644);
+    let trust = tree.trust();
+    let found = super::gateway::snapshot(&trust, Path::new("/srv/shop/shop.db")).unwrap();
+    let other = super::gateway::snapshot(&trust, Path::new("/srv/shop/other.db")).unwrap();
+    assert_ne!(found.id, other.id);
+    let open = |real: PathBuf| async move {
+        tabletist_db::Connection::connect_with(
+            &tabletist_db::ConnectSpec::sqlite(real),
+            &tabletist_db::Secrets::default(),
+            &tabletist_db::HostKeys::default(),
+            tabletist_db::Access::ReadOnly,
+        )
+        .await
+        .unwrap()
+    };
+    let opened = open(found.real.clone()).await.opened_file();
+    assert_eq!(opened, Some(found.id));
+    let path = Path::new("/srv/shop/shop.db");
+    assert!(super::gateway::same_snapshot(opened, &found, path).is_ok());
+    // The driver has the other file open: refused, naming the path only.
+    let elsewhere = open(other.real.clone()).await.opened_file();
+    let refused = super::gateway::same_snapshot(elsewhere, &found, path).unwrap_err();
+    assert!(refused.contains("/srv/shop/shop.db"), "{refused}");
+    assert!(
+        !refused.contains(&tree.real("/").display().to_string()),
+        "{refused}"
+    );
+    assert!(super::gateway::same_snapshot(None, &found, path).is_err());
+}
+
 #[tokio::test]
 async fn a_snapshot_is_served_by_the_gateway() {
     let tree = shop_tree();
@@ -863,16 +913,11 @@ fn a_password_file_holds_one_password() {
 #[tokio::test]
 async fn verify_full_trusts_the_ca_file_the_token_binds() {
     let tree = server_tree("ca_file = \"/etc/ca/db.pem\"");
-    let code = |tree: &Tree| super::load(&tree.trust(), "bookshop", tree.uid).unwrap_err();
-    let refused = code(&tree);
-    assert_eq!(refused.code, super::code::PROFILE_UNTRUSTED);
-    assert!(
-        refused.message.contains("/etc/ca is not there"),
-        "{}",
-        refused.message
-    );
+    // A CA file that is not there, or not trusted, leaves the profile in
+    // use: its connection is unavailable, said with the path and the kind.
+    assert!(unopened(&tree).await.contains("/etc/ca is not there"));
     tree.put("/etc/ca/db.pem", "x", 0o664);
-    assert!(code(&tree).message.contains("may be written"));
+    assert!(unopened(&tree).await.contains("may be written"));
     tree.put("/etc/ca/db.pem", "not a certificate", 0o644);
     let gateway = gateway(&tree);
     let stop = CancellationToken::new();
@@ -905,11 +950,16 @@ fn the_token_binds_the_ca_files_contents_and_only_served_cas_are_read() {
             .clone()
     };
     assert_ne!(token("aa"), token("bb"));
+    // A CA file that cannot be read refuses no profile: its connection's
+    // calls are `connection_unavailable`, and its tokens are others.
     let untrusted = |_: &Path| Err("the CA file is not root's".to_owned());
-    assert!(matches!(
-        Effective::of(&profile, &Managed::None, 1000, &untrusted),
-        Err(Refusal::Untrusted(_))
-    ));
+    let served = Effective::of(&profile, &Managed::None, 1000, &untrusted).unwrap();
+    let reports = served.get("reports").unwrap();
+    assert_eq!(
+        reports.ca_digest,
+        Some(Err("the CA file is not root's".to_owned()))
+    );
+    assert_ne!(reports.operations[0].publication, token("aa"));
     let off = parsed(&text.replace("access = \"published\"", "access = \"off\"")).unwrap();
     assert!(Effective::of(&off, &Managed::None, 1000, &untrusted).is_ok());
 }
@@ -1019,4 +1069,211 @@ async fn only_the_named_connection_is_opened() {
     let stop = CancellationToken::new();
     assert!(gateway.open("shop", &stop).await.is_ok());
     assert!(gateway.unopened().is_none());
+}
+
+/// The audit folder of the Bookshop profile for the tree's user, 0700.
+fn audit_tree() -> Tree {
+    let tree = shop_tree();
+    let folder = tree.real(&format!(
+        "/var/lib/tabletist/standalone/audit/bookshop/{}",
+        tree.uid
+    ));
+    tree.put(
+        "/var/lib/tabletist/standalone/audit/bookshop/keep",
+        "",
+        0o644,
+    );
+    std::fs::create_dir(&folder).unwrap();
+    chmod(&folder, 0o700);
+    tree
+}
+
+fn audit_folder(tree: &Tree) -> PathBuf {
+    tree.real(&format!(
+        "/var/lib/tabletist/standalone/audit/bookshop/{}",
+        tree.uid
+    ))
+}
+
+#[test]
+fn the_audit_log_is_made_0600_in_the_users_folder_and_checked_after() {
+    let tree = audit_tree();
+    let trust = tree.trust();
+    // Checking makes nothing.
+    super::audit::check(&trust, "bookshop", tree.uid).unwrap();
+    assert_eq!(std::fs::read_dir(audit_folder(&tree)).unwrap().count(), 0);
+    let log = super::audit::open(&trust, "bookshop", tree.uid).unwrap();
+    for name in super::audit::FILES {
+        let found = std::fs::symlink_metadata(audit_folder(&tree).join(name)).unwrap();
+        assert_eq!(found.permissions().mode() & 0o7777, 0o600, "{name}");
+    }
+    drop(log);
+    super::audit::check(&trust, "bookshop", tree.uid).unwrap();
+    // Opened again, by a second process' worth of opens.
+    super::audit::open(&trust, "bookshop", tree.uid).unwrap();
+}
+
+#[test]
+fn an_audit_folder_or_file_not_as_laid_out_is_refused_and_never_repaired() {
+    let missing = shop_tree();
+    let why = super::audit::open(&missing.trust(), "bookshop", missing.uid).unwrap_err();
+    assert!(
+        why.0.starts_with("The audit log's folder cannot be used"),
+        "{why}"
+    );
+    assert!(
+        !why.0.contains(&missing.real("/").display().to_string()),
+        "{why}"
+    );
+
+    let tree = audit_tree();
+    let folder = audit_folder(&tree);
+    let refused = |tree: &Tree| {
+        super::audit::open(&tree.trust(), "bookshop", tree.uid)
+            .unwrap_err()
+            .0
+    };
+    chmod(&folder, 0o750);
+    assert!(
+        refused(&tree).contains("its mode is not 0700"),
+        "{}",
+        refused(&tree)
+    );
+    chmod(&folder, 0o700);
+    // Another user's folder.
+    let other = super::audit::open(&tree.trust(), "bookshop", tree.uid + 1)
+        .unwrap_err()
+        .0;
+    assert!(
+        other.contains("not there") || other.contains("not this user's"),
+        "{other}"
+    );
+    // A file at another mode: refused, and left so.
+    std::fs::write(folder.join("audit.sqlite3"), "").unwrap();
+    chmod(&folder.join("audit.sqlite3"), 0o644);
+    assert!(
+        refused(&tree).contains("its mode is not 0600"),
+        "{}",
+        refused(&tree)
+    );
+    assert!(super::audit::check(&tree.trust(), "bookshop", tree.uid).is_err());
+    let mode = std::fs::metadata(folder.join("audit.sqlite3"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o644);
+    std::fs::remove_file(folder.join("audit.sqlite3")).unwrap();
+    // A link where a file goes: refused, its target untouched.
+    let target = tree.put("/srv/elsewhere", "kept", 0o600);
+    symlink(&target, folder.join("audit.sqlite3-wal")).unwrap();
+    assert!(refused(&tree).contains("link"), "{}", refused(&tree));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+    std::fs::remove_file(folder.join("audit.sqlite3-wal")).unwrap();
+    // The user's folder a link to a folder that would do.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let elsewhere = tree.real("/srv/audit");
+    std::fs::create_dir(&elsewhere).unwrap();
+    chmod(&elsewhere, 0o700);
+    symlink(&elsewhere, &folder).unwrap();
+    assert!(refused(&tree).contains("link"), "{}", refused(&tree));
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    // A folder others may write above it.
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    chmod(&folder, 0o700);
+    chmod(
+        &tree.real("/var/lib/tabletist/standalone/audit/bookshop"),
+        0o777,
+    );
+    assert!(
+        refused(&tree).contains("audit log's folder"),
+        "{}",
+        refused(&tree)
+    );
+}
+
+#[tokio::test]
+async fn pruning_keeps_the_days_the_profile_keeps() {
+    let tree = audit_tree();
+    let log = super::audit::open(&tree.trust(), "bookshop", tree.uid).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    for (days_ago, tool) in [(40, "old"), (10, "recent"), (0, "now")] {
+        log.record(tabletist_access::Entry {
+            at_ms: now - days_ago * 86_400_000,
+            session: "s".into(),
+            agent: "a".into(),
+            transport: "standalone".into(),
+            tool: tool.into(),
+            result: "ok".into(),
+            ..tabletist_access::Entry::default()
+        })
+        .await
+        .unwrap();
+    }
+    super::audit::prune(&log, 30).await;
+    let kept: Vec<String> = log
+        .latest(10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.tool)
+        .collect();
+    assert_eq!(kept, ["now", "recent"]);
+    super::audit::prune(&log, 1).await;
+    let kept: Vec<String> = log
+        .latest(10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.tool)
+        .collect();
+    assert_eq!(kept, ["now"]);
+}
+
+#[test]
+fn doctor_says_ready_unavailable_or_nothing_served() {
+    use super::doctor::{Verdict, examine};
+    let tree = audit_tree();
+    let ready = examine(&tree.trust(), "bookshop", tree.uid);
+    assert_eq!(ready.verdict, Verdict::Ready, "{:?}", ready.checks);
+    // The reports CA in the tree is not a certificate: said, not refused.
+    let reports = ready
+        .checks
+        .iter()
+        .find(|c| c.name.contains("reports"))
+        .unwrap();
+    assert!(!reports.ok, "{reports:?}");
+    // The audit log required and not usable.
+    let missing = shop_tree();
+    let unavailable = examine(&missing.trust(), "bookshop", missing.uid);
+    assert_eq!(unavailable.verdict, Verdict::Unavailable);
+    assert!(!unavailable.actions.is_empty());
+    // Every connection held Off by the administrator.
+    tree.put(
+        "/etc/tabletist/managed.toml",
+        "version = 1\n[[rules]]\nname = \"r\"\nmatch = { driver = \"redis\" }\n",
+        0o644,
+    );
+    let nothing = examine(&tree.trust(), "bookshop", tree.uid);
+    assert_eq!(
+        nothing.verdict,
+        Verdict::NoConnections,
+        "{:?}",
+        nothing.checks
+    );
+    assert_eq!(nothing.connections_served, 0);
+    // Not one of the profile's values is said back where it is malformed.
+    tree.profile(
+        "said",
+        "version = 1\nallowed_uids = [UID]\ncolour = \"zz-sentinel\"\n"
+            .replace("UID", &tree.uid.to_string())
+            .as_str(),
+    );
+    let said = examine(&tree.trust(), "said", tree.uid);
+    assert_eq!(said.verdict, Verdict::Unavailable);
+    let text = format!("{:?}", said.checks);
+    assert!(!text.contains("zz-sentinel"), "{text}");
 }

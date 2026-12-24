@@ -24,6 +24,31 @@ const VERSION: i64 = 1;
 /// the same time, and an entry is written in an instant.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
+/// How long a process waits for another's write to a shared log
+/// ([`Log::open_shared`]).
+pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Why a shared log's setup did not finish: a lock another process held,
+/// which is worth another try, or anything else, which is not.
+enum Laid {
+    Busy(LogError),
+    Other(LogError),
+}
+
+impl From<rusqlite::Error> for Laid {
+    fn from(error: rusqlite::Error) -> Self {
+        let busy = matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        );
+        if busy {
+            Self::Busy(error.into())
+        } else {
+            Self::Other(error.into())
+        }
+    }
+}
+
 /// Every column the plan gives the log. Those a write's approval fills
 /// (`reason`, `note`, `decided_ms`) and the masked columns are here from
 /// the start, so that the file is not changed for them.
@@ -417,6 +442,95 @@ impl Log {
         Self::open_as_it_is(path).map_err(|unread| match unread {
             Unread::Failed(error) => error,
             Unread::NotALog(problem) => LogError(problem),
+        })
+    }
+
+    /// Opens the log at `path`, which is there already, for processes that
+    /// write it at once: the standalone command line's, of which several
+    /// may start together. Nothing is made, moved or protected here: the
+    /// caller made the file, or found it as it must be, and a link at the
+    /// path is refused. In WAL, waiting `SHARED_LOCK_WAIT` for another
+    /// writer; the schema is made under `BEGIN IMMEDIATE`, its version read
+    /// again inside, so two first runs do not both make it. A file that is
+    /// not a log this version reads is an error, and is left as it is.
+    ///
+    /// It blocks on the disk. A caller on a runtime uses `spawn_blocking`.
+    pub fn open_shared(path: &Path) -> Result<Self, LogError> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let mut connection = Connection::open_with_flags(path, flags)?;
+        connection.busy_timeout(SHARED_LOCK_WAIT)?;
+        // Taking a lock up from a shared one, as turning WAL on does, is
+        // refused at once rather than waited for (two such waits would
+        // wait for each other): on a cold start of many processes the
+        // whole setup is tried again, until the same bound.
+        let deadline = std::time::Instant::now() + SHARED_LOCK_WAIT;
+        let mut tries: u64 = 0;
+        loop {
+            match Self::lay_out(&mut connection) {
+                Err(Laid::Busy(_)) if std::time::Instant::now() < deadline => {
+                    tries += 1;
+                    // 5 to 35 ms, varied by the process and the try so
+                    // that the waiting do not wake together.
+                    let spread = (u64::from(std::process::id()) ^ tries.wrapping_mul(7919)) % 31;
+                    std::thread::sleep(Duration::from_millis(5 + spread));
+                }
+                Err(Laid::Busy(error) | Laid::Other(error)) => return Err(error),
+                Ok(()) => break,
+            }
+        }
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+            queue: Arc::default(),
+        })
+    }
+
+    /// Puts a shared log's file in WAL mode and makes its tables, where
+    /// no process has yet; checks them where one has.
+    fn lay_out(connection: &mut Connection) -> Result<(), Laid> {
+        let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            // Decides the layout only while there is no table; a no-op after.
+            connection.execute_batch("PRAGMA auto_vacuum = INCREMENTAL")?;
+            let mode: String =
+                connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                return Err(Laid::Other(LogError(format!(
+                    "the log could not be put in WAL mode ({mode})"
+                ))));
+            }
+        }
+        let made = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = made.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let tables: i64 =
+            made.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
+        match (version, tables) {
+            (0, 0) => made.execute_batch(&format!("{SCHEMA} PRAGMA user_version = {VERSION};"))?,
+            (VERSION, _) => {
+                made.prepare("SELECT id, at_ms, tool, result FROM calls LIMIT 1")?;
+            }
+            (other, _) => {
+                return Err(Laid::Other(LogError(format!(
+                    "the log is of version {other}, and this Tabletist reads version {VERSION}"
+                ))));
+            }
+        }
+        made.commit()?;
+        Ok(())
+    }
+
+    /// A log in memory, gone with the process: for a standalone call whose
+    /// profile does not require its audit, when the audit file cannot be
+    /// opened.
+    pub fn in_memory() -> Result<Self, LogError> {
+        let connection = Connection::open_in_memory()?;
+        connection.execute_batch(&format!(
+            "BEGIN; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;"
+        ))?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+            queue: Arc::default(),
         })
     }
 
@@ -1364,5 +1478,42 @@ mod tests {
                 .all(|name| !name.to_string_lossy().contains(".bad")),
             "{names:?}"
         );
+    }
+
+    /// Sixteen processes' first calls at once, on the files the standalone
+    /// opener lays out empty: every one opens the log, and it is made once.
+    #[test]
+    fn a_shared_log_opened_cold_by_many_at_once_opens_for_each() {
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("audit.sqlite3");
+            for name in ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"] {
+                std::fs::write(dir.path().join(name), "").unwrap();
+            }
+            let start = std::sync::Barrier::new(16);
+            let opened: Vec<Result<(), String>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..16)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            Log::open_shared(&file).map(drop).map_err(|e| e.to_string())
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for result in &opened {
+                assert!(result.is_ok(), "round {round}: {opened:?}");
+            }
+            let connection = Connection::open(&file).unwrap();
+            let mode: String = connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+            let vacuum: i64 = connection
+                .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(vacuum, 2, "incremental");
+        }
     }
 }

@@ -31,7 +31,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # A command runs on a runtime of one thread, and hears Ctrl+C. The features
 # tabletist-core builds already.
-tokio = { version = "1", features = ["rt", "macros", "time", "signal"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "signal", "sync"] }
+# A standalone call's own stop, which Ctrl+C ends: the token the service
+# takes.
+tokio-util = "0.7"
 # Columns of a table lined up by how wide their text is on a terminal.
 unicode-width = "0.2"
 

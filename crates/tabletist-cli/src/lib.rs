@@ -8,6 +8,7 @@
 //! design.
 
 pub mod commands;
+pub mod dispatch;
 pub mod front;
 pub mod help;
 pub mod output;

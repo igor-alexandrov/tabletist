@@ -182,12 +182,7 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Connection, String> {
             )
             .await
             .map_err(|error| opened_not(&error))?;
-            // The file the driver has open must be the one the walk found.
-            // The folders are root's, so only root could have put another
-            // there meanwhile; it is checked all the same.
-            if connection.opened_file() != Some(found.id) {
-                return Err(Untrusted::Replaced(path.clone()).to_string());
-            }
+            same_snapshot(connection.opened_file(), &found, path)?;
             Ok(connection)
         }
         Target::Server {
@@ -204,12 +199,16 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Connection, String> {
             };
             let connected = match tls {
                 Tls::VerifyFull { ca_file } => {
+                    let bound = match &served.ca_digest {
+                        Some(Ok(digest)) => digest,
+                        Some(Err(why)) => return Err(why.clone()),
+                        None => return Err("the CA file was not read".into()),
+                    };
                     let ca = trust
                         .read(ca_file, Kind::Ca)
                         .map_err(|why| why.to_string())?;
                     // The certificates trusted are the ones the tokens bind.
-                    if served.ca_digest.as_deref() != Some(super::token::sha256(&ca.bytes).as_str())
-                    {
+                    if *bound != super::token::sha256(&ca.bytes) {
                         return Err(format!(
                             "the CA file {} changed since the profile was read",
                             ca_file.display()
@@ -250,7 +249,7 @@ fn opened_not(error: &Error) -> String {
 
 /// Checks a SQLite snapshot (design §6): the chain root's, the file a
 /// root-held regular file, a rollback journal and no journal beside it.
-fn snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found, String> {
+pub(crate) fn snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found, String> {
     let found = trust.find(path, 100).map_err(|why| why.to_string())?;
     if found.header.len() < 20 || !found.header.starts_with(b"SQLite format 3\0") {
         return Err(format!("{} is not a SQLite database", path.display()));
@@ -278,6 +277,22 @@ fn snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found, String> {
         }
     }
     Ok(found)
+}
+
+/// Whether the file the driver has open, `opened`, is the one the walk
+/// found. The folders are root's, so only root could have put another
+/// there meanwhile; it is checked all the same, and a driver that cannot
+/// tell which file it opened is refused too.
+pub(crate) fn same_snapshot(
+    opened: Option<(u64, u64)>,
+    found: &super::trust::Found,
+    path: &Path,
+) -> Result<(), String> {
+    if opened == Some(found.id) {
+        Ok(())
+    } else {
+        Err(Untrusted::Replaced(path.to_path_buf()).to_string())
+    }
 }
 
 /// One call's read-only session.
