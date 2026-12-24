@@ -7628,16 +7628,19 @@ impl App {
             return;
         }
         // A table typed for proposals and not yet added likewise; and what
-        // the part asks is said in the person's language.
-        if let Err(why) = form.proposals.add_typed() {
-            form.message = Some(why.say(locale));
-            form.show_agents = true;
-            return;
-        }
-        if let Err(why) = form.proposals.to_saved() {
-            form.message = Some(why.say(locale).into_owned());
-            form.show_agents = true;
-            return;
+        // the part asks is said in the person's language. Only where the
+        // part shows: a hidden one is saved as none.
+        if form.proposals_shown() {
+            if let Err(why) = form.proposals.add_typed() {
+                form.message = Some(why.say(locale));
+                form.show_agents = true;
+                return;
+            }
+            if let Err(why) = form.proposals.to_saved() {
+                form.message = Some(why.say(locale).into_owned());
+                form.show_agents = true;
+                return;
+            }
         }
         let proposals_opened = form.proposals.opened.clone();
         // Tables the file changed while the dialog was open are not saved

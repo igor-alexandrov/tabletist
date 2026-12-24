@@ -3966,6 +3966,24 @@ impl ConnectionForm {
         }
     }
 
+    /// Whether the editor shows its Proposed changes: programs may read,
+    /// on an engine that takes proposals. Where it does not, nothing of
+    /// it is saved or asked, a draft left in it included: no grant is
+    /// saved that the person cannot see.
+    pub fn proposals_shown(&self) -> bool {
+        let read = match self.agents.access {
+            crate::connections::AgentAccess::Read => true,
+            crate::connections::AgentAccess::Off | crate::connections::AgentAccess::Published => {
+                false
+            }
+        };
+        let engine = match self.driver {
+            Driver::Postgres | Driver::MySql | Driver::Sqlite => true,
+            Driver::BigQuery | Driver::Files | Driver::Redis => false,
+        };
+        read && engine
+    }
+
     /// What agents may do, as the fields say it: the rows and the timeout
     /// in the ranges a connection may be given.
     pub fn agents_to_saved(&self) -> Result<crate::connections::Agents, String> {
@@ -4007,14 +4025,14 @@ impl ConnectionForm {
                 | Driver::BigQuery
                 | Driver::Redis => self.agents_masked.clone(),
             },
-            // As the person set them, on an engine that takes proposals;
-            // none on one that takes none.
-            proposals: match self.driver {
-                Driver::Postgres | Driver::MySql | Driver::Sqlite => self
+            // As the person set them, where the editor shows them; none
+            // where it does not (see [`ConnectionForm::proposals_shown`]).
+            proposals: match self.proposals_shown() {
+                true => self
                     .proposals
                     .to_saved()
                     .map_err(|why| why.english().to_owned())?,
-                Driver::BigQuery | Driver::Files | Driver::Redis => None,
+                false => None,
             },
         })
     }
@@ -4143,6 +4161,15 @@ impl ProposalsEdit {
         }
     }
 
+    /// The file's expiry, in seconds, where it is no whole number of
+    /// minutes and the minutes shown for it are not changed: it is saved
+    /// as the file says it, never rounded to the minutes shown.
+    pub fn expiry_kept(&self) -> Option<u32> {
+        let asked = self.opened.as_ref()?.limits.expiry_secs;
+        (!asked.is_multiple_of(60) && self.expiry_minutes.trim() == (asked / 60).to_string())
+            .then_some(asked)
+    }
+
     /// What the files are to ask: `None` while it is off.
     pub fn to_saved(&self) -> Result<Option<crate::proposals::Proposals>, crate::i18n::Msgid> {
         use crate::i18n::msgid;
@@ -4183,7 +4210,8 @@ impl ProposalsEdit {
         let limits = Limits {
             rows,
             pending,
-            expiry_secs: minutes * 60,
+            expiry_secs: self.expiry_kept().unwrap_or(minutes * 60),
+            // The size has no field: as the file said it, to the byte.
             ..self
                 .opened
                 .as_ref()

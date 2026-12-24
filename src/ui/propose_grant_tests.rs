@@ -546,6 +546,101 @@ fn closing_the_confirmation_lets_go_of_what_it_pinned() {
     assert!(harness.app.dialog.is_none());
 }
 
+/// Limits that are no whole KB or minutes, as a file may give them, are
+/// shown to the byte and the second, never rounded; and the editor,
+/// opened on them and saved untouched, saves them as they were, asking
+/// nothing again. Minutes typed anew are what is saved.
+#[test]
+fn limits_in_bytes_and_seconds_are_shown_and_kept_exactly() {
+    let (mut harness, id) = readable(Look::macos());
+    let asked = Proposals {
+        limits: Limits {
+            bytes: 1536,
+            expiry_secs: 90,
+            ..Limits::default()
+        },
+        ..orders()
+    };
+    let mut saved = harness.app.connections.get(&id).unwrap().clone();
+    saved.agents.proposals = Some(asked.clone());
+    harness.app.connections.upsert(saved);
+    harness.app.check_agents();
+    harness.settle();
+    harness.app.apply(Action::ReviewAccess);
+    harness.click("Review…");
+    harness.settle();
+    assert!(harness.has(
+        "At most 100 rows and 1536 bytes a proposal, 10 waiting at once, each expiring after 90 s"
+    ));
+    harness.click("Let programs propose");
+    harness.settle();
+    assert_eq!(proposable(&harness, &id), Some(asked.clone()));
+    harness.app.apply(Action::EditAgents {
+        conn: id.clone(),
+        allow: false,
+    });
+    harness.settle();
+    assert!(harness.has("The file asks for 90 s: saved as it is unless the minutes are changed."));
+    let Some(Dialog::Connection(form)) = &harness.app.dialog else {
+        panic!("no editor");
+    };
+    let mut typed = form.proposals.clone();
+    assert_eq!(typed.to_saved(), Ok(Some(asked.clone())));
+    typed.expiry_minutes = "2".into();
+    let retyped = typed.to_saved().unwrap().unwrap();
+    assert_eq!(
+        (retyped.limits.expiry_secs, retyped.limits.bytes),
+        (120, 1536)
+    );
+    harness.app.apply(Action::SaveConnection { connect: false });
+    harness.settle();
+    assert!(harness.app.dialog.is_none(), "nothing is asked again");
+    assert_eq!(
+        harness.app.connections.get(&id).unwrap().agents.proposals,
+        Some(asked.clone())
+    );
+    assert_eq!(proposable(&harness, &id), Some(asked));
+}
+
+/// The Proposed changes part shows only where programs may read: where
+/// it does not, a draft left in it is neither checked nor saved, and the
+/// grant goes with the access.
+#[test]
+fn a_hidden_draft_is_saved_as_no_grant() {
+    let (mut harness, id) = readable(Look::macos());
+    asked_outside(&mut harness, &id);
+    harness.app.apply(Action::ConfirmProposals(id.clone()));
+    harness.click("Let programs propose");
+    harness.settle();
+    assert_eq!(proposable(&harness, &id), Some(orders()));
+    harness.app.apply(Action::EditAgents {
+        conn: id.clone(),
+        allow: false,
+    });
+    harness.settle();
+    let Some(Dialog::Connection(form)) = &mut harness.app.dialog else {
+        panic!("no editor");
+    };
+    // A draft that would be refused, were it shown.
+    form.proposals.typed = "orders".into();
+    form.proposals.expiry_minutes = "0".into();
+    form.agents.access = AgentAccess::Off;
+    assert!(!form.proposals_shown());
+    assert_eq!(
+        form.to_saved().map(|saved| saved.agents.proposals),
+        Ok(None)
+    );
+    harness.app.apply(Action::SaveConnection { connect: false });
+    harness.settle();
+    if let Some(Dialog::Connection(form)) = &harness.app.dialog {
+        panic!("the editor stays: {:?}", form.message);
+    }
+    let saved = harness.app.connections.get(&id).unwrap();
+    assert_eq!(saved.agents.access, AgentAccess::Off);
+    assert_eq!(saved.agents.proposals, None);
+    assert_eq!(proposable(&harness, &id), None);
+}
+
 /// A table's name is put in as it is: one named like a placeholder
 /// fills nothing.
 #[test]

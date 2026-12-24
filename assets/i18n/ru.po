@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 13:44-0500\n"
+"POT-Creation-Date: 2026-12-23 19:53-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6097,6 +6097,12 @@ msgid "Table programs may propose changes to"
 msgstr "Таблица, в которой программы могут предлагать изменения"
 
 #: src/ui/connect_dialog/proposals.rs
+#, rust-format
+msgid ""
+"The file asks for {seconds} s: saved as it is unless the minutes are changed."
+msgstr "Файл задаёт {seconds} с: так и сохранится, если не изменить минуты."
+
+#: src/ui/connect_dialog/proposals.rs
 msgid "Waiting at once"
 msgstr "Ожидают одновременно"
 
@@ -11066,6 +11072,15 @@ msgid_plural "{n} values change."
 msgstr[0] "Меняется {n} значение."
 msgstr[1] "Меняются {n} значения."
 msgstr[2] "Меняются {n} значений."
+
+#: src/ui/propose_confirm.rs
+#, rust-format
+msgid ""
+"At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, "
+"each expiring after {seconds} s"
+msgstr ""
+"Не больше {rows} строк и {bytes} байт в предложении, {pending} ожидают "
+"одновременно, каждое истекает через {seconds} с"
 
 #: src/ui/propose_confirm.rs
 #, rust-format

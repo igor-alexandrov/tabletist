@@ -54,17 +54,38 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
         .collect()
 }
 
-/// The limits in words.
+/// The limits in words, each exactly as granted: in KB and minutes where
+/// they are whole, otherwise in bytes and seconds, never rounded.
 pub(crate) fn limits_line(locale: Locale, proposals: &Proposals) -> String {
     let limits = proposals.limits;
-    msgid(
-        "At most {rows} rows and {size} KB a proposal, {pending} waiting at once, each expiring after {minutes} min",
-    )
-    .say(locale)
-    .replace("{rows}", &limits.rows.to_string())
-    .replace("{size}", &(limits.bytes / 1024).to_string())
-    .replace("{pending}", &limits.pending.to_string())
-    .replace("{minutes}", &(limits.expiry_secs / 60).to_string())
+    let (rows, pending) = (limits.rows.to_string(), limits.pending.to_string());
+    let whole = limits.bytes.is_multiple_of(1024) && limits.expiry_secs.is_multiple_of(60);
+    match whole {
+        true => crate::i18n::fill(
+            &msgid(
+                "At most {rows} rows and {size} KB a proposal, {pending} waiting at once, each expiring after {minutes} min",
+            )
+            .say(locale),
+            &[
+                ("{rows}", &rows),
+                ("{size}", &(limits.bytes / 1024).to_string()),
+                ("{pending}", &pending),
+                ("{minutes}", &(limits.expiry_secs / 60).to_string()),
+            ],
+        ),
+        false => crate::i18n::fill(
+            &msgid(
+                "At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, each expiring after {seconds} s",
+            )
+            .say(locale),
+            &[
+                ("{rows}", &rows),
+                ("{bytes}", &limits.bytes.to_string()),
+                ("{pending}", &pending),
+                ("{seconds}", &limits.expiry_secs.to_string()),
+            ],
+        ),
+    }
 }
 
 /// What the confirmation says, line by line: a label (empty for a line

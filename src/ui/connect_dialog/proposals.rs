@@ -7,10 +7,8 @@
 //! from programs at once, the proposals waiting with it.
 
 use egui::{Ui, vec2};
-use tabletist_db::Driver;
 
 use super::{Skin, input};
-use crate::connections::AgentAccess;
 use crate::i18n::msgid;
 use crate::model::ConnectionForm;
 use crate::proposals::Operation;
@@ -21,15 +19,7 @@ use crate::ui::widgets;
 /// Whether the part shows: programs may read, on an engine that takes
 /// proposals.
 pub(super) fn shows(form: &ConnectionForm) -> bool {
-    let read = match form.agents.access {
-        AgentAccess::Read => true,
-        AgentAccess::Off | AgentAccess::Published => false,
-    };
-    let engine = match form.driver {
-        Driver::Postgres | Driver::MySql | Driver::Sqlite => true,
-        Driver::BigQuery | Driver::Files | Driver::Redis => false,
-    };
-    read && engine
+    form.proposals_shown()
 }
 
 /// The part, in either look: `terminal` lays its labels as the terminal
@@ -139,6 +129,21 @@ pub(super) fn rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
         ui.add(input(ui, text, role, height, skin))
             .labelled_by(label.id);
     });
+    // An expiry the file gives in seconds shows in whole minutes: said, so
+    // that what is saved is what the person knows of.
+    if let Some(seconds) = edit.expiry_kept() {
+        let kept = crate::i18n::fill(
+            &skin.say(msgid(
+                "The file asks for {seconds} s: saved as it is unless the minutes are changed.",
+            )),
+            &[("{seconds}", &seconds.to_string())],
+        );
+        ui.add_space(4.0);
+        Text::one(look, small, &kept, palette.secondary)
+            .wrap(ui.available_width())
+            .layout(ui.ctx())
+            .label(ui);
+    }
     ui.add_space(6.0);
     let note = skin.say(msgid(
         "Programs only propose: you approve each change in the connection's Agents tab. Saving asks you to confirm these tables and limits, and turning this off takes them back at once.",
