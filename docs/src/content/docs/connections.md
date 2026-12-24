@@ -1,6 +1,6 @@
 ---
 title: Connections
-description: Every field of a connection, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
+description: Every field of a connection, importing connections from other apps, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
 A connection is what Tabletist needs to reach one database, or a folder
@@ -63,6 +63,113 @@ about from its form opens the form again, edits and all. Deleting cannot
 be undone: the
 connection goes with its saved password and SSH secret, its labels, and
 what was last open on it.
+
+## Import connections
+
+Connections you already keep in PostgreSQL's files or in another app can
+be brought in rather than typed again. **Import…** in the picker's
+header, **Import connections** on the empty picker, or
+:key[Mod+Shift+I]{omarchy="`I`"} in the picker opens the dialog:look[, and so does **File › Import Connections…** in the menu bar on macOS and Windows]{mac win all}. It lists the files it found where they
+usually are, and **Choose a file…** opens any other. Tabletist reads:
+
+| File | Where it usually is |
+| --- | --- |
+| PostgreSQL's password file | `~/.pgpass`, or `PGPASSFILE`; `%APPDATA%\postgresql\pgpass.conf` on Windows |
+| PostgreSQL's service file | `~/.pg_service.conf`, or `PGSERVICEFILE`; `%APPDATA%\postgresql\.pg_service.conf` on Windows |
+| A pgAdmin servers export | wherever you saved it from pgAdmin's **Tools › Import/Export Servers…** |
+| DBeaver's connections | `data-sources.json` in DBeaver's workspace, under `General/.dbeaver/` |
+
+Nothing is saved until you review it. The review lists each connection
+with a box to import it, and the details of the one you pick: its name
+and user, which you can change, where it points, its TLS mode and SSH
+tunnel, its environment and whether it is read-only, and what was left
+out. A connection that is already saved is listed unticked. **Import**
+saves the ticked ones.
+
+:::caution
+Every imported connection opens read-only until you turn that off, in the
+review or later in its form. Choose each one's environment in the review:
+Tabletist starts from DBeaver's connection type, else from where the
+connection points, but only you know which one is production. While
+production connections open read-only in Settings, a production one cannot
+be made writable in the review: change that setting first.
+:::
+
+Passwords are never imported. A password, a password command or a
+password file named in the file is left where it is, and the connection
+asks for its password when it connects; save it in the keyring then, or
+in the connection's form. Tabletist reads only the file you chose: it
+opens no file that one names, runs no command, and writes nothing that
+the file holds to its log. DBeaver's `credentials-config.json` is never
+read.
+
+Some entries are not imported, and the review says why under **Not
+imported**:
+
+- a line of `.pgpass` whose host is `*`: it matches any server, so it is
+  no one connection. A port, database or user of `*` is imported with the
+  default port, or with no database or user named;
+- a connection through a Unix socket, through several hosts, or to a
+  host name and a different `hostaddr`;
+- a connection through a proxy, a Kubernetes or AWS tunnel, SSH jump
+  hosts, or one of DBeaver's network profiles;
+- a sign-in other than a password (Kerberos, a cloud's tokens);
+- a TLS mode Tabletist does not know, and a check it cannot make
+  (`channel_binding=require`, `sslcrl`, `require_auth`,
+  `sslrootcert=system` with a mode weaker than `verify-full`): imported,
+  it would connect less safely than the file asks;
+- a connection that checks the server against a CA certificate Tabletist
+  cannot take over: one kept inside the file, in a Java keystore, or at a
+  path written with DBeaver's variables;
+- an engine Tabletist does not open, and one that takes its settings from
+  a `pg_service.conf` service (import that file instead);
+- a PostgreSQL connection of DBeaver's whose driver properties name
+  another host, port or database than its address does;
+- one whose TLS settings and driver properties name different CA
+  certificates, where its URL names none, or whose URL has an empty
+  `sslrootcert`;
+- one with its own `sslhostnameverifier`, or an `sslfactory` other than
+  the PostgreSQL driver's `LibPQFactory` and `NonValidatingFactory`:
+  Tabletist cannot tell what it checks;
+- one whose URL the PostgreSQL driver would not open as written: with
+  `user:password@` before the host, a second `/` in the path, or a `%`
+  that encodes nothing.
+
+When a file names a TLS mode in two places, the stricter one is kept.
+
+A PostgreSQL connection of DBeaver's that turns TLS on without naming a
+mode is imported as `verify-full`, also with `NonValidatingFactory`. With
+that factory the PostgreSQL driver still checks the server's host name but
+not its certificate; Tabletist checks a host name only together with the
+certificate, so it checks both. A mode the entry names, such as
+`sslmode=require`, is kept.
+
+Tabletist reads a PostgreSQL URL of DBeaver's as the PostgreSQL driver
+does:
+
+- `host`, `port` and `dbname` in its query replace the ones in its
+  address, and the last of a repeated parameter counts:
+  `jdbc:postgresql://db/shop?port=6432` connects to port 6432;
+- its `user` and `sslrootcert` are used before those in DBeaver's own
+  fields and driver properties;
+- in the database's name and in the parameters' values, `%20` and `+` are
+  a space and `%2B` is a plus. A parameter's name is taken as written:
+  `%68ost` is not `host`.
+
+A PostgreSQL entry that names no CA certificate gets PostgreSQL's default
+one (`~/.postgresql/root.crt`, or `%APPDATA%\postgresql\root.crt` on
+Windows) where that exists and the entry's own app would use it: with
+`require`, `verify-ca` or `verify-full` from the service file or pgAdmin,
+and with `verify-ca` or `verify-full` from DBeaver. With neither, a
+`verify-ca` entry is not imported: there is nothing to check the server
+against. A `root.crl` beside the default certificate is a revocation list,
+which Tabletist cannot check: a service file or pgAdmin entry that would
+use it is not imported.
+
+For MySQL and MariaDB, Tabletist checks a certificate only together with
+the host name. A DBeaver connection that checks the certificate alone, or
+names a CA certificate and only requires TLS, is imported as
+`verify-full`, and the review says so.
 
 ## Another database of the server
 

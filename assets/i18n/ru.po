@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-23 19:53-0500\n"
+"POT-Creation-Date: 2026-12-24 09:21-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -741,6 +741,270 @@ msgctxt "short file size"
 msgid "{n}M"
 msgstr "{n}М"
 
+#: crates/tabletist-core/src/import.rs
+msgid "DBeaver connections"
+msgstr "Подключения DBeaver"
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid ""
+"It asks for a check Tabletist cannot make ({what}), so it would connect less "
+"safely."
+msgstr ""
+"Оно требует проверки, которую Tabletist не умеет выполнять ({what}), поэтому "
+"подключение было бы менее безопасным."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"It checks the server against a CA certificate, but names none, and "
+"PostgreSQL's default one is not on this computer."
+msgstr ""
+"Подключение проверяет сервер по сертификату CA, но не называет его, а "
+"стандартного сертификата PostgreSQL на этом компьютере нет."
+
+#: crates/tabletist-core/src/import.rs
+msgid "It connects through a Unix socket, which Tabletist does not use."
+msgstr "Оно подключается через Unix-сокет, которым Tabletist не пользуется."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "It connects through {what}, which Tabletist does not use."
+msgstr "Оно подключается через {what}, чем Tabletist не пользуется."
+
+#: crates/tabletist-core/src/import.rs
+msgid "It matches any host: it is a pattern, not one server."
+msgstr "Подходит к любому хосту: это шаблон, а не один сервер."
+
+#: crates/tabletist-core/src/import.rs
+msgid "It names a host and a different address to connect to."
+msgstr "В нём указаны хост и другой адрес для подключения."
+
+#: crates/tabletist-core/src/import.rs
+msgid "It names several hosts to try in turn."
+msgstr "В нём указано несколько хостов, которые пробуются по очереди."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "It signs in with {what}, which Tabletist does not use."
+msgstr "Вход выполняется через {what}, чем Tabletist не пользуется."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"It switched to another role after connecting. Tabletist signs in as the user "
+"alone."
+msgstr ""
+"После подключения оно переключалось на другую роль. Tabletist входит только "
+"как пользователь."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid ""
+"It takes its settings from the service {what}: import the service file "
+"instead."
+msgstr ""
+"Оно берёт настройки из службы {what}: импортируйте вместо этого файл служб."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"It uses a client certificate, which Tabletist does not send. The server may "
+"refuse it."
+msgstr ""
+"Оно использует клиентский сертификат, который Tabletist не отправляет. "
+"Сервер может отказать в подключении."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "It uses the network profile {what}, kept elsewhere."
+msgstr ""
+"Оно использует сетевой профиль {what}, который хранится в другом месте."
+
+#: crates/tabletist-core/src/import.rs
+msgid "It uses the other app's variables, which only it can fill in."
+msgstr ""
+"В нём есть переменные другого приложения, которые может подставить только "
+"оно."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Its CA certificate is kept inside the file or in a Java keystore and was not "
+"carried over. Its TLS mode does not check the server's certificate."
+msgstr ""
+"Его сертификат CA хранится внутри файла или в хранилище ключей Java и не "
+"перенесён. Его режим TLS не проверяет сертификат сервера."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Its CA certificate's path uses the other app's variables and was not carried "
+"over. Its TLS mode does not check the server's certificate."
+msgstr ""
+"Путь к его сертификату CA содержит переменные другого приложения и не "
+"перенесён. Его режим TLS не проверяет сертификат сервера."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Its SSH tunnel goes through jump hosts."
+msgstr "Его SSH-туннель идёт через промежуточные хосты."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "Its TLS mode, {what}, is not one Tabletist knows."
+msgstr "Его режим TLS, {what}, Tabletist не знает."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Its connection URL could not be read."
+msgstr "Не удалось прочитать URL подключения."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Its database name is a whole connection string, which is not imported."
+msgstr ""
+"Имя базы данных содержит целую строку подключения, она не импортируется."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Its driver settings name another host, port or database than its address "
+"does."
+msgstr ""
+"Настройки его драйвера называют другой хост, порт или базу данных, чем его "
+"адрес."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Its entry could not be read."
+msgstr "Не удалось прочитать запись."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "Its port, {what}, is not a port number."
+msgstr "Порт {what} не является номером порта."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Its preference for a primary or a standby server was not carried over."
+msgstr "Предпочтение основного или резервного сервера не перенесено."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "Line {what} could not be read."
+msgstr "Не удалось прочитать строку {what}."
+
+#: crates/tabletist-core/src/import.rs
+msgid "PostgreSQL password file"
+msgstr "Файл паролей PostgreSQL"
+
+#: crates/tabletist-core/src/import.rs
+msgid "PostgreSQL service file"
+msgstr "Файл служб PostgreSQL"
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Tabletist checks both the server's certificate and its host name here, which "
+"is stricter than the file asks."
+msgstr ""
+"Здесь Tabletist проверяет и сертификат сервера, и имя его хоста: это строже, "
+"чем требует файл."
+
+#: crates/tabletist-core/src/import.rs
+msgid "Tabletist could not read that file."
+msgstr "Tabletist не удалось прочитать этот файл."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Tabletist does not know that file. It reads .pgpass, pg_service.conf, a "
+"pgAdmin servers export and DBeaver's data-sources.json."
+msgstr ""
+"Tabletist не знает этот файл. Он читает .pgpass, pg_service.conf, экспорт "
+"серверов pgAdmin и data-sources.json из DBeaver."
+
+#: crates/tabletist-core/src/import.rs
+#, rust-format
+msgid "Tabletist does not open {what} databases."
+msgstr "Tabletist не открывает базы данных {what}."
+
+#: crates/tabletist-core/src/import.rs
+msgid "That file could not be read: it is not shaped as its kind is."
+msgstr ""
+"Не удалось прочитать файл: его содержимое не соответствует его формату."
+
+#: crates/tabletist-core/src/import.rs
+msgid "That file is not text."
+msgstr "Этот файл не текстовый."
+
+#: crates/tabletist-core/src/import.rs
+msgid "That file is too large to be a file of connections."
+msgstr "Этот файл слишком велик для файла подключений."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"The SSH key's path uses the other app's variables: the key from ~/.ssh/"
+"config is used."
+msgstr ""
+"Путь к SSH-ключу содержит переменные другого приложения: используется ключ "
+"из ~/.ssh/config."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"The SSH user is not in this file: the one from ~/.ssh/config is used, else "
+"your login name."
+msgstr ""
+"Пользователя SSH нет в этом файле: используется пользователь из ~/.ssh/"
+"config, иначе ваше имя входа."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"The file has a password for it. It was not imported: Tabletist asks for it "
+"when you connect."
+msgstr ""
+"В файле есть пароль для него. Он не импортирован: Tabletist спросит его при "
+"подключении."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The file matches any database: none is named."
+msgstr "Файл подходит к любой базе данных: база не указана."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The file matches any port: the default port is used."
+msgstr "Файл подходит к любому порту: используется порт по умолчанию."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The file matches any user: none is named."
+msgstr "Файл подходит к любому пользователю: пользователь не указан."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The file names no user."
+msgstr "В файле не указан пользователь."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"The other app skipped the SSH host key check. Tabletist checks it, and asks "
+"the first time."
+msgstr ""
+"Другое приложение пропускало проверку ключа SSH-хоста. Tabletist проверяет "
+"его и спрашивает в первый раз."
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"The other app's own settings for it (colour, comment, timeouts) were left."
+msgstr ""
+"Собственные настройки другого приложения (цвет, комментарий, тайм-ауты) не "
+"перенесены."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The password command it names was not kept and will not be run."
+msgstr "Указанная команда пароля не сохранена и не будет запущена."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The password file it names was not read."
+msgstr "Указанный файл паролей не прочитан."
+
+#: crates/tabletist-core/src/import.rs
+msgid "The server options it sent were not carried over."
+msgstr "Параметры сервера, которые оно отправляло, не перенесены."
+
+#: crates/tabletist-core/src/import.rs
+msgid "What it ran after connecting was not carried over."
+msgstr "То, что выполнялось после подключения, не перенесено."
+
+#: crates/tabletist-core/src/import.rs
+msgid "pgAdmin servers export"
+msgstr "Экспорт серверов pgAdmin"
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "A page down in a foreign key's list"
 msgstr "На страницу вниз в списке внешнего ключа"
@@ -835,12 +1099,12 @@ msgstr "В конец DDL"
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/notes.rs src/ui/password_prompt.rs
-#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/propose_confirm.rs
-#: src/ui/queries.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
-#: src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
+#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
+#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
+#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr "Отменить"
 
@@ -943,6 +1207,10 @@ msgstr "Очистить историю этого подключения"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close Copy as"
 msgstr "Закрыть «Копировать как»"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close Import connections"
+msgstr "Закрыть импорт подключений"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close a foreign key's list"
@@ -1433,7 +1701,13 @@ msgstr "Справка, все клавиши"
 msgid "History"
 msgstr "История"
 
-#: crates/tabletist-core/src/keymap.rs src/menu.rs src/ui/sidebar.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/app/import.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs
+msgid "Import connections"
+msgstr "Импорт подключений"
+
+#: crates/tabletist-core/src/keymap.rs src/menu.rs src/ui/picker.rs
+#: src/ui/sidebar.rs
 msgid "Import…"
 msgstr "Импорт…"
 
@@ -3141,6 +3415,22 @@ msgstr ""
 msgid "writes open with {key}, into a read-only tab"
 msgstr "изменяющие запросы открываются по {key}, во вкладке только для чтения"
 
+#: src/app/import.rs
+msgid "Choose a connection to import."
+msgstr "Выберите подключение для импорта."
+
+#: src/app/import.rs
+msgid "Every connection needs a name."
+msgstr "У каждого подключения должно быть имя."
+
+#: src/app/import.rs
+#, rust-format
+msgid "Imported {n} connection"
+msgid_plural "Imported {n} connections"
+msgstr[0] "Импортировано {n} подключение"
+msgstr[1] "Импортировано {n} подключения"
+msgstr[2] "Импортировано {n} подключений"
+
 #: src/app/library.rs
 msgid "A saved query cannot be an EXPLAIN."
 msgstr "Сохранённый запрос не может быть EXPLAIN."
@@ -3479,6 +3769,10 @@ msgstr "Скрыть боковую панель"
 #: src/menu.rs
 msgid "Hide Tabletist"
 msgstr "Скрыть Tabletist"
+
+#: src/menu.rs
+msgid "Import Connections…"
+msgstr "Импорт подключений…"
 
 #: src/menu.rs
 msgid "Keyboard Shortcuts"
@@ -5588,7 +5882,7 @@ msgstr ""
 msgid "Agents use this connection as {env}."
 msgstr "Агенты используют это подключение как {env}."
 
-#: src/ui/connect_dialog/agents.rs src/ui/export.rs
+#: src/ui/connect_dialog/agents.rs src/ui/export.rs src/ui/import_dialog.rs
 #: src/ui/settings/keyboard_sheet.rs
 msgid "All"
 msgstr "Все"
@@ -6379,7 +6673,7 @@ msgstr "Порт"
 msgid "Sign in"
 msgstr "Вход"
 
-#: src/ui/connect_dialog/redis.rs
+#: src/ui/connect_dialog/redis.rs src/ui/import_dialog.rs
 msgid "TLS"
 msgstr "TLS"
 
@@ -6461,7 +6755,8 @@ msgid "Delete"
 msgstr "Удалить"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/settings/terminal.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/propose_confirm.rs
+#: src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Среда"
 
@@ -6480,7 +6775,7 @@ msgid "Group"
 msgstr "Группа"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/queries.rs src/ui/structure.rs
+#: src/ui/import_dialog.rs src/ui/queries.rs src/ui/structure.rs
 msgid "Name"
 msgstr "Имя"
 
@@ -6569,7 +6864,7 @@ msgid "URL"
 msgstr "URL"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/import_dialog.rs src/ui/workspace.rs
 msgid "User"
 msgstr "Пользователь"
 
@@ -6605,8 +6900,8 @@ msgstr "Выполняются только команды чтения"
 msgid "Paste URL"
 msgstr "Вставить URL"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/ddl.rs src/ui/picker.rs
-#: src/ui/sql_editor.rs src/ui/start.rs src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/ddl.rs src/ui/import_dialog.rs
+#: src/ui/picker.rs src/ui/sql_editor.rs src/ui/start.rs src/ui/workspace.rs
 msgid "Read-only"
 msgstr "Только чтение"
 
@@ -7745,7 +8040,7 @@ msgstr "Все строки, подходящие под фильтр"
 msgid "As strings"
 msgstr "Как строки"
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/import_dialog.rs
 msgid "Back"
 msgstr "Назад"
 
@@ -8800,6 +9095,100 @@ msgid_plural "{count} years ago"
 msgstr[0] "{count} год назад"
 msgstr[1] "{count} года назад"
 msgstr[2] "{count} лет назад"
+
+#: src/ui/import_dialog.rs
+msgid "(no name)"
+msgstr "(без имени)"
+
+#: src/ui/import_dialog.rs
+msgid ""
+"Bring in the connections you keep in PostgreSQL's files or in another app. "
+"You review them before anything is saved. Passwords are never imported: each "
+"connection asks for its password when it connects."
+msgstr ""
+"Перенесите подключения из файлов PostgreSQL или из другого приложения. Вы "
+"проверите их до того, как что-либо будет сохранено. Пароли никогда не "
+"импортируются: каждое подключение спросит пароль при подключении."
+
+#: src/ui/import_dialog.rs
+msgid "Choose a file…"
+msgstr "Выбрать файл…"
+
+#: src/ui/import_dialog.rs
+#, rust-format
+msgid "Details of {name}"
+msgstr "Подробности: {name}"
+
+#: src/ui/import_dialog.rs
+msgid "Found on this computer"
+msgstr "Найдено на этом компьютере"
+
+#: src/ui/import_dialog.rs
+#, rust-format
+msgid "Import {n} connection"
+msgid_plural "Import {n} connections"
+msgstr[0] "Импортировать {n} подключение"
+msgstr[1] "Импортировать {n} подключения"
+msgstr[2] "Импортировать {n} подключений"
+
+#: src/ui/import_dialog.rs
+msgid "Left out"
+msgstr "Не перенесено"
+
+#: src/ui/import_dialog.rs
+msgid "Looking…"
+msgstr "Поиск…"
+
+#: src/ui/import_dialog.rs
+msgid "None of the usual files are on this computer."
+msgstr "Ни одного из обычных файлов на этом компьютере нет."
+
+#: src/ui/import_dialog.rs
+#, rust-format
+msgid "Not imported ({n})"
+msgid_plural "Not imported ({n})"
+msgstr[0] "Не импортировано ({n})"
+msgstr[1] "Не импортировано ({n})"
+msgstr[2] "Не импортировано ({n})"
+
+#: src/ui/import_dialog.rs
+msgid ""
+"Passwords are not imported. Each connection asks for its password when it "
+"connects, and opens read-only unless you turned that off."
+msgstr ""
+"Пароли не импортируются. Каждое подключение спросит пароль при подключении и "
+"откроется только для чтения, если вы этого не отключили."
+
+#: src/ui/import_dialog.rs
+msgid "Production connections stay read-only, as Settings say."
+msgstr ""
+"Подключения к production остаются только для чтения, как задано в настройках."
+
+#: src/ui/import_dialog.rs
+#, rust-format
+msgid "Reading {file}…"
+msgstr "Чтение {file}…"
+
+#: src/ui/import_dialog.rs
+msgid ""
+"Reads .pgpass, pg_service.conf, a pgAdmin servers export (JSON) and "
+"DBeaver's data-sources.json."
+msgstr ""
+"Читает .pgpass, pg_service.conf, экспорт серверов pgAdmin (JSON) и data-"
+"sources.json из DBeaver."
+
+#: src/ui/import_dialog.rs
+msgid "There are no connections to import in this file."
+msgstr "В этом файле нет подключений для импорта."
+
+#: src/ui/import_dialog.rs
+#, rust-format
+msgid "Through SSH: {host}"
+msgstr "Через SSH: {host}"
+
+#: src/ui/import_dialog.rs
+msgid "already saved"
+msgstr "уже сохранено"
 
 #: src/ui/json_view.rs
 msgid "(Copy gives the whole value.)"
@@ -10105,6 +10494,10 @@ msgstr "группы"
 #: src/ui/picker.rs
 msgid "groups/env"
 msgstr "группы/среда"
+
+#: src/ui/picker.rs
+msgid "import"
+msgstr "импорт"
 
 #: src/ui/picker.rs
 msgid "key's passphrase"

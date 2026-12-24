@@ -1123,6 +1123,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if on_picker && on(input, Command::NewConnection, Scope::Connections).count > 0 {
             actions.push(Action::NewConnection);
         }
+        if on_picker && on(input, Command::ImportConnections, Scope::Connections).count > 0 {
+            actions.push(Action::Import(crate::import::Action::Open));
+        }
         let window = Command::GoToConnectionWindow;
         if let Some(index) = digit_asked(input, keymap, layout, window, Scope::Global, normal) {
             actions.push(Action::ActivateConnection(index));
@@ -3542,6 +3545,9 @@ fn letters(
             let step = if char == 'k' { -1 } else { 1 };
             match (command, &selected) {
                 (Some(Command::NewConnection), _) => actions.push(Action::NewConnection),
+                (Some(Command::ImportConnections), _) => {
+                    actions.push(Action::Import(crate::import::Action::Open));
+                }
                 (Some(Command::FilterConnections), _) => {
                     actions.push(Action::FocusPickerSearch(tab));
                 }

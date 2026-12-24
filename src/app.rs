@@ -36,6 +36,7 @@ mod commands;
 mod editing;
 mod export;
 mod history;
+mod import;
 pub use export::{ExportFacts, ResultFacts};
 pub(crate) mod ask;
 mod assistant;
@@ -3670,10 +3671,13 @@ impl App {
             }
             Action::Backend(event) => self.apply_event(event),
             Action::Redis(tab, action) => self.apply_redis(tab, action),
-            // Not over a question about deleting a connection: a form opened
-            // there would take the form the question holds.
-            Action::NewConnection | Action::EditConnection(_)
+            // Not over a question about deleting a connection: a dialog opened
+            // there would take the place of the form the question holds.
+            Action::NewConnection
+            | Action::EditConnection(_)
+            | Action::Import(crate::import::Action::Open)
                 if self.picker_asks() == Some(self.active_tab_id()) => {}
+            Action::Import(action) => self.apply_import(action),
             Action::NewConnection => {
                 self.dialog = Some(Dialog::Connection(Box::new(ConnectionForm {
                     production_read_only: self.settings.production_read_only,
@@ -5445,6 +5449,13 @@ impl App {
                     self.sources = facts.into_iter().collect();
                 }
             }
+            Event::FilePicked { request, path } if self.import_picked(request, path.clone()) => {}
+            Event::ImportPlaces { request, places } => self.import_places(request, places),
+            Event::ImportRead {
+                request,
+                path,
+                result,
+            } => self.import_read(request, path, result),
             Event::FilePicked { request, path } => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
                     && form.pick_request == Some(request)

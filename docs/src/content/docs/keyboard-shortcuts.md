@@ -91,6 +91,7 @@ In the picker:
 | Arrows, Enter | Pick a connection. :key[Mod+Up] and :key[Mod+Down] go to the first and the last |
 | Shift+Enter | Open one more window of it |
 | Mod+N | New connection |
+| Mod+Shift+I | Import connections from another app's file |
 | Mod+E | Edit |
 | Mod+D | Duplicate |
 | Mod+Backspace | Delete, once you say so. :key[Esc] keeps the connection |
@@ -373,6 +374,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | Enter | Connect, or show the connection if it is open already |
 | Shift+Enter | Open one more window of it |
 | `n` | New connection |
+| `I` | Import connections from another app's file |
 | `e` | Edit |
 | `yy` then `p` | Duplicate |
 | `dd` | Delete, once you say so: `y` deletes it, `n` or Esc keeps it |
