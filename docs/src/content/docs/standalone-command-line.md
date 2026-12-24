@@ -1,14 +1,15 @@
 ---
 title: Standalone command line
-description: Run Tabletist's read-only commands on a Linux server or CI runner without the app, from a profile an administrator provisions as root, with an audit log of every call.
+description: Run Tabletist's read-only commands on a Linux server or CI runner without the app, from a profile an administrator provisions as root, with an audit log of its calls.
 ---
 
-`tabletist-cli` is Tabletist's [command line](/tabletist/command-line/)
+`tabletist-cli` is Tabletist's [command line](/command-line/)
 without the app: no window, display, session bus, keyring or background
 service. An administrator provisions a profile as root. A CI job, a
 script or a coding agent running as an ordinary Linux user then reads
 what the profile serves, with the same commands and answers as
-`tabletist`, and every call goes into an audit log.
+`tabletist`, and every call goes into an audit log, unless the profile
+makes that log optional (see [The audit log](#the-audit-log)).
 
 - **Linux only**, x86_64 and aarch64 with glibc 2.39 or newer (see
   [Install](#install)). On macOS and Windows
@@ -301,7 +302,7 @@ query does too: a profile is approved whole or not at all.
   Publish a new snapshot by writing a new file in the folder and renaming
   it over the old one.
 - **Queries** are published queries, as in
-  [Saved queries](/tabletist/saved-queries/): a name, a title, the SQL,
+  [Saved queries](/saved-queries/): a name, a title, the SQL,
   typed parameters, the slots that place them, and the columns the answer
   must have: each column's name and the database's word for its type, as
   `query --format json` shows it (`int8` for a PostgreSQL `count(*)`,
@@ -310,12 +311,12 @@ query does too: a profile is approved whole or not at all.
   with each change, for people: the query's token changes by itself with
   anything it binds.
 - **Limits** only lower: rows and the timeout are the least of the
-  profile's, the [administrator's policy](/tabletist/administrator-policy/),
+  profile's, the [administrator's policy](/administrator-policy/),
   Tabletist's own ceiling (5,000 rows, 60 seconds) and the command's
   `--limit` and `--timeout`.
 - **Hidden tables and masked columns** work as the app's
-  [hidden tables](/tabletist/agents/#hide-tables) and
-  [masked columns](/tabletist/agents/#mask-columns) do.
+  [hidden tables](/agents/#hide-tables) and
+  [masked columns](/agents/#mask-columns) do.
 - **Descriptions and guidance** are written in the profile, each with the
   shape it describes (the column names and types `describe` shows), and
   only for a `read` connection. A stale one is not sent, and neither is
@@ -340,7 +341,7 @@ tabletist --standalone --profile ci connections
 ```
 
 The commands, their options, their formats and their exit codes are the
-[command line's](/tabletist/command-line/), with three differences:
+[command line's](/command-line/), with three differences:
 connections are the profile's keys, `propose`, `proposal` and `mcp` are
 refused with `not_in_standalone`, and each error and note starts with the
 program's own name (`tabletist-cli:`). A refusal is final: a program
@@ -353,7 +354,9 @@ It ends 0 when ready; 3 when the profile, the policy, a required audit
 log, or a served connection's CA file, password file or snapshot cannot
 be used; and 4 when the profile serves nothing to this user. Ready says
 the files are in order, not that the database answers: the first call
-does that.
+does that. The audit log is looked at by its folder's and files' owners
+and modes alone; `doctor` never opens it, so a log file that is damaged
+inside is found by the first call, as `audit_unavailable`.
 
 ### In CI
 
@@ -367,7 +370,7 @@ tabletist-cli --profile ci run bookshop monthly_revenue --param month=2026-12-01
 
 In a container, provision the profile in the image as root, and run the
 job as another user, with the audit folder on a volume that outlives the
-container if you keep its log. A [coding agent](/tabletist/agents/) on
+container if you keep its log. A [coding agent](/agents/) on
 the runner uses the same commands: the
 [skill](https://github.com/igor-alexandrov/tabletist/tree/main/skills/tabletist)
 tells it to use `tabletist-cli` only where you chose standalone mode for
@@ -414,17 +417,20 @@ takes effect at the next command:
 - Remove the user's uid from `allowed_uids`, or remove the profile.
 - Remove the password file.
 - Set `[agents] allowed = false` in
-  [`/etc/tabletist/managed.toml`](/tabletist/administrator-policy/).
+  [`/etc/tabletist/managed.toml`](/administrator-policy/).
 
-A command already running keeps what it read, and ends within its
-timeout (at most 60 seconds). To stop one at once, act at the database:
+A command already running keeps what it read. Its query ends within
+its timeout (at most 60 seconds), counted from when the query starts: a
+command still waiting for `--params-stdin` or `--sql-stdin` holds the
+profile it read for as long as its input takes, so no bound covers the
+whole command. To stop one at once, act at the database:
 `REVOKE` the role's grants, `ALTER ROLE tabletist_ci NOLOGIN`, end the
 role's sessions, and change its password. Then take the workload's user
 out of the profile's group.
 
 ## The administrator's policy
 
-[`/etc/tabletist/managed.toml`](/tabletist/administrator-policy/) governs
+[`/etc/tabletist/managed.toml`](/administrator-policy/) governs
 standalone mode as it governs the app, with its rules matched against the
 profile's connections, and read more strictly: a policy file that is not
 root's, has a link on its way, cannot be read or does not parse forbids
@@ -466,7 +472,7 @@ A workflow that uses the app's command line on your computer moves to a
 server or runner like this:
 
 1. Write a profile for it. Name its connections as programs should name
-   them, and copy each [published query](/tabletist/saved-queries/) the
+   them, and copy each [published query](/saved-queries/) the
    workflow runs into it, with its SQL, parameters, slots and columns.
    Copy the descriptions and guidance it needs. Nothing is read from the
    app's files.

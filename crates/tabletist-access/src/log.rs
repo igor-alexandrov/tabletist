@@ -489,6 +489,18 @@ impl Log {
     /// Puts a shared log's file in WAL mode and makes its tables, where
     /// no process has yet; checks them where one has.
     fn lay_out(connection: &mut Connection) -> Result<(), Laid> {
+        // What the file is, before anything about it changes: a file that
+        // is not a log this version reads is left as it was, in its own
+        // journal mode. Its version and its tables are read in one
+        // transaction, one snapshot: another process makes both in one
+        // transaction too, so no read can see one made and not the other.
+        // Busy stays busy, to be tried again; read again inside the write
+        // transaction below, for two first runs.
+        {
+            let looked = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            Self::shared_as_it_is(&looked)?;
+            looked.rollback()?;
+        }
         let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
             // Decides the layout only while there is no table; a no-op after.
@@ -518,6 +530,29 @@ impl Log {
         }
         made.commit()?;
         Ok(())
+    }
+
+    /// Whether `connection`'s file is a shared log this version reads, or
+    /// one not yet made (no version, no table), changing nothing. A lock
+    /// that is held is [`Laid::Busy`]; anything else that fails, or a file
+    /// that is not such a log, is [`Laid::Other`].
+    fn shared_as_it_is(connection: &Connection) -> Result<(), Laid> {
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let tables: i64 =
+            connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
+        match (version, tables) {
+            (0, 0) => Ok(()),
+            (VERSION, _) => {
+                connection.prepare("SELECT id, at_ms, tool, result FROM calls LIMIT 1")?;
+                Ok(())
+            }
+            (0, _) => Err(Laid::Other(LogError(
+                "the file is a database, and not a log".into(),
+            ))),
+            (other, _) => Err(Laid::Other(LogError(format!(
+                "the log is of version {other}, and this Tabletist reads version {VERSION}"
+            )))),
+        }
     }
 
     /// A log in memory, gone with the process: for a standalone call whose
@@ -1478,6 +1513,39 @@ mod tests {
                 .all(|name| !name.to_string_lossy().contains(".bad")),
             "{names:?}"
         );
+    }
+
+    /// A shared log that this version does not read is refused before its
+    /// layout changes: its journal mode, its version and its tables are as
+    /// they were, not turned to WAL on the way to the refusal.
+    #[test]
+    fn a_shared_file_that_is_not_this_versions_log_is_left_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let later = dir.path().join("later.sqlite3");
+        Connection::open(&later)
+            .unwrap()
+            .execute_batch(&format!("{SCHEMA} PRAGMA user_version = 2;"))
+            .unwrap();
+        let other = dir.path().join("other.sqlite3");
+        Connection::open(&other)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (body TEXT)")
+            .unwrap();
+        for (file, said) in [(&later, "version 2"), (&other, "not a log")] {
+            let refused = Log::open_shared(file).map(drop).unwrap_err();
+            assert!(refused.to_string().contains(said), "{refused}");
+            let connection = Connection::open(file).unwrap();
+            let mode: String = connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "delete", "{}", file.display());
+            assert!(!file.with_extension("sqlite3-wal").exists());
+        }
+        let version: i64 = Connection::open(&later)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
     }
 
     /// Sixteen processes' first calls at once, on the files the standalone

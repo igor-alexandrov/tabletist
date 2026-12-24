@@ -83,6 +83,9 @@ macro_rules! jailed {
 pub struct Program {
     pub binary: &'static str,
     pub leading: &'static [&'static str],
+    /// Whether the binary, without `leading`, asks the running app: the
+    /// desktop `tabletist` does, `tabletist-cli` never.
+    pub asks_the_app_without_leading: bool,
 }
 
 impl Program {
@@ -458,13 +461,27 @@ pub fn bookshop() -> Jail {
 /// not the same twice.
 pub fn untimed(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
+    // JSON's `"took_ms":N`, then the table's summary, `N rows, N ms`.
+    let json = blank_number(&text, "\"took_ms\":", "");
+    let one = blank_number(&json, " row, ", " ms");
+    blank_number(&one, " rows, ", " ms")
+}
+
+/// `text` with the digits after each `before` that are followed by
+/// `after` said as `_`; any other digits there are left as they are.
+fn blank_number(text: &str, before: &str, after: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_ref();
-    while let Some(at) = rest.find("\"took_ms\":") {
-        let (before, after) = rest.split_at(at + "\"took_ms\":".len());
-        out.push_str(before);
-        out.push('_');
-        rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    let mut rest = text;
+    while let Some(at) = rest.find(before) {
+        let (head, tail) = rest.split_at(at + before.len());
+        out.push_str(head);
+        let digits = tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 && tail[digits..].starts_with(after) {
+            out.push('_');
+            rest = &tail[digits..];
+        } else {
+            rest = tail;
+        }
     }
     out.push_str(rest);
     out
@@ -489,4 +506,18 @@ pub fn args<'a>(profile: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["--profile", profile];
     all.extend_from_slice(rest);
     all
+}
+
+/// Both formats' elapsed times are blanked, and nothing else: a row
+/// count, a value and a number before other words are kept.
+#[test]
+fn untimed_blanks_each_formats_elapsed_time_alone() {
+    assert_eq!(
+        untimed(br#"{"rows":[[7]],"took_ms":12,"n":3}"#),
+        r#"{"rows":[[7]],"took_ms":_,"n":3}"#
+    );
+    assert_eq!(
+        untimed(b"| 12 ms |\n(5 rows, 37 ms. The answer holds 5 rows, 3 more.)\n(1 row, 0 ms)"),
+        "| 12 ms |\n(5 rows, _ ms. The answer holds 5 rows, 3 more.)\n(1 row, _ ms)"
+    );
 }

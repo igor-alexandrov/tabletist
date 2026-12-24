@@ -250,9 +250,16 @@ tabletist-cli --profile ci doctor --format json
 tabletist-cli --profile ci connections --format json
 tabletist-cli --profile ci query bookshop 'SELECT count(*) FROM orders' --format json
 tabletist-cli --profile ci queries shop --format json
-tabletist-cli --profile ci run shop books_by_author --param author='Mei Arakawa' --format json
-tabletist --standalone --profile ci run bookshop monthly_revenue --param month=2026-12-01 --format json
+tabletist-cli --profile ci queries shop books_by_author --format json
+tabletist --standalone --profile ci run shop books_by_author --publication pub_3f9a1c7e5b2d4086a1e7c3b9d5f20e48 --params-stdin --format json <<'JSON'
+{"author": "Mei Arakawa"}
+JSON
 ```
+
+Run a published query as with the app: read it with `queries <connection>
+<query>` first, pin the run to the `publication` token that answer gives,
+and give its values on standard input in a here-document, never on the
+command line.
 
 The commands, formats and exit codes are the ones above; connections are
 the profile's names, and `propose`, `proposal` and `mcp` are refused

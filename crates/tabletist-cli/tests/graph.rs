@@ -14,10 +14,9 @@ use serde_json::Value as Json;
 
 /// Whether `name` is a package the standalone program must not link.
 fn forbidden(name: &str) -> bool {
-    // Not `security-framework`: on macOS it is the system's trust store
-    // that rustls-native-certs reads for the database drivers' TLS
-    // (tabletist-db), not a keyring; the keyring's own stores are named
-    // below.
+    // `security-framework` is the keychain's crate, and is checked apart
+    // (`THROUGH`): on macOS rustls-native-certs reads the system's trust
+    // store with it for the database drivers' TLS (tabletist-db).
     const EXACT: [&str; 14] = [
         "egui",
         "eframe",
@@ -46,6 +45,13 @@ fn forbidden(name: &str) -> bool {
         || DESKTOP.contains(&name)
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         || name.ends_with("-keyring-store")
+}
+
+/// The one package through which `security-framework` may be reached.
+const THROUGH: &str = "rustls-native-certs";
+
+fn keychain(name: &str) -> bool {
+    name.starts_with("security-framework")
 }
 
 #[test]
@@ -101,11 +107,12 @@ fn the_standalone_programs_graph_reaches_nothing_of_the_desktop() {
     };
     // Every package a normal dependency reaches from `root`, for any
     // target.
-    let reach = |root: &str| -> BTreeSet<&str> {
+    // The dependencies of a package named `stop` are not followed.
+    let reach = |root: &str, stop: Option<&str>| -> BTreeSet<&str> {
         let mut reached = BTreeSet::new();
         let mut waiting = vec![root];
         while let Some(id) = waiting.pop() {
-            if !reached.insert(id) {
+            if !reached.insert(id) || stop == Some(names[id]) {
                 continue;
             }
             for dep in nodes[id]["deps"].as_array().unwrap() {
@@ -122,12 +129,33 @@ fn the_standalone_programs_graph_reaches_nothing_of_the_desktop() {
         reached.into_iter().map(|id| names[id]).collect()
     };
     // The walk sees what it is for: the desktop's graph reaches egui.
-    let desktop = reach(package("tabletist"));
+    let desktop = reach(package("tabletist"), None);
     assert!(desktop.iter().any(|name| forbidden(name)), "{desktop:?}");
-    let reached = reach(package("tabletist-cli"));
+    let reached = reach(package("tabletist-cli"), None);
     assert!(reached.contains("tabletist-access"));
     assert!(reached.contains("tabletist-runtime"));
     let found: Vec<&&str> = reached.iter().filter(|name| forbidden(name)).collect();
     assert!(found.is_empty(), "tabletist-cli reaches {found:?}");
+    // The keychain's crate only through the trust store's reader: a walk
+    // that does not go on past it reaches none.
+    if reached.iter().any(|name| keychain(name)) {
+        assert!(reached.contains(THROUGH), "{reached:?}");
+    }
+    // The walk that stops there still finds another route: the desktop's
+    // keychain store reaches the crate itself.
+    assert!(
+        reach(package("tabletist"), Some(THROUGH))
+            .iter()
+            .any(|name| keychain(name)),
+        "the desktop reaches no keychain crate past {THROUGH}"
+    );
+    let past: Vec<&str> = reach(package("tabletist-cli"), Some(THROUGH))
+        .into_iter()
+        .filter(|name| keychain(name))
+        .collect();
+    assert!(
+        past.is_empty(),
+        "tabletist-cli reaches {past:?} other than through {THROUGH}"
+    );
     eprintln!("tabletist-cli reaches {} packages", reached.len());
 }

@@ -389,6 +389,10 @@ mod linux {
     }
 
     impl Asker for StandaloneAsker {
+        fn standalone(&self) -> bool {
+            true
+        }
+
         async fn ask(&self, request: &Request) -> Outcome {
             let (answered, answer) = oneshot::channel();
             let (ended, ending) = watch::channel(false);

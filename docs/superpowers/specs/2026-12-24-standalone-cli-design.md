@@ -239,7 +239,12 @@ MCP; core may depend on them.
   winit, glow, glutin, wayland-*, x11rb, x11-dl, gtk*, zbus,
   secret-service, keyring-core, *-keyring-store, security-framework, rmcp,
   fastframe-*, rfd, notify, ureq, tabletist-core, tabletist-mcp,
-  tabletist-menubar, tabletist-appkit). CI repeats it with `cargo tree` and
+  tabletist-menubar, tabletist-appkit). One exception, the same in
+  `graph.rs`: on macOS, `security-framework` may be reached through
+  `rustls-native-certs` alone, which reads the system's trust store for
+  the database drivers' TLS; any other route to it fails. The Linux
+  tree that `packaging/cli/check.sh` reads never has it, so there it
+  stays forbidden outright. CI repeats it with `cargo tree` and
   the packaged binary's `ldd` (§14).
 
 ### 2. Modes and dispatch
@@ -706,7 +711,10 @@ of the file or none of it, never a partial one.
   the next command.
 - **In flight**: a process that is running keeps its snapshot until it
   exits. Revocation does not stop a statement under way; it ends within
-  the call's timeout (at most 60 seconds). To end one at once the operator
+  the call's timeout (at most 60 seconds), counted from the statement's
+  start; a process still reading `--params-stdin` or `--sql-stdin` keeps
+  its snapshot for as long as that input takes, so the whole command has
+  no bound. To end one at once the operator
   revokes at the database (drop the role's grant, terminate its sessions)
   or stops the process. The docs say so.
 - **Replacing files**: the operator writes a new profile beside the old
@@ -784,7 +792,7 @@ with its own checks:
 | administrator | none, allows, forbids (with the kind: untrusted, unreadable, not allowed) |
 | connection, each served one | engine; transport rules; CA file trusted; secret file present, trusted, others-denied, not empty and openable by this uid (opened read-only and closed unread); SQLite snapshot root-held, not WAL, no journal beside it; its level after the policy |
 | publications, each served connection | how many in force |
-| audit | the `<uid>` folder is there, the uid's, 0700; existing files 0600; required or not |
+| audit | the `<uid>` folder is there, the uid's, 0700; existing files 0600; required or not. Metadata alone: the log is never opened (an open, even read-only, of a WAL file can make its `-shm`), so a log damaged inside is found by the first call (`audit_unavailable`) |
 
 It opens no database, makes no network connection, reads no secret's
 contents, runs nothing, contacts no desktop. A served connection whose

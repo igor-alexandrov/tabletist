@@ -1302,29 +1302,64 @@ fn the_answers_are_the_transcripts() {
     assert_eq!(transcript.lines().count(), expected.lines().count());
 }
 
-/// With HOME and XDG at a folder where something listens, nothing is
-/// asked of it: standalone never contacts the app.
+/// Something listens where the desktop command looks for the app: in
+/// `/run/user/<uid>/tabletist`, and in `$HOME/.local/state/tabletist`,
+/// where it looks when it cannot see that the first is this user's (the
+/// jail has no `/proc`). Standalone never connects to either. Where the
+/// binary has a desktop mode, that mode does connect, so the sockets are
+/// where the app's would be.
 #[test]
 fn standalone_never_asks_the_app() {
     jailed!();
-    let home = tempfile::tempdir().unwrap();
     let jail = bookshop();
-    let listener =
-        std::os::unix::net::UnixListener::bind(home.path().join("listening.sock")).unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let listeners: Vec<_> = [
+        "/run/user/1000/tabletist",
+        "/home/user/.local/state/tabletist",
+    ]
+    .into_iter()
+    .map(|folder| {
+        jail.folder(folder);
+        let socket = jail.real(&format!("{folder}/mcp.sock"));
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o777)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        listener
+    })
+    .collect();
+    let asked = |program: Program, arguments: &[&str]| {
+        jail.command(program, arguments)
+            .env("HOME", "/home/user")
+            .env("XDG_RUNTIME_DIR", "/run/user/1000")
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap()
+    };
     for ask in [
         &["connections", "--format", "json"][..],
         &["doctor", "--format", "json"],
     ] {
-        let output = jail
-            .command(PROGRAM, &args("bookshop", ask))
-            .env("HOME", home.path())
-            .env("XDG_RUNTIME_DIR", home.path())
-            .output()
-            .unwrap();
+        let output = asked(PROGRAM, &args("bookshop", ask));
         assert!(output.status.success(), "{output:?}");
     }
-    assert!(listener.accept().is_err(), "nothing connected");
+    for listener in &listeners {
+        assert!(
+            listener.accept().is_err(),
+            "standalone connected to the app"
+        );
+    }
+
+    if PROGRAM.asks_the_app_without_leading {
+        let desktop = Program {
+            leading: &[],
+            ..PROGRAM
+        };
+        let output = asked(desktop, &["connections", "--format", "json"]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            listeners.iter().any(|listener| listener.accept().is_ok()),
+            "the desktop command looked for the app elsewhere: {output:?}"
+        );
+    }
 }
 
 /// Commands that need the app are refused while their stdin stays open:

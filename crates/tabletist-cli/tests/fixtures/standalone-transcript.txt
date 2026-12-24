@@ -408,7 +408,7 @@ id │ title
  3 │ Lanterns
  4 │ The Cartographer's Daughter
  5 │ Small Engines
-(5 rows, 0 ms. The answer holds the first 5 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.)
+(5 rows, _ ms. The answer holds the first 5 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.)
 --- stderr
 
 $ query shop SELECT title FROM books WHERE id = ? --params [2] --format json

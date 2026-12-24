@@ -20,7 +20,13 @@ const SENTINEL: &str = "zz-sentinel-secret-7f3a";
 /// writable by it alone.
 struct Tree {
     dir: tempfile::TempDir,
+    /// The process' own user: every file of the tree is its, as root's are
+    /// on a system; the audit log's files it makes are its too.
     uid: u32,
+    /// The user a profile names and is loaded for. The process' own, but
+    /// as root, whom no profile may name, another: 1000. Its audit folder
+    /// is given to it (`chown`), as an operator lays one out.
+    workload: u32,
 }
 
 impl Tree {
@@ -30,6 +36,10 @@ impl Tree {
         Self {
             dir,
             uid: super::euid(),
+            workload: match super::euid() {
+                0 => 1000,
+                uid => uid,
+            },
         }
     }
 
@@ -723,7 +733,7 @@ fn a_token_binds_what_was_approved() {
 /// A tree with the Bookshop at `/srv/shop/shop.db` and the profile.
 fn shop_tree() -> Tree {
     let tree = Tree::new();
-    tree.profile("bookshop", &sqlite_profile(tree.uid));
+    tree.profile("bookshop", &sqlite_profile(tree.workload));
     tree.put("/srv/shop/keep", "", 0o644);
     tree.put("/etc/ssl/bookshop-ca.pem", "a CA", 0o644);
     tabletist_db::fixtures::write_sqlite_bookshop(&tree.real("/srv/shop/shop.db")).unwrap();
@@ -732,17 +742,19 @@ fn shop_tree() -> Tree {
 }
 
 fn code(tree: &Tree, name: &str) -> &'static str {
-    super::load(&tree.trust(), name, tree.uid).unwrap_err().code
+    super::load(&tree.trust(), name, tree.workload)
+        .unwrap_err()
+        .code
 }
 
 #[test]
 fn a_profile_is_loaded_only_from_trusted_files() {
     let tree = shop_tree();
-    let loaded = super::load(&tree.trust(), "bookshop", tree.uid).unwrap();
+    let loaded = super::load(&tree.trust(), "bookshop", tree.workload).unwrap();
     assert_eq!(loaded.served.len(), 2);
     assert_eq!(code(&tree, "Bookshop"), super::code::INVALID_ARGUMENTS);
     assert_eq!(code(&tree, "none"), super::code::UNKNOWN_PROFILE);
-    let other = super::load(&tree.trust(), "bookshop", tree.uid + 1).unwrap_err();
+    let other = super::load(&tree.trust(), "bookshop", tree.workload + 1).unwrap_err();
     assert_eq!(other.code, super::code::PROFILE_NOT_ALLOWED);
     tree.profile("broken", "version = 1\nallowed_uids = [1]\nx = 1\n");
     assert_eq!(code(&tree, "broken"), super::code::PROFILE_INVALID);
@@ -768,13 +780,13 @@ fn a_policy_that_is_there_and_not_trusted_forbids_everything() {
         "version = 1\n[agents]\nallowed = true\n",
         0o644,
     );
-    assert!(super::load(&tree.trust(), "bookshop", tree.uid).is_ok());
+    assert!(super::load(&tree.trust(), "bookshop", tree.workload).is_ok());
 }
 
 fn gateway(tree: &Tree) -> StandaloneGateway {
     StandaloneGateway::new(
         tree.trust(),
-        super::load(&tree.trust(), "bookshop", tree.uid).unwrap(),
+        super::load(&tree.trust(), "bookshop", tree.workload).unwrap(),
     )
 }
 
@@ -911,7 +923,7 @@ fn server_tree(tls: &str) -> Tree {
         "version = 1\nallowed_uids = [{}]\n[connections.db]\nengine = \"postgres\"\n\
          host = \"127.0.0.1\"\nport = 9\ndatabase = \"d\"\nuser = \"u\"\n\
          password_file = \"/etc/pw/db\"\naccess = \"read\"\n{tls}\n",
-        tree.uid
+        tree.workload
     );
     tree.profile("bookshop", &text);
     tree.put("/etc/pw/db", format!("{SENTINEL}\n"), 0o600);
@@ -1139,6 +1151,16 @@ fn audit_tree() -> Tree {
     );
     std::fs::create_dir(&folder).unwrap();
     chmod(&folder, 0o700);
+    // As root, the workload's folder too, given to it.
+    if tree.workload != tree.uid {
+        let folder = tree.real(&format!(
+            "/var/lib/tabletist/standalone/audit/bookshop/{}",
+            tree.workload
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        chmod(&folder, 0o700);
+        std::os::unix::fs::chown(&folder, Some(tree.workload), Some(tree.workload)).unwrap();
+    }
     tree
 }
 
@@ -1294,7 +1316,7 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
     // The reports CA in the tree is not a certificate, and its password
     // file is not there: its call would fail, so the profile is not ready,
     // and the action names the connection.
-    let broken = examine(&tree.trust(), "bookshop", tree.uid);
+    let broken = examine(&tree.trust(), "bookshop", tree.workload);
     assert_eq!(broken.verdict, Verdict::Unavailable, "{:?}", broken.checks);
     let reports = broken
         .checks
@@ -1311,12 +1333,12 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
         broken.actions
     );
     // With that connection off, every served one is usable: ready.
-    let shop_alone = sqlite_profile(tree.uid).replace(
+    let shop_alone = sqlite_profile(tree.workload).replace(
         "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"published\"",
         "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"off\"",
     );
     tree.profile("bookshop", &shop_alone);
-    let ready = examine(&tree.trust(), "bookshop", tree.uid);
+    let ready = examine(&tree.trust(), "bookshop", tree.workload);
     assert_eq!(ready.verdict, Verdict::Ready, "{:?}", ready.checks);
     assert!(
         ready.checks.iter().all(|check| check.ok),
@@ -1325,7 +1347,7 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
     );
     // The audit log required and not usable.
     let missing = shop_tree();
-    let unavailable = examine(&missing.trust(), "bookshop", missing.uid);
+    let unavailable = examine(&missing.trust(), "bookshop", missing.workload);
     assert_eq!(unavailable.verdict, Verdict::Unavailable);
     assert!(!unavailable.actions.is_empty());
     // Every connection held Off by the administrator.
@@ -1334,7 +1356,7 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
         "version = 1\n[[rules]]\nname = \"r\"\nmatch = { driver = \"redis\" }\n",
         0o644,
     );
-    let nothing = examine(&tree.trust(), "bookshop", tree.uid);
+    let nothing = examine(&tree.trust(), "bookshop", tree.workload);
     assert_eq!(
         nothing.verdict,
         Verdict::NoConnections,
@@ -1346,13 +1368,55 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
     tree.profile(
         "said",
         "version = 1\nallowed_uids = [UID]\ncolour = \"zz-sentinel\"\n"
-            .replace("UID", &tree.uid.to_string())
+            .replace("UID", &tree.workload.to_string())
             .as_str(),
     );
-    let said = examine(&tree.trust(), "said", tree.uid);
+    let said = examine(&tree.trust(), "said", tree.workload);
     assert_eq!(said.verdict, Verdict::Unavailable);
     let text = format!("{:?}", said.checks);
     assert!(!text.contains("zz-sentinel"), "{text}");
+}
+
+/// `doctor` looks at the audit log by owner and mode alone, as §12 says:
+/// a log file damaged inside is not opened, made, changed or given a
+/// `-wal` or `-shm`, and the check says the first call opens it.
+#[test]
+fn doctor_never_opens_the_audit_log() {
+    use super::doctor::examine;
+    let tree = audit_tree();
+    tree.profile(
+        "bookshop",
+        &sqlite_profile(tree.workload).replace(
+            "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"published\"",
+            "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"off\"",
+        ),
+    );
+    let folder = format!(
+        "/var/lib/tabletist/standalone/audit/bookshop/{}",
+        tree.workload
+    );
+    let log = tree.real(&format!("{folder}/audit.sqlite3"));
+    std::fs::write(&log, "damaged inside, not a database").unwrap();
+    chmod(&log, 0o600);
+    std::os::unix::fs::chown(&log, Some(tree.workload), None).unwrap();
+    let report = examine(&tree.trust(), "bookshop", tree.workload);
+    let audit = report.checks.iter().find(|c| c.name == "audit").unwrap();
+    assert!(audit.ok, "{audit:?}");
+    assert!(
+        audit.detail.contains("opened by the first call"),
+        "{audit:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "damaged inside, not a database"
+    );
+    for side in [
+        "audit.sqlite3-wal",
+        "audit.sqlite3-shm",
+        "audit.sqlite3-journal",
+    ] {
+        assert!(!tree.real(&format!("{folder}/{side}")).exists(), "{side}");
+    }
 }
 
 /// Each server engine is itself everywhere: its driver, dialect, label and

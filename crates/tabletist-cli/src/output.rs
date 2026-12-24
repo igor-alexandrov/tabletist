@@ -28,6 +28,9 @@ pub struct Style {
     /// Bold headers and dim NULLs, with ANSI escapes: only on a terminal,
     /// and never with `NO_COLOR`.
     pub color: bool,
+    /// The answer is a provisioned profile's, not the app's: an empty one
+    /// sends the reader to the administrator, not to the app.
+    pub standalone: bool,
 }
 
 /// The widest a table's column is drawn, in a terminal's cells: a longer
@@ -288,6 +291,13 @@ fn connections_out(
         }
         Format::Table => {
             if connections.is_empty() && published.is_empty() {
+                if style.standalone {
+                    return writeln!(
+                        out,
+                        "No connection is served to you by this profile. Your administrator \
+                         serves one in the profile."
+                    );
+                }
                 return writeln!(
                     out,
                     "No connection is open to agents. In Tabletist, set a connection's Agents \
@@ -464,6 +474,14 @@ fn queries_out(
         }
         Format::Table => {
             if queries.is_empty() {
+                if style.standalone {
+                    return writeln!(
+                        out,
+                        "No query is published on {} in this profile. Your administrator adds \
+                         one to the profile.",
+                        plain(connection)
+                    );
+                }
                 return writeln!(
                     out,
                     "No query is published on {}. In Tabletist, save a query and publish it.",
@@ -984,7 +1002,13 @@ fn guidance_out(
         }
         Format::Table => {
             // None shared, which a cut answer cannot say: some was.
-            if guidance.is_empty() && !cut {
+            if guidance.is_empty() && !cut && style.standalone {
+                writeln!(
+                    out,
+                    "No guidance about {} is shared with programs by this profile.",
+                    plain(connection)
+                )?;
+            } else if guidance.is_empty() && !cut {
                 writeln!(
                     out,
                     "No guidance about {} is shared with programs. In Tabletist, describe how \
@@ -1809,7 +1833,10 @@ mod tests {
         write(
             &answer(plain_rows),
             Format::Table,
-            Style { color: true },
+            Style {
+                color: true,
+                standalone: false,
+            },
             &mut coloured,
             &mut Vec::new(),
         )
@@ -1990,6 +2017,42 @@ mod tests {
         }
         let (_, notes) = written(&Response::Described { table: orders() }, Format::Jsonl);
         assert!(notes.is_empty(), "{notes}");
+    }
+
+    /// An empty answer of a provisioned profile sends the reader to the
+    /// administrator, never to the app, whose changes do not reach the
+    /// profile; the desktop's says what to do in the app.
+    #[test]
+    fn an_empty_answer_says_where_to_change_it_in_each_mode() {
+        let empty = [
+            Response::Connections {
+                connections: Vec::new(),
+                published: Vec::new(),
+            },
+            Response::Queries {
+                connection: "shop".into(),
+                queries: Vec::new(),
+            },
+            Response::Guidance {
+                connection: "shop".into(),
+                guidance: Vec::new(),
+                cut: false,
+            },
+        ];
+        for response in &empty {
+            let mut out = Vec::new();
+            let style = Style {
+                color: false,
+                standalone: true,
+            };
+            write(response, Format::Table, style, &mut out, &mut Vec::new()).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(out.contains("profile"), "{out}");
+            assert!(!out.contains("In Tabletist"), "{out}");
+            let (desktop, _) = written(response, Format::Table);
+            assert!(desktop.contains("In Tabletist"), "{desktop}");
+            assert!(!desktop.contains("profile"), "{desktop}");
+        }
     }
 
     #[test]

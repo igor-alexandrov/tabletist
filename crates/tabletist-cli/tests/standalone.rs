@@ -26,6 +26,7 @@ use jail::*;
 const PROGRAM: Program = Program {
     binary: env!("CARGO_BIN_EXE_tabletist-cli"),
     leading: &[],
+    asks_the_app_without_leading: false,
 };
 
 fn run(words: &[&str]) -> Output {

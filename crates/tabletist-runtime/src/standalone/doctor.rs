@@ -156,7 +156,8 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         audit_ok,
         match audit {
             Ok(checked) => format!(
-                "{} is this user's and 0700{}",
+                "{} is this user's and 0700, its files' owners and modes as they must be \
+                 (the log itself is opened by the first call, not here){}",
                 checked.folder.display(),
                 if required {
                     "; required"

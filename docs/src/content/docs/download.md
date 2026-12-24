@@ -166,7 +166,7 @@ The Linux binaries are built on Ubuntu 24.04 and need glibc 2.39 or newer
 the app, for a server or CI runner with no desktop, which reads what an
 administrator provisions in a profile. It needs no GUI library, has no
 updater, and is installed beside the app or alone: see the
-[standalone command line](/tabletist/standalone-command-line/#install).
+[standalone command line](/standalone-command-line/#install).
 The app's updater never takes it for the app's archive.
 
 ## Next

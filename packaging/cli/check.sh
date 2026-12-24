@@ -23,6 +23,9 @@ failed=0
 echo "== cargo tree -p tabletist-cli -e normal"
 tree="$(cargo tree --locked -p tabletist-cli -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u)"
 echo "$(echo "$tree" | wc -l) packages"
+# security-framework is forbidden outright here: this is the Linux tree,
+# which never has it. On macOS graph.rs allows it through
+# rustls-native-certs alone (the design's one exception).
 forbidden="$(echo "$tree" | grep -E -x \
   'egui.*|eframe|winit|glow|glutin.*|wayland-.*|x11.*|gtk.*|zbus.*|secret-service|keyring-core|.*-keyring-store|security-framework.*|rmcp.*|fastframe-.*|rfd|notify|ureq|tabletist|tabletist-core|tabletist-mcp|tabletist-menubar|tabletist-appkit' || true)"
 if [ -n "$forbidden" ]; then

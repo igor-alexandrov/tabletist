@@ -193,15 +193,21 @@ fn existing(folder: &OwnedFd, name: &str, uid: u32) -> Option<String> {
     ) {
         Err(Errno::NOENT) => None,
         Err(error) => Some(format!("it cannot be opened ({error})")),
-        Ok(found) => as_it_must_be(&found, uid).err(),
+        Ok(found) => match as_it_must_be(&found, name, uid) {
+            Ok(Found::Present) => None,
+            // A sidecar SQLite removed after it was opened: not there.
+            Ok(Found::Gone) => None,
+            Err(problem) => Some(problem),
+        },
     }
 }
 
 /// Makes `name` in `folder`, 0600 and never over a link, or checks the one
 /// that is there.
 fn made_or_checked(folder: &OwnedFd, name: &str, uid: u32) -> Result<(), String> {
-    // Twice at most: another process may make it between the two tries.
-    for _ in 0..2 {
+    // Three times at most: another process may make it between the tries,
+    // and SQLite may take it away again between a look and its check.
+    for _ in 0..3 {
         match rustix::fs::openat(
             folder,
             OsStr::new(name),
@@ -221,7 +227,11 @@ fn made_or_checked(folder: &OwnedFd, name: &str, uid: u32) -> Result<(), String>
                 OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             ) {
-                Ok(found) => return as_it_must_be(&found, uid),
+                Ok(found) => match as_it_must_be(&found, name, uid)? {
+                    Found::Present => return Ok(()),
+                    // SQLite took the sidecar away after it was found.
+                    Found::Gone => {}
+                },
                 // SQLite took it away as the last process closed it.
                 Err(Errno::NOENT) => {}
                 Err(error) => return Err(format!("it cannot be opened ({error})")),
@@ -232,8 +242,27 @@ fn made_or_checked(folder: &OwnedFd, name: &str, uid: u32) -> Result<(), String>
     Err("it came and went while it was made".into())
 }
 
-fn as_it_must_be(found: &OwnedFd, uid: u32) -> Result<(), String> {
+/// What one look at a file of the log found, where nothing was wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// There, as it must be.
+    Present,
+    /// A sidecar with no name left: SQLite removed it after it was opened,
+    /// as it removes a `-wal` file when its last process closes it.
+    Gone,
+}
+
+/// Whether `found`, the file `name`, is as a log's file must be, from one
+/// `fstat`. Only a sidecar may be gone: the log itself with no name left
+/// is a problem.
+fn as_it_must_be(found: &OwnedFd, name: &str, uid: u32) -> Result<Found, String> {
     let stat = rustix::fs::fstat(found).map_err(|error| format!("it cannot be read ({error})"))?;
+    if stat.st_nlink == 0 {
+        if name == FILES[0] {
+            return Err("it was removed while it was checked".into());
+        }
+        return Ok(Found::Gone);
+    }
     match FileType::from_raw_mode(stat.st_mode) {
         FileType::RegularFile => {}
         FileType::Symlink => return Err("it is a link".into()),
@@ -248,5 +277,59 @@ fn as_it_must_be(found: &OwnedFd, uid: u32) -> Result<(), String> {
     if stat.st_nlink != 1 {
         return Err("it has another name (a hard link)".into());
     }
-    Ok(())
+    Ok(Found::Present)
+}
+
+#[cfg(test)]
+mod sidecars {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn opened(dir: &std::path::Path, name: &str) -> OwnedFd {
+        let folder =
+            rustix::fs::open(dir, OFlags::PATH | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        rustix::fs::openat(
+            &folder,
+            OsStr::new(name),
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .unwrap()
+    }
+
+    /// A sidecar SQLite removed between the look and its check has no
+    /// name left: one `fstat` says it is gone, not a hard link. The log
+    /// itself gone is a problem. One with a second name still is too.
+    #[test]
+    fn a_sidecar_removed_after_its_look_is_gone_and_the_log_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        let make = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let wal = make(FILES[1]);
+        let found = opened(dir.path(), FILES[1]);
+        assert_eq!(as_it_must_be(&found, FILES[1], uid), Ok(Found::Present));
+        std::fs::remove_file(&wal).unwrap();
+        assert_eq!(as_it_must_be(&found, FILES[1], uid), Ok(Found::Gone));
+
+        let log = make(FILES[0]);
+        let found = opened(dir.path(), FILES[0]);
+        std::fs::remove_file(&log).unwrap();
+        assert_eq!(
+            as_it_must_be(&found, FILES[0], uid),
+            Err("it was removed while it was checked".into())
+        );
+
+        let shm = make(FILES[2]);
+        std::fs::hard_link(&shm, dir.path().join("elsewhere")).unwrap();
+        let found = opened(dir.path(), FILES[2]);
+        assert_eq!(
+            as_it_must_be(&found, FILES[2], uid),
+            Err("it has another name (a hard link)".into())
+        );
+    }
 }

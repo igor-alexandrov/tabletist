@@ -227,7 +227,8 @@ fn standalone_words(command: &str) -> Standalone {
             Some(
                 "It runs on this computer alone: it opens no database, reads no password and asks \
                  no app; a password file is opened as this user to see that it can be, and closed \
-                 unread. Exit codes: 0 ready, 3 the profile, the policy, a required audit folder \
+                 unread; the audit log is checked by its owners and modes, and opened by the \
+                 first call. Exit codes: 0 ready, 3 the profile, the policy, a required audit folder \
                  or a served connection's files cannot be used, 4 the profile serves nothing to \
                  this user, 1 internal.",
             ),

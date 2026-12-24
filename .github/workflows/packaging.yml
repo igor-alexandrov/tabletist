@@ -8,10 +8,10 @@ name: Packaging
 # latest release and checks them. No signing here.
 on:
   pull_request:
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/Cargo.toml, crates/tabletist-db/Cargo.toml, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/**, crates/tabletist-db/**, .github/workflows/packaging.yml, .github/workflows/release.yml]
   push:
     branches: [main]
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/Cargo.toml, crates/tabletist-db/Cargo.toml, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/**, crates/tabletist-db/**, .github/workflows/packaging.yml, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:

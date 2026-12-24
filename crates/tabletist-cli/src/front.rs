@@ -434,6 +434,13 @@ pub trait Asker {
     fn interrupted(&self) -> impl Future<Output = ()> {
         async {}
     }
+
+    /// Whether the answers come from a provisioned profile, not the app:
+    /// an empty answer then says what the administrator can do, not what
+    /// to do in the app.
+    fn standalone(&self) -> bool {
+        false
+    }
 }
 
 /// Runs a command to its end through `asker`, and says how it ended.
@@ -466,7 +473,9 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                 // heard: a reader that stops reading holds the write, and
                 // the command must still end when it is asked to.
                 response => {
-                    let writing = tokio::task::spawn_blocking(move || written(&response, format));
+                    let standalone = asker.standalone();
+                    let writing =
+                        tokio::task::spawn_blocking(move || written(&response, format, standalone));
                     tokio::select! {
                         code = writing => code.unwrap_or(exit::INTERNAL),
                         _ = tokio::signal::ctrl_c() => {
@@ -496,9 +505,10 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
 
 /// Writes `response` to stdout, its notes to stderr. A reader that went
 /// away (`| head`) is no failure: what it read was the answer.
-fn written(response: &Response, format: Format) -> u8 {
+fn written(response: &Response, format: Format, standalone: bool) -> u8 {
     let style = output::Style {
         color: format == Format::Table && colors(),
+        standalone,
     };
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());

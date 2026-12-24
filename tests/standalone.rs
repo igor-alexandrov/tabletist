@@ -30,6 +30,7 @@ use jail::*;
 const PROGRAM: Program = Program {
     binary: env!("CARGO_BIN_EXE_tabletist"),
     leading: &["--standalone"],
+    asks_the_app_without_leading: true,
 };
 
 /// Without `--standalone` a command asks the app, and says it is not

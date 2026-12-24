@@ -14,7 +14,7 @@ start on an older glibc or on musl. It reads PostgreSQL, MySQL, MariaDB
 and SQLite snapshots. It writes nothing: no proposals, no MCP.
 
 The full guide is
-https://igor.works/tabletist/standalone-command-line/. Read its trust model
+https://tabletist.com/standalone-command-line/. Read its trust model
 before you provision anything.
 
 ## What it protects, and what it does not

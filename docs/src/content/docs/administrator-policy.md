@@ -117,7 +117,7 @@ yours, under `administrator`, without the rule's name.
 The file is read when Tabletist starts. The connection editor and
 Settings show your own settings, not the administrator's limits.
 
-The [standalone command line](/tabletist/standalone-command-line/)
+The [standalone command line](/standalone-command-line/)
 reads the Linux file too, at each command, and matches its rules against
 the profile's connections as the app matches them against yours. It
 reads it more strictly still: the file and every folder on its way must

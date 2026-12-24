@@ -16,7 +16,7 @@ On Linux, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the two folders.
 An administrator's policy, `managed.toml`, is in a third place of its own:
 [The administrator's policy](/tabletist/administrator-policy/).
 
-The [standalone command line](/tabletist/standalone-command-line/), on
+The [standalone command line](/standalone-command-line/), on
 Linux, reads none of these folders. Its places are fixed, and no
 variable moves them:
 
@@ -78,8 +78,8 @@ Passwords are kept in the system keyring, never in these files.
 | `--help` | Lists the options |
 | `mcp` | Connects an agent to the running Tabletist, over its stdin and stdout. An agent starts it. When Tabletist is not running, or agents are off in it, it says so to the agent and ends |
 | `connections`, `capabilities`, `schemas`, `tables`, `describe`, `query` | Read the connections you open to agents, through the running Tabletist, with an agent's rights: see [Command line](/tabletist/command-line/) |
-| `--standalone --profile <name>` | Runs a read command from a provisioned profile, without the app, on Linux: see [Standalone command line](/tabletist/standalone-command-line/). Without `--standalone`, a command always asks the running app |
 | `completions` | Writes a completion script for bash, zsh, fish or PowerShell |
+| `--standalone --profile <name>` | Runs a read command from a provisioned profile, without the app, on Linux: see [Standalone command line](/standalone-command-line/). Without `--standalone`, a command always asks the running app |
 
 `--help` also lists `--demo-shot`, which saves a picture of the demo's
 window to a file, and `--demo-size`, which sets that window's size. The
