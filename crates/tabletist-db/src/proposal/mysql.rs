@@ -35,6 +35,19 @@ fn plain(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// `column = ?`, and where the server keeps names as written, the same
+/// byte for byte: the catalog's lists compare without regard to case, so
+/// that `p_case` would find `P_CASE` too. Where it folds them, as named
+/// (two tables cannot then differ in case alone). The plain comparison
+/// stays first, for the server to look the table up by. Takes its value
+/// twice.
+fn exact(column: &str) -> String {
+    format!(
+        "{column} = ? AND (@@lower_case_table_names <> 0 \
+         OR CAST({column} AS BINARY) = CAST(? AS BINARY))"
+    )
+}
+
 fn mariadb(session: &Session<'_>) -> bool {
     match session {
         Session::MySql { mariadb, .. } => *mariadb,
@@ -67,10 +80,16 @@ pub(super) async fn resolve(
     }
     let found = session
         .rows(&sql(
-            "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES \
-             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            &format!(
+                "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES \
+                 WHERE {} AND {}",
+                exact("TABLE_SCHEMA"),
+                exact("TABLE_NAME")
+            ),
             vec![
                 Value::Text(schema.as_str().into()),
+                Value::Text(schema.as_str().into()),
+                Value::Text(table.into()),
                 Value::Text(table.into()),
             ],
         ))
@@ -97,7 +116,8 @@ pub(super) async fn pins(
 ) -> Result<Vec<Sql>, Refused> {
     let schema = || Value::Text(resolved.object.schema.as_str().into());
     let name = || Value::Text(resolved.object.name.as_str().into());
-    let both = || vec![schema(), name()];
+    // Each value twice: see [`exact`].
+    let both = || vec![schema(), schema(), name(), name()];
     let innodb = || Value::Text(resolved.id.as_str().into());
     let (identity, tables, foreign, foreign_cols) = match mariadb(session) {
         true => (
@@ -116,17 +136,31 @@ pub(super) async fn pins(
     // MariaDB lists each check with its table, column checks too; MySQL by
     // the constraint's name, which is the schema's own.
     let checks = match mariadb(session) {
-        true => {
+        true => format!(
             "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
-             WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME"
-        }
-        false => {
+             WHERE {} AND {} ORDER BY CONSTRAINT_NAME",
+            exact("CONSTRAINT_SCHEMA"),
+            exact("TABLE_NAME")
+        ),
+        false => format!(
             "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS AS c \
              JOIN information_schema.TABLE_CONSTRAINTS AS t \
                ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME \
-             WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? AND t.CONSTRAINT_TYPE = 'CHECK' \
-             ORDER BY c.CONSTRAINT_NAME"
-        }
+             WHERE {} AND {} AND t.CONSTRAINT_TYPE = 'CHECK' \
+             ORDER BY c.CONSTRAINT_NAME",
+            exact("t.TABLE_SCHEMA"),
+            exact("t.TABLE_NAME")
+        ),
+    };
+    let named = |schema: &str, table: &str| format!("{} AND {}", exact(schema), exact(table));
+    // InnoDB's references by name, as [`exact`] where names are kept as
+    // written, and in any case where they are folded. Each takes its
+    // value twice.
+    let folded = |column: &str| {
+        format!(
+            "IF(@@lower_case_table_names = 0, CAST({column} AS BINARY) = CAST(? AS BINARY), \
+             LOWER({column}) = LOWER(?))"
+        )
     };
     // The account as the grant lists name it, `'user'@'host'`, made by the
     // server from CURRENT_USER(): split at its last `@`, since a host holds
@@ -147,8 +181,11 @@ pub(super) async fn pins(
     Ok(vec![
         // 0: the table, its kind, its engine and its options.
         sql(
-            "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE, CREATE_OPTIONS \
-             FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            &format!(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE, CREATE_OPTIONS \
+                 FROM information_schema.TABLES WHERE {}",
+                named("TABLE_SCHEMA", "TABLE_NAME")
+            ),
             both(),
         ),
         // 1: the session's user and the server.
@@ -156,37 +193,48 @@ pub(super) async fn pins(
         // 2: InnoDB's id of the table.
         sql(
             &format!(
-                "SELECT CAST(TABLE_ID AS CHAR) FROM information_schema.{tables} WHERE NAME = ?"
+                "SELECT CAST(TABLE_ID AS CHAR) FROM information_schema.{tables} WHERE {}",
+                exact("NAME")
             ),
-            vec![innodb()],
+            vec![innodb(), innodb()],
         ),
         // 3: its columns.
         sql(
-            "SELECT COLUMN_NAME, CAST(ORDINAL_POSITION AS CHAR), DATA_TYPE, COLUMN_TYPE, \
-                    IS_NULLABLE, COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, \
-                    CHARACTER_SET_NAME, COLLATION_NAME, COLUMN_KEY \
-             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-             ORDER BY ORDINAL_POSITION",
+            &format!(
+                "SELECT COLUMN_NAME, CAST(ORDINAL_POSITION AS CHAR), DATA_TYPE, COLUMN_TYPE, \
+                        IS_NULLABLE, COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, \
+                        CHARACTER_SET_NAME, COLLATION_NAME, COLUMN_KEY \
+                 FROM information_schema.COLUMNS WHERE {} ORDER BY ORDINAL_POSITION",
+                named("TABLE_SCHEMA", "TABLE_NAME")
+            ),
             both(),
         ),
         // 4: its indexes, column by column.
         sql(
-            "SELECT INDEX_NAME, CAST(SEQ_IN_INDEX AS CHAR), COLUMN_NAME, \
-                    CAST(NON_UNIQUE AS CHAR), CAST(SUB_PART AS CHAR) \
-             FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-             ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+            &format!(
+                "SELECT INDEX_NAME, CAST(SEQ_IN_INDEX AS CHAR), COLUMN_NAME, \
+                        CAST(NON_UNIQUE AS CHAR), CAST(SUB_PART AS CHAR) \
+                 FROM information_schema.STATISTICS WHERE {} ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+                named("TABLE_SCHEMA", "TABLE_NAME")
+            ),
             both(),
         ),
         // 5: its constraints.
         sql(
-            "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS \
-             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME, CONSTRAINT_TYPE",
+            &format!(
+                "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS \
+                 WHERE {} ORDER BY CONSTRAINT_NAME, CONSTRAINT_TYPE",
+                named("TABLE_SCHEMA", "TABLE_NAME")
+            ),
             both(),
         ),
         // 6: its triggers.
         sql(
-            "SELECT TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING FROM information_schema.TRIGGERS \
-             WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY TRIGGER_NAME",
+            &format!(
+                "SELECT TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING FROM information_schema.TRIGGERS \
+                 WHERE {} ORDER BY TRIGGER_NAME",
+                named("EVENT_OBJECT_SCHEMA", "EVENT_OBJECT_TABLE")
+            ),
             both(),
         ),
         // 7: whether its triggers are visible: the TRIGGER privilege, held
@@ -216,13 +264,15 @@ pub(super) async fn pins(
                         c.FOR_COL_NAME, c.REF_COL_NAME, CAST(c.POS AS CHAR) \
                  FROM information_schema.{foreign} AS f \
                  JOIN information_schema.{foreign_cols} AS c ON c.ID = f.ID \
-                 WHERE LOWER(f.REF_NAME) = LOWER(?) OR LOWER(f.FOR_NAME) = LOWER(?) \
-                 ORDER BY f.ID, c.POS"
+                 WHERE {} OR {} \
+                 ORDER BY f.ID, c.POS",
+                folded("f.REF_NAME"),
+                folded("f.FOR_NAME")
             ),
-            vec![innodb(), innodb()],
+            vec![innodb(), innodb(), innodb(), innodb()],
         ),
         // 9: its check constraints, as the server keeps them.
-        sql(checks, both()),
+        sql(&checks, both()),
     ])
 }
 
