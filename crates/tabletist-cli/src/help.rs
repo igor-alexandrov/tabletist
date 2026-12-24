@@ -2,7 +2,7 @@
 //! one argument's: the examples, the exit codes, and that `tabletist mcp`
 //! is deprecated.
 //!
-//! The JSON is made from clap's own definitions (`super::Cli`), so there
+//! The JSON is made from clap's own definitions (the program's `Cli`), so there
 //! is no second list of the commands to keep in step: a command's
 //! arguments, options, values, defaults and the groups of which one may be
 //! given come from what clap parses, and its examples from its help's
@@ -10,7 +10,6 @@
 
 use std::process::ExitCode;
 
-use clap::CommandFactory;
 use serde_json::{Value as Json, json};
 
 /// The version of the JSON's shape. A key taken away, or changed in
@@ -105,7 +104,7 @@ Examples:
 /// The program's help after its commands: what they read, and every exit
 /// code, from `cli::exit::ALL`.
 pub fn after_help() -> String {
-    let codes: Vec<String> = crate::cli::exit::ALL
+    let codes: Vec<String> = crate::front::exit::ALL
         .iter()
         .map(|(code, meaning)| format!("{code} {meaning}"))
         .collect();
@@ -125,10 +124,11 @@ pub fn mcp_notice() {
     let _ = writeln!(std::io::stderr(), "tabletist: {MCP_NOTICE}");
 }
 
-/// Runs `tabletist help`: the help as clap writes it, or as JSON.
-pub fn main(command: Option<&str>, json: bool) -> ExitCode {
-    let mut cli = super::Cli::command();
+/// Runs `help` of the program `cli` is: the help as clap writes it, or as
+/// JSON.
+pub fn main(mut cli: clap::Command, command: Option<&str>, json: bool) -> ExitCode {
     cli.build();
+    let program = cli.get_name().to_owned();
     let found = match command {
         None => Some(cli.clone()),
         Some(name) => cli
@@ -138,13 +138,13 @@ pub fn main(command: Option<&str>, json: bool) -> ExitCode {
     };
     let Some(found) = found else {
         let name = command.unwrap_or_default();
-        eprintln!("tabletist: no command named {name}. `tabletist help` lists them.");
-        return ExitCode::from(crate::cli::exit::USAGE);
+        eprintln!("{program}: no command named {name}. `{program} help` lists them.");
+        return ExitCode::from(crate::front::exit::USAGE);
     };
     if json {
         let document = match command {
             None => program_json(&cli),
-            Some(_) => command_json(&found),
+            Some(_) => command_json(&program, &found),
         };
         return shown(&format!("{document}\n"));
     }
@@ -152,7 +152,7 @@ pub fn main(command: Option<&str>, json: bool) -> ExitCode {
         None => cli.render_long_help(),
         // Named as the program names it, in its usage line.
         Some(name) => found
-            .bin_name(format!("tabletist {name}"))
+            .bin_name(format!("{program} {name}"))
             .render_long_help(),
     };
     self::shown(&shown.to_string())
@@ -169,9 +169,9 @@ fn shown(text: &str) -> ExitCode {
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => crate::cli::failed(
-            crate::cli::Format::Table,
-            &crate::cli::Failed::new("internal", format!("could not write the help: {error}")),
+        Err(error) => crate::front::failed(
+            crate::front::Format::Table,
+            &crate::front::Failed::new("internal", format!("could not write the help: {error}")),
         ),
     }
 }
@@ -181,12 +181,12 @@ pub fn program_json(cli: &clap::Command) -> Json {
     let commands: Vec<Json> = cli
         .get_subcommands()
         .filter(|sub| !sub.is_hide_set())
-        .map(command_entry)
+        .map(|command| command_entry(cli.get_name(), command))
         .collect();
     json!({
         "schema_version": SCHEMA_VERSION,
         "name": cli.get_name(),
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": cli.get_version(),
         "about": cli.get_about().map(ToString::to_string),
         "exit_codes": exit_codes(),
         "commands": commands,
@@ -195,8 +195,8 @@ pub fn program_json(cli: &clap::Command) -> Json {
 
 /// One command's help as JSON, as the program's lists it, with the
 /// schema's version.
-pub fn command_json(command: &clap::Command) -> Json {
-    let mut entry = command_entry(command);
+pub fn command_json(program: &str, command: &clap::Command) -> Json {
+    let mut entry = command_entry(program, command);
     if let Json::Object(map) = &mut entry {
         map.insert("schema_version".into(), json!(SCHEMA_VERSION));
         map.insert("exit_codes".into(), exit_codes());
@@ -206,7 +206,7 @@ pub fn command_json(command: &clap::Command) -> Json {
 
 /// The exit codes, each with what it means.
 fn exit_codes() -> Json {
-    crate::cli::exit::ALL
+    crate::front::exit::ALL
         .iter()
         .map(|(code, meaning)| json!({ "code": code, "meaning": meaning }))
         .collect()
@@ -215,7 +215,7 @@ fn exit_codes() -> Json {
 /// A command: what it is for, its arguments in order, its options, the
 /// groups it takes one of, the formats it writes, its examples, and
 /// whether it is deprecated.
-fn command_entry(command: &clap::Command) -> Json {
+fn command_entry(program: &str, command: &clap::Command) -> Json {
     let about = command.get_about().map(ToString::to_string);
     let deprecated = about
         .as_deref()
@@ -261,7 +261,7 @@ fn command_entry(command: &clap::Command) -> Json {
     json!({
         "name": command.get_name(),
         "about": about.as_deref().map(|about| about.trim_start_matches("[deprecated] ")),
-        "usage": command.clone().bin_name(format!("tabletist {}", command.get_name())).render_usage().to_string(),
+        "usage": command.clone().bin_name(format!("{program} {}", command.get_name())).render_usage().to_string(),
         "arguments": arguments,
         "options": options,
         "groups": groups,
@@ -269,7 +269,18 @@ fn command_entry(command: &clap::Command) -> Json {
         "examples": examples(command),
         "deprecated": deprecated,
         "replacement": deprecated.then_some("the Tabletist command line"),
+        "standalone": standalone(command.get_name()),
     })
+}
+
+/// Whether the standalone command line serves `command`: those that need
+/// a person in the app (proposals) or the app itself (MCP) are refused,
+/// before anything is read.
+pub fn standalone(command: &str) -> &'static str {
+    match command {
+        "mcp" | "propose" | "proposal" => "refused",
+        _ => "served",
+    }
 }
 
 /// An argument or option: its names, its value's, whether it is needed,
@@ -326,8 +337,12 @@ fn examples(command: &clap::Command) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The commands as a program named `tabletist` takes them.
     fn program() -> clap::Command {
-        let mut cli = super::super::Cli::command();
+        use clap::Subcommand;
+        let mut cli = crate::commands::Sub::augment_subcommands(
+            clap::Command::new("tabletist").disable_help_subcommand(true),
+        );
         cli.build();
         cli
     }
@@ -338,7 +353,7 @@ mod tests {
             .get_subcommands()
             .find(|sub| sub.get_name() == name)
             .unwrap();
-        command_json(found)
+        command_json("tabletist", found)
     }
 
     #[test]
@@ -451,9 +466,23 @@ mod tests {
     }
 
     #[test]
+    fn each_command_says_whether_the_standalone_command_line_serves_it() {
+        let json = program_json(&program());
+        for command in json["commands"].as_array().unwrap() {
+            let name = command["name"].as_str().unwrap();
+            let refused = ["mcp", "propose", "proposal"].contains(&name);
+            assert_eq!(
+                command["standalone"],
+                if refused { "refused" } else { "served" },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn the_program_help_lists_every_exit_code() {
         let after = after_help();
-        for (code, meaning) in crate::cli::exit::ALL {
+        for (code, meaning) in crate::front::exit::ALL {
             assert!(after.contains(&format!("{code} {meaning}")), "{code}");
         }
         assert!(after.contains("`tabletist mcp` is deprecated"));

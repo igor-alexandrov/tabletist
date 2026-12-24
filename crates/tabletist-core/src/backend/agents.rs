@@ -23,7 +23,7 @@ use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use super::attach::{AttachSaved, AttachTo};
-use super::{CANCEL_AGAIN, Outbox, lock, longer, send_cancel};
+use super::{Outbox, lock};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
 use crate::model::SecretKind;
@@ -1168,50 +1168,7 @@ struct Inner {
     proposals: super::proposals::Actor,
 }
 
-/// What a publication's checks read: its statement as it is offered.
-#[derive(Debug, Clone, PartialEq)]
-struct Checked {
-    dialect: tabletist_db::Dialect,
-    sql: String,
-    slots: usize,
-    /// For each slot, whether its parameter is a decimal.
-    decimals: Vec<bool>,
-}
-
-impl Checked {
-    fn of(approved: &tabletist_access::Approved) -> Self {
-        Self {
-            dialect: approved.dialect,
-            sql: approved.sql.clone(),
-            slots: approved.slots.len(),
-            decimals: approved
-                .slots
-                .iter()
-                .map(|slot| {
-                    approved.parameters.get(*slot).is_some_and(|parameter| {
-                        parameter.kind == tabletist_access::contract::ParamType::Decimal
-                    })
-                })
-                .collect(),
-        }
-    }
-
-    /// Whether the statement still passes what it was published on: one
-    /// placeholder for each slot, no `EXPLAIN`, a decimal's placeholder
-    /// as its engine needs it, and a read as programs' runs check it. A
-    /// run checks it again with its values.
-    fn passes(&self) -> bool {
-        let Ok(analysis) = tabletist_db::agent::analysed(self.dialect, &self.sql) else {
-            return false;
-        };
-        let found = analysis.placeholders;
-        let values = vec![tabletist_db::agent::Param::Null; self.slots];
-        !found.explains
-            && found.count == self.slots
-            && analysis.typed(&self.decimals).is_ok()
-            && tabletist_db::agent::check_read(self.dialect, &self.sql, &values).is_ok()
-    }
-}
+use tabletist_runtime::checked::Checked;
 
 /// Whether a session opened as `was` opens as `now` does: every part of
 /// them but the limits, which no connection is opened with (each read is
@@ -2114,45 +2071,23 @@ impl AppSession {
         done.map_err(Failure::from)
     }
 
-    /// The work, and the cancels a stop sends, as [`Self::ended`] says.
+    /// The work, and the cancels a stop sends, as [`Self::ended`] says
+    /// ([`tabletist_runtime::session::stopped`]).
     async fn stopped<T>(
         &self,
         flag: Option<&StopFlag>,
         work: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
-        tokio::pin!(work);
-        tokio::select! {
-            done = &mut work => return done,
-            () = self.stop.cancelled() => {}
-            () = self.revoked.cancelled() => {}
-        }
-        if let Some(flag) = flag {
-            flag.stop();
-        }
-        // Each cancel is a task of its own, awaited before the session is
-        // let go: one that is still on its way must not land on the
-        // statement of the next call.
-        let sent = Mutex::new(Vec::new());
-        let cancels = async {
-            let mut pause = CANCEL_AGAIN;
-            loop {
-                if flag.is_some_and(StopFlag::is_finishing) {
-                    std::future::pending::<()>().await;
-                }
-                lock(&sent).push(tokio::spawn(send_cancel(&self.cancel)));
-                tokio::time::sleep(pause).await;
-                pause = longer(pause);
-            }
-        };
-        let done = tokio::select! {
-            done = &mut work => done,
-            () = cancels => unreachable!("the cancels go on until the work is over"),
-        };
-        let sent = std::mem::take(&mut *lock(&sent));
-        for cancel in sent {
-            let _ = cancel.await;
-        }
-        done
+        // Boxed: a statement's future is large, and passed on by value it
+        // would be laid out on the database thread's stack once more.
+        tabletist_runtime::session::stopped(
+            &self.cancel,
+            &self.stop,
+            &self.revoked,
+            flag,
+            Box::pin(work),
+        )
+        .await
     }
 }
 

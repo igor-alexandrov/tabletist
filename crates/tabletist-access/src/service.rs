@@ -29,6 +29,10 @@ pub enum Transport {
     /// request, one answer. Which protocol a connection speaks says it, not
     /// who is at the other end.
     Cli,
+    /// Through the standalone command line (`tabletist-cli`, `tabletist
+    /// --standalone`): served in its own process from an operator's
+    /// profile, with no app and no connection to one.
+    Standalone,
 }
 
 impl Transport {
@@ -36,6 +40,7 @@ impl Transport {
         match self {
             Self::Mcp => "stdio",
             Self::Cli => "cli",
+            Self::Standalone => "standalone",
         }
     }
 }
@@ -425,45 +430,12 @@ impl<G: Gateway> Service<G> {
             // Stopped, or gone, before it asked: nothing to answer.
             None | Some(Ok(Ok(None))) => None,
             Some(Ok(Ok(Some(line)))) => match wire::read_request(&line) {
-                // Asks no database and reads nothing of one: not a call,
-                // and not in the log.
-                // What a client of this revision cannot send is a line it
-                // did not send: refused as one that does not read, whatever
-                // the two numbers.
-                Ok(request) if request.revision() > revision => {
-                    let refused = crate::requests::unreadable();
-                    Some(wire::Response::Refused {
-                        code: refused.code.to_owned(),
-                        message: refused.message,
-                    })
-                }
-                // The connections the session may use: from revision 3,
-                // those that offer only their published queries too. An
-                // older session is told what it was told before.
-                Ok(wire::Request::Status) => Some(wire::Response::Status {
-                    version: self.version().to_owned(),
-                    connections: self.inner.gateway.connections().len()
-                        + match revision >= wire::OPERATIONS_REVISION {
-                            true => self
-                                .inner
-                                .gateway
-                                .offered()
-                                .iter()
-                                .filter(|offered| offered.level == crate::Level::Published)
-                                .count(),
-                            false => 0,
-                        },
-                    proposals: match revision >= wire::PROPOSALS_REVISION {
-                        true => Some(self.inner.gateway.proposable()),
-                        false => None,
-                    },
-                }),
                 Ok(request) => {
                     // Its end, or anything more it sends, is that it is gone.
                     let gone = CancellationToken::new();
                     // Boxed, as an MCP session is: the call's future is
                     // deep, too deep to lay out on a thread's stack.
-                    let mut call = Box::pin(self.cli_call(&live, &request, revision, &gone));
+                    let mut call = Box::pin(self.respond(&live, &request, revision, &gone));
                     let mut more = [0u8; 1];
                     let response = tokio::select! {
                         response = &mut call => response,
@@ -472,7 +444,7 @@ impl<G: Gateway> Service<G> {
                             call.await
                         }
                     };
-                    Some(stopped_or(&live, response))
+                    Some(response)
                 }
                 // Its words go nowhere: anything may send them.
                 Err(_) => Some(wire::Response::Refused {
@@ -499,6 +471,78 @@ impl<G: Gateway> Service<G> {
             let _ = tokio::time::timeout(LAST_ANSWERS, sent).await;
         }
         open.close().await;
+    }
+
+    /// Answers one request of a command line's, in this process: a session
+    /// of `origin` is opened for it, it is answered as
+    /// [`Self::serve_cli_at`] answers the line it reads, and the session is
+    /// closed. `cancelled` is the command's own stop, Ctrl+C: the call ends
+    /// as when a client goes away, with the database told to stop, and is
+    /// in the log. The standalone command line asks this way; nothing
+    /// listens and nothing is read from a stream.
+    pub async fn serve_request(
+        &self,
+        origin: Origin,
+        revision: u32,
+        request: &wire::Request,
+        cancelled: &CancellationToken,
+    ) -> wire::Response {
+        let open = self.open_session(origin, Some(CLI_AGENT));
+        let live = open.live().clone();
+        // Boxed, as a call read from a stream is: its future is deep.
+        let response = Box::pin(self.respond(&live, request, revision, cancelled)).await;
+        open.close().await;
+        response
+    }
+
+    /// The answer to a command line's `request` in `live`, a session of
+    /// `revision`.
+    async fn respond(
+        &self,
+        live: &Arc<Live>,
+        request: &wire::Request,
+        revision: u32,
+        cancelled: &CancellationToken,
+    ) -> wire::Response {
+        match request {
+            // Asks no database and reads nothing of one: not a call, and not
+            // in the log.
+            // What a client of this revision cannot send is a line it did
+            // not send: refused as one that does not read, whatever the two
+            // numbers.
+            request if request.revision() > revision => {
+                let refused = crate::requests::unreadable();
+                wire::Response::Refused {
+                    code: refused.code.to_owned(),
+                    message: refused.message,
+                }
+            }
+            // The connections the session may use: from revision 3, those
+            // that offer only their published queries too. An older session
+            // is told what it was told before.
+            wire::Request::Status => wire::Response::Status {
+                version: self.version().to_owned(),
+                connections: self.inner.gateway.connections().len()
+                    + match revision >= wire::OPERATIONS_REVISION {
+                        true => self
+                            .inner
+                            .gateway
+                            .offered()
+                            .iter()
+                            .filter(|offered| offered.level == crate::Level::Published)
+                            .count(),
+                        false => 0,
+                    },
+                proposals: match revision >= wire::PROPOSALS_REVISION {
+                    true => Some(self.inner.gateway.proposable()),
+                    false => None,
+                },
+            },
+            request => {
+                let response = self.cli_call(live, request, revision, cancelled).await;
+                stopped_or(live, response)
+            }
+        }
     }
 
     /// A new session, among the open ones until the guard is dropped.

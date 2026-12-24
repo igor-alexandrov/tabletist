@@ -269,7 +269,7 @@ where
         };
         send(cancel).await;
         tokio::time::sleep(pause).await;
-        pause = (pause * 2).min(super::CANCEL_AGAIN_MAX);
+        pause = (pause * 2).min(tabletist_runtime::session::CANCEL_AGAIN_MAX);
     }
 }
 

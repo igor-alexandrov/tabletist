@@ -2336,8 +2336,8 @@ impl Settings {
     pub const MAX_HISTORY: u32 = 100_000;
     /// Days the log of agents' calls keeps a call, at least and at most: a
     /// day, and ten years.
-    pub const MIN_MCP_LOG_DAYS: u32 = 1;
-    pub const MAX_MCP_LOG_DAYS: u32 = 3_650;
+    pub const MIN_MCP_LOG_DAYS: u32 = tabletist_runtime::access::MIN_LOG_DAYS;
+    pub const MAX_MCP_LOG_DAYS: u32 = tabletist_runtime::access::MAX_LOG_DAYS;
     /// The days the Settings window offers for the log.
     pub const LOG_DAYS: [u32; 4] = [7, 30, 90, 365];
 

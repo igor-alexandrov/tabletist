@@ -18,13 +18,13 @@ pub mod state;
 pub mod store;
 
 /// The most rows one proposal may touch, and what a grant starts with.
-pub const MAX_ROWS: u32 = 100;
+pub const MAX_ROWS: u32 = tabletist_runtime::access::MAX_PROPOSAL_ROWS;
 /// The most bytes of one proposal's values and preview, counted as they
 /// come and as they are read.
 pub const MAX_BYTES: u32 = 1024 * 1024;
 pub const DEFAULT_BYTES: u32 = 256 * 1024;
 /// The most proposals pending at once on one connection.
-pub const MAX_PENDING: u32 = 10;
+pub const MAX_PENDING: u32 = tabletist_runtime::access::MAX_PROPOSALS_PENDING;
 /// How long a proposal waits for the person, at least and at most.
 pub const MIN_EXPIRY_SECS: u32 = 60;
 pub const MAX_EXPIRY_SECS: u32 = 3_600;

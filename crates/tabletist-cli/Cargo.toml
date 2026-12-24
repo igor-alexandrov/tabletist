@@ -1,0 +1,40 @@
+[package]
+name = "tabletist-cli"
+# The app's version: `tabletist-cli --version` is the release's.
+version.workspace = true
+description = "Tabletist's command line: the commands, their help and their output, shared by the desktop app and the standalone tabletist-cli"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tabletist-cli"
+path = "src/main.rs"
+
+[dependencies]
+# The requests a command asks, the answers it writes, and the bounds on
+# both. Never `tabletist-core`: the command line must build without the
+# desktop.
+tabletist-access = { path = "../tabletist-access" }
+# What the standalone command line runs on.
+tabletist-runtime = { path = "../tabletist-runtime" }
+# The bounds on a statement a command reads, from a file or stdin.
+tabletist-db = { path = "../tabletist-db" }
+# The commands and their flags, and `completions <shell>`: the versions the
+# desktop binary builds.
+clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# A command runs on a runtime of one thread, and hears Ctrl+C. The features
+# tabletist-core builds already.
+tokio = { version = "1", features = ["rt", "macros", "time", "signal"] }
+# Columns of a table lined up by how wide their text is on a terminal.
+unicode-width = "0.2"
+
+[dev-dependencies]
+# A folder of its own for each test's files.
+tempfile = "3"

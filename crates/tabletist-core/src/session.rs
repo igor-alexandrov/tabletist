@@ -156,20 +156,7 @@ impl KeptFilter {
 /// The database a connection's tables are of: its name, or a SQLite
 /// file's path, which names no database of its own.
 pub fn database_of(spec: &tabletist_db::ConnectSpec) -> String {
-    match spec.driver {
-        tabletist_db::Driver::Sqlite => spec
-            .sqlite_path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default(),
-        // Its folder, or its files: what it opens is what names it.
-        tabletist_db::Driver::Files => spec.summary(),
-        tabletist_db::Driver::Postgres
-        | tabletist_db::Driver::MySql
-        | tabletist_db::Driver::BigQuery => spec.database.clone(),
-        // The database a Redis connection opens on, by its number.
-        tabletist_db::Driver::Redis => spec.redis_spec().database.to_string(),
-    }
+    tabletist_runtime::policy::database_of(spec)
 }
 
 /// The server `spec` names, all of it but its database, as a hash: what a

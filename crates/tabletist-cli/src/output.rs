@@ -20,7 +20,7 @@ use tabletist_access::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::Format;
+use crate::front::Format;
 
 /// How a table is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
