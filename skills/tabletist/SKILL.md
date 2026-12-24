@@ -48,7 +48,8 @@ nothing is written until they do, and no command approves it.
 ## Proposing a change
 
 Propose only what the person asked you to change. Read first: find the
-rows with `query`, and name each by its primary key. Whether programs may
+rows with `query`, and name each by its primary key; for an insert,
+check that no row has the key it gives. Whether programs may
 propose on a connection is the person's to set in Tabletist; where they
 have not, the answer is `proposals_off`.
 
@@ -82,8 +83,10 @@ have not, the answer is `proposals_off`.
    NULL`): no literal, function, subquery, join, `LIMIT` or comment. An
    insert names every column. An integer column takes a JSON integer and
    a text column a JSON string, exactly. The statement itself never runs:
-   the rows it finds now are written one by one, by their keys, once the
-   person approves.
+   an update's or a delete's rows it finds now are written one by one, by
+   their keys, and an insert's rows as given, its keys checked to be no
+   row's, once the person approves. On MySQL and MariaDB a `NOT` takes
+   its condition in parentheses: `NOT (id = ?)`.
 
 2. The answer is `"status": "pending"`, with the proposal's id, and on
    standard error: "Nothing has been written. A person must approve it in

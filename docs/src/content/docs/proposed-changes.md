@@ -80,7 +80,11 @@ up to 100 of them, one per key. Or one statement:
 | A condition `p` | `AND`, `OR`, `NOT` and parentheses over `c = ?` (and `<>`, `!=`, `<`, `<=`, `>`, `>=`), `c IS [NOT] NULL`, `c [NOT] IN (?, …)` with at most 100 values, `c [NOT] BETWEEN ? AND ?`, where `c` is an integer or text column of the table |
 
 A condition compares only with placeholders: `phone = NULL` is refused,
-and `phone IS NULL` says it.
+and `phone IS NULL` says it. On MySQL and MariaDB a `NOT` before a
+condition takes it in parentheses, `NOT (id = ?)`: a server with
+`HIGH_NOT_PRECEDENCE` reads `NOT id = ?` as `(NOT id) = ?`, so it is
+refused. `id NOT IN (…)` and `id NOT BETWEEN … AND …` are taken as they
+are.
 
 Anything else is refused `invalid_statement`, with nothing written: a
 literal value written into the statement, a function, a cast, a
