@@ -441,9 +441,6 @@ struct Tls {
     /// and MariaDB's driver `useSsl=true`, unless told not to validate.
     ssl_on: bool,
     no_validation: bool,
-    /// pgJDBC's `DefaultJavaSSLFactory`, which checks the certificate
-    /// against Java's own ones whatever the mode.
-    java_roots: bool,
     /// PostgreSQL's handler turned on with no mode: TLS at least, whatever
     /// less a property asks for.
     required: bool,
@@ -479,14 +476,14 @@ impl Tls {
     }
 
     /// pgJDBC's TLS factory, named by `key`, which decides what is checked
-    /// whatever the mode says. One Tabletist does not know may check more
-    /// (`SingleCertValidatingFactory` takes one certificate alone), so it is
-    /// refused.
+    /// whatever the mode says. Only its default and its non-validating one
+    /// are taken: another may check more, or against certificates Tabletist
+    /// does not have (`SingleCertValidatingFactory`'s one certificate,
+    /// `DefaultJavaSSLFactory`'s Java trust store), so it is refused.
     fn factory(&mut self, key: &str, class: &str) -> Result<(), Why> {
         match class.trim() {
             "org.postgresql.ssl.LibPQFactory" | "org.postgresql.ssl.jdbc4.LibPQFactory" => {}
             "org.postgresql.ssl.NonValidatingFactory" => self.no_validation = true,
-            "org.postgresql.ssl.DefaultJavaSSLFactory" => self.java_roots = true,
             _ => return Err(Why::Requirement(key.to_owned())),
         }
         Ok(())
@@ -660,18 +657,7 @@ impl Tls {
         trust: &Trust,
         notes: &mut Vec<Note>,
     ) -> Result<(TlsMode, Option<PathBuf>), Why> {
-        let mut mode = self.mode();
-        if self.java_roots {
-            match mode {
-                // The certificate is checked in these too. The system's
-                // certificates prove nothing without the name: both are.
-                TlsMode::Require | TlsMode::VerifyCa => {
-                    notes.push(Note::NameChecked);
-                    mode = TlsMode::VerifyFull;
-                }
-                TlsMode::Disable | TlsMode::Prefer | TlsMode::VerifyFull => {}
-            }
-        }
+        let mode = self.mode();
         let checks = match mode {
             TlsMode::VerifyCa | TlsMode::VerifyFull => true,
             TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => false,
@@ -686,9 +672,8 @@ impl Tls {
         match driver {
             Driver::Postgres => {
                 // pgJDBC's default, as libpq's, but only where the mode
-                // checks, and not with Java's own certificates.
-                let default = checks && !self.java_roots;
-                let ca_file = named.or_else(|| trust.root.clone().filter(|_| default));
+                // checks.
+                let ca_file = named.or_else(|| trust.root.clone().filter(|_| checks));
                 if mode == TlsMode::VerifyCa && ca_file.is_none() {
                     return Err(Why::NoCertificate);
                 }
@@ -1234,7 +1219,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tls_factory_checks_what_it_checks_whatever_the_mode() {
+    fn a_tls_factory_not_known_is_refused_whatever_the_mode() {
         let trust = Trust {
             root: Some("/home/a/.postgresql/root.crt".into()),
             revocations: false,
@@ -1245,8 +1230,10 @@ mod tests {
             );
             of("postgresql", &configuration, &trust)
         };
-        // One not known may check more than the mode does.
+        // One not known may check more than the mode does, and Java's own
+        // checks against a trust store Tabletist does not have.
         for class in [
+            "org.postgresql.ssl.DefaultJavaSSLFactory",
             "org.postgresql.ssl.SingleCertValidatingFactory",
             "com.example.NonValidatingFactory",
         ] {
@@ -1262,19 +1249,6 @@ mod tests {
                 refused.unwrap_err(),
                 Why::Requirement("sslFactory".into()),
                 "{class}"
-            );
-        }
-        // Java's own certificates are checked with require too, and never
-        // PostgreSQL's default one.
-        let java = "org.postgresql.ssl.DefaultJavaSSLFactory";
-        for mode in ["require", "verify-ca", "verify-full"] {
-            let found = by_factory(mode, java).unwrap();
-            assert_eq!(found.spec.tls, TlsMode::VerifyFull, "{mode}");
-            assert_eq!(found.spec.ca_file, None, "{mode}");
-            assert_eq!(
-                found.notes.contains(&Note::NameChecked),
-                mode != "verify-full",
-                "{mode}"
             );
         }
         // The default factory named is the default.
