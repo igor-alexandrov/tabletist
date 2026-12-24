@@ -42,11 +42,17 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
                 .iter()
                 .map(|operation| operation_word(locale, *operation))
                 .collect();
+            // Its name as the inbox writes it: a name past printable ASCII
+            // in code points, so that one never passes for another.
+            let table = match &allowed.table.schema {
+                Some(schema) => crate::format::review_qualified(schema, &allowed.table.name),
+                None => crate::format::review_ident(&allowed.table.name),
+            };
             // In one pass: a table named `{operations}` is shown as named.
             crate::i18n::fill(
                 &msgid("{table}: {operations}").say(locale),
                 &[
-                    ("{table}", &review_text(&allowed.table.to_string(), &[])),
+                    ("{table}", &table),
                     ("{operations}", &operations.join(", ")),
                 ],
             )

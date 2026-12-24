@@ -202,20 +202,19 @@ jobs:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
       # Partial revokes on, for this server's last step: a global TRIGGER no
-      # longer counts, so the suite runs as an account of CI's own with its
-      # privileges granted on the tests' database, and root runs the test
-      # of a revoke on that database alone.
-      - name: Turn partial revokes on, with an account for it
+      # longer counts, so the same root is granted TRIGGER on the tests'
+      # database (a trigger is made only by a SUPER user, with the binary
+      # log on), and runs the suite and the test of a revoke on that
+      # database alone.
+      - name: Turn partial revokes on
         run: |
           docker compose exec -T mysql mysql -uroot -ptabletist-root -e "
             SET GLOBAL partial_revokes = ON;
-            CREATE USER 'tt_ci_partial'@'%' IDENTIFIED BY 'tt_ci_partial';
-            GRANT PROCESS, CREATE USER ON *.* TO 'tt_ci_partial'@'%' WITH GRANT OPTION;
-            GRANT ALL ON tabletist.* TO 'tt_ci_partial'@'%' WITH GRANT OPTION;"
+            GRANT TRIGGER ON tabletist.* TO 'root'@'%';"
       - name: Proposals with partial revokes on
         run: cargo test --locked -p tabletist-db --test proposals
         env:
-          TABLETIST_TEST_MYSQL_URL: mysql://tt_ci_partial:tt_ci_partial@localhost:53306/tabletist
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
 

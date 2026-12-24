@@ -656,5 +656,17 @@ fn a_table_named_like_a_placeholder_is_shown_as_named() {
         limits: Limits::default(),
     };
     let lines = crate::ui::propose_confirm::table_lines(crate::i18n::Locale::default(), &proposals);
-    assert_eq!(lines, ["main.{operations}: update"]);
+    assert_eq!(lines, [r#"main."{operations}": update"#]);
+    let lookalike = Proposals {
+        tables: vec![AllowedTable {
+            table: tabletist_db::agent::TableName {
+                schema: Some("main".into()),
+                name: "p\u{0430}yments".into(),
+            },
+            operations: vec![Operation::Update],
+        }],
+        limits: Limits::default(),
+    };
+    let lines = crate::ui::propose_confirm::table_lines(crate::i18n::Locale::default(), &lookalike);
+    assert_eq!(lines, [r#"main."p\u{0430}yments": update"#]);
 }

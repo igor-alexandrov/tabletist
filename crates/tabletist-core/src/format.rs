@@ -1119,7 +1119,9 @@ mod tests {
             review_ident("\u{0417}\u{0430}\u{043A}\u{0430}\u{0437}"),
             "\"\\u{0417}\\u{0430}\\u{043A}\\u{0430}\\u{0437}\""
         );
-        assert_eq!(review_ident("caf\u{00E9}"), review_ident("caf\u{00E9}"));
+        // One é, and e with a combining accent: alike on screen, apart here.
+        assert_eq!(review_ident("caf\u{00E9}"), "\"caf\\u{00E9}\"");
+        assert_eq!(review_ident("cafe\u{0301}"), "\"cafe\\u{0301}\"");
         assert_ne!(review_ident("caf\u{00E9}"), review_ident("cafe\u{0301}"));
         // Quotes, backslashes and dots cannot make one name pass for two.
         assert_eq!(review_ident("a\"b"), "\"a\\\"b\"");
