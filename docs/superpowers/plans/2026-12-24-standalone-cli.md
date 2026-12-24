@@ -1,0 +1,344 @@
+# Phase 4.1 plan: standalone read-only access from the command line
+
+The design is `docs/superpowers/specs/2026-12-24-standalone-cli-design.md`;
+its section numbers are cited as §n. Batches run in order, each in local
+linear commits on `phase4-1-standalone-cli`, each commit passing the checks,
+each batch ending at a review gate (Codex) before the next starts. Revised
+after design review 00b.
+
+Checks, every batch:
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
+RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
+```
+
+with `TABLETIST_TEST_PG_URL`, `TABLETIST_TEST_MYSQL_URL` (53306, then 53307
+for MariaDB) set where `ss -ltn` shows the servers, and the report saying
+which suites ran and which printed "skipped". `cargo` is
+`~/.cargo/bin/cargo`; `CARGO_TARGET_DIR` stays the worktree's own `target/`.
+`assets/i18n/update.sh --check` where a desktop string changes;
+`cd docs && npm run check` where pages change.
+
+## Batch 1: seams, no behaviour change
+
+Goal: the command surface, the read session, the publication checks and
+the policy parser live in GUI-free crates; the desktop works exactly as
+before; `tabletist-cli` builds on its own and answers `--version`, `help`,
+`help --json` and `completions`.
+
+1. **`crates/tabletist-runtime`** (new, in the workspace). Manifest:
+   `tabletist-access`, `tabletist-db`, `tokio` (rt, sync, time, macros,
+   signal), `tokio-util`, `serde`, `serde_json`, `toml` (parse, serde),
+   `log`; each with its comment, all already in the tree. Modules now:
+   - `session`: `CANCEL_AGAIN`, `longer`, `send_cancel` and the stop loop
+     of `AppSession::{ended, stopped}` as `session::Stopping` (the
+     connection's `CancelHandle`, the call's stop, a revoked token), moved
+     from `backend.rs` and `backend/agents.rs`; core's `AppSession` calls
+     it. Its tests move with it.
+   - `policy::managed`: `managed.rs` moved whole, with what it needs:
+     `AgentAccess` and its ordering (`connections.rs`), `MAX_AGENT_ROWS`,
+     `MAX_AGENT_TIMEOUT_SECS`, the TOML problem helpers (`Problem`,
+     `line_of`, `without_values`) and the log-days bounds as constants.
+     `Managed::load` is split into reading and `Managed::parse(path,
+     text)`; the desktop's `load` keeps its behaviour over `parse`.
+     `Managed::floor` keeps its signature in core (it takes core's
+     `Agents`): split into `Managed::ceiling(spec, home) -> Ceiling`
+     (runtime) and core's `floor`, which applies a `Ceiling`. Core
+     re-exports every moved name at its old path (`crate::managed`,
+     `crate::connections::AgentAccess`, …) so no desktop file changes
+     beyond `use` lines. `tests/agent_access.rs`'s list of files allowed to
+     compare levels gains the moved file.
+   - `checked`: `Checked` and `passes` from `backend/agents.rs`, used by
+     both gateways.
+2. **`crates/tabletist-cli`** (new, lib + `[[bin]] tabletist-cli`).
+   Manifest: `tabletist-access`, `tabletist-runtime`, `clap` (derive),
+   `clap_complete`, `serde`, `serde_json`, `tokio`, `tokio-util`,
+   `unicode-width`; each commented, all in the tree. Move:
+   - `src/entrypoint.rs`: `Sub`, `Common`, `KindArg`, `FormatArg`,
+     `ReportFormat`, `parse_seconds`, `KEEPING`, `keeps_values`, `asks_for`,
+     `redacted` → `tabletist_cli::commands` (`asks_for` takes the
+     `clap::Command` it checks against). The root's `Cli` keeps its window
+     flags and `#[command(subcommand)] command: Option<Sub>`.
+   - `src/entrypoint/help.rs` → `tabletist_cli::help`, generating from a
+     `clap::Command` given by the caller; the facts table gains the
+     `standalone` column as §2 says, with its test.
+   - core's `cli.rs` except `ask` and `unreached` → `tabletist_cli::front`,
+     with `trait Asker { fn ask(&self, request: &Request) -> impl
+     Future<Output = Outcome> + Send; }`, `asked` over it, `main(invocation,
+     asker)`. `cli/output.rs` → `tabletist_cli::output`. `cli/doctor.rs`'s
+     `Report`, `Status`, `App`, `text`, `put` and the writing in `main` →
+     `tabletist_cli::report`; the desktop checks (`access_enabled`,
+     `examine`, `Places`, `app_of`) stay in core.
+   - `SKILL.md` and `agent_instructions` stay in core (Settings uses them).
+   - core implements `tabletist_cli::front::Asker` for the endpoint
+     (`DesktopAsker { dir }`, the old `ask`) and depends on `tabletist-cli`.
+   - The `tabletist-cli` binary parses `tabletist_cli::Cli` (no window
+     flags; `--standalone` a no-op; `--profile`), answers `--version`
+     (`tabletist-cli <version>`), `help`, `completions`; every other
+     command, for now, refuses `not_supported` ("not built yet", removed
+     in batch 3). No updater, no logger.
+3. **`tabletist-access`**: `Service::serve_request` (§3), `serve_cli_at`
+   rewritten over it; `Transport::Standalone` (`standalone`). Tests: the
+   existing service and CLI tests unchanged; a new one that
+   `serve_request` and `serve_cli_at` give the same `Response` and the same
+   log entry for each operation over the shop gateway.
+4. **Dependency tests** (§1): `tests/interface.rs` in both new crates
+   (manifest and sources: no `tabletist_core`, `tabletist_mcp`, `rmcp`,
+   `egui`, `eframe`, `winit`, `fastframe`, `keyring`, `zbus`, `rfd`,
+   `notify`, `ureq`); `tabletist-cli/tests/graph.rs` over `cargo metadata
+   --locked --offline --format-version 1 --filter-platform <host>`
+   resolving the normal dependency closure of `tabletist-cli` and asserting
+   none of the forbidden packages; core's `tests/interface.rs` updated for
+   the moved files. `crates/tabletist-access/tests/secrets.rs` unchanged.
+5. **Parity**: a test in `tabletist-cli` that `help --json` of the desktop
+   `Cli` is what it was at the base for every command but the new
+   `standalone` key (fixture captured from the base build, committed under
+   `crates/tabletist-cli/tests/fixtures/help-desktop.json`). `tests/cli.rs`
+   and `tests/skill.rs` unchanged and green.
+6. **Build alone**: `cargo build --locked -p tabletist-cli` and
+   `cargo tree --locked -p tabletist-cli -e normal` recorded in the status
+   file.
+
+Commits: (a) runtime crate with `session` and `checked`, core using them;
+(b) the policy move and the `load`/`parse` split; (c) `serve_request` and
+`Transport::Standalone`; (d) the command surface move and the desktop
+asker; (e) the `tabletist-cli` binary and the dependency tests.
+
+Gate: desktop behaviour unchanged (all existing tests), graph clean,
+`tabletist-cli --version` works with no GUI libraries in its tree.
+
+### Batch 1 as built
+
+- The desktop doctor's report (`cli/doctor.rs`) stays in core: its types
+  are the desktop's checks (settings, endpoint, `Status`). The standalone
+  report's types are written in batch 3 in `tabletist_cli::report`.
+- There was no facts table in the help JSON at the base: each command's
+  entry gains a `standalone` key (`"served"` or `"refused"`), and the
+  parity test compares everything else, the version aside, with the
+  base's `help --json` and `help <command> --json`
+  (`crates/tabletist-cli/tests/fixtures/`).
+- `Managed::floor` and `forbids_proposals` became core's `managed::Floor`
+  trait over the runtime's `Managed::ceiling`; `Managed::parse(path, text,
+  locked)` takes the lock state the caller found.
+- The help JSON's `version` is the `clap::Command`'s, and `tabletist-cli`
+  takes the workspace's version, so both programs say the release's.
+- `tabletist-cli` writes its failures with the `tabletist:` prefix the
+  shared front end has; batch 3 names the program there.
+
+## Batch 2: trusted profiles, credentials and the effective policy
+
+Goal: everything up to the database, fail closed, with no path a caller
+can make trusted.
+
+1. `rustix` (fs, process; 1.1.5, in the tree) for descriptor walking,
+   `O_NOFOLLOW`, `fstat`, `geteuid`; `sha2` (0.11, in the tree) for the
+   token and the CA digest. Platform gate: every standalone entry point is
+   `cfg(target_os = "linux")`; elsewhere `not_supported` (§2).
+2. `trust`: `Root { dir, owner }`, `open_trusted(root, reference, kind) ->
+   Result<Trusted, Untrusted>` per §4 (normalize, walk with descriptors,
+   open the leaf `O_NOFOLLOW|O_NONBLOCK`, `fstat`, bound, read) and
+   `walk_to(path)` for the SQLite snapshot (checks without reading, returns
+   device and inode). `Kind`: `Profile`, `Ca`, `Secret`, `Policy` (may be
+   absent), `Snapshot`. The shipping root is `Root::fixed()`
+   (`/etc/tabletist/standalone`, uid 0); `Root::at(dir, owner)` is
+   `cfg(any(test, feature = "testing"))`. Unit tests over built trees: a
+   symlink at each level, group/other-writable at each level, wrong owner
+   (inside `unshare -r` where possible, else against the running uid as the
+   "owner" and another id as "wrong"), a FIFO leaf (no block), a device
+   leaf, too large, `..`, absolute outside the root, non-UTF-8, a directory
+   replaced by a symlink mid-walk (a hook in the testing API), a secret
+   readable by others, absent leaf allowed only for `Policy`, a dangling
+   symlink and a missing parent refused for every kind.
+3. `policy`: the trusted read of `/etc/tabletist/managed.toml` (§7) over
+   `Managed::parse`; rules matched by the exact `Match::matches` with
+   `home = None` over the absolute `sqlite_path` (no over-matching, no
+   environment);
+   `Effective::of(profile, managed, euid)` → the served connections with
+   their level, sources, limits, notes and the publications in force
+   (`checked`), and the token (§8). Tests: every administrator ceiling at
+   Off, Published and Read; `unmatched_off`; `allowed = false`; each way
+   `managed.toml` forbids (symlink, dangling, untrusted parent, writable,
+   too large, unparsable); genuine absence; a `path = "~/x.db"` rule not matching
+   `/home/ci/x.db`, which `unmatched_off` keeps Off; hidden, visible-only and masked rules joining the
+   profile's; limits as minima; the token stable across loads and changed
+   by each bound field, the CA digest included.
+4. `profile`: the v1 schema with `deny_unknown_fields`, per-engine key
+   sets, inline SQL only, required numeric `allowed_uids` (no 0), the
+   aggregate bounds of §5, the `NAME` pattern; builds each connection's
+   `ConnectSpec` (verify-full with CA or literal-loopback disable only; no
+   SSH, BigQuery, Redis or Files), `Sources`, limits, the queries' contract
+   (`contract::check_contract`, `valid_name`, column kinds), and
+   `notes::Notes` from `tables` and `guidance`. Fixtures under
+   `crates/tabletist-runtime/tests/fixtures/profiles/` (design,
+   Fixtures), one test per refused case and per engine.
+5. `tabletist-db`: an entry point that takes TLS roots as bytes
+   (`Connection::connect_with_roots` or a `Roots` argument): rustls's
+   root store from the bytes for PostgreSQL, `PathOrBuf::Buf` with
+   built-in roots disabled for mysql_async. Unit tests that a spec with
+   bytes and no `ca_file` path reads no file and trusts those roots alone;
+   the desktop's path-based calls unchanged.
+6. `secret`: reads a `password_file` through `trust` when asked; strips
+   one trailing newline; refuses NUL, empty, non-UTF-8. `Debug` prints
+   nothing.
+7. SQLite snapshot checks (§6): the walk, the header's journal mode (bytes
+   18-19), no `-wal`/`-shm`/`-journal` beside it, the opened file's
+   `file_id` equal to the walk's. Tests: each refusal; a snapshot replaced
+   between the walk and the open (testing hook) refused.
+8. `gateway::StandaloneGateway: Gateway`: `connections()` the Read ones as
+   `Listed`, `offered()` Published and Read with their `Approved`,
+   `notes()` for Read connections exactly as listed, `open` and
+   `open_operation` resolving only the named connection's secret, CA and
+   snapshot, then connecting with `Access::ReadOnly`, one connection per
+   call, closed when the session drops, wrapped in `session::Stopping`.
+   No database is opened by any test in this batch except SQLite in a
+   temp tree.
+9. Sentinel tests: a secret file holding the sentinel; every refusal's
+   message, `Debug` of every runtime type, and the profile errors searched
+   for it.
+
+Gate: the denial matrix's rows up to "before a database" pass as unit
+tests; no shipping code path takes a root other than `Root::fixed()` (a
+source test reads the runtime's non-test code for `Root::at`).
+
+### Batch 2 as built
+
+- `trust::Trust` walks from `/` and trusts uid 0 (`Trust::system()`):
+  the CA, password and snapshot paths a profile names may be anywhere, so
+  every folder from `/` is checked, not only those under the standalone
+  root. Tests take the same walk under a folder and owner of their own
+  (`Trust::under`, `cfg(any(test, feature = "testing"))`); a source test
+  finds no other caller. The leaf is first opened `O_PATH|O_NOFOLLOW` and
+  `fstat`ed, so a FIFO or device is never opened for reading; a regular
+  file is then opened `O_RDONLY|O_NOFOLLOW|O_NONBLOCK` from its folder's
+  descriptor and must have the same device and inode. There is no
+  `Snapshot` kind: `Trust::find` checks a snapshot and reads its header.
+- No mid-walk replacement hook: each folder is opened from the previous
+  one's descriptor with `O_NOFOLLOW`, so a replaced folder is refused or
+  never reached. The snapshot is compared with the file the SQLite driver
+  opened (`Connection::opened_file`, the driver's own identity with
+  `HAS_MOVED`), not walked again.
+- `tabletist-db` takes CA certificates as bytes: `CaCertificates` and
+  `Connection::connect_pinned` (PostgreSQL and MySQL, verify-full only,
+  no `ca_file` path, no SSH, read-only); the desktop's calls are unchanged.
+- The token binds the CA file's SHA-256, so `load` reads the CA file of
+  each served verify-full connection (certificates are not secrets); an
+  untrusted one is `profile_untrusted`. Opening the connection reads it
+  again and refuses it if it changed since. Password files and snapshots
+  are read only when their connection is opened.
+- Every query is checked (`Checked::fault`, which names the failing
+  check), an Off connection's too: a failing one is `profile_invalid`.
+- On other platforms the standalone module is compiled out but
+  `standalone::not_supported()`.
+
+## Batch 3: end to end
+
+1. `tabletist_cli::standalone::Asker`: loads the snapshot (profile,
+   policy), opens the audit log (§11), builds `Service` over
+   `StandaloneGateway`, asks with `serve_request` at `wire::REVISION`;
+   Ctrl+C as §3 (cancel, 5 s bound, second Ctrl+C exits). The desktop
+   `tabletist` gains `--standalone`/`--profile` with the conflicts of §2,
+   the pre-`intercept` scan in `run()`, and dispatches to the same asker.
+   `tabletist-cli`'s binary serves every command of §2.
+2. `audit`: the fixed place
+   `/var/lib/tabletist/standalone/audit/<profile>/<uid>/`, its parents
+   checked by the walk, the leaf the uid's and 0700, never created by the
+   process; files created `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 or refused when
+   existing with another owner or mode; WAL, 5 s busy timeout, schema
+   creation under `BEGIN IMMEDIATE` (`Log` gains an `open_shared` for it;
+   the desktop's `open_to_write` unchanged), retention of its own file
+   after each record, `required`.
+3. `doctor` standalone (§12) through `tabletist_cli::report`: served
+   connections only, by name; nothing about Off or administrator-held ones.
+4. New refusal codes and `exit_code` rows (design, Denial matrix).
+5. Tests through the built binaries (`CARGO_BIN_EXE_tabletist` and
+   `CARGO_BIN_EXE_tabletist-cli`), each inside `unshare --user
+   --map-root-user --mount` with temp trees bind-mounted over
+   `/etc/tabletist`, `/srv/tabletist` and `/var/lib/tabletist` (skipped,
+   and said, where the kernel refuses):
+   - SQLite Bookshop snapshot: every example command of the design, both
+     programs, outputs compared byte for byte between them; every format;
+     `--file`, `--stdin`, `--params`; `--param`, `--params-json`,
+     `--params-stdin`; limits and truncation; hidden and masked; Published
+     `capabilities` answered minimally and `query`, `describe`,
+     `describe --guidance`, `search` refused `operations_only`;
+     `queries <c> <query>`; a stale `--publication` after the profile
+     changes between two invocations; a withdrawn query; a removed
+     profile; a removed uid; a lowered access; descriptions and guidance
+     served on Read and withheld where hidden, masked or stale; the file's
+     bytes and mtime unchanged; a missing file not created.
+   - The denial matrix's remaining rows, each.
+   - Parity with the desktop: the same Bookshop served by `AppGateway` with
+     the equivalent policy (in process, as `tests/cli.rs` does today), the
+     same requests through both front ends, the same `Response` JSON and
+     the same stdout, refusal codes and exit codes.
+   - No fallback and no contact: a listening socket at the desktop's
+     endpoint path (HOME and XDG at a temp dir) receives no connection from
+     any standalone command; `tabletist` without `--standalone` still
+     answers `not_running` there when nothing listens.
+   - Concurrency: 16 processes at once on one profile and one audit log,
+     each answered, 16 entries; two profiles' logs pruned independently.
+   - Timeout (a slow query on SQLite as the existing tests make one),
+     Ctrl+C (SIGINT to the child mid-read: exit 130, `cancelled`, audit
+     entry), broken pipe (`| head -c1`: exit 0).
+   - Servers: PostgreSQL, MySQL, MariaDB with a `tabletist_ci` SELECT-only
+     role and `tls = "disable"` on `127.0.0.1`, and a verify-full case
+     where the test server offers TLS with a test CA (else skipped and
+     said); wrong password and missing secret are `connection_unavailable`
+     with no sentinel anywhere.
+
+Gate: every executed assertion listed, every skip named, desktop tests
+unchanged.
+
+## Batch 4: packaging, CI and docs
+
+1. `packaging/cli/README-CLI.md` and `packaging/cli/archive.sh` (name
+   `tabletist-cli-<tag>-<target>.tar.gz`).
+2. `packaging.yml`: a `cli` job on `ubuntu-24.04` without the GUI build
+   dependencies: `cargo build --release --locked -p tabletist-cli`, the
+   `cargo tree` and `ldd`/`readelf -d` checks (§14), the archive, and the
+   container smoke test (`packaging/cli/smoke.sh`, `debian:stable-slim`,
+   root provisions as the operator workflow does, `setpriv --reuid=ci
+   --regid=tabletist-ci --init-groups --reset-env` runs as `ci`, `strace`
+   for bind, listen, clone, fork and exec, the process list after). Its
+   paths go in both triggers. `ci.yml` builds `tabletist-cli` on macOS and
+   Windows (clippy and unit tests already run workspace-wide there), where
+   it refuses standalone at run time.
+3. `release.yml`: the CLI archive for Linux x86_64 and aarch64, beside the
+   app's, after confirming in fastframe-update's source that asset
+   selection is by exact name (else the archive stays out of
+   `checksums.txt` and the gap is reported). Not run: no tag, no release.
+4. `AGENTS.md`: the new crates in Architecture, `tabletist-cli` in the
+   release rules, the standalone checks.
+5. Website: a page `standalone-command-line.md` (install, provision, the
+   trust model and its limits first, the example profile, the operator's
+   commands, revocation, CI usage, troubleshooting by code, Linux only),
+   the command line page's mode note, `files-and-command-line.md` (the
+   root, the audit place), `administrator-policy.md` (it governs standalone
+   too, and is read strictly there), the sidebar; `npm run check`.
+6. `skills/tabletist/SKILL.md`: the standalone section (§13);
+   `tests/skill.rs` reads `tabletist-cli` lines too.
+
+Gate: the packaged binary, built alone, runs as a non-root user in the
+clean container; the evidence of §16 is attached to the status file.
+
+## Batch 5: verification
+
+Codex reads the whole diff, reruns the checks and the server suites,
+requests corrections through Rex; each correction is its own commit with
+its regression test.
+
+## Risks
+
+- Moving `managed.rs` touches the desktop's policy code: the re-exports
+  keep paths, and the existing managed tests move with it unchanged.
+- The CA-bytes entry point is new code in `tabletist-db`'s TLS setup; the
+  desktop keeps the path-based one.
+- `Log`'s first-open race (§11) is new code in the access crate.
+- `cargo metadata` in a test needs the registry index offline; the test
+  runs with `--offline` and `--locked`, and skips with a message if cargo
+  cannot resolve offline (CI has the index).
+- `unshare` may be refused on some CI kernels: those tests skip and say
+  so; the container smoke test is the binding evidence.
