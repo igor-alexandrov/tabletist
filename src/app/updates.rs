@@ -1004,13 +1004,13 @@ mod tests {
     fn a_check_that_finds_a_newer_release_keeps_it_and_when_it_ran() {
         let mut harness = harness(UpdateCheck::Daily, None);
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         let updates = &harness.app.updates;
         assert_eq!(updates.phase, Phase::Idle);
         assert_eq!(updates.seen.last_checked, Some(now()));
-        assert_eq!(updates.seen.latest_seen.as_deref(), Some("99.0.0"));
+        assert_eq!(updates.seen.latest_seen.as_deref(), Some("9999.12.1"));
         let offer = updates.offer(None).expect("offered");
-        assert_eq!(offer.version, "99.0.0");
+        assert_eq!(offer.version, "9999.12.1");
         assert_eq!(offer.notes.len(), 4);
         // Saved in the state folder.
         let saved = harness.app.backend.sent.iter().any(|sent| {
@@ -1049,7 +1049,7 @@ mod tests {
         let mut harness = harness(UpdateCheck::Never, None);
         harness.app.apply(Action::CheckForUpdates);
         harness.app.apply(Action::CancelUpdateCheck);
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         assert_eq!(harness.app.updates.phase, Phase::Idle);
         assert_eq!(harness.app.updates.seen.last_checked, None);
         assert!(harness.app.updates.offer(None).is_none());
@@ -1059,38 +1059,41 @@ mod tests {
     fn skip_this_version_hides_it_until_a_check_is_asked_for() {
         let mut harness = harness(UpdateCheck::Daily, None);
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.apply(Action::SkipUpdate);
-        assert_eq!(harness.app.settings.update_skip.as_deref(), Some("99.0.0"));
+        assert_eq!(
+            harness.app.settings.update_skip.as_deref(),
+            Some("9999.12.1")
+        );
         assert!(
             harness
                 .app
                 .settings_file
                 .text
-                .contains("[updates]\nskip = \"99.0.0\"")
+                .contains("[updates]\nskip = \"9999.12.1\"")
         );
         let skip = harness.app.settings.update_skip.clone();
         assert!(harness.app.updates.offer(skip.as_deref()).is_none());
         // A scheduled check finds it again, and does not offer it.
         harness.app.updates.seen.last_checked = Some(now() - 2 * DAY);
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         assert!(harness.app.updates.offer(skip.as_deref()).is_none());
         // A newer one is offered.
         harness.app.updates.seen.last_checked = Some(now() - 2 * DAY);
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.1")));
+        answer(&mut harness, Ok(latest("v9999.12.2")));
         assert!(harness.app.updates.offer(skip.as_deref()).is_some());
         // A check asked for offers the skipped one.
         harness.app.apply(Action::CheckForUpdates);
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         assert_eq!(
             harness
                 .app
                 .updates
                 .offer(skip.as_deref())
                 .map(|offer| offer.version.as_str()),
-            Some("99.0.0")
+            Some("9999.12.1")
         );
     }
 
@@ -1099,17 +1102,17 @@ mod tests {
         let mut harness = harness(UpdateCheck::Daily, None);
         harness.set_look(crate::theme::Look::omarchy());
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.tick_updates();
         assert_eq!(
             harness.app.update_announcement.take().as_deref(),
-            Some("99.0.0")
+            Some("9999.12.1")
         );
         assert_eq!(harness.app.updates.seen.announced, Some(now()));
         // A day has not passed.
         harness.app.updates.seen.last_checked = Some(now() - 2 * DAY);
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.tick_updates();
         assert_eq!(harness.app.update_announcement, None);
     }
@@ -1121,14 +1124,17 @@ mod tests {
         let mut harness = harness(UpdateCheck::Weekly, Some(now() - DAY));
         harness.set_look(crate::theme::Look::omarchy());
         harness.app.updates.seen.offer = Some(release::offer(
-            &latest("v99.0.0"),
+            &latest("v9999.12.1"),
             release::Os::current(),
             None,
         ));
         harness.app.updates.seen.announced = Some(now() - 2 * DAY);
         harness.app.tick_updates();
         assert!(checks(&harness).is_empty());
-        assert_eq!(harness.app.update_announcement.as_deref(), Some("99.0.0"));
+        assert_eq!(
+            harness.app.update_announcement.as_deref(),
+            Some("9999.12.1")
+        );
     }
 
     /// The macOS look has no status line: nothing is told, and nothing
@@ -1138,7 +1144,7 @@ mod tests {
         let mut harness = harness(UpdateCheck::Daily, None);
         harness.set_look(crate::theme::Look::macos());
         harness.app.tick_updates();
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.tick_updates();
         assert_eq!(harness.app.update_announcement, None);
         assert_eq!(harness.app.updates.seen.announced, None);
@@ -1165,7 +1171,7 @@ mod tests {
     fn the_notes_go_to_the_pager_whole() {
         let mut harness = harness(UpdateCheck::Never, None);
         harness.app.apply(Action::CheckForUpdates);
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.apply(Action::ShowReleaseNotes);
         let shown = harness.app.backend.sent.iter().find_map(|sent| match sent {
             Command::Updates(UpdatesCommand::ShowNotes { path, text, url }) => {
@@ -1174,11 +1180,11 @@ mod tests {
             _ => None,
         });
         let (path, text, url) = shown.expect("shown");
-        assert_eq!(path, harness.app.dirs.release_notes_file("99.0.0"));
-        assert!(text.starts_with("# Tabletist 99.0.0\n"), "{text}");
+        assert_eq!(path, harness.app.dirs.release_notes_file("9999.12.1"));
+        assert!(text.starts_with("# Tabletist 9999.12.1\n"), "{text}");
         // All five points, not the card's four.
         assert!(text.contains("- Settings › Updates"), "{text}");
-        assert!(url.ends_with("/v99.0.0"), "{url}");
+        assert!(url.ends_with("/v9999.12.1"), "{url}");
         // No terminal: the page opens.
         harness.app.apply(Action::Backend(Event::Updates(
             UpdatesEvent::NotesUnshown { url: url.clone() },
@@ -1236,7 +1242,7 @@ mod tests {
     fn a_check_answered_before_the_detection_keeps_this_copy_s_download() {
         let mut harness = harness_detecting(UpdateCheck::Never);
         harness.app.apply(Action::CheckForUpdates);
-        let latest = latest("v99.0.0");
+        let latest = latest("v9999.12.1");
         answer(&mut harness, Ok(latest.clone()));
         assert!(harness.app.updates.checking());
         assert_eq!(harness.app.updates.seen.offer, None);
@@ -1263,7 +1269,7 @@ mod tests {
     fn a_held_answer_to_a_cancelled_check_is_dropped() {
         let mut harness = harness_detecting(UpdateCheck::Never);
         harness.app.apply(Action::CheckForUpdates);
-        answer(&mut harness, Ok(latest("v99.0.0")));
+        answer(&mut harness, Ok(latest("v9999.12.1")));
         harness.app.apply(Action::CancelUpdateCheck);
         harness
             .app
@@ -1285,23 +1291,23 @@ mod tests {
     #[test]
     fn check_now_during_a_scheduled_check_counts_as_asked() {
         let mut harness = harness(UpdateCheck::Daily, None);
-        harness.app.settings.update_skip = Some("99.0.0".into());
+        harness.app.settings.update_skip = Some("9999.12.1".into());
         harness.app.tick_updates();
         harness.app.apply(Action::CheckForUpdates);
         assert_eq!(checks(&harness).len(), 1);
-        answer(&mut harness, Ok(latest("v99.0.0")));
-        assert!(harness.app.updates.offer(Some("99.0.0")).is_some());
+        answer(&mut harness, Ok(latest("v9999.12.1")));
+        assert!(harness.app.updates.offer(Some("9999.12.1")).is_some());
     }
 
     // The download and the restart.
 
-    /// A harness whose copy replaces itself, offered 99.0.0 with its build.
+    /// A harness whose copy replaces itself, offered 9999.12.1 with its build.
     fn offered() -> Harness {
         let mut harness = harness(UpdateCheck::Never, Some(now()));
-        let mut offer = release::offer(&latest("v99.0.0"), release::Os::current(), None);
+        let mut offer = release::offer(&latest("v9999.12.1"), release::Os::current(), None);
         offer
             .download
-            .get_or_insert(("tabletist-v99.0.0.tar.gz".into(), 31_200_000));
+            .get_or_insert(("tabletist-v9999.12.1.tar.gz".into(), 31_200_000));
         harness.app.updates.seen.offer = Some(offer);
         harness
     }
@@ -1369,7 +1375,7 @@ mod tests {
 
     fn ready_state() -> Install {
         Install::Ready {
-            version: "99.0.0".into(),
+            version: "9999.12.1".into(),
             handed: None,
         }
     }
@@ -1378,7 +1384,7 @@ mod tests {
         harness.app.apply(Action::Backend(Event::Updates(event)));
     }
 
-    /// Downloads 99.0.0 and says it verified: Ready. Windows downloads
+    /// Downloads 9999.12.1 and says it verified: Ready. Windows downloads
     /// nothing: it is put there.
     fn ready(harness: &mut Harness) {
         if !crate::update::DOWNLOADS {
@@ -1407,7 +1413,7 @@ mod tests {
         harness.app.apply(Action::DownloadUpdate);
         let sent = downloads(&harness);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].1, "99.0.0");
+        assert_eq!(sent[0].1, "9999.12.1");
         let Install::Downloading(downloading) = &harness.app.updates.install else {
             panic!("{:?}", harness.app.updates.install);
         };
@@ -1560,7 +1566,7 @@ mod tests {
         assert_eq!(
             harness.app.updates.install,
             Install::Failed {
-                version: "99.0.0".into(),
+                version: "9999.12.1".into(),
                 failure
             }
         );
@@ -1591,7 +1597,7 @@ mod tests {
             opened.starts_with("https://github.com/igor-alexandrov/tabletist/issues/new?"),
             "{opened}"
         );
-        assert!(opened.contains("99.0.0"), "{opened}");
+        assert!(opened.contains("9999.12.1"), "{opened}");
     }
 
     #[test]
@@ -1674,7 +1680,7 @@ mod tests {
         assert_eq!(
             harness.app.updates.install,
             Install::Failed {
-                version: "99.0.0".into(),
+                version: "9999.12.1".into(),
                 failure: Failure::NotHanded("no helper".into())
             }
         );
@@ -1718,7 +1724,7 @@ mod tests {
         assert_eq!(
             harness.app.updates.install,
             Install::Held {
-                version: "99.0.0".into(),
+                version: "9999.12.1".into(),
                 when_done: false,
                 handed: None,
             }

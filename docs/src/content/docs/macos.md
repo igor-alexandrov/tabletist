@@ -6,8 +6,8 @@ pagefind: false
 
 What used to be this page is in two others now:
 
-- [Your look](/tabletist/your-look/#the-macos-look), with macOS chosen
+- [Your look](/your-look/#the-macos-look), with macOS chosen
   in the header: installing it, the window, the Keychain, SSH agents and
   where its files are.
-- [Keyboard shortcuts](/tabletist/keyboard-shortcuts/), with macOS
+- [Keyboard shortcuts](/keyboard-shortcuts/), with macOS
   chosen: its keys, drawn as the macOS look draws them.

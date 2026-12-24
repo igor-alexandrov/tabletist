@@ -72,6 +72,10 @@ ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # updater's client finds each redirect's chain by the request that follows
 # it. Already in the tree, by fastframe-update.
 url = "2.5"
+# Decodes the user and database of a JDBC URL a client's file of
+# connections keeps (`import::jdbc`). Already in the tree, by url and
+# tabletist-db.
+percent-encoding = "2"
 # `CancellationToken`: how the server tells its gateway that a call is
 # over. In the tree through tabletist-access, which hands one to every call.
 tokio-util = "0.7"

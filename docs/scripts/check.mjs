@@ -31,12 +31,12 @@ for (const page of pages) {
 		fail(`${page}: the Simple Analytics image is not in its body exactly once`);
 	}
 
-	// The site is served under /tabletist: every link and picture there,
+	// Every local link and picture at the domain root,
 	// written by hand in a page (the screenshots) or by Starlight, is a file.
-	for (const [, path] of html.matchAll(/(?:href|src)="\/tabletist\/([^"#?]*)/g)) {
+	for (const [, path] of html.matchAll(/(?:href|src)="\/(?!\/)([^"#?]*)/g)) {
 		const file = decodeURI(path);
 		if (!existsSync(join(dist, file)) && !existsSync(join(dist, file, 'index.html'))) {
-			fail(`${page}: /tabletist/${path} is not in the site`);
+			fail(`${page}: /${path} is not in the site`);
 		}
 	}
 	// Every picture says what it shows (html-proofer checked this before).
@@ -49,16 +49,20 @@ for (const page of pages) {
 	for (const id of new Set(ids.filter((id, index) => ids.indexOf(id) !== index))) {
 		fail(`${page}: two elements have the id ${id}`);
 	}
-	// A link that leaves /tabletist would be a broken page on igor.works.
-	for (const [, path] of html.matchAll(/(?:href|src)="(\/(?!tabletist\/|\/)[^"]*)/g)) {
-		fail(`${page}: ${path} is not under /tabletist`);
+	// A domain move must update both navigation and search metadata.
+	if (html.includes('https://igor.works/tabletist') || /(?:href|src)="\/tabletist\//.test(html)) {
+		fail(`${page}: obsolete site URL`);
+	}
+	if (page !== '404.html') {
+		const url = 'https://tabletist.com/' + page.replace(/index\.html$/, '');
+		if (!head.includes(`rel="canonical" href="${url}"`)) fail(`${page}: wrong canonical URL`);
 	}
 }
 
 // A plain link still plays the demo without JavaScript. The animation is
 // large, so the page must not load it before the reader asks.
 const home = readFileSync(join(dist, 'index.html'), 'utf8');
-const demo = '/tabletist/assets/images/macos-core-loop.webp';
+const demo = '/assets/images/macos-core-loop.webp';
 const watch = home.match(/<a\b[^>]*id="watch-demo"[^>]*>/)?.[0];
 if (!watch?.includes(`href="${demo}"`) || !home.includes('<dialog aria-labelledby="demo-title"')) {
 	fail('index.html: missing demo link or dialog');
@@ -75,6 +79,14 @@ for (const file of ['llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml', 's
 for (const page of pages.filter((file) => file.endsWith('/index.html'))) {
 	const markdown = `${page.slice(0, -'/index.html'.length)}.md`;
 	if (!existsSync(join(dist, markdown))) fail(`${markdown} is not in the site`);
+}
+
+// Crawlers and Markdown readers should go directly to the new domain.
+for (const file of ['robots.txt', 'sitemap.xml', 'sitemap-0.xml', 'llms.txt', 'llms-full.txt']) {
+	const text = readFileSync(join(dist, file), 'utf8');
+	if (!text.includes('https://tabletist.com/') || text.includes('https://igor.works/tabletist')) {
+		fail(`${file}: incorrect site origin`);
+	}
 }
 
 // A link to a heading of a page that was split goes on to the heading's new

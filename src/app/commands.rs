@@ -80,7 +80,7 @@ impl Scripts {
 /// review, which the key shows and hides by turns; and its Agents shows
 /// the Agents tab, which the key does but where History has an agent's
 /// statement picked (there it shows that call).
-pub const RUNNABLE: [Command; 34] = [
+pub const RUNNABLE: [Command; 35] = [
     Command::NewSqlTab,
     Command::SwitchDatabase,
     Command::ShowAgents,
@@ -92,6 +92,7 @@ pub const RUNNABLE: [Command; 34] = [
     Command::PreviousConnection,
     Command::Connections,
     Command::NewConnection,
+    Command::ImportConnections,
     Command::ToggleSidebar,
     Command::Settings,
     Command::CheckForUpdates,
@@ -432,6 +433,11 @@ impl App {
                 msgid("New connection"),
                 About::Nothing,
                 vec![Action::NewConnection],
+            ),
+            Command::ImportConnections => (
+                msgid("Import connections"),
+                About::Nothing,
+                vec![Action::Import(crate::import::Action::Open)],
             ),
             Command::Settings => (
                 msgid("Settings"),

@@ -248,11 +248,11 @@ uses 24).
 
     cd docs && npm ci
     npm run check        # test, build and check, as docs.yml does
-    npm run dev          # http://localhost:4321/tabletist/
+    npm run dev          # http://localhost:4321/
 
 - Update the pages when user-visible behaviour, settings, files or keys
   change. The pages are `docs/src/content/docs/<name>.md`, served at
-  `/tabletist/<name>/`; the home page is `index.mdx`, where every HTML
+  `/<name>/`; the home page is `index.mdx`, where every HTML
   tag must be closed (`<img ... />`). Each page's front matter needs a
   `title` and a `description`: `llms.txt` lists them, and the build fails
   without one. The keys are `BINDINGS` in
@@ -268,8 +268,8 @@ uses 24).
   `crates/tabletist-core/src/settings.rs` and
   `crates/tabletist-core/src/paths.rs`, and a test reads
   `connections-file.md`'s example.
-- The site is served under `/tabletist`. Link to a page with
-  `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
+- The site is served at `https://tabletist.com/`. Link to a page with
+  `/name/`, without the old `/tabletist/` prefix; the build fails on a link
   to a page or heading that does not exist. A heading's text is its anchor,
   and the README and the app link to some (`/download/#install-it-the-release-archive`),
   so renaming one breaks those links. A new page goes into the sidebar in
@@ -282,7 +282,7 @@ uses 24).
 - The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
   copies the icon and every picture in `assets/screenshots/` into the site
   at build time. Do not copy them into `docs/`. A page shows one as
-  `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
+  `<a class="shot" href="/assets/images/name.webp"><img src="/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
   with the picture's size if it is not 2560 by 1600.
   The site's are lossless WebP of the Bookshop data, never a real
   project's: `docs/scripts/pictures.sh` renders every scene in every look
@@ -345,6 +345,15 @@ uses 24).
 
 ## Releasing
 
+Tabletist uses calendar versions (`YYYY.M.RELEASE`). Use the UTC year and
+month of publication, with no leading zeros. Start at 1 each month and
+increment for every stable release, including hotfixes. For example,
+`2026.12.9` is followed by `2026.12.10`, then `2027.1.1` for the first
+release in January. Keep the counter within 1 to 99 for macOS bundle
+versions. A release candidate adds `-rc1`, `-rc2`, etc. to the planned
+stable version. Check the month and existing tags again before tagging
+if the version was prepared in advance.
+
 The version has one source: `version` under `[workspace.package]` in the
 root `Cargo.toml`, which each package whose version is the app's takes with
 `version.workspace = true`. The About window, `tabletist --version`, the log
@@ -355,7 +364,7 @@ other way round.
 - The bump lands on `main` before the tag exists. Tag the commit that carries
   it, nothing earlier.
 - The tag is `v` plus the version in `Cargo.toml`, character for character
-  (`0.2.0-rc1` is tagged `v0.2.0-rc1`). `release.yml` checks this first and
+  (`2027.1.1-rc1` is tagged `v2027.1.1-rc1`). `release.yml` checks this first and
   builds nothing for a tag that disagrees.
 - `Cargo.toml` and `Cargo.lock` change in the same commit: every release
   build is `--locked`. The whole `Cargo.lock` diff is the `version` line of
@@ -367,7 +376,7 @@ other way round.
   One made by hand has no packages, and its tag points at whatever `main` was.
 - Never move a tag a release was built from. If a tag went out on the wrong
   commit and nothing was built from it, delete it and tag again; otherwise
-  bump to the next patch version.
+  use the next release number.
 - A user-facing string that names a version ("read-only in 0.1.0") is not
   bumped with it. Check on each release whether it is still true.
 
@@ -375,7 +384,8 @@ other way round.
    `cargo update --workspace` (it updates the workspace's own entries, and
    leaves every locked dependency as it is; it would add only a package
    missing from `Cargo.lock`), commit, and get the commit onto `main`.
-2. On that commit: `git tag -s v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
+2. On that commit, sign and push the matching tag. For example, for
+   `2027.1.1` run `git tag -s v2027.1.1 -m v2027.1.1 && git push origin v2027.1.1`.
 3. `release.yml` builds Linux (x86_64, aarch64 `.tar.gz`, and `.AppImage`
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`, each with `tabletist.com`, the console program the
@@ -385,7 +395,7 @@ other way round.
    (built alone by the `cli` job, no portable marker, never an asset the
    updater asks for: it takes its own by exact name), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
-   builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a
+   builds the rpm in Fedora COPR. A tag with a `-` (`v2027.1.1-rc1`) is a
    pre-release and skips all four.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in

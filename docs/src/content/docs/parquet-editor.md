@@ -9,19 +9,19 @@ Use Tabletist to inspect a Parquet file read-only or edit individual
 cells, add rows and delete rows. DuckDB reads the file locally. You can
 check a correction with SQL without converting the file to CSV.
 
-[Download Tabletist](/tabletist/download/) and save a fresh copy of
-[shipments.parquet](/tabletist/examples/shipments.parquet) in a writable
+[Download Tabletist](/download/) and save a fresh copy of
+[shipments.parquet](/examples/shipments.parquet) in a writable
 folder of its own.
 
 ## Check the file before editing
 
-[Create a connection](/tabletist/getting-started/#add-a-connection) named
+[Create a connection](/getting-started/#add-a-connection) named
 **Shipments**, choose **Files**, point **Folder** at the sample folder
 and choose **Save & Connect**. Open `shipments` in the sidebar. **Structure**
 shows the path, format, size and columns. Check the path if you have
 several copies.
 
-In a [new SQL editor](/tabletist/sql-editor/), run this check.
+In a [new SQL editor](/sql-editor/), run this check.
 
 ```sql
 SELECT count(*) AS shipments,
@@ -42,7 +42,7 @@ packing slip confirms that one copy went out.
    Replace `0` with `1` and finish editing the cell.
 3. Check the pending change and choose **Save**. Close and reopen the
    connection, then rerun the query. You should see **3 shipments and
-   4 copies**. The [DuckDB join](/tabletist/duckdb-gui/) now finds no
+   4 copies**. The [DuckDB join](/duckdb-gui/) now finds no
    zero-copy orders.
 
 ## What happens to the original file?
@@ -60,4 +60,4 @@ For a large file you only need to inspect, leave **Open read-only** on.
 If the size or modification time changed since the read, the save stops
 with your edits pending. Check the other writer's changes before
 reloading, since reloading drops pending edits. See
-[how file saves work](/tabletist/editing-files/) for the checks and their limits.
+[how file saves work](/editing-files/) for the checks and their limits.

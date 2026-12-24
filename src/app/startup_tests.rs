@@ -1258,7 +1258,7 @@ fn add_sql(app: &mut App, tab: ConnTabId, text: &str) -> TabId {
 /// relaunch file the backend writes, and the session the quit saves.
 fn restart_and_relaunch(mut app: App, dir: &std::path::Path) -> App {
     app.updates.install = crate::update::Install::Ready {
-        version: "99.0.0".into(),
+        version: "9999.12.1".into(),
         handed: None,
     };
     app.apply(Action::RestartToUpdate);

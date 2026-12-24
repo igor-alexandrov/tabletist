@@ -1,13 +1,13 @@
 ---
 title: Connections
-description: Every field of a connection, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
+description: Every field of a connection, importing connections from other apps, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
 A connection is what Tabletist needs to reach one database, or a folder
 or list of data files: where it is, how to sign in, and how careful to be
 with it. This page goes through the picker, every field, connection
 URLs, TLS, SSH tunnels, passwords and read-only connections. To save your
-first one, start with [Getting started](/tabletist/getting-started/#add-a-connection).
+first one, start with [Getting started](/getting-started/#add-a-connection).
 
 ## The picker
 
@@ -17,7 +17,7 @@ the connection's environment and when it was last used, and
 **Find connection…** searches by name, by the group you gave it, or by
 `user@host:port/database`.
 
-<a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker: three connections named Bookshop grouped under that name, and two local ones" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker: three connections named Bookshop grouped under that name, and two local ones" width="2560" height="1600" loading="lazy"></a>
 
 A connection you put in a group, with **Group** in its form, is listed
 under that group: production and staging, one group per product, or
@@ -64,6 +64,113 @@ be undone: the
 connection goes with its saved password and SSH secret, its labels, and
 what was last open on it.
 
+## Import connections
+
+Connections you already keep in PostgreSQL's files or in another app can
+be brought in rather than typed again. **Import…** in the picker's
+header, **Import connections** on the empty picker, or
+:key[Mod+Shift+I]{omarchy="`I`"} in the picker opens the dialog:look[, and so does **File › Import Connections…** in the menu bar on macOS and Windows]{mac win all}. It lists the files it found where they
+usually are, and **Choose a file…** opens any other. Tabletist reads:
+
+| File | Where it usually is |
+| --- | --- |
+| PostgreSQL's password file | `~/.pgpass`, or `PGPASSFILE`; `%APPDATA%\postgresql\pgpass.conf` on Windows |
+| PostgreSQL's service file | `~/.pg_service.conf`, or `PGSERVICEFILE`; `%APPDATA%\postgresql\.pg_service.conf` on Windows |
+| A pgAdmin servers export | wherever you saved it from pgAdmin's **Tools › Import/Export Servers…** |
+| DBeaver's connections | `data-sources.json` in DBeaver's workspace, under `General/.dbeaver/` |
+
+Nothing is saved until you review it. The review lists each connection
+with a box to import it, and the details of the one you pick: its name
+and user, which you can change, where it points, its TLS mode and SSH
+tunnel, its environment and whether it is read-only, and what was left
+out. A connection that is already saved is listed unticked. **Import**
+saves the ticked ones.
+
+:::caution
+Every imported connection opens read-only until you turn that off, in the
+review or later in its form. Choose each one's environment in the review:
+Tabletist starts from DBeaver's connection type, else from where the
+connection points, but only you know which one is production. While
+production connections open read-only in Settings, a production one cannot
+be made writable in the review: change that setting first.
+:::
+
+Passwords are never imported. A password, a password command or a
+password file named in the file is left where it is, and the connection
+asks for its password when it connects; save it in the keyring then, or
+in the connection's form. Tabletist reads only the file you chose: it
+opens no file that one names, runs no command, and writes nothing that
+the file holds to its log. DBeaver's `credentials-config.json` is never
+read.
+
+Some entries are not imported, and the review says why under **Not
+imported**:
+
+- a line of `.pgpass` whose host is `*`: it matches any server, so it is
+  no one connection. A port, database or user of `*` is imported with the
+  default port, or with no database or user named;
+- a connection through a Unix socket, through several hosts, or to a
+  host name and a different `hostaddr`;
+- a connection through a proxy, a Kubernetes or AWS tunnel, SSH jump
+  hosts, or one of DBeaver's network profiles;
+- a sign-in other than a password (Kerberos, a cloud's tokens);
+- a TLS mode Tabletist does not know, and a check it cannot make
+  (`channel_binding=require`, `sslcrl`, `require_auth`,
+  `sslrootcert=system` with a mode weaker than `verify-full`): imported,
+  it would connect less safely than the file asks;
+- a connection that checks the server against a CA certificate Tabletist
+  cannot take over: one kept inside the file, in a Java keystore, or at a
+  path written with DBeaver's variables;
+- an engine Tabletist does not open, and one that takes its settings from
+  a `pg_service.conf` service (import that file instead);
+- a PostgreSQL connection of DBeaver's whose driver properties name
+  another host, port or database than its address does;
+- one whose TLS settings and driver properties name different CA
+  certificates, where its URL names none, or whose URL has an empty
+  `sslrootcert`;
+- one with its own `sslhostnameverifier`, or an `sslfactory` other than
+  the PostgreSQL driver's `LibPQFactory` and `NonValidatingFactory`:
+  Tabletist cannot tell what it checks;
+- one whose URL the PostgreSQL driver would not open as written: with
+  `user:password@` before the host, a second `/` in the path, or a `%`
+  that encodes nothing.
+
+When a file names a TLS mode in two places, the stricter one is kept.
+
+A PostgreSQL connection of DBeaver's that turns TLS on without naming a
+mode is imported as `verify-full`, also with `NonValidatingFactory`. With
+that factory the PostgreSQL driver still checks the server's host name but
+not its certificate; Tabletist checks a host name only together with the
+certificate, so it checks both. A mode the entry names, such as
+`sslmode=require`, is kept.
+
+Tabletist reads a PostgreSQL URL of DBeaver's as the PostgreSQL driver
+does:
+
+- `host`, `port` and `dbname` in its query replace the ones in its
+  address, and the last of a repeated parameter counts:
+  `jdbc:postgresql://db/shop?port=6432` connects to port 6432;
+- its `user` and `sslrootcert` are used before those in DBeaver's own
+  fields and driver properties;
+- in the database's name and in the parameters' values, `%20` and `+` are
+  a space and `%2B` is a plus. A parameter's name is taken as written:
+  `%68ost` is not `host`.
+
+A PostgreSQL entry that names no CA certificate gets PostgreSQL's default
+one (`~/.postgresql/root.crt`, or `%APPDATA%\postgresql\root.crt` on
+Windows) where that exists and the entry's own app would use it: with
+`require`, `verify-ca` or `verify-full` from the service file or pgAdmin,
+and with `verify-ca` or `verify-full` from DBeaver. With neither, a
+`verify-ca` entry is not imported: there is nothing to check the server
+against. A `root.crl` beside the default certificate is a revocation list,
+which Tabletist cannot check: a service file or pgAdmin entry that would
+use it is not imported.
+
+For MySQL and MariaDB, Tabletist checks a certificate only together with
+the host name. A DBeaver connection that checks the certificate alone, or
+names a CA certificate and only requires TLS, is imported as
+`verify-full`, and the review says so.
+
 ## Another database of the server
 
 The chip of the connection you are in (the start screen's **Switch
@@ -103,7 +210,7 @@ editors where
 
 **Test** checks the connection without saving it.
 
-<a class="shot" href="/tabletist/assets/images/macos-connection-edit.webp"><img src="/tabletist/assets/images/macos-connection-edit.webp" alt="The connection dialog with every field filled in for a production database behind an SSH tunnel" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connection-edit.webp"><img src="/assets/images/macos-connection-edit.webp" alt="The connection dialog with every field filled in for a production database behind an SSH tunnel" width="2880" height="1800" loading="lazy"></a>
 
 ### MariaDB
 
@@ -124,8 +231,8 @@ MariaDB is not MySQL:
 A Files connection opens data files as tables: CSV, TSV, Parquet, JSON
 (an array), NDJSON (`.ndjson`, `.jsonl`), Excel (`.xlsx`, its first sheet)
 and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
-Try [querying a CSV](/tabletist/csv-sql/), [joining one to PostgreSQL](/tabletist/join-csv-postgres/)
-or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
+Try [querying a CSV](/csv-sql/), [joining one to PostgreSQL](/join-csv-postgres/)
+or [opening a DuckDB database alongside Parquet](/duckdb-gui/).
 
 - **Source** is a **Folder** or **Files**. Every supported file directly
   in a folder becomes a table; subfolders, hidden files and other files
@@ -148,7 +255,7 @@ or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
   file, such as a column read as text, shows under them with
   **Reset**:look[ (`R` in the Omarchy look, on the override's row)]{omarchy all}; for now an override
   is written in `connections.toml` (see [The connections
-  file](/tabletist/connections-file/)).
+  file](/connections-file/)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
@@ -188,12 +295,12 @@ or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
   read. A statement that would read another file on the computer, write
   a file or install anything is refused, and the SQL editor only reads.
   With **Open read-only** off, a file's table is edited in the grid and
-  saved: see [Editing files](/tabletist/editing-files/).
+  saved: see [Editing files](/editing-files/).
   The box's note says that saving rewrites the whole file, and names
   the largest file a save would write again:look[: "Editing is on. Changes are kept until you save; saving rewrites the whole file, so orders.csv (1.6 GB) is written again in full." The Omarchy look says it on one line in the warning colour: `[ ] editing on · changes wait for :w, which rewrites the whole file (orders.csv 1.6 gb)`.]{all}:look[: "Editing is on. Changes are kept until you save; saving rewrites the whole file, so orders.csv (1.6 GB) is written again in full."]{mac win linux}:look[, on one line in the warning colour: `[ ] editing on · changes wait for :w, which rewrites the whole file (orders.csv 1.6 gb)`.]{omarchy}
   A `.duckdb` file
   is never written again in full: its tables are changed in place
-  ([Edit a .duckdb file](/tabletist/editing-files/#edit-a-duckdb-file)),
+  ([Edit a .duckdb file](/editing-files/#edit-a-duckdb-file)),
   so with one the note adds :look["; .duckdb files are changed in place." (on Omarchy `; .duckdb files change in place`), and with only those it says "Editing is on. Changes are kept until you save; .duckdb files are changed in place, in a transaction." (`[ ] editing on · changes wait for :w; .duckdb files change in place, in a transaction`)]{all}:look["; .duckdb files are changed in place.", and with only those it says "Editing is on. Changes are kept until you save; .duckdb files are changed in place, in a transaction."]{mac win linux}:look[`; .duckdb files change in place`, and with only those it says `[ ] editing on · changes wait for :w; .duckdb files change in place, in a transaction`]{omarchy}.
   Agents can query
   the files, never change them, and cannot
@@ -466,7 +573,7 @@ connection. If the key really did change:
 
 1. Quit Tabletist. It reads the file when it starts and writes it when
    you trust a host, so an edit made while it runs can be lost.
-2. Open [`known_hosts.json`](/tabletist/files-and-command-line/)
+2. Open [`known_hosts.json`](/files-and-command-line/)
    and remove the server's entry from `hosts`. Keep the file valid JSON:
    the last entry has no comma after it.
 3. Start Tabletist and connect. It asks about the new key.
@@ -561,15 +668,15 @@ Tabletist's log.
 ## Agents
 
 What scripts and AI agents may do on a connection, through the
-[command line](/tabletist/command-line/) (or `tabletist mcp`, the
+[command line](/command-line/) (or `tabletist mcp`, the
 deprecated MCP server). Every
 connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
 production.
 **Read** lets them read it, in read-only transactions, while
 programmatic access is on. **Published queries** lets them run only the
-[queries you published](/tabletist/saved-queries/) on it: see
-[access levels](/tabletist/agents/#access-levels).
+[queries you published](/saved-queries/) on it: see
+[access levels](/agents/#access-levels).
 
 - In the picker, the **Agents** column says each connection's access, and
   its "…" menu changes it. Its **Tables, columns and limits…** opens the
@@ -621,7 +728,7 @@ programmatic access is on. **Published queries** lets them run only the
   changes until you save.
 
 The file keeps this in the connection's `[connections.agents]` table: see
-[The connections file](/tabletist/connections-file/).
+[The connections file](/connections-file/).
 
 ## Open read-only
 
@@ -643,7 +750,7 @@ environments. A Files connection's is ticked whatever its environment.
 Turn it off to edit. A change applies from the next time
 you connect. Where a new production connection's box starts is
 **New production connections open read-only** in
-[Settings](/tabletist/settings-window/).
+[Settings](/settings-window/).
 
 Production stays careful with the box off too:
 

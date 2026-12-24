@@ -6837,7 +6837,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist"
-version = "0.11.1"
+version = "2026.12.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6905,7 +6905,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-cli"
-version = "0.11.1"
+version = "2026.12.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -6921,7 +6921,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-core"
-version = "0.11.1"
+version = "2026.12.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6937,6 +6937,7 @@ dependencies = [
  "log",
  "notify 8.2.0",
  "num-bigint 0.4.8",
+ "percent-encoding",
  "rfd",
  "rusqlite",
  "secret-service",

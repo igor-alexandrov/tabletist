@@ -93,6 +93,8 @@ pub enum Action {
     Backend(Event),
     /// What a Redis window asks of its keys.
     Redis(ConnTabId, crate::keyspace::RedisAction),
+    /// What the Import connections dialog asks.
+    Import(crate::import::Action),
     /// Select a saved connection in the picker (`None` clears it).
     SelectConnection {
         tab: ConnTabId,
@@ -4352,6 +4354,8 @@ pub enum ProposalsRefused {
 #[derive(Debug)]
 pub enum Dialog {
     Connection(Box<ConnectionForm>),
+    /// Import connections from another client's file, and its review.
+    Import(Box<crate::import::Dialog>),
     Password(Box<PasswordPrompt>),
     HostKey(Box<HostKeyPrompt>),
     QuickOpen(Box<QuickOpen>),

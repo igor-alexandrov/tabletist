@@ -258,6 +258,8 @@ pub enum When {
     AgentAccess,
     /// The list of the groups a connection can go in, in the terminal look.
     GroupList,
+    /// The Import connections dialog.
+    Importing,
     /// The question about leaving with pending changes.
     Leaving,
     /// The question before a run that changes every row of a table.
@@ -519,6 +521,7 @@ commands! {
     PreviousConnection = "previous_connection",
     CancelConnecting = "cancel_connecting",
     NewConnection = "new_connection",
+    ImportConnections = "import_connections",
     EditConnection = "edit_connection",
     DuplicateConnection = "duplicate_connection",
     DeleteConnection = "delete_connection",
@@ -534,6 +537,7 @@ commands! {
     MoveInGroupList = "move_in_group_list",
     ChooseGroup = "choose_group",
     CloseGroupList = "close_group_list",
+    CloseImport = "close_import",
     // Navigation.
     FindObject = "find_object",
     FilterObjects = "filter_objects",
@@ -975,6 +979,7 @@ impl Command {
             C::PreviousConnection => info(msgid("Previous connection"), "", Window),
             C::CancelConnecting => info(msgid("Cancel connecting"), "", Window),
             C::NewConnection => info(msgid("New connection"), "New connection", Window),
+            C::ImportConnections => info(msgid("Import connections"), "Import connections", Window),
             C::EditConnection => info(msgid("Edit connection"), "Edit connection", Window),
             C::DuplicateConnection => info(
                 msgid("Duplicate connection"),
@@ -1012,6 +1017,7 @@ impl Command {
                 Prompts,
             ),
             C::CloseGroupList => info(msgid("Close the groups"), "", Prompts),
+            C::CloseImport => info(msgid("Close Import connections"), "", Prompts),
             C::FindObject => info(msgid("Find any object"), "Find any object", Navigation),
             C::FilterObjects => info(msgid("Filter the sidebar's objects"), "", Navigation),
             C::LeaveFilter => info(msgid("Leave the filter for the tree"), "", Navigation),
@@ -1835,6 +1841,13 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("cmd+n")]).any(),
             keys(&[k("n")]),
         ),
+        // Import connections from another client's file or PostgreSQL's.
+        bind(
+            C::ImportConnections,
+            CONNECTIONS,
+            keys(&[k("cmd+shift+i")]).any(),
+            keys(&[k("I")]),
+        ),
         bind(
             C::EditConnection,
             CONNECTIONS,
@@ -1902,6 +1915,7 @@ pub const BINDINGS: &[Binding] = {
         .when(When::GroupList),
         bind(C::ChooseGroup, PROMPT, NONE, keys(&[k("enter")])).when(When::GroupList),
         bind(C::CloseGroupList, PROMPT, NONE, keys(&[k("esc")])).when(When::GroupList),
+        bind(C::CloseImport, PROMPT, keys(&[k("esc")]), keys(&[k("esc")])).when(When::Importing),
         // Navigation.
         // Quick open, from anywhere in a connection's window. The Omarchy
         // `/` filters the sidebar's tree where it is.
@@ -5763,6 +5777,7 @@ mod tests {
             "Move between panes",
             "Switch tab",
             "New connection",
+            "Import connections",
             "Edit connection",
             "Duplicate connection",
             "Delete connection",
@@ -6132,6 +6147,10 @@ mod tests {
         assert_eq!(
             omarchy(Scope::Connections, "n"),
             command(Command::NewConnection)
+        );
+        assert_eq!(
+            omarchy(Scope::Connections, "I"),
+            command(Command::ImportConnections)
         );
         assert_eq!(omarchy(Scope::Grid, "d"), Waiting);
         assert_eq!(omarchy(Scope::Grid, "dd"), command(Command::DeleteRow));

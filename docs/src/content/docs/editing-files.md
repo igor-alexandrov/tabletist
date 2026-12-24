@@ -3,7 +3,7 @@ title: Editing files
 description: Edit the tables of a Files connection, what a save writes back to a CSV or other file, and editing a .duckdb file.
 ---
 
-For a worked example, [correct a quantity in a sample Parquet file](/tabletist/parquet-editor/).
+For a worked example, [correct a quantity in a sample Parquet file](/parquet-editor/).
 
 A Files connection opens read-only until you turn **Open read-only** off
 in its form. Then a file's table is edited like any other: change values,
@@ -94,7 +94,7 @@ nothing is written.
 A table with a primary key finds its rows by it, as a database's table
 does, and its page can be edited again right after a save. A row saved
 from another tab since you loaded it is a conflict, as on a database:
-see [When someone else changed the row](/tabletist/editing-data/#when-someone-else-changed-the-row). A table
+see [When someone else changed the row](/editing-data/#when-someone-else-changed-the-row). A table
 without one finds a row by DuckDB's `rowid`, its row's place in the
 file. A save that deletes rows moves those after them, and one that
 changes a list or a unique column puts that row last, so after every

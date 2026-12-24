@@ -6,17 +6,17 @@ description: Edit values in the grid, add, duplicate and delete rows, review the
 :::note
 Editing needs a writable connection. A connection with **Open read-only**
 ticked blocks every write, and that is the default for production.
-[Read about read-only connections](/tabletist/connections/#open-read-only).
+[Read about read-only connections](/connections/#open-read-only).
 :::
 
 Today you can change values in existing rows, add rows, duplicate a row
 and delete rows. Pasting rows is not built yet. The tables of a Files
 connection are edited the same way; what a save writes to the file is in
-[Editing files](/tabletist/editing-files/).
+[Editing files](/editing-files/).
 
 ## Change a value
 
-:look[Select a cell and press Enter or F2, double-click it, or simply start typing. Tab moves to the next cell and keeps your change. In the Omarchy look `i` edits the cell, and its other keys are [its own](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[Select a cell and press :key[Enter] or :key[F2], double-click it, or simply start typing. :key[Tab] moves to the next cell and keeps your change.]{mac win linux}:look[`i` edits the cell, and :key[Tab] moves to the next cell and keeps your change. The other keys are [the Omarchy look's own](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
+:look[Select a cell and press Enter or F2, double-click it, or simply start typing. Tab moves to the next cell and keeps your change. In the Omarchy look `i` edits the cell, and its other keys are [its own](/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[Select a cell and press :key[Enter] or :key[F2], double-click it, or simply start typing. :key[Tab] moves to the next cell and keeps your change.]{mac win linux}:look[`i` edits the cell, and :key[Tab] moves to the next cell and keeps your change. The other keys are [the Omarchy look's own](/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
 
 Switching to another app leaves the editor open with what you typed, and
 you go on typing when you are back.
@@ -66,11 +66,11 @@ Undo in the grid, with a rectangle still selected, takes back every
 pending change in it, not only the NULLs: each cell of a row that is not
 marked goes back to the value it loaded with, the cells Set NULL left
 alone too. A marked row it crosses is restored with the edits it had
-when it was marked, as [Delete a row](/tabletist/editing-data/#delete-a-row)
+when it was marked, as [Delete a row](/editing-data/#delete-a-row)
 says. It does not ask first.
 :::
 
-:look[The Omarchy look uses vim keys for these. They are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[`x` sets the value to NULL and `D` to the column's DEFAULT, :key[Space] flips a boolean, `u` puts the cell back as it was, and :key[Ctrl+C] leaves the editor without the change. The rest are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
+:look[The Omarchy look uses vim keys for these. They are in [Keyboard shortcuts](/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[`x` sets the value to NULL and `D` to the column's DEFAULT, :key[Space] flips a boolean, `u` puts the cell back as it was, and :key[Ctrl+C] leaves the editor without the change. The rest are in [Keyboard shortcuts](/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
 
 What you type is checked against the column's type before anything is
 sent: numbers and their ranges, booleans, enum values, the maximum length,
@@ -109,7 +109,7 @@ You can type:
 
 A day counted from today is stored as the day it is, never as the word:
 the line says it, `Fri 30 Oct 2026 · in 6 days`. Today is the one of the
-zone of [Time zone for timestamptz](/tabletist/settings-window/),
+zone of [Time zone for timestamptz](/settings-window/),
 except in a MySQL `TIMESTAMP`, which counts its days in its session's
 zone. A month moved past its end stops at the last day:
 31 January and `+1m` is 28 February. A day alone in a timestamp is its
@@ -149,7 +149,7 @@ would: what the line says is still what is stored.
 #### Zones
 
 A PostgreSQL `timestamptz` is shown, and opens to be edited, in the zone
-of [Time zone for timestamptz](/tabletist/settings-window/),
+of [Time zone for timestamptz](/settings-window/),
 and is sent with that zone's offset. One typed with another offset is the
 same moment, sent as that zone shows it. Typing back the same moment, in
 any zone, changes nothing.
@@ -236,7 +236,7 @@ after. Review SQL shows the keyword as it is sent.
 - In a new row, a cell you leave alone is its default already, so
   `DEFAULT` there takes the value out again.
 
-<a class="shot" href="/tabletist/assets/images/macos-edit-pending.webp"><img src="/tabletist/assets/images/macos-edit-pending.webp" alt="The grid with three changed cells, one of them red because its column does not take the text, and the bar of pending changes under it" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-edit-pending.webp"><img src="/assets/images/macos-edit-pending.webp" alt="The grid with three changed cells, one of them red because its column does not take the text, and the bar of pending changes under it" width="2560" height="1600" loading="lazy"></a>
 
 ### Foreign keys
 
@@ -296,11 +296,11 @@ The list is searched again by the new label at once, and its foot says
 table's: every foreign key that points at it uses it. It is kept for that
 saved connection (on PostgreSQL, for the database the tab is on), in
 `labels.json` among
-[the app's files](/tabletist/files-and-command-line/) on this
+[the app's files](/files-and-command-line/) on this
 computer. Nothing is written to the database.
 
 The same choice can be made with no cell open, in the table's
-[Structure view](/tabletist/browsing-data/#structure). On a
+[Structure view](/browsing-data/#structure). On a
 read-only connection, where no cell opens, that is where it is made.
 
 When a column you chose is renamed or dropped, the label goes back to
@@ -330,7 +330,7 @@ appears with what you can do with them.
   statements a save will run.
   **Copy SQL** in that panel copies them.
 
-<a class="shot" href="/tabletist/assets/images/macos-edit-review.webp"><img src="/tabletist/assets/images/macos-edit-review.webp" alt="Review SQL open above the bar, showing the statement a save will run and the conditions it runs under" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-edit-review.webp"><img src="/assets/images/macos-edit-review.webp" alt="Review SQL open above the bar, showing the statement a save will run and the conditions it runs under" width="2560" height="1600" loading="lazy"></a>
 
 Where the window leaves the bar little room, it says less, and
 **Discard all** and **Review SQL** move into the **…** menu beside
@@ -344,7 +344,7 @@ another page of the table (refreshing, paging, sorting, filtering,
 retrying), or following a foreign key into it. You can discard them or
 stay, and save them first where one table holds them. With
 **Ask before closing with unsaved edits** off in
-[Settings](/tabletist/settings-window/),
+[Settings](/settings-window/),
 nothing is asked and the changes are discarded, except while a dialog is
 open, such as a production save's confirmation. While a save runs, these
 do nothing until it ends, and closing the window asks either way.
@@ -353,7 +353,7 @@ do nothing until it ends, and closing the window asks either way.
 A save to a production connection asks first, with every statement on
 screen.
 
-<a class="shot" href="/tabletist/assets/images/macos-edit-production.webp"><img src="/tabletist/assets/images/macos-edit-production.webp" alt="The question before a save to production, with the statement it will run and a red Save to production button" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-edit-production.webp"><img src="/assets/images/macos-edit-production.webp" alt="The question before a save to production, with the statement it will run and a red Save to production button" width="2560" height="1600" loading="lazy"></a>
 
 ## Add a row
 
@@ -532,7 +532,7 @@ why.
 ## Changes programs propose
 
 A coding agent or a script never edits a table. Where you let it, it
-can [propose a change](/tabletist/proposed-changes/) instead: Tabletist
+can [propose a change](/proposed-changes/) instead: Tabletist
 shows you the rows before and after, the statement as it was sent and
 what will run, and writes it only when you tick the box and click
 **Approve and save**. If a row changed since, it writes nothing, as
@@ -551,7 +551,7 @@ yours. Then you choose:
 - **Use server values** drops your change to that row.
 - **Overwrite** writes your values over the server's.
 
-<a class="shot" href="/tabletist/assets/images/macos-edit-conflict.webp"><img src="/tabletist/assets/images/macos-edit-conflict.webp" alt="The question about a row that changed on the server: what was loaded, what the server holds now and your values, side by side" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-edit-conflict.webp"><img src="/assets/images/macos-edit-conflict.webp" alt="The question about a row that changed on the server: what was loaded, what the server holds now and your values, side by side" width="2560" height="1600" loading="lazy"></a>
 
 If someone deleted the row, there is nothing to reload or overwrite:
 **Discard my changes** drops your change, and :key[Esc] leaves it pending.
@@ -562,7 +562,7 @@ A cell that cannot be edited says why when you try. The common reasons:
 
 - The connection opens read-only.
 - The file is an Excel file, or its table is an attached connection's
-  (see [Editing files](/tabletist/editing-files/)).
+  (see [Editing files](/editing-files/)).
 - The object is a view.
 - The table has no primary key or unique index, so a row cannot be
   targeted safely.

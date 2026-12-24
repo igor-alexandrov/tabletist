@@ -37,7 +37,7 @@ nothing while a dialog is open.
 
 :::look{omarchy}
 **Settings › Keyboard** changes the keys in the Omarchy look too, with
-keys of its own: [Settings › Keyboard](/tabletist/keyboard-shortcuts/#settings--keyboard)
+keys of its own: [Settings › Keyboard](/keyboard-shortcuts/#settings--keyboard)
 in the Omarchy look's keys lists them.
 :::
 
@@ -70,7 +70,7 @@ still change them. The cheat sheet marks them too.
 
 Some keys cannot be changed: they are dimmed. The keys you change are kept
 in `settings.toml`, in
-[tables of their own](/tabletist/settings-file/#the-keys).
+[tables of their own](/settings-file/#the-keys).
 ::::
 
 ::::look{mac win linux all}
@@ -91,6 +91,7 @@ In the picker:
 | Arrows, Enter | Pick a connection. :key[Mod+Up] and :key[Mod+Down] go to the first and the last |
 | Shift+Enter | Open one more window of it |
 | Mod+N | New connection |
+| Mod+Shift+I | Import connections from another app's file |
 | Mod+E | Edit |
 | Mod+D | Duplicate |
 | Mod+Backspace | Delete, once you say so. :key[Esc] keeps the connection |
@@ -117,16 +118,16 @@ In the connection dialog:
 
 | Keys | Do |
 | --- | --- |
-| Mod+P | Quick open:look[ (Ctrl+P in the Omarchy look too)]{all}. In it, :key[Up] and :key[Down] move, :key[Enter] opens, :key[Tab] searches every open connection and :key[Esc] closes. :look[On macOS and Windows, ]{all}:key[Alt+Enter] opens a SQL editor reading the rows, and `>` typed first lists the commands alone (and, with a word after it, the settings). :key[Mod+Shift+E] ([Export](/tabletist/browsing-data/#exporting):look[, Ctrl+E in the Omarchy look]{all}) opens the table or view picked, with the export over it |
-| Mod+Shift+' | Move the keyboard to the newest [export's toast](/tabletist/browsing-data/#exporting). :key[Tab] and :key[Shift+Tab] go round every toast's buttons, :key[Esc] gives the keyboard back.:look[ The Omarchy look has no such key: its status line has no buttons]{all} |
+| Mod+P | Quick open:look[ (Ctrl+P in the Omarchy look too)]{all}. In it, :key[Up] and :key[Down] move, :key[Enter] opens, :key[Tab] searches every open connection and :key[Esc] closes. :look[On macOS and Windows, ]{all}:key[Alt+Enter] opens a SQL editor reading the rows, and `>` typed first lists the commands alone (and, with a word after it, the settings). :key[Mod+Shift+E] ([Export](/browsing-data/#exporting):look[, Ctrl+E in the Omarchy look]{all}) opens the table or view picked, with the export over it |
+| Mod+Shift+' | Move the keyboard to the newest [export's toast](/browsing-data/#exporting). :key[Tab] and :key[Shift+Tab] go round every toast's buttons, :key[Esc] gives the keyboard back.:look[ The Omarchy look has no such key: its status line has no buttons]{all} |
 | Mod+B | Show or hide the sidebar |
 | Mod+Alt+A | Show the Agents tab |
-| Mod+Alt+Shift+A | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
-| Mod+Alt+Shift+P | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
+| Mod+Alt+Shift+A | [Review programmatic access](/agents/#review-programmatic-access) |
+| Mod+Alt+Shift+P | Show the [changes programs proposed](/proposed-changes/#review-a-proposal) |
 | Space | In a proposed change's review: tick the box, approve or reject, whichever has the keyboard. Enter presses none of them |
-| Mod+Y | Show the [History tab](/tabletist/sql-editor/#history). Not while you type in a text field, where it is redo |
+| Mod+Y | Show the [History tab](/sql-editor/#history). Not while you type in a text field, where it is redo |
 | Mod+W | Close the tab |
-| Mod+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
+| Mod+Shift+T | [Reopen the last closed tab](/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Mod+Shift+[ and ] | Previous and next tab |
 | F6, Shift+F6 | Next and previous part of the window |
 | Mod+, | Settings |
@@ -154,13 +155,13 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Mod+Left, Mod+Right | First and last column |
 | Mod+Alt+Left and Right | Previous and next page |
 | Mod+F | Filter bar |
-| Mod+Shift+F | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value) |
+| Mod+Shift+F | [Filter by the cell's value](/browsing-data/#filter-by-a-cells-value) |
 | Mod+Alt+F | Filter out the cell's value |
 | Mod+R | Reload |
 | Mod+. | Cancel the running query |
 | Mod+I | Open the row panel, with the keyboard on its fields. :key[Esc] goes back to the rows |
 | Mod+Shift+R | Show or hide the row panel |
-| Mod+Alt+R | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. The arrows move in the list, :key[Enter] opens the rows, :key[Esc] goes back |
+| Mod+Alt+R | Show [what points at the row](/browsing-data/#what-points-at-a-row) in the row panel. The arrows move in the list, :key[Enter] opens the rows, :key[Esc] goes back |
 | Mod+C | Copy the selection, or the cell |
 | Mod+Shift+C | Copy the selected rows |
 | :key[Ctrl+Cmd+1, 2, 3]{win="Alt+1, 2, 3"} | Show the rows, the structure, the DDL |
@@ -172,12 +173,12 @@ On a JSON field of the row panel, Right goes into its tree. There:
 | Up, Down, Home, End | Move by line, the closing `}` and `]` lines too |
 | Right | Open a folded node, or go to an open one's first child |
 | Left | Fold an open node, or go up to its parent. On the folded root, back to the field |
-| Mod+C | [Copy the line's value](/tabletist/browsing-data/#the-row-panel) |
+| Mod+C | [Copy the line's value](/browsing-data/#the-row-panel) |
 | :key[Cmd+Alt+C]{win="Ctrl+Shift+C"} | Copy the line's path |
 | Shift+F10 | Open the line's menu |
 | Esc | Back to the field |
 
-In a table's [Structure view](/tabletist/browsing-data/#structure):
+In a table's [Structure view](/browsing-data/#structure):
 
 | Keys | Do |
 | --- | --- |
@@ -188,14 +189,14 @@ In a table's [Structure view](/tabletist/browsing-data/#structure):
 The last two work with the keyboard on the view's columns: click a
 column's line, or come to them with :key[Tab] or :key[F6].
 
-In a table's [DDL view](/tabletist/browsing-data/#ddl):
+In a table's [DDL view](/browsing-data/#ddl):
 
 | Keys | Do |
 | --- | --- |
 | Mod+Shift+C | Copy the DDL: the selected text, or all of it |
 | Alt+Enter | Open the DDL in a new SQL editor |
 
-In a [Redis](/tabletist/connections/#redis) window:
+In a [Redis](/connections/#redis) window:
 
 | Keys | Do |
 | --- | --- |
@@ -210,27 +211,27 @@ In a [Redis](/tabletist/connections/#redis) window:
 
 :::look{all}
 These are the keys of the macOS and Windows looks and of Linux's classic
-look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).
+look. The Omarchy look has [its own](/keyboard-shortcuts/#editing-in-the-omarchy-look).
 :::
 
 | Keys | Do |
 | --- | --- |
 | Enter, F2 | Edit the cell. Typing on a selected cell starts an edit too, and so does a double-click |
-| Mod+N | [Add a row](/tabletist/editing-data/#add-a-row), at the top of the grid, while a table's rows are in front |
+| Mod+N | [Add a row](/editing-data/#add-a-row), at the top of the grid, while a table's rows are in front |
 | Down | On the table's last row, on its last page: add a row below it |
-| Mod+D | [Duplicate the selected rows](/tabletist/editing-data/#duplicate-a-row), as new rows at the top of the grid |
-| Backspace, Delete | [Delete the row](/tabletist/editing-data/#delete-a-row): mark it for deletion, or restore a marked row. A new row that is not saved yet is dropped |
-| Shift+arrows | [Select cells](/tabletist/browsing-data/#selecting) from the selected one. :key[Shift] with a click, or a drag, selects through to the clicked cell. :key[Backspace] then [deletes their rows](/tabletist/editing-data/#delete-a-row) |
+| Mod+D | [Duplicate the selected rows](/editing-data/#duplicate-a-row), as new rows at the top of the grid |
+| Backspace, Delete | [Delete the row](/editing-data/#delete-a-row): mark it for deletion, or restore a marked row. A new row that is not saved yet is dropped |
+| Shift+arrows | [Select cells](/browsing-data/#selecting) from the selected one. :key[Shift] with a click, or a drag, selects through to the clicked cell. :key[Backspace] then [deletes their rows](/editing-data/#delete-a-row) |
 | Click a row's number | Select the row. Shift-click selects through to another, :look[Mod-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win linux} adds or takes out one |
 | Shift+Space | Select the rows of the selected cells |
 | Mod+A | Select every row loaded |
 | Mod+C, Mod+Shift+C | Copy the selection as tab-separated values, or its rows whole. One cell is copied as it is |
-| Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the selection in CSV (C), TSV (T), JSON (J), Markdown (M), SQL INSERT (S), or its column names (N). :key[Up] and :key[Down] move, :key[Enter] picks, :key[Esc] closes |
-| Mod+Shift+E | [Export](/tabletist/browsing-data/#exporting) the table in front, the one selected in the sidebar, or [a SQL editor's result](/tabletist/browsing-data/#exporting-a-sql-result); on the row panel, its row alone. In the sheet :key[Enter] exports, :key[Esc] closes, and :key[Alt+Up] and :key[Alt+Down] move a chosen column |
+| Mod+Alt+C | [Copy as](/browsing-data/#copying): the selection in CSV (C), TSV (T), JSON (J), Markdown (M), SQL INSERT (S), or its column names (N). :key[Up] and :key[Down] move, :key[Enter] picks, :key[Esc] closes |
+| Mod+Shift+E | [Export](/browsing-data/#exporting) the table in front, the one selected in the sidebar, or [a SQL editor's result](/browsing-data/#exporting-a-sql-result); on the row panel, its row alone. In the sheet :key[Enter] exports, :key[Esc] closes, and :key[Alt+Up] and :key[Alt+Down] move a chosen column |
 | Enter, Tab, Shift+Tab | Keep the edit and move down, right or left |
 | Alt+Enter | Open the large editor. In it, :key[Mod+Enter] applies and :key[Esc] cancels |
 | Esc | Cancel the edit |
-| Mod+L | In a foreign key cell's list: [choose the column that labels it](/tabletist/editing-data/#the-label-column). In the chooser, :key[Up] and :key[Down] move, :key[Enter] chooses and :key[Esc] closes |
+| Mod+L | In a foreign key cell's list: [choose the column that labels it](/editing-data/#the-label-column). In the chooser, :key[Up] and :key[Down] move, :key[Enter] chooses and :key[Esc] closes |
 | Mod+Backspace | Set NULL |
 | Mod+' | Set DEFAULT, where the column has a default |
 | Space | Flip a boolean cell: true, false, NULL |
@@ -248,35 +249,35 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+T | New SQL editor |
 | Mod+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Mod+Shift+Enter | Run all |
-| Mod+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Mod+E | [Explain](/sql-editor/#plans) the statement at the cursor, in the mode picked last |
 | Mod+Alt+E | Explain analyze the statement at the cursor: run it, measure it, roll it back |
 | Up, Down; Enter; Esc | In the Explain menu, which the Explain button's ▾ opens: move; run the highlighted mode; close |
 | Enter; Esc | When Explain analyze asks before running a statement that writes: run and roll back (explain without running, where that is all it offers); cancel |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
-| Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
+| Mod+K | [Ask](/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
 | Mod+G | In Ask's line: What is sent? |
-| Mod+Shift+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
-| Mod+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
-| Mod+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
+| Mod+Shift+S | [Save as query](/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Mod+Alt+Enter | In a saved query's tab: [run it](/saved-queries/#run-a-saved-query) from its form |
+| Mod+Alt+P | In a saved query's tab: [publish it](/saved-queries/#publish), or review its changes |
 | Up, Down; Enter; Esc | In the list of Ask's **+ table**: move; add the highlighted table; close |
-| Up, Down; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
+| Up, Down; Enter; Esc | When [the assistant asks](/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
-| Mod+K | With a suggested block showing: [refine it](/tabletist/sql-editor/#ask) |
+| Mod+K | With a suggested block showing: [refine it](/sql-editor/#ask) |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
 | Mod+Shift+M | Switch between read-only and read-write runs |
-| Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the cells picked in the result, in a format |
-| Mod+Shift+E | [Export the result](/tabletist/browsing-data/#exporting-a-sql-result), from the script or its rows. With a selection it starts on the selected rows |
+| Mod+Alt+C | [Copy as](/browsing-data/#copying): the cells picked in the result, in a format |
+| Mod+Shift+E | [Export the result](/browsing-data/#exporting-a-sql-result), from the script or its rows. With a selection it starts on the selected rows |
 | Mod+Alt+Down, Mod+Alt+Up | Put the cursor where the last run's error is, while the script is the one that ran |
 | Ctrl+Space, Mod+I | Complete |
 | Up, Down | Move in the completion list |
 | Tab | Accept the completion |
-| Enter | Accept the completion, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
+| Enter | Accept the completion, except when it stays a line break: [the SQL editor guide says when](/sql-editor/#completion) |
 | Esc | Close the completion list |
-| Ctrl+[ | With [vim keybindings](/tabletist/sql-editor/#vim): as :key[Esc] |
+| Ctrl+[ | With [vim keybindings](/sql-editor/#vim): as :key[Esc] |
 | Ctrl+R | With vim keybindings, in normal mode: redo |
 
-On an `EXPLAIN` [plan](/tabletist/sql-editor/#plans) in Results:
+On an `EXPLAIN` [plan](/sql-editor/#plans) in Results:
 
 | Keys | Do |
 | --- | --- |
@@ -287,7 +288,7 @@ On an `EXPLAIN` [plan](/tabletist/sql-editor/#plans) in Results:
 | :key[Ctrl+Cmd+2]{win="Alt+2"} | Show the plan as PostgreSQL wrote it (Raw) |
 | Mod+C | Copy the plan: all of it, or the selected text in Raw |
 
-In the [History tab](/tabletist/sql-editor/#history):
+In the [History tab](/sql-editor/#history):
 
 | Keys | Do |
 | --- | --- |
@@ -326,7 +327,7 @@ second Esc gives the keyboard back.
 | Ctrl+Shift+1 to 9, Ctrl+Tab, Ctrl+Shift+Tab | Switch connection |
 | Ctrl+Shift+W | Close the connection |
 | Ctrl+T | New SQL editor |
-| Ctrl+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
+| Ctrl+Shift+T | [Reopen the last closed tab](/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Ctrl+Shift+D | Switch database, where the server has another. In its menu Ctrl+Enter opens the database in a new window instead |
 | Alt+1 to 9 | Go to that tab |
 | Ctrl+Shift+[ and ] | Previous and next tab |
@@ -339,13 +340,13 @@ second Esc gives the keyboard back.
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger and smaller text, or back to 13: the whole window, under a dialog too |
 | `:agents` | Show the Agents tab |
 | `:agents log` | Show the Agents tab's log |
-| `:review` | [Review programmatic access](/tabletist/agents/#review-programmatic-access) |
-| `:proposals` | Show the [changes programs proposed](/tabletist/proposed-changes/#review-a-proposal) |
-| `:history` | Show the [History tab](/tabletist/sql-editor/#history) |
+| `:review` | [Review programmatic access](/agents/#review-programmatic-access) |
+| `:proposals` | Show the [changes programs proposed](/proposed-changes/#review-a-proposal) |
+| `:history` | Show the [History tab](/sql-editor/#history) |
 | `:history clear` | Clear this connection's history, once you answer `y` |
 | `:keys default` | Open every key in force in your editor, as `settings.toml` spells them, commented: a file to copy lines from, written again each time and never read |
 | `:keys cheatsheet` | Save the keys in force as a Markdown cheat sheet, where you say |
-| `:set calendar`, `:set nocalendar` | Show or hide the [calendar](/tabletist/editing-data/#the-calendar) under a date's editor, saved as its switch in Settings is |
+| `:set calendar`, `:set nocalendar` | Show or hide the [calendar](/editing-data/#the-calendar) under a date's editor, saved as its switch in Settings is |
 | `:update` | Show Settings › Updates, and check for a newer version there. Where Tabletist can install it, the footer asks `install <version> and restart?`: `y` downloads it and, once it is ready, restarts as Restart now does: with work open, the block lists the work, and `U` restarts when it is done; `n`, `N` or Esc does not |
 | `?` | The list of keys. Type to filter it by name, group or keys (`ctrl+r`), or press keys with Ctrl or Alt held to list the commands they are keys of. Esc clears the filter, then closes |
 
@@ -362,7 +363,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `Enter` | Open the one picked, or show its tab where it has one |
 | `1` to `9` | With nothing typed: open that recent. Once you type, digits are typed |
 | `Tab` | Search every open connection, or this one again |
-| `Ctrl+E` | [Export](/tabletist/browsing-data/#exporting) the table or view picked: it opens, with the export's float over it |
+| `Ctrl+E` | [Export](/browsing-data/#exporting) the table or view picked: it opens, with the export's float over it |
 | `Esc` | Close |
 
 ### The picker
@@ -373,6 +374,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | Enter | Connect, or show the connection if it is open already |
 | Shift+Enter | Open one more window of it |
 | `n` | New connection |
+| `I` | Import connections from another app's file |
 | `e` | Edit |
 | `yy` then `p` | Duplicate |
 | `dd` | Delete, once you say so: `y` deletes it, `n` or Esc keeps it |
@@ -383,7 +385,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `a` | What agents may do on the connection: `j` `k`, Enter to set it, `t` for its Agents tab, Esc |
 | Esc | Cancel connecting |
 
-<a class="shot" href="/tabletist/assets/images/omarchy-connections.webp"><img src="/tabletist/assets/images/omarchy-connections.webp" alt="The connection picker in the Omarchy look, with its keys along the bottom" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-connections.webp"><img src="/assets/images/omarchy-connections.webp" alt="The connection picker in the Omarchy look, with its keys along the bottom" width="2560" height="1600" loading="lazy"></a>
 
 ### The connection form
 
@@ -405,7 +407,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `t`, `e`, `s` | A Files connection's partial Test: read the column of the value that could not be read as text, read that value as empty, or skip the file. Each is saved as an override under reading csv, and the Test runs again |
 | Esc | Cancel. In new group…'s field: back to the list of groups |
 
-<a class="shot" href="/tabletist/assets/images/omarchy-connection-edit.webp"><img src="/tabletist/assets/images/omarchy-connection-edit.webp" alt="The connection form in the Omarchy look, for a production database behind an SSH tunnel" width="2200" height="2032" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-connection-edit.webp"><img src="/assets/images/omarchy-connection-edit.webp" alt="The connection form in the Omarchy look, for a production database behind an SSH tunnel" width="2200" height="2032" loading="lazy"></a>
 
 ### The sidebar
 
@@ -420,7 +422,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `t` | Switch between tree and flat. The connection keeps its choice; Settings › Appearance sets the default |
 | `R` | Reload the list |
 | `ga` | Show the Agents tab |
-| `E` | [Export](/tabletist/browsing-data/#exporting) the table under the cursor: it opens, with the export's float over it |
+| `E` | [Export](/browsing-data/#exporting) the table under the cursor: it opens, with the export's float over it |
 | Right-click | A table's or view's menu: open, structure, ddl, copy name, export… |
 | Ctrl+B | Hide the sidebar |
 
@@ -459,7 +461,7 @@ lights, and Ctrl+H puts it back.
 | `1` to `9` | Open that row |
 | `/` | Search the tables and views; type to filter |
 | `t` | New SQL editor |
-| `u` | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab) |
+| `u` | [Reopen the last closed tab](/sql-editor/#reopen-a-closed-tab) |
 | `d` | Switch database, where the server has another |
 | `e` | Edit the connection |
 | `a` | Show the Agents tab |
@@ -482,9 +484,9 @@ With the search open, the matches replace the start lists:
 | Ctrl+Alt+Left and Right | Previous and next page |
 | `/` | Filter with a WHERE line |
 | Ctrl+F | Filter bar |
-| `gf`, `gF` | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value), or filter it out |
+| `gf`, `gF` | [Filter by the cell's value](/browsing-data/#filter-by-a-cells-value), or filter it out |
 | `gd` | Follow the selected foreign key. On a row whose delete a foreign key refused, open the rows that hold it |
-| `gr` | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. `j`, `k` and the arrows move in the list, Enter opens the rows, Esc goes back |
+| `gr` | Show [what points at the row](/browsing-data/#what-points-at-a-row) in the row panel. `j`, `k` and the arrows move in the list, Enter opens the rows, Esc goes back |
 | `ga` | Show the Agents tab |
 | `v` then `y` | Copy the cell |
 | `R` | Reload |
@@ -492,7 +494,7 @@ With the search open, the matches replace the start lists:
 | `r`, `s`, `S` | Show the rows, the structure or the DDL, from any of them |
 | `t`, `e`, `x` | A Files table whose file could not be read, while its banner shows: read the column of the value as text, read that value as empty, or skip the file. Each is saved as an override under reading csv, and the connection opens again with it; skipping closes the table. `s` still shows the structure |
 | `:ddl` | The DDL view of the table under the sidebar's cursor (with the keyboard in the sidebar), or else of the table in front |
-| `E`, `:export` | [Export](/tabletist/browsing-data/#exporting) the table: the float. With a selection it starts on the selected rows, and a block on its columns. Tab moves, Space or Enter chooses, Enter on the save to line exports, Ctrl+R shows the SQL it runs, Esc closes. On the save to line, the names of its folder that start with what you typed are listed: Ctrl+N and Ctrl+P move, Enter takes one, Esc closes the list. Ctrl+O picks the file in the desktop's save dialog. In its column list Space includes, `K` and `J` move, `a` takes all and `n` none. After a failure `:export` does what its line offers: tries again, shows the SQL after a timeout, the float for another name, or the float on a file when the clipboard could not take the rows. A right-click on the rows offers export selection… too |
+| `E`, `:export` | [Export](/browsing-data/#exporting) the table: the float. With a selection it starts on the selected rows, and a block on its columns. Tab moves, Space or Enter chooses, Enter on the save to line exports, Ctrl+R shows the SQL it runs, Esc closes. On the save to line, the names of its folder that start with what you typed are listed: Ctrl+N and Ctrl+P move, Enter takes one, Esc closes the list. Ctrl+O picks the file in the desktop's save dialog. In its column list Space includes, `K` and `J` move, `a` takes all and `n` none. After a failure `:export` does what its line offers: tries again, shows the SQL after a timeout, the float for another name, or the float on a file when the clipboard could not take the rows. A right-click on the rows offers export selection… too |
 | `:export json` | The float, in that format: `csv`, `tsv`, `json`, `jsonl`, `sql` or `md` |
 | `:w ~/Downloads/reviews.csv` | Export the table now, in the format of the ending, with its filter and sort. A name without a folder goes to your downloads folder. `:w!` replaces a file that is there |
 | `:export cancel` | Stop the running export: nothing is saved. With two or more running, a list of them: a digit, or Ctrl+N and Ctrl+P then Enter, cancels the one picked, Esc closes it |
@@ -539,14 +541,14 @@ Ctrl+L brings the keyboard to its columns, as it does to the rows.
 
 The label is the column that the table's rows are read by in the list of a
 foreign key that points at it:
-[Editing data](/tabletist/editing-data/#the-label-column) says
+[Editing data](/editing-data/#the-label-column) says
 what it does. A key or a column of bytes is not taken, and the status line
 says why.
 
 ### The DDL view
 
 `S` (or `ddl` in a table's header) shows its definition as text, as
-[Browsing data](/tabletist/browsing-data/#ddl) says: read-only,
+[Browsing data](/browsing-data/#ddl) says: read-only,
 with line numbers. The header says where it comes from and from which
 server, and the outline beside the text lists its parts with how much each
 holds, the part the cursor is in marked. Click a part to go to it.
@@ -577,7 +579,7 @@ cursor is on.
 | `za` | Fold the documents in it |
 | `l` | On a JSON field, go into its tree: there `j` `k` move by line, `gg` `G` go to the first and last, `h` `l` fold or go up and in, `za` folds the line's node, `yy` copies the line's value and `yp` its path, and Esc goes back to the field |
 | `cc`, `x`, `D`, `u` | Work on the field as they do on its cell |
-| `E` | [Export](/tabletist/browsing-data/#exporting) the panel's row alone: the float |
+| `E` | [Export](/browsing-data/#exporting) the panel's row alone: the float |
 | Ctrl+H | Back to the grid, on that field's cell |
 | Esc | From its fields, back to the rows. From the rows, close it |
 
@@ -595,7 +597,7 @@ cursor is on.
 | `v`, Ctrl+V | Start a selection of cells, or a block, on the cursor's cell. The moves stretch it. The status line reads `-- VISUAL --` or `-- VISUAL BLOCK --` and its size |
 | `V` | Start a selection of rows on the cursor's row. `j`, `k` and the other moves extend it. The status line reads `-- VISUAL LINE --` and counts its rows |
 | `y` | In a selection: copy it, with tabs between the values, and leave it |
-| `gy` | [Copy as](/tabletist/browsing-data/#copying): the selection, or the cursor's row, in a format. One letter picks: `c` csv, `t` tsv, `j` json, `m` markdown, `s` sql insert, `n` column names. Ctrl+N and Ctrl+P move, Enter picks, Esc closes. In the row panel it copies the row, but not a new one. A selection past the clipboard's limit copies nothing: the line ends `E export`, the selection stays, and `E` opens the float on it in that format, to a file |
+| `gy` | [Copy as](/browsing-data/#copying): the selection, or the cursor's row, in a format. One letter picks: `c` csv, `t` tsv, `j` json, `m` markdown, `s` sql insert, `n` column names. Ctrl+N and Ctrl+P move, Enter picks, Esc closes. In the row panel it copies the row, but not a new one. A selection past the clipboard's limit copies nothing: the line ends `E export`, the selection stays, and `E` opens the float on it in that format, to a file |
 | `d` | In a selection of rows: delete its rows, or restore them where all are marked. New rows among them are dropped |
 | Esc, or the key that started it | Leave the selection |
 | Enter, Tab, Shift+Tab | Keep the edit and move down, right or left |
@@ -624,7 +626,7 @@ On a table, `:w`, `:e!` and `:diff` act on the pending changes. The `:`
 prompt's other commands are in the tables of
 [The Omarchy look](#the-omarchy-look), each with where it works.
 
-<a class="shot" href="/tabletist/assets/images/omarchy-edit-review.webp"><img src="/tabletist/assets/images/omarchy-edit-review.webp" alt="The :diff panel above the status line, showing the statement a save will run" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-edit-review.webp"><img src="/assets/images/omarchy-edit-review.webp" alt="The :diff panel above the status line, showing the statement a save will run" width="2560" height="1600" loading="lazy"></a>
 
 A save can ask you something first. Each question has its own keys:
 
@@ -635,7 +637,7 @@ A save can ask you something first. Each question has its own keys:
 | A row that was deleted on the server | `d` discard my changes, `k` or Esc keep them pending |
 | Leaving with pending changes | `w` write, `d` discard, Esc stay |
 
-<a class="shot" href="/tabletist/assets/images/omarchy-edit-conflict.webp"><img src="/tabletist/assets/images/omarchy-edit-conflict.webp" alt="The conflict box in the Omarchy look, with a letter for each answer" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-edit-conflict.webp"><img src="/assets/images/omarchy-edit-conflict.webp" alt="The conflict box in the Omarchy look, with a letter for each answer" width="2560" height="1600" loading="lazy"></a>
 
 ### The SQL editor
 
@@ -643,34 +645,34 @@ A save can ask you something first. Each question has its own keys:
 | --- | --- |
 | Ctrl+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Ctrl+Shift+Enter | Run all |
-| Ctrl+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Ctrl+E | [Explain](/sql-editor/#plans) the statement at the cursor, in the mode picked last |
 | Ctrl+Shift+E | Open the Explain menu. The status line says MENU while it is open |
 | `j` `k`; Enter; Esc | In the Explain menu: move; run the highlighted mode; close |
 | Enter; `e`; Esc | When Explain analyze asks before running a statement that writes, and the status line says ASK: run and roll back (explain without running, where that is all it offers); explain without running; cancel |
 | Ctrl+C | Cancel the run, while one runs. With none running it copies |
 | Esc, Ctrl+[ | In insert mode, normal mode. In normal mode, leave the editor: the letters below are read from then on |
 | Ctrl+R | In normal mode: redo |
-| vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL editor guide](/tabletist/sql-editor/#vim) lists them |
+| vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL editor guide](/sql-editor/#vim) lists them |
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
-| Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes. With a suggested block showing, the `refine>` line refines it |
-| Ctrl+G | In the `ask>` line: what is sent, under it. There `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings, `n` turns [your descriptions and published queries](/tabletist/sql-editor/#your-descriptions-and-published-queries) on or off for the connection, and Esc goes back to the line |
-| Ctrl+Alt+S | [Save as query](/tabletist/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
-| Ctrl+Alt+Enter | In a saved query's tab: [run it](/tabletist/saved-queries/#run-a-saved-query) from its form |
-| Ctrl+Alt+P | In a saved query's tab: [publish it](/tabletist/saved-queries/#publish), or review its changes |
-| `j` `k`; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
+| Ctrl+K | With the keyboard in the script: [Ask](/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes. With a suggested block showing, the `refine>` line refines it |
+| Ctrl+G | In the `ask>` line: what is sent, under it. There `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings, `n` turns [your descriptions and published queries](/sql-editor/#your-descriptions-and-published-queries) on or off for the connection, and Esc goes back to the line |
+| Ctrl+Alt+S | [Save as query](/saved-queries/#save-a-query): the statement at the cursor. In a saved query's tab, save it |
+| Ctrl+Alt+Enter | In a saved query's tab: [run it](/saved-queries/#run-a-saved-query) from its form |
+| Ctrl+Alt+P | In a saved query's tab: [publish it](/saved-queries/#publish), or review its changes |
+| `j` `k`; Enter; Esc | When [the assistant asks](/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Ctrl+N, Ctrl+P; Enter; Esc | In the `add table>` list: move; add the highlighted table; back to what is sent |
 | Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |
 | Tab, Shift+Tab | Indent, outdent, in the text: at the cursor, or every line of the selection |
 | `:ro`, `:rw` | Read-only and read-write runs, from normal mode or with the keyboard out of the text |
 | `:w` | Nothing: vim's write, where the editor has nothing to write, and never writes to the database |
-| `:export`, `:export json` | [Export the result](/tabletist/browsing-data/#exporting-a-sql-result): the float, in a format if you name one |
+| `:export`, `:export json` | [Export the result](/browsing-data/#exporting-a-sql-result): the float, in a format if you name one |
 | `:w ~/Downloads/query-1.csv` | Export the result's loaded rows now, in the format of the ending. `:w!` replaces a file that is there |
 | Ctrl+Space | Complete |
 | `y`; `n`, Enter or Esc | When the status line asks before a run that changes every row of a table (an `UPDATE` or a `DELETE` without `WHERE`, a `TRUNCATE`): run it; do not |
 
-<a class="shot" href="/tabletist/assets/images/omarchy-sql.webp"><img src="/tabletist/assets/images/omarchy-sql.webp" alt="A SQL editor in the Omarchy look, with its result under it and the run keys in the status line" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-sql.webp"><img src="/assets/images/omarchy-sql.webp" alt="A SQL editor in the Omarchy look, with its result under it and the run keys in the status line" width="2560" height="1600" loading="lazy"></a>
 
 While the completion list is open:
 
@@ -678,7 +680,7 @@ While the completion list is open:
 | --- | --- |
 | Up, Down, Ctrl+P, Ctrl+N | Move in the list |
 | Tab | Accept |
-| Enter | Accept, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
+| Enter | Accept, except when it stays a line break: [the SQL editor guide says when](/sql-editor/#completion) |
 | Esc | Close the list |
 
 On a plan in the results (the status line says PLAN):
@@ -699,8 +701,8 @@ On a result, with the keyboard out of the editor:
 | --- | --- |
 | `j` `k`, `h` `l` | Move in the result |
 | `v`, Ctrl+V, `V` | Select cells, a block, or whole rows, as in a table. `y` copies the selection and Esc leaves it |
-| `gy` | [Copy as](/tabletist/browsing-data/#copying): the selection in a format |
-| `E` | [Export the result](/tabletist/browsing-data/#exporting-a-sql-result): the float. With a selection it starts on the selected rows. In it, run again without the limit is offered where `a` (show all) is |
+| `gy` | [Copy as](/browsing-data/#copying): the selection in a format |
+| `E` | [Export the result](/browsing-data/#exporting-a-sql-result): the float. With a selection it starts on the selected rows. In it, run again without the limit is offered where `a` (show all) is |
 | Enter | Show the selected row in the row panel |
 | Ctrl+Shift+R | Show or hide the row panel |
 | `[` `]` | Previous and next row, while the panel shows |

@@ -5,11 +5,10 @@ import starlightLinksValidator from 'starlight-links-validator';
 import { tabletistMarkdown } from './src/markdown/integration.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
-// The site is served under /tabletist. Pages live flat in src/content/docs, so
+// The site is served at the domain root. Pages live flat in src/content/docs, so
 // each page's URL is its file name, as on the Jekyll site before it.
 export default defineConfig({
-	site: 'https://igor.works',
-	base: '/tabletist',
+	site: 'https://tabletist.com',
 	trailingSlash: 'always',
 	integrations: [
 		starlight({
@@ -34,14 +33,13 @@ export default defineConfig({
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			head: [
-				// Simple Analytics: cookie-free visit counts, in igor.works'
-				// dashboard.
+				// Simple Analytics: cookie-free visit counts.
 				{
 					tag: 'script',
 					attrs: { async: true, defer: true, src: 'https://scripts.simpleanalyticscdn.com/latest.js' },
 				},
 				// Names the author's X account: Build in Public reads it to
-				// verify that igor.works is Igor's.
+				// verify the site owner.
 				{ tag: 'meta', attrs: { name: 'twitter:creator', content: '@igor_alexandrov' } },
 			],
 			sidebar,

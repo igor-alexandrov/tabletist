@@ -9,8 +9,8 @@ the result without creating a database.
 
 ## Count returns by reason
 
-[Download Tabletist](/tabletist/download/) and save
-[returns.csv](/tabletist/examples/returns.csv), or copy these lines to
+[Download Tabletist](/download/) and save
+[returns.csv](/examples/returns.csv), or copy these lines to
 a file named `returns.csv`.
 
 ```csv
@@ -20,7 +20,7 @@ order_id,reason
 104,damaged
 ```
 
-1. [Add a connection](/tabletist/getting-started/#add-a-connection) named
+1. [Add a connection](/getting-started/#add-a-connection) named
    **Returns**. Choose **Files** for both type and source and add just
    `returns.csv`.
 2. Under **Reading CSV**, set **Header row** to **Yes**. Choose **Test**,
@@ -40,7 +40,7 @@ ORDER BY return_count DESC, reason;
 | damaged | 2 |
 | wrong title | 1 |
 
-[Export the SQL result](/tabletist/browsing-data/#exporting-a-sql-result)
+[Export the SQL result](/browsing-data/#exporting-a-sql-result)
 for a two-row summary. The original file still has all three returns.
 
 ## When the grid looks wrong
@@ -52,9 +52,9 @@ for a two-row summary. The original file still has all three returns.
 | A value far down the file fails to load | Infer types from all rows. The default sample covers the first 20,000. |
 
 Close the connection and open it again after changing these settings.
-**Reconnect** keeps the old choices. See [Files](/tabletist/connections/#files)
+**Reconnect** keeps the old choices. See [Files](/connections/#files)
 for per-file overrides.
 
-To change a value, use the [editable grid](/tabletist/editing-files/).
+To change a value, use the [editable grid](/editing-files/).
 SQL on files is read-only. To find returns missing from the order
-database, [join this CSV to PostgreSQL](/tabletist/join-csv-postgres/).
+database, [join this CSV to PostgreSQL](/join-csv-postgres/).

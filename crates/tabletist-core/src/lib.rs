@@ -31,6 +31,7 @@ pub mod format;
 pub mod history;
 pub mod i18n;
 pub mod ids;
+pub mod import;
 pub mod json;
 pub mod json_part;
 pub mod key_picker;

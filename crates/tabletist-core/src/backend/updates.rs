@@ -474,9 +474,9 @@ mod handed {
         let mut backend = Backend::start_with(Waker::default(), crate::secrets::Keyring::memory());
         backend.send(Command::Updates(UpdatesCommand::Download {
             asked: 7,
-            version: "99.0.0".into(),
+            version: "9999.12.1".into(),
             // Never asked: the copy is refused first.
-            url: "http://127.0.0.1:9/releases/tag/v99.0.0".into(),
+            url: "http://127.0.0.1:9/releases/tag/v9999.12.1".into(),
         }));
         match answer(&mut backend) {
             UpdatesEvent::Downloaded {
@@ -511,14 +511,14 @@ mod handed {
         assert!(!keep(
             &held,
             &download,
-            Prepared::sample(installation(), "99.0.0")
+            Prepared::sample(installation(), "9999.12.1")
         ));
         assert!(held.lock().unwrap().is_none());
         let download = Download::new(|_| {});
         assert!(keep(
             &held,
             &download,
-            Prepared::sample(installation(), "99.0.0")
+            Prepared::sample(installation(), "9999.12.1")
         ));
         assert!(held.lock().unwrap().is_some());
     }
@@ -537,7 +537,7 @@ mod handed {
             executable: std::path::PathBuf::from("/opt/tabletist/tabletist"),
             kind: fastframe_update::Kind::Portable,
         };
-        *updates.held.lock().unwrap() = Some(Prepared::sample(installation, "99.0.0"));
+        *updates.held.lock().unwrap() = Some(Prepared::sample(installation, "9999.12.1"));
         updates.handle(
             UpdatesCommand::CancelDownload,
             &crate::backend::Saves::default(),

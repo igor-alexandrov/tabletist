@@ -6,7 +6,7 @@ description: The sidebar, the data grid, sorting, filters, the row panel, and th
 Everything you do with a table short of changing it: find it in the sidebar,
 page, sort and filter its rows, read one row in full, look at its structure
 and DDL, and copy or export what you select. Changing it is in
-[Editing data](/tabletist/editing-data/).
+[Editing data](/editing-data/).
 
 ## The sidebar
 
@@ -23,7 +23,7 @@ table or view by name without the sidebar, in this connection or in every
 open one. :look[On macOS and Windows the magnifier beside the sidebar's schema opens it (with the key beside it where there is room; a very narrow sidebar drops the magnifier too, and the key still opens it), and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list, and the first line of the key hints under the tree names quick open's key.]{all}:look[The magnifier beside the sidebar's schema opens it (with the key beside it where there is room; a very narrow sidebar drops the magnifier too, and the key still opens it), and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list, and the first line of the key hints under the tree names quick open's key.]{omarchy}
 
 System schemas such as `pg_catalog` and `information_schema` are hidden.
-[A setting](/tabletist/settings-file/)
+[A setting](/settings-file/)
 shows them.
 
 ## The data grid
@@ -44,16 +44,16 @@ A UUIDv7 or a ULID holds the moment it was made. Hold the pointer over one,
 in a table or a SQL result, to read it: `Created 13 Dec 2026, 09:30 · 3 days
 ago`. The [row panel](#the-row-panel) says the same under the value, without
 the pointer. The time is in the zone of the
-[Time zone for timestamptz](/tabletist/settings-window/#time-zone-for-timestamptz)
+[Time zone for timestamptz](/settings-window/#time-zone-for-timestamptz)
 setting, on every database. A UUIDv7 is recognized in a UUID column, as text
 with its hyphens, and as 16 bytes. A ULID is recognized as text of 26
 characters whose time is 2016 or later. UUIDs of other versions say nothing:
 the older ones that hold a time, versions 1 and 6, are not read.
 
-<a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-table.webp"><img src="/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
-  [Rows per page](/tabletist/settings-window/#rows-per-page)
+  [Rows per page](/settings-window/#rows-per-page)
   in Settings. :key[Mod+Alt+Left and Right]{omarchy="Ctrl+Alt+Left and Right"} move between pages.
 - **Moving.** The arrows move a cell at a time. :look[Cmd/Ctrl with an arrow goes to the first or last row, or the first or last column, in the macOS and Windows looks.]{all}:look[:key[Mod] with an arrow goes to the first or last row, or the first or last column.]{mac win linux}
 - **Sorting.** Click a column's header to sort by it: ascending, then
@@ -87,7 +87,7 @@ For anything else, tick **Raw WHERE** and write the condition yourself:
 id > 10 AND name LIKE 'A%'
 ```
 
-<a class="shot" href="/tabletist/assets/images/macos-filter.webp"><img src="/tabletist/assets/images/macos-filter.webp" alt="The filter bar open above the grid, with one condition being written" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-filter.webp"><img src="/assets/images/macos-filter.webp" alt="The filter bar open above the grid, with one condition being written" width="2560" height="1600" loading="lazy"></a>
 
 On MySQL, a raw WHERE reads `"..."` as a string, and names take backticks.
 
@@ -178,7 +178,7 @@ points, has nothing that points at it.
 Switch a table from **Rows** to **Structure** to read its columns, indexes
 and foreign keys.
 
-<a class="shot" href="/tabletist/assets/images/macos-structure.webp"><img src="/tabletist/assets/images/macos-structure.webp" alt="The Structure view of a table: its comment, the label for foreign keys, then its columns with their comments and its indexes" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-structure.webp"><img src="/assets/images/macos-structure.webp" alt="The Structure view of a table: its comment, the label for foreign keys, then its columns with their comments and its indexes" width="2560" height="1600" loading="lazy"></a>
 
 On PostgreSQL and MySQL the view shows the comments written on the table
 and its columns. The table's comment stands above everything else. Each
@@ -191,7 +191,7 @@ Above the columns, **Label for foreign keys** names the column that this
 table's rows are read by in the list of a foreign key that points at it,
 and says whether the app picked it (**Automatic**) or you did (**Set by
 you**). The column itself is tagged **label**.
-[Editing data](/tabletist/editing-data/#the-label-column) says
+[Editing data](/editing-data/#the-label-column) says
 what the label does.
 
 :::look{mac win linux all}
@@ -203,7 +203,7 @@ what the label does.
 :::
 
 No cell is edited and nothing is written to the database, so this works on
-a read-only connection. :look[The Omarchy look does the same with `gl` and the `:label` lines of [its Structure view](/tabletist/keyboard-shortcuts/#the-structure-view).]{omarchy all}
+a read-only connection. :look[The Omarchy look does the same with `gl` and the `:label` lines of [its Structure view](/keyboard-shortcuts/#the-structure-view).]{omarchy all}
 
 ## DDL
 
@@ -405,7 +405,7 @@ nothing. :look[**File › Import…** is there for later and does nothing yet.]{
 
 ### Exporting a SQL result
 
-A [SQL editor's](/tabletist/sql-editor/) result exports as a table
+A [SQL editor's](/sql-editor/) result exports as a table
 does: **Export…** at the right of the results bar (on Results and on
 Messages), :look[Cmd/Ctrl+Shift+E, `E` on the result's rows or `:export` in the Omarchy look]{all}:look[:key[Mod+Shift+E]]{mac win linux}:look[`E` on the result's rows or `:export`]{omarchy}, **Export selection…** on the rows' right-click menu:look[, and `> Export result of Query 1…` in quick open, and **File › Export…** with the editor in front]{mac win all}:look[, and `> Export result of Query 1…` in quick open]{linux}. **Copy as** beside it opens
 the [Copy as](#copying) menu on the cells you picked. The sheet is
@@ -435,4 +435,4 @@ loaded or selected rows records nothing.
 
 ## Next
 
-[Edit a table's values](/tabletist/editing-data/).
+[Edit a table's values](/editing-data/).

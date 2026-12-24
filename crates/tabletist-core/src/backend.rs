@@ -588,6 +588,18 @@ pub enum Event {
         request: RequestId,
         path: Option<PathBuf>,
     },
+    /// The files of connections found where they usually are, for Import
+    /// connections to offer (`crate::import::usual_places`).
+    ImportPlaces {
+        request: RequestId,
+        places: Vec<(crate::import::Format, PathBuf)>,
+    },
+    /// What a file of connections gave, read for Import connections.
+    ImportRead {
+        request: RequestId,
+        path: PathBuf,
+        result: Result<crate::import::Found, crate::import::Problem>,
+    },
     /// Where the save panel says an export goes: `None` when it was
     /// closed without a choice. `replace` when a file was there as the
     /// panel answered, so the panel asked before it is replaced; a file
@@ -820,6 +832,9 @@ pub struct Backend {
     /// The Files connections' Sources a test asked to read.
     #[cfg(any(test, feature = "testing"))]
     pub sources_read: Vec<tabletist_db::files::Source>,
+    /// The files of connections a test asked to read for an import.
+    #[cfg(any(test, feature = "testing"))]
+    pub imports_read: Vec<PathBuf>,
     /// The keyring a recording backend answers the approvals with, at
     /// once: `None` leaves them unanswered, for a test to answer.
     #[cfg(any(test, feature = "testing"))]
@@ -905,6 +920,8 @@ impl Backend {
             #[cfg(any(test, feature = "testing"))]
             sources_read: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
+            imports_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
             anchor: None,
             #[cfg(any(test, feature = "testing"))]
             answered: Vec::new(),
@@ -935,6 +952,8 @@ impl Backend {
             export_asks: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             sources_read: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            imports_read: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             anchor: Some(crate::approvals::store::MemoryAnchor::default()),
             #[cfg(any(test, feature = "testing"))]
@@ -1139,6 +1158,62 @@ impl Backend {
                 other => other.to_string(),
             });
             outbox.emit(Event::SourceRead { request, result });
+        });
+    }
+
+    /// Finds which files of connections are where they usually are
+    /// (`.pgpass`, `pg_service.conf`, DBeaver's), off the UI thread.
+    pub fn find_import_files(&mut self, request: RequestId) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let outbox = self.outbox.clone();
+        runtime.spawn_blocking(move || {
+            let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+            let places =
+                crate::import::usual_places(home.as_deref(), |name: &str| std::env::var_os(name));
+            let places = crate::import::existing(places);
+            outbox.emit(Event::ImportPlaces { request, places });
+        });
+    }
+
+    /// Asks for a file of connections to import, in a dialog titled
+    /// `title` (the app's words, in the person's language).
+    pub fn pick_import_file(&mut self, request: RequestId, title: &str) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+        if let Some(home) = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()) {
+            dialog = dialog.set_directory(home);
+        }
+        let dialog = dialog.pick_file();
+        let outbox = self.outbox.clone();
+        runtime.spawn(async move {
+            let path = dialog.await.map(|file| file.path().to_path_buf());
+            outbox.emit(Event::FilePicked { request, path });
+        });
+    }
+
+    /// Reads a file of connections for an import, off the UI thread. What
+    /// it holds is never logged (`crate::import::read`).
+    pub fn read_import(&mut self, request: RequestId, path: PathBuf) {
+        #[cfg(any(test, feature = "testing"))]
+        self.imports_read.push(path.clone());
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let outbox = self.outbox.clone();
+        runtime.spawn_blocking(move || {
+            let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+            let trust =
+                crate::import::Trust::find(home.as_deref(), |name: &str| std::env::var_os(name));
+            let result = crate::import::read(&path, &trust);
+            outbox.emit(Event::ImportRead {
+                request,
+                path,
+                result,
+            });
         });
     }
 
