@@ -82,9 +82,11 @@ fn bare(host: &str) -> &str {
 }
 
 /// Puts the `host`, `port` and `dbname` of a pgJDBC URL's query over its
-/// address, the last of each, as pgJDBC does. One with no value, or spelled
-/// as pgJDBC does not read it, is refused rather than passed over.
+/// address, the last of each under either of its names, as pgJDBC does: only
+/// that one is checked. One left with no value, or any spelled as pgJDBC does
+/// not read it, is refused rather than passed over.
 fn override_target(read: &mut jdbc::Jdbc) -> Result<(), Why> {
+    let (mut host, mut port, mut database) = (None, None, None);
     for (key, value) in &read.params {
         let Some(target) = Target::of(key) else {
             continue;
@@ -93,15 +95,33 @@ fn override_target(read: &mut jdbc::Jdbc) -> Result<(), Why> {
             key.as_str(),
             "host" | "PGHOST" | "port" | "PGPORT" | "dbname" | "PGDBNAME"
         );
-        if !known || value.trim().is_empty() {
+        if !known {
             return Err(Why::Target);
         }
         match target {
-            Target::Host => read.host = bare(value).to_owned(),
-            Target::Port if value.contains(',') => return Err(Why::SeveralHosts),
-            Target::Port => read.port = Some(super::port(value, Driver::Postgres)?),
-            Target::Database => read.database = value.clone(),
+            Target::Host => host = Some(value),
+            Target::Port => port = Some(value),
+            Target::Database => database = Some(value),
         }
+    }
+    if [host, port, database]
+        .into_iter()
+        .flatten()
+        .any(|value| value.trim().is_empty())
+    {
+        return Err(Why::Target);
+    }
+    if let Some(host) = host {
+        read.host = bare(host).to_owned();
+    }
+    if let Some(port) = port {
+        if port.contains(',') {
+            return Err(Why::SeveralHosts);
+        }
+        read.port = Some(super::port(port, Driver::Postgres)?);
+    }
+    if let Some(database) = database {
+        read.database = database.clone();
     }
     Ok(())
 }
@@ -1135,6 +1155,28 @@ mod tests {
             target("jdbc:postgresql://old:5433/shop?sslmode=require"),
             at("old", 5433, "shop")
         );
+        // Only the last of each counts, whichever of its names it has.
+        for (query, to) in [
+            ("port=bad&port=6432", at("old", 6432, "shop")),
+            ("port=1,2&PGPORT=6432", at("old", 6432, "shop")),
+            ("PGPORT=&port=6432", at("old", 6432, "shop")),
+            ("host=a,b&PGHOST=new", at("new", 5432, "shop")),
+            ("PGHOST=&host=new", at("new", 5432, "shop")),
+            ("dbname=&PGDBNAME=reports", at("old", 5432, "reports")),
+            (
+                "PGDBNAME=x%3A%2F%2Fy&dbname=reports",
+                at("old", 5432, "reports"),
+            ),
+            // pgJDBC decodes no name: these are not its settings.
+            (
+                "%68ost=new&p%6Frt=6432&%64bname=reports&PG%48OST=new",
+                at("old", 5432, "shop"),
+            ),
+            ("%68ost=new&host=other", at("other", 5432, "shop")),
+        ] {
+            let url = format!("jdbc:postgresql://old/shop?{query}");
+            assert_eq!(target(&url), to, "{query}");
+        }
         // What they name is checked as the address is.
         for (query, why) in [
             ("host=a,b", Why::SeveralHosts),
@@ -1150,6 +1192,11 @@ mod tests {
             ("Host=new", Why::Target),
             ("host", Why::Target),
             ("dbname=", Why::Target),
+            // The last is the one refused, though an earlier one is sound.
+            ("port=6432&PGPORT=bad", Why::Port("bad".into())),
+            ("PGHOST=new&host=a,b", Why::SeveralHosts),
+            ("host=new&PGHOST=", Why::Target),
+            ("Host=new&host=other", Why::Target),
         ] {
             let url = format!("jdbc:postgresql://old/shop?{query}");
             assert_eq!(target(&url).unwrap_err(), why, "{query}");

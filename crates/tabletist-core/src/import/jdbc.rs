@@ -16,7 +16,7 @@ pub(super) struct Jdbc {
     pub user: Option<String>,
     /// Whether the URL holds a password, which is not kept.
     pub password: bool,
-    /// The query's parameters, as written.
+    /// The query's parameters, in order, each as its driver reads it.
     pub params: Vec<(String, String)>,
 }
 
@@ -52,7 +52,7 @@ pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
                 Ok(Jdbc {
                     host: "localhost".into(),
                     database: decode(database),
-                    params: params(query),
+                    params: postgres_params(query),
                     ..Jdbc::default()
                 })
             }
@@ -66,6 +66,12 @@ pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
         return Err(Why::SeveralHosts);
     }
     let parsed = url::Url::parse(&format!("jdbc://{after}")).map_err(|_| Why::Url)?;
+    let params = match driver {
+        Driver::Postgres => postgres_params(after.split_once('?').map_or("", |(_, query)| query)),
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => {
+            params(parsed.query().unwrap_or(""))
+        }
+    };
     let host = parsed
         .host_str()
         .unwrap_or("")
@@ -77,7 +83,7 @@ pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
         database: decode(parsed.path().trim_start_matches('/')),
         user: Some(decode(parsed.username())).filter(|user| !user.is_empty()),
         password: parsed.password().is_some(),
-        params: params(parsed.query().unwrap_or("")),
+        params,
     })
 }
 
@@ -106,6 +112,19 @@ fn decode(text: &str) -> String {
 fn params(query: &str) -> Vec<(String, String)> {
     url::form_urlencoded::parse(query.as_bytes())
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect()
+}
+
+/// pgJDBC's: a name is taken as written, and only a value is decoded, so
+/// `%68ost` is not its `host`.
+fn postgres_params(query: &str) -> Vec<(String, String)> {
+    query
+        .split('&')
+        .filter(|token| !token.is_empty())
+        .map(|token| {
+            let (key, value) = token.split_once('=').unwrap_or((token, ""));
+            (key.to_owned(), decode(&value.replace('+', " ")))
+        })
         .collect()
 }
 
@@ -149,6 +168,26 @@ mod tests {
         assert_eq!(jdbc.user.as_deref(), Some("me"));
         assert!(jdbc.password);
         assert!(!format!("{jdbc:?}").contains("pw"));
+    }
+
+    #[test]
+    fn only_pgjdbc_takes_a_parameters_name_as_written() {
+        let params = |url: &str| read(url).unwrap().1.params;
+        let raw = vec![
+            ("%68ost".to_owned(), "a b".to_owned()),
+            ("host".to_owned(), "c=d#e".to_owned()),
+            ("ssl".to_owned(), String::new()),
+        ];
+        let query = "%68ost=a+b&&host=c%3Dd#e&ssl";
+        assert_eq!(params(&format!("jdbc:postgresql://db/shop?{query}")), raw);
+        assert_eq!(params(&format!("jdbc:postgresql:shop?{query}")), raw);
+        for scheme in ["mysql", "mariadb"] {
+            assert_eq!(
+                params(&format!("jdbc:{scheme}://db/shop?%73slMode=a+b")),
+                vec![("sslMode".to_owned(), "a b".to_owned())],
+                "{scheme}"
+            );
+        }
     }
 
     #[test]
