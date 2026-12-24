@@ -251,6 +251,10 @@ fn a_program_given_is_taken_only_whole_and_there() {
 /// programs let to propose `operations` on `main.orders`, confirmed in
 /// the app; a workspace open on it.
 struct Live {
+    /// The `tabletist` program, found (built where it must be) before the
+    /// app starts and before any wait is timed: a first build can take
+    /// longer than every wait together.
+    program: PathBuf,
     harness: Harness,
     tab: ConnTabId,
     id: ConnectionId,
@@ -301,6 +305,7 @@ impl Live {
         operations: &[Operation],
         expiry_secs: u32,
     ) -> Self {
+        let program = program();
         let keyring = Keyring::memory();
         let id = ConnectionId("shop".into());
         if let Some(password) = password {
@@ -356,6 +361,7 @@ impl Live {
         harness.app.apply(Action::KeepAgentChanges(held));
         harness.settle();
         let mut live = Self {
+            program,
             harness,
             tab: ConnTabId(0),
             id,
@@ -402,7 +408,7 @@ impl Live {
     }
 
     fn command(&self, arguments: &[&str]) -> Process {
-        let mut command = Process::new(program());
+        let mut command = Process::new(&self.program);
         command
             .args(arguments)
             .arg("--endpoint")
