@@ -8,19 +8,19 @@ hero:
   tagline: Join a spreadsheet with a live PostgreSQL table in one SQL query. Tabletist is a fast, open-source database client for Linux, macOS and Windows.
   image:
     html: |
-      <img class="hero-shot dark:sl-hidden" data-looks="mac all" src="/tabletist/assets/images/macos-table.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot light:sl-hidden" data-looks="mac all" src="/tabletist/assets/images/macos-table-dark.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot dark:sl-hidden" data-looks="win" src="/tabletist/assets/images/windows-table.webp" width="2560" height="1600" alt="Tabletist in its Windows look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot light:sl-hidden" data-looks="win" src="/tabletist/assets/images/windows-table-dark.webp" width="2560" height="1600" alt="Tabletist in its Windows look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot dark:sl-hidden" data-looks="linux" src="/tabletist/assets/images/linux-table.webp" width="2560" height="1600" alt="Tabletist on Linux in its classic look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot light:sl-hidden" data-looks="linux" src="/tabletist/assets/images/linux-table-dark.webp" width="2560" height="1600" alt="Tabletist on Linux in its classic look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
-      <img class="hero-shot" data-looks="omarchy" src="/tabletist/assets/images/omarchy-table.webp" width="2560" height="1600" alt="Tabletist in its Omarchy look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot dark:sl-hidden" data-looks="mac all" src="/assets/images/macos-table.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot light:sl-hidden" data-looks="mac all" src="/assets/images/macos-table-dark.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot dark:sl-hidden" data-looks="win" src="/assets/images/windows-table.webp" width="2560" height="1600" alt="Tabletist in its Windows look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot light:sl-hidden" data-looks="win" src="/assets/images/windows-table-dark.webp" width="2560" height="1600" alt="Tabletist in its Windows look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot dark:sl-hidden" data-looks="linux" src="/assets/images/linux-table.webp" width="2560" height="1600" alt="Tabletist on Linux in its classic look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot light:sl-hidden" data-looks="linux" src="/assets/images/linux-table-dark.webp" width="2560" height="1600" alt="Tabletist on Linux in its classic look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
+      <img class="hero-shot" data-looks="omarchy" src="/assets/images/omarchy-table.webp" width="2560" height="1600" alt="Tabletist in its Omarchy look: a table's data grid, the sidebar of tables on the left and the row panel on the right" loading="lazy" />
   actions:
     - text: Download
-      link: /tabletist/download/
+      link: /download/
       icon: right-arrow
     - text: Watch 15-second demo
-      link: /tabletist/assets/images/macos-core-loop.webp
+      link: /assets/images/macos-core-loop.webp
       variant: secondary
       attrs:
         id: watch-demo
@@ -37,37 +37,37 @@ import Demo from '../../components/Demo.astro';
 
 ## Try it without a database
 
-[Download Tabletist](/tabletist/download/) for [macOS](/tabletist/download/#macos),
-[Windows](/tabletist/download/#windows) or [Linux](/tabletist/download/#linux).
+[Download Tabletist](/download/) for [macOS](/download/#macos),
+[Windows](/download/#windows) or [Linux](/download/#linux).
 Run `tabletist --demo` and open the `big` table to sort and filter 100,000 rows.
-The [sample SQLite database](/tabletist/getting-started/) disappears when you quit.
+The [sample SQLite database](/getting-started/) disappears when you quit.
 Your saved connections stay untouched.
 
 ## Work with your data
 
 Browse PostgreSQL, MySQL, MariaDB and SQLite tables, run read-only queries
 on BigQuery, or inspect Redis keys and values. Open CSV, Parquet, JSON and
-Excel files as tables with DuckDB. [Try a DuckDB join](/tabletist/duckdb-gui/)
-or [edit a Parquet file](/tabletist/parquet-editor/).
+Excel files as tables with DuckDB. [Try a DuckDB join](/duckdb-gui/)
+or [edit a Parquet file](/parquet-editor/).
 
 <CardGrid>
 	<Card title="Join files with live tables" icon="database">
-		Match customer IDs from a spreadsheet to orders in PostgreSQL, MySQL or SQLite. [Attach a database read-only](/tabletist/connections/#files) and query both sources without importing the file.
+		Match customer IDs from a spreadsheet to orders in PostgreSQL, MySQL or SQLite. [Attach a database read-only](/connections/#files) and query both sources without importing the file.
 	</Card>
 	<Card title="Review every edit" icon="pencil">
-		Production opens read-only by default. When you enable edits, [preview the SQL](/tabletist/editing-data/) before saving. If a row changed, compare your edit with the original and the server’s copy.
+		Production opens read-only by default. When you enable edits, [preview the SQL](/editing-data/) before saving. If a row changed, compare your edit with the original and the server’s copy.
 	</Card>
 	<Card title="Find slow queries" icon="magnifier">
-		Run `EXPLAIN ANALYZE` on a PostgreSQL query. The [plan tree](/tabletist/sql-editor/#plans) highlights the slowest operation and flags large errors in row estimates.
+		Run `EXPLAIN ANALYZE` on a PostgreSQL query. The [plan tree](/sql-editor/#plans) highlights the slowest operation and flags large errors in row estimates.
 	</Card>
 	<Card title="Stay on the keyboard" icon="forward-slash">
-		Jump to a table, follow foreign keys and write SQL with completion and optional Vim bindings. [Explore the shortcuts](/tabletist/keyboard-shortcuts/).
+		Jump to a table, follow foreign keys and write SQL with completion and optional Vim bindings. [Explore the shortcuts](/keyboard-shortcuts/).
 	</Card>
 	<Card title="Choose what agents see" icon="puzzle">
-		Give Claude Code, Codex, Cursor and scripts [read-only access from the command line](/tabletist/command-line/). Choose connections, set limits and review the [log of calls](/tabletist/agents/#the-log).
+		Give Claude Code, Codex, Cursor and scripts [read-only access from the command line](/command-line/). Choose connections, set limits and review the [log of calls](/agents/#the-log).
 	</Card>
 	<Card title="Connect securely" icon="padlock">
-		Use [SSH tunnels and TLS](/tabletist/connections/), store passwords in the system keyring and verify the server’s identity with `verify-full`.
+		Use [SSH tunnels and TLS](/connections/), store passwords in the system keyring and verify the server’s identity with `verify-full`.
 	</Card>
 </CardGrid>
 
@@ -78,34 +78,34 @@ On PostgreSQL, MySQL and MariaDB, opening a table usually takes **one
 network round trip** for both its structure and its first page. With 200 ms
 of network latency per round trip, that’s about 0.2 seconds.
 
-[How it works](/tabletist/speed-and-security/#few-round-trips) ·
+[How it works](/speed-and-security/#few-round-trips) ·
 [Compare startup and memory across nine clients](https://github.com/igor-alexandrov/tabletist/tree/main/contrib/measure)
 
 ## Two looks, one app
 
 Choose the classic interface or the keyboard-first Omarchy layout on any
 platform in **Settings › Appearance › Interface**. On Omarchy, Tabletist
-follows your desktop theme as it changes. [Explore both looks](/tabletist/your-look/).
+follows your desktop theme as it changes. [Explore both looks](/your-look/).
 
-<a class="shot" href="/tabletist/assets/images/omarchy-workspace.webp"><img src="/tabletist/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: the same table in a dark, square, keyboard-first layout with key hints along the bottom" width="2880" height="1800" loading="lazy" /></a>
+<a class="shot" href="/assets/images/omarchy-workspace.webp"><img src="/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: the same table in a dark, square, keyboard-first layout with key hints along the bottom" width="2880" height="1800" loading="lazy" /></a>
 
 ## A closer look
 
 <div class="shot-grid">
 	<figure>
-		<a class="shot" href="/tabletist/assets/images/macos-edit-review.webp"><img src="/tabletist/assets/images/macos-edit-review.webp" alt="Review SQL open above the bar of pending changes" width="2560" height="1600" loading="lazy" /></a>
+		<a class="shot" href="/assets/images/macos-edit-review.webp"><img src="/assets/images/macos-edit-review.webp" alt="Review SQL open above the bar of pending changes" width="2560" height="1600" loading="lazy" /></a>
 		<figcaption>Read the SQL of your changes before it runs.</figcaption>
 	</figure>
 	<figure>
-		<a class="shot" href="/tabletist/assets/images/macos-edit-conflict.webp"><img src="/tabletist/assets/images/macos-edit-conflict.webp" alt="The question about a row that changed on the server" width="2560" height="1600" loading="lazy" /></a>
+		<a class="shot" href="/assets/images/macos-edit-conflict.webp"><img src="/assets/images/macos-edit-conflict.webp" alt="The question about a row that changed on the server" width="2560" height="1600" loading="lazy" /></a>
 		<figcaption>See what changed on the server before you decide.</figcaption>
 	</figure>
 	<figure>
-		<a class="shot" href="/tabletist/assets/images/macos-sql-complete.webp"><img src="/tabletist/assets/images/macos-sql-complete.webp" alt="The completion list in the SQL editor" width="2560" height="1600" loading="lazy" /></a>
+		<a class="shot" href="/assets/images/macos-sql-complete.webp"><img src="/assets/images/macos-sql-complete.webp" alt="The completion list in the SQL editor" width="2560" height="1600" loading="lazy" /></a>
 		<figcaption>Write SQL with completion for tables and columns.</figcaption>
 	</figure>
 	<figure>
-		<a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker with connections tagged by environment" width="2560" height="1600" loading="lazy" /></a>
+		<a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker with connections tagged by environment" width="2560" height="1600" loading="lazy" /></a>
 		<figcaption>Keep every connection, tagged with its environment.</figcaption>
 	</figure>
 </div>

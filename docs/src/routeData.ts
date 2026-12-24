@@ -5,7 +5,7 @@
 
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
-const IMAGE = 'https://igor.works/tabletist/assets/images/macos.png';
+const IMAGE = 'https://tabletist.com/assets/images/macos.png';
 
 export const onRequest = defineRouteMiddleware((context) => {
 	const { head, entry } = context.locals.starlightRoute;

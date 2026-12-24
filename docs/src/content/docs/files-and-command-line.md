@@ -14,14 +14,14 @@ options are at the end of this page.
 
 On Linux, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the two folders.
 An administrator's policy, `managed.toml`, is in a third place of its own:
-[The administrator's policy](/tabletist/administrator-policy/).
+[The administrator's policy](/administrator-policy/).
 
 | File | Folder | Holds |
 | --- | --- | --- |
-| `settings.toml` | Settings | The options in [The settings file](/tabletist/settings-file/) |
+| `settings.toml` | Settings | The options in [The settings file](/settings-file/) |
 | `connections.toml` | Settings | Your saved connections. It never holds a password |
 | `known_hosts.json` | Settings | The SSH host keys you trusted |
-| `queries.json` | Settings | Your [saved queries](/tabletist/saved-queries/), by saved connection: each one's name, title, description, SQL and parameters. Never a value, a result, a password or a host. It approves nothing. Saved under `queries.json.lock`, so two Tabletists take turns, and a save over a version changed since is a conflict you answer |
+| `queries.json` | Settings | Your [saved queries](/saved-queries/), by saved connection: each one's name, title, description, SQL and parameters. Never a value, a result, a password or a host. It approves nothing. Saved under `queries.json.lock`, so two Tabletists take turns, and a save over a version changed since is a conflict you answer |
 | `descriptions.json` | Settings | Your descriptions of tables and columns, and your guidance, by saved connection. It shares nothing by itself |
 | `themes/` | Settings | Palette files |
 | `last_used.json` | State | When each saved connection last connected |
@@ -38,12 +38,12 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `duckdb-extensions/` | State | The readers DuckDB installs for Files connections the first time one needs them: Excel's |
 | `agents.sqlite3` | State | Every call made from the command line or by agents: the tool, the statement and its values, and how it ended. Never a row |
 | `history.sqlite3` | State | The query history, by saved connection: each statement run from the SQL editor, a grid's save (its whole transaction, with the values you typed written in), a filter or sort you set, and the `SELECT` an export ran, with when, how long, its rows and how it ended, and a filter's table, filter and sort. An agent's run is kept as its call's place in `agents.sqlite3`, its tool, rows, time and result, never what it sent, its name included: the History tab reads that from `agents.sqlite3`. Never a result's rows. Kept to `editor.history.keep` per connection, and written on its own: a statement never waits for it |
-| `approvals.json` | State | What you approved for programs and Ask: programmatic access's switch, each connection's level with its target, hidden tables, masked columns and limits, each publication with its SQL, each description shared, and Ask's switch for each connection. Checked against an entry in the system keyring before anything is served; see [the approval record](/tabletist/agents/#the-approval-record). Written under `approvals.lock` |
+| `approvals.json` | State | What you approved for programs and Ask: programmatic access's switch, each connection's level with its target, hidden tables, masked columns and limits, each publication with its SQL, each description shared, and Ask's switch for each connection. Checked against an entry in the system keyring before anything is served; see [the approval record](/agents/#the-approval-record). Written under `approvals.lock` |
 | `agents_shown.json` | State | What agents may do, written from the approval record for an older Tabletist to read. This version decides nothing by it |
 | `updates.json` | State | What the checks for updates found: when the last one that worked ran, the newest version seen, that release's page and notes while it is newer than this version, and when the Omarchy status line last told of it |
 | `release-notes-<version>.md` | State | A release's notes, written for `$PAGER` when `n` shows them in the Omarchy look |
 | `relaunch.json` | State | Each window's SQL editors (their number, text, mode and place among the tabs) and the tab in front, written as Restart now hands an update to its installer, and again as Tabletist quits for it, for the new version to reopen. That version deletes it once read, and so does Tabletist where the installer does not start or gives up |
-| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where the [command line](/tabletist/command-line/) and `tabletist mcp` reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while programmatic access is on. The names are from before the command line, and stay |
+| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where the [command line](/command-line/) and `tabletist mcp` reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while programmatic access is on. The names are from before the command line, and stay |
 | `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe the command line and `tabletist mcp` reach the app by, new each time programmatic access is turned on |
 
 The runtime folder is `/run/user/<your user id>/tabletist` on Linux, where
@@ -56,7 +56,7 @@ the app listens on a named pipe, whose name is new each time programmatic
 access is turned on, and writes the name there for `tabletist` to find.
 
 Passwords are kept in the system keyring, never in these files.
-[Read about passwords](/tabletist/connections/#passwords).
+[Read about passwords](/connections/#passwords).
 
 ## Command-line options
 
@@ -67,7 +67,7 @@ Passwords are kept in the system keyring, never in these files.
 | `--version` | Prints the version |
 | `--help` | Lists the options |
 | `mcp` | Connects an agent to the running Tabletist, over its stdin and stdout. An agent starts it. When Tabletist is not running, or agents are off in it, it says so to the agent and ends |
-| `connections`, `capabilities`, `schemas`, `tables`, `describe`, `query` | Read the connections you open to agents, through the running Tabletist, with an agent's rights: see [Command line](/tabletist/command-line/) |
+| `connections`, `capabilities`, `schemas`, `tables`, `describe`, `query` | Read the connections you open to agents, through the running Tabletist, with an agent's rights: see [Command line](/command-line/) |
 | `completions` | Writes a completion script for bash, zsh, fish or PowerShell |
 
 `--help` also lists `--demo-shot`, which saves a picture of the demo's

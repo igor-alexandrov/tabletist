@@ -4,7 +4,7 @@ description: Let scripts and coding agents propose changes to the rows of tables
 ---
 
 A coding agent or a script can propose a change to a table's rows with
-the [`tabletist` command line](/tabletist/command-line/#propose-a-change).
+the [`tabletist` command line](/command-line/#propose-a-change).
 Tabletist reads the rows it would change, keeps the proposal, and shows
 it to you. Nothing is written until you approve it in Tabletist, and
 nothing but you approves it: there is no command, option, rule, file or
@@ -19,16 +19,16 @@ until you choose the tables and operations below.
 A connection takes proposals when all of these are true:
 
 - programmatic access is on, and the connection is at **Read** for
-  programs ([Access levels](/tabletist/agents/#access-levels));
+  programs ([Access levels](/agents/#access-levels));
 - the connection is writable: **Open read-only** is off, and no
-  [administrator's rule](/tabletist/administrator-policy/) makes it
+  [administrator's rule](/administrator-policy/) makes it
   read-only or forbids proposals;
 - its environment is **Local**, **Dev** or **Staging**: never
   **Production**, and never a connection with no environment;
 - it is PostgreSQL, MySQL, MariaDB or SQLite: Files, BigQuery and Redis
   take none;
 - the system keyring answers: what you let programs do is kept in the
-  [approval record](/tabletist/agents/#the-approval-record), and without
+  [approval record](/agents/#the-approval-record), and without
   a keyring proposals are off.
 
 To let programs propose, open the connection's settings, and in
@@ -45,7 +45,7 @@ programs propose** there lets them.
 Nothing else lets them. A `connections.toml` that asks for proposals,
 written by you or by a program, is held until you confirm that same
 dialog: **Keep all** and **Keep** in
-[Review programmatic access](/tabletist/agents/#review-programmatic-access)
+[Review programmatic access](/agents/#review-programmatic-access)
 do not keep it. A connection that changes after you confirmed (its
 target, its level, what it hides or masks, its environment, or its read
 only state) takes no proposal until you confirm again.
@@ -261,7 +261,7 @@ still be seen.
 ## Privacy and history
 
 The review shows you the SQL, the values, the rows and the program's
-words. Nothing else keeps them. The [log of calls](/tabletist/agents/#the-log)
+words. Nothing else keeps them. The [log of calls](/agents/#the-log)
 records each proposal and each change of its status under `proposal`,
 with counts, the status and its code, never its SQL, values, keys, rows,
 reason, or table and column names. Your SQL history keeps "Approved a
@@ -277,7 +277,7 @@ but cannot let itself make them.
 
 It does not protect against a program that runs as you with all your
 rights: such a program can use your keyring and your saved passwords
-itself ([What it protects against](/tabletist/agents/#what-it-protects-against)).
+itself ([What it protects against](/agents/#what-it-protects-against)).
 It cannot stop the database user, or anyone else, from changing the
 table between your review and saving: Tabletist finds a change it can
 see and writes nothing. A row deleted and inserted again with the same

@@ -6,7 +6,7 @@ sidebar:
 ---
 
 Tabletist's MCP server, `tabletist mcp`, is deprecated. The
-[command line](/tabletist/command-line/) is now the way to give scripts
+[command line](/command-line/) is now the way to give scripts
 and coding agents programmatic access to your databases. Both reach the
 same Tabletist, with the same rights.
 
@@ -55,7 +55,7 @@ What a command answers with `--format json` is what the tool answers,
 under the same names: a connection's `limits`, a table's columns and
 keys, a query's `columns`, `rows`, `truncated` and `truncated_by`. A
 refusal has the same `code`, and the command's
-[exit code](/tabletist/command-line/#exit-codes) says which kind it is.
+[exit code](/command-line/#exit-codes) says which kind it is.
 
 ## Move an agent
 
@@ -75,7 +75,7 @@ refusal has the same `code`, and the command's
 
    For Cursor, take the `tabletist` entry out of `mcp.json`.
 5. Ask the agent something about your database, and check its calls in
-   the [log](/tabletist/agents/#the-log): they say **Via: command line**.
+   the [log](/agents/#the-log): they say **Via: command line**.
 
 An agent keeps the access you gave it: what a connection lets agents do
 is set on the connection, not on the way they reach it.

@@ -30,9 +30,9 @@ msgstr "Помочь с переводом"
 The `#:` line says which file uses the message: read the code around it
 when a short message could mean more than one thing.
 
-To try a change, build Tabletist ([Build from source](/tabletist/build-from-source/))
+To try a change, build Tabletist ([Build from source](/build-from-source/))
 and choose the language in Settings › General, or set it in
-[settings.toml](/tabletist/settings-file/):
+[settings.toml](/settings-file/):
 
 ```toml
 [interface]

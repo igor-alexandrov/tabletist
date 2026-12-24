@@ -132,7 +132,7 @@ edited. A file that holds one says `version = 10`.
 
 A PostgreSQL or MySQL connection whose password is a token that expires
 gets it from a command, run before each new connection to the database
-(see [A password from a command](/tabletist/connections/#a-password-from-a-command)):
+(see [A password from a command](/connections/#a-password-from-a-command)):
 
 ```toml
 [[connections]]
@@ -210,7 +210,7 @@ and with `key-file` the `key` to use.
 
 What agents may do on a connection is its `[connections.agents]` table:
 `access` (`off`, `published` or `read`: see
-[access levels](/tabletist/agents/#access-levels)), `rows`, the most rows of an answer (1 to 5000),
+[access levels](/agents/#access-levels)), `rows`, the most rows of an answer (1 to 5000),
 and `timeout_secs`, how long a statement may run (1 to 60). Without the
 table, or a key of it, a connection is `off`, with 500 rows and 10 seconds.
 
@@ -256,7 +256,7 @@ the connection at all until you take it out of the list or put the right
 one in.
 
 The table also asks for what programs may
-[propose](/tabletist/proposed-changes/) on the connection:
+[propose](/proposed-changes/) on the connection:
 
 ```toml
 [connections.agents]
@@ -325,7 +325,7 @@ on the tables it no longer names.
 
 Turning agents on in Tabletist itself, with **Turn on** in a connection's
 Agents tab or the switch in **Settings › Agents**, is never held. What you
-approved is kept in the [approval record](/tabletist/agents/#the-approval-record),
+approved is kept in the [approval record](/agents/#the-approval-record),
 checked against the system keyring: a raise written in this file, a
 target changed (its host, database, file, user, SSH host or password's
 source), or larger limits, are held until you keep them in **Review
