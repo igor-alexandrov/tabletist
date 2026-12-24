@@ -718,18 +718,13 @@ fn same_route(a: Option<&SshSpec>, b: Option<&SshSpec>) -> bool {
     }
 }
 
-/// Whether two specs point at the same database as the same user, by the
-/// same way in: an entry already saved is not offered ticked again.
-pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
-    match (a.driver, b.driver) {
-        (Driver::Sqlite, Driver::Sqlite) => a.sqlite_path == b.sqlite_path,
-        (Driver::Postgres, Driver::Postgres) | (Driver::MySql, Driver::MySql) => {
-            a.host.eq_ignore_ascii_case(&b.host)
-                && a.port == b.port
-                && a.user == b.user
-                && a.database == b.database
-                && same_route(a.ssh.as_ref(), b.ssh.as_ref())
-        }
+/// The engine both are, where it is one an import can bring: none for two
+/// different engines, or one no file read here names.
+fn shared_engine(a: Driver, b: Driver) -> Option<Driver> {
+    match (a, b) {
+        (Driver::Postgres, Driver::Postgres)
+        | (Driver::MySql, Driver::MySql)
+        | (Driver::Sqlite, Driver::Sqlite) => Some(a),
         (
             Driver::Postgres
             | Driver::MySql
@@ -737,8 +732,29 @@ pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
             | Driver::BigQuery
             | Driver::Redis
             | Driver::Files,
-            _,
-        ) => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files,
+        ) => None,
+    }
+}
+
+/// Whether two specs point at the same database as the same user, by the
+/// same way in: an entry already saved is not offered ticked again.
+pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
+    match shared_engine(a.driver, b.driver) {
+        Some(Driver::Sqlite) => a.sqlite_path == b.sqlite_path,
+        Some(Driver::Postgres | Driver::MySql) => {
+            a.host.eq_ignore_ascii_case(&b.host)
+                && a.port == b.port
+                && a.user == b.user
+                && a.database == b.database
+                && same_route(a.ssh.as_ref(), b.ssh.as_ref())
+        }
+        Some(Driver::BigQuery | Driver::Redis | Driver::Files) | None => false,
     }
 }
 

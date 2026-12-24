@@ -19,7 +19,7 @@ use tabletist_db::{ConnectSpec, Driver, SshAuth, TlsMode};
 use super::jdbc::{self, Target, bare};
 use super::{
     Candidate, Note, Problem, Skipped, Trust, Tunnel, Why, connection_string, flag, has_variables,
-    strictest, text, tls_mode,
+    shared_engine, strictest, text, tls_mode,
 };
 use crate::connections::PasswordMode;
 use crate::env::Environment;
@@ -133,7 +133,7 @@ fn connection(
                 (_, _, Some(url)) => {
                     // Only a SQLite URL's rest is a path.
                     let (named, rest) = jdbc::engine(url)?;
-                    if !same_engine(named, Driver::Sqlite) {
+                    if shared_engine(named, Driver::Sqlite).is_none() {
                         return Err(Why::Url);
                     }
                     jdbc::sqlite(rest)?
@@ -161,7 +161,7 @@ fn connection(
                     return Err(Why::Variables);
                 }
                 let (named, rest) = jdbc::engine(url)?;
-                if !same_engine(named, driver) {
+                if shared_engine(named, driver).is_none() {
                     return Err(Why::Url);
                 }
                 let read = jdbc::server(driver, rest)?;
@@ -297,23 +297,6 @@ fn connection(
         environment,
         notes,
     })
-}
-
-fn same_engine(a: Driver, b: Driver) -> bool {
-    match (a, b) {
-        (Driver::Postgres, Driver::Postgres)
-        | (Driver::MySql, Driver::MySql)
-        | (Driver::Sqlite, Driver::Sqlite) => true,
-        (
-            Driver::Postgres
-            | Driver::MySql
-            | Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Redis
-            | Driver::Files,
-            _,
-        ) => false,
-    }
 }
 
 fn empty(value: &Value) -> bool {
