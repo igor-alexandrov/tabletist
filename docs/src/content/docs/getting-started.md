@@ -30,21 +30,21 @@ Open Tabletist. With nothing saved yet, the picker says
 **No connections yet**. Press :key[Mod+N]{omarchy="`n`"} for a new
 connection.
 
-<a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" width="2560" height="1600" loading="lazy"></a>
 
 1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL, MySQL,
    BigQuery, Files (a folder of data files, see
-   [Files](/tabletist/connections/#files)) or Redis.
+   [Files](/connections/#files)) or Redis.
 2. For SQLite, choose the file. For a server, fill in **Host**, **Port**,
    **Database** and **User**. For BigQuery, fill in the **Project** and
    the service-account **Key file**, or leave the key empty to use Google
    Cloud's default credentials. For Redis, fill in **Host**, **Port** and
-   the **Database**; see [Redis](/tabletist/connections/#redis).
+   the **Database**; see [Redis](/connections/#redis).
 3. Pick an **Environment**. It sets the connection's color, and production
    opens read-only unless you turn that off.
 4. Press **Test** to check it, then **Save & Connect**.
 
-<a class="shot" href="/tabletist/assets/images/macos-connection-edit.webp"><img src="/tabletist/assets/images/macos-connection-edit.webp" alt="The connection dialog for a production database behind an SSH tunnel, after a test that passed" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connection-edit.webp"><img src="/assets/images/macos-connection-edit.webp" alt="The connection dialog for a production database behind an SSH tunnel, after a test that passed" width="2880" height="1800" loading="lazy"></a>
 
 If you have a connection URL, paste it in the **URL** tab instead and press
 **Fill**:look[ (in the Omarchy look, press `u` for **Paste URL**)]{omarchy all}. For example:
@@ -54,7 +54,7 @@ postgres://app@db.example.com:5432/shop?sslmode=verify-full
 ```
 
 TLS, SSH tunnels and where passwords are kept are covered in
-[Connections](/tabletist/connections/).
+[Connections](/connections/).
 
 ## Find your way around
 
@@ -72,10 +72,10 @@ TLS, SSH tunnels and where passwords are kept are covered in
 
 Press `?` for a list of the keys, when no text field has the keyboard and
 no dialog is open. They are described in
-[Keyboard shortcuts](/tabletist/keyboard-shortcuts/).
+[Keyboard shortcuts](/keyboard-shortcuts/).
 
 ## Next
 
-- [Browse a table](/tabletist/browsing-data/)
-- [Edit its values](/tabletist/editing-data/)
-- [Run SQL](/tabletist/sql-editor/)
+- [Browse a table](/browsing-data/)
+- [Edit its values](/editing-data/)
+- [Run SQL](/sql-editor/)

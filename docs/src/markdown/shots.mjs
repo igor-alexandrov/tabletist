@@ -1,6 +1,6 @@
 // Shows each screenshot in the look the reader chose and in the site's
 // light or dark. A page names one picture,
-// <a class="shot" href="/tabletist/assets/images/macos-filter.webp"><img ...></a>.
+// <a class="shot" href="/assets/images/macos-filter.webp"><img ...></a>.
 //
 // The look: where assets/screenshots/ holds windows-filter.webp,
 // linux-filter.webp or omarchy-filter.webp, a link to each follows the macOS
@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCREENSHOTS = join(dirname(fileURLToPath(import.meta.url)), '../../../assets/screenshots');
-const LINK = /^<a class="shot" href="\/tabletist\/assets\/images\/([\w-]+)\.webp">$/;
+const LINK = /^<a class="shot" href="\/assets\/images\/([\w-]+)\.webp">$/;
 
 /** The looks other than macOS: the picture's prefix, and the look's name in data-looks. */
 const OTHER_LOOKS = [

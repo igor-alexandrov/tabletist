@@ -23,14 +23,14 @@ the keys every page writes: macOS, Windows, Linux (Classic) or Linux
 On a Mac, Tabletist has the macOS look: rounded controls, IBM Plex Sans
 for the interface and IBM Plex Mono for data.
 
-<a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="Tabletist in its macOS look, with two connections in the bar at the top" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-table.webp"><img src="/assets/images/macos-table.webp" alt="Tabletist in its macOS look, with two connections in the bar at the top" width="2560" height="1600" loading="lazy"></a>
 
 ### Install on macOS
 
 Tabletist needs macOS 11 or later. One download runs on both Apple
 Silicon and Intel. Install it with `brew install --cask tabletist`, or
 from the disk image as the
-[Download page](/tabletist/download/#macos) shows.
+[Download page](/download/#macos) shows.
 
 ### The window on macOS
 
@@ -68,7 +68,7 @@ from the disk image as the
   it is ready, the start screen says so too, and **Restart now** installs
   it, or, with work open, **Restart when done** does once that work is
   done. **View → History** shows the
-  window's [History tab](/tabletist/sql-editor/#history), and
+  window's [History tab](/sql-editor/#history), and
   **View → Quick Open** opens quick open. A menu greys the commands that
   do not apply now, while it is open. Its keys do what they do where you
   are: :key[Mod+N] in the grid still adds a row, and the menu's **New
@@ -92,10 +92,10 @@ from the disk image as the
   font installed on the Mac (Menlo, or one of your own), which the menu
   lists after them.
 
-<a class="shot dark:sl-hidden" href="/tabletist/assets/images/macos-table-dark.webp"><img src="/tabletist/assets/images/macos-table-dark.webp" alt="The same window in the dark appearance" width="2560" height="1600" loading="lazy"></a>
-<a class="shot light:sl-hidden" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="The same window in the light appearance" width="2560" height="1600" loading="lazy"></a>
+<a class="shot dark:sl-hidden" href="/assets/images/macos-table-dark.webp"><img src="/assets/images/macos-table-dark.webp" alt="The same window in the dark appearance" width="2560" height="1600" loading="lazy"></a>
+<a class="shot light:sl-hidden" href="/assets/images/macos-table.webp"><img src="/assets/images/macos-table.webp" alt="The same window in the light appearance" width="2560" height="1600" loading="lazy"></a>
 
-Its keys are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/),
+Its keys are in [Keyboard shortcuts](/keyboard-shortcuts/),
 drawn as the macOS look draws them. macOS keeps :key[Cmd+Q], :key[Cmd+W],
 :key[Cmd+H], :key[Cmd+Alt+H], :key[Cmd+M], :key[Cmd+Tab], :key[Cmd+Space],
 :key[Ctrl+Cmd+F] and :key[Cmd+,] for itself, and the copy, paste, cut, undo,
@@ -110,16 +110,16 @@ Ticked, the password is kept in your keychain under the name
 `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for the password
 when you connect.
 
-<a class="shot" href="/tabletist/assets/images/macos-connection-edit.webp"><img src="/tabletist/assets/images/macos-connection-edit.webp" alt="The connection dialog, with a Keychain checkbox beside the password and beside the key's passphrase" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connection-edit.webp"><img src="/assets/images/macos-connection-edit.webp" alt="The connection dialog, with a Keychain checkbox beside the password and beside the key's passphrase" width="2880" height="1800" loading="lazy"></a>
 
-[Read about passwords](/tabletist/connections/#passwords).
+[Read about passwords](/connections/#passwords).
 
 ### SSH agents on macOS
 
 For an SSH tunnel that signs in with your agent, Tabletist uses the agent
 `~/.ssh/config` names for the host with `IdentityAgent`, which is how
 1Password's agent is found. Without one it uses `SSH_AUTH_SOCK`.
-[Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
+[Read about SSH tunnels](/connections/#ssh-tunnels).
 
 ### Files on macOS
 
@@ -133,9 +133,9 @@ It holds `settings.toml`, `connections.toml`, `known_hosts.json`, the
 `themes` folder and the logs. **Settings** shows where the settings file
 is, and **Reveal in Finder** takes you there.
 
-<a class="shot" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="The Settings window, with the path of the settings file at the bottom" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-settings.webp"><img src="/assets/images/macos-settings.webp" alt="The Settings window, with the path of the settings file at the bottom" width="2560" height="1600" loading="lazy"></a>
 
-[Every file is described in Files and command line](/tabletist/files-and-command-line/).
+[Every file is described in Files and command line](/files-and-command-line/).
 
 ::::
 
@@ -153,7 +153,7 @@ The installer, `tabletist-v<version>-x86_64-pc-windows-msvc-setup.exe`
 (or the `aarch64` one on an ARM PC), installs Tabletist for you alone,
 in `%LOCALAPPDATA%\Programs\Tabletist`, and needs no administrator
 rights. The `.zip` runs from any folder you extract it to. The
-[Download page](/tabletist/download/#windows) has both.
+[Download page](/download/#windows) has both.
 
 Tabletist does not install its own updates on Windows: **Settings ›
 Updates** says when there is a newer version, with a link to its release
@@ -192,7 +192,7 @@ of the old folder.
   scale multiplies; on Windows the grid is drawn in Inter, so **Data
   font** sets only the size.
 
-Its keys are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/),
+Its keys are in [Keyboard shortcuts](/keyboard-shortcuts/),
 drawn as the Windows look draws them.
 
 ### Credential Manager
@@ -201,7 +201,7 @@ A password field in the connection dialog has a **Keyring** checkbox.
 Ticked, the password is kept in Windows' Credential Manager, under a
 name that ends `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for
 the password when you connect.
-[Read about passwords](/tabletist/connections/#passwords).
+[Read about passwords](/connections/#passwords).
 
 ### SSH agents on Windows
 
@@ -210,7 +210,7 @@ For an SSH tunnel that signs in with your agent, Tabletist uses the agent
 Without one it uses Windows' OpenSSH agent
 (`\\.\pipe\openssh-ssh-agent`), then Pageant. A `ProxyCommand`'s program
 is started with no shell in between, as Windows' own `ssh` does.
-[Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
+[Read about SSH tunnels](/connections/#ssh-tunnels).
 
 ### Files on Windows
 
@@ -227,7 +227,7 @@ and the `themes` folder; the second the logs, the history and
 shows where the settings file is, and **Show in Explorer** takes you
 there.
 
-[Every file is described in Files and command line](/tabletist/files-and-command-line/).
+[Every file is described in Files and command line](/files-and-command-line/).
 
 ::::
 
@@ -273,7 +273,7 @@ look = "classic"
   the desktop's save panel.
 
 Its keys are Windows' keys:
-[Keyboard shortcuts](/tabletist/keyboard-shortcuts/) draws them for this
+[Keyboard shortcuts](/keyboard-shortcuts/) draws them for this
 look, and the keys the system keeps are the ones Windows keeps. In
 `settings.toml`, a key written with `cmd` is Ctrl here.
 
@@ -286,10 +286,10 @@ look, and the keys the system keeps are the ones Windows keeps. In
 On Linux, Tabletist takes the Omarchy look: square corners, the keyboard
 first, vim keys, and the desktop's monospace font throughout.
 
-<a class="shot" href="/tabletist/assets/images/omarchy-workspace.webp"><img src="/tabletist/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: a table filtered with a WHERE line, a row open beside it, and key hints along the bottom" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-workspace.webp"><img src="/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: a table filtered with a WHERE line, a row open beside it, and key hints along the bottom" width="2880" height="1800" loading="lazy"></a>
 
 Its keys, grouped by where they work, are in
-[Keyboard shortcuts](/tabletist/keyboard-shortcuts/#the-omarchy-look).
+[Keyboard shortcuts](/keyboard-shortcuts/#the-omarchy-look).
 
 ### Themes
 
@@ -339,7 +339,7 @@ theme = "~/themes/my-theme.json"
 A pin that cannot be found or read is told in the status line once a
 connection is open, and on the theme row of Settings › Appearance, and
 Tabletist follows the desktop instead. The folder and the file are described in
-[Files and command line](/tabletist/files-and-command-line/).
+[Files and command line](/files-and-command-line/).
 
 ### The Settings screen
 
@@ -366,7 +366,7 @@ does: rows and panes grow with it. `h` and `l` on the size row change it,
 and so do :key[Ctrl+=] and :key[Ctrl+-] anywhere in the window, which the status line
 says for 4 seconds; :key[Ctrl+0], or `R` on the row, puts back 13.
 
-<a class="shot" href="/tabletist/assets/images/omarchy-settings.webp"><img src="/tabletist/assets/images/omarchy-settings.webp" alt="The Settings screen in the Omarchy look: the options on the left and settings.toml on the right" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/omarchy-settings.webp"><img src="/assets/images/omarchy-settings.webp" alt="The Settings screen in the Omarchy look: the options on the left and settings.toml on the right" width="2880" height="1800" loading="lazy"></a>
 
 ::::
 
@@ -382,8 +382,8 @@ The AppImage runs without installing anything, and the release archive
 installs `tabletist` with an entry in the app launcher; Homebrew builds
 it too. On Fedora, `sudo dnf copr enable aleksandrov/tabletist` and
 `sudo dnf install tabletist` install it from Fedora COPR
-([Download › Fedora](/tabletist/download/#fedora)), and `sudo dnf upgrade`
-updates it. The [Download page](/tabletist/download/#linux) has each. The
+([Download › Fedora](/download/#fedora)), and `sudo dnf upgrade`
+updates it. The [Download page](/download/#linux) has each. The
 AppImage, and `tabletist` run from the unpacked archive's folder,
 install a newer version themselves from **Settings › Updates**.
 
@@ -393,14 +393,14 @@ A password field in the connection dialog has a :look[**Keyring**]{linux all}:lo
 Ticked, the password is kept by the Secret Service (GNOME Keyring,
 KWallet) under `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for
 the password when you connect.
-[Read about passwords](/tabletist/connections/#passwords).
+[Read about passwords](/connections/#passwords).
 
 ### SSH agents on Linux
 
 For an SSH tunnel that signs in with your agent, Tabletist uses the agent
 `~/.ssh/config` names for the host with `IdentityAgent`, which is how
 1Password's agent is found. Without one it uses `SSH_AUTH_SOCK`.
-[Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
+[Read about SSH tunnels](/connections/#ssh-tunnels).
 
 ### Files on Linux
 
@@ -416,6 +416,6 @@ Tabletist keeps its settings in one folder and its state in another:
 folder; the second the logs and the history.
 :look[**Settings** shows where the settings file is, and **Show in folder** takes you there.]{linux all}:look[In Settings, :key[Ctrl+E] opens `settings.toml` in your editor.]{omarchy}
 
-[Every file is described in Files and command line](/tabletist/files-and-command-line/).
+[Every file is described in Files and command line](/files-and-command-line/).
 
 ::::

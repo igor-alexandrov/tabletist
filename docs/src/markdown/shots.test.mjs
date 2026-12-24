@@ -40,7 +40,7 @@ const html = async (markdown, dir) => {
 };
 
 const LINK = (name) =>
-	`<a class="shot" href="/tabletist/assets/images/${name}.webp"><img src="/tabletist/assets/images/${name}.webp" alt="A table" width="2560" height="1600" loading="lazy"></a>`;
+	`<a class="shot" href="/assets/images/${name}.webp"><img src="/assets/images/${name}.webp" alt="A table" width="2560" height="1600" loading="lazy"></a>`;
 
 test('webpSize reads the size of a lossless WebP and nothing else', () => {
 	assert.deepEqual(webpSize(webp(2560, 1600)), { width: 2560, height: 1600 });
@@ -72,8 +72,8 @@ test('a page writes one link per copy, each with its looks, class and size', asy
 	const page = await html(LINK('macos-settings'), dir);
 	assert.equal(
 		page,
-		'<p><a class="shot" data-looks="mac all win linux" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="A table" width="2560" height="1600" loading="lazy"></a>' +
-			'<a class="shot" data-looks="omarchy" href="/tabletist/assets/images/omarchy-settings.webp"><img src="/tabletist/assets/images/omarchy-settings.webp" alt="A table" width="2880" height="1800" loading="lazy"></a></p>',
+		'<p><a class="shot" data-looks="mac all win linux" href="/assets/images/macos-settings.webp"><img src="/assets/images/macos-settings.webp" alt="A table" width="2560" height="1600" loading="lazy"></a>' +
+			'<a class="shot" data-looks="omarchy" href="/assets/images/omarchy-settings.webp"><img src="/assets/images/omarchy-settings.webp" alt="A table" width="2880" height="1800" loading="lazy"></a></p>',
 	);
 });
 

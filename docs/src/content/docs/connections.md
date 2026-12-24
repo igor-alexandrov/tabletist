@@ -7,7 +7,7 @@ A connection is what Tabletist needs to reach one database, or a folder
 or list of data files: where it is, how to sign in, and how careful to be
 with it. This page goes through the picker, every field, connection
 URLs, TLS, SSH tunnels, passwords and read-only connections. To save your
-first one, start with [Getting started](/tabletist/getting-started/#add-a-connection).
+first one, start with [Getting started](/getting-started/#add-a-connection).
 
 ## The picker
 
@@ -17,7 +17,7 @@ the connection's environment and when it was last used, and
 **Find connection…** searches by name, by the group you gave it, or by
 `user@host:port/database`.
 
-<a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker: three connections named Bookshop grouped under that name, and two local ones" width="2560" height="1600" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker: three connections named Bookshop grouped under that name, and two local ones" width="2560" height="1600" loading="lazy"></a>
 
 A connection you put in a group, with **Group** in its form, is listed
 under that group: production and staging, one group per product, or
@@ -103,7 +103,7 @@ editors where
 
 **Test** checks the connection without saving it.
 
-<a class="shot" href="/tabletist/assets/images/macos-connection-edit.webp"><img src="/tabletist/assets/images/macos-connection-edit.webp" alt="The connection dialog with every field filled in for a production database behind an SSH tunnel" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/assets/images/macos-connection-edit.webp"><img src="/assets/images/macos-connection-edit.webp" alt="The connection dialog with every field filled in for a production database behind an SSH tunnel" width="2880" height="1800" loading="lazy"></a>
 
 ### MariaDB
 
@@ -124,8 +124,8 @@ MariaDB is not MySQL:
 A Files connection opens data files as tables: CSV, TSV, Parquet, JSON
 (an array), NDJSON (`.ndjson`, `.jsonl`), Excel (`.xlsx`, its first sheet)
 and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
-Try [querying a CSV](/tabletist/csv-sql/), [joining one to PostgreSQL](/tabletist/join-csv-postgres/)
-or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
+Try [querying a CSV](/csv-sql/), [joining one to PostgreSQL](/join-csv-postgres/)
+or [opening a DuckDB database alongside Parquet](/duckdb-gui/).
 
 - **Source** is a **Folder** or **Files**. Every supported file directly
   in a folder becomes a table; subfolders, hidden files and other files
@@ -148,7 +148,7 @@ or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
   file, such as a column read as text, shows under them with
   **Reset**:look[ (`R` in the Omarchy look, on the override's row)]{omarchy all}; for now an override
   is written in `connections.toml` (see [The connections
-  file](/tabletist/connections-file/)).
+  file](/connections-file/)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
@@ -188,12 +188,12 @@ or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
   read. A statement that would read another file on the computer, write
   a file or install anything is refused, and the SQL editor only reads.
   With **Open read-only** off, a file's table is edited in the grid and
-  saved: see [Editing files](/tabletist/editing-files/).
+  saved: see [Editing files](/editing-files/).
   The box's note says that saving rewrites the whole file, and names
   the largest file a save would write again:look[: "Editing is on. Changes are kept until you save; saving rewrites the whole file, so orders.csv (1.6 GB) is written again in full." The Omarchy look says it on one line in the warning colour: `[ ] editing on · changes wait for :w, which rewrites the whole file (orders.csv 1.6 gb)`.]{all}:look[: "Editing is on. Changes are kept until you save; saving rewrites the whole file, so orders.csv (1.6 GB) is written again in full."]{mac win linux}:look[, on one line in the warning colour: `[ ] editing on · changes wait for :w, which rewrites the whole file (orders.csv 1.6 gb)`.]{omarchy}
   A `.duckdb` file
   is never written again in full: its tables are changed in place
-  ([Edit a .duckdb file](/tabletist/editing-files/#edit-a-duckdb-file)),
+  ([Edit a .duckdb file](/editing-files/#edit-a-duckdb-file)),
   so with one the note adds :look["; .duckdb files are changed in place." (on Omarchy `; .duckdb files change in place`), and with only those it says "Editing is on. Changes are kept until you save; .duckdb files are changed in place, in a transaction." (`[ ] editing on · changes wait for :w; .duckdb files change in place, in a transaction`)]{all}:look["; .duckdb files are changed in place.", and with only those it says "Editing is on. Changes are kept until you save; .duckdb files are changed in place, in a transaction."]{mac win linux}:look[`; .duckdb files change in place`, and with only those it says `[ ] editing on · changes wait for :w; .duckdb files change in place, in a transaction`]{omarchy}.
   Agents can query
   the files, never change them, and cannot
@@ -466,7 +466,7 @@ connection. If the key really did change:
 
 1. Quit Tabletist. It reads the file when it starts and writes it when
    you trust a host, so an edit made while it runs can be lost.
-2. Open [`known_hosts.json`](/tabletist/files-and-command-line/)
+2. Open [`known_hosts.json`](/files-and-command-line/)
    and remove the server's entry from `hosts`. Keep the file valid JSON:
    the last entry has no comma after it.
 3. Start Tabletist and connect. It asks about the new key.
@@ -561,15 +561,15 @@ Tabletist's log.
 ## Agents
 
 What scripts and AI agents may do on a connection, through the
-[command line](/tabletist/command-line/) (or `tabletist mcp`, the
+[command line](/command-line/) (or `tabletist mcp`, the
 deprecated MCP server). Every
 connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
 production.
 **Read** lets them read it, in read-only transactions, while
 programmatic access is on. **Published queries** lets them run only the
-[queries you published](/tabletist/saved-queries/) on it: see
-[access levels](/tabletist/agents/#access-levels).
+[queries you published](/saved-queries/) on it: see
+[access levels](/agents/#access-levels).
 
 - In the picker, the **Agents** column says each connection's access, and
   its "…" menu changes it. Its **Tables, columns and limits…** opens the
@@ -621,7 +621,7 @@ programmatic access is on. **Published queries** lets them run only the
   changes until you save.
 
 The file keeps this in the connection's `[connections.agents]` table: see
-[The connections file](/tabletist/connections-file/).
+[The connections file](/connections-file/).
 
 ## Open read-only
 
@@ -643,7 +643,7 @@ environments. A Files connection's is ticked whatever its environment.
 Turn it off to edit. A change applies from the next time
 you connect. Where a new production connection's box starts is
 **New production connections open read-only** in
-[Settings](/tabletist/settings-window/).
+[Settings](/settings-window/).
 
 Production stays careful with the box off too:
 

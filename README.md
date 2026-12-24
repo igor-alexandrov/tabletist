@@ -6,8 +6,8 @@ Built in Rust with egui.
 Join a spreadsheet with a live PostgreSQL table, find the slowest step in a
 query, or edit a row and review the SQL before you save.
 
-[Download](https://igor.works/tabletist/download/) ·
-[Getting started](https://igor.works/tabletist/getting-started/) ·
+[Download](https://tabletist.com/download/) ·
+[Getting started](https://tabletist.com/getting-started/) ·
 [Benchmarks](#performance) ·
 [Releases](https://github.com/igor-alexandrov/tabletist/releases) ·
 [MIT license](LICENSE)
@@ -18,13 +18,13 @@ query, or edit a row and review the SQL before you save.
 
 | Platform | Get Tabletist |
 | --- | --- |
-| macOS | `brew install --cask tabletist` or [download the universal DMG](https://igor.works/tabletist/download/#macos) |
-| Windows | [Download the x64 or ARM64 installer](https://igor.works/tabletist/download/#windows). No administrator rights required. |
-| Linux | [Download the AppImage or tarball](https://igor.works/tabletist/download/) for x86_64 or aarch64. Both require glibc 2.39 or newer. |
+| macOS | `brew install --cask tabletist` or [download the universal DMG](https://tabletist.com/download/#macos) |
+| Windows | [Download the x64 or ARM64 installer](https://tabletist.com/download/#windows). No administrator rights required. |
+| Linux | [Download the AppImage or tarball](https://tabletist.com/download/) for x86_64 or aarch64. Both require glibc 2.39 or newer. |
 | Fedora 43+ | `sudo dnf copr enable aleksandrov/tabletist` then `sudo dnf install tabletist` |
 
 **Try it without a database.** Run `tabletist --demo` from a terminal.
-For the Linux AppImage, [make it executable](https://igor.works/tabletist/download/#try-it-the-appimage)
+For the Linux AppImage, [make it executable](https://tabletist.com/download/#try-it-the-appimage)
 and run `./tabletist-<version>-x86_64.AppImage --demo` from its folder,
 substituting the version and architecture you downloaded.
 
@@ -34,40 +34,40 @@ temporary SQLite database and leaves your saved connections alone.
 ## Why Tabletist?
 
 - **Query files alongside live data.** Open a folder of CSV, Parquet, JSON
-  or Excel files as tables. [Attach a saved connection](https://igor.works/tabletist/connections/#files)
+  or Excel files as tables. [Attach a saved connection](https://tabletist.com/connections/#files)
   read-only to join a spreadsheet with PostgreSQL, MySQL or SQLite using DuckDB.
 - **See exactly what a save will change.** Production connections open
-  read-only by default. When you enable edits, [Review SQL](https://igor.works/tabletist/editing-data/)
+  read-only by default. When you enable edits, [Review SQL](https://tabletist.com/editing-data/)
   shows the statements before they run. If someone else changed a row, the
   save stops and shows the original, current and proposed values side by side.
 - **Find slow queries.** Run `EXPLAIN ANALYZE` on a PostgreSQL query to see
-  a [plan tree](https://igor.works/tabletist/sql-editor/#plans) that highlights
+  a [plan tree](https://tabletist.com/sql-editor/#plans) that highlights
   the slowest operation and flags large errors in row estimates.
 - **Stay on the keyboard.** Jump to a table with quick open, follow foreign
   keys and write SQL with completion and optional Vim bindings. On
-  [Omarchy](https://igor.works/tabletist/your-look/#the-omarchy-look),
+  [Omarchy](https://tabletist.com/your-look/#the-omarchy-look),
   Tabletist follows your desktop theme as you switch it.
 - **Give scripts and coding agents read-only access.** Choose which
   connections to share, set limits and inspect the
-  [log of calls](https://igor.works/tabletist/agents/). Agents and scripts
+  [log of calls](https://tabletist.com/agents/). Agents and scripts
   read them with the command line: `tabletist search Bookshop customer`,
   `tabletist describe Bookshop orders`,
   `tabletist query Bookshop --stdin --format json`,
   through the running app and with its read-only limits. See the
-  [command line](https://igor.works/tabletist/command-line/), and the
+  [command line](https://tabletist.com/command-line/), and the
   [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP
   server, `tabletist mcp`, is deprecated and keeps working: see the
-  [migration guide](https://igor.works/tabletist/mcp-migration/).
+  [migration guide](https://tabletist.com/mcp-migration/).
 - **Publish the reports agents may run.** Save a query with typed
   parameters, preview what programs would get, and publish that exact
   revision. Scripts and agents run it by name with
   `tabletist run "Bookshop · dev" monthly_revenue --param month=2026-12-01`,
   and never see its SQL. A connection can allow its
-  [published queries](https://igor.works/tabletist/saved-queries/) and
+  [published queries](https://tabletist.com/saved-queries/) and
   nothing else. Tabletist keeps what you approved checked against the
   system keyring, so a program that edits its files but cannot reach
   that keyring gets nothing more. A program running with all your rights
-  can; [what it protects against](https://igor.works/tabletist/agents/#what-it-protects-against)
+  can; [what it protects against](https://tabletist.com/agents/#what-it-protects-against)
   says where the line is.
 
 If Tabletist makes your work easier, **star it on GitHub** to help other
@@ -80,7 +80,7 @@ developers find it.
 | PostgreSQL, MySQL, MariaDB, SQLite | Browse tables, run SQL and edit rows |
 | BigQuery | Browse, filter and run read-only queries |
 | Redis | Browse keys by prefix and inspect values on a standalone server, read-only |
-| DuckDB, CSV, TSV, Parquet, JSON, NDJSON, Excel | Query files together and [edit supported formats](https://igor.works/tabletist/editing-files/). Excel is read-only. |
+| DuckDB, CSV, TSV, Parquet, JSON, NDJSON, Excel | Query files together and [edit supported formats](https://tabletist.com/editing-files/). Excel is read-only. |
 
 <details>
 <summary>See the SQL editor on Omarchy and the conflict view on Windows</summary>
@@ -110,7 +110,7 @@ The AppImage took 156 ms warm and 176 ms cold.
 ## Build from source
 
 Install [rustup](https://rustup.rs/) and the
-[build dependencies](https://igor.works/tabletist/build-from-source/).
+[build dependencies](https://tabletist.com/build-from-source/).
 Run these commands from the repository root.
 
 ```sh

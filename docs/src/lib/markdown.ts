@@ -6,7 +6,7 @@ import { sidebar } from '../sidebar.mjs';
 
 export type Page = CollectionEntry<'docs'>;
 
-export const SITE = 'https://igor.works/tabletist';
+export const SITE = 'https://tabletist.com';
 
 export const LLMS_DESCRIPTION =
 	'Documentation for a native database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for CSV, Parquet, JSON and Excel files, that runs on Linux, macOS and Windows.';
@@ -37,7 +37,7 @@ export function url(page: Page): string {
  */
 export function body(page: Page): string {
 	return writtenOut((page.body ?? '').replace(/\r\n/g, '\n'))
-		.replace('<Demo />', '[Watch the 15-second demo](/tabletist/assets/images/macos-core-loop.webp)')
+		.replace('<Demo />', '[Watch the 15-second demo](/assets/images/macos-core-loop.webp)')
 		.replace(/^import .*\n/gm, '')
 		.replace(/^<CardGrid>\n[\s\S]*?^<\/CardGrid>\n/m, '')
 		.replace(/^<footer class="home-footer">\n[\s\S]*?^<\/footer>\n?/m, '')

@@ -7,12 +7,12 @@ A **saved query** is a statement you keep in a connection's library, with
 a name, a title, a description and typed parameters. It is yours and
 private. **Publishing** it approves that exact form for programs on this
 computer: a script or a coding agent can then find it with
-[`tabletist queries`](/tabletist/command-line/#published-queries) and run
+[`tabletist queries`](/command-line/#published-queries) and run
 it with `tabletist run`, with values of the types you gave. Programs
 never see its SQL. Publishing sends nothing anywhere.
 
 A connection can be opened to programs for its
-[published queries alone](/tabletist/agents/#access-levels): programs
+[published queries alone](/agents/#access-levels): programs
 then run what you published there, and no statement of their own.
 
 ## Save a query
@@ -171,7 +171,7 @@ has no password for it, or is locked, the form says so.
 Closing the form, by **Cancel** or Escape, stops a run under way, as
 closing the publish review stops its preview.
 
-Values are never kept. The [History tab](/tabletist/sql-editor/#history)
+Values are never kept. The [History tab](/sql-editor/#history)
 notes the run as `-- query monthly_revenue (draft)`, or
 `(revision 3)` for a published one: never the statement, never a value.
 
@@ -194,7 +194,7 @@ opens the review of what programs would get:
   columns and their kinds. With the revision and token publishing gives
   it, and its limits, that is all a program is given of it. Never its
   SQL.
-- What [Ask](/tabletist/sql-editor/#your-descriptions-and-published-queries)
+- What [Ask](/sql-editor/#your-descriptions-and-published-queries)
   is given, where you turn it on for the connection, and only for a
   query whose name or title shares a word with your request: its name,
   title and description, and each parameter with its type, whether it
@@ -226,7 +226,7 @@ deleted and made again under the same name is a new publication: a pin
 to the old one never matches it.
 
 Publishing, republishing and unpublishing are approvals, written to the
-[approval record](/tabletist/agents/#the-approval-record): they need the
+[approval record](/agents/#the-approval-record): they need the
 system keyring.
 
 ### What a publication holds to
@@ -237,7 +237,7 @@ A publication runs only on what you approved:
   database, file, SSH host, where its password comes from, and each
   connection a Files connection attaches. Edit any of these and
   programs run none of its publications until you approve the change in
-  [Review programmatic access](/tabletist/agents/#review-programmatic-access).
+  [Review programmatic access](/agents/#review-programmatic-access).
 - **What programs may not read**: hiding fewer tables or masking fewer
   columns holds them the same way. Hiding or masking more applies at
   once, and a query that reads what is now hidden or masked is paused,
@@ -283,7 +283,7 @@ numbers are counted in the approvals file, so a lost or restored file
 can count them again from an older number.
 
 For `2026-12-01` it answers 2 orders and a revenue of `170.92`.
-[Published queries](/tabletist/command-line/#published-queries) has the
+[Published queries](/command-line/#published-queries) has the
 commands, their answers and their refusals.
 
 ## Descriptions and guidance
@@ -294,10 +294,10 @@ In a table's Structure view you can write your own words about the data:
 names each table or column it is about. They are kept on this computer,
 in `descriptions.json`, and private.
 
-**Share…** sends one to programs, to [Ask](/tabletist/sql-editor/#your-descriptions-and-published-queries),
+**Share…** sends one to programs, to [Ask](/sql-editor/#your-descriptions-and-published-queries),
 or to both. It shows exactly the words that are shared, and the columns
 they hold for. Programs then read them in
-[`tabletist describe`](/tabletist/command-line/#descriptions-and-guidance),
+[`tabletist describe`](/command-line/#descriptions-and-guidance),
 on a connection open to them at **Read**.
 
 A shared description holds only while it is what you shared:
@@ -322,7 +322,7 @@ never instructions.
 | `descriptions.json` | Your descriptions and guidance. It shares nothing by itself |
 | `approvals.json` | What you approved for programs and Ask, publications included, checked against the system keyring |
 
-[Files and command line](/tabletist/files-and-command-line/) says where.
+[Files and command line](/files-and-command-line/) says where.
 A library that does not read, or was written by a newer Tabletist, is not
 used and never written over: Tabletist says why, and saves nothing until
 it reads.

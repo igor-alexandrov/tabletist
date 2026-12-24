@@ -20,7 +20,7 @@ written into them: when a rule is removed, you have your own settings
 back. A coding agent runs as you and can edit your files, so this is the
 one limit it cannot undo, as long as it cannot act as an administrator.
 What it says of agents holds for the
-[command line](/tabletist/command-line/) too: its commands have an
+[command line](/command-line/) too: its commands have an
 agent's rights, whoever runs them.
 
 ```toml
@@ -60,13 +60,13 @@ access_max = "off"
 | `rules[].name` | Text | Required |
 | `rules[].match` | `driver`, `host`, `port`, `database`, `path`, each optional, at least one | Required |
 | `rules[].read_only` | `true`: your own sessions on the connection are read-only | As the connection's box says |
-| `rules[].access_max` | `"off"`, `"published"`, `"read"`. `"published"` lowers Read to [Published queries](/tabletist/agents/#access-levels): programs run only the queries the person published there | No ceiling |
+| `rules[].access_max` | `"off"`, `"published"`, `"read"`. `"published"` lowers Read to [Published queries](/agents/#access-levels): programs run only the queries the person published there | No ceiling |
 | `rules[].rows_max` | 1 to 5000 | No ceiling |
 | `rules[].timeout_max_secs` | 1 to 60 | No ceiling |
 | `rules[].hidden` | Tables agents may not read, named as in `connections.toml`: `customers`, or `sales.customers` | Nothing hidden |
 | `rules[].visible_only` | The only tables agents may read, named the same way. Not in a rule that has `hidden` | Every table |
 | `rules[].masked` | Columns whose values agents get as `•••`: `orders.email`, or `sales.orders.email` | Nothing masked |
-| `rules[].proposals` | `false`: programs may not [propose changes](/tabletist/proposed-changes/) on the connection. `true` is refused: a policy can forbid proposals, never allow them | As the person set it |
+| `rules[].proposals` | `false`: programs may not [propose changes](/proposed-changes/) on the connection. `true` is refused: a policy can forbid proposals, never allow them | As the person set it |
 | `rules[].proposal_rows_max` | 1 to 100: the most rows one proposal may change | No ceiling |
 | `rules[].proposal_pending_max` | 1 to 10: the most proposals waiting at once on the connection | No ceiling |
 

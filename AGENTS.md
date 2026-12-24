@@ -207,11 +207,11 @@ uses 24).
 
     cd docs && npm ci
     npm run check        # test, build and check, as docs.yml does
-    npm run dev          # http://localhost:4321/tabletist/
+    npm run dev          # http://localhost:4321/
 
 - Update the pages when user-visible behaviour, settings, files or keys
   change. The pages are `docs/src/content/docs/<name>.md`, served at
-  `/tabletist/<name>/`; the home page is `index.mdx`, where every HTML
+  `/<name>/`; the home page is `index.mdx`, where every HTML
   tag must be closed (`<img ... />`). Each page's front matter needs a
   `title` and a `description`: `llms.txt` lists them, and the build fails
   without one. The keys are `BINDINGS` in
@@ -227,8 +227,8 @@ uses 24).
   `crates/tabletist-core/src/settings.rs` and
   `crates/tabletist-core/src/paths.rs`, and a test reads
   `connections-file.md`'s example.
-- The site is served under `/tabletist`. Link to a page with
-  `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
+- The site is served at `https://tabletist.com/`. Link to a page with
+  `/name/`, without the old `/tabletist/` prefix; the build fails on a link
   to a page or heading that does not exist. A heading's text is its anchor,
   and the README and the app link to some (`/download/#install-it-the-release-archive`),
   so renaming one breaks those links. A new page goes into the sidebar in
@@ -241,7 +241,7 @@ uses 24).
 - The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
   copies the icon and every picture in `assets/screenshots/` into the site
   at build time. Do not copy them into `docs/`. A page shows one as
-  `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
+  `<a class="shot" href="/assets/images/name.webp"><img src="/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
   with the picture's size if it is not 2560 by 1600.
   The site's are lossless WebP of the Bookshop data, never a real
   project's: `docs/scripts/pictures.sh` renders every scene in every look
