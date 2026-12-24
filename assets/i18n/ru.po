@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 08:44-0500\n"
+"POT-Creation-Date: 2026-12-24 08:53-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -755,6 +755,14 @@ msgstr ""
 "подключение было бы менее безопасным."
 
 #: crates/tabletist-core/src/import.rs
+msgid ""
+"It checks the server against a CA certificate, but names none, and "
+"PostgreSQL's default one is not on this computer."
+msgstr ""
+"Подключение проверяет сервер по сертификату CA, но не называет его, а "
+"стандартного сертификата PostgreSQL на этом компьютере нет."
+
+#: crates/tabletist-core/src/import.rs
 msgid "It connects through a Unix socket, which Tabletist does not use."
 msgstr "Оно подключается через Unix-сокет, которым Tabletist не пользуется."
 
@@ -818,19 +826,19 @@ msgstr ""
 
 #: crates/tabletist-core/src/import.rs
 msgid ""
-"Its CA certificate is kept inside the file and was not carried over: the "
-"system's certificates are used."
+"Its CA certificate is kept inside the file or in a Java keystore and was not "
+"carried over. Its TLS mode does not check the server's certificate."
 msgstr ""
-"Его сертификат CA хранится внутри файла и не перенесён: используются "
-"сертификаты системы."
+"Его сертификат CA хранится внутри файла или в хранилище ключей Java и не "
+"перенесён. Его режим TLS не проверяет сертификат сервера."
 
 #: crates/tabletist-core/src/import.rs
 msgid ""
 "Its CA certificate's path uses the other app's variables and was not carried "
-"over: the system's certificates are used."
+"over. Its TLS mode does not check the server's certificate."
 msgstr ""
 "Путь к его сертификату CA содержит переменные другого приложения и не "
-"перенесён: используются сертификаты системы."
+"перенесён. Его режим TLS не проверяет сертификат сервера."
 
 #: crates/tabletist-core/src/import.rs
 msgid "Its SSH tunnel goes through jump hosts."
@@ -875,6 +883,14 @@ msgstr "Файл паролей PostgreSQL"
 #: crates/tabletist-core/src/import.rs
 msgid "PostgreSQL service file"
 msgstr "Файл служб PostgreSQL"
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Tabletist checks both the server's certificate and its host name here, which "
+"is stricter than the file asks."
+msgstr ""
+"Здесь Tabletist проверяет и сертификат сервера, и имя его хоста: это строже, "
+"чем требует файл."
 
 #: crates/tabletist-core/src/import.rs
 msgid "Tabletist could not read that file."

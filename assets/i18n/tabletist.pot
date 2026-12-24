@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 08:44-0500\n"
+"POT-Creation-Date: 2026-12-24 08:53-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -778,14 +778,20 @@ msgstr ""
 
 #: crates/tabletist-core/src/import.rs
 msgid ""
-"Its CA certificate is kept inside the file and was not carried over: the "
-"system's certificates are used."
+"Its CA certificate is kept inside the file or in a Java keystore and was not "
+"carried over. Its TLS mode does not check the server's certificate."
 msgstr ""
 
 #: crates/tabletist-core/src/import.rs
 msgid ""
 "Its CA certificate's path uses the other app's variables and was not carried "
-"over: the system's certificates are used."
+"over. Its TLS mode does not check the server's certificate."
+msgstr ""
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"Tabletist checks both the server's certificate and its host name here, which "
+"is stricter than the file asks."
 msgstr ""
 
 #: crates/tabletist-core/src/import.rs
@@ -891,6 +897,12 @@ msgstr ""
 msgid ""
 "It asks for a check Tabletist cannot make ({what}), so it would connect less "
 "safely."
+msgstr ""
+
+#: crates/tabletist-core/src/import.rs
+msgid ""
+"It checks the server against a CA certificate, but names none, and "
+"PostgreSQL's default one is not on this computer."
 msgstr ""
 
 #: crates/tabletist-core/src/import.rs

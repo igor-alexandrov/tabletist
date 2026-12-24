@@ -91,7 +91,9 @@ saves the ticked ones.
 Every imported connection opens read-only until you turn that off, in the
 review or later in its form. Choose each one's environment in the review:
 Tabletist starts from DBeaver's connection type, else from where the
-connection points, but only you know which one is production.
+connection points, but only you know which one is production. While
+production connections open read-only in Settings, a production one cannot
+be made writable in the review: change that setting first.
 :::
 
 Passwords are never imported. A password, a password command or a
@@ -117,10 +119,28 @@ imported**:
   (`channel_binding=require`, `sslcrl`, `require_auth`,
   `sslrootcert=system` with a mode weaker than `verify-full`): imported,
   it would connect less safely than the file asks;
+- a connection that checks the server against a CA certificate Tabletist
+  cannot take over: one kept inside the file, in a Java keystore, or at a
+  path written with DBeaver's variables;
 - an engine Tabletist does not open, and one that takes its settings from
   a `pg_service.conf` service (import that file instead).
 
 When a file names a TLS mode in two places, the stricter one is kept.
+
+A PostgreSQL entry that names no CA certificate gets PostgreSQL's default
+one (`~/.postgresql/root.crt`, or `%APPDATA%\postgresql\root.crt` on
+Windows) where that exists and the entry's own app would use it: with
+`require`, `verify-ca` or `verify-full` from the service file or pgAdmin,
+and with `verify-ca` or `verify-full` from DBeaver. With neither, a
+`verify-ca` entry is not imported: there is nothing to check the server
+against. A `root.crl` beside the default certificate is a revocation list,
+which Tabletist cannot check: a service file or pgAdmin entry that would
+use it is not imported.
+
+For MySQL and MariaDB, Tabletist checks a certificate only together with
+the host name. A DBeaver connection that checks the certificate alone, or
+names a CA certificate and only requires TLS, is imported as
+`verify-full`, and the review says so.
 
 ## Another database of the server
 

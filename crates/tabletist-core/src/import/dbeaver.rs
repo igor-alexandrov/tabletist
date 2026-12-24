@@ -10,18 +10,20 @@
 //! Network handlers other than an SSH tunnel and the TLS settings, and a
 //! network profile (`config-profile`), are ways in Tabletist does not take.
 
+use std::path::PathBuf;
+
 use serde_json::{Map, Value};
 use tabletist_db::{ConnectSpec, Driver, SshAuth, TlsMode};
 
 use super::jdbc;
 use super::{
-    Candidate, Note, Problem, Skipped, Tunnel, Why, connection_string, flag, has_variables,
+    Candidate, Note, Problem, Skipped, Trust, Tunnel, Why, connection_string, flag, has_variables,
     strictest, text, tls_mode,
 };
 use crate::connections::PasswordMode;
 use crate::env::Environment;
 
-pub(super) fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
+pub(super) fn parse(text: &str, trust: &Trust) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
     let value: Value = serde_json::from_str(text).map_err(|_| Problem::Malformed)?;
     let connections = value
         .get("connections")
@@ -31,7 +33,7 @@ pub(super) fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Proble
     let (mut candidates, mut skipped) = (Vec::new(), Vec::new());
     for (id, entry) in connections {
         let name = super::text(entry.get("name")).unwrap_or_else(|| id.clone());
-        match connection(entry, name.clone(), types) {
+        match connection(entry, name.clone(), types, trust) {
             Ok(candidate) => candidates.push(candidate),
             Err(why) => skipped.push(Skipped { name, why }),
         }
@@ -56,10 +58,20 @@ fn engine(entry: &Value) -> Result<Driver, Why> {
     }
 }
 
+/// Whether MariaDB's driver opens it, by the entry's provider, its driver
+/// or its URL.
+fn mariadb(entry: &Value, url: Option<&str>) -> bool {
+    let named = |text: String| text.to_ascii_lowercase().contains("mariadb");
+    text(entry.get("provider")).is_some_and(named)
+        || text(entry.get("driver")).is_some_and(named)
+        || url.is_some_and(|url| url.trim().to_ascii_lowercase().starts_with("jdbc:mariadb:"))
+}
+
 fn connection(
     entry: &Value,
     name: String,
     types: Option<&Map<String, Value>>,
+    trust: &Trust,
 ) -> Result<Candidate, Why> {
     let driver = engine(entry)?;
     let config = entry
@@ -75,7 +87,10 @@ fn connection(
         Some(other) => return Err(Why::Auth(other.to_owned())),
     }
     let mut notes = Vec::new();
-    let mut tls = Tls::default();
+    let mut tls = Tls {
+        mariadb: mariadb(entry, field("url").as_deref()),
+        ..Tls::default()
+    };
     let mut tunnel = None;
     if let Some(handlers) = config.get("handlers").and_then(Value::as_object) {
         for (id, handler) in handlers {
@@ -85,7 +100,8 @@ fn connection(
             let properties = handler.get("properties").and_then(Value::as_object);
             match id.as_str() {
                 "ssh_tunnel" => tunnel = Some(ssh(properties, &mut notes)?),
-                "postgre_ssl" | "mysql_ssl" => tls.handler(properties, &mut notes)?,
+                "postgre_ssl" => tls.postgres_handler(properties, &mut notes)?,
+                "mysql_ssl" => tls.mysql_handler(properties, &mut notes)?,
                 other => return Err(Why::Route(other.to_owned())),
             }
         }
@@ -146,9 +162,7 @@ fn connection(
                 let port = read.port.unwrap_or(driver.default_port());
                 (read.host.clone(), port, read.database.clone(), Some(read))
             };
-            if [&host, &database].iter().any(|text| has_variables(text))
-                || user.as_deref().is_some_and(has_variables)
-            {
+            if [&host, &database].iter().any(|text| has_variables(text)) {
                 return Err(Why::Variables);
             }
             if connection_string(&database) {
@@ -172,14 +186,19 @@ fn connection(
                     }
                 }
             }
+            // Wherever it came from: a property or the URL may name it too.
+            if user.as_deref().is_some_and(has_variables) {
+                return Err(Why::Variables);
+            }
+            let (mode, ca_file) = tls.settle(driver, trust, &mut notes)?;
             ConnectSpec {
                 driver,
                 host,
                 port,
                 user: user.unwrap_or_default(),
                 database,
-                tls: tls.mode(),
-                ca_file: tls.ca_file.clone(),
+                tls: mode,
+                ca_file,
                 ..ConnectSpec::default()
             }
         }
@@ -300,6 +319,9 @@ fn ssh(properties: Option<&Map<String, Value>>, notes: &mut Vec<Note>) -> Result
     let user = field("user")
         .or_else(|| field("userName"))
         .unwrap_or_default();
+    if has_variables(&user) {
+        return Err(Why::Variables);
+    }
     if user.is_empty() {
         notes.push(Note::SshUserMissing);
     }
@@ -337,15 +359,23 @@ fn ssh(properties: Option<&Map<String, Value>>, notes: &mut Vec<Note>) -> Result
 /// and its URL: the strictest of what they say.
 #[derive(Default)]
 struct Tls {
+    /// MariaDB's driver, whose TLS properties are not Connector/J's.
+    mariadb: bool,
     mode: Option<TlsMode>,
-    /// pgJDBC's `ssl=true` with no mode: verify-full, as pgJDBC takes it,
-    /// unless its non-validating factory is named.
+    /// TLS turned on with no mode: verify-full, as pgJDBC takes `ssl=true`
+    /// and MariaDB's driver `useSsl=true`, unless told not to validate.
     ssl_on: bool,
     no_validation: bool,
+    /// PostgreSQL's handler turned on with no mode: TLS at least, whatever
+    /// less a property asks for.
+    required: bool,
     /// MySQL's `useSSL=false`, which turns TLS off unless asked for.
     off: bool,
     verify_server: bool,
-    ca_file: Option<std::path::PathBuf>,
+    ca_file: Option<PathBuf>,
+    /// A CA certificate named that cannot be carried over: why that stops
+    /// a connection that checks it, and what is noted on one that does not.
+    ca_left: Option<(Why, Note)>,
 }
 
 impl Tls {
@@ -356,38 +386,94 @@ impl Tls {
         });
     }
 
-    fn handler(
+    /// A CA certificate's path.
+    fn ca(&mut self, path: &str) {
+        if has_variables(path) {
+            self.ca_left = Some((Why::Variables, Note::CertificateVariable));
+        } else {
+            self.ca_file = Some(path.into());
+        }
+    }
+
+    /// A CA certificate `key` holds or keeps in a Java keystore.
+    fn ca_unread(&mut self, key: &str) {
+        self.ca_left = Some((Why::Requirement(key.to_owned()), Note::InlineCertificate));
+    }
+
+    /// `postgre_ssl`: DBeaver gives pgJDBC `ssl=true`, and the mode and the
+    /// factory where they are chosen.
+    fn postgres_handler(
         &mut self,
         properties: Option<&Map<String, Value>>,
         notes: &mut Vec<Note>,
     ) -> Result<(), Why> {
-        let none = Map::new();
-        let properties = properties.unwrap_or(&none);
-        let field = |key: &str| text(properties.get(key));
-        // An SSL handler turned on and naming no mode at least requires TLS.
-        let mode = match field("ssl.sslMode").or_else(|| field("sslMode")) {
-            Some(word) => tls_mode(&word).ok_or(Why::TlsMode(word))?,
-            None => TlsMode::Require,
-        };
-        self.raise(mode);
-        if let Some(path) = field("ssl.ca.cert").or_else(|| field("sslRootCert")) {
-            if has_variables(&path) {
-                notes.push(Note::CertificateVariable);
-            } else {
-                self.ca_file = Some(path.into());
+        let field = |key: &str| text(properties.and_then(|all| all.get(key)));
+        match field("sslMode").or_else(|| field("ssl.sslMode")) {
+            Some(word) => self.raise(tls_mode(&word).ok_or(Why::TlsMode(word))?),
+            None => {
+                self.ssl_on = true;
+                self.required = true;
             }
-        } else if field("ssl.ca.cert.value").is_some() {
-            notes.push(Note::InlineCertificate);
         }
-        let client = ["ssl.client.cert", "ssl.client.key", "ssl.client.cert.value"]
-            .iter()
-            .any(|key| field(key).is_some());
+        if field("sslFactory").is_some_and(|factory| factory.contains("NonValidatingFactory")) {
+            self.no_validation = true;
+        }
+        self.certificates(properties, notes);
+        Ok(())
+    }
+
+    /// `mysql_ssl`: DBeaver gives the driver `useSSL=true` and whether to
+    /// verify the server, which for MariaDB's checks its name too. The
+    /// handler always says which (its form starts with the check on); where
+    /// it does not, DBeaver does not check.
+    fn mysql_handler(
+        &mut self,
+        properties: Option<&Map<String, Value>>,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), Why> {
+        let field = |key: &str| text(properties.and_then(|all| all.get(key)));
+        if let Some(word) = field("sslMode").or_else(|| field("ssl.sslMode")) {
+            self.raise(tls_mode(&word).ok_or(Why::TlsMode(word))?);
+        }
+        let verify = flag(properties.and_then(|all| all.get("ssl.verify.server")));
+        self.raise(match (verify, self.mariadb) {
+            (false, _) => TlsMode::Require,
+            (true, false) => TlsMode::VerifyCa,
+            (true, true) => TlsMode::VerifyFull,
+        });
+        self.certificates(properties, notes);
+        Ok(())
+    }
+
+    /// The certificates either handler names.
+    fn certificates(&mut self, properties: Option<&Map<String, Value>>, notes: &mut Vec<Note>) {
+        let field = |key: &str| text(properties.and_then(|all| all.get(key)));
+        // `rootCert`, `clientCert` and `clientKey` are the older names.
+        if let Some(path) = ["ssl.ca.cert", "sslRootCert", "rootCert"]
+            .into_iter()
+            .find_map(field)
+        {
+            self.ca(&path);
+        } else if field("ssl.ca.cert.value").is_some() {
+            self.ca_unread("ssl.ca.cert.value");
+        }
+        let client = [
+            "ssl.client.cert",
+            "ssl.client.key",
+            "ssl.client.cert.value",
+            "clientCert",
+            "clientKey",
+        ]
+        .into_iter()
+        .any(|key| field(key).is_some());
         let keystore =
             field("ssl.method").is_some_and(|method| method.eq_ignore_ascii_case("KEYSTORE"));
+        if keystore {
+            self.ca_unread("ssl.keystore");
+        }
         if client || keystore {
             notes.push(Note::ClientCertificate);
         }
-        Ok(())
     }
 
     /// A driver property or a URL parameter. A user named there is taken.
@@ -406,17 +492,18 @@ impl Tls {
             }
             "ssl" if truth => self.ssl_on = true,
             "sslfactory" if value.contains("NonValidatingFactory") => self.no_validation = true,
-            "sslrootcert" | "trustcertificatekeystoreurl" if !value.is_empty() => {
-                if has_variables(value) {
-                    notes.push(Note::CertificateVariable);
-                } else {
-                    self.ca_file = Some(value.into());
-                }
+            "trustservercertificate" if truth => self.no_validation = true,
+            // MariaDB's takes the certificate itself too.
+            "serversslcert" if value.contains("-----BEGIN") => self.ca_unread(key),
+            "sslrootcert" | "serversslcert" if !value.is_empty() => self.ca(value),
+            "trustcertificatekeystoreurl" | "truststore" if !value.is_empty() => {
+                self.ca_unread(key)
             }
             "sslcert" | "sslkey" | "clientcertificatekeystoreurl" if !value.is_empty() => {
                 notes.push(Note::ClientCertificate)
             }
             "usessl" if !truth => self.off = true,
+            "usessl" if self.mariadb => self.ssl_on = true,
             "usessl" | "requiressl" if truth => self.raise(TlsMode::Require),
             "verifyservercertificate" if truth => self.verify_server = true,
             "sslcrl" | "sslcrldir" if !value.is_empty() => {
@@ -444,15 +531,66 @@ impl Tls {
                 TlsMode::VerifyFull
             });
         }
-        if self.verify_server
-            && mode.is_some_and(|mode| strictest(mode, TlsMode::VerifyCa) == TlsMode::VerifyCa)
-        {
-            mode = Some(TlsMode::VerifyCa);
+        if self.required {
+            mode = mode.map(|mode| strictest(mode, TlsMode::Require));
+        }
+        // Connector/J's `useSSL` is true unless turned off, so the check
+        // stands with no mode and no `useSSL` beside it.
+        if self.verify_server && !(self.off && mode.is_none()) {
+            mode = Some(mode.map_or(TlsMode::VerifyCa, |mode| strictest(mode, TlsMode::VerifyCa)));
         }
         match mode {
             Some(mode) => mode,
             None if self.off => TlsMode::Disable,
             None => TlsMode::Prefer,
+        }
+    }
+
+    /// The mode and the CA file of the connection. One that checks the
+    /// server against a certificate that cannot be carried over is refused:
+    /// the system's certificates would trust more servers than it does.
+    fn settle(
+        &self,
+        driver: Driver,
+        trust: &Trust,
+        notes: &mut Vec<Note>,
+    ) -> Result<(TlsMode, Option<PathBuf>), Why> {
+        let mode = self.mode();
+        let checks = match mode {
+            TlsMode::VerifyCa | TlsMode::VerifyFull => true,
+            TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => false,
+        };
+        if let Some((why, note)) = &self.ca_left {
+            if checks {
+                return Err(why.clone());
+            }
+            notes.push(*note);
+        }
+        let named = self.ca_file.clone();
+        match driver {
+            Driver::Postgres => {
+                // pgJDBC's default, as libpq's, but only where the mode
+                // checks.
+                let ca_file = named.or_else(|| trust.root.clone().filter(|_| checks));
+                if mode == TlsMode::VerifyCa && ca_file.is_none() {
+                    return Err(Why::NoCertificate);
+                }
+                Ok((mode, ca_file))
+            }
+            // MySQL's connector here cannot check the certificate and leave
+            // the name, so it refuses verify-ca, and a CA file with require:
+            // both are checked instead, never neither.
+            Driver::MySql => match (mode, &named) {
+                (TlsMode::VerifyCa, _) | (TlsMode::Require, Some(_)) => {
+                    notes.push(Note::NameChecked);
+                    Ok((TlsMode::VerifyFull, named))
+                }
+                (
+                    TlsMode::Disable | TlsMode::Prefer | TlsMode::Require | TlsMode::VerifyFull,
+                    _,
+                ) => Ok((mode, named)),
+            },
+            Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => Ok((mode, named)),
         }
     }
 }
@@ -461,6 +599,10 @@ impl Tls {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
+        super::parse(text, &Trust::default())
+    }
 
     const FILE: &str = r#"{
       "folders": {},
@@ -483,7 +625,7 @@ mod tests {
             "auth-properties": {"userName": "reader", "userPassword": "hunter2"},
             "handlers": {
               "postgre_ssl": {"type": "CONFIG", "enabled": true, "properties": {
-                "ssl.sslMode": "verify-full", "ssl.ca.cert": "/etc/ssl/ca.pem"}},
+                "sslMode": "verify-full", "ssl.ca.cert": "/etc/ssl/ca.pem"}},
               "ssh_tunnel": {"type": "TUNNEL", "enabled": true, "properties": {
                 "host": "bastion.example.com", "port": 22, "authType": "PUBLIC_KEY",
                 "keyPath": "${project.path}/Keys/id_rsa", "bypassHostVerification": true}},
@@ -625,7 +767,7 @@ mod tests {
             ("h", TlsMode::Prefer)
         );
         let found = one(r#"{"host": "h", "configurationType": "URL",
-                "url": "jdbc:postgresql://other:5555/x?sslmode=verify-ca"}"#)
+                "url": "jdbc:postgresql://other:5555/x?sslmode=verify-ca&sslrootcert=/ca.pem"}"#)
         .unwrap();
         assert_eq!(found.spec.host, "other");
         assert_eq!(found.spec.port, 5555);
@@ -643,6 +785,8 @@ mod tests {
 
     #[test]
     fn mysql_tls_follows_connector_j() {
+        // Its VERIFY_CA is verify-full here, which checks the name too:
+        // Tabletist cannot check a MySQL certificate alone.
         let mysql = |properties: &str| {
             let text = format!(
                 r#"{{"connections": {{"m": {{"provider": "mysql", "name": "M",
@@ -654,13 +798,231 @@ mod tests {
         assert_eq!(mysql(r#"{"useSSL": "true"}"#), TlsMode::Require);
         assert_eq!(
             mysql(r#"{"useSSL": "true", "verifyServerCertificate": "true"}"#),
-            TlsMode::VerifyCa
+            TlsMode::VerifyFull
         );
         assert_eq!(
             mysql(r#"{"sslMode": "VERIFY_IDENTITY", "useSSL": "false"}"#),
             TlsMode::VerifyFull
         );
         assert_eq!(mysql("{}"), TlsMode::Prefer);
+        // useSSL is on unless turned off, so the check alone is asked for.
+        assert_eq!(
+            mysql(r#"{"verifyServerCertificate": "true"}"#),
+            TlsMode::VerifyFull
+        );
+        assert_eq!(
+            mysql(r#"{"verifyServerCertificate": "true", "useSSL": "false"}"#),
+            TlsMode::Disable
+        );
+        assert_eq!(
+            mysql(r#"{"verifyServerCertificate": "true", "sslMode": "VERIFY_IDENTITY"}"#),
+            TlsMode::VerifyFull
+        );
+    }
+
+    /// The one entry of `provider` with `configuration`.
+    fn of(provider: &str, configuration: &str, trust: &Trust) -> Result<Candidate, Why> {
+        let text = format!(
+            r#"{{"connections": {{"c": {{"provider": "{provider}", "name": "C",
+                "configuration": {configuration}}}}}}}"#
+        );
+        let (mut found, mut skipped) = super::parse(&text, trust).unwrap();
+        match (found.pop(), skipped.pop()) {
+            (Some(candidate), None) => Ok(candidate),
+            (None, Some(skipped)) => Err(skipped.why),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The entry with its TLS handler on and `properties` in it.
+    fn handled(provider: &str, properties: &str) -> Result<Candidate, Why> {
+        let id = if provider == "postgresql" {
+            "postgre_ssl"
+        } else {
+            "mysql_ssl"
+        };
+        let configuration = format!(
+            r#"{{"host": "h", "handlers": {{"{id}": {{"enabled": true,
+                "properties": {properties}}}}}}}"#
+        );
+        of(provider, &configuration, &Trust::default())
+    }
+
+    #[test]
+    fn a_tls_handler_checks_what_dbeaver_would() {
+        let tls =
+            |provider: &str, properties: &str| handled(provider, properties).unwrap().spec.tls;
+        let (on, off) = (
+            r#"{"ssl.require": "false", "ssl.verify.server": "true"}"#,
+            r#"{"ssl.require": "true", "ssl.verify.server": "false"}"#,
+        );
+        assert_eq!(tls("mysql", on), TlsMode::VerifyFull);
+        assert_eq!(tls("mysql", off), TlsMode::Require);
+        // MySQL's own check leaves the name out, which is said; MariaDB's
+        // driver checks the name with the certificate.
+        let notes = |provider: &str| handled(provider, on).unwrap().notes;
+        assert!(notes("mysql").contains(&Note::NameChecked));
+        assert!(!notes("mariadb").contains(&Note::NameChecked));
+        assert_eq!(tls("mariadb", on), TlsMode::VerifyFull);
+        assert_eq!(tls("mariadb", off), TlsMode::Require);
+        // PostgreSQL's with no mode is pgJDBC's ssl=true: verify-full.
+        assert_eq!(tls("postgresql", "{}"), TlsMode::VerifyFull);
+        assert_eq!(
+            tls(
+                "postgresql",
+                r#"{"sslMode": "verify-ca", "ssl.ca.cert": "/ca.pem"}"#
+            ),
+            TlsMode::VerifyCa
+        );
+        assert_eq!(
+            tls("postgresql", r#"{"sslMode": "require"}"#),
+            TlsMode::Require
+        );
+        assert_eq!(
+            tls(
+                "postgresql",
+                r#"{"sslFactory": "org.postgresql.ssl.NonValidatingFactory"}"#
+            ),
+            TlsMode::Require
+        );
+        // The older name of the CA certificate's path.
+        let found = handled(
+            "postgresql",
+            r#"{"sslMode": "verify-ca", "rootCert": "/ca.pem"}"#,
+        );
+        assert_eq!(found.unwrap().spec.ca_file, Some("/ca.pem".into()));
+    }
+
+    #[test]
+    fn mariadbs_own_tls_properties_are_read() {
+        let mariadb = |properties: &str| {
+            let configuration = format!(r#"{{"host": "h", "properties": {properties}}}"#);
+            of("mariadb", &configuration, &Trust::default())
+        };
+        let found = mariadb(r#"{"useSsl": "true", "serverSslCert": "/ca.pem"}"#).unwrap();
+        assert_eq!(found.spec.tls, TlsMode::VerifyFull);
+        assert_eq!(found.spec.ca_file, Some("/ca.pem".into()));
+        let found = mariadb(r#"{"useSsl": "true", "trustServerCertificate": "true"}"#).unwrap();
+        assert_eq!(found.spec.tls, TlsMode::Require);
+        assert_eq!(
+            mariadb(r#"{"useSsl": "true", "serverSslCert": "-----BEGIN CERTIFICATE-----"}"#)
+                .unwrap_err(),
+            Why::Requirement("serverSslCert".into())
+        );
+    }
+
+    #[test]
+    fn a_ca_that_cannot_be_carried_over_stops_a_connection_that_checks_it() {
+        // The system's certificates would trust more than the CA named.
+        let variable = r#"{"sslMode": "MODE", "ssl.ca.cert": "${home}/ca.pem"}"#;
+        let inline = r#"{"sslMode": "MODE", "ssl.ca.cert.value": "-----BEGIN"}"#;
+        let keystore = r#"{"sslMode": "MODE", "ssl.method": "KEYSTORE", "ssl.keystore": "/k"}"#;
+        for mode in ["verify-ca", "verify-full"] {
+            for (properties, why) in [
+                (variable, Why::Variables),
+                (inline, Why::Requirement("ssl.ca.cert.value".into())),
+                (keystore, Why::Requirement("ssl.keystore".into())),
+            ] {
+                let refused = handled("postgresql", &properties.replace("MODE", mode));
+                assert_eq!(refused.unwrap_err(), why, "{mode}");
+            }
+        }
+        // One that checks nothing loses nothing by it: it is noted.
+        for (properties, note) in [
+            (variable, Note::CertificateVariable),
+            (inline, Note::InlineCertificate),
+        ] {
+            let found = handled("postgresql", &properties.replace("MODE", "require")).unwrap();
+            assert_eq!(found.spec.ca_file, None);
+            assert!(found.notes.contains(&note), "{note:?}");
+        }
+        // A Java trust store is no certificate file, and never becomes one.
+        let mysql = |verify: bool| {
+            let configuration = format!(
+                r#"{{"host": "h", "properties": {{"useSSL": "true",
+                    "verifyServerCertificate": "{verify}",
+                    "trustCertificateKeyStoreUrl": "file:/trust.jks"}}}}"#
+            );
+            of("mysql", &configuration, &Trust::default())
+        };
+        assert_eq!(
+            mysql(true).unwrap_err(),
+            Why::Requirement("trustCertificateKeyStoreUrl".into())
+        );
+        let found = mysql(false).unwrap();
+        assert_eq!(
+            (found.spec.tls, found.spec.ca_file),
+            (TlsMode::Require, None)
+        );
+        assert!(found.notes.contains(&Note::InlineCertificate));
+    }
+
+    #[test]
+    fn the_default_root_is_used_where_pgjdbc_checks_the_server() {
+        let trust = Trust {
+            root: Some("/home/a/.postgresql/root.crt".into()),
+            // pgJDBC reads no revocation list of its own accord.
+            revocations: true,
+        };
+        let ca_file = |provider: &str, mode: &str| {
+            let configuration =
+                format!(r#"{{"host": "h", "properties": {{"sslMode": "{mode}"}}}}"#);
+            of(provider, &configuration, &trust).unwrap().spec.ca_file
+        };
+        assert_eq!(ca_file("postgresql", "verify-ca"), trust.root);
+        assert_eq!(ca_file("postgresql", "verify-full"), trust.root);
+        assert_eq!(ca_file("postgresql", "require"), None);
+        assert_eq!(ca_file("mysql", "VERIFY_CA"), None);
+        // With no certificate to check against, verify-ca never connects.
+        assert_eq!(
+            one(r#"{"host": "h", "properties": {"sslMode": "verify-ca"}}"#).unwrap_err(),
+            Why::NoCertificate
+        );
+    }
+
+    #[test]
+    fn a_mysql_ca_file_is_checked_with_the_name_and_said_to_be() {
+        // The database layer refuses verify-ca for MySQL, and require with
+        // a CA file, so neither may come out of an import.
+        for mode in ["REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"] {
+            let found = handled(
+                "mysql",
+                &format!(r#"{{"sslMode": "{mode}", "ssl.ca.cert": "/ca.pem"}}"#),
+            )
+            .unwrap();
+            assert_eq!(found.spec.tls, TlsMode::VerifyFull, "{mode}");
+            assert_eq!(found.spec.ca_file, Some("/ca.pem".into()), "{mode}");
+            assert_eq!(
+                found.notes.contains(&Note::NameChecked),
+                mode != "VERIFY_IDENTITY",
+                "{mode}"
+            );
+        }
+        // Nothing to check, nothing raised.
+        let found = handled("mysql", r#"{"sslMode": "REQUIRED"}"#).unwrap();
+        assert_eq!(found.spec.tls, TlsMode::Require);
+        assert!(!found.notes.contains(&Note::NameChecked));
+    }
+
+    #[test]
+    fn a_user_left_to_dbeavers_variables_is_refused_wherever_it_is_named() {
+        for configuration in [
+            r#"{"host": "h", "user": "${db_user}"}"#,
+            r#"{"host": "h", "properties": {"user": "${db_user}"}}"#,
+            r#"{"configurationType": "URL", "url": "jdbc:postgresql://h/db?user=$%7Bdb_user%7D"}"#,
+            r#"{"host": "h", "handlers": {"ssh_tunnel": {"enabled": true,
+                "properties": {"host": "b", "user": "${ssh_user}"}}}}"#,
+            r#"{"host": "h", "handlers": {"ssh_tunnel": {"enabled": true,
+                "properties": {"host": "b", "userName": "${ssh_user}"}}}}"#,
+        ] {
+            assert_eq!(
+                one(configuration).unwrap_err(),
+                Why::Variables,
+                "{configuration}"
+            );
+        }
+        let found = one(r#"{"host": "h", "properties": {"user": "reader"}}"#).unwrap();
+        assert_eq!(found.spec.user, "reader");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use tabletist_db::{ConnectSpec, Driver, TlsMode};
 
-use super::{Candidate, Note, Why, strictest, tls_mode};
+use super::{Candidate, Note, Trust, Why, strictest, tls_mode};
 use crate::connections::PasswordMode;
 
 /// What the keywords of one entry say, gathered before the spec is made.
@@ -148,8 +148,33 @@ impl Keywords {
         }
     }
 
+    /// The CA file the server is checked against: the one named, else the
+    /// default one `trust` found, which libpq takes wherever TLS is asked
+    /// for: it makes `require` check as `verify-ca` does. A revocation list
+    /// beside the default certificate is one libpq checks with either file,
+    /// and Tabletist cannot.
+    fn ca_file(&self, tls: TlsMode, trust: &Trust) -> Result<Option<PathBuf>, Why> {
+        let file = match tls {
+            // Nothing is checked: a file named stays with the connection.
+            TlsMode::Disable | TlsMode::Prefer => return Ok(self.ca_file.clone()),
+            TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull if self.system_roots => {
+                return Ok(None);
+            }
+            TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull => {
+                self.ca_file.clone().or_else(|| trust.root.clone())
+            }
+        };
+        if file.is_some() && trust.revocations {
+            return Err(Why::Requirement("root.crl".to_owned()));
+        }
+        if tls == TlsMode::VerifyCa && file.is_none() {
+            return Err(Why::NoCertificate);
+        }
+        Ok(file)
+    }
+
     /// The PostgreSQL connection they make, named `name`.
-    pub fn candidate(self, name: String) -> Result<Candidate, Why> {
+    pub fn candidate(self, name: String, trust: &Trust) -> Result<Candidate, Why> {
         let host = self.target()?;
         let port = self.port.as_deref().unwrap_or("");
         if port.contains(',') {
@@ -157,6 +182,7 @@ impl Keywords {
         }
         let port = super::port(port, Driver::Postgres)?;
         let tls = self.tls()?;
+        let ca_file = self.ca_file(tls, trust)?;
         let mut notes = self.notes;
         let user = self.user.unwrap_or_default();
         if user.is_empty() {
@@ -171,7 +197,7 @@ impl Keywords {
             user,
             database: self.dbname.unwrap_or_default(),
             tls,
-            ca_file: self.ca_file,
+            ca_file,
             ..ConnectSpec::default()
         };
         Ok(Candidate {
@@ -238,9 +264,59 @@ mod tests {
             let mut keywords = Keywords::default();
             keywords.take("host", "db").unwrap();
             keywords.take("sslrootcert", "system").unwrap();
-            keywords.candidate("x".into()).unwrap()
+            keywords.candidate("x".into(), &Trust::default()).unwrap()
         };
         assert_eq!(candidate.spec.tls, TlsMode::VerifyFull);
+    }
+
+    #[test]
+    fn libpqs_default_root_is_kept_where_tls_is_asked_for() {
+        let trust = Trust {
+            root: Some("/home/a/.postgresql/root.crt".into()),
+            revocations: false,
+        };
+        let candidate = |pairs: &[(&str, &str)], trust: &Trust| {
+            let mut keywords = Keywords::default();
+            keywords.take("host", "db").unwrap();
+            for (key, value) in pairs {
+                keywords.take(key, value).unwrap();
+            }
+            keywords.candidate("x".into(), trust)
+        };
+        let ca_file =
+            |pairs: &[(&str, &str)]| candidate(pairs, &trust).unwrap().spec.ca_file.clone();
+        for mode in ["require", "verify-ca", "verify-full"] {
+            assert_eq!(ca_file(&[("sslmode", mode)]), trust.root, "{mode}");
+        }
+        // Where there is none, none is made up, and verify-ca, which could
+        // never connect, is skipped.
+        for mode in ["require", "verify-full"] {
+            let without = candidate(&[("sslmode", mode)], &Trust::default()).unwrap();
+            assert_eq!(without.spec.ca_file, None, "{mode}");
+        }
+        assert_eq!(
+            candidate(&[("sslmode", "verify-ca")], &Trust::default()).unwrap_err(),
+            Why::NoCertificate
+        );
+        for mode in ["disable", "prefer"] {
+            assert_eq!(ca_file(&[("sslmode", mode)]), None, "{mode}");
+        }
+        // The file's own certificate, and the system's roots, come first.
+        assert_eq!(
+            ca_file(&[("sslmode", "require"), ("sslrootcert", "/etc/ca.pem")]),
+            Some("/etc/ca.pem".into())
+        );
+        assert_eq!(ca_file(&[("sslrootcert", "system")]), None);
+        // A default revocation list is a check Tabletist cannot make.
+        let revoking = Trust {
+            revocations: true,
+            ..trust.clone()
+        };
+        assert_eq!(
+            candidate(&[("sslmode", "require")], &revoking).unwrap_err(),
+            Why::Requirement("root.crl".into())
+        );
+        assert!(candidate(&[("sslmode", "prefer")], &revoking).is_ok());
     }
 
     #[test]

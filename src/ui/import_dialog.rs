@@ -301,14 +301,20 @@ fn review_panes(
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.set_min_height(PANES);
-            match review.rows.get_mut(lit) {
-                Some(row) => details(ui, skin, row, lit, production_read_only, asked),
-                None => skin.body(
-                    ui,
-                    &skin.say(msgid("There are no connections to import in this file.")),
-                    palette.secondary,
-                ),
-            }
+            // Scrolled, as the list is: a long host or many notes never
+            // push the dialog's buttons out of the window.
+            egui::ScrollArea::vertical()
+                .id_salt("import-details")
+                .max_height(PANES)
+                .auto_shrink([false, false])
+                .show(ui, |ui| match review.rows.get_mut(lit) {
+                    Some(row) => details(ui, skin, row, lit, production_read_only, asked),
+                    None => skin.body(
+                        ui,
+                        &skin.say(msgid("There are no connections to import in this file.")),
+                        palette.secondary,
+                    ),
+                });
         });
     });
 }

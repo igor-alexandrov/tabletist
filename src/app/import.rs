@@ -263,7 +263,7 @@ dbname=x
             "/home/a/.pg_service.conf".into(),
         )));
         let request = dialog(harness).waiting.unwrap();
-        let found = crate::import::parse(Format::PgService, SERVICES).unwrap();
+        let found = crate::import::parse(Format::PgService, SERVICES, &Default::default()).unwrap();
         harness.app.apply(Action::Backend(Event::ImportRead {
             request,
             path: "/home/a/.pg_service.conf".into(),

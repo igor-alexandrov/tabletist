@@ -1202,7 +1202,10 @@ impl Backend {
         };
         let outbox = self.outbox.clone();
         runtime.spawn_blocking(move || {
-            let result = crate::import::read(&path);
+            let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+            let trust =
+                crate::import::Trust::find(home.as_deref(), |name: &str| std::env::var_os(name));
+            let result = crate::import::read(&path, &trust);
             outbox.emit(Event::ImportRead {
                 request,
                 path,

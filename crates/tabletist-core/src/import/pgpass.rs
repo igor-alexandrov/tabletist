@@ -4,6 +4,8 @@
 //! host of `*` is no one server, and a port, database or user of `*` names
 //! none. The password is the rest of the line, and is never kept.
 
+use std::collections::HashSet;
+
 use tabletist_db::{ConnectSpec, Driver};
 
 use super::{Candidate, Note, Skipped, Why, made_name, port, tcp_host};
@@ -29,6 +31,7 @@ pub(super) fn fields(line: &str) -> Option<[String; 4]> {
 /// The entries of a password file, and those that are no one server.
 pub(super) fn parse(text: &str) -> (Vec<Candidate>, Vec<Skipped>) {
     let (mut candidates, mut skipped) = (Vec::<Candidate>::new(), Vec::new());
+    let mut seen = HashSet::new();
     for (index, line) in text.lines().enumerate() {
         let trimmed = line.trim_end_matches('\r');
         if trimmed.trim().is_empty() || trimmed.trim_start().starts_with('#') {
@@ -87,11 +90,14 @@ pub(super) fn parse(text: &str) -> (Vec<Candidate>, Vec<Skipped>) {
             ..ConnectSpec::default()
         };
         // libpq takes the first line that matches: a second line for the
-        // same server is the same connection.
-        if candidates
-            .iter()
-            .any(|seen| super::same_target(&seen.spec, &spec))
-        {
+        // same server is the same connection, as `same_target` has it. A set,
+        // since a file may have hundreds of thousands of lines.
+        if !seen.insert((
+            spec.host.to_ascii_lowercase(),
+            spec.port,
+            spec.database.clone(),
+            spec.user.clone(),
+        )) {
             continue;
         }
         candidates.push(Candidate {
@@ -202,5 +208,35 @@ only:two
         let (found, _) =
             parse("db:5432:shop:me:one\ndb:5432:shop:me:two\ndb:5432:shop:you:three\n");
         assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn repeated_servers_are_left_out_and_the_rest_keep_their_order() {
+        // The host's case is no difference, a port of `*` is the default
+        // one; the database's and the user's case are.
+        let text = "\
+Zeta:5432:shop:me:one
+alpha:5432:shop:me:two
+zeta:*:shop:me:three
+ALPHA:5432:shop:me:four
+alpha:5433:shop:me:five
+alpha:5432:Shop:me:six
+alpha:5432:shop:Me:seven
+";
+        let (found, skipped) = parse(text);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let names: Vec<_> = found.iter().map(|each| each.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "me@Zeta/shop",
+                "me@alpha/shop",
+                "me@alpha:5433/shop",
+                "me@alpha/Shop",
+                "Me@alpha/shop"
+            ]
+        );
+        // The first line's own notes stand, not the wildcard's.
+        assert_eq!(found[0].notes, vec![Note::PasswordLeft]);
     }
 }

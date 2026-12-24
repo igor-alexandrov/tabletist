@@ -1845,7 +1845,7 @@ pub const BINDINGS: &[Binding] = {
         bind(
             C::ImportConnections,
             CONNECTIONS,
-            keys(&[k("cmd+shift+i")]),
+            keys(&[k("cmd+shift+i")]).any(),
             keys(&[k("I")]),
         ),
         bind(

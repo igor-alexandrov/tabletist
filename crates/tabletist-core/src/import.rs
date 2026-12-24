@@ -7,7 +7,9 @@
 //! in the file is left where it is, and the connection asks for its
 //! password when it connects. Nothing a file holds is logged. A file is
 //! read and nothing else: no file it names is opened (a password file, a
-//! certificate, a network profile) and no command it names is run.
+//! certificate, a network profile) and no command it names is run. Whether
+//! libpq's default root certificate exists is asked too ([`Trust`]), since
+//! an entry that names none is checked against it.
 //!
 //! An entry is skipped, with the reason shown, when connecting as Tabletist
 //! can would go another way than the file says (a proxy, a jump host, a
@@ -93,6 +95,54 @@ impl Format {
     }
 }
 
+/// What libpq and pgJDBC check a server against where an entry names no
+/// certificate of its own: whether the files are there, found by
+/// [`Trust::find`] on the backend and handed to the parsers, which ask the
+/// disk nothing. What the files hold is not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trust {
+    /// The default root certificate (`~/.postgresql/root.crt`, or
+    /// `%APPDATA%\postgresql\root.crt`), where it exists.
+    pub root: Option<PathBuf>,
+    /// Whether a revocation list (`root.crl`) is beside it, which libpq
+    /// then checks and Tabletist cannot.
+    pub revocations: bool,
+}
+
+/// Whether `path` is there, or cannot be told to be missing (a folder that
+/// may not be looked into, say). A root certificate kept then fails the
+/// connection where it cannot be read, and a revocation list skips the
+/// entry: neither check is left out without a word.
+fn may_exist(path: &Path) -> bool {
+    match path.try_exists() {
+        Ok(there) => there,
+        // A file where its folder would be: it is not there.
+        Err(error) => error.kind() != std::io::ErrorKind::NotADirectory,
+    }
+}
+
+impl Trust {
+    /// Looks for the files, for the person whose `home` it is and the
+    /// environment as `var` reads it: blocking, so on the backend.
+    pub fn find(home: Option<&Path>, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let folder = if cfg!(windows) {
+            var("APPDATA")
+                .filter(|value| !value.is_empty())
+                .map(|app_data| PathBuf::from(app_data).join("postgresql"))
+        } else {
+            home.map(|home| home.join(".postgresql"))
+        };
+        let Some(folder) = folder else {
+            return Self::default();
+        };
+        let there = |name: &str| Some(folder.join(name)).filter(|path| may_exist(path));
+        Self {
+            root: there("root.crt"),
+            revocations: there("root.crl").is_some(),
+        }
+    }
+}
+
 /// A connection read from a file, before it is reviewed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -133,10 +183,16 @@ pub enum Note {
     /// It signs in with a client certificate, which Tabletist has no
     /// place for.
     ClientCertificate,
-    /// A CA certificate kept in the file itself, not as a path.
+    /// A CA certificate kept in the file itself or in a Java keystore, not
+    /// as a path to a certificate, on a connection that does not check it.
+    /// One that does is skipped.
     InlineCertificate,
-    /// The CA certificate's path uses the other client's variables.
+    /// The CA certificate's path uses the other client's variables, on a
+    /// connection that does not check it. One that does is skipped.
     CertificateVariable,
+    /// MySQL's certificate check without the host name's, which Tabletist
+    /// cannot make alone: both are checked.
+    NameChecked,
     /// SQL or commands run after connecting, not carried over.
     StartupSql,
     /// A role taken after connecting (pgAdmin's Role), not carried over.
@@ -180,12 +236,16 @@ impl Note {
                  refuse it.",
             ),
             Self::InlineCertificate => msgid(
-                "Its CA certificate is kept inside the file and was not carried over: the \
-                 system's certificates are used.",
+                "Its CA certificate is kept inside the file or in a Java keystore and was not \
+                 carried over. Its TLS mode does not check the server's certificate.",
             ),
             Self::CertificateVariable => msgid(
                 "Its CA certificate's path uses the other app's variables and was not carried \
-                 over: the system's certificates are used.",
+                 over. Its TLS mode does not check the server's certificate.",
+            ),
+            Self::NameChecked => msgid(
+                "Tabletist checks both the server's certificate and its host name here, which is \
+                 stricter than the file asks.",
             ),
             Self::StartupSql => msgid("What it ran after connecting was not carried over."),
             Self::Role => msgid(
@@ -254,6 +314,9 @@ pub enum Why {
     /// A check Tabletist cannot make (`channel_binding=require`,
     /// `sslcrl`, …): the key, as the file writes it.
     Requirement(String),
+    /// PostgreSQL's `verify-ca` with no CA certificate, named or default:
+    /// there is nothing to check the server against.
+    NoCertificate,
     /// The other client's variables (`${host}`), which only it can fill in.
     Variables,
     /// The URL could not be read.
@@ -292,6 +355,10 @@ impl Why {
                 "It asks for a check Tabletist cannot make ({what}), so it would connect less \
                  safely.",
             ),
+            Self::NoCertificate => msgid(
+                "It checks the server against a CA certificate, but names none, and PostgreSQL's \
+                 default one is not on this computer.",
+            ),
             Self::Variables => {
                 msgid("It uses the other app's variables, which only it can fill in.")
             }
@@ -321,6 +388,7 @@ impl Why {
             | Self::SeveralHosts
             | Self::HostAddress
             | Self::JumpHosts
+            | Self::NoCertificate
             | Self::Variables
             | Self::Url
             | Self::ConnectionString
@@ -374,7 +442,7 @@ impl Problem {
 /// it holds, and opens nothing it names. Only a regular file is opened (a
 /// pipe or a device could block or never end), and at most one byte past
 /// [`MAX_BYTES`] is read, whatever size it claims.
-pub fn read(path: &Path) -> Result<Found, Problem> {
+pub fn read(path: &Path, trust: &Trust) -> Result<Found, Problem> {
     use std::io::Read as _;
     let about = std::fs::metadata(path).map_err(|_| Problem::Unreadable)?;
     if !about.is_file() {
@@ -397,17 +465,17 @@ pub fn read(path: &Path) -> Result<Found, Problem> {
     }
     let text = String::from_utf8(bytes).map_err(|_| Problem::NotText)?;
     let format = Format::detect(path, &text).ok_or(Problem::NotRecognised)?;
-    parse(format, &text)
+    parse(format, &text, trust)
 }
 
-/// Reads `text` as `format`.
-pub fn parse(format: Format, text: &str) -> Result<Found, Problem> {
+/// Reads `text` as `format`, with the default certificates `trust` found.
+pub fn parse(format: Format, text: &str, trust: &Trust) -> Result<Found, Problem> {
     let text = text.trim_start_matches('\u{feff}');
     let (candidates, skipped) = match format {
         Format::Pgpass => pgpass::parse(text),
-        Format::PgService => pg_service::parse(text),
-        Format::PgAdmin => pgadmin::parse(text)?,
-        Format::Dbeaver => dbeaver::parse(text)?,
+        Format::PgService => pg_service::parse(text, trust),
+        Format::PgAdmin => pgadmin::parse(text, trust)?,
+        Format::Dbeaver => dbeaver::parse(text, trust)?,
     };
     Ok(Found {
         format,
@@ -629,8 +697,22 @@ fn made_name(user: &str, host: &str, port: u16, driver: Driver, database: &str) 
     name
 }
 
-/// Whether two specs point at the same database as the same user: an
-/// entry already saved is not offered ticked again.
+/// Whether two SSH routes are the same: the server, its port (22 where
+/// none is named) and the user.
+fn same_route(a: Option<&SshSpec>, b: Option<&SshSpec>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.host.eq_ignore_ascii_case(&b.host)
+                && a.port.unwrap_or(22) == b.port.unwrap_or(22)
+                && a.user == b.user
+        }
+        (Some(_), None) | (None, Some(_)) => false,
+    }
+}
+
+/// Whether two specs point at the same database as the same user, by the
+/// same way in: an entry already saved is not offered ticked again.
 pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
     match (a.driver, b.driver) {
         (Driver::Sqlite, Driver::Sqlite) => a.sqlite_path == b.sqlite_path,
@@ -639,8 +721,7 @@ pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
                 && a.port == b.port
                 && a.user == b.user
                 && a.database == b.database
-                && a.ssh.as_ref().map(|ssh| ssh.host.to_ascii_lowercase())
-                    == b.ssh.as_ref().map(|ssh| ssh.host.to_ascii_lowercase())
+                && same_route(a.ssh.as_ref(), b.ssh.as_ref())
         }
         (
             Driver::Postgres
@@ -958,12 +1039,17 @@ mod tests {
     #[test]
     fn the_usual_places_follow_the_environment() {
         let home = Path::new("/home/reader");
-        let none = |_: &str| None;
-        let places = usual_places(Some(home), none);
+        // Windows keeps them under APPDATA, the others under home.
+        let plain = |name: &str| (name == "APPDATA").then(|| "/appdata".into());
+        let places = usual_places(Some(home), plain);
         assert!(places.iter().any(|(format, _)| *format == Format::Dbeaver));
         if !cfg!(windows) {
             assert!(places.contains(&(Format::Pgpass, home.join(".pgpass"))));
             assert!(places.contains(&(Format::PgService, home.join(".pg_service.conf"))));
+        } else {
+            let folder = Path::new("/appdata").join("postgresql");
+            assert!(places.contains(&(Format::Pgpass, folder.join("pgpass.conf"))));
+            assert!(places.contains(&(Format::PgService, folder.join(".pg_service.conf"))));
         }
         let set = |name: &str| match name {
             "PGPASSFILE" => Some("/etc/pass".into()),
@@ -976,23 +1062,98 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_connection_through_another_ssh_route_is_another_connection() {
+        let through = |host: &str, port: Option<u16>, user: &str| ConnectSpec {
+            ssh: Some(SshSpec {
+                host: host.into(),
+                port,
+                user: user.into(),
+                auth: SshAuth::Agent,
+            }),
+            ..pg("db.example.com")
+        };
+        let gateway = through("gateway", Some(22), "jump");
+        assert!(same_target(&gateway, &through("GATEWAY", None, "jump")));
+        assert!(!same_target(
+            &gateway,
+            &through("gateway", Some(2222), "jump")
+        ));
+        assert!(!same_target(
+            &gateway,
+            &through("gateway", Some(22), "other")
+        ));
+        assert!(!same_target(&gateway, &pg("db.example.com")));
+    }
+
+    #[test]
+    fn the_default_root_certificate_is_found_and_reaches_the_entries() {
+        let home = tempfile::tempdir().unwrap();
+        let var = |name: &str| (name == "APPDATA").then(|| home.path().as_os_str().to_owned());
+        let find = || Trust::find(Some(home.path()), var);
+        assert_eq!(find(), Trust::default());
+        let folder = home.path().join(if cfg!(windows) {
+            "postgresql"
+        } else {
+            ".postgresql"
+        });
+        std::fs::create_dir(&folder).unwrap();
+        let root = folder.join("root.crt");
+        // Not a certificate: only that it is there counts, it is not read.
+        std::fs::write(&root, "").unwrap();
+        let service = home.path().join("services");
+        std::fs::write(&service, "[shop]\nhost=db\nsslmode=require\n").unwrap();
+        let found = read(&service, &find()).unwrap();
+        assert_eq!(found.candidates[0].spec.ca_file, Some(root));
+        std::fs::write(folder.join("root.crl"), "").unwrap();
+        assert!(find().revocations);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_default_certificate_that_cannot_be_looked_for_is_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let find = || Trust::find(Some(home.path()), |_: &str| None);
+        let folder = home.path().join(".postgresql");
+        // A link to itself cannot be followed, whoever runs the test: what
+        // is behind it cannot be told.
+        std::os::unix::fs::symlink(&folder, &folder).unwrap();
+        assert_eq!(
+            find(),
+            Trust {
+                root: Some(folder.join("root.crt")),
+                revocations: true,
+            }
+        );
+        // A plain file in the folder's place holds nothing.
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::write(&folder, "").unwrap();
+        assert_eq!(find(), Trust::default());
+    }
+
+    #[test]
     fn a_file_too_large_or_not_text_is_refused_unread() {
         let dir = tempfile::tempdir().unwrap();
         let big = dir.path().join("big");
         std::fs::write(&big, vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
-        assert_eq!(read(&big), Err(Problem::TooLarge));
+        assert_eq!(read(&big, &Trust::default()), Err(Problem::TooLarge));
         let binary = dir.path().join("binary");
         std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
-        assert_eq!(read(&binary), Err(Problem::NotText));
-        assert_eq!(read(&dir.path().join("gone")), Err(Problem::Unreadable));
+        assert_eq!(read(&binary, &Trust::default()), Err(Problem::NotText));
+        assert_eq!(
+            read(&dir.path().join("gone"), &Trust::default()),
+            Err(Problem::Unreadable)
+        );
         // A folder is no file of connections, and is not opened.
-        assert_eq!(read(dir.path()), Err(Problem::Unreadable));
+        assert_eq!(
+            read(dir.path(), &Trust::default()),
+            Err(Problem::Unreadable)
+        );
         let words = dir.path().join("words");
         std::fs::write(&words, "nothing here").unwrap();
-        assert_eq!(read(&words), Err(Problem::NotRecognised));
+        assert_eq!(read(&words, &Trust::default()), Err(Problem::NotRecognised));
         let pass = dir.path().join(".pgpass");
         std::fs::write(&pass, "db:5432:shop:reader:secret\n").unwrap();
-        let found = read(&pass).unwrap();
+        let found = read(&pass, &Trust::default()).unwrap();
         assert_eq!(found.format, Format::Pgpass);
         assert_eq!(found.candidates.len(), 1);
     }

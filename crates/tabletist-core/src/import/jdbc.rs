@@ -51,7 +51,7 @@ pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
                 let (database, query) = rest.split_once('?').unwrap_or((rest, ""));
                 Ok(Jdbc {
                     host: "localhost".into(),
-                    database: database.to_owned(),
+                    database: decode(database),
                     params: params(query),
                     ..Jdbc::default()
                 })
@@ -71,11 +71,6 @@ pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
         .unwrap_or("")
         .trim_start_matches('[')
         .trim_end_matches(']');
-    let decode = |text: &str| {
-        percent_encoding::percent_decode_str(text)
-            .decode_utf8_lossy()
-            .into_owned()
-    };
     Ok(Jdbc {
         host: if host.is_empty() { "localhost" } else { host }.to_owned(),
         port: parsed.port(),
@@ -100,6 +95,12 @@ pub(super) fn sqlite(rest: &str) -> Result<String, Why> {
         return Err(Why::Url);
     }
     Ok(path.to_owned())
+}
+
+fn decode(text: &str) -> String {
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 fn params(query: &str) -> Vec<(String, String)> {
@@ -141,6 +142,9 @@ mod tests {
             (jdbc.host.as_str(), jdbc.database.as_str()),
             ("localhost", "bookshop")
         );
+        // The short form is encoded as the long one is.
+        let (_, jdbc) = read("jdbc:postgresql:book%20shop?user=reader").unwrap();
+        assert_eq!(jdbc.database, "book shop");
         let (_, jdbc) = read("jdbc:mysql://me:pw@db/shop").unwrap();
         assert_eq!(jdbc.user.as_deref(), Some("me"));
         assert!(jdbc.password);

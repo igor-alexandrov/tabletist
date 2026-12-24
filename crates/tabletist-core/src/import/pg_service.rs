@@ -3,9 +3,9 @@
 //! are comments. Each service becomes a connection of its name.
 
 use super::libpq::Keywords;
-use super::{Candidate, Skipped, Why};
+use super::{Candidate, Skipped, Trust, Why};
 
-pub(super) fn parse(text: &str) -> (Vec<Candidate>, Vec<Skipped>) {
+pub(super) fn parse(text: &str, trust: &Trust) -> (Vec<Candidate>, Vec<Skipped>) {
     let mut services: Vec<(String, Result<Keywords, Why>)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -36,7 +36,7 @@ pub(super) fn parse(text: &str) -> (Vec<Candidate>, Vec<Skipped>) {
     }
     let (mut candidates, mut skipped) = (Vec::new(), Vec::new());
     for (name, service) in services {
-        match service.and_then(|keywords| keywords.candidate(name.clone())) {
+        match service.and_then(|keywords| keywords.candidate(name.clone(), trust)) {
             Ok(candidate) => candidates.push(candidate),
             Err(why) => skipped.push(Skipped { name, why }),
         }
@@ -67,7 +67,7 @@ sslrootcert=/etc/ssl/bookshop-ca.pem
 host=localhost
 dbname=scratch
 ";
-        let (found, skipped) = parse(text);
+        let (found, skipped) = parse(text, &Trust::default());
         assert!(skipped.is_empty(), "{skipped:?}");
         let shop = &found[0];
         assert_eq!(shop.name, "bookshop");
@@ -103,7 +103,7 @@ sslmode=maybe
 [broken]
 host db
 ";
-        let (found, skipped) = parse(text);
+        let (found, skipped) = parse(text, &Trust::default());
         assert!(found.is_empty(), "{found:?}");
         let whys: Vec<_> = skipped
             .iter()

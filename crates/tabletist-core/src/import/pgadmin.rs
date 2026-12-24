@@ -2,19 +2,20 @@
 //! server with `Name`, `Group`, `Host` or `HostAddr` or `Service`, `Port`,
 //! `MaintenanceDB`, `Username`, an SSH tunnel (`UseSSHTunnel` 0 or 1,
 //! `TunnelHost`, …) and libpq keywords under `ConnectionParameters`.
-//! Older exports write the TLS mode as `SSLMode` beside them. pgAdmin
+//! Older exports write the TLS settings beside them (`SSLMode`,
+//! `SSLRootCert`, `SSLCrl`, …). pgAdmin
 //! exports no passwords; a `PasswordExecCommand` is noted and never run.
 
 use serde_json::Value;
 use tabletist_db::SshAuth;
 
 use super::libpq::Keywords;
-use super::{Candidate, Note, Problem, Skipped, Tunnel, Why, flag, text};
+use super::{Candidate, Note, Problem, Skipped, Trust, Tunnel, Why, flag, text};
 
 /// The group pgAdmin puts every server in unless told otherwise: no group.
 const DEFAULT_GROUP: &str = "Servers";
 
-pub(super) fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
+pub(super) fn parse(text: &str, trust: &Trust) -> Result<(Vec<Candidate>, Vec<Skipped>), Problem> {
     let value: Value = serde_json::from_str(text).map_err(|_| Problem::Malformed)?;
     let servers = value
         .get("Servers")
@@ -26,7 +27,7 @@ pub(super) fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Proble
     let (mut candidates, mut skipped) = (Vec::new(), Vec::new());
     for (id, server) in ordered {
         let name = super::text(server.get("Name")).unwrap_or_else(|| id.clone());
-        match server_of(server, name.clone()) {
+        match server_of(server, name.clone(), trust) {
             Ok(candidate) => candidates.push(candidate),
             Err(why) => skipped.push(Skipped { name, why }),
         }
@@ -34,7 +35,7 @@ pub(super) fn parse(text: &str) -> Result<(Vec<Candidate>, Vec<Skipped>), Proble
     Ok((candidates, skipped))
 }
 
-fn server_of(server: &Value, name: String) -> Result<Candidate, Why> {
+fn server_of(server: &Value, name: String, trust: &Trust) -> Result<Candidate, Why> {
     if !server.is_object() {
         return Err(Why::Malformed);
     }
@@ -51,10 +52,19 @@ fn server_of(server: &Value, name: String) -> Result<Candidate, Why> {
         return Err(Why::Auth(method));
     }
     let mut keywords = Keywords::default();
-    // The older place of the TLS mode first; ConnectionParameters' then,
-    // and the stricter of the two stands.
-    if let Some(mode) = field("SSLMode") {
-        keywords.take("sslmode", &mode)?;
+    // The older place of the TLS settings first; ConnectionParameters'
+    // then, and the stricter of the two modes stands.
+    for (key, keyword) in [
+        ("SSLMode", "sslmode"),
+        ("SSLRootCert", "sslrootcert"),
+        ("SSLCrl", "sslcrl"),
+        ("SSLCRL", "sslcrl"),
+        ("SSLCert", "sslcert"),
+        ("SSLKey", "sslkey"),
+    ] {
+        if let Some(value) = field(key) {
+            keywords.take(keyword, &value)?;
+        }
     }
     if let Some(parameters) = server
         .get("ConnectionParameters")
@@ -129,7 +139,7 @@ fn server_of(server: &Value, name: String) -> Result<Candidate, Why> {
     } else {
         None
     };
-    let mut candidate = keywords.candidate(name)?;
+    let mut candidate = keywords.candidate(name, trust)?;
     if let Some(tunnel) = tunnel {
         let (ssh, secret) = tunnel.spec();
         candidate.spec.ssh = Some(ssh);
@@ -186,7 +196,7 @@ mod tests {
 
     #[test]
     fn each_server_becomes_a_connection_in_its_group() {
-        let (found, skipped) = parse(EXPORT).unwrap();
+        let (found, skipped) = parse(EXPORT, &Trust::default()).unwrap();
         let [shop, reports] = found.as_slice() else {
             panic!("{found:?}")
         };
@@ -240,17 +250,55 @@ mod tests {
             "Username": "owner", "SharedUsername": "guest",
             "UseSSHTunnel": true, "TunnelHost": "b", "TunnelAuthentication": 0
         }}}"#;
-        let (found, _) = parse(text).unwrap();
+        let (found, _) = parse(text, &Trust::default()).unwrap();
         assert_eq!(found[0].spec.user, "guest");
         assert_eq!(found[0].ssh_secret, PasswordMode::Ask);
         assert_eq!(found[0].spec.ssh.as_ref().unwrap().port, None);
     }
 
     #[test]
+    fn an_older_exports_tls_fields_are_checked_as_the_newer_ones_are() {
+        let one = |fields: &str| {
+            let text = format!(
+                r#"{{"Servers": {{"1": {{"Name": "Old", "Host": "h", "Port": 5432, {fields}}}}}}}"#
+            );
+            let (mut found, mut skipped) = parse(&text, &Trust::default()).unwrap();
+            match (found.pop(), skipped.pop()) {
+                (Some(candidate), None) => Ok(candidate),
+                (None, Some(skipped)) => Err(skipped.why),
+                other => panic!("{other:?}"),
+            }
+        };
+        let found = one(r#""SSLMode": "require", "SSLRootCert": "/etc/ca.pem",
+            "SSLCert": "/c.pem", "SSLKey": "/k.pem""#)
+        .unwrap();
+        assert_eq!(found.spec.tls, TlsMode::Require);
+        assert_eq!(
+            found.spec.ca_file.as_deref(),
+            Some(std::path::Path::new("/etc/ca.pem"))
+        );
+        assert!(found.notes.contains(&Note::ClientCertificate));
+        for key in ["SSLCrl", "SSLCRL"] {
+            assert_eq!(
+                one(&format!(r#""SSLMode": "verify-ca", "{key}": "/crl.pem""#)).unwrap_err(),
+                Why::Requirement("sslcrl".into())
+            );
+        }
+        // Exports write a field that is not set as empty.
+        assert!(one(r#""SSLMode": "prefer", "SSLRootCert": "", "SSLCrl": """#).is_ok());
+    }
+
+    #[test]
     fn a_file_not_shaped_as_an_export_is_refused() {
-        assert_eq!(parse("{").unwrap_err(), Problem::Malformed);
-        assert_eq!(parse(r#"{"Servers": []}"#).unwrap_err(), Problem::Malformed);
-        let (found, skipped) = parse(r#"{"Servers": {"1": 7}}"#).unwrap();
+        assert_eq!(
+            parse("{", &Trust::default()).unwrap_err(),
+            Problem::Malformed
+        );
+        assert_eq!(
+            parse(r#"{"Servers": []}"#, &Trust::default()).unwrap_err(),
+            Problem::Malformed
+        );
+        let (found, skipped) = parse(r#"{"Servers": {"1": 7}}"#, &Trust::default()).unwrap();
         assert!(found.is_empty());
         assert_eq!(skipped[0].why, Why::Malformed);
     }
