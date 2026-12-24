@@ -140,3 +140,69 @@ fn the_markers_hold_what_the_updater_reads() {
         "tabletist-installer-v1"
     );
 }
+
+/// The standalone command line's archive (`packaging/cli/archive.sh`) is
+/// never one the updater takes for the app's: fastframe-update asks a
+/// release for `tabletist-v<version>-<target>.tar.gz` by its exact name,
+/// and finds the program in the folder of that name beside the portable
+/// marker. The CLI's archive has another name, another folder and no
+/// marker, and the same files give the same bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_cli_archive_is_never_the_apps() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("tabletist-cli");
+    std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/cli/archive.sh");
+    let pack = |target: &str, out: &std::path::Path| {
+        Command::new("bash")
+            .arg(script)
+            .arg(&binary)
+            .arg("v0.12.0")
+            .arg(target)
+            .arg(out)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("SOURCE_DATE_EPOCH", "1766534400")
+            .output()
+            .unwrap()
+    };
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let out = dir.path().join(target);
+        let made = pack(target, &out);
+        assert!(made.status.success(), "{made:?}");
+        let name = format!("tabletist-cli-v0.12.0-{target}.tar.gz");
+        let archive = out.join(&name);
+        assert_eq!(
+            String::from_utf8_lossy(&made.stdout).trim(),
+            archive.display().to_string()
+        );
+        assert_ne!(name, format!("tabletist-v0.12.0-{target}.tar.gz"));
+        let listed = Command::new("tar")
+            .arg("-tzf")
+            .arg(&archive)
+            .output()
+            .unwrap();
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let folder = format!("tabletist-cli-v0.12.0-{target}/");
+        assert!(
+            listed.lines().all(|line| line.starts_with(&folder)),
+            "{listed}"
+        );
+        assert!(!listed.contains("tabletist-portable.txt"), "{listed}");
+        assert!(
+            listed.contains(&format!("{folder}tabletist-cli\n")),
+            "{listed}"
+        );
+        // Packed again, byte for byte the same.
+        let first = std::fs::read(&archive).unwrap();
+        assert!(pack(target, &out).status.success());
+        assert_eq!(std::fs::read(&archive).unwrap(), first);
+    }
+    // Linux only.
+    let refused = pack("x86_64-pc-windows-msvc", &dir.path().join("windows"));
+    assert!(!refused.status.success());
+}

@@ -117,6 +117,15 @@ yours, under `administrator`, without the rule's name.
 The file is read when Tabletist starts. The connection editor and
 Settings show your own settings, not the administrator's limits.
 
+The [standalone command line](/tabletist/standalone-command-line/)
+reads the Linux file too, at each command, and matches its rules against
+the profile's connections as the app matches them against yours. It
+reads it more strictly still: the file and every folder on its way must
+be root's, with no link and nothing writable by another user, and a file
+that is not, or cannot be read, or does not parse, forbids every
+connection (`administrator_forbids`) rather than making them read-only.
+`log_days_min` raises the audit log's retention there.
+
 Tabletist reads the file strictly. A key it does not know, a value a key
 cannot have, or a version other than 1 makes the whole file unreadable,
 and then, until it is mended, agents are off and every connection is

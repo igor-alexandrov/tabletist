@@ -424,6 +424,80 @@ unchanged.
 Gate: the packaged binary, built alone, runs as a non-root user in the
 clean container; the evidence of §16 is attached to the status file.
 
+### Batch 4 as built
+
+- `packaging/cli/`: `archive.sh` packs `tabletist-cli-<tag>-<target>.tar.gz`
+  (Linux targets only; `tabletist-cli`, `README-CLI.md`, `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, no portable marker; names sorted, owners and
+  times fixed, `gzip -n`, so the same files give the same bytes, and the
+  listing is checked). `check.sh` holds a built binary to the plan:
+  `cargo tree -p tabletist-cli -e normal` with none of the forbidden
+  packages, `readelf -d` needing only libc, libm, libgcc_s, libstdc++ and
+  the loader with no RPATH or RUNPATH, `ldd` resolving nothing else, and
+  `--version` saying `tabletist-cli <workspace version>`. `smoke.sh` runs
+  as root in `debian:stable-slim`: no desktop library, bus or keyring
+  before or after it installs strace, sqlite3 and setpriv; it installs
+  the archive and provisions as the operator workflow does, then runs
+  every example and refusal as `ci` through `setpriv --reset-env`
+  (revocation by `allowed_uids` included) and four commands under
+  `strace -f`: one execve, no bind, listen or accept, no fork, every
+  clone3 a thread; no process of `ci` left; the audit log `0600 ci`, one
+  link, at least ten calls.
+- `packaging.yml`: a `cli` job for both Linux targets (the plan named
+  x86_64 alone), on runners where nothing installs the GUI's build
+  dependencies: build alone, `check.sh`, `archive.sh`, `smoke.sh` under
+  `docker run`. Its paths (`crates/tabletist-cli/**`,
+  `crates/tabletist-runtime/**`, the access and db manifests) are in both
+  triggers.
+- `release.yml`: a `cli` job of its own (not a step of `build`, which
+  installs the GUI's build dependencies), both Linux targets, `check.sh`
+  then `archive.sh` with the tag, uploaded as `cli-<target>`; `sign`
+  needs it, so the archives are in `checksums.txt` and the release.
+  fastframe-update v0.20.0 (`release.rs`) selects an asset with
+  `asset.name == name` and its checksum by exact file name, and the AUR,
+  Homebrew, winget and COPR renderers match exact names too, so no
+  updater or package takes the CLI's archive for the app's.
+  `tests/update_release.rs` packs it for both targets and checks its
+  name, folder, missing marker and repeatable bytes; `tests/licences.rs`
+  reads `archive.sh`. Not run: no tag, no release.
+- `ci.yml`: the workspace `test` job already builds `tabletist-cli` and
+  runs its tests on macOS and Windows; `crates/tabletist-cli/tests/elsewhere.rs`
+  (not Linux) proves there that it says its version and help and refuses
+  `connections`, `doctor` and `query` with `not_supported` (2), nothing
+  on stdout. The `standalone` job is pinned to `ubuntu-24.04`; instead of
+  the global `kernel.apparmor_restrict_unprivileged_userns=0` it loads an
+  unconfined AppArmor profile allowing `userns` for `/usr/bin/unshare`
+  and `/usr/bin/podman` alone, and only where the restriction is on and
+  Ubuntu ships no profile for the program; it checks `unshare` and
+  `podman info` before any test, and pulls each image once, by name, with
+  retries.
+- The transcript's generator joins entries with one blank line and ends
+  with one newline, lines right-trimmed: `git diff --check` is clean.
+- Website: `standalone-command-line.md` (scope, trust model and its
+  limits first, install and coexistence, provisioning, the password file,
+  the database role, the profile, commands, CI, the audit log, revocation,
+  the policy, codes, moving from the app), in the sidebar after Command
+  line; a mode note on `command-line.md`; the fixed places and
+  `--standalone --profile` on `files-and-command-line.md`; the strict
+  standalone reading on `administrator-policy.md`; the archive on
+  `download.md`. The pages name no version. `tests/skill.rs` reads the new
+  page and parses each `tabletist-cli` line (also after `sudo -u NAME`)
+  with that program's own clap definition, and requires `--profile` on
+  every standalone example; `tabletist-runtime`'s `tests/profiles.rs`
+  reads each profile the page shows.
+- Skill: a section "Without the app: a provisioned profile" before the
+  exit codes, as §13 has it; the agent instructions Settings copies stay
+  the app's (tested).
+- `AGENTS.md`: the two crates, the explicit-mode rule, the standalone
+  checks and the required gate, `tabletist-cli` among the packages whose
+  `Cargo.lock` version line moves, and the CLI archive in the release.
+- Local evidence (no tag, no push): the host's release build links
+  glibc 2.44, newer than Debian 13's, so the smoke test's binary was
+  built with `--locked --offline` in `rust:1-bookworm` (glibc 2.36, its
+  rustc 1.100.1 for the pinned 1.98.0, whose host build cannot run
+  there), with the source and the cargo caches mounted read-only; CI
+  builds on Ubuntu 24.04 with the pinned compiler.
+
 ## Batch 5: verification
 
 Codex reads the whole diff, reruns the checks and the server suites,

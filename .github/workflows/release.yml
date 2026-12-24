@@ -140,6 +140,42 @@ jobs:
             dist/*-setup.exe
           if-no-files-found: error
 
+  # The standalone command line, tabletist-cli-<tag>-<target>.tar.gz:
+  # built alone, without the GUI's build dependencies, and held to its
+  # desktop-free packages and libraries (packaging/cli/check.sh). Its
+  # name is never one the app's updater asks for: fastframe-update takes
+  # the asset and its checksum by exact name (tabletist-<tag>-<target>.tar.gz
+  # or the AppImage), and so do the AUR, Homebrew, winget and COPR
+  # renderers. So it goes into checksums.txt beside the app's packages.
+  cli:
+    name: tabletist-cli (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      # No compiler cache, as for the app.
+      - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
+      - name: Packages and libraries
+        run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli
+      - name: Archive
+        run: bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli "$TAG" ${{ matrix.target }} dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/tabletist-cli-*.tar.gz
+          if-no-files-found: error
+
   # The build sees no Apple secrets: cargo runs the build scripts and proc
   # macros of every dependency, so the signing job below never runs cargo.
   macos-build:
@@ -279,7 +315,7 @@ jobs:
   # unsigned release.
   sign:
     name: Checksums and signature
-    needs: [build, macos]
+    needs: [build, cli, macos]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release-signing

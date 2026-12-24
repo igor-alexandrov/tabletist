@@ -2,14 +2,16 @@ name: Packaging
 
 # Builds the macOS app and DMG, the Windows installer and the Linux AppImage
 # the way the release does, and installs or runs them, whenever packaging
-# changes; renders the Homebrew formula and the winget manifests for the
+# changes; builds the standalone tabletist-cli archive alone, without the
+# GUI's build dependencies, and runs it as a non-root user in a clean
+# container; renders the Homebrew formula and the winget manifests for the
 # latest release and checks them. No signing here.
 on:
   pull_request:
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/Cargo.toml, crates/tabletist-db/Cargo.toml, .github/workflows/packaging.yml, .github/workflows/release.yml]
   push:
     branches: [main]
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/Cargo.toml, crates/tabletist-db/Cargo.toml, .github/workflows/packaging.yml, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,40 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The standalone command line, as release.yml builds it: alone, on a
+  # runner without the GUI's build dependencies. check.sh holds its
+  # packages and libraries to the desktop-free set; smoke.sh installs the
+  # archive in debian:stable-slim (no display, bus, keyring or GUI library),
+  # provisions a profile as the operator workflow does, and runs every
+  # example as a non-root user under strace: no listener, no child, no
+  # other program, nothing left running.
+  cli:
+    name: tabletist-cli archive (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
+      - name: Packages and libraries
+        run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli
+      - name: Archive
+        run: bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli v0.0.0-dev ${{ matrix.target }} dist
+      - name: Installed and run as a non-root user in a clean container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/cli:/smoke:ro" \
+            docker.io/library/debian:stable-slim \
+            bash /smoke/smoke.sh /dist/tabletist-cli-v0.0.0-dev-${{ matrix.target }}.tar.gz
+
   macos:
     name: macOS app and DMG
     runs-on: macos-latest

@@ -57,7 +57,6 @@ exit 0
 }
 --- stderr
 
-
 $ connections --format table
 exit 0
 --- stdout
@@ -66,7 +65,6 @@ name    │ engine │ environment │ access            │ rows │ timeout �
 shop    │ SQLite │             │ read              │  100 │ 10 s    │ hidden or masked
 reports │ SQLite │             │ published queries │  500 │ 2 s     │
 --- stderr
-
 
 $ capabilities shop --format json
 exit 0
@@ -102,7 +100,6 @@ exit 0
 }
 --- stderr
 
-
 $ capabilities reports --format json
 exit 0
 --- stdout
@@ -129,7 +126,6 @@ exit 0
 }
 --- stderr
 
-
 $ schemas shop --format json
 exit 0
 --- stdout
@@ -140,7 +136,6 @@ exit 0
   ]
 }
 --- stderr
-
 
 $ tables shop --format json
 exit 0
@@ -193,7 +188,6 @@ exit 0
 }
 --- stderr
 
-
 $ tables shop --format csv
 exit 0
 --- stdout
@@ -207,7 +201,6 @@ main,orders,table,,
 main,publishers,table,,
 main,recent_orders,view,,orders.email
 --- stderr
-
 
 $ describe shop books --format json
 exit 0
@@ -300,7 +293,6 @@ exit 0
 }
 --- stderr
 
-
 $ describe shop --guidance --format json
 exit 0
 --- stdout
@@ -317,7 +309,6 @@ exit 0
   ]
 }
 --- stderr
-
 
 $ search shop title --format json
 exit 0
@@ -345,7 +336,6 @@ exit 0
 }
 --- stderr
 
-
 $ search shop cover --descriptions --format json
 exit 0
 --- stdout
@@ -365,13 +355,11 @@ exit 0
 }
 --- stderr
 
-
 $ query shop SELECT id, title FROM books ORDER BY id --limit 3 --format json
 exit 0
 --- stdout
 {"columns":[{"kind":"numeric","name":"id","type":"INTEGER"},{"kind":"text","name":"title","type":"TEXT"}],"row_count":3,"rows":[[1,"The Salt Road"],[2,"A Field Guide to Fog"],[3,"Lanterns"]],"took_ms":_,"truncated":true,"truncated_by":"row_limit"}
 --- stderr
-
 
 $ query shop SELECT id, title FROM books ORDER BY id --format jsonl
 exit 0
@@ -392,7 +380,6 @@ exit 0
 {"row_count":12,"took_ms":_,"truncated":false}
 --- stderr
 
-
 $ query shop SELECT id, title FROM books ORDER BY id --format csv
 exit 0
 --- stdout
@@ -411,7 +398,6 @@ id,title
 12,100% Rain
 --- stderr
 
-
 $ query shop SELECT id, title FROM books ORDER BY id --limit 5 --format table
 exit 0
 --- stdout
@@ -425,13 +411,11 @@ id │ title
 (5 rows, 0 ms. The answer holds the first 5 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.)
 --- stderr
 
-
 $ query shop SELECT title FROM books WHERE id = ? --params [2] --format json
 exit 0
 --- stdout
 {"columns":[{"kind":"text","name":"title","type":"TEXT"}],"row_count":1,"rows":[["A Field Guide to Fog"]],"took_ms":_,"truncated":false}
 --- stderr
-
 
 $ query shop SELECT * FROM customers --format json
 exit 5
@@ -475,7 +459,6 @@ exit 0
   ]
 }
 --- stderr
-
 
 $ queries reports --format json
 exit 0
@@ -526,7 +509,6 @@ exit 0
 }
 --- stderr
 
-
 $ queries reports titles --format json
 exit 0
 --- stdout
@@ -547,13 +529,11 @@ exit 0
 }
 --- stderr
 
-
 $ run reports titles --format json
 exit 0
 --- stdout
 {"columns":[{"kind":"text","name":"title","type":"TEXT"}],"query":{"name":"titles","publication":"pub_b51df72bf69a5e8a2ad0909aa83e3e3c","revision":1},"row_count":12,"rows":[["The Salt Road"],["A Field Guide to Fog"],["Lanterns"],["The Cartographer's Daughter"],["Small Engines"],["Winter Harbour"],["Notes on Bread"],["Ninety-One Doors"],["The Quiet Ledger"],["Tidewater"],["An Atlas of Small Things"],["100% Rain"]],"took_ms":_,"truncated":false}
 --- stderr
-
 
 $ run reports titles --revision 1 --format json
 exit 2
@@ -567,7 +547,6 @@ exit 0
 --- stdout
 {"columns":[{"kind":"text","name":"title","type":"TEXT"}],"query":{"name":"books_by_author","publication":"pub_c027e9f94845759a54aaf80fc0a89dea","revision":1},"row_count":2,"rows":[["The Salt Road"],["Winter Harbour"]],"took_ms":_,"truncated":false}
 --- stderr
-
 
 $ run shop books_by_author --params-json {"author": 2} --format csv
 exit 0
@@ -605,4 +584,3 @@ exit 2
 
 --- stderr
 <program>: `<program> propose` is not available in standalone mode: proposals are approved by a person in the app, and a profile serves reads alone. (not_in_standalone)
-

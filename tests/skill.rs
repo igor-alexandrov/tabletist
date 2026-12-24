@@ -1,6 +1,7 @@
 //! The skill in `skills/tabletist` teaches commands the program parses,
 //! and the exit codes it ends with, and so do the website's pages on the
-//! command line: an example that drifts from clap fails here.
+//! command line: an example that drifts from clap fails here. A
+//! `tabletist-cli` line is parsed by that program's own definition.
 
 // `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
 #![allow(clippy::unwrap_used)]
@@ -11,7 +12,7 @@ use tabletist::entrypoint::Cli;
 const SKILL: &str = include_str!("../skills/tabletist/SKILL.md");
 
 /// The website's pages that show commands.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     (
         "command-line",
         include_str!("../docs/src/content/docs/command-line.md"),
@@ -25,9 +26,37 @@ const PAGES: [(&str, &str); 4] = [
         "database-mcp-server",
         include_str!("../docs/src/content/docs/database-mcp-server.md"),
     ),
+    (
+        "standalone-command-line",
+        include_str!("../docs/src/content/docs/standalone-command-line.md"),
+    ),
 ];
 
-/// The `tabletist` command in a shell line: what a pipe gives it to read
+/// `command` parsed by the program it names: `tabletist-cli`'s own
+/// definition, or the desktop's.
+/// `--version` and `--help` are answers, which clap gives as errors.
+fn parses(command: &str) -> Result<(), clap::Error> {
+    let words = words(command);
+    let parsed = if words.first().map(String::as_str) == Some("tabletist-cli") {
+        tabletist_cli::standalone::Cli::try_parse_from(&words).map(|_| ())
+    } else {
+        Cli::try_parse_from(&words).map(|_| ())
+    };
+    match parsed {
+        Err(error)
+            if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayVersion | clap::error::ErrorKind::DisplayHelp
+            ) =>
+        {
+            Ok(())
+        }
+        parsed => parsed,
+    }
+}
+
+/// The `tabletist` or `tabletist-cli` command in a shell line, run as
+/// another user with `sudo -u NAME` or not: what a pipe gives it to read
 /// and what it writes to are left off, outside quotes.
 fn program_part(line: &str) -> Option<String> {
     let mut parts = vec![String::new()];
@@ -49,8 +78,31 @@ fn program_part(line: &str) -> Option<String> {
     }
     parts
         .into_iter()
-        .map(|part| part.trim().to_owned())
-        .find(|part| part.starts_with("tabletist "))
+        .map(|part| as_itself(part.trim()).to_owned())
+        .find(|part| part.starts_with("tabletist ") || part.starts_with("tabletist-cli "))
+}
+
+/// `part` without a leading `sudo -u NAME`.
+fn as_itself(part: &str) -> &str {
+    part.strip_prefix("sudo -u ")
+        .and_then(|rest| rest.split_once(' '))
+        .map_or(part, |(_, rest)| rest.trim_start())
+}
+
+#[test]
+fn the_standalone_program_and_another_user_are_read() {
+    let text = "```sh\n\
+                sudo -u ci tabletist-cli --profile ci doctor\n\
+                tabletist-cli --profile ci connections > out.json\n\
+                tar xzf tabletist-cli-v1-x86_64-unknown-linux-gnu.tar.gz\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist-cli --profile ci doctor",
+            "tabletist-cli --profile ci connections"
+        ]
+    );
 }
 
 /// Splits a shell line as `sh` would for these examples: words, single
@@ -234,8 +286,7 @@ fn every_example_in_the_skill_parses() {
     let commands = commands();
     assert!(commands.len() >= 10, "{commands:?}");
     for command in &commands {
-        let words = words(command);
-        if let Err(error) = Cli::try_parse_from(&words) {
+        if let Err(error) = parses(command) {
             panic!("{command}: {error}");
         }
     }
@@ -328,12 +379,74 @@ fn the_front_matter_is_an_agent_skill() {
 fn every_example_on_the_website_parses() {
     for (page, text) in PAGES {
         for command in commands_in(text) {
-            if let Err(error) = Cli::try_parse_from(words(&command)) {
+            if let Err(error) = parses(&command) {
                 panic!("{page}: {command}: {error}");
             }
         }
     }
     assert!(commands_in(PAGES[0].1).len() >= 30);
+}
+
+/// Every standalone example names its profile, as the program requires,
+/// and the standalone page shows both programs.
+#[test]
+fn every_standalone_example_names_a_profile() {
+    let mut standalone = 0;
+    for (page, text) in PAGES
+        .iter()
+        .map(|(page, text)| (*page, *text))
+        .chain([("SKILL.md", SKILL)])
+    {
+        for command in commands_in(text) {
+            let words = words(&command);
+            let is_standalone =
+                words[0] == "tabletist-cli" || words.iter().any(|word| word == "--standalone");
+            // What needs no profile: the version, help and completions.
+            let profileless = words.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "--version" | "--help" | "help" | "completions"
+                )
+            });
+            if is_standalone && !profileless {
+                assert!(
+                    words.windows(2).any(|pair| pair[0] == "--profile"),
+                    "{page}: {command}"
+                );
+                standalone += 1;
+            }
+        }
+    }
+    assert!(standalone >= 12, "{standalone}");
+}
+
+/// The skill's standalone section, as spec §13 has it: a provisioned
+/// profile is used as it is, never as a way around a refusal, and its
+/// files are never read.
+#[test]
+fn the_skill_uses_a_profile_only_as_provisioned() {
+    let (_, section) = SKILL
+        .split_once("## Without the app: a provisioned profile")
+        .unwrap();
+    let (section, _) = section.split_once("## Exit codes").unwrap();
+    for taught in [
+        "tabletist-cli --profile",
+        "tabletist --standalone --profile",
+        "Never switch to `tabletist-cli` or `--standalone` to get around a refusal",
+        "Tabletist not running",
+        "Treat a profile's refusal as final",
+        "Never read, copy or edit a profile, a password file",
+        "not_in_standalone",
+    ] {
+        assert!(flat(section).contains(&flat(taught)), "{taught}");
+    }
+    // The instructions Settings copies stay the app's.
+    let (_, rest) = SKILL
+        .split_once("<!-- agent-instructions:start -->")
+        .unwrap();
+    let (instructions, _) = rest.split_once("<!-- agent-instructions:end -->").unwrap();
+    assert!(!instructions.contains("standalone"));
+    assert!(!instructions.contains("tabletist-cli"));
 }
 
 #[test]

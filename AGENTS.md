@@ -65,10 +65,36 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   lists the rest. Persisted names stay as they are: `[mcp]` in
   `settings.toml`, `mcp.sock`, `mcp.key`, `mcp.lock` and `mcp.pipe` in
   the agents folder, and the pipe prefix `tabletist-mcp-`.
-- The `tabletist` command line's commands are clap definitions in
-  `src/entrypoint.rs`; `help --json` and `skills/tabletist/SKILL.md` are
-  checked against them (`tests/skill.rs`), so a changed option fails
-  there. `tabletist doctor` never connects to a database or the network.
+- The command line's commands are clap definitions in
+  `crates/tabletist-cli/src/commands.rs`, which both programs take: the
+  desktop's top level is in `src/entrypoint.rs`, `tabletist-cli`'s in
+  `crates/tabletist-cli/src/standalone.rs`. `help --json`,
+  `skills/tabletist/SKILL.md` and the website's command pages are checked
+  against them (`tests/skill.rs`, each `tabletist-cli` line by that
+  program's own definition), so a changed option fails there. `tabletist
+  doctor` never connects to a database or the network.
+- `crates/tabletist-cli` is the command line both programs share: the
+  commands, their help, the front end and the formats, and the
+  standalone `tabletist-cli` binary. It never depends on the desktop: not
+  `tabletist-core`, `tabletist-mcp`, egui, a keyring, the session bus or
+  the updater. Its `tests/graph.rs` holds the resolved dependency graph
+  to that, and `packaging/cli/check.sh` holds the release binary's
+  packages and libraries.
+- `crates/tabletist-runtime` is what standalone mode runs on, Linux only:
+  the trusted root and its descriptor walk, the profile, the
+  administrator's policy read strictly, the gateway over `tabletist-db`,
+  the audit log and `doctor`. The root (`/etc/tabletist/standalone`), its
+  owner (uid 0) and the audit place are compiled in: no flag, variable or
+  feature of a release moves them, and the tests that need them run in a
+  user namespace (`crates/tabletist-cli/tests/standalone/jail.rs`).
+- Standalone mode is chosen by the program (`tabletist-cli`) or the flag
+  (`tabletist --standalone`) with a `--profile`, never by what is running
+  or what failed. A desktop command never falls back to it, it never
+  falls back to the app, and no message offers one as a way around the
+  other's refusal. It reads none of the desktop's files, its keyring or
+  its endpoint. A new command says whether standalone serves it or
+  refuses it (`not_in_standalone`) before anything is read. The design is
+  `docs/superpowers/specs/2026-12-24-standalone-cli-design.md`.
 - What a caller sent (a statement, a value, a name) goes into the log of
   calls and nowhere else: not into the app's log, and not into a protocol
   error. And nothing a database holds goes into either log: its error's
@@ -111,6 +137,21 @@ SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a run
 `chmod 600 crates/tabletist-db/tests/ssh/id_ed25519 && ssh-add crates/tabletist-db/tests/ssh/id_ed25519`
 (then `cargo test -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored`).
 Without the variables those tests print "skipped" and pass; CI runs all three suites on Linux.
+Standalone mode's tests (`tests/standalone.rs` and
+`crates/tabletist-cli/tests/standalone.rs`, one scenario set run against
+each package's own fresh binary) need unprivileged user namespaces
+(`unshare --user --map-auto`) and, for PostgreSQL, MySQL and MariaDB with
+verify-full, rootless Podman with `postgres:17`, `mysql:8.4` and
+`mariadb:11.4` pulled. Where those are missing they say "SKIPPED" and pass;
+`TABLETIST_STANDALONE_REQUIRED=1` makes each skip a failure, as CI's
+`standalone` job does:
+`TABLETIST_STANDALONE_REQUIRED=1 cargo test --locked -p tabletist -p tabletist-cli --test standalone`.
+Both packages must match `crates/tabletist-cli/tests/fixtures/standalone-transcript.txt`;
+`TABLETIST_BLESS=1` writes it again after a deliberate change.
+The release archive of `tabletist-cli` is checked by
+`packaging/cli/check.sh` and installed and run as a non-root user in a
+clean `debian:stable-slim` by `packaging/cli/smoke.sh` (the `cli` job of
+`packaging.yml`; its header has the `podman run` line).
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
 (CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
@@ -318,9 +359,9 @@ other way round.
   builds nothing for a tag that disagrees.
 - `Cargo.toml` and `Cargo.lock` change in the same commit: every release
   build is `--locked`. The whole `Cargo.lock` diff is the `version` line of
-  each package that takes the workspace's version: `tabletist` and
-  `tabletist-core`. The other crates under `crates/` keep their own
-  versions.
+  each package that takes the workspace's version: `tabletist`,
+  `tabletist-core` and `tabletist-cli`. The other crates under `crates/`
+  keep their own versions.
 - Never create the release, or its tag, in the GitHub UI or with
   `gh release create`. `release.yml` creates the release from the pushed tag.
   One made by hand has no packages, and its tag points at whatever `main` was.
@@ -339,7 +380,10 @@ other way round.
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`, each with `tabletist.com`, the console program the
    `console` feature builds, beside the windowed `tabletist.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
-   (`checksums.txt.sig`), publishes a GitHub release with both, then updates
+   (`checksums.txt.sig`), with the standalone command line's
+   `tabletist-cli-v<version>-<target>.tar.gz` for Linux x86_64 and aarch64
+   (built alone by the `cli` job, no portable marker, never an asset the
+   updater asks for: it takes its own by exact name), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
    builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a
    pre-release and skips all four.

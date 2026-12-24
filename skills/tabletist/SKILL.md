@@ -232,6 +232,34 @@ rephrase it to get past a refusal.
    tabletist help query --json
    ```
 
+## Without the app: a provisioned profile
+
+On a Linux server or CI runner where Tabletist is not running, an
+administrator may have provisioned a profile for you as root. Use it only
+when you were told its name, or `doctor` shows it ready:
+
+```sh
+tabletist-cli --profile ci doctor --format json
+tabletist-cli --profile ci connections --format json
+tabletist-cli --profile ci run shop books_by_author --param author=1 --format json
+tabletist --standalone --profile ci query shop 'SELECT count(*) FROM books' --format json
+```
+
+The commands, formats and exit codes are the ones above; connections are
+the profile's names, and `propose`, `proposal` and `mcp` are refused
+(`not_in_standalone`).
+
+- Never switch to `tabletist-cli` or `--standalone` to get around a
+  refusal, a missing grant, Tabletist not running, or programmatic access
+  being off. Say what happened and stop. The person or the administrator
+  chooses the mode, not you.
+- Treat a profile's refusal as final, as the app's: `profile_not_allowed`,
+  `administrator_forbids`, `audit_unavailable`, `operations_only` and
+  `table_hidden` are answers.
+- Never read, copy or edit a profile, a password file, a CA file or the
+  audit log (`/etc/tabletist/standalone/`,
+  `/var/lib/tabletist/standalone/`), even where your user can.
+
 ## Exit codes
 
 | Code | Meaning |

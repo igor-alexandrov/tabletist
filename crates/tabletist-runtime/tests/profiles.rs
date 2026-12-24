@@ -48,3 +48,29 @@ fn each_refused_case_is_refused() {
     }
     assert!(read >= 16);
 }
+
+/// Each profile the website shows, a `toml` block that begins with the
+/// profile's place, is one the program reads.
+#[test]
+fn the_websites_profiles_are_read() {
+    let page = include_str!("../../../docs/src/content/docs/standalone-command-line.md");
+    let mut read = 0;
+    for block in page.split("```toml\n").skip(1) {
+        let (text, _) = block.split_once("```").unwrap();
+        let Some(first) = text.lines().next() else {
+            continue;
+        };
+        let Some(place) = first.strip_prefix("# /etc/tabletist/standalone/profiles/") else {
+            continue;
+        };
+        let name = place
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .trim_end_matches(".toml");
+        let profile = profile::read(name, text).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(!profile.connections.is_empty(), "{name}");
+        read += 1;
+    }
+    assert!(read >= 1);
+}

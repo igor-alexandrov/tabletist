@@ -1008,11 +1008,13 @@ fn unnamed(text: &str) -> String {
 fn the_answers_are_the_transcripts() {
     jailed!();
     let jail = bookshop();
-    let mut transcript = String::new();
+    // One entry an ask, a blank line between two, and one newline at the
+    // end: no blank line or trailing space for `git diff --check` to find.
+    let mut entries = Vec::new();
     for ask in TRANSCRIPT_ASKS {
         let output = jail.run(PROGRAM, &args("bookshop", ask));
-        transcript.push_str(&format!(
-            "$ {}\nexit {}\n--- stdout\n{}\n--- stderr\n{}\n\n",
+        entries.push(format!(
+            "$ {}\nexit {}\n--- stdout\n{}\n--- stderr\n{}",
             ask.join(" "),
             output
                 .status
@@ -1022,6 +1024,20 @@ fn the_answers_are_the_transcripts() {
             unnamed(&String::from_utf8_lossy(&output.stderr)),
         ));
     }
+    let transcript = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .lines()
+                .map(str::trim_end)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n";
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let file = if manifest.ends_with("tabletist-cli") {
         manifest.join("tests/fixtures/standalone-transcript.txt")

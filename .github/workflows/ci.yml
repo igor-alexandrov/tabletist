@@ -143,7 +143,8 @@ jobs:
   # refuses user namespaces.
   standalone:
     name: standalone integration
-    runs-on: ubuntu-latest
+    # Pinned: the namespace step below is written for 24.04's AppArmor.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -155,14 +156,41 @@ jobs:
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
-      - name: GUI build dependencies, user namespaces and the server images
+      - name: GUI build dependencies, uidmap and Podman
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev uidmap podman
-          # Ubuntu holds unprivileged user namespaces back by default.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Ubuntu 24.04 lets a program make an unprivileged user namespace only
+      # under an AppArmor profile that allows it. Rather than lift that for
+      # every program on the runner (the sysctl), a profile is loaded for
+      # each program the tests need it for, and only where Ubuntu ships
+      # none: unshare (the tests' jail) and Podman. Nothing else changes.
+      - name: User namespaces for unshare and Podman alone
+        run: |
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            for program in unshare podman; do
+              [ -e "/etc/apparmor.d/$program" ] && continue
+              printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+                "profile tabletist-tests-$program /usr/bin/$program flags=(unconfined) {" \
+                '  userns,' '}' | sudo tee "/etc/apparmor.d/tabletist-tests-$program" >/dev/null
+              sudo apparmor_parser -r "/etc/apparmor.d/tabletist-tests-$program"
+            done
+          fi
           grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
-          podman pull docker.io/library/postgres:17 docker.io/library/mysql:8.4 docker.io/library/mariadb:11.4
+          # What the jail does, before any test: a failure here names the host.
+          unshare --user --map-auto --map-root-user --mount true
+          podman info --format 'rootless={{.Host.Security.Rootless}}'
+      - name: The server images, one pull each
+        run: |
+          for image in docker.io/library/postgres:17 docker.io/library/mysql:8.4 docker.io/library/mariadb:11.4; do
+            for attempt in 1 2 3; do
+              podman pull --quiet "$image" && break
+              [ "$attempt" = 3 ] && { echo "::error::could not pull $image"; exit 1; }
+              sleep 15
+            done
+          done
+      # Cargo builds both programs for these tests from this checkout
+      # (CARGO_BIN_EXE_*), whatever the cache restored.
       - run: cargo test --locked -p tabletist -p tabletist-cli --test standalone --no-fail-fast
         env:
           TABLETIST_STANDALONE_REQUIRED: "1"
