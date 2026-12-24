@@ -266,6 +266,140 @@ struct Live {
     _dir: tempfile::TempDir,
 }
 
+/// What a wait below found, where it ran out: the stage, and the app's
+/// state of programmatic access, without a secret or a path.
+fn access_state(app: &crate::app::App) -> String {
+    format!(
+        "approvals loaded {}, not verified because {:?}, session only {}, held {:?}, \
+         writing {}, served {}, a notice {}",
+        app.approvals.loaded,
+        app.approvals.why,
+        app.approvals.session_only,
+        app.agents_held,
+        app.approvals.asking.len(),
+        app.agents_on(),
+        app.notice.is_some()
+    )
+}
+
+/// Turns the server on for the connection `id` at Read, as a person who
+/// keeps the change: once the approvals are read (before that nothing is
+/// held, and Keep finds nothing), with the server and its access held, and
+/// until what was kept is written and in force. Each wait is bounded, and
+/// says where it stopped.
+fn serve(harness: &mut Harness, id: &ConnectionId) {
+    use crate::agents_shown::Raised;
+    let loaded = harness.run_until(WAIT, |app| app.approvals.loaded);
+    assert!(
+        loaded,
+        "the approvals were never read: {}",
+        access_state(&harness.app)
+    );
+    harness.app.check_agents();
+    harness.app.serve_agents();
+    harness.settle();
+    let held = harness.app.held_shown();
+    let read = held
+        .iter()
+        .any(|raise| matches!(raise, Raised::Access { id: on, to: AgentAccess::Read } if on == id));
+    assert!(
+        held.contains(&Raised::Server) && read,
+        "the server and the connection's Read are not held to keep: {}",
+        access_state(&harness.app)
+    );
+    harness.app.apply(Action::KeepAgentChanges(held));
+    let kept = harness.run_until(WAIT, |app| {
+        app.agents_held.is_empty() && app.approvals.asking.is_empty() && app.agents_on()
+    });
+    assert!(
+        kept,
+        "what was kept is not written and served: {}",
+        access_state(&harness.app)
+    );
+}
+
+/// A keyring whose reads wait until it is opened: an approvals read as
+/// slow as the test wants.
+struct Gated {
+    store: crate::secrets::MemoryStore,
+    open: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl Gated {
+    fn wait(&self) {
+        let (open, opened) = &*self.open;
+        let mut is = open.lock().unwrap();
+        while !*is {
+            is = opened.wait(is).unwrap();
+        }
+    }
+}
+
+impl crate::secrets::SecretStore for Gated {
+    fn read(&mut self, account: &str) -> Result<Option<String>, crate::secrets::SecretError> {
+        self.wait();
+        self.store.read(account)
+    }
+
+    fn write(&mut self, account: &str, secret: &str) -> Result<(), crate::secrets::SecretError> {
+        self.store.write(account, secret)
+    }
+
+    fn delete(&mut self, account: &str) -> Result<(), crate::secrets::SecretError> {
+        self.store.delete(account)
+    }
+}
+
+/// Approvals read late, as a slow keyring reads them: until they are,
+/// nothing is held, so a Keep then keeps nothing and the server, held when
+/// they come, would stay held. [`serve`] waits for them first, and keeps
+/// what they hold.
+#[test]
+fn the_server_is_kept_only_once_the_approvals_are_read() {
+    let open = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let keyring = Keyring::start(Gated {
+        store: crate::secrets::MemoryStore::default(),
+        open: open.clone(),
+    });
+    let backend = Backend::start_with(Waker::default(), keyring);
+    let mut harness = Harness::with_backend(egui::vec2(1280.0, 800.0), backend);
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("shop.db");
+    tabletist_db::fixtures::write_sqlite_bookshop(&database).unwrap();
+    let id = ConnectionId("shop".into());
+    harness.app.connections.upsert(SavedConnection {
+        id: id.clone(),
+        name: "Bookshop".into(),
+        group: None,
+        environment: crate::env::Environment::Dev,
+        read_only: Some(false),
+        password: PasswordMode::None,
+        ssh_secret: PasswordMode::None,
+        password_command: Vec::new(),
+        spec: tabletist_db::ConnectSpec::sqlite(&database),
+        agents: Agents {
+            access: AgentAccess::Read,
+            ..Agents::default()
+        },
+    });
+    harness.app.settings.mcp_enabled = true;
+    // What Live::open did: nothing is held yet, so nothing is kept.
+    harness.app.check_agents();
+    harness.app.serve_agents();
+    harness.settle();
+    assert!(!harness.app.approvals.loaded);
+    assert!(harness.app.held_shown().is_empty());
+    assert!(!harness.app.agents_on());
+    {
+        let (is, opened) = &*open;
+        *is.lock().unwrap() = true;
+        opened.notify_all();
+    }
+    serve(&mut harness, &id);
+    assert!(harness.app.agents_on());
+    assert!(harness.app.agents_held.is_empty());
+}
+
 fn grant(table: &str, operations: &[Operation], expiry_secs: u32) -> Proposals {
     Proposals {
         tables: vec![AllowedTable {
@@ -354,12 +488,7 @@ impl Live {
         };
         harness.app.connections.upsert(saved.clone());
         harness.app.settings.mcp_enabled = true;
-        harness.app.check_agents();
-        harness.app.serve_agents();
-        harness.settle();
-        let held = harness.app.held_shown();
-        harness.app.apply(Action::KeepAgentChanges(held));
-        harness.settle();
+        serve(&mut harness, &id);
         let mut live = Self {
             program,
             harness,
