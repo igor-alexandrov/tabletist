@@ -38,14 +38,28 @@ impl Checked {
 
     /// Whether the statement passes every check it is offered on.
     pub fn passes(&self) -> bool {
-        let Ok(analysis) = tabletist_db::agent::analysed(self.dialect, &self.sql) else {
-            return false;
+        self.fault().is_none()
+    }
+
+    /// The code of the first check the statement fails, if it fails one.
+    pub fn fault(&self) -> Option<&'static str> {
+        let analysis = match tabletist_db::agent::analysed(self.dialect, &self.sql) {
+            Ok(analysis) => analysis,
+            Err(refusal) => return Some(refusal.code()),
         };
         let found = analysis.placeholders;
+        if found.explains {
+            return Some("explain");
+        }
+        if found.count != self.slots {
+            return Some("placeholders");
+        }
+        if analysis.typed(&self.decimals).is_err() {
+            return Some("decimal_placeholder");
+        }
         let values = vec![tabletist_db::agent::Param::Null; self.slots];
-        !found.explains
-            && found.count == self.slots
-            && analysis.typed(&self.decimals).is_ok()
-            && tabletist_db::agent::check_read(self.dialect, &self.sql, &values).is_ok()
+        tabletist_db::agent::check_read(self.dialect, &self.sql, &values)
+            .err()
+            .map(|refusal| refusal.code())
     }
 }

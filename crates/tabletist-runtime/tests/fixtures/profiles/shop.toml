@@ -1,0 +1,18 @@
+# A SQLite-only profile over the Bookshop snapshot.
+version = 1
+allowed_uids = [1000]
+
+[connections.shop]
+engine = "sqlite"
+access = "read"
+path = "/srv/tabletist/snapshots/shop.sqlite3"
+hidden = ["customers"]
+
+[[connections.shop.queries]]
+name = "books_by_author"
+revision = 1
+title = "Books by an author"
+sql = "SELECT title, year FROM books WHERE author = ? ORDER BY year"
+parameters = [{ name = "author", type = "text" }]
+slots = [0]
+columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" }]

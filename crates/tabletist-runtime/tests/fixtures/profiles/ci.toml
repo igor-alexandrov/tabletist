@@ -1,0 +1,80 @@
+# /etc/tabletist/standalone/profiles/ci.toml   root:root 0644
+version = 1
+description = "CI reads of the Bookshop"
+# Required: the effective user ids that may use the profile
+# (`id -u ci` on the host). Any other uid is refused.
+allowed_uids = [997]
+
+[audit]
+# Days the audit log keeps a call; the administrator's log_days_min raises
+# it. 1 to 3650, default 30.
+days = 30
+# Default true: a call is answered only once it is in the audit log.
+required = true
+
+[connections.bookshop]
+engine = "postgres"            # sqlite | postgres | mysql
+access = "read"                # off | published | read
+host = "db.internal.example"
+port = 5432
+database = "bookshop"
+user = "tabletist_ci"
+password_file = "secrets/bookshop.password"   # root:tabletist-ci 0640
+tls = "verify-full"            # verify-full | disable (literal loopback only)
+ca_file = "ca/bookshop-ca.pem"                # root:root 0644
+rows = 500                     # at most 5000
+timeout_secs = 10              # at most 60
+hidden = ["customers", "billing.invoices"]
+masked = ["orders.email"]
+
+[[connections.bookshop.queries]]
+name = "monthly_revenue"
+revision = 3
+title = "Orders and revenue in a month"
+description = "Orders placed in the calendar month that starts on `month`, and their total."
+sql = """
+SELECT count(*) AS orders, sum(total) AS revenue
+FROM orders
+WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'
+"""
+parameters = [
+  { name = "month", type = "date", description = "First day of the month" },
+]
+slots = [0]
+columns = [
+  { name = "orders", kind = "numeric" },
+  { name = "revenue", kind = "numeric" },
+]
+
+# Descriptions for programs: provisioned here, never imported from a
+# desktop. Each carries the shape it was written for.
+[[connections.bookshop.tables]]
+schema = "public"
+table = "orders"
+text = "One row per checkout."
+shape = [
+  { name = "id", kind = "integer" }, { name = "placed_at", kind = "timestamp with time zone" },
+  { name = "total", kind = "numeric" }, { name = "email", kind = "text" },
+]
+columns = [{ name = "total", kind = "numeric", text = "Gross, with VAT, in EUR" }]
+
+[[connections.bookshop.guidance]]
+title = "Revenue"
+text = "Revenue is the sum of orders.total by placed_at."
+about = [
+  { schema = "public", table = "orders", column = "total", shape = [{ name = "total", kind = "numeric" }] },
+]
+
+[connections.shop]
+engine = "sqlite"
+access = "published"
+path = "/srv/tabletist/snapshots/shop.sqlite3"   # root:root 0644, chain root's
+
+[[connections.shop.queries]]
+name = "books_by_author"
+revision = 1
+title = "Books by an author"
+sql = "SELECT title, year FROM books WHERE author = ? ORDER BY year"
+parameters = [{ name = "author", type = "text" }]
+slots = [0]
+columns = [{ name = "title", kind = "text" }, { name = "year", kind = "numeric" }]

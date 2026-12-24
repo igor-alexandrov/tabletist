@@ -1763,7 +1763,7 @@ mod tests {
                 kind = Some(next);
             }
         });
-        Conn::connect(&spec, &secrets, None, crate::Access::ReadOnly)
+        Conn::connect(&spec, &secrets, None, crate::Access::ReadOnly, None)
             .await
             .unwrap()
     }

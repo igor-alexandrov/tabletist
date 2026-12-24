@@ -1,0 +1,17 @@
+# refused: placeholder
+version = 1
+allowed_uids = [1000]
+
+[connections.db]
+access = "read"
+engine = "postgres"
+host = "db.example.com"
+database = "d"
+user = "u"
+ca_file = "/etc/ca.pem"
+[[connections.db.queries]]
+name = "n"
+revision = 1
+title = "N"
+sql = "select $1::int as n"
+columns = [{ name = "n", kind = "numeric" }]

@@ -7033,7 +7033,10 @@ name = "tabletist-runtime"
 version = "0.1.0"
 dependencies = [
  "log",
+ "rustix 1.1.5",
  "serde",
+ "serde_json",
+ "sha2 0.11.0",
  "tabletist-access",
  "tabletist-db",
  "tempfile",

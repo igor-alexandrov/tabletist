@@ -1,0 +1,11 @@
+# refused: allowed_uids is missing
+version = 1
+
+
+[connections.db]
+access = "read"
+engine = "postgres"
+host = "db.example.com"
+database = "d"
+user = "u"
+ca_file = "/etc/ca.pem"

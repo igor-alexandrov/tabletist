@@ -219,7 +219,7 @@ mod tests {
     async fn writable(url: &str) -> Conn {
         let (mut spec, secrets) = ConnectSpec::from_url(url).unwrap();
         spec.tls = crate::TlsMode::Disable;
-        Conn::connect(&spec, &secrets, None, Access::Writable)
+        Conn::connect(&spec, &secrets, None, Access::Writable, None)
             .await
             .unwrap()
     }
