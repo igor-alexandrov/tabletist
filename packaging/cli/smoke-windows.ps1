@@ -1,8 +1,9 @@
 # Smoke-test the packaged standalone command line on Windows, as smoke.sh
 # does on Linux: install the archive under Program Files as README-CLI.md
-# says, provision the real root with a SQLite Bookshop snapshot, run the
-# commands through cmd as an ordinary user made for it, install again over
-# it, and uninstall.
+# says, provision the real root with the website's own steps
+# (docs/src/content/docs/standalone-command-line.md, run as they are written)
+# and a SQLite Bookshop snapshot, run the commands through cmd as the
+# ordinary user they make, install again over it, and uninstall.
 #
 #   packaging/cli/smoke-windows.ps1 <tabletist-cli-<tag>-<target>.zip>
 #
@@ -26,7 +27,8 @@ $top = 'C:\ProgramData\Tabletist'
 $root = "$top\Standalone"
 $installed = Join-Path $env:ProgramFiles 'Tabletist CLI'
 $cli = "$installed\tabletist-cli.exe"
-$user = 'tabletistsmoke'
+# The guide's.
+$user = 'ci'
 foreach ($there in $top, $installed) {
     if (Test-Path -LiteralPath $there) { Stop-Here "$there is there already" }
 }
@@ -44,11 +46,18 @@ function Invoke-Program {
     & $program @words
     if ($LASTEXITCODE -ne 0) { throw "$program $words exited $LASTEXITCODE" }
 }
-# Gives a folder its owner and whole access control list at once.
-function Set-Security([string] $folder, [string] $sddl) {
-    $security = New-Object System.Security.AccessControl.DirectorySecurity
-    $security.SetSecurityDescriptorSddlForm($sddl)
-    [IO.Directory]::SetAccessControl($folder, $security)
+# The website's step that holds $marker, as it is written there.
+$guide = [IO.File]::ReadAllText("$PSScriptRoot\..\..\docs\src\content\docs\standalone-command-line.md")
+function Get-Step([string] $marker) {
+    $steps = @([regex]::Matches($guide, '(?s)```powershell\r?\n(.*?)```') |
+        ForEach-Object { $_.Groups[1].Value } | Where-Object { $_.Contains($marker) })
+    if ($steps.Count -ne 1) { throw "the guide has $($steps.Count) steps with $marker" }
+    [scriptblock]::Create($steps[0])
+}
+# What an administrator types at the guide's two prompts.
+function Read-Host {
+    param([string] $Prompt, [switch] $AsSecureString)
+    $secret
 }
 
 # Windows' own SQLite makes the snapshot: a runner may have no other.
@@ -74,6 +83,7 @@ public static class Sqlite {
 
 $dir = Join-Path $env:SystemDrive "\tabletist smoke $([guid]::NewGuid().ToString('N'))"
 $made = $false
+$laid = $false
 try {
     Write-Host "== 1. install $Archive under $installed"
     $null = New-Item -ItemType Directory -Path $dir
@@ -96,9 +106,8 @@ try {
     $password = 'aA1!' + [Convert]::ToBase64String($bytes)
     Write-Host "::add-mask::$password"
     $secret = ConvertTo-SecureString $password -AsPlainText -Force
-    $null = New-LocalUser -Name $user -Password $secret -Description 'Tabletist CI'
     $made = $true
-    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+    . (Get-Step 'New-LocalUser ci')
     $sid = (Get-LocalUser -Name $user).SID.Value
     $credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", $secret)
     # Where the user writes what each command said.
@@ -106,20 +115,20 @@ try {
         '*S-1-5-32-544:(OI)(CI)F' "*${sid}:(OI)(CI)M" /Q
 
     Write-Host '== 3. the trusted root, a policy, a snapshot, a profile and its audit folder'
-    $null = New-Item -ItemType Directory -Path $top
-    Set-Security $top 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
-    $null = New-Item -ItemType Directory -Path "$root\profiles", "$root\snapshots", "$root\audit\ci\$sid"
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText("$root\managed.toml", "version = 1`n", $utf8)
-    [Sqlite]::Make("$root\snapshots\shop.sqlite3", @'
+    . (Get-Step 'function New-Held')
+    # The guide's block reads these from the folder it is run in.
+    $inputs = "$dir\the administrator's"
+    $null = New-Item -ItemType Directory -Path $inputs
+    Copy-Item "$PSScriptRoot\..\..\crates\tabletist-db\tests\tls\ca.pem" "$inputs\bookshop-ca.pem"
+    [Sqlite]::Make("$inputs\shop.sqlite3", @'
 PRAGMA journal_mode = DELETE;
 CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author_id INTEGER);
 CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
 INSERT INTO books VALUES (1, 'Notes on the Engine', 1), (2, 'Passages from a Life', 2), (3, 'Sketch of the Engine', 1);
 INSERT INTO customers VALUES (1, 'reader@example.com');
 '@)
-    function Set-Profile([string] $allowed) {
-        [IO.File]::WriteAllText("$root\profiles\ci.toml", @"
+    function Set-Profile([string] $file, [string] $allowed) {
+        [IO.File]::WriteAllText($file, @"
 version = 1
 description = "CI reads of the Bookshop"
 allowed_sids = ["$allowed"]
@@ -127,7 +136,7 @@ allowed_sids = ["$allowed"]
 [connections.shop]
 engine = "sqlite"
 access = "read"
-path = '$root\snapshots\shop.sqlite3'
+path = '$root\snapshots\ci\shop.sqlite3'
 hidden = ["customers"]
 
 [[connections.shop.queries]]
@@ -142,7 +151,7 @@ columns = [{ name = "title", kind = "text" }]
 [connections.reports]
 engine = "sqlite"
 access = "published"
-path = '$root\snapshots\shop.sqlite3'
+path = '$root\snapshots\ci\shop.sqlite3'
 
 [[connections.reports.queries]]
 name = "titles"
@@ -150,13 +159,33 @@ revision = 1
 title = "Every title"
 sql = "SELECT title FROM books ORDER BY id"
 columns = [{ name = "title", kind = "text" }]
-"@, $utf8)
-        Invoke-Program icacls "$root\profiles\ci.toml" /setowner '*S-1-5-32-544' /Q
+
+# No server is there: doctor looks at its files, and opens nothing.
+[connections.bookshop]
+engine = "postgres"
+access = "read"
+host = "db.internal.example"
+port = 5432
+database = "bookshop"
+user = "tabletist_ci"
+password_file = 'secrets\ci\bookshop.password'
+ca_file = 'ca\bookshop-ca.pem'
+"@)
     }
-    Set-Profile $sid
-    # What this account makes may be its own, not the administrators'.
-    Invoke-Program icacls $root /setowner '*S-1-5-32-544' /T /Q
-    Set-Security "$root\audit\ci\$sid" "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200ab;;;$sid)(A;OIIO;FA;;;$sid)"
+    # The guide's block puts the user's SID in.
+    Set-Profile "$inputs\ci.toml" 'the workload'
+    Push-Location -LiteralPath $inputs
+    try { . (Get-Step 'New-Held $top $users') } finally { Pop-Location }
+    $laid = $true
+    # Run again, it stops at the first folder and changes nothing.
+    $before = [IO.File]::ReadAllText("$root\profiles\ci.toml")
+    [IO.File]::WriteAllText("$inputs\ci.toml", 'another')
+    $stopped = ''
+    Push-Location -LiteralPath $inputs
+    try { . (Get-Step 'New-Held $top $users') } catch { $stopped = "$_" } finally { Pop-Location }
+    Write-Host "again: $stopped"
+    if (-not $stopped.StartsWith("$top is there already")) { Add-Failure 'the guide ran over an installation' }
+    if ([IO.File]::ReadAllText("$root\profiles\ci.toml") -ne $before) { Add-Failure 'the profile was changed' }
 
     # `Confirm-Said CODE TEXT ARGUMENTS`: tabletist-cli, as the user and
     # through cmd, ends with CODE, and what it writes holds TEXT.
@@ -190,9 +219,11 @@ columns = [{ name = "title", kind = "text" }]
     Confirm-Said 2 'not_in_standalone' '--profile ci mcp'
 
     Write-Host '== 5. revocation, at the next command'
-    Set-Profile 'S-1-5-21-1-2-3-65000'
+    Set-Profile "$root\profiles\ci.toml.new" 'S-1-5-21-1-2-3-65000'
+    Publish-Held "$root\profiles\ci.toml"
     Confirm-Said 3 'profile_not_allowed' '--profile ci connections --format json'
-    Set-Profile $sid
+    Set-Profile "$root\profiles\ci.toml.new" $sid
+    Publish-Held "$root\profiles\ci.toml"
 
     Write-Host '== 6. install over it: the profile, policy and log stay'
     Install-It
@@ -208,8 +239,9 @@ columns = [{ name = "title", kind = "text" }]
         if (-not (Test-Path -LiteralPath $kept)) { Add-Failure "$kept went with the program" }
     }
 } finally {
-    # Only what this script made: each was looked for before.
-    Remove-Item -LiteralPath $top, $installed, $dir -Recurse -Force -ErrorAction SilentlyContinue
+    # Only what this script made: a folder the guide's block refused is not.
+    if ($laid) { Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $installed, $dir -Recurse -Force -ErrorAction SilentlyContinue
     if ($made) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
 }
 if ($script:failures -ne 0) {
