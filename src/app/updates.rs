@@ -31,8 +31,8 @@ pub const ANNOUNCED_FOR: f64 = 8.0;
 /// What a restart would interrupt: a line of the Work in progress card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Work {
-    /// The window that holds it, and its tab or its export.
-    pub tab: ConnTabId,
+    /// The window that holds it, where one does, and its tab or its export.
+    pub tab: Option<ConnTabId>,
     pub id: WorkId,
     /// The window as the card names it: `Bookshop · dev`.
     pub window: String,
@@ -46,6 +46,8 @@ pub enum WorkId {
     Tab(TabId),
     /// An export, which runs on with its tab closed.
     Export(ExportId),
+    /// The background service, which no window holds.
+    Service,
 }
 
 impl Work {
@@ -53,7 +55,7 @@ impl Work {
     pub fn tab_id(&self) -> Option<TabId> {
         match self.id {
             WorkId::Tab(id) => Some(id),
-            WorkId::Export(_) => None,
+            WorkId::Export(_) | WorkId::Service => None,
         }
     }
 }
@@ -75,14 +77,20 @@ pub enum Pending {
     /// An export running, or waiting for its save panel: its name as its
     /// toast says it, the file's (`reviews.csv`) or a copy's table.
     Exporting { name: String },
+    /// The background service runs this version, and how many proposals
+    /// that nobody has approved end with it.
+    Serving { proposals: u32 },
 }
 
 impl App {
     /// What a restart would interrupt now, window by window in the bar's
     /// order: each table's unsaved edits, its save or its read, then each
     /// SQL editor's run, then each export from it, in the order they
-    /// started. Last the exports whose window was closed. Nothing is ever
-    /// dropped to restart.
+    /// started. Then the exports whose window was closed, and last the
+    /// background service, which the person stops themselves: it runs the
+    /// file an update replaces, and holds what programs proposed. Nothing is
+    /// ever dropped to restart. A service that does not say how it is cannot
+    /// be stopped from here, and holds nothing up.
     pub fn work_in_progress(&self) -> Vec<Work> {
         let platform = crate::env::Platform::of(&self.look);
         let mut work = Vec::new();
@@ -108,7 +116,7 @@ impl App {
                     continue;
                 };
                 work.push(Work {
-                    tab,
+                    tab: Some(tab),
                     id: WorkId::Tab(object.id),
                     window: window.clone(),
                     what,
@@ -127,7 +135,7 @@ impl App {
                     continue;
                 };
                 work.push(Work {
-                    tab,
+                    tab: Some(tab),
                     id: WorkId::Tab(sql.id),
                     window: window.clone(),
                     what,
@@ -143,6 +151,16 @@ impl App {
             .running_exports()
             .filter(|exporting| self.workspace(exporting.tab).is_none());
         work.extend(orphans.map(|exporting| exported(exporting, exporting.connection.clone())));
+        if let Some(status) = self.supervision.status() {
+            work.push(Work {
+                tab: None,
+                id: WorkId::Service,
+                window: crate::i18n::gettext(self.locale, "Background service").into_owned(),
+                what: Pending::Serving {
+                    proposals: status.proposals_pending,
+                },
+            });
+        }
         work
     }
 }
@@ -150,7 +168,7 @@ impl App {
 /// A running export's line, in `window`.
 fn exported(exporting: &crate::export_sheet::Exporting, window: String) -> Work {
     Work {
-        tab: exporting.tab,
+        tab: Some(exporting.tab),
         id: WorkId::Export(exporting.job.id),
         window,
         what: Pending::Exporting {
@@ -738,19 +756,23 @@ impl App {
     /// Show them: Settings closes, and the first window with work comes
     /// forward, on the tab that holds it. An export's window comes forward
     /// on the tab it has in front; one whose window closed brings nothing
-    /// more forward.
+    /// more forward. The background service is stopped in Settings › Agents.
     fn show_work(&mut self) {
         let Some(first) = self.work_in_progress().into_iter().next() else {
             return;
         };
-        self.close_settings();
-        self.window_asks.push(egui::ViewportCommand::Focus);
-        if self.workspace(first.tab).is_none() {
+        if first.id == WorkId::Service {
+            self.apply(Action::ShowSettingsPane(SettingsPane::Agents));
             return;
         }
-        self.apply(Action::ActivateConnTab(first.tab));
+        self.close_settings();
+        self.window_asks.push(egui::ViewportCommand::Focus);
+        let Some(tab) = first.tab.filter(|tab| self.workspace(*tab).is_some()) else {
+            return;
+        };
+        self.apply(Action::ActivateConnTab(tab));
         if let Some(id) = first.tab_id() {
-            self.apply(Action::ActivateTab { tab: first.tab, id });
+            self.apply(Action::ActivateTab { tab, id });
         }
     }
 
@@ -1732,7 +1754,7 @@ mod tests {
         assert_eq!(
             harness.app.work_in_progress(),
             [Work {
-                tab,
+                tab: Some(tab),
                 id: WorkId::Tab(id),
                 window: "Bookshop · dev".into(),
                 what: Pending::Edits {
@@ -1798,6 +1820,73 @@ mod tests {
         harness.answer_rows(crate::testing::book_covers_page(3));
         assert!(harness.app.work_in_progress().is_empty());
         harness.app.tick_updates();
+        assert_eq!(installs(&harness).len(), 1);
+    }
+
+    /// The background service runs the file an update replaces. The person
+    /// is told what ends with it, and stops it themselves.
+    #[test]
+    fn a_background_service_holds_the_restart_until_the_person_stops_it() {
+        use crate::supervision::{State, Status, Supervision};
+        let status = |state| {
+            Box::new(Status {
+                instance: "one".into(),
+                version: crate::update::CURRENT.into(),
+                protocol: 1,
+                state,
+                why: None,
+                started_at: 1,
+                sessions: 0,
+                calls: 0,
+                proposals_pending: 2,
+                proposals_executing: 0,
+                desktops: 1,
+                review_available: true,
+                review_why: None,
+                withdrawal_unsaved: false,
+            })
+        };
+        let now = |harness: &mut Harness, now| {
+            let event = Event::Agents(crate::backend::AgentsEvent::Service(now));
+            harness.app.apply(Action::Backend(event));
+            harness.app.tick_updates();
+        };
+        for attached in [true, false] {
+            let there = |state| match attached {
+                true => Supervision::Attached(status(state)),
+                false => Supervision::Beside(Some(status(state))),
+            };
+            let mut harness = offered();
+            now(&mut harness, there(State::Serving));
+            ready(&mut harness);
+            harness.app.apply(Action::RestartToUpdate);
+            let work = harness.app.work_in_progress();
+            assert_eq!(work.len(), 1);
+            assert_eq!(work[0].what, Pending::Serving { proposals: 2 });
+            // Shown where it is stopped; nothing stops it by itself.
+            harness.app.apply(Action::ShowWork);
+            assert!(matches!(
+                &harness.app.dialog,
+                Some(Dialog::Settings(dialog)) if dialog.pane == SettingsPane::Agents
+            ));
+            harness.app.apply(Action::RestartWhenDone);
+            now(&mut harness, there(State::Stopping));
+            assert!(installs(&harness).is_empty());
+            let asked = harness.app.backend.sent.iter().any(|sent| {
+                matches!(
+                    sent,
+                    Command::Agents(crate::backend::AgentsCommand::Service(_))
+                )
+            });
+            assert!(!asked, "the service was asked something");
+            now(&mut harness, Supervision::Gone);
+            assert_eq!(installs(&harness).len(), 1);
+        }
+        // One of another version cannot be stopped from here.
+        let mut harness = offered();
+        now(&mut harness, Supervision::Beside(None));
+        ready(&mut harness);
+        harness.app.apply(Action::RestartToUpdate);
         assert_eq!(installs(&harness).len(), 1);
     }
 
