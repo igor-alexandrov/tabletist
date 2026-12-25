@@ -74,7 +74,15 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   does (`programs`), checks the approvals quietly for every request
   (`backend/agents/gate.rs`), and answers `control.rs`, whose files are
   `service.sock`, `service.key` and `service.pipe`. It may only lower
-  access: nothing in it approves, prompts or draws. Its process tests run a
+  access: nothing in it approves, prompts or draws. A window it opens
+  (`service/desktops.rs`) is this same program with one end of an unnamed
+  pair as its standard input (`link.rs`), taken before any thread starts; no
+  frame approves or grants, and `Program::spawn` with every other program a
+  service starts holds `tabletist_db::starting::alone`. In the window the
+  backend's agents part is then `backend/agents/beside.rs`, and
+  `src/app/beside.rs` writes the policy files and the record as one: save
+  what says what programs get with `App::save_policy_file`, never with
+  `Command::Save`. Its process tests run a
   fixture program with a keyring in a file, which no release has: `cargo
   test --locked -p tabletist-core --features service-fixture --test
   service`.

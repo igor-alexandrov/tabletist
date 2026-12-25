@@ -139,6 +139,13 @@ Gate: attach, close, query, reopen gives one log row per call and a right
 snapshot each time. An ordinary start with no service is measured against
 the base and is no slower.
 
+Built, with these left for later: the codec for `Value` goes with the review
+that needs it (batch 4). On Windows no window is attached: no safe way to
+seal standard input was found (O1), so every start there opens beside the
+service. A real window attached on each desktop, the AppImage's mount once
+its service stopped, and the grandchild test on macOS are native checks of
+batch 5.
+
 ## Batch 4: review and approval over the link
 
 1. Frames `Review`, `Approve`, `Reject`, `Answered`; the digest recomputed
