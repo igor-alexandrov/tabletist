@@ -135,8 +135,9 @@ Goal: as batch 2, for Windows, with the policy required.
    and the buffer it returns, and of the `winsafe` functions used, by file
    and line. Check the parser of batch 1 against MS-DTYP. If the reviewer
    refuses the crate, stop and report BLOCKED.
-2. Manifests: `win-authorization-sys`, `winsafe` (feature `advapi`),
-   `winapi-util`, Windows only, commented; `tests/graph.rs` updated.
+2. Manifests: `win-authorization-sys`, `win-security-identifier`,
+   `check_elevation`, `winsafe` (feature `kernel` alone), `winapi-util`,
+   Windows only, commented; `tests/graph.rs` updated.
 3. `standalone/trust/windows.rs`: opens, pins, roles, final path, volume,
    token (§4, §5, §7). A `Pins` value lives as long as the connection.
 4. `tabletist-db`: `opened_file()` on Windows, from the existing
@@ -167,6 +168,115 @@ runner; (d) native tests and the CI job.
 
 Gate: Linux green; Windows type-checked; the library review accepted.
 Uncertainties 3 to 8 stay open until the CI job has run.
+
+### Batch 3's library review
+
+Read on 2026-12-25 from the packages the lock names (their checksums are the
+lock's). Paths are inside each package.
+
+**`win-authorization-sys` 0.1.0: taken.** One function is used.
+
+- `src/security/query.rs:152`, `get_security_info`, borrows the handle and
+  refuses, before any call, a kind of object it does not know to be safe with
+  any handle. We pass `FILE`.
+- `query.rs:181` asks `GetSecurityInfo` for the descriptor alone, with null
+  for the four pointers into it. The memory Windows returns is owned at once
+  by `LocalAllocation` (`src/security/sddl.rs:107`), freed exactly once on
+  every path. The status, then a null descriptor, are refused.
+- `src/security.rs:298`, `capture`, has Windows check the descriptor, rebuilds
+  it with `MakeAbsoluteSD` and `MakeSelfRelativeSD` in buffers of the size
+  Windows asked for, and has it checked again. It does not trust
+  `GetSecurityDescriptorLength`, and says why.
+- `security.rs:498`, `as_bytes`, lends the owned copy.
+- New with it: `io-buffers` 0.1.0 (its aligned buffer is freed with the
+  layout it was made with), `win-error-codes` 0.0.2 (no `unsafe`) and
+  `wtf-string` 0.1.0 (for SDDL text, which we do not use). None has a build
+  script. `windows-sys` and `windows-core` were in the lock.
+- What stays: it is new, with one author and few users. An update needs this
+  review again.
+
+**`win-security-identifier` 0.2.0: taken** for the user of the process's
+token. Two functions are used.
+
+- `src/ext/windows/get_current_sid.rs:129`, `get_current_user_sid`, opens the
+  process's own token for `TOKEN_QUERY` and owns the handle at once. It asks
+  Windows for the size and refuses one that does not fit (178).
+- The answer is written into a `MaybeUninit<SE_TOKEN_USER>` on the stack
+  (184), Windows' own type for the largest answer. Its size and alignment are
+  what a `TOKEN_USER` and the largest SID need by assertions the compiler
+  checks (29, 33). Nothing is cast from bytes, and no allocation is made or
+  freed.
+- The SID is copied into a `StackSid` (`src/stack_sid.rs:445`) while that
+  buffer lives, by the count of subauthorities in it. A count outside 1 to 15
+  stops at `src/sid.rs`, `min_layout`. `as_bytes` lends the copy, which our
+  own `Sid::read` then reads by the rules it has for a file's entries.
+- `build.rs` asks the compiler for one unstable feature and does nothing
+  else. New with it: `win-security-identifier-parsing` 0.2.0 (no `unsafe`)
+  and `widestring` 1.2.1 (for account names, which we do not ask for; its
+  source was not reviewed). It is from June 2026 and has one author.
+
+**`check_elevation` 0.3.0: taken** for whether the process is elevated.
+`src/lib.rs:22` is the whole crate: it opens the same token, reads a
+`TOKEN_ELEVATION` into one on the stack of its own type and size, and closes
+the handle on every path. It uses `windows-sys` 0.52, in the lock already.
+
+**`winsafe` 0.0.29: taken without its `advapi` feature**, for the drive and
+the volume alone. `src/kernel/funcs.rs`: `GetDriveType` (353),
+`GetSystemDirectory` (782) and `GetVolumeInformation` (1003) give Windows
+buffers of `WString`, which are zeroed `Vec<u16>` or arrays, with their true
+lengths, and `String::from_utf16` reads them.
+
+Read for the token and not taken:
+
+- `winsafe`'s own `GetTokenInformation`
+  (`src/advapi/handles/haccesstoken.rs:146`). It allocates bytes and makes a
+  `Box` of the structure from them with `Box::from_raw`, whose contract is
+  memory allocated with the structure's own layout. That is broken where the
+  box is made, so leaking it, as this batch first did, repairs nothing. The
+  function is not compiled in now.
+- `nt-token` 0.5.0: `user()` (`src/lib.rs:395`) makes a `&TOKEN_USER` of a
+  `Vec<u8>` whose alignment nothing establishes. A second version of
+  `windows` was not the obstacle.
+- `windows-token` 0.2.1: does not say whether a token is elevated.
+- `sysinfo` 0.40.5: gives a process's user, soundly as far as was read, but
+  not its elevation, and is a great deal more than the question.
+- `clack-private-fs` 1.0.0: reads the user soundly and does not give it out.
+- `stellar-agent-windows-identity`: reads the user soundly; it is a wallet's
+  internal crate, with no stable version.
+
+**`winapi-util` 0.1.11** (`src/file.rs:20`, `information`) was in the tree.
+
+The parser of batch 1 was compared with the layouts of MS-DTYP 2.4.6 (the
+descriptor), 2.4.5 (the list), 2.4.4.1 and 2.4.4.2 (entries) and 2.4.2.2 (the
+SID) from memory, without opening the document again: offsets, sizes
+and byte order agree. The native job reads what Windows itself wrote.
+
+### Batch 3 as built
+
+- `place.rs` gives its paths by function, since Windows' drive is asked of
+  Windows. Where it does not say, the root is on a drive no path can name,
+  and everything is refused.
+- `standalone/user.rs` is who runs the process: a uid, or a SID and whether
+  the token is elevated.
+- A trusted file with a second name is refused on Windows (`HardLink`), as
+  the design says; elsewhere that stays the audit log's rule alone.
+- The last folder of every path is held whole, not only a snapshot's: a CA or
+  password file outside the root has the stricter rule.
+- A snapshot's pins are in its session, dropped after its connection. Other
+  files are read from the handle that was judged, so theirs end with the read.
+- Files other than snapshots are opened letting others write, so that an
+  administrator's editor does not stop a command.
+- The audit log's files are made with the rights the folder gives, and judged
+  after they are made: one in a folder laid out without them is refused.
+- `absolute()` and `glob()` needed no change for Windows paths; tests say so.
+- The native tests run as an administrator and hand each command to a copy
+  of themselves that runs as the ordinary user (`agent`), so that arguments
+  and output pass through no shell.
+- **Not tested natively:** Ctrl+C on Windows (a console event for the
+  program alone takes a call the tests have no safe way to make); a NULL DACL
+  and an entry of an unknown type (`icacls` makes neither: the rules' own
+  tests cover them); a ReFS or network volume.
+- `aarch64-pc-windows-msvc` is compiled only by the native job.
 
 ## Batch 4: packaging
 

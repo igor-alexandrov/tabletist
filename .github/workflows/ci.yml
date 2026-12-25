@@ -235,6 +235,42 @@ jobs:
         env:
           TABLETIST_STANDALONE_DISPOSABLE: "1"
 
+  # The same on Windows: the real root under ProgramData, its owners and
+  # access control lists set for real, and an ordinary user the script
+  # makes. On both processors Tabletist is built for.
+  standalone-windows:
+    name: standalone (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Compiles DuckDB, and the app once more for its console program.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
+      # and marks them complete with an empty file, which a restored cache
+      # can come without: the build script then cannot unpack them again.
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf target/duckdb-sources
+      - run: cargo test --locked -p tabletist-runtime --no-fail-fast
+        env:
+          TABLETIST_STANDALONE_REQUIRED: "1"
+      # The identity of an open SQLite file, by its volume and index.
+      - run: cargo test --locked -p tabletist-db --lib file_id
+      # The quality job's clippy runs on Linux, which compiles none of this.
+      - run: cargo clippy --locked -p tabletist-runtime -p tabletist-cli --all-targets -- -D warnings
+      - run: packaging/ci/standalone-windows.ps1
+        shell: powershell
+        env:
+          TABLETIST_STANDALONE_DISPOSABLE: "1"
+
   integration-build:
     name: Build Linux integration tests
     runs-on: ubuntu-latest
