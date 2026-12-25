@@ -337,6 +337,8 @@ impl Event {
             bytes: None,
             masked: None,
             took_ms: None,
+            // No reference: it is the person's, not a call to run again.
+            tracking: crate::Tracking::default(),
         }
     }
 }

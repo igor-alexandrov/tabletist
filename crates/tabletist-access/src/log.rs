@@ -16,6 +16,8 @@ use rusqlite::{
 };
 use tokio::sync::oneshot;
 
+use crate::tracked::{Reference, Tracking};
+
 /// The schema's version, in `PRAGMA user_version`.
 const VERSION: i64 = 1;
 
@@ -86,6 +88,20 @@ CREATE INDEX calls_connection ON calls (connection_id, at_ms);
 CREATE INDEX calls_result     ON calls (result, at_ms);
 ";
 
+/// The columns a tracked call fills ([`Tracking`]), which a log made
+/// before there were any gains as it is opened to be written: each may be
+/// null, and [`VERSION`] stays what it is, so that an older Tabletist still
+/// reads the file, writes to it and forgets its old calls. A reference is
+/// a column and not a table of its own: it goes when its call goes.
+const TRACKING: [&str; 4] = ["reference", "investigation", "replay", "seal"];
+
+const TRACKING_INDEXES: &str = "
+CREATE UNIQUE INDEX IF NOT EXISTS calls_reference ON calls (reference)
+  WHERE reference IS NOT NULL;
+CREATE INDEX IF NOT EXISTS calls_investigation ON calls (connection_id, investigation, id)
+  WHERE investigation IS NOT NULL;
+";
+
 /// One call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Entry {
@@ -126,6 +142,10 @@ pub struct Entry {
     /// answered `•••` for each of their values.
     pub masked: Option<String>,
     pub took_ms: Option<i64>,
+    /// What a tracked call has beside the rest. A page of the log gives its
+    /// reference and its label, and never what a replay needs, which only
+    /// [`Log::by_reference`] reads.
+    pub tracking: Tracking,
 }
 
 /// Why the log could not be read or written. Its words name the file and
@@ -168,6 +188,39 @@ pub struct Page {
     /// whatever else it asks: what the agent filter offers. Read with a
     /// first page alone; empty with a later one.
     pub agents: Vec<String>,
+    /// Whether the reference asked for is another connection's call, which
+    /// is not in the page: for whoever asks to be told to look there.
+    pub elsewhere: bool,
+}
+
+/// The calls under one label on one connection. The same label on another
+/// connection is another group, whatever the two are called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub connection_id: String,
+    /// The connection's name as its latest call has it.
+    pub connection: Option<String>,
+    pub investigation: String,
+    pub calls: u64,
+    /// When its first and its last call came, in milliseconds.
+    pub first_ms: i64,
+    pub last_ms: i64,
+    /// Who called and from which projects, by name: at most
+    /// [`GROUP_NAMES`] of each. One label is no sign that they are one
+    /// piece of work.
+    pub agents: Vec<String>,
+    pub projects: Vec<String>,
+}
+
+/// The most agents, and projects, a [`Group`] names.
+pub const GROUP_NAMES: usize = 8;
+
+/// The groups of a log, the one called last first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Groups {
+    pub groups: Vec<Group>,
+    /// Whether there are more than were asked for.
+    pub more: bool,
 }
 
 /// Which calls a page of the log holds: those on one connection or on
@@ -185,6 +238,10 @@ pub struct LogFilter {
     /// `describe_schema` was asked for. English letters match in either
     /// case.
     pub search: Option<String>,
+    /// The label its call was given, exactly.
+    pub investigation: Option<String>,
+    /// The one call with this reference.
+    pub reference: Option<Reference>,
 }
 
 impl LogFilter {
@@ -230,6 +287,14 @@ impl LogFilter {
             values.push(pattern.clone());
             values.push(pattern);
         }
+        if let Some(investigation) = &self.investigation {
+            conditions.push("investigation = ?");
+            values.push(investigation.clone());
+        }
+        if let Some(reference) = &self.reference {
+            conditions.push("reference = ?");
+            values.push(reference.as_str().to_owned());
+        }
         (conditions, values)
     }
 
@@ -247,6 +312,10 @@ impl LogFilter {
 pub struct Log {
     connection: Arc<Mutex<Connection>>,
     queue: Arc<Mutex<Queue>>,
+    /// Whether its file has [`TRACKING`]'s columns: a file only read is
+    /// not changed for them, and a file they could not be added to keeps
+    /// every other call as before.
+    tracks: bool,
 }
 
 /// The entries waiting to be written, each with who waits for its place.
@@ -326,39 +395,90 @@ fn insert_all(connection: &Connection, entries: &[Entry]) -> Vec<Result<i64, Log
         .collect()
 }
 
-/// Writes `entry`, and says its place.
+/// Writes `entry`, and says its place. A tracked call's columns are named
+/// only for one: any other is written alike to a file that has them and to
+/// one that does not, and a tracked call the file cannot keep whole is an
+/// error, never a call without its reference.
 fn insert(connection: &Connection, entry: &Entry) -> Result<i64, rusqlite::Error> {
+    let Tracking {
+        reference,
+        investigation,
+        replay,
+        seal,
+    } = &entry.tracking;
+    let mut values: Vec<&dyn rusqlite::ToSql> = vec![
+        &entry.at_ms,
+        &entry.session,
+        &entry.agent,
+        &entry.project,
+        &entry.transport,
+        &entry.connection_id,
+        &entry.connection,
+        &entry.tool,
+        &entry.sql,
+        &entry.params,
+        &entry.request,
+        &entry.result,
+        &entry.code,
+        &entry.message,
+        &entry.ran_as,
+        &entry.rows,
+        &entry.matched,
+        &entry.columns,
+        &entry.bytes,
+        &entry.masked,
+        &entry.took_ms,
+    ];
+    let tracked = match entry.tracking.is_empty() {
+        true => String::new(),
+        false => {
+            let columns: [&dyn rusqlite::ToSql; TRACKING.len()] =
+                [reference, investigation, replay, seal];
+            values.extend(columns);
+            format!(", {}", TRACKING.join(", "))
+        }
+    };
+    let places = vec!["?"; values.len()].join(", ");
     connection.execute(
-        "INSERT INTO calls (at_ms, session, agent, project, transport, connection_id, \
-         connection, tool, sql, params, request, result, code, message, ran_as, rows, \
-         matched, columns, bytes, masked, took_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-         ?16, ?17, ?18, ?19, ?20, ?21)",
-        params![
-            entry.at_ms,
-            entry.session,
-            entry.agent,
-            entry.project,
-            entry.transport,
-            entry.connection_id,
-            entry.connection,
-            entry.tool,
-            entry.sql,
-            entry.params,
-            entry.request,
-            entry.result,
-            entry.code,
-            entry.message,
-            entry.ran_as,
-            entry.rows,
-            entry.matched,
-            entry.columns,
-            entry.bytes,
-            entry.masked,
-            entry.took_ms,
-        ],
+        &format!("INSERT INTO calls ({COLUMNS}{tracked}) VALUES ({places})"),
+        values.as_slice(),
     )?;
     Ok(connection.last_insert_rowid())
+}
+
+/// Which of [`TRACKING`]'s columns the file has.
+fn tracking_columns(connection: &Connection) -> Result<Vec<String>, rusqlite::Error> {
+    let mut statement = connection.prepare("SELECT name FROM pragma_table_info('calls')")?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(names
+        .into_iter()
+        .filter(|name| TRACKING.contains(&name.as_str()))
+        .collect())
+}
+
+/// Whether the file has every one of them.
+fn tracks(connection: &Connection) -> Result<bool, rusqlite::Error> {
+    Ok(tracking_columns(connection)?.len() == TRACKING.len())
+}
+
+/// Gives the file [`TRACKING`]'s columns where it has them not, all in one
+/// transaction. What it has is read again once the write lock is held: of
+/// two Tabletists that start together, the second finds them there.
+fn add_tracking(connection: &mut Connection) -> Result<(), rusqlite::Error> {
+    if tracks(connection)? {
+        return Ok(());
+    }
+    let adding = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let there = tracking_columns(&adding)?;
+    for column in TRACKING {
+        if !there.iter().any(|name| name == column) {
+            adding.execute_batch(&format!("ALTER TABLE calls ADD COLUMN {column} TEXT"))?;
+        }
+    }
+    adding.execute_batch(TRACKING_INDEXES)?;
+    adding.commit()
 }
 
 /// Why a file was not opened as a log.
@@ -483,6 +603,9 @@ impl Log {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             queue: Arc::default(),
+            // The standalone command line's: it tracks no call, and
+            // nothing else opens the file.
+            tracks: false,
         })
     }
 
@@ -566,12 +689,13 @@ impl Log {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             queue: Arc::default(),
+            tracks: false,
         })
     }
 
     fn open_as_it_is(path: &Path) -> Result<Self, Unread> {
         make_private(path)?;
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.busy_timeout(LOCK_WAIT)?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let tables: i64 =
@@ -599,10 +723,26 @@ impl Log {
                 )));
             }
         }
+        // A file they cannot be added to is a log all the same: its calls
+        // are written as before, and none is given a reference.
+        let tracks = match add_tracking(&mut connection) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("the log of calls cannot keep references: {error}");
+                false
+            }
+        };
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             queue: Arc::default(),
+            tracks,
         })
+    }
+
+    /// Whether the file keeps references and labels: one that could not be
+    /// given their columns, and the standalone audit, do not.
+    pub fn tracks(&self) -> bool {
+        self.tracks
     }
 
     /// Writes `entry`, and says its place in the log ([`Logged::id`]).
@@ -683,10 +823,14 @@ impl Log {
         match (version, tables) {
             // Made, and not written yet.
             (0, 0) => Ok(None),
-            (VERSION, _) => Ok(Some(Self {
-                connection: Arc::new(Mutex::new(connection)),
-                queue: Arc::default(),
-            })),
+            (VERSION, _) => {
+                let tracks = tracks(&connection)?;
+                Ok(Some(Self {
+                    connection: Arc::new(Mutex::new(connection)),
+                    queue: Arc::default(),
+                    tracks,
+                }))
+            }
             (other, _) => Err(LogError(format!(
                 "the log is of version {other}, and this Tabletist reads version {VERSION}"
             ))),
@@ -702,14 +846,32 @@ impl Log {
         before: Option<i64>,
         limit: u32,
     ) -> Result<Page, LogError> {
+        let tracks = self.tracks;
         self.blocking(move |db| {
             let before = before.unwrap_or(i64::MAX);
+            // A file without the columns holds no tracked call.
+            if !tracks && (filter.investigation.is_some() || filter.reference.is_some()) {
+                return Ok(Page {
+                    agents: match before == i64::MAX {
+                        true => agents_of(db, filter.connection.as_deref())?,
+                        false => Vec::new(),
+                    },
+                    ..Page::default()
+                });
+            }
             // One more than asked: whether there are more.
             let asked = i64::from(limit) + 1;
             let logged = |row: &Row<'_>| {
                 Ok(Logged {
                     id: row.get(0)?,
-                    entry: entry_at(row, 1)?,
+                    entry: Entry {
+                        tracking: Tracking {
+                            reference: row.get(1 + ENTRY_COLUMNS)?,
+                            investigation: row.get(2 + ENTRY_COLUMNS)?,
+                            ..Tracking::default()
+                        },
+                        ..entry_at(row, 1)?
+                    },
                 })
             };
             let (conditions, values) = filter.conditions();
@@ -719,7 +881,7 @@ impl Log {
                     .map(|value| value as &dyn rusqlite::ToSql)
                     .collect();
                 bound.extend([&before as &dyn rusqlite::ToSql, &asked]);
-                db.prepare(&page_of(&conditions))?
+                db.prepare(&page_of(&conditions, tracks))?
                     .query_map(bound.as_slice(), logged)?
                     .collect::<Result<Vec<Logged>, rusqlite::Error>>()?
             };
@@ -732,6 +894,15 @@ impl Log {
                 true => agents_of(db, filter.connection.as_deref())?,
                 false => Vec::new(),
             };
+            let elsewhere = match (&filter.reference, &filter.connection) {
+                (Some(reference), Some(connection)) => db.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM calls WHERE reference = ?1 \
+                     AND connection_id IS NOT ?2)",
+                    [reference.as_str(), connection],
+                    |row| row.get(0),
+                )?,
+                _ => false,
+            };
             let more = calls.len() > limit as usize;
             calls.truncate(limit as usize);
             Ok(Page {
@@ -739,7 +910,91 @@ impl Log {
                 total: u64::try_from(total).unwrap_or_default(),
                 more,
                 agents,
+                elsewhere,
             })
+        })
+        .await
+    }
+
+    /// The call with `reference`, with what a replay of it needs, or none:
+    /// never made, or forgotten since.
+    pub async fn by_reference(&self, reference: &Reference) -> Result<Option<Logged>, LogError> {
+        if !self.tracks {
+            return Ok(None);
+        }
+        let reference = reference.clone();
+        self.blocking(move |db| {
+            let found = db
+                .query_row(BY_REFERENCE, [reference.as_str()], |row| {
+                    let at = 1 + ENTRY_COLUMNS;
+                    Ok(Logged {
+                        id: row.get(0)?,
+                        entry: Entry {
+                            tracking: Tracking {
+                                reference: row.get(at)?,
+                                investigation: row.get(at + 1)?,
+                                replay: row.get(at + 2)?,
+                                seal: row.get(at + 3)?,
+                            },
+                            ..entry_at(row, 1)?
+                        },
+                    })
+                })
+                .optional()?;
+            Ok(found)
+        })
+        .await
+    }
+
+    /// The investigations on `connection`, or on every one, the one called
+    /// last first, `limit` at most.
+    pub async fn investigations(
+        &self,
+        connection: Option<String>,
+        limit: u32,
+    ) -> Result<Groups, LogError> {
+        if !self.tracks {
+            return Ok(Groups::default());
+        }
+        self.blocking(move |db| {
+            let on = match connection {
+                Some(_) => "connection_id = ?1",
+                None => "?1 IS NULL AND connection_id IS NOT NULL",
+            };
+            let mut statement = db.prepare(&format!(
+                "SELECT connection_id, investigation, count(*), min(at_ms), max(at_ms), \
+                 max(id) AS last FROM calls WHERE {on} AND investigation IS NOT NULL \
+                 GROUP BY connection_id, investigation ORDER BY last DESC LIMIT ?2"
+            ))?;
+            let found = statement
+                .query_map(params![connection, i64::from(limit) + 1], |row| {
+                    let calls: i64 = row.get(2)?;
+                    let group = Group {
+                        connection_id: row.get(0)?,
+                        connection: None,
+                        investigation: row.get(1)?,
+                        calls: u64::try_from(calls).unwrap_or_default(),
+                        first_ms: row.get(3)?,
+                        last_ms: row.get(4)?,
+                        agents: Vec::new(),
+                        projects: Vec::new(),
+                    };
+                    Ok((group, row.get::<_, i64>(5)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let more = found.len() > limit as usize;
+            let mut groups = Vec::new();
+            for (mut group, last) in found.into_iter().take(limit as usize) {
+                group.connection = db.query_row(
+                    "SELECT connection FROM calls WHERE id = ?1",
+                    [last],
+                    |row| row.get(0),
+                )?;
+                group.agents = named_in(db, "agent", &group)?;
+                group.projects = named_in(db, "project", &group)?;
+                groups.push(group);
+            }
+            Ok(Groups { groups, more })
         })
         .await
     }
@@ -777,13 +1032,45 @@ const COLUMNS: &str = "at_ms, session, agent, project, transport, connection_id,
     tool, sql, params, request, result, code, message, ran_as, rows, matched, columns, bytes, \
     masked, took_ms";
 
+/// How many [`COLUMNS`] names.
+const ENTRY_COLUMNS: usize = 21;
+
+/// One call by its reference: its place, [`COLUMNS`] and [`TRACKING`].
+const BY_REFERENCE: &str = "SELECT id, at_ms, session, agent, project, transport, connection_id, \
+    connection, tool, sql, params, request, result, code, message, ran_as, rows, matched, \
+    columns, bytes, masked, took_ms, reference, investigation, replay, seal \
+    FROM calls WHERE reference = ?1";
+
+/// The values of `column` (`agent` or `project`) among a group's calls, by
+/// name.
+fn named_in(
+    db: &Connection,
+    column: &'static str,
+    group: &Group,
+) -> Result<Vec<String>, rusqlite::Error> {
+    db.prepare(&format!(
+        "SELECT DISTINCT {column} FROM calls WHERE connection_id = ?1 AND investigation = ?2 \
+         AND {column} IS NOT NULL ORDER BY {column} LIMIT {GROUP_NAMES}"
+    ))?
+    .query_map([&group.connection_id, &group.investigation], |row| {
+        row.get(0)
+    })?
+    .collect()
+}
+
 /// A page of the calls that pass `conditions`, from before a call: their
 /// values are bound first, then the call's place and the page's length.
-fn page_of(conditions: &[&str]) -> String {
+/// After [`COLUMNS`], a call's reference and label, null where the file
+/// does not have them (`tracks`).
+fn page_of(conditions: &[&str], tracks: bool) -> String {
+    let tracking = match tracks {
+        true => "reference, investigation",
+        false => "NULL, NULL",
+    };
     let mut all = conditions.to_vec();
     all.push("id < ?");
     format!(
-        "SELECT id, {COLUMNS} FROM calls{} ORDER BY id DESC LIMIT ?",
+        "SELECT id, {COLUMNS}, {tracking} FROM calls{} ORDER BY id DESC LIMIT ?",
         LogFilter::clause(&all)
     )
 }
@@ -837,6 +1124,7 @@ fn entry_at(row: &Row<'_>, at: usize) -> Result<Entry, rusqlite::Error> {
         bytes: row.get(at + 18)?,
         masked: row.get(at + 19)?,
         took_ms: row.get(at + 20)?,
+        tracking: Tracking::default(),
     })
 }
 
@@ -1094,7 +1382,7 @@ mod tests {
             rows.map(Result::unwrap).collect::<Vec<_>>().join("; ")
         };
         let (one, _) = LogFilter::on(Some("shop".into())).conditions();
-        let page = plan(&page_of(&one), params!["shop", i64::MAX, 201]);
+        let page = plan(&page_of(&one, true), params!["shop", i64::MAX, 201]);
         assert!(page.contains("calls_connection"), "{page}");
         let count = plan(&count_of(&one), params!["shop"]);
         assert!(count.contains("calls_connection"), "{count}");
@@ -1105,6 +1393,7 @@ mod tests {
             agent: agent.then(|| "Cursor".into()),
             result: result.then(|| "ok".into()),
             search: search.then(|| "books".into()),
+            ..LogFilter::default()
         };
         for (agent, result, search) in [
             (true, false, false),
@@ -1121,7 +1410,7 @@ mod tests {
             let count = plan(&count_of(&conditions), &bound);
             assert!(count.contains("calls_connection"), "{count}");
             bound.extend([&i64::MAX as &dyn rusqlite::ToSql, &201]);
-            let page = plan(&page_of(&conditions), &bound);
+            let page = plan(&page_of(&conditions, true), &bound);
             assert!(page.contains("calls_connection"), "{page}");
         }
         // Without a connection, a result's own index.
@@ -1194,6 +1483,7 @@ mod tests {
             bytes: Some(96),
             masked: Some(r#"["email"]"#.into()),
             took_ms: Some(4),
+            tracking: Tracking::default(),
         };
         log.record(whole.clone()).await.unwrap();
         log.record(entry(1_791_000_000_500, "list_connections"))
@@ -1599,5 +1889,374 @@ mod tests {
                 .unwrap();
             assert_eq!(vacuum, 2, "incremental");
         }
+    }
+
+    /// A tracked call on `connection`, under `label`.
+    fn tracked(at_ms: i64, connection: &str, label: &str) -> (Reference, Entry) {
+        let reference = Reference::new();
+        let entry = Entry {
+            connection_id: Some(connection.into()),
+            connection: Some(format!("{connection} by name")),
+            tracking: Tracking {
+                reference: Some(reference.as_str().to_owned()),
+                investigation: Some(label.to_owned()),
+                replay: Some(r#"{"v":1}"#.into()),
+                seal: Some("5ea1".into()),
+            },
+            ..entry(at_ms, "run_query")
+        };
+        (reference, entry)
+    }
+
+    /// The log's file as a Tabletist without references makes it, with one
+    /// call.
+    fn older(path: &Path) {
+        let made = Connection::open(path).unwrap();
+        made.execute_batch(&format!(
+            "PRAGMA auto_vacuum = INCREMENTAL; {SCHEMA} PRAGMA user_version = 1;"
+        ))
+        .unwrap();
+        older_insert(&made, 5);
+    }
+
+    /// How that Tabletist writes a call: its own words, kept here.
+    fn older_insert(db: &Connection, at_ms: i64) {
+        db.execute(
+            "INSERT INTO calls (at_ms, session, agent, project, transport, connection_id, \
+             connection, tool, sql, params, request, result, code, message, ran_as, rows, \
+             matched, columns, bytes, masked, took_ms) \
+             VALUES (?1, 's0', 'Older', NULL, 'cli', 'shop', 'Shop', 'run_query', 'SELECT 1', \
+             NULL, NULL, 'ok', NULL, NULL, NULL, 1, 1, 1, 10, NULL, 2)",
+            [at_ms],
+        )
+        .unwrap();
+    }
+
+    fn version(path: &Path) -> i64 {
+        Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_log_of_an_older_version_gains_the_columns_and_keeps_its_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        older(&path);
+        let log = open(&path);
+        assert_eq!(version(&path), 1);
+        let kept = log.latest(10).await.unwrap();
+        assert_eq!((kept.len(), kept[0].at_ms), (1, 5));
+        assert!(kept[0].tracking.is_empty());
+        let (reference, call) = tracked(9, "shop", "renewal-check");
+        let id = log.record(call.clone()).await.unwrap();
+        let found = log.by_reference(&reference).await.unwrap().unwrap();
+        assert_eq!(found, Logged { id, entry: call });
+        // A page says what the person may see of it, and not the rest.
+        let page = log.page(LogFilter::default(), None, 10).await.unwrap();
+        let shown = &page.calls[0].entry.tracking;
+        assert_eq!(shown.reference.as_deref(), Some(reference.as_str()));
+        assert_eq!(shown.investigation.as_deref(), Some("renewal-check"));
+        assert_eq!((&shown.replay, &shown.seal), (&None, &None));
+        assert_eq!(log.by_reference(&Reference::new()).await.unwrap(), None);
+        // Opened again, it is as it was.
+        drop(log);
+        assert_eq!(open(&path).latest(10).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_older_app_reads_writes_and_prunes_a_migrated_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let log = open(&path);
+        let (reference, call) = tracked(9, "shop", "renewal-check");
+        log.record(call).await.unwrap();
+        let older = Connection::open(&path).unwrap();
+        assert_eq!(version(&path), 1);
+        older
+            .prepare("SELECT id, at_ms, tool, result FROM calls LIMIT 1")
+            .unwrap();
+        older_insert(&older, 20);
+        let read: Vec<(i64, String)> = older
+            .prepare(
+                "SELECT id, at_ms, session, agent, project, transport, connection_id, \
+                 connection, tool, sql, params, request, result, code, message, ran_as, rows, \
+                 matched, columns, bytes, masked, took_ms FROM calls WHERE id < ? \
+                 ORDER BY id DESC LIMIT ?",
+            )
+            .unwrap()
+            .query_map([i64::MAX, 10], |row| Ok((row.get(1)?, row.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(read, [(20, "Older".into()), (9, "Claude Code".into())]);
+        older
+            .execute("DELETE FROM calls WHERE at_ms < ?1", [10])
+            .unwrap();
+        assert_eq!(log.by_reference(&reference).await.unwrap(), None);
+        assert_eq!(log.latest(10).await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn two_openers_add_the_columns_once() {
+        for _ in 0..8 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agents.sqlite3");
+            older(&path);
+            let start = Arc::new(std::sync::Barrier::new(4));
+            let opening: Vec<_> = (0..4)
+                .map(|_| {
+                    let (path, start) = (path.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        open(&path).tracks
+                    })
+                })
+                .collect();
+            for opened in opening {
+                assert!(opened.join().unwrap());
+            }
+            let db = Connection::open(&path).unwrap();
+            assert_eq!(tracking_columns(&db).unwrap(), TRACKING);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_log_read_without_the_columns_is_not_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        older(&path);
+        let before = std::fs::read(&path).unwrap();
+        let log = Log::open_to_read(&path).unwrap().unwrap();
+        assert_eq!(log.latest(10).await.unwrap().len(), 1);
+        let asks = [
+            LogFilter {
+                investigation: Some("renewal-check".into()),
+                ..LogFilter::default()
+            },
+            LogFilter {
+                reference: Some(Reference::new()),
+                ..LogFilter::on(Some("shop".into()))
+            },
+        ];
+        for filter in asks {
+            let page = log.page(filter, None, 10).await.unwrap();
+            assert_eq!(
+                (page.calls.len(), page.total, page.elsewhere),
+                (0, 0, false)
+            );
+            assert_eq!(page.agents, ["Older"]);
+        }
+        assert_eq!(log.by_reference(&Reference::new()).await.unwrap(), None);
+        assert_eq!(
+            log.investigations(None, 10).await.unwrap(),
+            Groups::default()
+        );
+        drop(log);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    /// The columns cannot be added: here an index of theirs stands on
+    /// another table's name. The file stays the log, keeps every call it
+    /// could keep before, and takes none it would have to cut.
+    #[tokio::test]
+    async fn a_migration_that_fails_leaves_the_log_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        older(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE calls_reference (x)")
+            .unwrap();
+        let log = open(&path);
+        assert!(!log.tracks);
+        // Nothing half added.
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(tracking_columns(&db).unwrap(), Vec::<String>::new());
+        log.record(entry(7, "describe_table")).await.unwrap();
+        let (_, call) = tracked(9, "shop", "renewal-check");
+        assert!(log.record(call).await.is_err());
+        let tools: Vec<String> = log
+            .latest(10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.tool)
+            .collect();
+        assert_eq!(tools, ["describe_table", "run_query"]);
+    }
+
+    #[tokio::test]
+    async fn the_shared_log_is_not_migrated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = real(dir.path()).join("audit.sqlite3");
+        make_private(&path).unwrap();
+        let log = Log::open_shared(&path).unwrap();
+        log.record(entry(1, "run_query")).await.unwrap();
+        let (_, call) = tracked(9, "shop", "renewal-check");
+        assert!(log.record(call).await.is_err());
+        assert_eq!(log.latest(10).await.unwrap().len(), 1);
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(tracking_columns(&db).unwrap(), Vec::<String>::new());
+    }
+
+    /// Two Tabletists over one file, each with many calls at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_writers_each_get_their_own_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let logs = [open(&path), open(&path)];
+        let writing: Vec<_> = (0..64)
+            .map(|n| {
+                let log = logs[n % 2].clone();
+                tokio::spawn(async move {
+                    let (reference, call) = tracked(n as i64, "shop", "renewal-check");
+                    (n as i64, reference, log.record(call).await.unwrap())
+                })
+            })
+            .collect();
+        for written in writing {
+            let (at_ms, reference, id) = written.await.unwrap();
+            let found = logs[0].by_reference(&reference).await.unwrap().unwrap();
+            assert_eq!((found.id, found.entry.at_ms), (id, at_ms));
+        }
+        // One that is there already is not written a second time.
+        let (_, call) = tracked(100, "shop", "renewal-check");
+        logs[0].record(call.clone()).await.unwrap();
+        assert!(logs[1].record(call).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn retention_takes_the_reference_with_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let log = open(&path);
+        let (old, call) = tracked(100, "shop", "renewal-check");
+        log.record(call).await.unwrap();
+        let (new, call) = tracked(900, "shop", "renewal-check");
+        log.record(call).await.unwrap();
+        log.forget_before(500).await.unwrap();
+        assert_eq!(log.by_reference(&old).await.unwrap(), None);
+        assert!(log.by_reference(&new).await.unwrap().is_some());
+        let groups = log.investigations(None, 10).await.unwrap().groups;
+        assert_eq!((groups.len(), groups[0].calls), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_label_on_two_connections_is_two_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = open(&dir.path().join("agents.sqlite3"));
+        for (at_ms, connection, label, project, name) in [
+            (1, "shop", "renewal-check", Some("web"), "Bookshop"),
+            (2, "ledger", "renewal-check", None, "Bookshop"),
+            (3, "shop", "renewal-check", Some("api"), "Bookshop, renamed"),
+            (4, "shop", "stock", None, "Bookshop, renamed"),
+        ] {
+            let (_, mut call) = tracked(at_ms, connection, label);
+            call.project = project.map(str::to_owned);
+            call.connection = Some(name.to_owned());
+            log.record(call).await.unwrap();
+        }
+        // An untracked call, and a label of a call that named no
+        // connection, are in no group.
+        log.record(entry(5, "run_query")).await.unwrap();
+        let (_, mut nowhere) = tracked(6, "x", "renewal-check");
+        nowhere.connection_id = None;
+        log.record(nowhere).await.unwrap();
+        let all = log.investigations(None, 10).await.unwrap();
+        let told: Vec<_> = all
+            .groups
+            .iter()
+            .map(|group| {
+                (
+                    group.connection_id.as_str(),
+                    group.investigation.as_str(),
+                    group.calls,
+                    group.first_ms,
+                    group.last_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("shop", "stock", 1, 4, 4),
+                ("shop", "renewal-check", 2, 1, 3),
+                ("ledger", "renewal-check", 1, 2, 2),
+            ]
+        );
+        assert!(!all.more);
+        assert_eq!(
+            all.groups[1].connection.as_deref(),
+            Some("Bookshop, renamed")
+        );
+        assert_eq!(all.groups[1].projects, ["api", "web"]);
+        assert_eq!(all.groups[1].agents, ["Claude Code"]);
+        let one = log.investigations(Some("shop".into()), 1).await.unwrap();
+        assert_eq!((one.groups.len(), one.more), (1, true));
+        // The label with its connection is one group's calls.
+        let page = log
+            .page(
+                LogFilter {
+                    investigation: Some("renewal-check".into()),
+                    ..LogFilter::on(Some("shop".into()))
+                },
+                None,
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, 2);
+    }
+
+    #[tokio::test]
+    async fn a_reference_elsewhere_is_said_and_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = open(&dir.path().join("agents.sqlite3"));
+        let (reference, call) = tracked(1, "ledger", "renewal-check");
+        log.record(call).await.unwrap();
+        let on = |connection: Option<&str>, reference: &Reference| LogFilter {
+            reference: Some(reference.clone()),
+            ..LogFilter::on(connection.map(str::to_owned))
+        };
+        let told = async |filter: LogFilter| {
+            let page = log.page(filter, None, 10).await.unwrap();
+            (page.total, page.calls.len(), page.elsewhere)
+        };
+        assert_eq!(told(on(Some("shop"), &reference)).await, (0, 0, true));
+        assert_eq!(told(on(Some("ledger"), &reference)).await, (1, 1, false));
+        assert_eq!(told(on(None, &reference)).await, (1, 1, false));
+        assert_eq!(
+            told(on(Some("shop"), &Reference::new())).await,
+            (0, 0, false)
+        );
+    }
+
+    #[test]
+    fn the_search_uses_the_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        drop(open(&path));
+        let db = Connection::open(&path).unwrap();
+        let plan = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
+            let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = statement
+                .query_map(values, |row| row.get::<_, String>(3))
+                .unwrap();
+            rows.map(Result::unwrap).collect::<Vec<_>>().join("; ")
+        };
+        let found = plan(BY_REFERENCE, params!["call_0"]);
+        assert!(found.contains("calls_reference"), "{found}");
+        let (conditions, _) = LogFilter {
+            investigation: Some("renewal-check".into()),
+            ..LogFilter::on(Some("shop".into()))
+        }
+        .conditions();
+        let page = plan(
+            &page_of(&conditions, true),
+            params!["shop", "renewal-check", i64::MAX, 201],
+        );
+        assert!(page.contains("calls_investigation"), "{page}");
     }
 }

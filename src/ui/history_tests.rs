@@ -502,6 +502,7 @@ fn an_agents_entry_holds_no_statement_and_links_to_its_call() {
             total: 1,
             more: false,
             agents: vec!["Claude Code".into()],
+            ..tabletist_access::Page::default()
         };
         harness
             .app

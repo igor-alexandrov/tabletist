@@ -864,6 +864,7 @@ fn log_answered(harness: &mut Harness) {
         total: 1,
         more: false,
         agents: vec!["Claude Code".into(), "Cursor".into()],
+        ..tabletist_access::Page::default()
     };
     said(
         harness,
@@ -1105,6 +1106,7 @@ fn omarchys_slash_opens_the_logs_filters_and_esc_keeps_them() {
             agent: Some("Claude Code".into()),
             result: None,
             search: Some("all".into()),
+            ..tabletist_access::LogFilter::default()
         }
     );
     // Open again, the search has the keyboard again, with what it holds.
@@ -1636,6 +1638,7 @@ fn a_call_selected_with_j_is_kept_in_sight() {
         total: 200,
         more: false,
         agents: Vec::new(),
+        ..tabletist_access::Page::default()
     };
     said(
         &mut harness,

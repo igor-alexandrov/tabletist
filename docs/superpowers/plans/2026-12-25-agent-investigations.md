@@ -144,21 +144,21 @@ pub trait Sealer: Send + Sync {
     fn seal<'a>(&'a self, call: Answered<'a>)
         -> Pin<Box<dyn Future<Output = Result<Sealed, Withheld>> + Send + 'a>>;
 }
-pub struct Pins { pub target: String, pub schema: String, pub asked: Asked, pub values: Option<Values> }
+pub struct Pins { pub target: Option<String>, pub schema: Option<String>, pub asked: Asked, pub values: Option<Values> }
 pub enum Withheld { NotAsked, NotAllowed, NoKey, Cut, Target, Schema }
-pub enum Context<'a> { Ignore, Record, Expect(&'a str) }
 ```
 
-`Service::with_sealer(self, Arc<dyn Sealer>)`. `Note` gains
-`pins: Option<Pins>`. `requests::run_by` gains a sibling `run_in(…, context:
-Context<'_>)`, which `run_by` calls with `Ignore`; `operations::read` and
-`published::run` likewise, so MCP's callers do not change. `cli_call` takes
+`Service::with_sealer(…, Arc<dyn Sealer>)`. `Note` gains `tracked: bool`,
+which `requests::run_by` sets, and `pins: Option<Pins>`, which the shared
+read `operations::read_in` fills where it is set, so MCP's callers do not
+change and an untracked call asks the database nothing more. Replay (batch 4)
+adds the context it expects the same way. `cli_call` takes
 `Tracked` apart, records with it, and wraps the answer once `record`
 returned the row. `record` returns whether it was written.
 
 Core: create `crates/tabletist-core/src/backend/agents/seal.rs` with
 `CallSeal { keyring, account, keep_values }`, `seal` and
-`open(&Entry) -> Result<Pins, NotOpened>`; add
+`open(&Entry) -> Result<OpenedCall, NotOpened>`; add
 `secrets::calls_account(state)`.
 
 Tests: `tests/tracked.rs` (new, access)
@@ -258,8 +258,8 @@ fn request_of(entry: &Entry, pins: &Pins, name: &str) -> Result<Request, Unavail
 ```
 
 following §9 step by step. `request_of` reads values from raw JSON text
-(§8). The run calls `requests::run_in` with `Context::Expect` on the live
-gateway. `Unavailable` has no catch-all arm.
+(§8). The run goes through `requests::run_by` on the live gateway, with the
+context it expects in its `Note`. `Unavailable` has no catch-all arm.
 
 Tests in `replay.rs`, on the SQLite Bookshop:
 `a_replay_answers_what_the_command_line_is_answered` (rows and columns equal

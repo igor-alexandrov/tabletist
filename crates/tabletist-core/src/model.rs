@@ -7041,6 +7041,7 @@ impl AgentsLog {
             agent: self.agent.clone(),
             result: self.result.clone(),
             search: (!self.search.is_empty()).then(|| self.search.clone()),
+            ..tabletist_access::LogFilter::default()
         }
     }
 }

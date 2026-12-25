@@ -390,6 +390,7 @@ impl Row {
                 .filter(|answered| !answered.sent.masked.is_empty())
                 .map(|answered| serde_json::json!(answered.sent.masked).to_string()),
             took_ms: Some(i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)),
+            tracking: tabletist_access::Tracking::default(),
         }
     }
 }

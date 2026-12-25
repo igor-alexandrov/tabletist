@@ -28,10 +28,22 @@ pub fn ssh_account(id: &ConnectionId) -> String {
 /// the state directory `state`: its absolute path's SHA-256, so that two
 /// profiles never share an anchor.
 pub fn approvals_account(state: &std::path::Path) -> String {
+    of_state("approvals", state)
+}
+
+/// The keyring account of the key that seals the log of calls
+/// (`crate::backend::CallSeal`) for the state directory `state`, apart from
+/// the approvals' as from every other.
+pub fn calls_account(state: &std::path::Path) -> String {
+    of_state("calls", state)
+}
+
+/// `kind`'s account for `state`, by its absolute path's SHA-256.
+fn of_state(kind: &str, state: &std::path::Path) -> String {
     let absolute = std::path::absolute(state).unwrap_or_else(|_| state.to_path_buf());
     let digest = crate::util::sha256(absolute.as_os_str().as_encoded_bytes());
     format!(
-        "approvals/{}",
+        "{kind}/{}",
         digest.strip_prefix("sha256:").unwrap_or(&digest)
     )
 }

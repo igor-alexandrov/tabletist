@@ -65,6 +65,7 @@ struct Inner {
     opened: AtomicUsize,
     columns_listed: AtomicUsize,
     reads_ended: AtomicUsize,
+    contexts_read: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -95,6 +96,7 @@ impl Shop {
                 opened: AtomicUsize::new(0),
                 columns_listed: AtomicUsize::new(0),
                 reads_ended: AtomicUsize::new(0),
+                contexts_read: AtomicUsize::new(0),
             }),
         };
         shop.list("Bookshop · dev", &path, LIMITS);
@@ -115,6 +117,7 @@ impl Shop {
                 dialect: Dialect::Sqlite,
                 limits,
                 sources: Sources::default(),
+                target: Some(format!("file:{}", path.display())),
             },
             path: path.to_owned(),
             turn: Arc::default(),
@@ -140,6 +143,7 @@ impl Shop {
                 dialect: Dialect::Sqlite,
                 limits: LIMITS,
                 sources: Sources::default(),
+                target: Some(format!("file:{}", path.display())),
             },
             path: path.to_owned(),
             turn: Arc::default(),
@@ -287,6 +291,11 @@ impl Shop {
         self.inner.opened.load(Ordering::SeqCst)
     }
 
+    /// How many times a session said what its names resolve against.
+    pub fn contexts_read(&self) -> usize {
+        self.inner.contexts_read.load(Ordering::SeqCst)
+    }
+
     pub fn reads_begun(&self) -> usize {
         self.inner.reads_begun.load(Ordering::SeqCst)
     }
@@ -419,6 +428,11 @@ impl Session for ShopSession {
             names: self.connection.list_schemas().await?,
             home: Some("main".into()),
         })
+    }
+
+    async fn schema_context(&self) -> Result<Option<String>, Failure> {
+        self.shop.inner.contexts_read.fetch_add(1, Ordering::SeqCst);
+        Ok(self.connection.schema_context().await?)
     }
 
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {

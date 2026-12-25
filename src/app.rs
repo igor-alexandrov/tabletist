@@ -7282,6 +7282,11 @@ impl App {
             self.notice = Some("Agents cannot reach Tabletist on this system yet.".into());
             return;
         }
+        // Off in the backend until it is told otherwise.
+        if self.settings.mcp_keep_published_values {
+            self.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(true)));
+        }
         self.backend.send(Command::Agents(AgentsCommand::Start {
             log: self.dirs.agents_log_file(),
             log_days: self.managed.log_days(self.settings.mcp_log_days),
@@ -7599,6 +7604,13 @@ impl App {
         self.check_agents();
         self.forget_cli_test(was_on);
         if self.serves_agents {
+            // Before a start, and while it runs: what the owner turns off
+            // is closed from here on.
+            let keep = self.settings.mcp_keep_published_values;
+            if old.mcp_keep_published_values != keep {
+                self.backend
+                    .send(Command::Agents(AgentsCommand::KeepValues(keep)));
+            }
             match (was_on, self.agents_on()) {
                 (false, true) => self.start_agents(),
                 (true, false) => self.backend.send(Command::Agents(AgentsCommand::Stop)),
@@ -13895,6 +13907,7 @@ mod tests {
             total: 186,
             more,
             agents: vec!["Claude Code".into()],
+            ..tabletist_access::Page::default()
         }
     }
 
@@ -14162,6 +14175,7 @@ mod tests {
             agent: Some("Cursor".into()),
             result: Some("refused".into()),
             search: Some("books".into()),
+            ..tabletist_access::LogFilter::default()
         };
         assert_eq!(filter(&app), (wanted.clone(), None));
         assert_eq!(agents_log(&app, tab).selected, None);
@@ -14705,6 +14719,37 @@ masked = ["orders.email"]
             agents_sent(&app).last(),
             Some(AgentsCommand::LogDays(365))
         ));
+    }
+
+    /// Told to the backend as the owner says it: nothing where it was
+    /// never turned on, before the start where it was, and each change.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn keeping_published_values_is_told_only_as_the_owner_says_it() {
+        let told = |app: &App| -> Vec<bool> {
+            agents_sent(app)
+                .iter()
+                .filter_map(|sent| match sent {
+                    AgentsCommand::KeepValues(keep) => Some(*keep),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (mut app, _dir) = app_under("version = 1\n");
+        app.serve_agents();
+        app.change_settings(|settings| settings.mcp_enabled = true);
+        assert_eq!(told(&app), Vec::<bool>::new());
+        app.change_settings(|settings| settings.mcp_keep_published_values = true);
+        assert_eq!(told(&app), [true]);
+        app.change_settings(|settings| settings.mcp_enabled = false);
+        app.change_settings(|settings| settings.mcp_enabled = true);
+        let sent = agents_sent(&app);
+        assert!(matches!(
+            sent[sent.len() - 2..],
+            [AgentsCommand::KeepValues(true), AgentsCommand::Start { .. }]
+        ));
+        app.change_settings(|settings| settings.mcp_keep_published_values = false);
+        assert_eq!(told(&app).last(), Some(&false));
     }
 
     #[test]

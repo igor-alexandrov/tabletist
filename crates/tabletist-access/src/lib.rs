@@ -37,7 +37,7 @@ pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows
 pub use gateway::{
     Approved, ApprovedColumn, Failure, Gateway, Level, Listed, Offered, Schemas, Session,
 };
-pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
+pub use log::{Entry, Group, Groups, Log, LogError, LogFilter, Logged, Opened, Page};
 pub use operations::{
     Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard,
     GuidanceInfo, Index, Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,

@@ -129,8 +129,10 @@ fn trackable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Box<Re
 /// What a tracked call's answer says of the call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallTold {
-    /// Its reference, where one was asked for and the call is in the log.
+    /// Its reference, where one was asked for and the log has the call
+    /// under it.
     pub reference: Option<Reference>,
+    /// The label the log has the call under.
     pub investigation: Option<Investigation>,
     /// Whether the call is in the log.
     pub recorded: bool,

@@ -199,6 +199,8 @@ fn serve(
         dialect: provisioned.dialect(),
         limits,
         sources,
+        // Its audit seals no call: nothing replays one.
+        target: None,
     };
     let ca_digest = match &provisioned.target {
         Target::Server {

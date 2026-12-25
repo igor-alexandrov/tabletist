@@ -109,7 +109,17 @@ pub async fn run<G: Gateway>(
     request: &Request,
     revision: u32,
 ) -> (Result<Response, Refused>, Note) {
-    let mut note = Note::default();
+    run_noting(gateway, stop, request, revision, Note::default()).await
+}
+
+/// [`run`], with the note it begins with.
+async fn run_noting<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    request: &Request,
+    revision: u32,
+    mut note: Note,
+) -> (Result<Response, Refused>, Note) {
     let answer = match revision >= wire::OPERATIONS_REVISION {
         // A proposal is made by someone: [`run_by`].
         true if request.revision() >= wire::PROPOSALS_REVISION => Err(unreadable()),
@@ -124,20 +134,26 @@ pub async fn run<G: Gateway>(
 
 /// [`run`], for a command line of a known session, `by`: from
 /// [`wire::PROPOSALS_REVISION`] on, it may propose changes and ask where
-/// one stands.
+/// one stands. With `tracked`, a read also notes what it ran against
+/// ([`Note::pins`]).
 pub async fn run_by<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     request: &Request,
     revision: u32,
     by: &crate::proposals::By,
+    tracked: bool,
 ) -> (Result<Response, Refused>, Note) {
     let proposing = match request {
         Request::Propose(_) | Request::Proposal(_) => revision >= wire::PROPOSALS_REVISION,
         _ => false,
     };
     if !proposing {
-        return run(gateway, stop, request, revision).await;
+        let note = Note {
+            tracked,
+            ..Note::default()
+        };
+        return run_noting(gateway, stop, request, revision, note).await;
     }
     let mut note = Note::default();
     let answer = match request {

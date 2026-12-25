@@ -8,7 +8,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +34,7 @@ use crate::secrets::{Keyring, password_account, ssh_account};
 mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+pub(super) mod seal;
 pub mod test_cli;
 
 pub use test_cli::CliTested;
@@ -73,6 +75,11 @@ pub struct Agentable {
     /// from the saved connection: checked here, in the backend, whatever
     /// `proposals` the app gives.
     pub takes_proposals: bool,
+    /// The digest of what it reaches and as whom
+    /// ([`crate::connections::target`]), every attachment it names among
+    /// it. `None` where that is not known whole: its calls are then not
+    /// kept to be replayed.
+    pub target: Option<String>,
 }
 
 /// A connection programs may run published queries on, as the app gives
@@ -167,6 +174,7 @@ pub enum LeftOut {
 /// the names of the others change with it, the bare name among them, and
 /// an agent learns the new ones from `list_connections`.
 pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
+    let all = saved;
     saved
         .iter()
         .zip(agent_names(saved))
@@ -194,8 +202,20 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             proposals: None,
             writable: false,
             takes_proposals: saved.environment.takes_proposals(),
+            target: target_digest(saved, all),
         })
         .collect()
+}
+
+/// The digest of what `saved` reaches among `all`, where that is known
+/// whole.
+fn target_digest(saved: &SavedConnection, all: &[SavedConnection]) -> Option<String> {
+    let target = crate::connections::target::target(saved, all).ok()?;
+    if !target.resolved() {
+        return None;
+    }
+    let written = serde_json::to_string(&target).ok()?;
+    Some(crate::util::sha256(written.as_bytes()))
 }
 
 /// How agents reach each of a Files connection's `attach`: the name SQL
@@ -362,6 +382,10 @@ pub enum AgentsCommand {
     },
     /// The log keeps calls for these days from now on.
     LogDays(u32),
+    /// Whether the log may keep the values of a published run whose caller
+    /// asked for its reference, encrypted ([`seal::CallSeal`]). Off until
+    /// this says otherwise.
+    KeepValues(bool),
     /// Stops one session, by its id: its calls answer that the server
     /// stopped them, and its agent is let go. Nothing where it is gone.
     StopSession(String),
@@ -504,6 +528,10 @@ pub(super) struct Agents {
     starting: Arc<tokio::sync::Mutex<()>>,
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
+    /// Whether a published run's values may be kept, which the log's seal
+    /// reads each time.
+    keep_values: Arc<AtomicBool>,
+    keyring: Keyring,
     /// Tells the app of proposals as they change, from the first command.
     proposals_told: Option<tokio::task::JoinHandle<()>>,
 }
@@ -511,7 +539,9 @@ pub(super) struct Agents {
 impl Agents {
     pub fn new(keyring: Keyring) -> Self {
         Self {
-            gateway: AppGateway::new(keyring),
+            gateway: AppGateway::new(keyring.clone()),
+            keyring,
+            keep_values: Arc::default(),
             running: Arc::default(),
             turn: Arc::default(),
             starting: Arc::default(),
@@ -567,6 +597,10 @@ impl Agents {
             AgentsCommand::LogDays(days) => {
                 self.log_days
                     .store(days, std::sync::atomic::Ordering::SeqCst);
+            }
+            AgentsCommand::KeepValues(keep) => {
+                self.keep_values
+                    .store(keep, std::sync::atomic::Ordering::SeqCst);
             }
             AgentsCommand::ReadLog {
                 log,
@@ -628,6 +662,13 @@ impl Agents {
                     *turn
                 };
                 let gateway = self.gateway.clone();
+                // The log stands in the state directory, which its key is
+                // named by.
+                let sealer = Arc::new(seal::CallSeal::new(
+                    self.keyring.clone(),
+                    log.parent().unwrap_or(&log),
+                    Arc::clone(&self.keep_values),
+                ));
                 let running = Arc::clone(&self.running);
                 let current = Arc::clone(&self.turn);
                 let starting = Arc::clone(&self.starting);
@@ -686,10 +727,11 @@ impl Agents {
                             return;
                         }
                     };
-                    let server = tabletist_access::Service::new(
+                    let server = tabletist_access::Service::with_sealer(
                         gateway.clone(),
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
+                        sealer,
                     );
                     // The server before it lets its endpoint go first. Until
                     // this one listens nothing is served: proposals are
@@ -1434,6 +1476,7 @@ fn listed_of(agentable: &Agentable) -> Option<Listed> {
         dialect: agentable.spec.driver.dialect()?,
         limits: agentable.limits,
         sources: agentable.sources.clone(),
+        target: agentable.target.clone(),
     })
 }
 
@@ -1449,7 +1492,12 @@ impl Gateway for AppGateway {
     }
 
     async fn open(&self, id: &str, stop: &CancellationToken) -> Result<AppSession, Failure> {
-        self.open_as(id, None, stop).await
+        // Its type ends here: whatever spawns a session names every future
+        // inside it, down to the drivers', and the compiler follows only
+        // so many.
+        let opening: Pin<Box<dyn Future<Output = Result<AppSession, Failure>> + Send + '_>> =
+            Box::pin(self.open_as(id, None, stop));
+        opening.await
     }
 
     /// Only a connection served for reading has any: one that offers only
@@ -1489,14 +1537,7 @@ impl Gateway for AppGateway {
             .filter_map(|offering| {
                 let agentable = &offering.agentable;
                 Some(tabletist_access::Offered {
-                    listed: Listed {
-                        id: agentable.id.0.clone(),
-                        name: agentable.name.clone(),
-                        environment: agentable.environment.clone(),
-                        dialect: agentable.spec.driver.dialect()?,
-                        limits: agentable.limits,
-                        sources: agentable.sources.clone(),
-                    },
+                    listed: listed_of(agentable)?,
                     level: offering.level,
                     operations: offering
                         .operations
@@ -2097,6 +2138,11 @@ impl Session for AppSession {
         let names = self.ended(None, connection.list_schemas()).await?;
         let home = crate::model::first_schema(&names, &self.database);
         Ok(Schemas { names, home })
+    }
+
+    async fn schema_context(&self) -> Result<Option<String>, Failure> {
+        let connection = self.connection()?;
+        self.ended(None, connection.schema_context()).await
     }
 
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
@@ -3452,6 +3498,61 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_connection_that_reaches_elsewhere_has_another_target() {
+        let of = |saved: &[SavedConnection]| {
+            let agentable = agentable(saved).remove(0);
+            let listed = listed_of(&agentable).unwrap();
+            assert_eq!(listed.target, agentable.target);
+            listed.target
+        };
+        let mut spec = ConnectSpec::default();
+        (spec.host, spec.user) = ("db.internal".into(), "ada".into());
+        let shop = saved("shop", "Shop", Environment::Dev, spec);
+        let here = of(std::slice::from_ref(&shop));
+        let digest = here.clone().expect("a target");
+        assert!(!digest.contains("db.internal") && !digest.contains("ada"));
+        // What it is called, and what programs may read, reach nothing
+        // else.
+        let mut renamed = shop.clone();
+        renamed.name = "Bookshop".into();
+        renamed.agents.rows += 1;
+        assert_eq!(of(&[renamed]), here);
+        type Change = fn(&mut SavedConnection);
+        let changes: [Change; 4] = [
+            |saved| saved.spec.host = "db2.internal".into(),
+            |saved| saved.spec.user = "eve".into(),
+            |saved| saved.spec.database = "ledger".into(),
+            |saved| saved.id = ConnectionId("other".into()),
+        ];
+        for change in changes {
+            let mut elsewhere = shop.clone();
+            change(&mut elsewhere);
+            assert_ne!(of(&[elsewhere]), here);
+        }
+    }
+
+    /// The export is as it was: nothing of a replay is among its fields.
+    #[test]
+    fn an_export_has_nothing_of_a_replay() {
+        let mut call = logged(1, "tabletist CLI", "ok", None);
+        call.entry.tracking = tabletist_access::Tracking {
+            reference: None,
+            investigation: None,
+            replay: Some("private-replay".into()),
+            seal: Some("private-seal".into()),
+        };
+        let fields = fields(&call.entry, None);
+        assert_eq!(fields.len(), 22);
+        assert!(!format!("{:?}", call.entry).contains("private-"));
+        for (name, field) in fields {
+            assert!(!["replay", "seal"].contains(&name));
+            if let Field::Text(Some(text)) = field {
+                assert!(!text.contains("private-"), "{name}");
+            }
+        }
     }
 
     /// A call of the log, as an export reads it.

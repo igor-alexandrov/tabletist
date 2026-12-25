@@ -156,8 +156,8 @@ with a unique partial index on `reference` and one on
   `BEGIN IMMEDIATE`, after reading `pragma_table_info` again inside it, so
   that two Tabletists starting together do not both add them.
   `user_version` stays 1. A migration that fails leaves the old log in use:
-  calls are recorded as before, tracked calls answer `recorded: false`, and
-  the app's log says why. The file is never set aside for it.
+  calls are recorded as before, a tracked one with `recorded: true` and no
+  reference or label, since the row keeps neither, and the app's log says why. The file is never set aside for it.
 - **Older app on a migrated file**: it names its columns when it inserts and
   selects, so it reads, writes and prunes as before. Deleting a row deletes
   its reference: there is no second table to leave orphans in.
@@ -232,7 +232,7 @@ read now, and only when the person presses Run.
 |---|---|
 | `query`, tracked, ended `ok`, values whole | yes |
 | `run --reference`, ended `ok`, the owner keeps values | yes, while that exact publication is in force and the setting is on |
-| `run --reference`, the owner does not keep values | no: `not_allowed` |
+| `run --reference`, the owner does not keep values (a run that takes none too) | no: `not_allowed` |
 | `run --investigation` without `--reference` | no: `not_asked` |
 | Any, without a key in the keyring | no: `no_key` |
 | Refused, failed, timed out, cancelled, stopped | no |
