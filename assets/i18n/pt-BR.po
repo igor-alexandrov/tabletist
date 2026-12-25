@@ -3801,6 +3801,11 @@ msgstr ""
 "A Consulta {n} tem mais de 1 MB: não será mantida quando o Tabletist for "
 "encerrado."
 
+#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
+#: src/ui/settings/terminal.rs
+msgid "Background service"
+msgstr "Serviço em segundo plano"
+
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
 msgid "{version} available"
@@ -4357,10 +4362,6 @@ msgstr "Permitir agentes…"
 #: src/ui/agents.rs
 msgid "Also:"
 msgstr "Também:"
-
-#: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Background service"
-msgstr "Serviço em segundo plano"
 
 #: src/ui/agents.rs
 msgid "Calls"
@@ -15626,6 +15627,17 @@ msgstr "lançada em {day}"
 #, rust-format
 msgid "saving {table}"
 msgstr "salvando {table}"
+
+#: src/ui/settings/updates.rs
+msgid "stop it first"
+msgstr "pare-o primeiro"
+
+#: src/ui/settings/updates.rs
+#, rust-format
+msgid "stop it first, which discards {n} proposed change"
+msgid_plural "stop it first, which discards {n} proposed changes"
+msgstr[0] "pare-o primeiro, o que descarta {n} mudança proposta"
+msgstr[1] "pare-o primeiro, o que descarta {n} mudanças propostas"
 
 #: src/ui/settings/updates.rs
 #, rust-format
