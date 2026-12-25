@@ -134,6 +134,17 @@ fn the_standalone_programs_graph_reaches_nothing_of_the_desktop() {
     let reached = reach(package("tabletist-cli"), None);
     assert!(reached.contains("tabletist-access"));
     assert!(reached.contains("tabletist-runtime"));
+    // And covers every system's own crates, whichever it runs on.
+    for own in [
+        "rustix",
+        "exacl",
+        "win-authorization-sys",
+        "win-security-identifier",
+        "check_elevation",
+        "winsafe",
+    ] {
+        assert!(reached.contains(own), "{own}: {reached:?}");
+    }
     let found: Vec<&&str> = reached.iter().filter(|name| forbidden(name)).collect();
     assert!(found.is_empty(), "tabletist-cli reaches {found:?}");
     // The keychain's crate only through the trust store's reader: a walk

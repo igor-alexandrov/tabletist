@@ -36,7 +36,7 @@ pub struct Cli {
     #[arg(long, hide = true)]
     pub relaunch: bool,
     /// Serve the command in this process from a profile your administrator
-    /// provisioned, without the app: read-only, Linux and macOS only.
+    /// provisioned, without the app: read-only.
     #[arg(long, global = true)]
     pub standalone: bool,
     /// With --standalone: the profile your administrator provisioned, by name.

@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, FromArgMatches, Parser};
 
 use crate::commands::Sub;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use crate::dispatch::Built;
 use crate::front::{Failed, Format};
 
@@ -179,9 +179,9 @@ fn parse(arguments: &[std::ffi::OsString]) -> Cli {
     std::process::exit(i32::from(crate::front::exit::USAGE));
 }
 
-/// Elsewhere than Linux and macOS, standalone mode is refused before
+/// Elsewhere than Linux, macOS and Windows, standalone mode is refused before
 /// anything is read.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod serving {
     use super::*;
 
@@ -191,7 +191,7 @@ mod serving {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod serving {
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -202,6 +202,7 @@ mod serving {
     use tabletist_access::{Log, Origin, Service, Transport};
     use tabletist_runtime::standalone::gateway::{StandaloneGateway, Unopened, UnopenedReasons};
     use tabletist_runtime::standalone::trust::Trust;
+    use tabletist_runtime::standalone::user::User;
     use tabletist_runtime::standalone::{self as runtime, audit, doctor};
     use tokio::sync::{oneshot, watch};
     use tokio_util::sync::CancellationToken;
@@ -224,15 +225,20 @@ mod serving {
                 ),
             );
         }
-        serve_with(&Trust::system(), runtime::euid(), format, &name, sub)
+        match runtime::user::current() {
+            Ok(user) => serve_with(&Trust::system(), user, format, &name, sub),
+            Err(refused) => {
+                crate::front::failed(format, &Failed::new(refused.code, refused.message))
+            }
+        }
     }
 
-    /// [`serve`] through `trust`, as the user `euid`.
-    pub fn serve_with(trust: &Trust, euid: u32, format: Format, name: &str, sub: Sub) -> ExitCode {
+    /// [`serve`] through `trust`, as `user`.
+    pub fn serve_with(trust: &Trust, user: User, format: Format, name: &str, sub: Sub) -> ExitCode {
         if let Sub::Doctor { .. } = sub {
-            return report(format, &doctor::examine(trust, name, euid), name);
+            return report(format, &doctor::examine(trust, name, user), name);
         }
-        let effective = match runtime::load(trust, name, euid) {
+        let effective = match runtime::load(trust, name, user) {
             Ok(effective) => effective,
             Err(refused) => {
                 return crate::front::failed(format, &Failed::new(refused.code, refused.message));
@@ -251,7 +257,7 @@ mod serving {
         };
         let required = effective.audit_required;
         let days = effective.log_days;
-        let log = match audit::open(trust, name, euid) {
+        let log = match audit::open(trust, name, user) {
             Ok(log) => log,
             Err(why) if required => {
                 return crate::front::failed(
