@@ -315,6 +315,12 @@ impl Place {
         self.run(&["service", "start", "--format", "json"])
     }
 
+    /// A service that has a display to open windows on, as far as it knows.
+    pub fn start_on_a_display(&self) -> Said {
+        let mut start = self.command(&["service", "start", "--format", "json"]);
+        self.finished(start.env("WAYLAND_DISPLAY", "none").spawn().unwrap())
+    }
+
     pub fn stop(&self) -> Said {
         self.run(&["service", "stop", "--format", "json"])
     }

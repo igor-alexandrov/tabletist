@@ -11,9 +11,12 @@ use std::process::ExitCode;
 use clap::Parser;
 use tabletist_cli::commands::Sub;
 use tabletist_cli::dispatch::{Built, build};
+use tabletist_core::backend::Beginning;
 use tabletist_core::paths::AppDirs;
 use tabletist_core::secrets::Keyring;
+use tabletist_core::service::Opening;
 
+mod desktop;
 mod store;
 
 #[derive(Debug, Parser)]
@@ -30,6 +33,22 @@ fn main() -> ExitCode {
     };
     let dirs = AppDirs::at(&root);
     let endpoint = dirs.agents_dir();
+    // As `tabletist` does: the link first of all, and an ordinary start.
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [word] = arguments.as_slice() {
+        if word == tabletist_core::link::FLAG {
+            return match tabletist_core::link::inherit() {
+                Some(link) => desktop::run(&root, &dirs, Beginning::Attached(link, endpoint)),
+                None => ExitCode::FAILURE,
+            };
+        }
+        if word == "open" {
+            return match tabletist_core::service::opening(endpoint, true) {
+                Opening::There => ExitCode::SUCCESS,
+                Opening::Here(beginning) => desktop::run(&root, &dirs, beginning),
+            };
+        }
+    }
     match build(Cli::parse().command) {
         Built::Ask(mut invocation) => {
             invocation.endpoint.get_or_insert(endpoint);

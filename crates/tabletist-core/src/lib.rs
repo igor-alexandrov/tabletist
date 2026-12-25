@@ -45,6 +45,8 @@ pub mod keymap;
 pub mod keyspace;
 pub mod known_hosts;
 pub mod labels;
+#[cfg(any(unix, windows))]
+pub mod link;
 pub mod managed;
 pub mod model;
 pub mod ownership;
@@ -67,6 +69,7 @@ pub mod service;
 pub mod session;
 pub mod settings;
 pub mod source_names;
+pub mod supervision;
 pub mod theme;
 pub mod totals;
 pub mod update;

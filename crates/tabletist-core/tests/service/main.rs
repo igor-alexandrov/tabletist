@@ -11,6 +11,8 @@ mod place;
 mod store;
 
 mod authority;
+#[cfg(target_os = "linux")]
+mod desktops;
 mod freshness;
 mod lifecycle;
 mod reads;

@@ -67,6 +67,7 @@ fn the_library_and_the_record_go_through_the_backend() {
         edits: vec![Edit::Server(true)],
         now_ms: 6,
         draft: None,
+        files: Vec::new(),
     }));
     match answer(&mut backend) {
         StoredEvent::Approved { asked: 4, approved } => {
@@ -92,6 +93,84 @@ fn the_library_and_the_record_go_through_the_backend() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// The files an approval goes with are on disk before the record is, and
+/// are written where the approval is refused as well.
+#[test]
+fn files_are_written_before_the_approval_that_they_ask_for() {
+    use crate::approvals::store::{Failure, MemoryAnchor, RecordFile};
+    let dir = tempfile::tempdir().unwrap();
+    let (settings, approvals) = (
+        dir.path().join("settings.toml"),
+        dir.path().join("approvals.json"),
+    );
+    let mut anchor = MemoryAnchor::default();
+    let approve = |expected, text: &str| StoredCommand::Approve {
+        asked: 1,
+        state: dir.path().to_path_buf(),
+        path: approvals.clone(),
+        base: Box::new(crate::approvals::Record::empty()),
+        expected,
+        edits: vec![Edit::Server(true)],
+        now_ms: 1,
+        draft: None,
+        files: vec![(
+            settings.clone(),
+            crate::backend::StateFile::Settings(text.into()),
+        )],
+    };
+    let seen = store::load(
+        &mut anchor,
+        &mut store::DiskRecord {
+            path: approvals.clone(),
+        },
+    )
+    .seen;
+    let lock = store::DiskRecord {
+        path: approvals.clone(),
+    }
+    .lock();
+    let mut order = Vec::new();
+    let event = super::answer_saving(
+        approve(seen.clone(), "one"),
+        &mut anchor,
+        &mut |path, file| {
+            // Held by whoever writes the record: no service looks between.
+            let held = std::fs::File::open(&lock).unwrap().try_lock().is_err();
+            order.push((held, approvals.exists()));
+            file.save(&path).unwrap();
+        },
+    );
+    assert!(matches!(&event, StoredEvent::Approved { approved, .. } if approved.lasted));
+    assert_eq!(order, [(true, false)]);
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "one");
+    // The anchor moved: refused, and the files are the person's all the same.
+    let event = super::answer(approve(seen, "two"), &mut anchor);
+    assert!(matches!(
+        &event,
+        StoredEvent::Approved { approved, .. } if approved.failure == Some(Failure::Moved)
+    ));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "two");
+}
+
+/// What a start with no service pays: one look at a folder, and no more.
+#[cfg(any(unix, windows))]
+#[test]
+fn with_no_service_a_start_asks_nothing_and_makes_nothing() {
+    use crate::backend::Beginning;
+    use crate::service::{Opening, opening};
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join("agents");
+    let begun = std::time::Instant::now();
+    for _ in 0..1_000 {
+        assert!(matches!(
+            opening(agents.clone(), true),
+            Opening::Here(Beginning::Embedded)
+        ));
+    }
+    println!("a start pays {:?}", begun.elapsed() / 1_000);
+    assert!(!agents.exists());
 }
 
 #[test]
@@ -154,6 +233,7 @@ fn a_statement_is_checked_off_the_interface_and_a_stale_draft_publishes_nothing(
             edits: vec![Edit::Server(true)],
             now_ms: 6,
             draft: Some((queries, Box::new(draft))),
+            files: Vec::new(),
         },
         &mut anchor,
     );
@@ -224,6 +304,7 @@ fn a_save_that_holds_the_librarys_lock_is_waited_for_before_the_draft_is_compare
             edits: vec![Edit::Server(true)],
             now_ms: 7,
             draft: Some((queries, Box::new(draft))),
+            files: Vec::new(),
         },
         &mut anchor,
     );

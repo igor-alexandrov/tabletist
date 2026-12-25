@@ -235,6 +235,31 @@ pub fn run() -> std::process::ExitCode {
     if asks_standalone(&arguments) {
         return standalone(parse_with(standalone_command(), &arguments));
     }
+    // A window the background service opens: this one argument, and the
+    // link to it on the standard input. Taken before anything else is
+    // started or run, and never an updater's helper.
+    #[cfg(any(unix, windows))]
+    if let [_, flag] = arguments.as_slice()
+        && flag == crate::link::FLAG
+    {
+        let Some(link) = crate::link::inherit() else {
+            // No dialog: nobody asked for a window.
+            eprintln!(
+                "tabletist: {} is for the background service",
+                crate::link::FLAG
+            );
+            return std::process::ExitCode::FAILURE;
+        };
+        // No dialog here either: the service says that no window came up.
+        return match attached(link, &arguments) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}", startup_error_message(&error));
+                log::error!("{}", startup_error_message(&error));
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     // First of all: `--apply-update <job>` makes this process an update's
     // helper, which installs it and exits. Otherwise the receipt or the
     // error an update's relaunch carries is taken out of the arguments
@@ -252,7 +277,50 @@ pub fn run() -> std::process::ExitCode {
         Some(sub) => return command(sub),
         None => cli,
     };
-    match main(cli, launch) {
+    #[cfg(any(unix, windows))]
+    let service = match beside(&cli, &launch) {
+        crate::service::Opening::There => return std::process::ExitCode::SUCCESS,
+        crate::service::Opening::Here(beginning) => beginning,
+    };
+    opened(main_beside(
+        cli,
+        launch,
+        #[cfg(any(unix, windows))]
+        service,
+    ))
+}
+
+/// What an ordinary start finds of a background service. A demo has its own
+/// folders, and no service.
+#[cfg(any(unix, windows))]
+fn beside(cli: &Cli, launch: &fastframe_update::Launch) -> crate::service::Opening {
+    use crate::service::Opening;
+    if cli.demo {
+        return Opening::Here(crate::backend::Beginning::Embedded);
+    }
+    // One that asks for something of its own is not another's to open.
+    let plain = launch.arguments.len() <= 1 && launch.receipt.is_none();
+    crate::service::opening(AppDirs::discover().agents_dir(), plain)
+}
+
+/// The window of a desktop the service started. The flag goes no further:
+/// a restart of this window is an ordinary start.
+#[cfg(any(unix, windows))]
+fn attached(link: crate::link::Inherited, arguments: &[std::ffi::OsString]) -> anyhow::Result<()> {
+    let plain = arguments.get(..1).unwrap_or_default().to_vec();
+    let cli = parse(&plain);
+    let launch = fastframe_update::Launch {
+        arguments: plain,
+        receipt: None,
+        error: None,
+        failure: None,
+    };
+    let dir = AppDirs::discover().agents_dir();
+    main_beside(cli, launch, crate::backend::Beginning::Attached(link, dir))
+}
+
+fn opened(result: anyhow::Result<()>) -> std::process::ExitCode {
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             report_startup_error(&error);
@@ -342,6 +410,19 @@ fn report_startup_error(error: &anyhow::Error) {
 }
 
 pub fn main(cli: Cli, launch: fastframe_update::Launch) -> anyhow::Result<()> {
+    main_beside(
+        cli,
+        launch,
+        #[cfg(any(unix, windows))]
+        crate::backend::Beginning::Embedded,
+    )
+}
+
+fn main_beside(
+    cli: Cli,
+    launch: fastframe_update::Launch,
+    #[cfg(any(unix, windows))] service: crate::backend::Beginning,
+) -> anyhow::Result<()> {
     // Demo runs use a throwaway profile: their settings, connections and
     // secrets are never the user's. Like any start they take the desktop's
     // theme and font (and, installed from a package, set up its Omarchy
@@ -396,15 +477,23 @@ pub fn main(cli: Cli, launch: fastframe_update::Launch) -> anyhow::Result<()> {
         native_options(cli.demo_size, !demo),
         Box::new(move |cc| {
             let repaint = cc.egui_ctx.clone();
-            let backend = crate::backend::Backend::start_with(
+            #[cfg(any(unix, windows))]
+            let embedded = matches!(service, crate::backend::Beginning::Embedded);
+            let backend = crate::backend::Backend::start_as(
                 crate::backend::Waker::new(move || repaint.request_repaint()),
                 keyring_for(demo),
+                #[cfg(any(unix, windows))]
+                service,
             );
             let mut app = match relaunched {
                 true => App::relaunched(dirs, settings, backend),
                 false => App::new(dirs, settings, backend),
             };
             app.launch_arguments = launch_arguments;
+            #[cfg(any(unix, windows))]
+            if !embedded {
+                app.found_service();
+            }
             app.attach(&cc.egui_ctx, follow_desktop);
             app.keep_scripts();
             // Not for a demo: its profile and its keyring are throwaway.
@@ -428,6 +517,8 @@ pub fn main(cli: Cli, launch: fastframe_update::Launch) -> anyhow::Result<()> {
                 shot,
                 demo,
                 update_receipt,
+                #[cfg(any(unix, windows))]
+                tells: !embedded,
                 #[cfg(target_os = "macos")]
                 title_bar: None,
                 menu,
@@ -573,6 +664,9 @@ struct Window {
     /// the first frame is painted: until then the helper stands ready to
     /// put the previous version back.
     update_receipt: Option<fastframe_update::Receipt>,
+    /// A service waits to hear that the first frame is painted.
+    #[cfg(any(unix, windows))]
+    tells: bool,
     /// macOS: the window whose unified title bar the tabs share, once it
     /// exists.
     #[cfg(target_os = "macos")]
@@ -680,6 +774,15 @@ impl eframe::App for Window {
             }
         }
         self.app.frame_ui(ui);
+        #[cfg(any(unix, windows))]
+        if self.tells {
+            if ui.ctx().cumulative_frame_nr() == 0 {
+                ui.ctx().request_repaint();
+            } else {
+                self.tells = false;
+                self.app.painted();
+            }
+        }
         // The first frame is painted, and the window shown, before the
         // second runs: then tell the update's helper this version started,
         // so it keeps it. Off the interface thread, as the receipt asks.
