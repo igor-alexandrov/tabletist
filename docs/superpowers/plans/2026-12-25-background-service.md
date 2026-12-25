@@ -165,6 +165,13 @@ connections; the Phase 3 suites through the service.
 
 Commits: frames; service side; inbox; words of the commands; process tests.
 
+Built with one departure: the desktop recomputes the seal of the review, not
+the plan's digest (§9). Added after a look at what a forged parent and a
+stale window can do: the window writes the person's own withdrawals itself,
+and saves of the policy files are merged under a lock (§9). The process test
+on the servers is `servers.rs`, which the PostgreSQL, MySQL and MariaDB jobs
+run.
+
 Gate: a hostile client with both keys, the real executable and every message
 of the link cannot approve, reject, read a review or widen. Codex reviews
 this batch adversarially before batch 5.
