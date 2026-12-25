@@ -481,6 +481,18 @@ const RETENTION_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// its own time on top ([`open_time`]).
 const CONNECT_TIME: Duration = Duration::from_secs(20);
 
+/// Where what the server says goes: the window's events, or, in a service
+/// with no window, whoever is attached to it. Never waits.
+pub(crate) trait Tell: Clone + Send + Sync + 'static {
+    fn tell(&self, event: AgentsEvent);
+}
+
+impl Tell for Outbox {
+    fn tell(&self, event: AgentsEvent) {
+        self.emit(super::Event::Agents(event));
+    }
+}
+
 /// The server in the backend, while it runs.
 pub(super) struct Running {
     server: tabletist_access::Service<AppGateway>,
@@ -522,7 +534,7 @@ impl Agents {
         }
     }
 
-    pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
+    pub fn handle(&mut self, command: AgentsCommand, outbox: &impl Tell) {
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
             // The worker made the actor off the runtime: its expiry keeps
@@ -533,30 +545,21 @@ impl Agents {
         match command {
             AgentsCommand::ReviewProposal(id) => {
                 let review = self.gateway.proposals().review_of(&id).map(Box::new);
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalReview {
-                    id,
-                    review,
-                }));
+                outbox.tell(AgentsEvent::ProposalReview { id, review });
             }
             AgentsCommand::ApproveProposal { id, digest } => {
                 let answer = match self.gateway.approve_proposal(&id, &digest) {
                     Ok(()) => Answered::Approved,
                     Err(why) => Answered::NotTaken(why),
                 };
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
-                    id,
-                    answer,
-                }));
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
             AgentsCommand::RejectProposal { id, digest } => {
                 let answer = match self.gateway.proposals().reject(&id, &digest) {
                     Ok(()) => Answered::Rejected,
                     Err(why) => Answered::NotTaken(why),
                 };
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
-                    id,
-                    answer,
-                }));
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
             AgentsCommand::Policy {
                 connections,
@@ -579,7 +582,7 @@ impl Agents {
                 let outbox = outbox.clone();
                 tokio::spawn(async move {
                     let page = read_log(log, filter, before).await;
-                    outbox.emit(super::Event::Agents(AgentsEvent::LogRead { asked, page }));
+                    outbox.tell(AgentsEvent::LogRead { asked, page });
                 });
             }
             AgentsCommand::Notify { summary, body } => {
@@ -603,10 +606,7 @@ impl Agents {
                         Ok(program) => test_cli::test(program, endpoint, on).await,
                         Err(_) => CliTested::NotFound,
                     };
-                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested {
-                        tested,
-                        asked,
-                    }));
+                    outbox.tell(AgentsEvent::CliTested { tested, asked });
                 });
             }
             AgentsCommand::StopSession(id) => {
@@ -661,7 +661,7 @@ impl Agents {
                             "the access service did not start: another Tabletist serves programmatic access"
                         );
                         let said = crate::endpoint::ANOTHER_SERVES.to_owned();
-                        outbox.emit(super::Event::Agents(AgentsEvent::Failed(said)));
+                        outbox.tell(AgentsEvent::Failed(said));
                         return;
                     }
                     let opened = tokio::task::spawn_blocking(move || Log::open(&log)).await;
@@ -683,7 +683,7 @@ impl Agents {
                                 let said = format!(
                                     "the log of agents' calls could not be opened: {error}"
                                 );
-                                outbox.emit(super::Event::Agents(AgentsEvent::Failed(said)));
+                                outbox.tell(AgentsEvent::Failed(said));
                             }
                             return;
                         }
@@ -729,7 +729,7 @@ impl Agents {
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
                             server.stop();
-                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            outbox.tell(AgentsEvent::Failed(error));
                             return;
                         }
                     };
@@ -742,7 +742,7 @@ impl Agents {
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
                             server.stop();
-                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            outbox.tell(AgentsEvent::Failed(error));
                             return;
                         }
                     };
@@ -764,9 +764,9 @@ impl Agents {
                     log::info!("the access service started");
                     // Said under the lock a stop takes, so that no Stopped
                     // is said before it.
-                    outbox.emit(super::Event::Agents(AgentsEvent::Started {
+                    outbox.tell(AgentsEvent::Started {
                         kept_aside: opened.kept_aside,
-                    }));
+                    });
                 });
             }
             AgentsCommand::Stop => {
@@ -781,7 +781,7 @@ impl Agents {
                 }
                 self.gateway.close_all();
                 log::info!("the access service stopped");
-                outbox.emit(super::Event::Agents(AgentsEvent::Stopped));
+                outbox.tell(AgentsEvent::Stopped);
             }
         }
     }
@@ -869,7 +869,7 @@ fn proposes(agentable: &Agentable) -> bool {
 
 /// Tells the app of every proposal kept, now and after each step of any
 /// one's life, for as long as the backend runs.
-async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
+async fn tell_proposals(actor: super::proposals::Actor, outbox: impl Tell) {
     let mut changes = actor.changes();
     // None at the start is what the app knows already: nothing is said
     // until there is something, and from then on each change.
@@ -879,7 +879,7 @@ async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
         let cards = actor.cards();
         if told || !cards.is_empty() {
             told = true;
-            outbox.emit(super::Event::Agents(AgentsEvent::Proposals(cards)));
+            outbox.tell(AgentsEvent::Proposals(cards));
         }
         if changes.changed().await.is_err() {
             return;
@@ -892,12 +892,12 @@ async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
 async fn sessions(
     server: tabletist_access::Service<AppGateway>,
     mut changes: tokio::sync::watch::Receiver<()>,
-    outbox: Outbox,
+    outbox: impl Tell,
 ) {
     loop {
         changes.mark_unchanged();
         let open = server.open_sessions();
-        outbox.emit(super::Event::Agents(AgentsEvent::Sessions(open)));
+        outbox.tell(AgentsEvent::Sessions(open));
         if changes.changed().await.is_err() {
             return;
         }
@@ -1103,12 +1103,12 @@ pub(crate) fn exported(calls: &[tabletist_access::Logged], format: LogFormat) ->
 /// that falls behind misses the oldest: the log has them all.
 async fn called(
     mut calls: tokio::sync::broadcast::Receiver<tabletist_access::Call>,
-    outbox: Outbox,
+    outbox: impl Tell,
 ) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match calls.recv().await {
-            Ok(call) => outbox.emit(super::Event::Agents(AgentsEvent::Called(call))),
+            Ok(call) => outbox.tell(AgentsEvent::Called(call)),
             Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return,
         }
