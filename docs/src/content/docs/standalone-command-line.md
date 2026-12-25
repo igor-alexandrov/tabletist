@@ -59,7 +59,9 @@ profile it read until it ends (see [Revocation](#revocation)).
 Download the archive for your release and system, and `checksums.txt`, from
 the [releases](https://github.com/igor-alexandrov/tabletist/releases). A
 release with no archive for your system is older than its support. Install
-the program where only an administrator can replace it, as below.
+the program where only an administrator can replace it, as below. Paste each
+block whole: it goes on only once the archive's checksum is the one in
+`checksums.txt`.
 
 It has no updater, and the app's never touches it. To update, install the
 next release's archive over it the same way. Profiles, policy, secrets and
@@ -70,11 +72,11 @@ audit logs stay where they are. It is not in Homebrew or winget yet.
 ```sh
 TAG=vX.Y.Z                           # the release's tag, from its page
 TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
-sha256sum --check --ignore-missing checksums.txt
-tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
-sudo install -m 0755 -o root -g root \
-  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
-tabletist-cli --version
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | sha256sum --check &&
+  tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
+  sudo install -m 0755 -o root -g root \
+    "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/ &&
+  tabletist-cli --version
 ```
 
 It is built on Ubuntu 24.04 and needs glibc 2.39 or newer (Ubuntu 24.04,
@@ -90,12 +92,12 @@ It needs macOS 11 or later.
 ```sh
 TAG=vX.Y.Z                           # the release's tag, from its page
 TARGET=aarch64-apple-darwin          # Apple Silicon; Intel: x86_64-apple-darwin
-grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check
-tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
-sudo mkdir -p /usr/local/bin
-sudo install -m 0755 -o root -g wheel \
-  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
-tabletist-cli --version
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check &&
+  tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 0755 -o root -g wheel \
+    "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/ &&
+  tabletist-cli --version
 ```
 
 The program is signed and notarized. The first start of a copy a browser
@@ -106,22 +108,26 @@ downloaded may ask Apple about it, over the network.
 In Windows PowerShell, as an administrator:
 
 ```powershell
-$tag = 'vX.Y.Z'                          # the release's tag, from its page
-$target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
-$name = "tabletist-cli-$tag-$target"
-$sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
-if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
-Expand-Archive "$name.zip" -DestinationPath .
-$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
-New-Item -ItemType Directory -Force $folder | Out-Null
-Copy-Item "$name\*" $folder -Force
-& "$folder\tabletist-cli.exe" --version
+& {
+    $ErrorActionPreference = 'Stop'
+    $tag = 'vX.Y.Z'                          # the release's tag, from its page
+    $target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
+    $name = "tabletist-cli-$tag-$target"
+    $sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
+    if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
+    Expand-Archive "$name.zip" -DestinationPath .
+    $folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    Copy-Item "$name\*" $folder -Force
+    & "$folder\tabletist-cli.exe" --version
+}
 ```
 
 To run it as `tabletist-cli`, add the folder to the computer's `PATH` once,
 and open a new console:
 
 ```powershell
+$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
 $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', "$path;$folder", 'Machine')
 ```

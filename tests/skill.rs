@@ -539,6 +539,137 @@ fn help_that_names_another_systems_root_is_told() {
     }
 }
 
+/// The pages that say how to install the archive.
+const INSTALLS: [(&str, &str); 2] = [
+    ("standalone-command-line", PAGES[4].1),
+    (
+        "README-CLI.md",
+        include_str!("../packaging/cli/README-CLI.md"),
+    ),
+];
+
+/// The shell steps that install this system's archive are run as they are
+/// written, with an archive made here and a `sudo` that only writes down
+/// what it is asked: a wrong checksum, or none, installs and unpacks
+/// nothing.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn nothing_is_installed_from_an_archive_whose_checksum_differs() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let check = if cfg!(target_os = "macos") {
+        "| shasum -a 256 --check"
+    } else {
+        "| sha256sum --check"
+    };
+    for (page, text) in INSTALLS {
+        let steps: Vec<&str> = text
+            .split("```sh\n")
+            .skip(1)
+            .map(|block| block.split_once("```").unwrap().0)
+            .filter(|block| block.contains(check))
+            .collect();
+        assert_eq!(steps.len(), 1, "{page}");
+        let target = steps[0]
+            .lines()
+            .find_map(|line| line.strip_prefix("TARGET="))
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap();
+        let name = format!("tabletist-cli-vX.Y.Z-{target}");
+        for (case, installs) in [("right", true), ("wrong", false), ("unlisted", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = |name: &str| dir.path().join(name);
+            let run = |program: &str, words: &[&str]| {
+                let output = Command::new(program)
+                    .args(words)
+                    .current_dir(dir.path())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{program} {words:?}: {output:?}");
+                String::from_utf8(output.stdout).unwrap()
+            };
+            std::fs::create_dir_all(at("bin")).unwrap();
+            for (program, script) in [
+                ("sudo", "#!/bin/sh\necho \"$@\" >> asked\n"),
+                ("tabletist-cli", "#!/bin/sh\necho started >> asked\n"),
+            ] {
+                let program = at("bin").join(program);
+                std::fs::write(&program, script).unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::fs::create_dir(at(&name)).unwrap();
+            std::fs::write(at(&name).join("tabletist-cli"), "a program").unwrap();
+            let archive = format!("{name}.tar.gz");
+            run("tar", &["czf", &archive, &name]);
+            std::fs::remove_dir_all(at(&name)).unwrap();
+            let sums = |file: &str| {
+                if cfg!(target_os = "macos") {
+                    run("shasum", &["-a", "256", file])
+                } else {
+                    run("sha256sum", &[file])
+                }
+            };
+            // Another file of the release is there too, and right.
+            std::fs::write(at("other.tar.gz"), "another").unwrap();
+            let mut listed = sums("other.tar.gz");
+            match case {
+                "right" => listed.push_str(&sums(&archive)),
+                "wrong" => listed.push_str(&format!("{}  {archive}\n", "0".repeat(64))),
+                _ => {}
+            }
+            std::fs::write(at("checksums.txt"), listed).unwrap();
+
+            let path = std::env::var("PATH").unwrap();
+            let output = Command::new("bash")
+                .args(["-c", steps[0]])
+                .current_dir(dir.path())
+                .env("PATH", format!("{}:{path}", at("bin").display()))
+                .output()
+                .unwrap();
+            let asked = std::fs::read_to_string(at("asked")).unwrap_or_default();
+            assert_eq!(
+                output.status.success(),
+                installs,
+                "{page} {case}: {output:?}"
+            );
+            assert_eq!(at(&name).exists(), installs, "{page} {case}");
+            assert_eq!(
+                asked.contains("install -m 0755"),
+                installs,
+                "{page} {case}: {asked}"
+            );
+            assert_eq!(
+                asked.contains("started"),
+                installs,
+                "{page} {case}: {asked}"
+            );
+        }
+    }
+}
+
+/// Windows' step is one block that stops at the first error, so nothing
+/// after the checksum's refusal runs, pasted at a prompt too.
+#[test]
+fn the_windows_install_is_one_block_that_stops() {
+    for (page, text) in INSTALLS {
+        let steps: Vec<String> = text
+            .replace("\r\n", "\n")
+            .split("```powershell\n")
+            .skip(1)
+            .map(|block| block.split_once("```").unwrap().0.to_owned())
+            .filter(|block| block.contains("Get-FileHash"))
+            .collect();
+        assert_eq!(steps.len(), 1, "{page}");
+        let step = &steps[0];
+        assert!(step.starts_with("& {\n    $ErrorActionPreference = 'Stop'\n"));
+        assert!(step.ends_with("\n}\n"), "{page}");
+        let place = |part: &str| step.find(part).unwrap();
+        assert!(place("throw 'the checksum differs'") < place("Expand-Archive"));
+        assert!(place("Expand-Archive") < place("Copy-Item"));
+    }
+}
+
 /// The website's example profile serves `shop` published: its queries
 /// alone. No standalone example asks it for SQL of its own or its
 /// catalogue, which would be refused with `operations_only`.
