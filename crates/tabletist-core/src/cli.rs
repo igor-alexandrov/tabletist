@@ -75,6 +75,49 @@ impl Asker for DesktopAsker {
         }
         asked
     }
+
+    #[cfg(any(unix, windows))]
+    async fn note(&self, response: &Response) -> Option<String> {
+        let pending = tabletist_access::proposals::Status::Pending.key();
+        match response {
+            Response::Proposal { proposal } if proposal.status == pending => {}
+            _ => return None,
+        }
+        reviewer(&self.dir).await
+    }
+}
+
+/// What the person can do to see a proposal that a background service with
+/// no window open holds. Asking changes nothing, and opens nothing.
+#[cfg(any(unix, windows))]
+async fn reviewer(dir: &Path) -> Option<String> {
+    use crate::control::{self, Ask, ReviewCode, Told};
+    let asked = tokio::time::timeout(REACH_TIME, control::ask(dir, Ask::Status {}));
+    let Ok(Ok(Told::Status(status))) = asked.await else {
+        return None;
+    };
+    if status.desktops > 0 {
+        return None;
+    }
+    Some(
+        match status.review_why {
+            None => {
+                "No Tabletist window is open to review it. The person can open Tabletist: the \
+                 background service opens a window that shows it."
+            }
+            Some(ReviewCode::NoDisplay) => {
+                "The background service was started with no display and cannot open a window to \
+                 review it. The person can stop the service, which discards what waits, and \
+                 start it from a desktop session."
+            }
+            Some(ReviewCode::NotSupported) => {
+                "The background service opens no window on this system, so nobody can approve it \
+                 there. The person can stop the service, which discards what waits, and serve \
+                 from Tabletist's own window."
+            }
+        }
+        .to_owned(),
+    )
 }
 
 /// What a request that found nobody comes to: a background service that is

@@ -441,6 +441,12 @@ pub trait Asker {
         async {}
     }
 
+    /// What the person is told after `response`, on standard error, where
+    /// there is more to it than the answer has.
+    fn note(&self, _response: &Response) -> impl Future<Output = Option<String>> {
+        async { None }
+    }
+
     /// Whether the answers come from a provisioned profile, not the app:
     /// an empty answer then says what the administrator can do, not what
     /// to do in the app.
@@ -480,8 +486,14 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                 // the command must still end when it is asked to.
                 response => {
                     let standalone = asker.standalone();
-                    let writing =
-                        tokio::task::spawn_blocking(move || written(&response, format, standalone));
+                    let note = asker.note(&response).await;
+                    let writing = tokio::task::spawn_blocking(move || {
+                        let code = written(&response, format, standalone);
+                        if let Some(note) = note {
+                            let _ = writeln!(std::io::stderr(), "{note}");
+                        }
+                        code
+                    });
                     tokio::select! {
                         code = writing => code.unwrap_or(exit::INTERNAL),
                         _ = tokio::signal::ctrl_c() => {
