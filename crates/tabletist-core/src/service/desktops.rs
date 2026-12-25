@@ -481,7 +481,7 @@ impl Desktops {
 /// The program desktops are started from: the very one the service runs.
 struct Program {
     #[cfg(all(unix, not(target_os = "linux")))]
-    here: Option<(std::path::PathBuf, [u64; 4])>,
+    here: Option<Image>,
 }
 
 #[cfg(unix)]
@@ -494,10 +494,7 @@ impl Program {
     fn here() -> Self {
         Self {
             #[cfg(all(unix, not(target_os = "linux")))]
-            here: std::env::current_exe().ok().and_then(|path| {
-                let file = identity(&path)?;
-                Some((path, file))
-            }),
+            here: std::env::current_exe().ok().and_then(Image::of),
         }
     }
 
@@ -511,8 +508,7 @@ impl Program {
     /// The file it was started from, while it is still that file.
     #[cfg(all(unix, not(target_os = "linux")))]
     fn path(&self) -> Option<std::path::PathBuf> {
-        let (path, file) = self.here.as_ref()?;
-        (identity(path).as_ref() == Some(file)).then(|| path.clone())
+        self.here.as_ref()?.unchanged()
     }
 
     /// Starts one, with one end of a new pair as its standard input. It has
@@ -557,13 +553,37 @@ impl Program {
     }
 }
 
-/// Which file is at `path`, and in which state.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn identity(path: &std::path::Path) -> Option<[u64; 4]> {
-    use std::os::unix::fs::MetadataExt;
-    let found = std::fs::metadata(path).ok()?;
-    let time = found.mtime().unsigned_abs();
-    Some([found.dev(), found.ino(), found.size(), time])
+/// A program by its file, and which file that was.
+#[cfg(all(unix, any(test, not(target_os = "linux"))))]
+struct Image {
+    path: std::path::PathBuf,
+    file: [u64; 5],
+}
+
+#[cfg(all(unix, any(test, not(target_os = "linux"))))]
+impl Image {
+    fn of(path: std::path::PathBuf) -> Option<Self> {
+        let file = Self::identity(&path)?;
+        Some(Self { path, file })
+    }
+
+    /// Its path, while the same file in the same state is there.
+    fn unchanged(&self) -> Option<std::path::PathBuf> {
+        (Self::identity(&self.path) == Some(self.file)).then(|| self.path.clone())
+    }
+
+    fn identity(path: &std::path::Path) -> Option<[u64; 5]> {
+        use std::os::unix::fs::MetadataExt;
+        let found = std::fs::metadata(path).ok()?;
+        let (time, part) = (found.mtime(), found.mtime_nsec());
+        Some([
+            found.dev(),
+            found.ino(),
+            found.size(),
+            time.unsigned_abs(),
+            part.unsigned_abs(),
+        ])
+    }
 }
 
 /// One desktop's link, as the tasks that serve it know it.

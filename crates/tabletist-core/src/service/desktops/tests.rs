@@ -613,3 +613,28 @@ mod answers {
         }
     }
 }
+
+/// Where a program is run by its path, an update that put another file
+/// there, or wrote over it, ends that: no window of another version comes up
+/// with a link to this service.
+#[cfg(unix)]
+#[test]
+fn a_replaced_program_opens_no_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tabletist");
+    let write = |to: &std::path::Path, text: &str| std::fs::write(to, text).unwrap();
+    write(&path, "one");
+    let image = Image::of(path.clone()).unwrap();
+    assert_eq!(image.unchanged(), Some(path.clone()));
+    // Of the same size, put in its place as an update does.
+    let new = dir.path().join("new");
+    write(&new, "two");
+    std::fs::rename(&new, &path).unwrap();
+    assert_eq!(image.unchanged(), None);
+    let image = Image::of(path.clone()).unwrap();
+    write(&path, "longer");
+    assert_eq!(image.unchanged(), None);
+    let image = Image::of(path.clone()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(image.unchanged(), None);
+}
