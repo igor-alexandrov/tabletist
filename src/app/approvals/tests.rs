@@ -836,3 +836,120 @@ fn an_unverified_record_keeps_no_values_and_the_apps_own_switch_approves_them() 
     assert!(again.agents_held.contains(&Raised::Server));
     assert_eq!(told_values(&again), [true]);
 }
+
+/// The Bookshop's cache, its file asking for the names under `book:`.
+#[cfg(any(unix, windows))]
+fn cache(app: &mut App) -> crate::connections::SavedConnection {
+    let mut saved = crate::testing::bookshop_cache();
+    saved.agents.keys = Some(
+        serde_json::from_value(serde_json::json!({
+            "access": "names",
+            "prefixes": ["book:"],
+            "limits": { "keys": 100, "elements": 50, "bytes": 1024, "steps": 100, "timeout_secs": 10 },
+        }))
+        .unwrap(),
+    );
+    app.connections.upsert(saved.clone());
+    app.settings.mcp_enabled = true;
+    app.check_agents();
+    saved
+}
+
+/// The person's confirmation of what `saved` asks, as the record takes it.
+#[cfg(any(unix, windows))]
+fn confirm_keys(app: &mut App, saved: &crate::connections::SavedConnection) {
+    use crate::approvals::{Edit, keys::KeysGrant};
+    let grant = KeysGrant {
+        target: crate::connections::target::keys_target(saved).unwrap(),
+        keys: saved.agents.keys.clone().unwrap(),
+        approved_ms: 0,
+    };
+    app.approve(
+        vec![Edit::GrantKeys {
+            connection: saved.id.0.clone(),
+            grant: Box::new(grant),
+        }],
+        Vec::new(),
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn no_keep_approves_redis_keys_and_no_grant_of_them_serves_a_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on(dir.path(), MemoryAnchor::default());
+    let saved = cache(&mut app);
+    app.serve_agents();
+    // Everything the bar and the review can keep is kept.
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    assert!(app.approvals.record.server);
+    assert!(app.approvals.record.keys.is_empty());
+    assert_eq!(policy_connections(&app), Some(0));
+    // Confirmed and anchored, it is in the record, and still no program is
+    // told of the connection.
+    confirm_keys(&mut app, &saved);
+    assert_eq!(app.approvals.record.keys.len(), 1);
+    assert_eq!(app.approvals.record.version, crate::approvals::KEYS_VERSION);
+    let programs = app.programs();
+    assert!(programs.readable.is_empty() && programs.offered.is_empty());
+    assert_eq!(policy_connections(&app), Some(0));
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn what_the_files_take_away_of_redis_keys_is_taken_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = app_on(dir.path(), anchor.clone());
+    let mut saved = cache(&mut app);
+    confirm_keys(&mut app, &saved);
+    // Another database is another target: the grant is gone, on disk too,
+    // and does not come back with the database.
+    saved.spec.redis.get_or_insert_default().database = 3;
+    app.connections.upsert(saved.clone());
+    app.check_agents();
+    assert!(app.approvals.record.keys.is_empty());
+    saved.spec.redis = None;
+    app.connections.upsert(saved.clone());
+    app.check_agents();
+    assert!(app.approvals.record.keys.is_empty());
+    app.connections.save(&app.dirs.connections_file()).unwrap();
+    let again = app_on(dir.path(), anchor);
+    assert!(again.approvals.why.is_none());
+    assert!(again.approvals.record.keys.is_empty());
+    assert!(
+        again
+            .connections
+            .get(&saved.id)
+            .unwrap()
+            .agents
+            .keys
+            .is_some()
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn the_dialog_keeps_what_it_does_not_show_of_redis_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on(dir.path(), MemoryAnchor::default());
+    let saved = cache(&mut app);
+    confirm_keys(&mut app, &saved);
+    app.apply(Action::EditConnection(saved.id.clone()));
+    // The file asks for less while the dialog is open.
+    let mut less = saved.clone();
+    if let Some(keys) = &mut less.agents.keys {
+        keys.limits.keys = 7;
+    }
+    app.connections.upsert(less.clone());
+    let Some(Dialog::Connection(form)) = &mut app.dialog else {
+        panic!("the editor is open");
+    };
+    form.name = "Renamed".into();
+    app.apply(Action::SaveConnection { connect: false });
+    let kept = app.connections.get(&saved.id).unwrap();
+    assert_eq!(kept.name, "Renamed");
+    assert_eq!(kept.agents, less.agents);
+    // A rename reaches the same keys: the grant stands, as narrowed.
+    assert_eq!(app.approvals.record.keys[&saved.id.0].keys.limits.keys, 7);
+}
