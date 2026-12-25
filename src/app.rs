@@ -695,7 +695,7 @@ impl App {
         }
         // So are settings that were read from the old settings.json.
         if source == Source::Json {
-            app.save_settings();
+            app.save_settings(String::new());
         }
         // And a key read from the older one it took the place of, once:
         // `interface_size` as `ui_scale`, the old line taken out. Where
@@ -4509,6 +4509,7 @@ impl App {
             let live = self.settings_file.live;
             let saved = self.settings_file.saved.take();
             let (_, file) = loaded.into_parts();
+            let base = std::mem::take(&mut self.settings_file.text);
             self.settings_file = SettingsFile {
                 live,
                 saved,
@@ -4517,7 +4518,7 @@ impl App {
             // The text was read again: the lines the keymap did not take
             // are marked again.
             self.refresh_keymap();
-            self.save_settings();
+            self.save_settings(base);
         }
     }
 
@@ -6706,11 +6707,13 @@ impl App {
     fn save_connections(&mut self) {
         // The app's own change: a target or limits it changed is approved
         // with it, as the person made it.
-        self.approve_own_edits();
-        self.save_policy_file(
-            self.dirs.connections_file(),
-            StateFile::Connections(self.connections.clone()),
-        );
+        let base = self.approve_own_edits();
+        let connections = self.connections.clone();
+        let file = match self.supervision.served_elsewhere() {
+            true => StateFile::ConnectionsOver { base, connections },
+            false => StateFile::Connections(connections),
+        };
+        self.save_policy_file(self.dirs.connections_file(), file);
         self.beside.acted = true;
         // The list's rows say what a connection's files are.
         self.read_sources();
@@ -7107,16 +7110,20 @@ impl App {
         }));
     }
 
-    /// Sends the settings to the backend to be written. Only
-    /// [`App::change_settings`] and the start that read the old
-    /// settings.json call it.
-    fn save_settings(&mut self) {
+    /// Sends the settings to the backend to be written, `base` being the
+    /// file's text before the change. Only [`App::change_settings`] and the
+    /// start that read the old settings.json call it.
+    fn save_settings(&mut self, base: String) {
         let text = self.settings_file.text.clone();
         self.settings_file.saved = Some(text.clone());
         // The save is newer than any text handed over with the file: where
         // one of those was written, this lands over it.
         self.settings_file.offered.clear();
-        self.save_policy_file(self.dirs.settings_file(), StateFile::Settings(text));
+        let file = match self.supervision.served_elsewhere() {
+            true => StateFile::SettingsOver { base, text },
+            false => StateFile::Settings(text),
+        };
+        self.save_policy_file(self.dirs.settings_file(), file);
         self.beside.acted = true;
     }
 
@@ -7205,6 +7212,7 @@ impl App {
         let live = self.settings_file.live;
         let saved = self.settings_file.saved.take();
         let (mut settings, file) = loaded.into_parts();
+        let base = std::mem::take(&mut self.settings_file.text);
         self.settings_file = SettingsFile {
             live,
             saved,
@@ -7221,7 +7229,7 @@ impl App {
         if turned_on {
             self.approve_raised(vec![crate::agents_shown::Raised::Server]);
         }
-        self.save_settings();
+        self.save_settings(base);
         self.record_changed_undo(kept);
     }
 

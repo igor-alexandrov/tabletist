@@ -76,6 +76,16 @@ impl State {
         self.asked.is_some() || !self.queued.is_empty()
     }
 
+    /// Whether the record is being read or written.
+    pub(crate) fn asking_now(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Whether something the person gave is queued.
+    pub(crate) fn gives(&self) -> bool {
+        self.queued.iter().any(|edit| !edit.lowers())
+    }
+
     /// Whether something the person gave waits to be written, or for an
     /// answer before it can be.
     pub(crate) fn grants_wait(&self) -> bool {
@@ -272,8 +282,14 @@ impl App {
             StoredEvent::Shared {
                 asked,
                 connections,
+                settings,
                 loaded,
-            } => self.shared_read(asked, connections, *loaded),
+            } => self.shared_read(asked, connections, settings, *loaded),
+            StoredEvent::Lowered {
+                asked,
+                kept,
+                loaded,
+            } => self.lowered_here(asked, kept, *loaded),
             StoredEvent::Library { asked, result } => self.library_read(asked, result),
             StoredEvent::LibraryChanged { asked, result } => self.library_changed(asked, *result),
             StoredEvent::Validated { asked, result } => {
@@ -331,6 +347,14 @@ impl App {
             )
             .into_owned(),
         );
+    }
+
+    /// Drops what the person gave and was not written, and says that
+    /// another changed what is approved.
+    pub(super) fn approvals_moved(&mut self) {
+        self.give_up_waiting(crate::i18n::msgid(
+            "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
+        ));
     }
 
     /// Drops what waits to be written, but what takes away (which holds
@@ -404,9 +428,7 @@ impl App {
                 // Another's write came first: nothing made against the old
                 // anchor is sent over it.
                 if matches!(failure, Failure::Moved) {
-                    self.give_up_waiting(crate::i18n::msgid(
-                        "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
-                    ));
+                    self.approvals_moved();
                 }
                 let said = match failure {
                     Failure::Moved => crate::i18n::msgid(
@@ -623,8 +645,9 @@ impl App {
     /// What the app's own change of the connections, since it last saved
     /// them, did to a connection's target or limits, approved: the
     /// connections change in this window only by the person's hand. What
-    /// a start found changed is not among these, and stays held.
-    pub(crate) fn approve_own_edits(&mut self) {
+    /// a start found changed is not among these, and stays held. The
+    /// connections as they were last saved or read.
+    pub(crate) fn approve_own_edits(&mut self) -> Vec<SavedConnection> {
         let seen = std::mem::replace(
             &mut self.connections_seen,
             self.connections.connections.clone(),
@@ -652,6 +675,7 @@ impl App {
             }
         }
         self.approve_raised(raised);
+        seen
     }
 
     /// The person's own raise in this window: approved as they make it.

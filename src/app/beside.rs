@@ -6,18 +6,21 @@
 //! takes off the record at once what the files no longer ask. So beside a
 //! service this window writes the two as one: what the person approved goes
 //! with the files that ask for it, in one step under the record's lock
-//! ([`App::settle`]), and what the files take away the service writes, not
-//! the window. What changes on disk is read again without asking the person
-//! anything ([`App::read_shared`]).
+//! ([`App::settle`]). What only the files take away the service writes. What
+//! the person takes away here this window writes itself and says to the
+//! service too: it must last whoever claims to be the service. A file is
+//! saved as what changed in it, over what another window may have written
+//! since ([`StateFile::SettingsOver`]). What changes on disk is read again
+//! without asking the person anything ([`App::read_shared`]).
 
 use std::path::PathBuf;
 
 use crate::app::App;
 use crate::approvals::lowering::Lowering;
-use crate::approvals::store::Loaded;
+use crate::approvals::store::{Kept, Loaded};
 use crate::approvals::{Edit, Record};
 use crate::backend::{
-    AgentsCommand, AgentsEvent, Command, NotOpened, ServiceCommand, ServiceSaid, StateFile,
+    AgentsCommand, AgentsEvent, Command, Event, NotOpened, ServiceCommand, ServiceSaid, StateFile,
     StoredCommand,
 };
 use crate::connections::SavedConnection;
@@ -33,6 +36,10 @@ pub(crate) struct Waits {
     /// What the files take away, and whether the person did that here.
     lowered: Vec<Lowering>,
     pub(super) acted: bool,
+    /// What the person took away here, to be written; and the write under
+    /// way. What they give waits for it, and lands after it.
+    lowering: Vec<Lowering>,
+    lowers: Option<u64>,
     /// The files are to be read again, once nothing is being written.
     reread: bool,
     /// The read under way, and whether a file was saved since.
@@ -73,13 +80,15 @@ impl App {
         if let Some((_, since)) = &mut waits.reading {
             *since = true;
         }
-        waits.files.retain(|(waiting, _)| *waiting != path);
-        waits.files.push((path, file));
+        let earlier = waits.files.iter().position(|(waiting, _)| *waiting == path);
+        let earlier = earlier.map(|at| waits.files.remove(at).1);
+        waits.files.push((path, file.instead_of(earlier)));
     }
 
     /// Whether an approval waits for [`Self::settle`] now.
     pub(crate) fn approvals_wait(&self) -> bool {
-        self.supervision.served_elsewhere() && !self.beside.settling
+        self.supervision.served_elsewhere()
+            && (!self.beside.settling || self.beside.lowers.is_some())
     }
 
     /// The files that go with the approval being sent.
@@ -88,8 +97,8 @@ impl App {
     }
 
     /// `lowered` is what the files take off the record. The service does
-    /// that itself: held here at once, and told to it where the person did
-    /// it in this window.
+    /// that itself: held here at once, and written and told to it where the
+    /// person did it in this window.
     pub(crate) fn lowered_beside(&mut self, lowered: &[Edit]) {
         if let Ok(lowerings) = Lowering::of(&self.approvals.record, lowered) {
             self.beside.lowered.extend(lowerings);
@@ -102,18 +111,42 @@ impl App {
         let lowered = std::mem::take(&mut self.beside.lowered);
         let acted = std::mem::take(&mut self.beside.acted);
         let elsewhere = self.supervision.served_elsewhere();
-        if elsewhere && acted && !lowered.is_empty() && self.supervision.attached() {
-            self.ask_service(ServiceCommand::Lower(lowered));
+        if elsewhere && acted && !lowered.is_empty() {
+            self.beside.lowering.extend(lowered.iter().cloned());
+            if self.supervision.attached() {
+                self.ask_service(ServiceCommand::Lower(lowered));
+            }
+        }
+        if elsewhere
+            && !self.beside.lowering.is_empty()
+            && self.beside.lowers.is_none()
+            && !self.approvals.asking_now()
+        {
+            let asked = self.next_id();
+            self.beside.lowers = Some(asked);
+            self.backend.send(Command::Stored(StoredCommand::Lower {
+                asked,
+                state: self.dirs.state.clone(),
+                path: self.dirs.approvals_file(),
+                lowerings: std::mem::take(&mut self.beside.lowering),
+            }));
+            self.take_answered();
         }
         self.beside.settling = true;
         self.send_queued();
         self.beside.settling = false;
-        if !(elsewhere && self.approvals.grants_wait()) {
+        let held = self.approvals.grants_wait()
+            || (self.beside.lowers.is_some() && self.approvals.gives());
+        if !(elsewhere && held) {
             for (path, file) in self.take_waiting_files() {
                 self.backend.send(Command::Save { path, file });
             }
         }
-        if elsewhere && self.beside.reread && !self.approvals.writing() {
+        if elsewhere
+            && self.beside.reread
+            && !self.approvals.writing()
+            && self.beside.lowers.is_none()
+        {
             self.beside.reread = false;
             let asked = self.next_id();
             self.beside.reading = Some((asked, false));
@@ -123,6 +156,7 @@ impl App {
                     state: self.dirs.state.clone(),
                     path: self.dirs.approvals_file(),
                     connections: self.dirs.connections_file(),
+                    settings: self.dirs.settings_file(),
                 }));
             self.take_answered();
         }
@@ -147,15 +181,24 @@ impl App {
         &mut self,
         asked: u64,
         connections: Option<Vec<SavedConnection>>,
+        settings: Option<String>,
         loaded: Loaded,
     ) {
         let Some((_, since)) = self.beside.reading.take_if(|(id, _)| *id == asked) else {
             return;
         };
         // Written here meanwhile: what was read may be older.
-        if since || self.approvals.writing() || !self.beside.files.is_empty() {
+        if since
+            || self.approvals.writing()
+            || !self.beside.files.is_empty()
+            || self.beside.lowers.is_some()
+        {
             self.beside.reread = true;
             return;
+        }
+        if let Some(text) = settings {
+            let own = false;
+            self.apply_event(Event::SettingsFile { text, own });
         }
         let before = self.served();
         if let Some(connections) = connections
@@ -182,6 +225,44 @@ impl App {
                 self.say_moved();
             }
         }
+    }
+
+    /// What the person took away here is written, or is kept beside the
+    /// record until it can be. What they gave since goes now.
+    pub(crate) fn lowered_here(&mut self, asked: u64, kept: Kept, loaded: Loaded) {
+        if self.beside.lowers != Some(asked) {
+            return;
+        }
+        self.beside.lowers = None;
+        if let Some((_, since)) = &mut self.beside.reading {
+            *since = true;
+        }
+        if kept == Kept::Nowhere {
+            self.say_service(msgid(
+                "Could not save the change to programmatic access. What was taken away is off; what was given is not, until it is saved.",
+            ));
+        }
+        let before = self.served();
+        let lowered = std::mem::take(&mut self.beside.lowered);
+        let expected = self.approvals.record.clone();
+        self.approvals.take_shared(loaded);
+        // Taken away since, and not written yet.
+        let since: Vec<_> = self
+            .beside
+            .lowering
+            .iter()
+            .chain(&lowered)
+            .cloned()
+            .collect();
+        self.approvals.record = self.approvals.record.lowered_by(&since);
+        // What was given meanwhile was given over what this window knew.
+        // Another changed something else: it is not laid over that.
+        if !same(&expected, &self.approvals.record) && self.approvals.gives() {
+            self.approvals_moved();
+        }
+        self.check_agents();
+        self.beside.lowered = lowered;
+        self.served_changed(before);
     }
 
     /// An approval found the record changed. Beside a service that is most

@@ -28,6 +28,7 @@ pub mod attach;
 pub mod export;
 mod history;
 pub mod library;
+mod over;
 mod proposals;
 mod redis;
 mod stored;
@@ -445,6 +446,17 @@ pub enum StateFile {
     KnownHosts(HostKeys),
     /// The settings file's text, as the app made it.
     Settings(String),
+    /// [`Self::Settings`] and [`Self::Connections`] where another Tabletist
+    /// may write them too: what changed from `base`, which is what the app
+    /// last knew the file to hold ([`over`]).
+    SettingsOver {
+        base: String,
+        text: String,
+    },
+    ConnectionsOver {
+        base: Vec<crate::connections::SavedConnection>,
+        connections: SavedConnections,
+    },
     Labels(crate::labels::Labels),
     /// What agents may do, as the app last showed it.
     AgentsShown(crate::agents_shown::Shown),
@@ -472,8 +484,54 @@ pub enum StateFile {
 }
 
 impl StateFile {
-    fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+    /// This, to be written in the place of `earlier`, which never was: the
+    /// changes of both, from what the file held before either.
+    pub fn instead_of(self, earlier: Option<Self>) -> Self {
+        match (self, earlier) {
+            (Self::SettingsOver { text, .. }, Some(Self::SettingsOver { base, .. })) => {
+                Self::SettingsOver { base, text }
+            }
+            (
+                Self::ConnectionsOver { connections, .. },
+                Some(Self::ConnectionsOver { base, .. }),
+            ) => Self::ConnectionsOver { base, connections },
+            (Self::SettingsOver { text, .. }, Some(Self::Settings(_))) => Self::Settings(text),
+            (Self::ConnectionsOver { connections, .. }, Some(Self::Connections(_))) => {
+                Self::Connections(connections)
+            }
+            (file, _) => file,
+        }
+    }
+
+    /// Writes it to `path`. Something of it that gave way to another's
+    /// change is an error, with the rest written.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        match self.write_over(path)? {
+            Some((_, Some(gave_way))) => Err(std::io::Error::other(gave_way)),
+            Some((_, None)) => Ok(()),
+            None => self.write(path),
+        }
+    }
+
+    /// Writes what is written over another's changes; `None` for any other
+    /// file.
+    fn write_over(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<Option<(over::Written, Option<&'static str>)>> {
         match self {
+            Self::SettingsOver { base, text } => over::save_settings(path, base, text).map(Some),
+            Self::ConnectionsOver { base, connections } => {
+                over::save_connections(path, base, connections).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn write(&self, path: &std::path::Path) -> std::io::Result<()> {
+        match self {
+            // Written by `write_over`.
+            Self::SettingsOver { .. } | Self::ConnectionsOver { .. } => Ok(()),
             Self::Connections(connections) => connections.save(path),
             Self::LastUsed(times) => crate::util::save_json(path, times),
             Self::ConnectionsMoved => {
@@ -1771,7 +1829,10 @@ impl Saves {
         use std::collections::hash_map::Entry;
         match lock(&self.pending).entry(path.clone()) {
             // The running writer picks it up after its current write.
-            Entry::Occupied(mut next) => *next.get_mut() = Some(file),
+            Entry::Occupied(mut next) => {
+                let earlier = next.get_mut().take();
+                *next.get_mut() = Some(file.instead_of(earlier));
+            }
             Entry::Vacant(slot) => {
                 slot.insert(Some(file));
                 let saves = self.clone();
@@ -1806,6 +1867,9 @@ impl Saves {
                     *written = result.is_ok().then(|| text.clone());
                     result
                 }
+                StateFile::SettingsOver { .. } | StateFile::ConnectionsOver { .. } => {
+                    self.write_over(&file, path, outbox)
+                }
                 _ => file.save(path),
             }
             .map_err(|error| error.to_string());
@@ -1820,13 +1884,48 @@ impl Saves {
         self.idle.notify_waiters();
     }
 
+    /// Writes a file over what another may have made of it, and tells the
+    /// app what it holds where that is not what it asked for.
+    fn write_over(&self, file: &StateFile, path: &Path, outbox: &Outbox) -> std::io::Result<()> {
+        let mut settings =
+            matches!(file, StateFile::SettingsOver { .. }).then(|| lock(&self.settings_written));
+        let result = file.write_over(path);
+        let text = match (&result, file) {
+            (Ok(Some((over::Written::AsAsked, _))), StateFile::SettingsOver { text, .. }) => {
+                Some(text.clone())
+            }
+            _ => None,
+        };
+        if let Some(written) = &mut settings {
+            **written = text;
+        }
+        drop(settings);
+        let Some((written, gave_way)) = result? else {
+            return Ok(());
+        };
+        match written {
+            over::Written::AsAsked => {}
+            over::Written::Settings(text) => {
+                outbox.emit(Event::SettingsFile { text, own: false });
+            }
+            over::Written::Connections => {
+                #[cfg(any(unix, windows))]
+                outbox.emit(Event::Agents(AgentsEvent::ServiceSaid(
+                    ServiceSaid::FilesChanged,
+                )));
+            }
+        }
+        gave_way.map_or(Ok(()), |said| Err(std::io::Error::other(said)))
+    }
+
     /// Writes `file` to `path` here, and comes back once it is there or
     /// failed, which is said as for any save. Blocks.
     fn save_now(&self, path: PathBuf, file: StateFile, outbox: &Outbox) {
         use std::collections::hash_map::Entry;
         let runs = match lock(&self.pending).entry(path.clone()) {
             Entry::Occupied(mut next) => {
-                *next.get_mut() = Some(file);
+                let earlier = next.get_mut().take();
+                *next.get_mut() = Some(file.instead_of(earlier));
                 true
             }
             Entry::Vacant(slot) => {

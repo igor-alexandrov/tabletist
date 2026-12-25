@@ -64,8 +64,10 @@ fn frame(app: &mut App) {
     for command in std::mem::take(&mut app.backend.sent) {
         if let Command::Save { path, file } = &command {
             match file {
-                StateFile::Settings(text) => std::fs::write(path, text).unwrap(),
-                StateFile::Connections(saved) => saved.save(path).unwrap(),
+                StateFile::Settings(_)
+                | StateFile::SettingsOver { .. }
+                | StateFile::Connections(_)
+                | StateFile::ConnectionsOver { .. } => file.save(path).unwrap(),
                 _ => {}
             }
         }
@@ -152,24 +154,20 @@ fn a_grant_goes_with_the_files_that_ask_for_it() {
     assert!(app.agents_held.is_empty(), "{:?}", app.agents_held);
 }
 
-/// The service takes it off the record: a second writer would have each
-/// find the other's anchor.
+/// Said to the service, and written here all the same: whoever holds the
+/// other end of the link, what the person took away is off the record.
 #[test]
-fn what_is_taken_away_is_said_to_the_service_and_not_written_here() {
+fn what_is_taken_away_lasts_whoever_the_service_is() {
     let dir = tempfile::tempdir().unwrap();
     let anchor = MemoryAnchor::default();
     let mut app = attached(dir.path(), &anchor);
     let id = shop(&mut app);
     app.backend.sent.clear();
-    let before = std::fs::read(app.dirs.approvals_file()).unwrap();
     app.set_agent_access(&id, AgentAccess::Off);
     frame(&mut app);
     assert!(!standing::granted(&app.approvals.record, &id));
-    assert_eq!(
-        std::fs::read(app.dirs.approvals_file()).unwrap(),
-        before,
-        "the record is the service's to lower"
-    );
+    // Nobody but this window has written the record.
+    assert!(!standing::granted(&record(&app, &anchor), &id));
     assert_eq!(
         on_disk(&app).get(&id).unwrap().agents.access,
         AgentAccess::Off
@@ -381,4 +379,107 @@ fn a_quit_leaves_no_file_unwritten() {
         Command::Stored(StoredCommand::Approve { files, .. }) => !files.is_empty(),
         _ => false,
     }));
+}
+
+/// A window that has not heard yet that another turned something off saves
+/// what it changed itself, and nothing it remembers.
+#[test]
+fn an_older_window_does_not_put_back_what_another_took_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut one = attached(dir.path(), &anchor);
+    let id = shop(&mut one);
+    let mut older = attached(dir.path(), &anchor);
+    frame(&mut older);
+    assert_eq!(
+        older.connections.get(&id).unwrap().agents.access,
+        AgentAccess::Read
+    );
+    one.set_agent_access(&id, AgentAccess::Off);
+    one.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+    frame(&mut one);
+    frame(&mut one);
+    // The older one renames the connection and changes the page's size.
+    let mut saved = older.connections.get(&id).unwrap().clone();
+    saved.name = "Renamed".into();
+    older.connections.upsert(saved);
+    older.save_connections();
+    older.change_settings(|settings| settings.page_size = 777);
+    for _ in 0..3 {
+        frame(&mut older);
+    }
+    let disk = on_disk(&older);
+    let saved = disk.get(&id).unwrap();
+    assert_eq!(saved.name, "Renamed");
+    assert_eq!(saved.agents.access, AgentAccess::Off);
+    let settings = Settings::load(&older.dirs).into_parts().0;
+    assert_eq!((settings.mcp_enabled, settings.page_size), (false, 777));
+    let now = record(&older, &anchor);
+    assert!(!now.server);
+    assert!(!standing::granted(&now, &id));
+    // And once it reads again it has it all.
+    let changed = AgentsEvent::ServiceSaid(ServiceSaid::FilesChanged);
+    tell(&mut older, changed);
+    for _ in 0..3 {
+        frame(&mut older);
+    }
+    assert!(!older.settings.mcp_enabled);
+    assert_eq!(older.settings.page_size, 777);
+    assert_eq!(
+        older.connections.get(&id).unwrap().agents.access,
+        AgentAccess::Off
+    );
+}
+
+/// Off and on again before the first is written: what was given last
+/// lands last, and stays.
+#[test]
+fn what_is_given_after_it_was_taken_away_lasts() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    let id = shop(&mut app);
+    app.set_agent_access(&id, AgentAccess::Off);
+    app.set_agent_access(&id, AgentAccess::Read);
+    for _ in 0..4 {
+        frame(&mut app);
+    }
+    assert!(standing::granted(&record(&app, &anchor), &id));
+    assert_eq!(
+        on_disk(&app).get(&id).unwrap().agents.access,
+        AgentAccess::Read
+    );
+    assert_eq!(app.notice, None);
+}
+
+/// The keyring answers late: nothing given meanwhile overtakes what was
+/// taken away.
+#[test]
+fn a_grant_waits_for_what_was_taken_away_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    let id = shop(&mut app);
+    app.backend.anchor = None;
+    app.set_agent_access(&id, AgentAccess::Off);
+    frame(&mut app);
+    app.set_agent_access(&id, AgentAccess::Read);
+    frame(&mut app);
+    let kinds = |app: &App| -> Vec<&'static str> {
+        let sent = app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Stored(StoredCommand::Lower { .. }) => Some("lower"),
+            Command::Stored(StoredCommand::Approve { .. }) => Some("approve"),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(kinds(&app), ["lower"]);
+    for _ in 0..4 {
+        for event in app.backend.answer_stored(&mut anchor) {
+            app.apply_event(event);
+        }
+        frame(&mut app);
+    }
+    assert!(standing::granted(&record(&app, &anchor), &id));
 }
