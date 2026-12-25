@@ -442,6 +442,21 @@ fn a_profile_out_of_its_schema_is_refused_whole() {
             good.replace("allowed_uids = [1000]\n", ""),
             "allowed_uids is missing",
         ),
+        // Windows' users, beside this system's and in their place.
+        (
+            good.replace(
+                "[audit]",
+                "allowed_sids = [\"S-1-5-21-1-2-3-1007\"]\n[audit]",
+            ),
+            "allowed_sids names users of Windows",
+        ),
+        (
+            good.replace(
+                "allowed_uids = [1000]",
+                "allowed_sids = [\"S-1-5-21-1-2-3-1007\"]",
+            ),
+            "allowed_sids names users of Windows",
+        ),
         (good.replace("days = 30", "days = 0"), "audit.days"),
         (
             good.replace("engine = \"sqlite\"", "engine = \"files\""),

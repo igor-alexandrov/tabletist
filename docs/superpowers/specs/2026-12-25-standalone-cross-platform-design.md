@@ -83,13 +83,16 @@ standalone/trust.rs           Kind, Untrusted, Trusted, Found, bounds, normal(),
 standalone/trust/linux.rs     today's walk, moved whole
 standalone/trust/macos.rs
 standalone/trust/windows.rs   opens, pins, identity
-standalone/trust/acl.rs       pure rules over plain data; compiled and tested on every system
+standalone/acl.rs             pure rules over plain data; compiled and tested on every system
+standalone/sid.rs             a SID as bytes and text, and which a profile may name
+standalone/audit.rs           the log's rules in common; its file operations in audit/<system>.rs
 ```
 
 `Trust` keeps its methods (`system`, `read`, `look`, `find`,
-`absent_beside`, `folder_at`, and `under` for tests). `Found::id` becomes an
-opaque `FileId`: device and inode, or volume serial number and file index. A
-new `Workload` holds who is asking, a uid or a SID.
+`absent_beside`, `folder_at`, and `under` for tests). `Found::id` stays a
+pair of numbers: device and inode, or volume serial number and file index.
+Who is asking is one type on each system, a uid or a SID, so that no code
+holds the other system's kind.
 
 The ACL *rules* are ordinary functions over plain values: an owner, a list
 of entries, a role. Linux tests can therefore run every rule with every
@@ -150,6 +153,23 @@ root can change what the path names. The child's identity is compared before
 and after, as a second check. The induction begins at `/`, which the system
 owns.
 
+**System folders administrators may write.** A stock macOS may give the
+`admin` group write access to `/Library/Application Support` (to be read on
+the CI runners). For that one folder, named in the code, the group's write
+bit is let by, and only for group 80: others' write bit, any other group and
+any writing ACL entry are still refused. Members of `admin` are the
+computer's administrators, so this trusts nobody new, but one of them could
+rename our folder without `sudo`. So **a workload whose groups include 80 is
+refused**, as an elevated one is on Windows. Every folder from `Tabletist`
+down is root's alone.
+
+**The audit folder's files.** The induction above ends at the workload's own
+folder, whose content the workload can change. No ACL is read by path below
+it. The folder's own ACL is read by path, which is sound since its parent is
+root's; it must have no allow entry at all, inherited ones included, so
+nothing made in it starts with one. The files are checked by descriptor:
+owner, mode 0600, one link.
+
 **Limits.** The walk cannot see a mount root places later; root is trusted.
 Someone who can disable System Integrity Protection or use `sudo` is an
 administrator.
@@ -183,7 +203,8 @@ followed (R6). Then, all read from that handle:
 | The drive's root, `ProgramData`, and any ancestor above a snapshot, up to its own folder | `DELETE`, `FILE_DELETE_CHILD`, `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE`, `GENERIC_ALL` |
 | `Tabletist`, `Standalone` and all below; the folder that holds a snapshot; every file | those, and `FILE_WRITE_DATA`/`ADD_FILE`, `FILE_APPEND_DATA`/`ADD_SUBDIRECTORY`, `FILE_WRITE_EA`, `FILE_WRITE_ATTRIBUTES` |
 | A password file | those, and `FILE_READ_DATA`, `GENERIC_READ`, except for a SID in the profile's `allowed_sids` |
-| The workload's audit folder | as `Standalone`, except for that one SID |
+| The workload's audit folder | everything; the workload itself may list it and make files, and may not hold `DELETE`, `FILE_DELETE_CHILD`, `ADD_SUBDIRECTORY`, `WRITE_DAC` or `WRITE_OWNER` on it |
+| A file of its log | everything, except for the workload, which owns it |
 
 **Why the first row is weaker.** By default, ordinary users may create
 folders at the root of the system drive and files in `ProgramData` (assumed;
@@ -206,6 +227,9 @@ mapped to it (R9), so reading each object's DACL covers them. Entries with
 `INHERIT_ONLY_ACE` are skipped. A new folder under `ProgramData` inherits
 the right of ordinary users to add files (assumed), so a folder made with
 plain `mkdir` is refused, with a message that names the recipe.
+
+The table is read from the safe side: the code lists the harmless rights of
+each role, and any other bit refuses, known or not.
 
 **Entry types.** Plain allow and deny entries are understood. Every other
 type (object, callback, compound, or one yet to be invented) refuses the
@@ -323,7 +347,7 @@ out an unsafe adapter of our own, so each native call comes from a library:
 | Windows system drive, volume | `winsafe`: `GetSystemDirectory`, `GetDriveType`, `GetVolumeInformation` | source read |
 
 `win-authorization-sys` returns an owned copy of the self-relative security
-descriptor, whose layout is specified (R13). `trust/acl.rs` parses those
+descriptor, whose layout is specified (R13). `acl.rs` parses those
 bytes in safe Rust, with every offset and length checked. That keeps the
 library to a single call, makes the unknown entry types of §4 visible to our
 code, and lets the parser be tested on Linux with hostile bytes.
@@ -359,7 +383,9 @@ own. The log keeps its schema, WAL mode and retry loop.
 - macOS: the last folder is the workload's, mode 0700, with no allow entry
   in its ACL. Files are 0600 with one link. The volume rules of §3 apply.
 - Windows: the last folder is owned by an administrator, and its protected
-  DACL gives the workload's SID modify rights that new files inherit. Files
+  DACL lets the workload's SID list it and make files, with an inherit-only
+  entry that gives it full rights to the files it makes. It cannot remove or
+  rename the folder itself, so it cannot put a link in its place. Files
   may be owned by that SID. No other SID may have any access. SQLite creates
   and deletes `-wal` and `-shm` there, so checks on those files share
   `DELETE` too and never block another process's close.
