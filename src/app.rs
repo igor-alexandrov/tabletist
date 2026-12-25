@@ -369,6 +369,9 @@ pub struct App {
     /// The agent server is the app's to start and stop
     /// ([`App::serve_agents`]): not in tests, nor in the demo.
     serves_agents: bool,
+    /// Whether the backend was last told to keep the values given to
+    /// published queries ([`App::keeps_values`]).
+    told_keeps_values: bool,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
     /// What agents may do as the approved record says it, in the form the
@@ -633,6 +636,7 @@ impl App {
             lookups: Vec::new(),
             closing: false,
             serves_agents: false,
+            told_keeps_values: false,
             agents: crate::model::AgentsState::default(),
             agents_shown,
             approvals: approvals::State::default(),
@@ -6750,6 +6754,27 @@ impl App {
             && self.managed.server_allowed()
     }
 
+    /// Whether the log keeps the values given to published queries: the
+    /// settings say so and the record approves it. Read from the record
+    /// alone, so what is held, or on its way to the disk, keeps none.
+    pub fn keeps_values(&self) -> bool {
+        self.approvals.loaded
+            && self.settings.mcp_keep_published_values
+            && self.approvals.record.keep_values
+    }
+
+    /// Tells the backend whether the log keeps published queries' values,
+    /// where that is not what it was last told: off until it is told
+    /// otherwise.
+    fn tell_keeps_values(&mut self) {
+        let keep = self.keeps_values();
+        if self.serves_agents && self.told_keeps_values != keep {
+            self.told_keeps_values = keep;
+            self.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(keep)));
+        }
+    }
+
     /// What agents may do on `saved` now: its access, or what was shown
     /// where a change made outside the app is held. A change of its masked
     /// columns held against a shown entry that does not read leaves it Off
@@ -6826,24 +6851,32 @@ impl App {
         }
         if !self.approvals.loaded {
             self.agents_held.clear();
+            self.tell_keeps_values();
             return;
         }
+        // Before anything else is served: what the owner turned off is
+        // closed from here on.
+        self.tell_keeps_values();
         // What was approved, as the checks below and what is served read it.
         self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
         let enabled = self.settings.mcp_enabled;
-        let (raised, _) = crate::approvals::standing::compare(
+        let (mut raised, _) = crate::approvals::standing::compare(
             &self.approvals.record,
             enabled,
             &self.connections.connections,
             &|saved| self.approval_now(saved),
         );
         // What the files lower, against the record with what is on its way.
-        let (_, lowered) = crate::approvals::standing::compare(
-            &self.pending_record(),
+        let pending = self.pending_record();
+        let (_, mut lowered) = crate::approvals::standing::compare(
+            &pending,
             enabled,
             &self.connections.connections,
             &|saved| self.approval_now(saved),
         );
+        let keep = self.settings.mcp_keep_published_values;
+        raised.extend(crate::approvals::standing::keep_values(&self.approvals.record, keep).0);
+        lowered.extend(crate::approvals::standing::keep_values(&pending, keep).1);
         if !raised.is_empty() && raised != self.agents_held {
             // Which connections, and to what, is the person's to read.
             log::warn!(
@@ -6911,6 +6944,10 @@ impl App {
         if kept.contains(&Raised::Server) {
             edits.push(crate::approvals::Edit::Server(true));
             approved.push(Raised::Server);
+        }
+        if kept.contains(&Raised::KeepValues) {
+            edits.push(crate::approvals::Edit::KeepValues(true));
+            approved.push(Raised::KeepValues);
         }
         let mut done: Vec<crate::connections::ConnectionId> = Vec::new();
         for raise in &kept {
@@ -6989,6 +7026,9 @@ impl App {
         if back.contains(&Raised::Server) {
             self.change_settings(|settings| settings.mcp_enabled = false);
         }
+        if back.contains(&Raised::KeepValues) {
+            self.change_settings(|settings| settings.mcp_keep_published_values = false);
+        }
         let mut changed = false;
         for raise in back {
             let Some(id) = raise.connection().cloned() else {
@@ -6996,7 +7036,7 @@ impl App {
             };
             if let Some(mut saved) = self.connections.get(&id).cloned() {
                 match raise {
-                    Raised::Server => {}
+                    Raised::Server | Raised::KeepValues => {}
                     Raised::Access { .. } => saved.agents.access = self.agents_shown.access_of(&id),
                     Raised::Tables { .. } => saved.agents.tables = self.agents_shown.tables_of(&id),
                     // What was shown that does not read cannot be written
@@ -7054,6 +7094,14 @@ impl App {
             OptionValue::AgentsOn(true) => {
                 self.turn_agents_on();
                 self.settings.mcp_enabled
+            }
+            // On in the file already, and held: turned on here, it is the
+            // person's own doing, which keeps it.
+            OptionValue::KeepPublishedValues(true) if self.settings.mcp_keep_published_values => {
+                if !self.keeps_values() {
+                    self.approve_raised(vec![crate::agents_shown::Raised::KeepValues]);
+                }
+                true
             }
             value => {
                 let value = value.for_look(&self.settings, self.look.terminal);
@@ -7283,7 +7331,8 @@ impl App {
             return;
         }
         // Off in the backend until it is told otherwise.
-        if self.settings.mcp_keep_published_values {
+        self.told_keeps_values = self.keeps_values();
+        if self.told_keeps_values {
             self.backend
                 .send(Command::Agents(AgentsCommand::KeepValues(true)));
         }
@@ -7406,9 +7455,13 @@ impl App {
         // Approved once the settings say so: what is approved is what the
         // files then say.
         let turned_on = !self.settings.mcp_enabled && settings.mcp_enabled;
+        let keeps = !self.settings.mcp_keep_published_values && settings.mcp_keep_published_values;
         self.apply_settings(settings);
         if turned_on {
             self.approve_raised(vec![crate::agents_shown::Raised::Server]);
+        }
+        if keeps {
+            self.approve_raised(vec![crate::agents_shown::Raised::KeepValues]);
         }
         self.save_settings();
         self.record_changed_undo(kept);
@@ -7604,13 +7657,6 @@ impl App {
         self.check_agents();
         self.forget_cli_test(was_on);
         if self.serves_agents {
-            // Before a start, and while it runs: what the owner turns off
-            // is closed from here on.
-            let keep = self.settings.mcp_keep_published_values;
-            if old.mcp_keep_published_values != keep {
-                self.backend
-                    .send(Command::Agents(AgentsCommand::KeepValues(keep)));
-            }
             match (was_on, self.agents_on()) {
                 (false, true) => self.start_agents(),
                 (true, false) => self.backend.send(Command::Agents(AgentsCommand::Stop)),

@@ -460,6 +460,10 @@ fn the_terminal_agents_rows_are_described_by_their_hints() {
             (OptionId::AgentsOn, Some("while tabletist is open")),
             // No connection window is open: nothing to show the log in.
             (OptionId::LogDays, Some("on this computer")),
+            (
+                OptionId::KeepPublishedValues,
+                Some("encrypted, as long as the call"),
+            ),
             (OptionId::AgentsNotify, Some("a desktop notification")),
         ],
     );

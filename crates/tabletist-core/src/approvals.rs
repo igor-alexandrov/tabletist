@@ -424,6 +424,13 @@ pub struct Record {
     /// is none, so a record without proposals is written as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub proposals: BTreeMap<String, ProposeGrant>,
+    /// Whether the log may keep the values given to published queries
+    /// (`mcp.keep_published_values`). Left out where it may not, so a
+    /// record without it is written as before. It takes no version of its
+    /// own: an app that does not know it refuses the record as one that
+    /// does not read, approves nothing of it and holds everything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_values: bool,
 }
 
 impl Default for Record {
@@ -447,6 +454,8 @@ pub enum Unreadable {
 pub enum Edit {
     /// The service on or off.
     Server(bool),
+    /// Whether the log may keep the values given to published queries.
+    KeepValues(bool),
     /// A connection's grant, as the person saw it.
     Grant {
         connection: String,
@@ -497,6 +506,7 @@ pub enum Edit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Touches {
     Server,
+    KeepValues,
     /// A connection's grant: granted, lowered or forgotten.
     Connection(String),
     /// A query's publication.
@@ -514,6 +524,7 @@ impl Edit {
     pub fn touches(&self) -> Touches {
         match self {
             Self::Server(_) => Touches::Server,
+            Self::KeepValues(_) => Touches::KeepValues,
             Self::Grant { connection, .. }
             | Self::Lower { connection, .. }
             | Self::Forget { connection } => Touches::Connection(connection.clone()),
@@ -540,7 +551,7 @@ impl Edit {
     /// reaches the disk.
     pub fn lowers(&self) -> bool {
         match self {
-            Self::Server(on) => !on,
+            Self::Server(on) | Self::KeepValues(on) => !on,
             Self::Ask { target, .. } => target.is_none(),
             Self::Lower { .. }
             | Self::Forget { .. }
@@ -588,6 +599,7 @@ impl Record {
             descriptions: Vec::new(),
             next_revision: BTreeMap::new(),
             proposals: BTreeMap::new(),
+            keep_values: false,
         }
     }
 
@@ -783,6 +795,7 @@ impl Record {
     fn edit(&mut self, edit: &Edit, now_ms: i64) -> Result<(), EditError> {
         match edit {
             Edit::Server(on) => self.server = *on,
+            Edit::KeepValues(on) => self.keep_values = *on,
             Edit::Grant {
                 connection,
                 granted,

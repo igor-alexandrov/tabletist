@@ -21,11 +21,13 @@ impl App {
     }
 
     /// The settings as the Changed pane compares them: the agents' server
-    /// switch as the app has it, as its control shows it. A turn-on in the
-    /// file that the app holds leaves it Off.
+    /// switch, and whether published queries' values are kept, as the app
+    /// has them, as their controls show them. A turn-on in the file that
+    /// the app holds leaves each Off.
     pub(crate) fn changed_settings(&self) -> crate::settings::Settings {
         let mut settings = self.settings.clone();
         settings.mcp_enabled = self.agents_on();
+        settings.mcp_keep_published_values = self.keeps_values();
         settings
     }
 

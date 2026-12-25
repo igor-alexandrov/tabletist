@@ -5365,7 +5365,11 @@ impl SettingsPane {
             Self::Changed | Self::Keyboard => &[],
             // The key and the model are no options: a reset leaves them.
             Self::Assistant => &OptionId::ASSISTANT,
-            Self::Agents => &[OptionId::LogDays, OptionId::AgentsNotify],
+            Self::Agents => &[
+                OptionId::LogDays,
+                OptionId::KeepPublishedValues,
+                OptionId::AgentsNotify,
+            ],
             Self::Updates => &OptionId::UPDATES,
         }
     }
@@ -5431,6 +5435,7 @@ impl SettingsPane {
                 SettingsRow::AgentsAccess,
                 SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
+                SettingsRow::Option(OptionId::KeepPublishedValues),
                 SettingsRow::Option(OptionId::AgentsNotify),
             ],
             // The status over it is no row: its keys are the pane's.

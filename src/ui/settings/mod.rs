@@ -54,6 +54,7 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::IdleDisconnect => msgid("Disconnect when idle"),
         OptionId::AgentsOn => msgid("Allow programmatic access"),
         OptionId::LogDays => msgid("Keep the activity log"),
+        OptionId::KeepPublishedValues => msgid("Keep published queries' values"),
         OptionId::AgentsNotify => msgid("Notify when an agent connects"),
         OptionId::Look => msgid("Interface"),
         OptionId::Theme => msgid("Theme"),
@@ -139,6 +140,7 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         | OptionId::IdleDisconnect
         | OptionId::AgentsOn
         | OptionId::LogDays
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Look
         | OptionId::Theme
@@ -187,6 +189,9 @@ pub(super) fn small_print(option: OptionId) -> Option<Msgid> {
         OptionId::DatePicker => Some(msgid("Under date and time fields; typing always works")),
         OptionId::LogDays => Some(msgid(
             "Every call and its SQL, never the rows. On this computer only",
+        )),
+        OptionId::KeepPublishedValues => Some(msgid(
+            "Encrypted, for as long as the log keeps the call. While off, none is kept, and none kept before is used",
         )),
         OptionId::Tz => Some(msgid(
             "Values are shown in this zone and sent with their offset",
@@ -446,6 +451,7 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
             | OptionValue::ConfirmCloseEdits(true)
             | OptionValue::AgentsOn(true)
             | OptionValue::AiEnabled(true)
+            | OptionValue::KeepPublishedValues(true)
             | OptionValue::AgentsNotify(true)
             | OptionValue::Zebra(Some(true))
             | OptionValue::ColumnTypes(true)
@@ -459,19 +465,21 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
 
 /// The settings as the window shows them: the server's switch as it is in
 /// force, off where a change made outside the app that turned it on is
-/// held, the grouping of numbers as the look has it where it is not set,
+/// held, and so whether published queries' values are kept, the grouping
+/// of numbers as the look has it where it is not set,
 /// the stripes and the font's size as the look draws them while they are
 /// not set, the look as it is drawn, and the theme as the look reads it:
 /// a value of the other looks' is the desktop followed.
 pub(super) fn shown(app: &App) -> Settings {
     let mut settings = shown_in(&app.settings, &app.look);
     settings.mcp_enabled = app.agents_on();
+    settings.mcp_keep_published_values = app.keeps_values();
     settings
 }
 
 /// Returns `settings` as `look` shows them. It follows the rules of
-/// [`shown`], except for the agents' server switch, which only the app
-/// knows. Each value that follows the look is settled to the look's value,
+/// [`shown`], except for the agents' server switch and whether published
+/// queries' values are kept, which only the app knows. Each value that follows the look is settled to the look's value,
 /// as Settings › Changed compares them (see [`Settings::seen_in`]). The
 /// look is the one drawn, because the Interface row's control shows that
 /// one.
@@ -781,6 +789,10 @@ pub(super) fn choices(
         OptionId::AiProvider => vec![
             (Word(msgid("previous")), settings.stepped(option, false)),
             (Word(msgid("next")), settings.stepped(option, true)),
+        ],
+        OptionId::KeepPublishedValues => vec![
+            (Word(msgid("off")), OptionValue::KeepPublishedValues(false)),
+            (Word(msgid("on")), OptionValue::KeepPublishedValues(true)),
         ],
         OptionId::AgentsNotify => vec![
             (Word(msgid("off")), OptionValue::AgentsNotify(false)),

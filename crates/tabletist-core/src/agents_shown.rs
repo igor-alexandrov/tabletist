@@ -57,6 +57,8 @@ pub enum ShownTables {
 pub enum Raised {
     /// The agent server was turned on.
     Server,
+    /// The log was let keep the values given to published queries.
+    KeepValues,
     /// A connection's access went up to `to`.
     Access { id: ConnectionId, to: AgentAccess },
     /// A connection hides less: `to`.
@@ -78,10 +80,10 @@ pub enum Raised {
 }
 
 impl Raised {
-    /// The connection it is of; `None` for the server.
+    /// The connection it is of; `None` for the server and the log.
     pub fn connection(&self) -> Option<&ConnectionId> {
         match self {
-            Self::Server => None,
+            Self::Server | Self::KeepValues => None,
             Self::Access { id, .. }
             | Self::Tables { id, .. }
             | Self::Masked { id, .. }
@@ -277,7 +279,7 @@ impl Shown {
                 Raised::Tables { id, to } => self.set_tables(id, to),
                 Raised::Masked { id, to } => self.set_masked(id, to),
                 // Not kept here: the approvals hold them.
-                Raised::Target { .. } | Raised::Limits { .. } => {}
+                Raised::KeepValues | Raised::Target { .. } | Raised::Limits { .. } => {}
             }
         }
     }

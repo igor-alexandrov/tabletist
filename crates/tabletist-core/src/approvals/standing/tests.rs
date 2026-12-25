@@ -302,6 +302,7 @@ fn proposal_edits(edits: &[Edit]) -> Vec<&Edit> {
         .filter(|edit| match edit {
             Edit::Propose { .. } | Edit::Unpropose { .. } | Edit::NarrowPropose { .. } => true,
             Edit::Server(_)
+            | Edit::KeepValues(_)
             | Edit::Grant { .. }
             | Edit::Lower { .. }
             | Edit::Forget { .. }
@@ -416,4 +417,42 @@ fn keeping_a_new_target_or_new_tables_never_keeps_proposals() {
         )
         .unwrap();
     assert_eq!(kept.proposals, record.proposals);
+}
+
+#[test]
+fn keeping_published_values_is_held_until_approved_and_taken_away_at_once() {
+    let record = Record::empty();
+    assert_eq!(keep_values(&record, false), (None, None));
+    assert_eq!(keep_values(&record, true), (Some(Raised::KeepValues), None));
+    let kept = record.apply(&[Edit::KeepValues(true)], 1).unwrap();
+    assert_eq!(keep_values(&kept, true), (None, None));
+    let (raised, edit) = keep_values(&kept, false);
+    assert_eq!(raised, None);
+    // In force as it is taken, whether or not it reaches the disk; asked
+    // for again after, it is held again.
+    let lowered = kept.lowered(&[edit.unwrap()]);
+    assert!(!lowered.keep_values);
+    assert_eq!(keep_values(&lowered, true).0, Some(Raised::KeepValues));
+}
+
+/// A record of before the setting approves none of it, and one without it
+/// is written byte for byte as it was. One that has it is of the same
+/// version, with a field an earlier app does not know: every struct of the
+/// record denies those, so that app reads nothing of it.
+#[test]
+fn an_older_record_keeps_no_values_and_is_written_as_it_was() {
+    let record = approved(&shop());
+    let bytes = record.write().unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(!text.contains("keep_values"), "{text}");
+    assert!(!Record::read(&bytes).unwrap().keep_values);
+    let kept = record.apply(&[Edit::KeepValues(true)], 1).unwrap();
+    let written = kept.write().unwrap();
+    assert_eq!(Record::read(&written).unwrap(), kept);
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.contains("\"keep_values\": true"), "{text}");
+    let unknown = text.replace("\"keep_values\"", "\"kept_by_a_later_app\"");
+    assert!(Record::read(unknown.as_bytes()).is_err());
+    let back = kept.apply(&[Edit::KeepValues(false)], 2).unwrap();
+    assert_eq!(back.write().unwrap(), bytes);
 }

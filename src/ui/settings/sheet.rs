@@ -1161,6 +1161,7 @@ fn control_height(option: OptionId, look: &Look) -> f32 {
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
         | OptionId::AiEnabled
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes => SWITCH,
@@ -1393,6 +1394,7 @@ pub(super) fn control(
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
         | OptionId::AiEnabled
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -2108,6 +2110,7 @@ fn hint(ui: &Ui, at: egui::Pos2, right: f32, option: OptionId, settings: &Settin
         | OptionId::IdleDisconnect
         | OptionId::AgentsOn
         | OptionId::LogDays
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Font
         | OptionId::FontSize

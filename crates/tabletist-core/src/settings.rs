@@ -1325,6 +1325,9 @@ pub enum OptionId {
     AgentsOn,
     /// How long the log of agents' calls keeps one: `mcp.log_days`.
     LogDays,
+    /// Whether the log keeps the values given to published queries,
+    /// encrypted: `mcp.keep_published_values`.
+    KeepPublishedValues,
     /// Whether a new agent is told of: `mcp.notify`.
     AgentsNotify,
     /// The classic look or the Omarchy experience: `appearance.look`.
@@ -1377,7 +1380,7 @@ impl OptionId {
     /// Every option, the General pane's, the Appearance pane's, the Editor
     /// pane's, the AI assistant pane's, the Agents pane's and then the
     /// Updates pane's.
-    pub const ALL: [OptionId; 43] = [
+    pub const ALL: [OptionId; 44] = [
         Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
@@ -1419,6 +1422,7 @@ impl OptionId {
         Self::AiProvider,
         Self::AgentsOn,
         Self::LogDays,
+        Self::KeepPublishedValues,
         Self::AgentsNotify,
         Self::UpdatesCheck,
     ];
@@ -1541,7 +1545,12 @@ impl OptionId {
     /// its model are rows of their own, not options.
     pub const ASSISTANT: [OptionId; 2] = [Self::AiEnabled, Self::AiProvider];
     /// The Agents pane's, in the order it has them.
-    pub const AGENTS: [OptionId; 3] = [Self::AgentsOn, Self::LogDays, Self::AgentsNotify];
+    pub const AGENTS: [OptionId; 4] = [
+        Self::AgentsOn,
+        Self::LogDays,
+        Self::KeepPublishedValues,
+        Self::AgentsNotify,
+    ];
     /// The Updates pane's. The version to skip has no row: its card's
     /// Skip this version sets it.
     pub const UPDATES: [OptionId; 1] = [Self::UpdatesCheck];
@@ -1563,6 +1572,7 @@ impl OptionId {
             Self::IdleDisconnect => Key::IdleDisconnect,
             Self::AgentsOn => Key::McpEnabled,
             Self::LogDays => Key::McpLogDays,
+            Self::KeepPublishedValues => Key::McpKeepPublishedValues,
             Self::AgentsNotify => Key::McpNotify,
             Self::Look => Key::Look,
             Self::Theme => Key::Theme,
@@ -1619,6 +1629,7 @@ pub enum OptionValue {
     IdleDisconnect(Idle),
     AgentsOn(bool),
     LogDays(u32),
+    KeepPublishedValues(bool),
     AgentsNotify(bool),
     /// `None` is the OS's own look.
     Look(Option<LookChoice>),
@@ -1708,6 +1719,7 @@ impl OptionValue {
             Self::IdleDisconnect(_) => OptionId::IdleDisconnect,
             Self::AgentsOn(_) => OptionId::AgentsOn,
             Self::LogDays(_) => OptionId::LogDays,
+            Self::KeepPublishedValues(_) => OptionId::KeepPublishedValues,
             Self::AgentsNotify(_) => OptionId::AgentsNotify,
             Self::Look(_) => OptionId::Look,
             Self::Theme(_) => OptionId::Theme,
@@ -1757,6 +1769,7 @@ impl OptionValue {
             Self::IdleDisconnect(choice) => settings.idle_disconnect = choice,
             Self::AgentsOn(on) => settings.mcp_enabled = on,
             Self::LogDays(days) => settings.mcp_log_days = days,
+            Self::KeepPublishedValues(on) => settings.mcp_keep_published_values = on,
             Self::AgentsNotify(on) => settings.mcp_notify = on,
             Self::Look(choice) => settings.look = choice,
             Self::Theme(choice) => {
@@ -2509,6 +2522,9 @@ impl Settings {
             OptionId::IdleDisconnect => OptionValue::IdleDisconnect(self.idle_disconnect),
             OptionId::AgentsOn => OptionValue::AgentsOn(self.mcp_enabled),
             OptionId::LogDays => OptionValue::LogDays(self.mcp_log_days),
+            OptionId::KeepPublishedValues => {
+                OptionValue::KeepPublishedValues(self.mcp_keep_published_values)
+            }
             OptionId::AgentsNotify => OptionValue::AgentsNotify(self.mcp_notify),
             OptionId::Look => OptionValue::Look(self.look),
             OptionId::Theme => OptionValue::Theme(self.theme.choice()),
@@ -2629,6 +2645,7 @@ impl Settings {
                 };
                 OptionValue::LogDays(next.unwrap_or(days))
             }
+            OptionId::KeepPublishedValues => OptionValue::KeepPublishedValues(forward),
             OptionId::AgentsNotify => OptionValue::AgentsNotify(forward),
             // Classic at the left, Omarchy at the right.
             OptionId::Look => OptionValue::Look(Some(LookChoice::of(forward))),
@@ -2891,6 +2908,9 @@ impl Settings {
             OptionId::AgentsOn => Some(OptionValue::AgentsOn(!self.mcp_enabled)),
             OptionId::AiEnabled => Some(OptionValue::AiEnabled(!self.ai_enabled)),
             OptionId::LogDays => None,
+            OptionId::KeepPublishedValues => Some(OptionValue::KeepPublishedValues(
+                !self.mcp_keep_published_values,
+            )),
             OptionId::AgentsNotify => Some(OptionValue::AgentsNotify(!self.mcp_notify)),
             // Unset, it is flipped from classic: the window flips the
             // settings as it shows them, with the look drawn in.
@@ -5827,6 +5847,7 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
                 Key::AiProvider,
                 Key::McpEnabled,
                 Key::McpLogDays,
+                Key::McpKeepPublishedValues,
                 Key::McpNotify,
                 Key::UpdatesCheck,
             ]

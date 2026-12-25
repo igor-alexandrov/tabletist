@@ -1011,8 +1011,17 @@ fn agent_rows(
     );
     option_row(
         ui,
-        (6, OptionId::AgentsNotify),
+        (6, OptionId::KeepPublishedValues),
         on(6),
+        columns,
+        settings,
+        skin,
+        actions,
+    );
+    option_row(
+        ui,
+        (7, OptionId::AgentsNotify),
+        on(7),
         columns,
         settings,
         skin,
@@ -1215,6 +1224,9 @@ fn note(ui: &mut Ui, skin: &Skin) {
         ),
         msgid("reads run in a read-only transaction with each connection's limits"),
         msgid("no ddl, no multiple statements, no copy, no secrets sent"),
+        msgid(
+            "values given to published queries are kept only if you say so: encrypted, for as long as the log keeps the call; while off, none is kept, and none kept before is used",
+        ),
     ];
     let line = role.row_height(ui.ctx(), look.faces);
     // Each paragraph laid out at the band's width first: a long one (the
@@ -1392,6 +1404,7 @@ fn value_width(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> f
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
         | OptionId::AiEnabled
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1705,6 +1718,7 @@ pub(super) fn option_row(
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
         | OptionId::AiEnabled
+        | OptionId::KeepPublishedValues
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1947,6 +1961,7 @@ fn hint(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> Text {
                 &format!(" {}", skin.say(msgid("shows it"))),
                 palette.dim,
             ),
+        OptionId::KeepPublishedValues => dim(&skin.say(msgid("encrypted, as long as the call"))),
         OptionId::AgentsNotify => dim(&skin.say(msgid("a desktop notification"))),
         OptionId::Look => dim(&skin.say(msgid("classic is the system's own look"))),
         OptionId::Theme => theme_hint(skin),

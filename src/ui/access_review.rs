@@ -354,6 +354,9 @@ pub fn show(
     let mut actions = Vec::new();
     let rows = rows(held, saved, record, locale);
     let server = held.contains(&Raised::Server);
+    let values = held.contains(&Raised::KeepValues);
+    // Nothing programs get: what the log keeps alone.
+    let log_alone = values && held.len() == 1 && proposals.is_empty();
     let modal = widgets::modal(Id::unique("access-review"), &look, &palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), 560.0));
         let title = gettext(locale, "Review programmatic access");
@@ -363,6 +366,11 @@ pub fn show(
         let nothing = held.is_empty() && proposals.is_empty();
         let lead = if nothing {
             gettext(locale, "Nothing is waiting for your approval.")
+        } else if log_alone {
+            gettext(
+                locale,
+                "Tabletist's settings file has the log keep more than this computer approved. Until you keep it, the log keeps none of it.",
+            )
         } else {
             gettext(
                 locale,
@@ -376,6 +384,17 @@ pub fn show(
         ui.add_space(12.0);
         if server {
             let said = gettext(locale, "Programmatic access is turned on.");
+            Text::one(&look, widgets::body(&look), &said, palette.text)
+                .wrap(width)
+                .layout(ui.ctx())
+                .label(ui);
+            ui.add_space(8.0);
+        }
+        if values {
+            let said = gettext(
+                locale,
+                "The log keeps the values given to published queries, encrypted.",
+            );
             Text::one(&look, widgets::body(&look), &said, palette.text)
                 .wrap(width)
                 .layout(ui.ctx())
