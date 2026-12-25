@@ -13,6 +13,8 @@
 //! the same check, so the handshake's words are on the list too.
 
 pub mod bytes;
+mod capped;
+pub mod restricted;
 pub mod scope;
 
 use std::collections::BTreeSet;

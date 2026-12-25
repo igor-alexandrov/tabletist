@@ -1,0 +1,351 @@
+//! Against servers of a script's making: what a real one does not do.
+//! `tests/redis_restricted.rs` has the real one.
+
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+
+use super::super::capped::REPLY_LIMIT;
+use super::super::scope::Prefixes;
+use super::*;
+
+fn scope() -> Scope {
+    Scope::new(serde_json::from_str::<Prefixes>(r#"["app:"]"#).unwrap())
+}
+
+fn key() -> ScopedKey {
+    scope().admit(b"app:1".to_vec()).unwrap()
+}
+
+/// A reader signed in to a server that is the other end of a pipe.
+async fn reader() -> (Reader, DuplexStream) {
+    let (server, client) = tokio::io::duplex(64 * 1024);
+    let reader = Reader {
+        link: Some(Link::over(client).await.unwrap()),
+        opening: None,
+        scope: scope(),
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    (reader, server)
+}
+
+/// Answers each command with the next of `replies`, then hangs up; gives
+/// back everything it was sent.
+fn answer(mut server: DuplexStream, replies: Vec<Vec<u8>>) -> tokio::task::JoinHandle<Vec<u8>> {
+    tokio::spawn(async move {
+        let mut sent = Vec::new();
+        for reply in replies {
+            let mut part = vec![0; 4096];
+            match server.read(&mut part).await {
+                Ok(0) | Err(_) => return sent,
+                Ok(read) => sent.extend_from_slice(&part[..read]),
+            }
+            if server.write_all(&reply).await.is_err() {
+                return sent;
+            }
+        }
+        sent
+    })
+}
+
+fn replies(each: &[&str]) -> Vec<Vec<u8>> {
+    each.iter().map(|reply| reply.as_bytes().to_vec()).collect()
+}
+
+#[test]
+fn a_programs_commands_are_some_of_the_windows() {
+    for name in PROGRAM_READS {
+        assert!(super::super::READS.contains(&name), "{name}");
+    }
+    // The window's own list is as it was.
+    assert_eq!(super::super::READS.len(), 29);
+}
+
+#[tokio::test]
+async fn no_other_command_is_written() {
+    let (mut reader, mut server) = reader().await;
+    for args in [
+        &[b"GET".as_slice(), b"app:1"][..],
+        &[b"get", b"app:1"],
+        &[b"HGETALL", b"app:1"],
+        &[b"KEYS", b"*"],
+        &[b"SET", b"app:1", b"x"],
+        &[b"DEL", b"app:1"],
+        &[b"INFO"],
+        &[b"DBSIZE"],
+        &[b"PING"],
+        &[b"CONFIG", b"GET", b"databases"],
+        &[b"EVAL", b"return 1", b"0"],
+        &[b"JSON.GET", b"app:1"],
+        &[b"CLIENT", b"SETNAME", b"x"],
+        &[b"MEMORY", b"USAGE", b"app:1"],
+        &[b"AUTH", b"x"],
+        &[],
+    ] {
+        assert_eq!(reader.send(args).await, Err(ReadError::Refused));
+    }
+    // Nor for a key or a prefix out of its scope.
+    let other: Prefixes = serde_json::from_str(r#"["other:"]"#).unwrap();
+    let foreign = Scope::new(other).admit(b"other:1".to_vec()).unwrap();
+    assert_eq!(reader.ttl(&foreign).await, Err(ReadError::OutOfScope));
+    assert_eq!(
+        reader.inspect(&foreign, None).await,
+        Err(ReadError::OutOfScope)
+    );
+    for literal in [b"".as_slice(), b"ap", b"other:"] {
+        assert_eq!(
+            reader.scan(literal, 0, 10).await,
+            Err(ReadError::OutOfScope)
+        );
+    }
+    assert!(reader.usable());
+    drop(reader);
+    let mut written = Vec::new();
+    server.read_to_end(&mut written).await.unwrap();
+    assert_eq!(written, b"");
+}
+
+#[tokio::test]
+async fn a_header_that_promises_more_than_comes_reserves_nothing_for_it() {
+    // A collection of a thousand million items, a string of 100 GB, and
+    // either inside another. The server then waits: nothing is reserved
+    // for them (which would end the process), and the deadline ends it.
+    for header in [
+        "*1000000000\r\n",
+        "%1000000000\r\n",
+        "$100000000000\r\n",
+        "*2\r\n$1\r\n0\r\n*2000000000\r\n",
+    ] {
+        let (mut reader, mut server) = reader().await;
+        reader.by(Instant::now() + Duration::from_millis(100));
+        server.write_all(b"").await.unwrap();
+        let answering = tokio::spawn(async move {
+            let _ = server.read(&mut [0; 512]).await;
+            let _ = server.write_all(header.as_bytes()).await;
+            // Until the client hangs up.
+            let _ = server.read(&mut [0; 512]).await;
+        });
+        assert_eq!(
+            reader.scan(b"app:", 0, 10).await,
+            Err(ReadError::Timeout),
+            "{header:?}"
+        );
+        assert!(!reader.usable());
+        answering.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_reply_past_the_limit_is_cut_off_at_it() {
+    let (mut reader, mut server) = reader().await;
+    let sending = tokio::spawn(async move {
+        let _ = server.read(&mut [0; 512]).await;
+        let mut sent = 0;
+        let _ = server.write_all(b"$50000000\r\n").await;
+        while server.write_all(&[b'x'; 4096]).await.is_ok() {
+            sent += 4096;
+        }
+        sent
+    });
+    assert_eq!(reader.pttl(b"app:1").await, Err(ReadError::ReplyTooLarge));
+    assert!(!reader.usable());
+    assert_eq!(reader.ttl(&key()).await, Err(ReadError::Lost));
+    // The limit, and what the pipe holds.
+    assert!(sending.await.unwrap() <= REPLY_LIMIT + 128 * 1024);
+}
+
+#[tokio::test]
+async fn a_read_that_is_dropped_or_late_closes_its_connection() {
+    for dropped in [true, false] {
+        let (mut reader, mut server) = reader().await;
+        let mut sent = vec![0; 512];
+        if dropped {
+            let key = key();
+            let reading = reader.ttl(&key);
+            tokio::select! {
+                _ = reading => panic!("nothing was answered"),
+                read = server.read(&mut sent) => assert!(read.unwrap() > 0),
+            }
+        } else {
+            reader.by(Instant::now() + Duration::from_millis(50));
+            assert_eq!(reader.ttl(&key()).await, Err(ReadError::Timeout));
+            assert!(server.read(&mut sent).await.unwrap() > 0);
+        }
+        // The server sees the end of it at once, with the reader still
+        // held, and a late answer reaches nobody.
+        let end = tokio::time::timeout(Duration::from_secs(5), server.read(&mut sent)).await;
+        assert_eq!(end.unwrap().unwrap(), 0);
+        assert!(!reader.usable());
+        assert_eq!(reader.ttl(&key()).await, Err(ReadError::Lost));
+    }
+}
+
+#[tokio::test]
+async fn an_expiry_is_one_of_three_and_nothing_else_is_read_as_one() {
+    let (mut reader, server) = reader().await;
+    let sent = answer(
+        server,
+        replies(&[
+            ":-2\r\n",
+            ":-1\r\n",
+            ":0\r\n",
+            ":1500\r\n",
+            ":-3\r\n",
+            "$1\r\n5\r\n",
+            "_\r\n",
+        ]),
+    );
+    let key = key();
+    let mut said = Vec::new();
+    for _ in 0..7 {
+        said.push(reader.ttl(&key).await);
+    }
+    assert_eq!(
+        said,
+        [
+            Ok(Ttl::Missing),
+            Ok(Ttl::Persistent),
+            Ok(Ttl::Left(0)),
+            Ok(Ttl::Left(1500)),
+            Err(ReadError::Server),
+            Err(ReadError::Server),
+            Err(ReadError::Server),
+        ]
+    );
+    let sent = String::from_utf8(sent.await.unwrap()).unwrap();
+    assert_eq!(
+        sent,
+        "*2\r\n$4\r\nPTTL\r\n$5\r\napp:1\r\n".repeat(7),
+        "nothing but PTTL"
+    );
+}
+
+#[tokio::test]
+async fn a_scan_gives_only_names_it_was_asked_for_and_never_guesses_its_end() {
+    let (mut reader, server) = reader().await;
+    let _sent = answer(
+        server,
+        replies(&[
+            // A server that ignores MATCH.
+            "*2\r\n$2\r\n17\r\n*3\r\n$8\r\nsecret:7\r\n$5\r\napp:1\r\n$4\r\napp:\r\n",
+            "*2\r\n$1\r\nx\r\n*0\r\n",
+            "*2\r\n$1\r\n0\r\n*1\r\n_\r\n",
+            "*0\r\n",
+        ]),
+    );
+    let (next, keys) = reader.scan(b"app:", 0, 10).await.unwrap();
+    let names: Vec<&[u8]> = keys.iter().map(ScopedKey::bytes).collect();
+    assert_eq!((next, names), (17, vec![b"app:1".as_slice(), b"app:"]));
+    for _ in 0..3 {
+        assert_eq!(reader.scan(b"app:", 17, 10).await, Err(ReadError::Server));
+    }
+}
+
+#[tokio::test]
+async fn a_name_past_what_was_asked_for_is_left_out_though_it_is_authorized() {
+    let (mut reader, server) = reader().await;
+    let _sent = answer(
+        server,
+        replies(&["*2\r\n$1\r\n0\r\n*2\r\n$5\r\napp:2\r\n$6\r\napp:12\r\n"]),
+    );
+    let (_, keys) = reader.scan(b"app:1", 0, 10).await.unwrap();
+    let names: Vec<&[u8]> = keys.iter().map(ScopedKey::bytes).collect();
+    assert_eq!(names, [b"app:12"]);
+}
+
+#[tokio::test]
+async fn a_reader_that_is_dropped_closes_its_socket_whoever_else_holds_the_connection() {
+    let (reader, mut server) = reader().await;
+    let held = reader.link.as_ref().unwrap().conn.clone();
+    drop(reader);
+    let end = tokio::time::timeout(Duration::from_secs(5), server.read(&mut [0; 8])).await;
+    assert_eq!(end.unwrap().unwrap(), 0);
+    drop(held);
+}
+
+#[tokio::test]
+async fn a_key_that_changes_while_it_is_read_is_said_to() {
+    let bounds = Some(Bounds {
+        elements: 5,
+        bytes: 100,
+    });
+    let wrong = "-WRONGTYPE Operation against a key PRIVATE\r\n";
+    for (script, said) in [
+        (vec!["+hash\r\n", wrong], Err(ReadError::KeyChanged)),
+        (
+            vec!["+hash\r\n", ":3\r\n", wrong],
+            Err(ReadError::KeyChanged),
+        ),
+        // Gone by the end: what was read of it is not given.
+        (
+            vec!["+string\r\n", ":6\r\n", "$6\r\nsecret\r\n", ":-2\r\n"],
+            Ok(Inspected::Missing),
+        ),
+        (vec!["+none\r\n"], Ok(Inspected::Missing)),
+        (vec!["-NOPERM PRIVATE\r\n"], Err(ReadError::Denied)),
+        (vec!["-LOADING PRIVATE\r\n"], Err(ReadError::Server)),
+        (vec!["+hash\r\n", ":-4\r\n"], Err(ReadError::Server)),
+    ] {
+        let (mut reader, server) = reader().await;
+        let _sent = answer(server, replies(&script));
+        let answered = reader.inspect(&key(), bounds).await;
+        assert!(!format!("{answered:?}").contains("PRIVATE"));
+        assert_eq!(answered, said, "{script:?}");
+    }
+    let (mut reader, server) = reader().await;
+    drop(server);
+    assert_eq!(reader.inspect(&key(), bounds).await, Err(ReadError::Lost));
+}
+
+#[tokio::test]
+async fn a_modules_type_has_no_length_and_no_preview() {
+    for (name, kind) in [
+        ("ReJSON-RL", KeyType::Json),
+        ("MBbloom--", KeyType::Other("MBbloom--".into())),
+    ] {
+        let (mut reader, server) = reader().await;
+        let sent = answer(server, replies(&[&format!("+{name}\r\n"), ":9\r\n"]));
+        let bounds = Some(Bounds {
+            elements: 5,
+            bytes: 100,
+        });
+        assert_eq!(
+            reader.inspect(&key(), bounds).await,
+            Ok(Inspected::Found {
+                kind,
+                length: None,
+                ttl: Ttl::Left(9),
+                preview: Err(Omitted::Unsupported),
+            })
+        );
+        let sent = String::from_utf8(sent.await.unwrap()).unwrap();
+        assert_eq!(sent.matches("app:1").count(), 2, "TYPE and PTTL alone");
+    }
+}
+
+#[test]
+fn a_preview_stops_at_its_elements_and_its_bytes() {
+    let values = |each: &[&str]| -> Vec<Value> {
+        each.iter()
+            .map(|text| Value::BulkString(text.as_bytes().to_vec()))
+            .collect()
+    };
+    let mut room = Room::of(2, 100);
+    assert_eq!(room.items(values(&["a", "b", "c"])).unwrap().len(), 2);
+    assert!(!room.whole);
+    let mut room = Room::of(10, 4);
+    let cut = room.items(values(&["abc", "defgh", "i"])).unwrap();
+    assert_eq!(cut.len(), 2);
+    assert_eq!(
+        (cut[1].bytes.as_slice(), cut[1].length),
+        (b"d".as_slice(), 5)
+    );
+    assert!(!room.whole);
+    let mut room = Room::of(2, 6);
+    assert_eq!(
+        room.pairs(values(&["a", "1", "b", "234"])).unwrap().len(),
+        2
+    );
+    assert!(room.whole);
+    assert_eq!(room.pairs(values(&["a"])), Err(ReadError::Server));
+}

@@ -591,7 +591,36 @@ pub enum ReadError {
 
 ### Batch 2 as built
 
-Written at the end of the batch.
+Where the code departs from the tasks above, the code holds:
+
+- `Budget::begin` takes no number, and there is `Budget::end`: between
+  commands nothing may come, and what does ends the connection.
+- The decoder was read for what it reserves by a header alone: a bulk
+  string nothing, a collection room for at most 4096 items. So bytes are
+  all there is to bound.
+- `Reader::connect` takes a deadline, and `Reader::by` gives the next
+  one: past it a read is `Timeout` and its connection closed. There is no
+  `Cancelled`: a cancelled read is a dropped one, which answers nobody.
+- The link is taken out of the reader while a command is in flight and
+  put back by its reply. That is the plan's flag, and cannot be left set.
+- `ReadError` has `Unreachable`, `SignIn`, `OutOfScope` and `Refused` too.
+- A key is checked against the reader's own scope again, since a
+  `ScopedKey` may be of another. A name must also begin with the literal
+  it was asked by.
+- A connection that names a user but has no password signs in as that
+  user, and is refused where the server wants one. The window's connection
+  leaves the name out, and is the server's `default` user then.
+- A preview's elements are clamped to 1 to 1000 and its bytes to 1 to
+  512 KB; a scan's `COUNT` to 1 to 1000. Each cut value says its whole
+  length (`Cut`), a stream's fields count as elements, and `Preview.whole`
+  says whether that was all.
+- A reply of an unexpected shape is `Server`, never an empty value.
+- An SSH tunnel that fails is `Unreachable`, without its stage.
+
+The reader over TLS and through an SSH tunnel is compiled, not run: it
+shares the window's TLS settings and tunnel. Modules, sentinels and a
+server without `HELLO` are not run against either; a module's type is, by
+a scripted server. Nothing in the app uses the reader until Batch 3.
 
 ## Batch 3: gateway, wire and command line
 
