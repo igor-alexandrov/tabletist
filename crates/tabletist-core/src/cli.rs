@@ -78,9 +78,9 @@ impl Asker for DesktopAsker {
 }
 
 /// What a request that found nobody comes to: a background service that is
-/// paused takes none, and says why when it is asked how it is. Being asked
-/// makes it look again, so that a keyring unlocked since is noticed; where
-/// it serves after that, the request is made once more. Nothing is started.
+/// paused takes none, and says why when it is asked how it is. Where it
+/// says that it serves, it came back in between, and the request is made
+/// once more. Asking changes nothing, and nothing is started.
 #[cfg(any(unix, windows))]
 async fn instead(dir: &Path, request: &Request, asked: Outcome) -> Outcome {
     use crate::control::{self, Ask, State, Told};

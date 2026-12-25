@@ -661,7 +661,8 @@ so. What you approve in Tabletist is served without a restart.
 For each call, and every two seconds while one runs, the service checks
 your approvals against the system keyring. Where it cannot, or where access
 is off, it is **paused**: it runs, serves nothing, and says why. It serves
-again by itself once the reason is gone.
+again by itself once the reason is gone, within 30 seconds where that is
+an unlocked keyring. Asking for its status changes nothing.
 
 | `state` | What it means |
 | --- | --- |

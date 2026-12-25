@@ -540,13 +540,8 @@ impl<G: Gateway> Service<G> {
             // The connections the session may use: from revision 3, those
             // that offer only their published queries too. An older session
             // is told what it was told before.
-            wire::Request::Status if !self.inner.gateway.admit().await => {
-                let refused = Refused::session_ended(Why::Stopped);
-                wire::Response::Refused {
-                    code: refused.code.to_owned(),
-                    message: refused.message,
-                }
-            }
+            // It is not admitted as a call is: it says how things are, and
+            // must not make a service look again at what was approved.
             wire::Request::Status => wire::Response::Status {
                 version: self.version().to_owned(),
                 connections: self.inner.gateway.connections().len()

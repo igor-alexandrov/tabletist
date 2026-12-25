@@ -261,3 +261,37 @@ fn a_lowering_seen_without_the_keyring_stays() {
         assert_eq!(place.prompts(), 0);
     }
 }
+
+/// Neither command writes, opens or resumes anything, whatever there is to
+/// find: access is on again in the files, and the record has it off.
+#[test]
+fn status_and_doctor_only_look_on() {
+    let place = Place::new();
+    place.start().json();
+    place.set_access(false);
+    place.until("paused", |status| status["service"]["state"] == "paused");
+    // What it wrote as it paused is over.
+    std::thread::sleep(Duration::from_millis(1_500));
+    let kept = || {
+        [
+            "approvals.json",
+            "approvals_denied.json",
+            "keyring.json",
+            "mcp.key",
+        ]
+        .map(|name| {
+            let found = std::fs::read(place.endpoint().join(name));
+            found
+                .or_else(|_| std::fs::read(place.root().join(name)))
+                .ok()
+        })
+    };
+    let before = kept();
+    for _ in 0..5 {
+        assert_eq!(place.status()["service"]["why"], "access_off");
+        let doctor = place.run(&["doctor", "--format", "json"]);
+        assert!(doctor.stdout.contains("access_off"), "{doctor:?}");
+    }
+    assert_eq!(kept(), before);
+    assert_eq!(place.prompts(), 0);
+}

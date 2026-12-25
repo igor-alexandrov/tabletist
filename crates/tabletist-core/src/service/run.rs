@@ -33,9 +33,12 @@ const TICK: Duration = Duration::from_secs(1);
 /// it a moment short of two seconds.
 const FRESH: Duration = Duration::from_millis(1_900);
 
-/// How often a service that is paused looks again because it was asked how
-/// it is.
-const ASKED: Duration = Duration::from_secs(1);
+/// How long after a pause that no file may ever end, as of a keyring that is
+/// locked, the service looks again by itself; twice as long each time, up to
+/// [`RECOVERS_AT_MOST`]. Quietly, as every look, and never because somebody
+/// asked how it is.
+const RECOVERS: Duration = Duration::from_secs(2);
+const RECOVERS_AT_MOST: Duration = Duration::from_secs(30);
 
 /// How often what could be kept nowhere is tried again.
 const UNSAVED: Duration = Duration::from_secs(5);
@@ -121,6 +124,8 @@ struct Service {
     /// Sessions of a server that stopped, ending.
     ending: tokio::task::JoinSet<()>,
     looked: Instant,
+    /// How old the last look is before a paused service looks again.
+    recovers: Duration,
     unsaved: bool,
     stopping: bool,
     control: Option<control::Listening>,
@@ -164,6 +169,7 @@ impl Service {
             serving: Err(Why::ApprovalsUnverified),
             ending: tokio::task::JoinSet::new(),
             looked: Instant::now(),
+            recovers: RECOVERS,
             unsaved: false,
             stopping: false,
             control: None,
@@ -235,13 +241,9 @@ impl Service {
     /// Answers one question, and says whether it was to stop.
     async fn answer(&mut self, question: Question) -> bool {
         let (told, stops) = match question.ask {
-            Ask::Status {} => {
-                // The keyring may be unlocked since, which changes no file.
-                if self.serving.is_err() && !self.stopping && self.looked.elapsed() >= ASKED {
-                    self.check().await;
-                }
-                (Told::Status(self.status()), false)
-            }
+            // Said as it is, and nothing looked at: whoever asks changes
+            // nothing by it.
+            Ask::Status {} => (Told::Status(self.status()), false),
             Ask::ShowDesktop {} => {
                 let code = Code::ReviewUnavailable;
                 (Told::Refused { code }, false)
@@ -314,8 +316,27 @@ impl Service {
             .as_ref()
             .is_ok_and(|serving| serving.server().calls_running() > 0)
             || pending + executing > 0;
-        if (open && old >= FRESH) || (self.unsaved && old >= UNSAVED) || self.changed().await {
+        if (open && old >= FRESH) || (self.unsaved && old >= UNSAVED) {
             self.check().await;
+        } else if self.changed().await {
+            self.recovers = RECOVERS;
+            self.check().await;
+        } else if self.may_recover() && old >= self.recovers {
+            self.recovers = (self.recovers * 2).min(RECOVERS_AT_MOST);
+            self.check().await;
+        }
+        if self.serving.is_ok() {
+            self.recovers = RECOVERS;
+        }
+    }
+
+    /// Whether it is paused for something that can end with no file changed.
+    fn may_recover(&self) -> bool {
+        match &self.serving {
+            Ok(_) => false,
+            Err(Why::ApprovalsUnverified | Why::FilesUnreadable | Why::Unavailable) => true,
+            // The files say so, or `unsaved` has its own time.
+            Err(Why::AccessOff | Why::ForbiddenByPolicy | Why::WithdrawalUnsaved) => false,
         }
     }
 
@@ -480,3 +501,6 @@ impl Service {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
