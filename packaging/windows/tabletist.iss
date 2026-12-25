@@ -98,3 +98,68 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ The background service (`tabletist service`) runs this program's file and
+  has no window, so Windows cannot ask it to close. The copy that is
+  installed is asked instead, before any file is touched. }
+
+const
+  ServiceRuns = 'Tabletist''s background service is running. It has to stop first, and changes that programs proposed and nobody has approved are discarded.';
+  ServiceStays = 'Tabletist''s background service is still running. Run "tabletist service stop" in a terminal, then try again.';
+
+function AskService(const What: String; var Said: AnsiString): Integer;
+var
+  Console, Answer: String;
+  Code: Integer;
+begin
+  Result := -1;
+  Said := '';
+  Console := ExpandConstant('{app}\tabletist.com');
+  Answer := ExpandConstant('{tmp}\tabletist-service.json');
+  if not FileExists(Console) then
+    Exit;
+  if Exec(ExpandConstant('{cmd}'), '/D /C ""' + Console + '" service ' + What +
+    ' --format json > "' + Answer + '" 2>nul"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Result := Code;
+    LoadStringFromFile(Answer, Said);
+  end;
+end;
+
+{ Why Setup or Uninstall may not go on; empty where it may. A version before
+  the service refuses the question, and nothing runs then. With nobody to
+  ask (a silent run) it is stopped only where no proposal waits. }
+function StopService(): String;
+var
+  Said: AnsiString;
+  Unasked: Integer;
+begin
+  Result := '';
+  if AskService('status', Said) <> 0 then
+    Exit;
+  if Pos('"state":"background"', String(Said)) = 0 then
+    Exit;
+  Unasked := IDCANCEL;
+  if Pos('"proposals_pending":0,', String(Said)) > 0 then
+    Unasked := IDOK;
+  if SuppressibleMsgBox(ServiceRuns, mbConfirmation, MB_OKCANCEL, Unasked) <> IDOK then
+    Result := ServiceStays
+  else if AskService('stop', Said) <> 0 then
+    Result := ServiceStays;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := StopService();
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  Why: String;
+begin
+  Why := StopService();
+  Result := Why = '';
+  if not Result then
+    SuppressibleMsgBox(Why, mbError, MB_OK, IDOK);
+end;
