@@ -27,6 +27,8 @@ use super::{Outbox, lock};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
 use crate::model::SecretKind;
+#[cfg(any(unix, windows))]
+use crate::ownership::Owner;
 use crate::secrets::{Keyring, password_account, ssh_account};
 
 #[cfg(any(unix, windows))]
@@ -710,7 +712,7 @@ impl Agents {
                     }
                     // Its lock is taken off the runtime, nothing held: one
                     // let go a moment ago may be held for a moment still
-                    // by a process being started (`listen::LOCK_GRACE`).
+                    // by a process being started (`crate::ownership::LOCK_GRACE`).
                     let dir = endpoint.clone();
                     let locked = tokio::task::spawn_blocking(move || locking(dir.as_deref()))
                         .await
@@ -802,21 +804,23 @@ impl Running {
 #[cfg(any(unix, windows))]
 fn listening(
     endpoint: Option<&std::path::Path>,
-    locked: Option<std::fs::File>,
+    owner: Option<Owner>,
     server: &tabletist_access::Service<AppGateway>,
 ) -> Result<Option<listen::Listening>, String> {
-    match (endpoint, locked) {
-        (Some(dir), Some(locked)) => listen::listen_locked(dir, locked, server.clone()).map(Some),
+    match (endpoint, owner) {
+        // Kept by what listens alone: an embedded server owns the
+        // directory while it listens, and another may once it stops.
+        (Some(_), Some(owner)) => listen::listen_owned(Arc::new(owner), server.clone()).map(Some),
         (None, None) => Ok(None),
         (Some(_), None) | (None, Some(_)) => Err("the folder's lock was not taken".to_owned()),
     }
 }
 
-/// The lock of `endpoint`, where there is one. Blocks: see
-/// [`listen::lock_dir`].
+/// The owner of `endpoint`, where there is one. Blocks: see
+/// [`Owner::take`].
 #[cfg(any(unix, windows))]
-fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<std::fs::File>, String> {
-    endpoint.map(listen::lock_dir).transpose()
+fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<Owner>, String> {
+    endpoint.map(Owner::take).transpose()
 }
 
 /// Nothing to lock here (`endpoint::AVAILABLE`).
@@ -828,7 +832,7 @@ fn locking(_endpoint: Option<&std::path::Path>) -> Result<(), String> {
 /// Whether another Tabletist serves agents in `dir`.
 #[cfg(any(unix, windows))]
 fn served_by_another(dir: &std::path::Path) -> bool {
-    listen::served_by_another(dir)
+    Owner::is_another(dir)
 }
 
 /// Nothing serves agents here (`endpoint::AVAILABLE`).
@@ -3225,7 +3229,7 @@ mod tests {
         drop(held);
         assert!(!at.join(crate::endpoint::KEY).exists());
         assert!(!at.join(crate::endpoint::SOCKET).exists());
-        assert!(!listen::served_by_another(&at));
+        assert!(!served_by_another(&at));
     }
 
     /// The worker's next word of the server, by `handle`'s own outbox:

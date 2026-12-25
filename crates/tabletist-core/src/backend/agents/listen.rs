@@ -4,7 +4,9 @@
 
 #[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -19,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::AppGateway;
 use crate::endpoint::{self, Answer, Hello, Reply, Side};
+use crate::ownership::Owner;
 
 /// The most agents connected at once. One more is refused: a program of
 /// the user's that opens sessions without end runs into it, and the
@@ -51,14 +54,14 @@ impl Drop for Listening {
 /// only while it is the one it made, which a later start may have put
 /// another in the place of. On Windows the file that names the pipe, in
 /// the socket's place: the pipe goes with its last instance. The
-/// directory's lock is let go after them.
+/// directory's owner is let go after them.
 struct Files {
     #[cfg(unix)]
     socket: Option<(PathBuf, (u64, u64))>,
     #[cfg(windows)]
     pipe: Option<(PathBuf, String)>,
     key: (PathBuf, String),
-    _locked: std::fs::File,
+    _owner: Arc<Owner>,
 }
 
 impl Drop for Files {
@@ -84,132 +87,50 @@ fn remove_if_still((file, wrote): &(PathBuf, String)) {
     }
 }
 
-/// The directory's lock, opened, and made where there is none.
-fn lock_file(dir: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(dir.join(endpoint::LOCK))
-}
-
-/// How long a lock found held may take to be let go before it is taken
-/// for another Tabletist's. A process this app starts gets a copy of every
-/// descriptor, the lock's too, until it runs its program and closes the
-/// copy: for that moment a lock let go is still held. Another Tabletist
-/// holds it for as long as it serves.
-const LOCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Takes the lock, waiting out [`LOCK_GRACE`] while it is held. Blocks.
-fn lock_within_grace(file: &std::fs::File) -> Result<(), std::fs::TryLockError> {
-    let deadline = std::time::Instant::now() + LOCK_GRACE;
-    loop {
-        match file.try_lock() {
-            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            taken => return taken,
-        }
-    }
-}
-
-/// Whether another Tabletist is serving its agents in `dir`: it holds the
-/// directory's lock, past [`LOCK_GRACE`]. Asks nothing of its socket, so
-/// that its log has no line of the asking. Blocks.
-pub(super) fn served_by_another(dir: &Path) -> bool {
-    dir.is_dir()
-        && lock_file(dir).is_ok_and(|file| {
-            matches!(
-                lock_within_grace(&file),
-                Err(std::fs::TryLockError::WouldBlock)
-            )
-        })
-}
-
-/// Listens in `dir` for `server`: [`lock_dir`], then [`listen_locked`].
+/// Listens in `dir` for `server`: [`Owner::take`], then [`listen_owned`].
 /// Blocks while a lock found held is waited on.
 #[cfg(test)]
 pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listening, String> {
-    let locked = lock_dir(dir)?;
-    listen_locked(dir, locked, server)
+    listen_owned(Arc::new(Owner::take(dir)?), server)
 }
 
-/// The directory `dir`, made private, and its lock, taken: held for as long
-/// as a server listens there. Blocks for up to [`LOCK_GRACE`] while the lock
-/// is held, so it runs off the runtime and holds nothing else meanwhile.
-/// Why it could not, for the person.
-pub(super) fn lock_dir(dir: &Path) -> Result<std::fs::File, String> {
-    let shown = dir.display();
-    crate::util::create_private_dir(dir)
-        .map_err(|error| format!("could not make the folder {shown}: {error}"))?;
-    // Only its owner can change a folder's mode: one that someone else made
-    // there first is refused, not used. On Windows the folder is in the
-    // user's own profile, which only they may change.
-    #[cfg(unix)]
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|error| format!("the folder {shown} is not yours to use: {error}"))?;
-    // Held for as long as it listens: a second start stops here, before
-    // it can write its key over this one's. A lock a stop just let go may
-    // still be held by a process being started (see `LOCK_GRACE`).
-    let locked = lock_file(dir).map_err(|error| {
-        format!(
-            "could not open {}: {error}",
-            dir.join(endpoint::LOCK).display()
-        )
-    })?;
-    match lock_within_grace(&locked) {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(endpoint::ANOTHER_SERVES.into()),
-        Err(std::fs::TryLockError::Error(error)) => {
-            return Err(format!(
-                "could not lock {}: {error}",
-                dir.join(endpoint::LOCK).display()
-            ));
-        }
-    }
-    Ok(locked)
-}
-
-/// Listens in `dir`, whose lock [`lock_dir`] took, for `server`: a new key,
-/// and the socket, or on Windows the pipe. Waits for nothing.
-pub(super) fn listen_locked(
-    dir: &Path,
-    locked: std::fs::File,
+/// Listens in `owner`'s directory for `server`: a new key, and the socket,
+/// or on Windows the pipe. Waits for nothing. The owner is kept until the
+/// socket and the key are gone; whoever else keeps it owns the directory
+/// after that, and may listen there again.
+pub(super) fn listen_owned(
+    owner: Arc<Owner>,
     server: Service<AppGateway>,
 ) -> Result<Listening, String> {
     #[cfg(unix)]
-    return listen_on_socket(dir, locked, server);
+    return listen_on_socket(owner, server);
     #[cfg(windows)]
-    return listen_on_pipe(dir, locked, server);
+    return listen_on_pipe(owner, server);
 }
 
 /// The key, new for this start, written before anything is listened on: a
 /// relay that connects the moment it can reads the key of this start, not
 /// one an ended start left.
-fn new_key(dir: &Path, locked: std::fs::File) -> Result<(Files, String), String> {
+fn new_key(owner: Arc<Owner>) -> Result<(Files, String), String> {
     let key = endpoint::new_key();
-    let key_file = dir.join(endpoint::KEY);
+    let key_file = owner.dir().join(endpoint::KEY);
     let files = Files {
         #[cfg(unix)]
         socket: None,
         #[cfg(windows)]
         pipe: None,
         key: (key_file.clone(), key.clone()),
-        _locked: locked,
+        _owner: owner,
     };
     crate::util::write_atomic(&key_file, key.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", key_file.display()))?;
     Ok((files, key))
 }
 
-/// Listens on the socket in `dir`, whose lock is `locked`.
+/// Listens on the socket in `owner`'s directory.
 #[cfg(unix)]
-fn listen_on_socket(
-    dir: &Path,
-    locked: std::fs::File,
-    server: Service<AppGateway>,
-) -> Result<Listening, String> {
-    let socket = dir.join(endpoint::SOCKET);
+fn listen_on_socket(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Listening, String> {
+    let socket = owner.dir().join(endpoint::SOCKET);
     match std::fs::symlink_metadata(&socket) {
         // With the lock held, a socket there was left by a Tabletist that
         // ended.
@@ -221,7 +142,7 @@ fn listen_on_socket(
         Ok(_) => return Err(format!("{} is in the way", socket.display())),
         Err(_) => {}
     }
-    let (mut files, key) = new_key(dir, locked)?;
+    let (mut files, key) = new_key(owner)?;
     let listener = UnixListener::bind(&socket)
         .map_err(|error| format!("could not listen at {}: {error}", socket.display()))?;
     let made = std::fs::symlink_metadata(&socket)
@@ -238,19 +159,15 @@ fn listen_on_socket(
     })
 }
 
-/// Listens on a pipe of a new name, which it writes in `dir`, whose lock is
-/// `locked`. The first instance is this server's own, or it does not
+/// Listens on a pipe of a new name, which it writes in `owner`'s
+/// directory. The first instance is this server's own, or it does not
 /// listen; no other computer's relay is taken.
 #[cfg(windows)]
-fn listen_on_pipe(
-    dir: &Path,
-    locked: std::fs::File,
-    server: Service<AppGateway>,
-) -> Result<Listening, String> {
+fn listen_on_pipe(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Listening, String> {
     // The name an ended start left goes before the new key is written: a
     // relay that read it would find, at best, a pipe another account made
     // of that name since.
-    let pipe_file = dir.join(endpoint::PIPE);
+    let pipe_file = owner.dir().join(endpoint::PIPE);
     match std::fs::remove_file(&pipe_file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(format!(
@@ -260,7 +177,7 @@ fn listen_on_pipe(
         }
         _ => {}
     }
-    let (mut files, key) = new_key(dir, locked)?;
+    let (mut files, key) = new_key(owner)?;
     let name = endpoint::new_pipe();
     let first = ServerOptions::new()
         .first_pipe_instance(true)
@@ -660,10 +577,10 @@ mod tests {
     async fn a_second_start_stops_at_the_lock_and_a_socket_left_by_an_ended_one_is_old() {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().join("run");
-        assert!(!served_by_another(&at));
+        assert!(!Owner::is_another(&at));
         let first = listen(&at, server(dir.path())).unwrap();
         let key = std::fs::read_to_string(at.join(endpoint::KEY)).unwrap();
-        assert!(served_by_another(&at));
+        assert!(Owner::is_another(&at));
         let said = listen(&at, server(dir.path())).err().unwrap();
         assert_eq!(said, endpoint::ANOTHER_SERVES);
         // The first is as it was, its key too: the second stopped before it.
@@ -674,7 +591,7 @@ mod tests {
         let (_, answer) = say(&at, &key).await;
         assert_eq!(answer, Answer::Ok);
         drop(first);
-        assert!(!served_by_another(&at));
+        assert!(!Owner::is_another(&at));
         // A socket left by a Tabletist that ended: nothing answers it.
         #[cfg(unix)]
         drop(std::os::unix::net::UnixListener::bind(at.join(endpoint::SOCKET)).unwrap());
@@ -827,7 +744,7 @@ mod tests {
 
 #[cfg(all(test, unix))]
 mod lock_tests {
-    use super::{lock_file, served_by_another};
+    use crate::ownership::{LOCK_GRACE, Owner, lock_file, lock_within_grace};
 
     /// A lock let go while this process starts others is free at once, as
     /// far as a start can tell: a started process's copy of it goes when
@@ -851,9 +768,9 @@ mod lock_tests {
         for _ in 0..500 {
             let file = lock_file(dir.path()).unwrap();
             // Taken within the grace, as `listen` takes it.
-            super::lock_within_grace(&file).unwrap();
+            lock_within_grace(&file).unwrap();
             drop(file);
-            if served_by_another(dir.path()) {
+            if Owner::is_another(dir.path()) {
                 taken_for_another += 1;
             }
         }
@@ -871,9 +788,9 @@ mod lock_tests {
         let held = lock_file(dir.path()).unwrap();
         held.try_lock().unwrap();
         let asked = std::time::Instant::now();
-        assert!(served_by_another(dir.path()));
-        assert!(asked.elapsed() >= super::LOCK_GRACE);
+        assert!(Owner::is_another(dir.path()));
+        assert!(asked.elapsed() >= LOCK_GRACE);
         drop(held);
-        assert!(!served_by_another(dir.path()));
+        assert!(!Owner::is_another(dir.path()));
     }
 }
