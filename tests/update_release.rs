@@ -394,3 +394,65 @@ fn a_formulas_base_url_is_put_in_as_it_is() {
         assert!(!formula.contains("@BASE@"), "{formula}");
     }
 }
+
+/// `packaging/winget/nested.py`, which `check.sh` asks about each zip: the
+/// program must be there under exactly the name its own installer gives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_winget_zip_holds_the_program_its_manifest_names() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("a.zip");
+    let folder = "tabletist-cli-v1.2.3-x86_64-pc-windows-msvc";
+    let made = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile\nzipfile.ZipFile(sys.argv[1], 'w').writestr(sys.argv[2], 'x')",
+        ])
+        .arg(&zip)
+        .arg(format!("{folder}/tabletist-cli.exe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let template = include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.installer.yaml.in")
+        .replace("@VERSION@", "1.2.3");
+    let url = format!(
+        "https://github.com/igor-alexandrov/tabletist/releases/download/v1.2.3/{folder}.zip"
+    );
+    let named = format!("  - RelativeFilePath: {folder}\\tabletist-cli.exe\n");
+    assert_eq!(template.matches(&named).count(), 1);
+    let holds = |manifest: &str, url: &str| {
+        let file = dir.path().join("installer.yaml");
+        std::fs::write(&file, manifest).unwrap();
+        std::process::Command::new("python3")
+            .arg(format!("{root}/packaging/winget/nested.py"))
+            .args([file.as_os_str(), url.as_ref(), zip.as_os_str()])
+            .output()
+            .unwrap()
+    };
+    let right = holds(&template, &url);
+    assert!(right.status.success(), "{right:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&right.stdout).trim(),
+        format!("{folder}/tabletist-cli.exe")
+    );
+    // Another folder, another name, part of the name, none, and the other
+    // installer's.
+    for wrong in [
+        "  - RelativeFilePath: missing\\tabletist-cli.exe\n".to_owned(),
+        format!("  - RelativeFilePath: {folder}\\tabletist.exe\n"),
+        format!("  - RelativeFilePath: {folder}\\tabletist-cli\n"),
+        "  - RelativeFilePath: \n".to_owned(),
+        String::new(),
+    ] {
+        let refused = holds(&template.replace(&named, &wrong), &url);
+        assert!(!refused.status.success(), "{wrong}");
+    }
+    let arm = url.replace("x86_64", "aarch64");
+    assert!(!holds(&template, &arm).status.success());
+    assert!(
+        !holds(&template, "https://example.com/a.zip")
+            .status
+            .success()
+    );
+}

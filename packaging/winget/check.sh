@@ -71,10 +71,7 @@ while read -r url sha256; do
   echo "$url: SHA-256 matches"
   # A portable program is found in its zip by the path the manifest gives.
   if [[ "$url" == *.zip ]]; then
-    name="$(basename "$url" .zip)"
-    nested="$(sed -n "s/^  - RelativeFilePath: \($name\\\\.*\)/\1/p" "$dir/$id.installer.yaml" | tr '\\' /)"
-    python3 -m zipfile --list "$work/installer" | grep -F "$nested " >/dev/null ||
-      { echo "no ${nested:-program of $name} in $url" >&2; exit 1; }
+    nested="$(python3 "$(dirname "$0")/nested.py" "$dir/$id.installer.yaml" "$url" "$work/installer")"
     echo "$url: holds $nested"
   fi
 done
