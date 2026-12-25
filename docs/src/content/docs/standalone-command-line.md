@@ -1,20 +1,19 @@
 ---
 title: Standalone command line
-description: Run Tabletist's read-only commands on a Linux server or CI runner without the app, from a profile an administrator provisions as root, with an audit log of its calls.
+description: Run Tabletist's read-only commands on a server or CI runner without the app, on Linux, macOS or Windows, from a profile an administrator provisions, with an audit log of its calls.
 ---
 
 `tabletist-cli` is Tabletist's [command line](/command-line/)
 without the app: no window, display, session bus, keyring or background
-service. An administrator provisions a profile as root. A CI job, a
-script or a coding agent running as an ordinary Linux user then reads
-what the profile serves, with the same commands and answers as
+service. An administrator provisions a profile. A CI job, a script or a
+coding agent running as an ordinary user of the computer then reads what the profile serves, with the same commands and answers as
 `tabletist`, and every call goes into an audit log, unless the profile
 makes that log optional (see [The audit log](#the-audit-log)).
 
-- **Linux only**, x86_64 and aarch64 with glibc 2.39 or newer (see
-  [Install](#install)). On macOS and Windows
-  `tabletist-cli` starts, says its version and help, and refuses every
-  command with `not_supported`.
+- **Linux, macOS and Windows**, on x86_64 and ARM64 (see
+  [Install](#install)). The commands, answers and refusals are the same.
+  Where the files are, and how an administrator holds them, is each
+  system's own.
 - **PostgreSQL, MySQL, MariaDB and SQLite snapshots.** Files (DuckDB),
   BigQuery, Redis and SSH tunnels are refused.
 - **Reads only.** `connections`, `capabilities`, `schemas`, `tables`,
@@ -28,7 +27,8 @@ makes that log optional (see [The audit log](#the-audit-log)).
 
 ## What it protects, and what it does not
 
-A profile is root's. The workload that runs `tabletist-cli` cannot widen
+A profile is the administrator's: root's on Linux and macOS, and on
+Windows the system's or its administrators'. The workload that runs `tabletist-cli` cannot widen
 a grant, add a query, change a query's SQL, point a profile at another
 database, file or credential, raise a limit, lower a guard, weaken the
 administrator's policy, or move the profile or the audit log. Nothing it
@@ -42,12 +42,13 @@ Standalone mode does not keep a database password from the user that
 runs it. That user reads the password file to connect, so a program
 running as that user can read the file too and connect without
 Tabletist. Give each profile a database role that may only read what it
-should, run each workload as its own Linux user, and isolate a workload
-you do not trust with that role (a container, systemd sandboxing).
+should, run each workload as its own user, and isolate a workload you do
+not trust with that role (on Linux, a container or systemd sandboxing).
 :::
 
-It does not protect against root, or anything that can write the
-profile's files. The SQL of a published query is not secret from the
+It does not protect against root, a Windows administrator, or anything
+else that can write the profile's files. So root, a macOS
+administrator and an elevated Windows process are refused as workloads. The SQL of a published query is not secret from the
 workload: it is in the profile, which the workload reads. The audit log
 belongs to the workload's user, which can edit it (see
 [The audit log](#the-audit-log)). A command already running keeps the
@@ -55,10 +56,16 @@ profile it read until it ends (see [Revocation](#revocation)).
 
 ## Install
 
-Download the archive for your release and architecture, and
-`checksums.txt`, from the
-[releases](https://github.com/igor-alexandrov/tabletist/releases), check
-the archive, and install the program as root's:
+Download the archive for your release and system, and `checksums.txt`, from
+the [releases](https://github.com/igor-alexandrov/tabletist/releases). A
+release with no archive for your system is older than its support. Install
+the program where only an administrator can replace it, as below.
+
+It has no updater, and the app's never touches it. To update, install the
+next release's archive over it the same way. Profiles, policy, secrets and
+audit logs stay where they are. It is not in Homebrew or winget yet.
+
+### Install on Linux
 
 ```sh
 TAG=vX.Y.Z                           # the release's tag, from its page
@@ -74,13 +81,76 @@ It is built on Ubuntu 24.04 and needs glibc 2.39 or newer (Ubuntu 24.04,
 Debian 13, Fedora 40 or later: `ldd --version` says yours), with the C
 library, libm, libgcc_s and libstdc++, and no GUI library. On an older
 glibc, or on musl (Alpine), it does not start: build it from source
-there, as below. It has no updater: to update, install the next release's
-archive the same way. Profiles, secrets and audit logs stay where they
-are.
+there, as below.
 
-From source, `cargo install --locked --path crates/tabletist-cli` builds
-and installs `tabletist-cli` alone, without the app's build
-dependencies.
+### Install on macOS
+
+It needs macOS 11 or later.
+
+```sh
+TAG=vX.Y.Z                           # the release's tag, from its page
+TARGET=aarch64-apple-darwin          # Apple Silicon; Intel: x86_64-apple-darwin
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check
+tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
+sudo mkdir -p /usr/local/bin
+sudo install -m 0755 -o root -g wheel \
+  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
+tabletist-cli --version
+```
+
+The program is signed and notarized. The first start of a copy a browser
+downloaded may ask Apple about it, over the network.
+
+### Install on Windows
+
+In Windows PowerShell, as an administrator:
+
+```powershell
+$tag = 'vX.Y.Z'                          # the release's tag, from its page
+$target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
+$name = "tabletist-cli-$tag-$target"
+$sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
+if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
+Expand-Archive "$name.zip" -DestinationPath .
+$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
+New-Item -ItemType Directory -Force $folder | Out-Null
+Copy-Item "$name\*" $folder -Force
+& "$folder\tabletist-cli.exe" --version
+```
+
+To run it as `tabletist-cli`, add the folder to the computer's `PATH` once,
+and open a new console:
+
+```powershell
+$path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+[Environment]::SetEnvironmentVariable('Path', "$path;$folder", 'Machine')
+```
+
+Otherwise write its path in quotes, since it has a space:
+`& "$env:ProgramFiles\Tabletist CLI\tabletist-cli.exe" --profile ci doctor`
+in PowerShell, and the same without `&` and with `%ProgramFiles%` in `cmd`.
+The program is not signed, so SmartScreen may warn about a downloaded copy.
+
+### From source
+
+`cargo install --locked --path crates/tabletist-cli` builds and installs
+`tabletist-cli` alone, without the app's build dependencies.
+
+### Uninstall
+
+Remove `/usr/local/bin/tabletist-cli`, or on Windows
+`C:\Program Files\Tabletist CLI` and its entry in the `PATH`. That leaves
+the profiles, secrets and audit logs. To remove them too, the logs of every
+profile included, delete these folders as an administrator:
+
+| System | Folders |
+| --- | --- |
+| Linux | `/etc/tabletist/standalone` and `/var/lib/tabletist/standalone` |
+| macOS | `/Library/Application Support/Tabletist/Standalone` |
+| Windows | `C:\ProgramData\Tabletist\Standalone`, the policy in it included |
+
+On Linux and macOS, leave the `managed.toml` in the folder above: it is
+[the app's policy too](/administrator-policy/).
 
 ### Beside the app
 
@@ -90,13 +160,28 @@ state in common, so both can be installed on one computer.
 `tabletist-cli --profile ci <command>`, reads the same profile and writes
 the same audit log. The app's own settings, connections, saved queries,
 descriptions, keyring and log of agents' calls are never read in
-standalone mode.
+standalone mode. On Windows, `tabletist` in a console is `tabletist.com`,
+beside the app: do not write `tabletist.exe`, which is the window's program
+and shows a console nothing.
 
 ## Provision a profile
 
-Everything below runs as root, once per workload. The example serves a
-CI job, running as the user `ci`, a PostgreSQL database and a SQLite
-snapshot.
+An administrator does this once per workload. The example serves a CI job,
+running as the user `ci`, a PostgreSQL database and a SQLite snapshot. The
+places are fixed. No flag, variable or project file moves them:
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| The root | `/etc/tabletist/standalone` | `/Library/Application Support/Tabletist/Standalone` | `C:\ProgramData\Tabletist\Standalone`, on the drive Windows is on |
+| Profiles | `profiles/<name>.toml` in the root | The same | `profiles\<name>.toml` in the root |
+| Policy | `/etc/tabletist/managed.toml`, optional | `/Library/Application Support/Tabletist/managed.toml`, optional | `managed.toml` in the root, **required** |
+| Audit log | `/var/lib/tabletist/standalone/audit/<profile>/<uid>` | `audit/<profile>/<uid>` in the root | `audit\<profile>\<SID>` in the root |
+| The workload | `allowed_uids`, never root | `allowed_uids`, never root or a member of `admin` | `allowed_sids`, never elevated |
+
+A file or folder that is not held as below is refused, never repaired, and
+`doctor` says which and why.
+
+### Provision on Linux
 
 ```sh
 # The workload's user and group, and its uid for the profile.
@@ -140,7 +225,7 @@ sudo -u ci tabletist-cli --profile ci doctor
 Every folder from `/` to a profile, a CA file, a password file or a
 SQLite snapshot must be root's, with no symbolic link on the way, and
 writable by nobody else. The files must be root's and not writable by
-group or others. Anything else is refused, never repaired.
+group or others.
 
 The workload must also be able to read each file, since it runs as
 itself and not as root. A password file and a snapshot are `root`, the
@@ -152,6 +237,235 @@ the connection. The profile and the CA file hold no secret, and are
 `0644`. Keep a snapshot of data the workload should not see out of its
 group, as you would the database it was made from.
 
+### Provision on macOS
+
+Make the workload's account first, a **standard** one (**System Settings ›
+Users & Groups**), here `ci`. A member of the `admin` group is always
+refused, whatever the folders' modes: macOS may let that group write
+`/Library/Application Support`, and so replace the folder in it without
+`sudo`. So is any user who may write a folder on the way to the profile or
+to a file it names.
+
+```sh
+ROOT="/Library/Application Support/Tabletist/Standalone"
+CI_UID=$(id -u ci)
+
+# A group of the workload's own, for what only it may read.
+sudo dseditgroup -o create tabletist-ci
+sudo dseditgroup -o edit -a ci -t user tabletist-ci
+
+# Root's folders, and the secrets' and snapshots' for the group.
+sudo install -d -m 0755 -o root -g wheel "/Library/Application Support/Tabletist" \
+  "$ROOT" "$ROOT/profiles" "$ROOT/ca" "$ROOT/audit" "$ROOT/audit/ci"
+sudo install -d -m 0750 -o root -g tabletist-ci "$ROOT/secrets" "$ROOT/snapshots"
+
+# The password, from stdin (never on a command line).
+sudo install -m 0640 -o root -g tabletist-ci /dev/null "$ROOT/secrets/bookshop.password"
+printf '%s' "$BOOKSHOP_PASSWORD" | sudo tee "$ROOT/secrets/bookshop.password" >/dev/null
+
+# The server's CA, and the profile, written beside its place and renamed into it.
+sudo install -m 0644 -o root -g wheel bookshop-ca.pem "$ROOT/ca/"
+sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" ci.toml > ci.toml.ready
+sudo install -m 0644 -o root -g wheel ci.toml.ready "$ROOT/profiles/ci.toml.new"
+sudo mv "$ROOT/profiles/ci.toml.new" "$ROOT/profiles/ci.toml"
+
+# A SQLite snapshot with a rollback journal (not WAL).
+sqlite3 shop.sqlite3 'PRAGMA journal_mode = DELETE;'
+sudo install -m 0640 -o root -g tabletist-ci shop.sqlite3 "$ROOT/snapshots/shop.sqlite3.new"
+sudo mv "$ROOT/snapshots/shop.sqlite3.new" "$ROOT/snapshots/shop.sqlite3"
+
+# The workload's own audit folder.
+sudo install -d -m 0700 -o ci -g tabletist-ci "$ROOT/audit/ci/$CI_UID"
+
+# Check, as the workload.
+sudo -u ci tabletist-cli --profile ci doctor
+```
+
+In the profile, the snapshot's `path` is then
+`"/Library/Application Support/Tabletist/Standalone/snapshots/shop.sqlite3"`.
+
+The owners and modes are Linux's, with four rules more:
+
+- **Access control lists.** An entry that lets anyone change a file or
+  folder on the way is refused, whoever it names. A password file and the
+  audit folder may have no entry that allows anything. `ls -le` shows a
+  list, and `sudo chmod -N <file>` removes it.
+- **Volumes.** Every file must be on a local APFS or HFS+ volume that keeps
+  owners: not one with **Ignore ownership on this volume** on, and not a
+  network share.
+- **Spelling.** Write a path as macOS does, capitals included.
+  `/etc`, `/tmp` and `/var` are links there: write `/private/etc`, and so on.
+- **Snapshots elsewhere** need every folder from `/` to be root's.
+  Homebrew's folders are not.
+
+### Provision on Windows
+
+Run these three steps in Windows PowerShell 5.1 (`powershell.exe`, not
+`pwsh`) as an administrator, from a folder that holds `bookshop-ca.pem`,
+`shop.sqlite3` (a snapshot in rollback-journal mode) and a `ci.toml`
+[written for Windows](#a-profile-on-windows).
+
+First, the workload's account, in Users and not in Administrators:
+
+```powershell
+New-LocalUser ci -Password (Read-Host 'A password for ci' -AsSecureString)
+Add-LocalGroupMember -SID 'S-1-5-32-545' -Member ci
+```
+
+Then two helpers. Any user may make a folder in `ProgramData`, so
+`Tabletist` there may be someone else's. `New-Held` asks Windows to make a
+folder with its final owner and access control list in one step, and Windows
+refuses where the name is taken. Do not use `mkdir`, `New-Item` or .NET's
+`CreateDirectory` in its place: some of them accept a folder that is there,
+and none of them sets the list as `New-Held` does.
+
+```powershell
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+public static class TabletistFolder {
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateDirectoryW(string folder, ref SecurityAttributes security);
+    // Makes the folder, which must not be there: 0, or Windows' error.
+    public static int New(string folder, string sddl) {
+        var descriptor = new RawSecurityDescriptor(sddl);
+        var bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        var held = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        try {
+            var security = new SecurityAttributes();
+            security.Length = Marshal.SizeOf(typeof(SecurityAttributes));
+            security.Descriptor = held.AddrOfPinnedObject();
+            return CreateDirectoryW(folder, ref security) ? 0 : Marshal.GetLastWin32Error();
+        } finally {
+            held.Free();
+        }
+    }
+}
+'@
+
+# Makes a folder that is not there, or stops.
+function New-Held([string] $folder, [string] $sddl) {
+    $code = [TabletistFolder]::New($folder, $sddl)
+    if ($code -eq 183) { throw "$folder is there already: it was not changed, and nothing was put in it" }
+    if ($code -ne 0) { throw "$folder was not made: Windows error $code" }
+}
+
+# Gives <file>.new, written beside its place, to the administrators and renames it.
+function Publish-Held([string] $file) {
+    icacls "$file.new" /setowner '*S-1-5-32-544' /Q
+    if ($LASTEXITCODE -ne 0) { throw "$file.new has another owner" }
+    Move-Item -LiteralPath "$file.new" -Destination $file -Force
+}
+```
+
+Then the folders and files, in one block, so that nothing after a refused
+folder runs. Paste it whole:
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $sid = (Get-LocalUser ci).SID.Value
+    $top = "$env:SystemDrive\ProgramData\Tabletist"
+    $root = "$top\Standalone"
+
+    # Full control for the system and administrators, and nothing inherited.
+    $admins = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $users = $admins + '(A;OICI;0x1200a9;;;BU)'          # users may read
+    $workload = $admins + "(A;OICI;0x1200a9;;;$sid)"     # the workload alone may read
+    $log = $admins + "(A;;0x1200ab;;;$sid)(A;OIIO;FA;;;$sid)"   # it may make files there
+
+    New-Held $top $users
+    New-Held $root $users
+    New-Held "$root\profiles" $users
+    New-Held "$root\ca" $users
+    New-Held "$root\secrets" $users
+    New-Held "$root\secrets\ci" $workload
+    New-Held "$root\snapshots" $users
+    New-Held "$root\snapshots\ci" $workload
+    New-Held "$root\audit" $users
+    New-Held "$root\audit\ci" $users
+    New-Held "$root\audit\ci\$sid" $log
+
+    # The policy, which must be there. This one sets no limit.
+    [IO.File]::WriteAllText("$root\managed.toml.new", "version = 1`n")
+    Publish-Held "$root\managed.toml"
+
+    # The password, typed and not shown.
+    $password = Read-Host 'The password of the database role' -AsSecureString
+    [IO.File]::WriteAllText("$root\secrets\ci\bookshop.password.new",
+        (New-Object Net.NetworkCredential '', $password).Password)
+    Publish-Held "$root\secrets\ci\bookshop.password"
+
+    # The server's CA, the snapshot, and the profile with the workload's SID.
+    Copy-Item bookshop-ca.pem "$root\ca\bookshop-ca.pem.new"
+    Publish-Held "$root\ca\bookshop-ca.pem"
+    Copy-Item shop.sqlite3 "$root\snapshots\ci\shop.sqlite3.new"
+    Publish-Held "$root\snapshots\ci\shop.sqlite3"
+    $text = (Get-Content ci.toml -Raw -Encoding UTF8) -replace '(?m)^allowed_sids = .*', "allowed_sids = [`"$sid`"]"
+    [IO.File]::WriteAllText("$root\profiles\ci.toml.new", $text)
+    Publish-Held "$root\profiles\ci.toml"
+}
+```
+
+**If it says that a folder is there already, stop.** Put nothing in that
+folder, and do not mend its owner or its list: a program that opened it
+before keeps its access. Do not just delete it either. It may be your own
+earlier installation, with profiles and audit logs in it, or another
+person's files. Find out who made it and what it holds
+(`Get-Acl C:\ProgramData\Tabletist | Format-List Owner, Sddl`). Run the
+block again only once an administrator has settled what the folder is and,
+where it is not needed, has moved what is to be kept and taken it away.
+
+Then check as the workload. `runas /user:ci cmd` opens a console of its own:
+
+```powershell
+& "$env:ProgramFiles\Tabletist CLI\tabletist-cli.exe" --profile ci doctor
+```
+
+To change a file, write it as `<name>.new` and run `Publish-Held` again. A
+command that starts between the two may be refused, and never reads half a
+file. For another workload, where the first one's `doctor` finds the root
+in order, make its own folders under `secrets`, `snapshots` and `audit` with
+`New-Held`, and publish its profile. The shared folders stay as they are.
+
+#### A profile on Windows
+
+A profile on Windows differs in its user and its paths. Write a path in
+single quotes, where TOML leaves `\` alone, with `\` and never `/`:
+
+```toml
+allowed_sids = ["S-1-5-21-1111111111-2222222222-3333333333-1007"]
+
+[connections.bookshop]
+password_file = 'secrets\ci\bookshop.password'
+ca_file = 'ca\bookshop-ca.pem'
+
+[connections.shop]
+path = 'C:\ProgramData\Tabletist\Standalone\snapshots\ci\shop.sqlite3'
+```
+
+What each file and folder must be:
+
+- **Who may change it**: the system, Administrators and TrustedInstaller
+  alone, by its owner and its access control list. A folder made with a
+  plain `mkdir` in `ProgramData` lets users add files, and is refused.
+- **Who may read a password file**: those, and the profile's `allowed_sids`.
+- **What it is**: a file or folder itself, on a local NTFS volume, with no
+  second name (a hard link). A junction, a symbolic link or a OneDrive
+  placeholder is refused, and so are a network share and a `subst` drive.
+- **How it is written**: as Windows spells it, capitals included, from the
+  drive (`C:\…`), in at most 259 characters. Not a short name (`PROGRA~1`).
+
+`allowed_sids` takes the SIDs of users, 1 to 64 of them: local and domain
+(`S-1-5-21-…`), Entra (`S-1-12-1-…`), service (`S-1-5-80-…`) and application
+pool (`S-1-5-82-…`) accounts. `whoami /user` says a user's own. A group's
+SID admits nobody, and a name is not accepted. An elevated process is
+refused, even one of a user in the list.
+
 ### The password file
 
 The whole file is the password, with one trailing line break taken off,
@@ -162,7 +476,7 @@ without reading a byte. Write it from
 standard input as above, never with the password as an argument
 (`echo secret > file` puts it in your shell's history). Use a password
 made for this role alone, and change it by writing a new file and
-renaming it into place.
+renaming it into place. On Windows, type it at a prompt, as in the recipe.
 
 ### The database role
 
@@ -187,9 +501,11 @@ whatever reads the password file.
 
 ## The profile
 
-A profile is one TOML file, `/etc/tabletist/standalone/profiles/<name>.toml`,
-with the SQL of its queries inline, so one file is one approval. Nothing
-in it is a secret: it may be readable by everyone.
+A profile is one TOML file, `profiles/<name>.toml` in
+[the root](#provision-a-profile), with the SQL of its queries inline, so
+one file is one approval. Nothing in it is a secret: it may be readable by
+everyone. This one is Linux's. On macOS the snapshot's path differs, and
+[on Windows](#provision-on-windows) the paths and `allowed_sids`.
 
 ```toml
 # /etc/tabletist/standalone/profiles/ci.toml   root:root 0644
@@ -296,11 +612,12 @@ query does too: a profile is approved whole or not at all.
   file alone and checks the server's name. `tls = "disable"` is accepted
   only for the host `127.0.0.1` or `::1`, such as a local proxy that
   verifies by itself. `engine = "mysql"` serves MySQL and MariaDB.
-- **A SQLite connection** takes `path`, absolute, to a snapshot in a
-  root's folder: rollback journal, not WAL, with no `-wal`, `-shm` or
+- **A SQLite connection** takes `path`, absolute, to a snapshot in an
+  administrator's folder: rollback journal, not WAL, with no `-wal`, `-shm` or
   `-journal` file beside it. It is opened read-only and never changed.
   Publish a new snapshot by writing a new file in the folder and renaming
-  it over the old one.
+  it over the old one. On Windows that waits until no command has the old
+  one open, and a snapshot another program has open for writing is refused.
 - **Queries** are published queries, as in
   [Saved queries](/saved-queries/): a name, a title, the SQL,
   typed parameters, the slots that place them, and the columns the answer
@@ -368,20 +685,22 @@ log, or a served connection's CA file, password file or snapshot cannot
 be used; and 4 when the profile serves nothing to this user. Ready says
 the files are in order, not that the database answers: the first call
 does that. The audit log is looked at by its folder's and files' owners
-and modes alone; `doctor` never opens it, so a log file that is damaged
+and rights alone; `doctor` never opens it, so a log file that is damaged
 inside is found by the first call, as `audit_unavailable`.
 
 ### In CI
 
-Run the job as the workload's user, never as root (root is refused), and
-check the profile first:
+Run the job as the workload's user, never as root or elevated (both are
+refused), and check the profile first:
 
 ```sh
 tabletist-cli --profile ci doctor --format json
 tabletist-cli --profile ci run bookshop monthly_revenue --param month=2026-12-01 --format json > revenue.json
 ```
 
-In a container, provision the profile in the image as root, and run the
+A hosted macOS or Windows runner often runs its jobs as an administrator:
+start the program there as an ordinary user you made. In a Linux container,
+provision the profile in the image as root, and run the
 job as another user, with the audit folder on a volume that outlives the
 container if you keep its log. A [coding agent](/agents/) on
 the runner uses the same commands: the
@@ -392,19 +711,21 @@ its own.
 
 ## The audit log
 
-Each call is written to
-`/var/lib/tabletist/standalone/audit/<profile>/<uid>/audit.sqlite3`, one
-log for each profile and user: never the app's log of agents' calls. It
+Each call is written to `audit.sqlite3` in the
+[audit folder](#provision-a-profile) of the profile and its user, one log
+for each profile and user: never the app's log of agents' calls. It
 keeps what the app's log keeps: the command, the connection, the
 statement and values of a `query`, the token and revision of a `run`, how
 many rows, how it ended and when. Never a row, a password or a database's
 error text.
 
-- **Where**: the folders above `<uid>` are root's, and `<uid>` is the
-  workload's, mode `0700`, made by the administrator. Tabletist never
-  makes a folder there, and creates the log's files as `0600`. A log file
-  that is a link, another user's, not `0600`, or with a second name (a
-  hard link) is refused.
+- **Where**: an administrator makes every folder there, and Tabletist
+  none. On Linux and macOS the folders above `<uid>` are root's, `<uid>` is
+  the workload's, mode `0700`, and the log's files are created `0600`. On
+  Windows every folder is an administrator's, and the last lets the
+  workload list it and make files, which are then its own. A log file that
+  is a link, another user's, open to others, or with a second name (a hard
+  link) is refused.
 - **Required**: with `required = true`, the default, a call is refused
   with `audit_unavailable` when the log cannot be opened, and a call
   whose entry cannot be written gives no rows. With `required = false`
@@ -418,7 +739,9 @@ error text.
 - **Who can change it**: the workload's user owns its log and can edit or
   delete it. It is a record for the administrator, not a tamper-proof
   one. Where that matters, also keep the database's own logs, or the
-  job's output, somewhere the workload cannot write.
+  job's output, somewhere the workload cannot write. On macOS the workload
+  can also let others read its log by an access control entry of its own:
+  Tabletist looks at the folder's list, and not at each log file's.
 
 ## Revocation
 
@@ -427,10 +750,11 @@ takes effect at the next command:
 
 - Remove a query from the profile: its token stops working.
 - Set a connection's `access = "off"`, or remove it.
-- Remove the user's uid from `allowed_uids`, or remove the profile.
+- Remove the user from `allowed_uids` or `allowed_sids`, or remove the
+  profile.
 - Remove the password file.
 - Set `[agents] allowed = false` in
-  [`/etc/tabletist/managed.toml`](/administrator-policy/).
+  [the policy](#the-administrators-policy).
 
 A command already running keeps what it read. Its query ends within
 its timeout (at most 60 seconds), counted from when the query starts: a
@@ -439,16 +763,23 @@ profile it read for as long as its input takes, so no bound covers the
 whole command. To stop one at once, act at the database:
 `REVOKE` the role's grants, `ALTER ROLE tabletist_ci NOLOGIN`, end the
 role's sessions, and change its password. Then take the workload's user
-out of the profile's group.
+out of the profile's group, or on Windows off the password file's access
+control list.
 
 ## The administrator's policy
 
-[`/etc/tabletist/managed.toml`](/administrator-policy/) governs
-standalone mode as it governs the app, with its rules matched against the
-profile's connections, and read more strictly: a policy file that is not
-root's, has a link on its way, cannot be read or does not parse forbids
-every connection, with `administrator_forbids`. A policy that is not
-there is no policy.
+[`managed.toml`](/administrator-policy/) governs standalone mode with its
+rules matched against the profile's connections, and is read strictly: a
+policy file that is not held as a profile must be, has a link on its way,
+cannot be read or does not parse forbids every connection, with
+`administrator_forbids`.
+
+On Linux and macOS it is the file the app reads too, and one that is not
+there is no policy. On Windows it is `managed.toml` in the standalone root,
+and it **must be there**: without it every connection is forbidden. A file
+that says only `version = 1` sets no limit. It governs standalone mode
+alone. **The Windows app reads no administrator's policy**, so that file
+limits nothing a person or an agent does in the app.
 
 ## When it is refused
 
@@ -463,11 +794,11 @@ be secret, is said without them.
 | --- | --- | --- |
 | `invalid_arguments` | 2 | No `--profile`, a name that is not a profile's, or options that do not go together |
 | `not_in_standalone` | 2 | `propose`, `proposal`, `mcp`, `--investigation` or `--reference`: they need the app and a person |
-| `not_supported` | 2 | Not Linux |
+| `not_supported` | 2 | A system other than Linux, macOS and Windows |
 | `unknown_profile` | 3 | No profile of that name |
-| `profile_untrusted` | 3 | The profile, or a folder on its way, is a link, not root's, or writable by another user |
+| `profile_untrusted` | 3 | The profile, or a folder on its way, is a link, not an administrator's, writable by another user, on a volume that cannot say so, or spelled otherwise than the system does. On macOS also: this user is a member of `admin`, or may write a folder on the way |
 | `profile_invalid` | 3 | The profile does not parse or breaks a bound; the error names the key |
-| `profile_not_allowed` | 3 | This uid is not in `allowed_uids` (root never is) |
+| `profile_not_allowed` | 3 | This user is not in `allowed_uids` or `allowed_sids`, or is root or elevated |
 | `administrator_forbids` | 3 | The administrator's policy forbids it, or cannot be read |
 | `audit_unavailable` | 3 | The audit log is required and cannot be opened or written |
 | `unknown_connection` | 4 | No connection of that name served to this user |

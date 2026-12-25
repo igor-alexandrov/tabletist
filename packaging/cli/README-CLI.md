@@ -37,8 +37,8 @@ what it should (SELECT on chosen views, read-only transactions, a
 statement timeout at the role, no superuser, ideally a read-only replica).
 Run each workload as its own user, and isolate one you do not trust with
 that credential (on Linux a container or systemd sandboxing). A
-process of root, or an elevated one on Windows, is refused: it could change
-the files it is held to.
+process of root, of a member of `admin` on macOS, or an elevated one on
+Windows, is refused: it could change the files it is held to.
 
 ## Install
 
