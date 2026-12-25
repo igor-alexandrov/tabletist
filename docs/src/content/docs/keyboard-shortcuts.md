@@ -299,6 +299,14 @@ In the [History tab](/sql-editor/#history):
 | Mod+Alt+A | On an agent's statement: show its call in the Agents Log |
 | Esc | Keep the history, when Clear history… asks |
 
+In a [replay](/agents/#replay-a-call) of an agent's call:
+
+| Keys | Do |
+| --- | --- |
+| Mod+Enter | Run it |
+| Mod+. | Cancel the run |
+| Arrows, Page Up, Page Down, Home, End | Move in the rows it answered |
+
 ::::
 
 ::::look{omarchy all}
@@ -522,6 +530,12 @@ With the search open, the matches replace the start lists:
 | `/` | In the log, open its filters: the search, the agent and the result. Tab moves among them, Enter or Space picks |
 | Enter | In the log, show the selected call's details, and close them |
 | `o` | In the log, open the selected call's statement in a SQL editor, read-only and not run |
+| `i` | In the log, show the investigations, and the calls again |
+| `Y` | In the log, copy the selected call's reference |
+| `r` | In the log, open the selected call's [replay](/agents/#replay-a-call), and run nothing |
+| Ctrl+Enter | In a replay, run it |
+| Ctrl+C | In a replay, cancel the run |
+| `j` / `k`, arrows | In a replay, move in the rows it answered |
 | `E` | In the log, export the calls that pass its filters, as CSV or JSON Lines |
 | Esc | Close the log's filters, and keep them, or the call's details |
 | `j` / `k` | In the log, move among the calls |

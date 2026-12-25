@@ -171,6 +171,7 @@ doctor` and says what it found; **Legacy integrations** has the
 | **Allow programmatic access** | On or off. Off ends every session of the command line and of agents | Off |
 | **Keep the activity log** | 7, 30, 90 or 365 days | 30 days |
 | **Notify when an agent connects** | On or off | On |
+| **Keep published queries' values** | On or off. On, the log keeps the values of a published query's run whose caller asked for a reference, encrypted, so that you can [replay it](/agents/#values-of-published-queries) | Off |
 
 The last pane, **Updates**, says whether a newer version is out, and sets
 how often Tabletist asks. Its card shows one of: not checked yet; up to date (with when

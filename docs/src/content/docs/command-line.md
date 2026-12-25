@@ -288,6 +288,59 @@ tabletist query "Bookshop · production" 'SELECT * FROM orders' --limit 20 --tim
 An answer is also kept under 256 kB, and a text longer than 2,000
 characters is cut, as an agent's is. The answer says so.
 
+### Hand a call to a person
+
+A command that reads a connection takes two options, so that a person
+can find its call in Tabletist afterwards:
+
+| Option | What it does |
+| --- | --- |
+| `--reference` | Says the call's reference, such as `call_5f0c2a9be41d4c7ab6d3e8f01927a4bc`, once the call is in the app's log |
+| `--investigation LABEL` | Keeps the call under a label of yours, with the investigation's other calls |
+
+```sh
+tabletist query "Bookshop · dev" --stdin --params '[20]' \
+  --investigation price-check --reference --format json <<'SQL'
+SELECT id, title, price FROM books WHERE price < ? ORDER BY price DESC
+SQL
+tabletist run "Bookshop · dev" monthly_revenue --param month=2026-12-01 \
+  --investigation price-check --reference --format json
+```
+
+The JSON answer then has a `call` beside its rows:
+
+```json
+"call": {"investigation": "price-check", "recorded": true, "reference": "call_5f0c2a9be41d4c7ab6d3e8f01927a4bc", "replayable": true}
+```
+
+`recorded` says whether the log has the call, and `replayable` whether it
+has what a replay needs. What was not asked for, or is not in the log, is
+`null`. Whether a replay may run is decided when the person runs one.
+
+In JSON Lines, a query's or a run's last line has it. Every other answer
+says it on standard error, `tabletist: reference call_…`, and CSV and
+tables stay as they are.
+
+Give the reference to a person: pasted in the search of the Agents tab's
+[Log view](/agents/#find-a-call-by-its-reference), it finds that call,
+which they can read and [replay](/agents/#replay-a-call).
+
+- A reference is not a key. It opens nothing, no command reads a call
+  back by it, and each command has its own.
+- A label is 1 to 64 letters, digits, `.`, `_` and `-`, a letter or a
+  digit first. It gives no access and joins no two connections: the same
+  label on another connection is another investigation. It is kept in the
+  log as you wrote it, so put no customer's name or data in it.
+- A call that could not be written to the log is still answered, with
+  `"recorded": false` and no reference. The reference lasts as long as
+  the log keeps the call.
+- The options are for `query`, `run`, `schemas`, `tables`, `describe`,
+  `search` and the list of `queries`. A Tabletist older than them
+  refuses the command, `app_too_old`, and nothing runs.
+- The values of a published query's run are not kept, so it can be found
+  but not replayed (`"replayable": false`), unless the person turned on
+  [Keep published queries' values](/agents/#values-of-published-queries).
+
 ### Stop a query
 
 Ctrl+C stops the command, and Tabletist has the database stop the
@@ -677,6 +730,34 @@ The other commands write the entries MCP's `list_connections` gives, with
 their `limits`, and the schemas, tables and descriptions under their own
 names.
 
+### Compact JSON
+
+`--compact` writes the JSON on one line and says each thing once, for a
+program that pays for what it reads. It implies `--format json`, and is
+refused with another format.
+
+```sh
+tabletist query "Bookshop · dev" 'SELECT id, title, price FROM books LIMIT 2' --compact
+tabletist describe "Bookshop · dev" orders --compact
+```
+
+```json
+{"columns":["id","title","price"],"compact":1,"kinds":["numeric","text","numeric"],"rows":[[1,"The Salt Road",18.5],[2,"A Field Guide to Fog",24.0]],"truncated":false,"types":["INTEGER","TEXT","NUMERIC(10, 2)"]}
+```
+
+| Field | What it is |
+| --- | --- |
+| `compact` | The version of this form, `1`. It changes only when a field goes or changes its meaning |
+| `columns`, `types`, `kinds` | Each column's name, type and kind, as three lists in the columns' order. A type the database does not name is `null` |
+| `masked` | The places of the masked columns in those lists, from 0. Left out where none is masked |
+| `rows`, `truncated`, `truncated_by`, `query`, `call` | As in the full form, each value the same |
+
+`row_count` and `took_ms` are left out: the rows can be counted. `tables`
+says the schema once, and a description leaves out a column's `nullable`
+and an index's `unique` where they are false. The other commands write
+their usual JSON, on one line, with `compact`. It needs nothing of the
+running app, so it works with an older one.
+
 ### JSON Lines
 
 For a query: a first line with `columns`, then one array per row, then a
@@ -760,6 +841,9 @@ Tabletist's limits.
 - `tabletist query <connection> --stdin --params '<json array>' --format json`
   runs one read-only statement from standard input. Put values in
   `--params`, never in the SQL.
+- `--investigation <label> --reference` on `query` or `run` lets the person
+  find the call in Tabletist, and replay it where `call.replayable` is true:
+  tell them the answer's `call.reference`. No names or data in a label.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.
@@ -867,7 +951,8 @@ the text searched for and how many matches it found, never the names it
 found. A proposal is logged under `proposal`, once as it is submitted
 and again as its status changes, with counts and codes only, never its
 SQL, values, keys, rows, reason, or table and column names. `doctor` is
-not logged. A command's session lasts one command,
+not logged. A command's session lasts one command, so calls that belong
+together share a [label](#hand-a-call-to-a-person), not a session,
 and Tabletist does not notify you of it as it does of an agent.
 
 ## Troubleshooting
