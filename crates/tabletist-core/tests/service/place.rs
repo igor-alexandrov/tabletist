@@ -39,6 +39,16 @@ pub const COUNTER: &str = "Counter · dev";
 pub const LONG: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
                         WHERE i < 4000000000) SELECT count(*) FROM n";
 
+/// The fixture's program: the one Cargo built beside this test, or the one
+/// `TABLETIST_TEST_SERVICE_PROGRAM` names, where both were built on another
+/// computer (`.github/integration.sh`).
+pub fn program() -> PathBuf {
+    std::env::var_os("TABLETIST_TEST_SERVICE_PROGRAM").map_or_else(
+        || env!("CARGO_BIN_EXE_tabletist-service-fixture").into(),
+        PathBuf::from,
+    )
+}
+
 pub struct Place {
     root: tempfile::TempDir,
     pub dirs: AppDirs,
@@ -322,7 +332,7 @@ impl Place {
 
     /// The program, with the folder of this place and no display.
     pub fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_tabletist-service-fixture"));
+        let mut command = Command::new(program());
         command
             .args(arguments)
             .env("TABLETIST_FIXTURE_ROOT", self.root())

@@ -102,7 +102,7 @@ fn the_service_outlives_the_terminal_it_was_started_from() {
     let mut terminal = std::process::Command::new("setsid")
         .args(["--wait", "sh", "-c"])
         .arg("\"$0\" service start --format json && sleep 600")
-        .arg(env!("CARGO_BIN_EXE_tabletist-service-fixture"))
+        .arg(crate::place::program())
         .env("TABLETIST_FIXTURE_ROOT", place.root())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

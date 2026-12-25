@@ -366,7 +366,7 @@ fn a_service_whose_program_was_replaced_opens_windows_of_its_own_version() {
     // Copied by a process of its own: a file this one holds open to write
     // is held by whatever another test starts then, and would not run.
     let copied = Command::new("cp")
-        .arg(env!("CARGO_BIN_EXE_tabletist-service-fixture"))
+        .arg(crate::place::program())
         .arg(&copy)
         .status();
     assert!(copied.unwrap().success());

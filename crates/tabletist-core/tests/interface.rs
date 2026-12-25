@@ -235,8 +235,11 @@ fn no_release_has_the_services_fixture() {
     for entry in std::fs::read_dir(workspace.join(".github/workflows")).expect("the workflows") {
         let path = entry.expect("read a directory entry").path();
         let text = std::fs::read_to_string(&path).expect("read a workflow");
-        // `--all-features` would have it without a name.
-        let builds_it = text.contains(FEATURE) || text.contains("--all-features");
+        // `--all-features` would have it without a name, and the script of
+        // the database jobs builds it for them.
+        let builds_it = ["--all-features", "integration.sh", FEATURE]
+            .iter()
+            .any(|word| text.contains(word));
         let tests = path.file_name().is_some_and(|name| name == "ci.yml");
         assert!(tests || !builds_it, "{}", path.display());
         workflows += 1;

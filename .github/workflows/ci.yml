@@ -264,7 +264,7 @@ jobs:
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
       # Proposals held by the background service, answered in a window of its.
-      - run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+      - run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
@@ -295,7 +295,7 @@ jobs:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
       - name: Proposals through the background service
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -347,7 +347,7 @@ jobs:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
       - name: Proposals through the background service
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
