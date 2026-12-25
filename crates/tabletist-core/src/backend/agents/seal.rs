@@ -741,7 +741,8 @@ mod tests {
         let one = sealed(&allowed, true).await;
         let replay = one.tracking.replay.clone().unwrap();
         for private in [
-            "ada",
+            // With its `@`: the letters alone can come up in a digest.
+            "ada@",
             "example.com",
             "email",
             "limit",
