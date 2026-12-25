@@ -1115,8 +1115,9 @@ fn a_policy_reached_by_a_link_forbids_everything() {
 
 #[test]
 fn no_shipping_code_walks_from_another_root() {
-    let trust = include_str!("trust.rs");
-    assert!(trust.contains("#[cfg(any(test, feature = \"testing\"))]\n    pub fn under("));
+    // Each system's walk has one, and each is for tests alone.
+    let guarded = "#[cfg(any(test, feature = \"testing\"))]\n    pub fn under(";
+    let mut found = 0;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut stack = vec![dir];
     while let Some(folder) = stack.pop() {
@@ -1127,9 +1128,13 @@ fn no_shipping_code_walks_from_another_root() {
             } else if entry.file_name().is_some_and(|n| n != "tests.rs") {
                 let text = std::fs::read_to_string(&entry).unwrap();
                 assert!(!text.contains("Trust::under("), "{}", entry.display());
+                let walks = text.matches("fn under(").count();
+                assert_eq!(walks, text.matches(guarded).count(), "{}", entry.display());
+                found += walks;
             }
         }
     }
+    assert!(found > 0);
 }
 
 #[tokio::test]
