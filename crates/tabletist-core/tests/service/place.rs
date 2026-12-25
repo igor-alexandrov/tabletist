@@ -1,0 +1,401 @@
+//! A Tabletist of the test's own: its folders, its Bookshop, what its
+//! person approved, and the processes the test starts, which end with it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+use tabletist_access::contract::{ParamType, Parameter};
+use tabletist_core::approvals::store::{self, Asking, DiskRecord, KeyringAnchor};
+use tabletist_core::approvals::{Column, Edit, Granted, Guards, Level, Limits, ToPublish};
+use tabletist_core::connections::{
+    AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection, SavedConnections,
+};
+use tabletist_core::env::Environment;
+use tabletist_core::managed::Managed;
+use tabletist_core::paths::AppDirs;
+use tabletist_core::programs::Files;
+use tabletist_core::secrets::{Keyring, approvals_account};
+use tabletist_db::agent::{ColumnName, Tables};
+
+use crate::store::FileStore;
+
+/// Longer than any command may take: a test that reaches it hangs.
+pub const WAIT: Duration = Duration::from_secs(40);
+
+/// In the Bookshop's file name, which nothing may be told.
+pub const MARKER: &str = "PRIVATE-service-41c9";
+
+pub const SHOP: &str = "Bookshop · dev";
+/// A connection of the same Bookshop that offers its published queries and
+/// no more.
+pub const COUNTER: &str = "Counter · dev";
+
+/// A read that goes on for minutes unless it is stopped.
+pub const LONG: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+                        WHERE i < 4000000000) SELECT count(*) FROM n";
+
+pub struct Place {
+    root: tempfile::TempDir,
+    pub dirs: AppDirs,
+}
+
+/// What a command said.
+#[derive(Debug)]
+pub struct Said {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Said {
+    pub fn of(output: &Output) -> Self {
+        Self {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// The one JSON object on stdout.
+    pub fn json(&self) -> Json {
+        assert_eq!(self.code, 0, "{self:?}");
+        serde_json::from_str(&self.stdout).unwrap_or_else(|_| panic!("{self:?}"))
+    }
+
+    /// The code of the refusal on stderr; stdout is clean then.
+    pub fn refusal(&self) -> String {
+        assert_eq!(self.stdout, "", "{self:?}");
+        let line = self.stderr.lines().last().unwrap_or_default();
+        let said: Json = serde_json::from_str(line).unwrap_or_else(|_| panic!("{self:?}"));
+        said["error"]["code"].as_str().unwrap().to_owned()
+    }
+}
+
+impl Place {
+    /// A Bookshop served at Read, with `staff` hidden and the customers'
+    /// addresses masked, and the same file offering one published query:
+    /// all approved, and nothing running.
+    pub fn new() -> Self {
+        let place = Self::unapproved();
+        place.approve();
+        place
+    }
+
+    /// The same, asked for by the files and approved by nobody.
+    pub fn unapproved() -> Self {
+        let root = tempfile::Builder::new()
+            .prefix("tabletist-p42-")
+            .tempdir()
+            .unwrap();
+        let dirs = AppDirs::at(root.path());
+        dirs.ensure().unwrap();
+        let place = Self { root, dirs };
+        let books = rusqlite::Connection::open(place.file()).unwrap();
+        books
+            .execute_batch(
+                "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT);
+                 INSERT INTO books VALUES (1, 'Dune'), (2, 'Emma'), (3, 'Momo');
+                 CREATE TABLE staff (id INTEGER PRIMARY KEY, name TEXT);
+                 INSERT INTO staff VALUES (1, 'Mei Arakawa');
+                 CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT);
+                 INSERT INTO customers VALUES (1, 'Ada', 'ada@example.com');",
+            )
+            .unwrap();
+        place.set_access(true);
+        place.save(&place.connections());
+        place
+    }
+
+    pub fn root(&self) -> &Path {
+        self.root.path()
+    }
+
+    /// The folder of the lock and the endpoints.
+    pub fn endpoint(&self) -> PathBuf {
+        self.dirs.agents_dir()
+    }
+
+    pub fn file(&self) -> PathBuf {
+        self.root().join(format!("{MARKER}.db"))
+    }
+
+    pub fn connections(&self) -> Vec<SavedConnection> {
+        let saved = |id: &str, name: &str, access| SavedConnection {
+            id: ConnectionId(id.into()),
+            name: name.into(),
+            group: None,
+            environment: Environment::Dev,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: tabletist_db::ConnectSpec::sqlite(self.file()),
+            agents: Agents {
+                access,
+                tables: Tables::AllExcept(vec!["staff".parse().unwrap()]),
+                masked: vec!["customers.email".parse::<ColumnName>().unwrap()],
+                timeout_secs: tabletist_core::connections::MAX_AGENT_TIMEOUT_SECS,
+                ..Agents::default()
+            },
+        };
+        vec![
+            saved("shop", "Bookshop", AgentAccess::Read),
+            saved("counter", "Counter", AgentAccess::Published),
+        ]
+    }
+
+    /// Writes the connections, as an editor outside the app would.
+    pub fn save(&self, connections: &[SavedConnection]) {
+        let mut saved = SavedConnections::default();
+        for connection in connections {
+            saved.upsert(connection.clone());
+        }
+        saved.save(&self.dirs.connections_file()).unwrap();
+        let text = std::fs::read_to_string(self.dirs.connections_file()).unwrap();
+        assert!(SavedConnections::parse(&text).is_some(), "{text}");
+    }
+
+    /// The settings' switch for programs, as an editor would set it.
+    pub fn set_access(&self, on: bool) {
+        self.write(
+            &self.dirs.settings_file(),
+            &format!("[mcp]\nenabled = {on}\n"),
+        );
+    }
+
+    pub fn write(&self, file: &Path, text: &str) {
+        tabletist_core::util::write_atomic(file, text.as_bytes()).unwrap();
+    }
+
+    /// Puts the keyring in `state` (see `store.rs`), or takes it out of it.
+    pub fn keyring(&self, state: &str, on: bool) {
+        let file = self.root().join(format!("keyring.{state}"));
+        match on {
+            true => std::fs::write(file, "").unwrap(),
+            false => std::fs::remove_file(file).unwrap(),
+        }
+    }
+
+    /// How often the keyring would have asked the person something.
+    pub fn prompts(&self) -> usize {
+        std::fs::read_to_string(self.root().join("keyring.prompts"))
+            .map_or(0, |asked| asked.lines().count())
+    }
+
+    /// Runs `work` with the record's anchor, as the desktop has it: with
+    /// the person there. What it asked them is not counted.
+    pub fn as_desktop<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut anchor = KeyringAnchor {
+            keyring: Keyring::start(FileStore::new(self.root())),
+            asking: Asking::Person,
+            account: approvals_account(&self.dirs.state),
+            runtime: runtime.handle().clone(),
+        };
+        let mut file = DiskRecord {
+            path: self.dirs.approvals_file(),
+        };
+        let before = self.prompts();
+        let done = work(&mut anchor, &mut file);
+        self.write(
+            &self.root().join("keyring.prompts"),
+            &"asked\n".repeat(before),
+        );
+        done
+    }
+
+    /// The person approves, on screen, everything the files ask.
+    pub fn approve(&self) {
+        let connections = self.connections();
+        let edits = self.edits(&connections);
+        self.as_desktop(|anchor, file| {
+            let loaded = store::load(anchor, file);
+            let approved =
+                store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 1);
+            assert!(approved.lasted, "{:?}", approved.failure);
+        });
+    }
+
+    /// What the person approves of `connections`: the switch, each at its
+    /// own level, and the counter's query.
+    pub fn edits(&self, connections: &[SavedConnection]) -> Vec<Edit> {
+        let files = Files {
+            enabled: true,
+            connections,
+            managed: &Managed::None,
+            home: None,
+            descriptions: None,
+        };
+        let mut edits = vec![Edit::Server(true)];
+        for saved in connections {
+            let now = files.now(saved);
+            let guards = Guards::of(&now.sources).unwrap();
+            let target = now.target.unwrap();
+            let published = saved.agents.access == AgentAccess::Published;
+            edits.push(Edit::Grant {
+                connection: saved.id.0.clone(),
+                granted: Box::new(Granted {
+                    level: match published {
+                        true => Level::Published,
+                        false => Level::Read,
+                    },
+                    target: target.clone(),
+                    guards: guards.clone(),
+                    limits: now.limits,
+                }),
+            });
+            if published {
+                edits.push(Edit::Publish(Box::new(ToPublish {
+                    query: "q1".into(),
+                    connection: saved.id.0.clone(),
+                    name: "book_by_id".into(),
+                    title: "A book".into(),
+                    description: String::new(),
+                    parameters: vec![Parameter {
+                        name: "id".into(),
+                        kind: ParamType::Integer,
+                        description: String::new(),
+                        nullable: false,
+                        choices: None,
+                    }],
+                    slots: vec![0],
+                    sql: "SELECT title FROM books WHERE id = ?".into(),
+                    dialect: "sqlite".into(),
+                    columns: vec![Column {
+                        name: "title".into(),
+                        kind: "text".into(),
+                    }],
+                    target,
+                    guards,
+                    limits: Limits {
+                        rows: 10,
+                        timeout_ms: 10_000,
+                    },
+                    attached: Vec::new(),
+                })));
+            }
+        }
+        edits
+    }
+
+    /// The program, with the folder of this place and no display.
+    pub fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tabletist-service-fixture"));
+        command
+            .args(arguments)
+            .env("TABLETIST_FIXTURE_ROOT", self.root())
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// Runs a command to its end, which comes within [`WAIT`].
+    pub fn run(&self, arguments: &[&str]) -> Said {
+        self.finished(self.command(arguments).spawn().unwrap())
+    }
+
+    pub fn finished(&self, mut child: Child) -> Said {
+        let deadline = Instant::now() + WAIT;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("a command did not end: {:?}", child.wait_with_output());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Said::of(&child.wait_with_output().unwrap())
+    }
+
+    pub fn start(&self) -> Said {
+        self.run(&["service", "start", "--format", "json"])
+    }
+
+    pub fn stop(&self) -> Said {
+        self.run(&["service", "stop", "--format", "json"])
+    }
+
+    pub fn status(&self) -> Json {
+        self.run(&["service", "status", "--format", "json"]).json()
+    }
+
+    pub fn query(&self, connection: &str, sql: &str) -> Said {
+        self.run(&["query", connection, sql, "--format", "json"])
+    }
+
+    /// `serve` in the foreground, once it says it is ready.
+    pub fn serve(&self) -> Child {
+        use std::io::BufRead;
+        let mut child = self
+            .command(&["serve", "--format", "json"])
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let said: Json = serde_json::from_str(&line).unwrap_or_else(|_| {
+            let _ = child.kill();
+            panic!("{line:?}")
+        });
+        assert_eq!(said["result"], "serving", "{said}");
+        child
+    }
+
+    /// Waits until `holds` says so of the service's status.
+    pub fn until(&self, what: &str, holds: impl Fn(&Json) -> bool) -> Json {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let status = self.status();
+            if holds(&status) {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "never {what}: {status}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The processes that run the service of this place, found by its
+    /// folder among their arguments, which no other place's have.
+    #[cfg(target_os = "linux")]
+    pub fn services(&self) -> Vec<u32> {
+        let folder = self.endpoint().to_string_lossy().into_owned();
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| {
+                let id: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+                let line = std::fs::read(format!("/proc/{id}/cmdline")).ok()?;
+                let mut words = line.split(|byte| *byte == 0);
+                let ours = words.clone().any(|word| word == folder.as_bytes())
+                    && words.any(|word| word == b"serve");
+                ours.then_some(id)
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn services(&self) -> Vec<u32> {
+        Vec::new()
+    }
+}
+
+/// Nothing the test started is left: the service is asked to stop, and one
+/// that does not is ended, found by this place's own folder.
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.root().join("keyring.stuck"));
+        if let Ok(output) = self.command(&["service", "stop"]).output()
+            && !output.status.success()
+            && !std::thread::panicking()
+        {
+            eprintln!("the service did not stop: {:?}", Said::of(&output));
+        }
+        for id in self.services() {
+            let _ = Command::new("kill").args(["-9", &id.to_string()]).status();
+        }
+    }
+}

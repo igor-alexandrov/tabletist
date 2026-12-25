@@ -6955,6 +6955,7 @@ version = "2026.12.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
+ "clap",
  "directories",
  "duckdb",
  "egui",
