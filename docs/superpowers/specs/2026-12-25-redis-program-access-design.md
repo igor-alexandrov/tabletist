@@ -118,7 +118,9 @@ The least of three, each able only to lower:
                administrator's rule that matches
 
 Access and limits take the minimum. Prefixes take the intersection (§5).
-No prefix left is Off. The approval counts only with `Authority::Anchored`:
+No prefix left is Off. No list of prefixes is ever longer than 32, the
+result of an intersection included: two lists with more in common than that
+leave nothing, never a part of it. The approval counts only with `Authority::Anchored`:
 without a keyring nothing is granted for the session either, as for
 proposals.
 
@@ -136,7 +138,7 @@ keys     = 100
 elements = 50
 bytes    = 16384
 steps    = 100
-timeout  = 10
+timeout_secs = 10
 ```
 
 A prefix that is UTF-8 is text; any other is `base64`. The wrong one of the
@@ -151,14 +153,16 @@ must name that version once `VERSION` is 15.
 `KeysGrant { target, keys, approved_ms }`. An older Tabletist reads version
 3 as newer and serves nothing to programs until it is updated.
 
-**`managed.toml`**, four new keys in a rule, all optional:
+**`managed.toml`**, six new keys in a rule, all optional:
 
 | Key | Ceiling |
 |---|---|
 | `redis_access_max` | `off`, `names`, `values` |
 | `redis_prefixes` | the only prefixes; an empty list is none |
-| `redis_keys_max` | keys a page |
-| `redis_bytes_max` | bytes of a preview |
+| `redis_keys_max` | keys a page, 1 to 1000 |
+| `redis_elements_max` | elements of a preview, 1 to 500 |
+| `redis_bytes_max` | bytes of a preview, 1 to 131072 |
+| `redis_steps_max` | scan steps a call, 1 to 1000 |
 
 - `timeout_max_secs` also bounds these calls, and `rows_max` also bounds
   the keys of a page.
@@ -178,10 +182,11 @@ must name that version once `VERSION` is 15.
 
 - Turning it on, a higher access, a prefix not covered before, a higher
   limit or another target needs the person's confirmation in the app, and
-  is in force once the anchored record is written. A change made to the
-  file by anything else is held and shown in the access review.
+  is in force once the anchored record is written. It is a confirmation of
+  its own, as for proposals: the bar's Keep never gives it.
 - Narrowing, Off, a removed connection and a stricter policy are in force
-  at once, in memory, before the write.
+  at once, in memory, before the write. Another target withdraws the grant
+  from the record: pointing the connection back does not bring it back.
 - On upgrade no file and no record holds a grant: every saved Redis
   connection stays out of reach.
 

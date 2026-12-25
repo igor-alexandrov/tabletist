@@ -472,7 +472,28 @@ pub fn keys_in_force(record: Option<&Record>, connection: &str, now: &KeysNow) -
 
 ### Batch 1 as built
 
-Written at the end of the batch.
+Where the code departs from the tasks above, the code holds:
+
+- `Prefixes::new` refuses a list over 32, a repeated prefix and a nested
+  one. `Prefixes::meet` gives an `Option`: each of its result is one of the
+  two lists' own, so it looks at no more than 64, and more than 32 left is
+  `None`. The rules of a policy are met one after another, each result
+  within that bound.
+- `redis_elements_max` and `redis_steps_max` are ceilings too.
+- `Managed::keys_allowed(spec, home, asked)` is the plan's `keys_ceiling`.
+- The file's time is `timeout_secs`, as in `[connections.agents]`.
+- There is no `Raised::Keys`. A wider ask is `KeysInForce::held`, as a
+  wider ask for proposals is, because the bar's Keep approves every
+  `Raised` it shows and must never approve this. Batch 4 shows it in the
+  access review.
+- Another target withdraws the grant from the record at the next check.
+- `redis/bytes.rs` is left to Batch 2, whose driver is the first to answer
+  with a key.
+- The connection dialog has no field for the grant and keeps the file's.
+  A duplicate starts without one.
+
+No screen confirms a grant yet: only `Edit::GrantKeys` makes one, and only
+tests send it until Batch 4. No program path reads one.
 
 ## Batch 2: the restricted reader
 
@@ -671,7 +692,7 @@ fn read_keys(&self, listed: &RedisListed, ask: &KeysAsk, stop: &CancellationToke
 
 **Files:** create `crates/tabletist-core/src/backend/keys.rs`; edit `backend/agents.rs`, `src/app/programs.rs`, `src/app.rs`.
 
-- [ ] **Step 1: the code:** `RedisServed { id, name, environment, spec, password, ssh_secret, password_command, target, allowed }`; `AgentsCommand::Policy` gains `redis: Vec<RedisServed>`; the gateway keeps an epoch for each connection, raised where its `RedisServed` differs from the one before, is new or is gone, and by `set_serving` and `close_all`. A changed epoch cancels the call in progress, ends its scans and closes its reader. The order in a call is §9's. `App::programs` fills `redis` from the file, `keys_ceiling`, `keys_target` and `keys_in_force`, and names it by `agent_names`.
+- [ ] **Step 1: the code:** `RedisServed { id, name, environment, spec, password, ssh_secret, password_command, target, allowed }`; `AgentsCommand::Policy` gains `redis: Vec<RedisServed>`; the gateway keeps an epoch for each connection, raised where its `RedisServed` differs from the one before, is new or is gone, and by `set_serving` and `close_all`. A changed epoch cancels the call in progress, ends its scans and closes its reader. The order in a call is §9's. `App::programs` fills `redis` from the file, `keys_allowed`, `keys_target` and `keys_in_force`, and names it by `agent_names`.
 - [ ] **Step 2: tests** in `backend/keys.rs`, over a real server:
   - `a_saved_redis_connection_is_not_served_without_a_grant`; `an_unconfirmed_grant_serves_nothing`.
   - `two_databases_are_two_connections`: the same key name in 0 and 2, each with its own grant.
@@ -718,7 +739,7 @@ Starts only once the boards of §13 are drawn in both looks and agreed.
 
 - [ ] `redis_programs.rs`: §13's controls for the sheet and the terminal look, in place of `redis::agents`. State in `ConnectionForm`; each change an `Action`.
 - [ ] `keys_confirm.rs`: the confirmation before `Edit::GrantKeys`, opened when a saved form asks more than is approved; `target_words` learns `RedisTarget`.
-- [ ] `access_review.rs`: a row for `Raised::Keys`, and `WhyNoKeys` in words.
+- [ ] `access_review.rs`: a row for a held ask (`KeysInForce::held`), confirmed by its own button and never by Keep, and `WhyNoKeys` in words.
 - [ ] Tests in `src/ui/redis_programs_tests.rs`, in each look: `every_control_has_a_tab_stop_and_a_name`; `a_wider_grant_asks_first_and_cancel_changes_nothing`; `off_is_in_force_before_the_file_is_written`; `an_edit_of_the_file_is_held`; `an_administrators_limit_is_said`; `browsing_works_as_before` (the existing `redis_tests.rs` unedited). By-eye shots stay local.
 - [ ] Commit "Let a person grant programs Redis key prefixes".
 
