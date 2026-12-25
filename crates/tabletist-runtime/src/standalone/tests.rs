@@ -1475,6 +1475,37 @@ fn each_server_engine_is_named_as_itself() {
     }
 }
 
+/// A publication's token is the same text in every build: pinned here for
+/// a server connection, a SQLite one and each one's queries, so a change to
+/// what is hashed, or to how serde_json orders an object's keys (its
+/// `preserve_order` feature, which any crate of a build can turn on), fails
+/// here and not as a refused pin in one program alone.
+#[test]
+fn a_publications_token_is_pinned() {
+    let read = parsed(&sqlite_profile(1000)).unwrap();
+    let tokens: Vec<String> = read
+        .connections
+        .iter()
+        .flat_map(|connection| {
+            connection.queries.iter().map(move |query| {
+                format!(
+                    "{} {} {}",
+                    connection.key,
+                    query.name,
+                    super::token::of("bookshop", connection, Some("d"), query)
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        tokens,
+        [
+            "reports orders_count pub_34bb14313945343d2f0e8e289a5e2bd9",
+            "shop books_by_author pub_ab7e11234bd3e4830c9767a85e795192",
+        ]
+    );
+}
+
 /// A log file with a second name is refused, so no two logs, nor a log and
 /// another SQLite file, share pages or retention; the rollback journal
 /// beside the log is held to the same rules.

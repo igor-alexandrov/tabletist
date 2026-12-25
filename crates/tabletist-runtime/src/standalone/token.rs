@@ -64,9 +64,7 @@ pub fn of(
     let mut digest = Sha256::new();
     digest.update(DOMAIN.as_bytes());
     digest.update([0]);
-    // serde_json writes an object's keys in order: the same value is the
-    // same text.
-    digest.update(bound.to_string().as_bytes());
+    digest.update(canonical(bound).as_bytes());
     let hex: String = digest
         .finalize()
         .iter()
@@ -76,10 +74,41 @@ pub fn of(
     format!("pub_{hex}")
 }
 
+/// `value` as compact JSON with every object's keys sorted, at every
+/// depth: the text serde_json writes by default, but not hung on how its
+/// map orders keys. That is a Cargo feature (`preserve_order`), unified
+/// across a build, so the desktop's graph and `tabletist-cli`'s alone could
+/// otherwise hash one publication two ways.
+fn canonical(mut value: serde_json::Value) -> String {
+    value.sort_all_objects();
+    value.to_string()
+}
+
 /// The SHA-256 of `bytes`, in hex.
 pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Map, Value, json};
+
+    /// Keys in any order of insertion, at any depth, come out sorted, and
+    /// strings are escaped as serde_json escapes them.
+    #[test]
+    fn canonical_text_sorts_every_objects_keys() {
+        let mut inner = Map::new();
+        inner.insert("z\"".into(), json!(1.5));
+        inner.insert("a".into(), json!(null));
+        let mut outer = Map::new();
+        outer.insert("query".into(), json!([Value::Object(inner), "it\n's"]));
+        outer.insert("connection".into(), json!({"b": true, "a": -2}));
+        assert_eq!(
+            super::canonical(Value::Object(outer)),
+            r#"{"connection":{"a":-2,"b":true},"query":[{"a":null,"z\"":1.5},"it\n's"]}"#
+        );
+    }
 }
