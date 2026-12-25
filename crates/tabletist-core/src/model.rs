@@ -3880,7 +3880,12 @@ impl ConnectionForm {
         // A Redis connection keeps no agents' settings: agents get none of
         // it, and its file entry has no table for them.
         let agents = match spec.driver {
-            Driver::Redis => crate::connections::Agents::default(),
+            // What programs may read of its keys has no field here: it stays
+            // what it was.
+            Driver::Redis => crate::connections::Agents {
+                keys: self.agents.keys.clone(),
+                ..Default::default()
+            },
             Driver::Postgres
             | Driver::MySql
             | Driver::Sqlite
@@ -4079,6 +4084,8 @@ impl ConnectionForm {
                     .map_err(|why| why.english().to_owned())?,
                 false => None,
             },
+            // A connection made another type has no keys to read.
+            keys: None,
         })
     }
 }

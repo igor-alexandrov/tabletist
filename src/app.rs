@@ -7910,6 +7910,16 @@ impl App {
             if saved.agents.proposals == proposals_opened {
                 saved.agents.proposals = was.proposals.clone();
             }
+            // The dialog has no field for what programs may read of a
+            // Redis connection's keys: what the file says now stays.
+            saved.agents.keys = match saved.spec.driver {
+                Driver::Redis => was.keys.clone(),
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => None,
+            };
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
                 == crate::model::TablesChoice::of(&tables_opened);
             if same {

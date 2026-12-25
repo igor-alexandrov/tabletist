@@ -193,6 +193,7 @@ mod parity {
                         tables: Tables::AllExcept(vec!["customers".parse().unwrap()]),
                         masked: vec!["orders.email".parse().unwrap()],
                         proposals: None,
+                        keys: None,
                     },
                 ),
                 saved(
