@@ -206,7 +206,7 @@ pub struct Group {
     pub first_ms: i64,
     pub last_ms: i64,
     /// Who called and from which projects, by name: at most
-    /// [`GROUP_NAMES`] of each. One label is no sign that they are one
+    /// `GROUP_NAMES` of each. One label is no sign that they are one
     /// piece of work.
     pub agents: Vec<String>,
     pub projects: Vec<String>,
