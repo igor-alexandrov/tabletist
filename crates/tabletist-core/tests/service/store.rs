@@ -1,0 +1,113 @@
+//! The fixture's keyring: a file in the test's own folder, so that several
+//! processes share one, which a test can lock, slow down or empty. Files
+//! beside it say how it is:
+//!
+//! - `keyring.locked`: it would have to ask the person to be unlocked;
+//! - `keyring.stuck`: it does not answer while the file is there;
+//! - `keyring.unwritable`: it reads, and takes nothing.
+//!
+//! Whatever would have asked the person is counted in `keyring.prompts`,
+//! which no service may ever make.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use tabletist_core::secrets::{SecretError, SecretStore};
+
+pub struct FileStore {
+    root: PathBuf,
+}
+
+impl FileStore {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+        }
+    }
+
+    fn is(&self, state: &str) -> bool {
+        self.root.join(format!("keyring.{state}")).exists()
+    }
+
+    fn answers(&self) {
+        while self.is("stuck") {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn entries(&self) -> Result<BTreeMap<String, String>, SecretError> {
+        match std::fs::read(self.root.join("keyring.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| SecretError::Unavailable),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(_) => Err(SecretError::Unavailable),
+        }
+    }
+
+    fn change(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<String, String>),
+    ) -> Result<(), SecretError> {
+        let mut entries = self.entries()?;
+        change(&mut entries);
+        let text = serde_json::to_vec(&entries).map_err(|_| SecretError::Unavailable)?;
+        tabletist_core::util::write_atomic(&self.root.join("keyring.json"), &text)
+            .map_err(|_| SecretError::Unavailable)
+    }
+
+    /// A read or a write that may ask the person.
+    fn asks(&self) -> Result<(), SecretError> {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join("keyring.prompts"))
+            .and_then(|mut file| file.write_all(b"asked\n"));
+        match self.is("locked") {
+            true => Err(SecretError::Locked),
+            false => Ok(()),
+        }
+    }
+
+    fn asks_nothing(&self) -> Result<(), SecretError> {
+        self.answers();
+        match self.is("locked") {
+            true => Err(SecretError::Locked),
+            false => Ok(()),
+        }
+    }
+}
+
+impl SecretStore for FileStore {
+    fn read(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        self.asks()?;
+        Ok(self.entries()?.remove(account))
+    }
+
+    fn read_quietly(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        self.asks_nothing()?;
+        Ok(self.entries()?.remove(account))
+    }
+
+    fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.asks()?;
+        self.change(|entries| {
+            entries.insert(account.to_owned(), secret.to_owned());
+        })
+    }
+
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.asks_nothing()?;
+        if self.is("unwritable") {
+            return Err(SecretError::Unavailable);
+        }
+        self.change(|entries| {
+            entries.insert(account.to_owned(), secret.to_owned());
+        })
+    }
+
+    fn delete(&mut self, account: &str) -> Result<(), SecretError> {
+        self.change(|entries| {
+            entries.remove(account);
+        })
+    }
+}

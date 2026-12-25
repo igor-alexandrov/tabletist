@@ -134,6 +134,9 @@ jiff = "0.2"
 # driver already brings in: nothing new is built.
 num-bigint = "0.4"
 
+# The fixture's arguments alone, as `tabletist` reads its own.
+clap = { version = "4.5", features = ["derive"], optional = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Notifications on the desktop (mako on Omarchy), for an agent that
 # connects. The version and the features the keyring store already brings
@@ -184,8 +187,27 @@ tabletist-db = { path = "../tabletist-db", features = ["testing"] }
 fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["build"] }
 
 [features]
+# The service's process tests, and nothing else: builds
+# `tabletist-service-fixture`, whose keyring is a file. No code of the
+# library is behind it, so no build of `tabletist` can have that keyring
+# (`tests/interface.rs`).
+service-fixture = ["dep:clap"]
 # The test hooks and the data fixtures (`fixtures`), for the interface's
 # tests: the root crate's dev-dependency turns it on. Resolver 3 enables a
 # dev-dependency's features only for the targets that need it, so a release
 # build never has them.
 testing = []
+
+# The program the process tests of the background service run: the service's
+# own code, over a keyring in a file and folders of the test's.
+[[bin]]
+name = "tabletist-service-fixture"
+path = "tests/service/fixture.rs"
+required-features = ["service-fixture"]
+test = false
+doc = false
+
+[[test]]
+name = "service"
+path = "tests/service/main.rs"
+required-features = ["service-fixture"]
