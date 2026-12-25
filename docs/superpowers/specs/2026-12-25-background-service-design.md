@@ -186,7 +186,8 @@ point the desktop at a compositor of its own, read the review and click
 Approve for the person.
 
 A start with any argument, `--demo`, `--relaunch` or an update receipt never
-asks. If showing fails for any reason, the start opens a normal desktop that
+asks. Nor does one of another version than the service: the window would not
+be of the program that was started. If showing fails for any reason, the start opens a normal desktop that
 is **not attached**: it browses, edits and grants, and says that the service
 is running and that its proposals cannot be reviewed there.
 
@@ -520,6 +521,11 @@ struct Status {
 enum Told { Status(Status), Stopping { instance, sessions, discarded, executing }, Shown, Refused { code: ControlCode } }
 ```
 
+The codes: `unreadable`, `not_proven`, `stopping`, and of `ShowDesktop`
+`desktop_unavailable`, `no_display`, `too_many` and `not_shown`. Its answer
+may take 13 seconds more than the others; at most four wait for one window,
+so that status and stop always find a connection free.
+
 The greeting before it proves the key both ways and carries version and
 protocol, so a mismatch is told before anything is asked. No connection names, SQL, paths,
 agents or database errors are in any answer.
@@ -591,15 +597,48 @@ and build must be equal, so it needs no compatibility rules.
   travel only in `Review`, asked for by opening that proposal. No `Debug`
   prints them, no log has them, and the desktop drops them on close and on
   loss of the link.
+- **As batch 3 built it.** `Welcome` has no `instance`: the status in the
+  snapshot has it. There is no `You`: each `Changed` says whether this
+  desktop tells the person of it, worked out for that change, and each call
+  in a snapshot whose it was to keep. So a change is told once also where
+  the oldest window closes or falls behind. `Changed` has a `Files` event:
+  the desktops read the settings, the connections and the record again.
+  `Review`, `Answered`, `Approve` and `Reject` and the codec for `Value` come
+  with batch 4; until then those are unknown frames, which end the link.
 - **Broken frames** end the link. The desktop says the connection to the
   service was lost, clears reviews and disables their buttons. An approval
   sent and not answered is shown as *outcome unknown here*. A new desktop
   shows what the service knows.
 
-In the window's process, the backend's agents part becomes one of three:
-`Embedded` (today's `Agents`), `Attached` (the link) or `Unattached`. The
-same `AgentsCommand`s and `AgentsEvent`s serve all, so the Agents tab and
-inbox keep one model.
+In the window's process, the backend's agents part becomes one of four:
+`Embedded` (today's `Agents`), `Attached` (the link), `Beside` (a service it
+has no link to, asked for its status every three seconds) or `Gone` (the
+service ended, and nothing serves until the person chooses). The same
+`AgentsCommand`s and `AgentsEvent`s serve all, so the Agents tab and inbox
+keep one model.
+
+### Files and the record, beside a service
+
+The service takes off the record whatever the files stop asking for, as
+soon as it sees it. A window that wrote a grant and the file that asks for
+it apart would have the service cancel the person's own grant in between.
+So beside a service, attached or not:
+
+- what one frame's actions change is sent once, at the frame's end, and the
+  files go in the approval's own command. They are written under
+  `approvals.lock` before the record, and also where the approval is
+  refused;
+- the window does not write what the files take away: the service does. It
+  sends `Lower` too, so that this holds at once and also where the file
+  could not be saved;
+- an approval that finds the anchor moved is read again and sent once more,
+  only where the record approves exactly what it was made against. Else it
+  is given up and said, as before;
+- `Files` has every window read the connections and the record of one
+  moment, asking the person nothing. A window that is writing reads after.
+
+Two windows that save the connections within that moment can still write
+over each other's change in the file. Neither can widen what is approved.
 
 ## 10. Updates and packaging
 

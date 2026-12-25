@@ -649,6 +649,25 @@ never stops an open Tabletist. In this version a proposed change cannot be
 reviewed while the service runs: stop it, open Tabletist and propose
 again.
 
+### Its windows
+
+On Linux and macOS, opening Tabletist while the service runs opens a
+window that is **attached** to it: the Agents tab and its log show the
+service's programs and calls, and stop them. Close the window and the
+service goes on; open it again and it shows how everything is now. With
+several windows, one of them tells you of a new agent.
+
+A window opens **not attached** where the service cannot open one: on
+Windows, with an option such as `--verbose`, or where the service was
+started with no display, as over SSH. It works as ever, and what you
+approve in it is served, but it does not show the service's programs.
+**Settings › Agents** says which it is, and has **Open attached window**.
+
+**Settings › Agents** also starts and stops the service. When it stops, the
+windows stay open and nothing serves programs until you choose **Start
+service** or **Serve from this window**. Calls made while no attached
+window was open are in the Agents log, and not in the History view.
+
 What you take away in `connections.toml` or `settings.toml` holds from the
 next call on, and ends the calls it forbids within a few seconds. The
 service takes it off [the approval record](/agents/#the-approval-record) as
@@ -666,7 +685,7 @@ an unlocked keyring. Asking for its status changes nothing.
 
 | `state` | What it means |
 | --- | --- |
-| `background` | The service runs. `service` says whether it is `serving`, `paused` or `stopping`, why it is paused, and how many sessions, calls and proposals it has |
+| `background` | The service runs. `service` says whether it is `serving`, `paused` or `stopping`, why it is paused, and how many sessions, calls, proposals and windows it has |
 | `embedded` | An open Tabletist serves programs itself |
 | `stopped` | Nothing serves programs |
 | `incompatible` | A service of another version runs. Stop it with the `tabletist` that started it |
