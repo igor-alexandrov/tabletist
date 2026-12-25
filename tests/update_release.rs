@@ -285,3 +285,66 @@ fn no_cli_package_installs_the_apps_commands() {
         assert!(program.ends_with("\\tabletist-cli.exe"), "{program}");
     }
 }
+
+/// One job of `release.yml`, without its comments.
+fn release_job(name: &str) -> String {
+    let workflow = include_str!("../.github/workflows/release.yml").replace("\r\n", "\n");
+    let start = workflow.find(&format!("\n  {name}:\n")).unwrap() + 1;
+    let lines = workflow[start..].lines();
+    let mut job: Vec<&str> = Vec::new();
+    for line in lines {
+        let another = line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':');
+        if another && !job.is_empty() {
+            break;
+        }
+        if !line.trim_start().starts_with('#') {
+            job.push(line);
+        }
+    }
+    job.join("\n")
+}
+
+/// The job with the signing keychain builds nothing and runs nothing that
+/// was built: a program could sign with the keychain's identity. The packed
+/// programs run in a job with no secret and no token, before anything is
+/// published.
+#[test]
+fn the_signing_job_runs_no_built_program() {
+    let signing = release_job("macos");
+    assert!(signing.contains("security create-keychain"));
+    for running in [
+        "--version",
+        "check.sh",
+        "smoke",
+        "cargo ",
+        "tar x",
+        "\"$packed\"",
+    ] {
+        assert!(!signing.contains(running), "the signing job has {running}");
+    }
+    let check = release_job("cli-macos-check");
+    assert!(check.contains("tabletist-cli\" --version"));
+    assert!(check.contains("codesign --verify --strict"));
+    assert!(check.contains("permissions: {}"));
+    for kept in ["secrets.", "keychain", "github.token", "actions/checkout"] {
+        assert!(!check.contains(kept), "the check has {kept}");
+    }
+    for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        assert!(check.contains(target), "{target}");
+    }
+    assert!(release_job("sign").contains("cli-macos-check]"));
+}
+
+/// Signing waits on Apple and may have to be tried again days later: both
+/// unsigned programs it takes are still there.
+#[test]
+fn what_is_signed_is_kept_for_another_try() {
+    for (job, artifact) in [
+        ("macos-build", "name: macos-universal-binary"),
+        ("cli-macos-build", "name: macos-unsigned-cli-"),
+    ] {
+        let job = release_job(job);
+        assert!(job.contains(artifact), "{job}");
+        assert!(job.contains("retention-days: 15"), "{job}");
+    }
+}
