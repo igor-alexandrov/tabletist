@@ -13,8 +13,10 @@
 use std::time::Duration;
 
 use super::App;
+use crate::approvals::keys::{KeysNow, keys_in_force};
 use crate::approvals::{Level, Publication};
-use crate::backend::{Agentable, Offering, Operation};
+use crate::backend::{Agentable, Offering, Operation, RedisServed};
+use crate::connections::target::keys_target;
 use crate::connections::{ConnectionId, SavedConnection};
 use crate::queries::desk::dialect_key;
 
@@ -30,6 +32,9 @@ pub(crate) struct Programs {
     /// The person's descriptions shared with programs, of each Read
     /// connection: none of any other.
     pub notes: crate::backend::NotesById,
+    /// The Redis connections programs may read keys of: a grant of its
+    /// own, which no level above gives or takes.
+    pub redis: Vec<RedisServed>,
 }
 
 /// One connection as programs get it.
@@ -79,7 +84,49 @@ impl App {
             readable,
             offered,
             notes,
+            redis: self.redis_served(),
         }
+    }
+
+    /// The Redis connections whose keys programs may read now: the least
+    /// of what the file asks, the administrator lets through and the
+    /// verified record grants, on the target it was confirmed for.
+    fn redis_served(&self) -> Vec<RedisServed> {
+        let home = self.dirs.home.as_deref();
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        let saved = &self.connections.connections;
+        let mut served = Vec::new();
+        for (saved, name) in saved.iter().zip(crate::backend::agent_names(saved)) {
+            // Only a Redis connection has such a target.
+            let Ok(target) = keys_target(saved) else {
+                continue;
+            };
+            let asked = saved
+                .agents
+                .keys
+                .as_ref()
+                .and_then(|asked| self.managed.keys_allowed(&saved.spec, home, asked));
+            let now = KeysNow {
+                authority: self.approvals.authority(),
+                target: Some(&target),
+                asked: asked.as_ref(),
+            };
+            let Ok(allowed) = keys_in_force(record, &saved.id.0, &now).allowed else {
+                continue;
+            };
+            served.push(RedisServed {
+                id: saved.id.clone(),
+                name,
+                environment: saved.environment.named(crate::env::Platform::Native),
+                spec: saved.spec.clone(),
+                password: saved.password,
+                ssh_secret: saved.ssh_secret,
+                password_command: saved.password_command.clone(),
+                target,
+                allowed,
+            });
+        }
+        served
     }
 
     /// The connections of `shown` that offer published queries, with the

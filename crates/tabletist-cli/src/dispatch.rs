@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use tabletist_access::Investigation;
 use tabletist_access::tracked::MAX_INVESTIGATION_CHARS;
 use tabletist_access::wire::{self, Request};
+use tabletist_db::redis::bytes::KeyBytes;
 
 use crate::called::Tracking;
 use crate::commands::{Common, Sub, TrackingArgs};
@@ -38,7 +39,10 @@ fn common_of(sub: &Sub) -> Option<&Common> {
         | Sub::Queries { common, .. }
         | Sub::Run { common, .. }
         | Sub::Propose { common, .. }
-        | Sub::Proposal { common, .. } => Some(common),
+        | Sub::Proposal { common, .. }
+        | Sub::Keys { common, .. }
+        | Sub::Inspect { common, .. }
+        | Sub::Ttl { common, .. } => Some(common),
         Sub::Mcp { .. } | Sub::Doctor { .. } | Sub::Completions { .. } | Sub::Help { .. } => None,
     }
 }
@@ -83,6 +87,10 @@ pub fn tracking_of(sub: &Sub) -> Option<&TrackingArgs> {
         | Sub::Capabilities { .. }
         | Sub::Propose { .. }
         | Sub::Proposal { .. }
+        // What a reference is for, running a call again, no key's can have.
+        | Sub::Keys { .. }
+        | Sub::Inspect { .. }
+        | Sub::Ttl { .. }
         | Sub::Mcp { .. }
         | Sub::Doctor { .. }
         | Sub::Completions { .. }
@@ -277,6 +285,57 @@ pub fn build(sub: Sub) -> Built {
             Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
             common,
         ),
+        Sub::Keys {
+            connection,
+            pattern,
+            continuation,
+            limit,
+            timeout,
+            common,
+        } => invocation(
+            Request::Keys(wire::KeysAsked {
+                connection,
+                pattern: pattern.map(KeyBytes::Text),
+                continuation,
+                limit,
+                timeout_ms: timeout,
+            }),
+            common,
+        ),
+        Sub::Inspect {
+            connection,
+            key,
+            base64,
+            timeout,
+            common,
+        } => match front::key(key, base64) {
+            Ok(key) => invocation(
+                Request::InspectKey(wire::InspectKeyAsked {
+                    connection,
+                    key,
+                    timeout_ms: timeout,
+                }),
+                common,
+            ),
+            Err(failed) => return Built::Done(front::failed(format, &failed)),
+        },
+        Sub::Ttl {
+            connection,
+            key,
+            base64,
+            timeout,
+            common,
+        } => match front::key(key, base64) {
+            Ok(key) => invocation(
+                Request::KeyTtl(wire::KeyTtlAsked {
+                    connection,
+                    key,
+                    timeout_ms: timeout,
+                }),
+                common,
+            ),
+            Err(failed) => return Built::Done(front::failed(format, &failed)),
+        },
         Sub::Capabilities { connection, common } => {
             invocation(Request::Capabilities { connection }, common)
         }

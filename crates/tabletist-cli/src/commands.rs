@@ -217,6 +217,58 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// List the keys of a Redis connection, a page at a time: only those under the prefixes the person lets programs read.
+    #[command(after_help = help::KEYS_EXAMPLES)]
+    Keys {
+        /// The Redis connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// List only the keys this glob matches: *, ?, [a-z] and \ to escape one.
+        #[arg(long, value_name = "GLOB")]
+        pattern: Option<String>,
+        /// Give the page after the one that gave this continuation.
+        #[arg(long = "continue", value_name = "TOKEN", conflicts_with = "pattern")]
+        continuation: Option<String>,
+        /// Return at most this many keys (never more than the connection allows).
+        #[arg(long, value_name = "KEYS", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+        /// Stop after this many seconds (never later than the connection allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show one Redis key: its type, length and expiry, and the start of its value where the person allows values.
+    #[command(after_help = help::INSPECT_EXAMPLES)]
+    Inspect {
+        /// The Redis connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The key's exact name.
+        key: String,
+        /// KEY is written in base64: for a name that is not UTF-8.
+        #[arg(long)]
+        base64: bool,
+        /// Stop after this many seconds (never later than the connection allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show when one Redis key expires, if it does.
+    #[command(after_help = help::TTL_EXAMPLES)]
+    Ttl {
+        /// The Redis connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The key's exact name.
+        key: String,
+        /// KEY is written in base64: for a name that is not UTF-8.
+        #[arg(long)]
+        base64: bool,
+        /// Stop after this many seconds (never later than the connection allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
     /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
     #[command(after_help = help::DOCTOR_AFTER)]
     Doctor {
@@ -368,9 +420,10 @@ pub fn parse_seconds(text: &str) -> Result<u64, String> {
 
 /// The commands whose arguments may hold what is the caller's to keep: a
 /// value of `run`, a proposal's JSON or reason given where `propose` takes
-/// none, an id followed by anything to `proposal`. Clap's words for their
-/// mistakes repeat the argument; theirs are said redacted.
-pub const KEEPING: [&str; 3] = ["run", "propose", "proposal"];
+/// none, an id followed by anything to `proposal`, a Redis key or a
+/// pattern. Clap's words for their mistakes repeat the argument; theirs
+/// are said redacted.
+pub const KEEPING: [&str; 6] = ["run", "propose", "proposal", "keys", "inspect", "ttl"];
 
 /// Which of [`KEEPING`] `arguments` may ask for: see [`asks_for`].
 pub fn keeps_values(cli: &clap::Command, arguments: &[std::ffi::OsString]) -> Option<&'static str> {
@@ -421,8 +474,7 @@ pub fn asks_for(cli: &clap::Command, arguments: &[std::ffi::OsString], name: &st
     false
 }
 
-/// What `command`, one of `run`, `propose` and `proposal`, says of
-/// arguments clap refused:
+/// What `command`, one of [`KEEPING`], says of arguments clap refused:
 /// the kind of mistake alone, and where its input goes.
 pub fn redacted(program: &str, kind: clap::error::ErrorKind, command: &str) -> String {
     let what = kind.as_str().unwrap_or("the arguments are not right");
@@ -431,6 +483,11 @@ pub fn redacted(program: &str, kind: clap::error::ErrorKind, command: &str) -> S
         "propose" => {
             "the proposal goes on standard input, with --json-stdin, or a statement with \
              --sql-stdin"
+        }
+        "keys" => "it takes a connection, and a glob with --pattern or a token with --continue",
+        "inspect" | "ttl" => {
+            "it takes a connection and one key's exact name, after -- where the name begins \
+             with a dash"
         }
         _ => "it takes one proposal's id",
     };

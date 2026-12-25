@@ -5,8 +5,9 @@
 //! What is in force is the least of what the connections file asks, what
 //! each administrator's rule lets through
 //! ([`tabletist_runtime::policy::managed::Managed::keys_allowed`]), and the
-//! grant, taken only from a record the keyring's anchor verified. Nothing
-//! reads it to serve a program yet.
+//! grant, taken only from a record the keyring's anchor verified. The
+//! app works it out (`App::redis_served`), and the backend serves programs
+//! what it is told of it (`crate::backend::RedisServed`).
 
 use serde::{Deserialize, Serialize};
 use tabletist_runtime::keys::KeysAllowed;

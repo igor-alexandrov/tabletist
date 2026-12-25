@@ -346,6 +346,7 @@ async fn a_status_asks_no_database_and_is_not_logged() {
             // A session that names no revision is told nothing of
             // proposals.
             proposals: None,
+            redis: None,
         }
     );
     assert!(entries(&log).await.is_empty());

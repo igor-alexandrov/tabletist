@@ -19,6 +19,7 @@
 mod answer;
 pub mod contract;
 mod gateway;
+pub mod keys;
 mod log;
 pub mod notes;
 pub mod operations;
@@ -27,6 +28,7 @@ pub mod proposed;
 pub mod published;
 mod refusal;
 pub mod requests;
+pub mod scans;
 pub mod search;
 mod service;
 mod stop;

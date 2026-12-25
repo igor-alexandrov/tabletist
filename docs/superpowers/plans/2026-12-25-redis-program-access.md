@@ -758,7 +758,34 @@ Ttl { connection: String, key: String, #[arg(long)] base64: bool, /* timeout, co
 
 ### Batch 3 as built
 
-Written at the end of the batch.
+Where the code departs from the tasks above, the code holds:
+
+- The reader signs in as the user exactly as the connection has it, which
+  is the name the grant was confirmed for. A name with spaces around it is
+  refused, never trimmed into another user or into the server's `default`.
+  The window's own connection still trims, as before.
+- `RedisListed` has the prefixes, the limits and whether values are read,
+  each as told, instead of a `KeysAllowed`. The access crate still knows
+  no connection, secret or driver connection.
+- A page takes a copy of its listing. A page that fails puts the listing
+  back under the same token, so no name the server gave is lost; a page
+  made of carried names alone asks the server nothing.
+- The keys policy is applied before the SQL one, so that a narrowed grant
+  is in force first.
+- An app of an older revision is refused in the command line, before the
+  request is sent (`app_too_old`), and this app tells an older command
+  line of no Redis connection.
+- In standalone mode, `keys`, `inspect` and `ttl` are refused as `propose`
+  is. The refusal's reason for the older commands is word for word as it
+  was.
+- In CSV and in a table, bytes that are no text are written `base64 …`
+  beside a value. A text that begins with that word looks the same there;
+  JSON and JSON Lines have `encoding` and are exact.
+- `help-desktop.json` is unchanged: its test takes the three new commands
+  out and compares every older one.
+- `tests/redis_access.rs`, of Batch 5, is begun here, on Redis 7.2.7.
+
+The app has no control for the grant yet, so only tests make one.
 
 ## Batch 4: the app, help, pages and translations
 

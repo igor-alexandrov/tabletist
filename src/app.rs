@@ -7260,6 +7260,7 @@ impl App {
             offered: programs.offered,
             host_keys: self.host_keys.clone(),
             notes: programs.notes,
+            redis: programs.redis,
         }));
     }
 

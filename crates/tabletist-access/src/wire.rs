@@ -6,8 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use tabletist_db::redis::bytes::KeyBytes;
 
 use crate::answer::Rows;
+use crate::keys::{KeyInfo, KeysPage, RedisInfo, TtlInfo};
 use crate::operations::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
 use crate::search;
 use crate::tracked::{Investigation, Reference};
@@ -21,12 +23,14 @@ pub const PROTOCOL: u32 = 1;
 /// with it: 1 had the first six requests, 2 added [`Request::Status`] and
 /// [`Request::Search`], 3 the published queries ([`Request::Queries`],
 /// [`Request::Inspect`], [`Request::Run`]) and connections that offer only
-/// those, 4 proposed changes ([`Request::Propose`], [`Request::Proposal`]).
+/// those, 4 proposed changes ([`Request::Propose`], [`Request::Proposal`]),
+/// 5 the keys of Redis connections ([`Request::Keys`],
+/// [`Request::InspectKey`], [`Request::KeyTtl`]).
 /// A command line asks an app of an older revision nothing it would not
 /// read, and an app answers a request above a session's revision as a
 /// line it could not read. A greeting said its revision from 3 on: one
 /// that says none is served as 2.
-pub const REVISION: u32 = 4;
+pub const REVISION: u32 = 5;
 
 /// The feature an app says in its greeting where it reads
 /// [`Request::Tracked`]. A feature and not a revision: an app without it
@@ -40,6 +44,10 @@ pub const OPERATIONS_REVISION: u32 = 3;
 
 /// The first revision that may propose changes and ask where one stands.
 pub const PROPOSALS_REVISION: u32 = 4;
+
+/// The first revision that may read a Redis connection's keys, and is told
+/// of one.
+pub const KEYS_REVISION: u32 = 5;
 
 /// What the command line asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,6 +105,14 @@ pub enum Request {
     Propose(crate::proposed::ProposeAsked),
     /// Where a proposal stands (revision 4).
     Proposal(crate::proposed::ProposalAsked),
+    /// A page of the keys of a Redis connection (revision 5).
+    Keys(KeysAsked),
+    /// One key of a Redis connection: its type, length, expiry and, where
+    /// values are granted, a preview (revision 5). [`Request::Inspect`] is
+    /// of a published query.
+    InspectKey(InspectKeyAsked),
+    /// When one key of a Redis connection expires (revision 5).
+    KeyTtl(KeyTtlAsked),
     /// Another request, which its caller will point the person to: sent
     /// only to an app that says [`TRACKED_CALLS`].
     Tracked(TrackedAsked),
@@ -139,6 +155,70 @@ pub struct CallTold {
     /// Whether what a replay needs is in the log with it. Not whether a
     /// replay will be allowed: that is asked when the person runs one.
     pub replayable: bool,
+}
+
+/// [`Request::Keys`]: a listing from its start, or the page after another.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeysAsked {
+    pub connection: String,
+    /// A glob, which narrows what is granted.
+    #[serde(default)]
+    pub pattern: Option<KeyBytes>,
+    /// What the page before gave: never beside a pattern.
+    #[serde(default)]
+    pub continuation: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Without its pattern or its continuation.
+impl std::fmt::Debug for KeysAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeysAsked")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`Request::InspectKey`].
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InspectKeyAsked {
+    pub connection: String,
+    pub key: KeyBytes,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Without its key.
+impl std::fmt::Debug for InspectKeyAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InspectKeyAsked")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`Request::KeyTtl`].
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyTtlAsked {
+    pub connection: String,
+    pub key: KeyBytes,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Without its key.
+impl std::fmt::Debug for KeyTtlAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyTtlAsked")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
 }
 
 /// [`Request::Guidance`].
@@ -244,6 +324,9 @@ impl Request {
             Self::Guidance(_) => "list_guidance",
             Self::Propose(_) => "propose_changes",
             Self::Proposal(_) => "proposal_status",
+            Self::Keys(_) => "list_keys",
+            Self::InspectKey(_) => "inspect_key",
+            Self::KeyTtl(_) => "key_ttl",
             Self::Tracked(asked) => asked.request.operation(),
         }
     }
@@ -264,11 +347,14 @@ impl Request {
                 OPERATIONS_REVISION
             }
             Self::Propose(_) | Self::Proposal(_) => PROPOSALS_REVISION,
+            Self::Keys(_) | Self::InspectKey(_) | Self::KeyTtl(_) => KEYS_REVISION,
             Self::Tracked(asked) => asked.request.revision(),
         }
     }
 
-    /// Whether [`Request::Tracked`] takes it: a read on one connection.
+    /// Whether [`Request::Tracked`] takes it: a read on one connection of
+    /// SQL. Never one of a key: a reference is there for the person to run
+    /// the call again, and the log keeps no key to run it with.
     pub fn may_be_tracked(&self) -> bool {
         match self {
             Self::Schemas { .. }
@@ -285,6 +371,9 @@ impl Request {
             | Self::Guidance(_)
             | Self::Propose(_)
             | Self::Proposal(_)
+            | Self::Keys(_)
+            | Self::InspectKey(_)
+            | Self::KeyTtl(_)
             | Self::Tracked(_) => false,
         }
     }
@@ -305,7 +394,10 @@ impl Request {
             | Self::Inspect(InspectAsked { connection, .. })
             | Self::Run(RunAsked { connection, .. })
             | Self::Guidance(GuidanceAsked { connection })
-            | Self::Propose(crate::proposed::ProposeAsked { connection, .. }) => Some(connection),
+            | Self::Propose(crate::proposed::ProposeAsked { connection, .. })
+            | Self::Keys(KeysAsked { connection, .. })
+            | Self::InspectKey(InspectKeyAsked { connection, .. })
+            | Self::KeyTtl(KeyTtlAsked { connection, .. }) => Some(connection),
             Self::Tracked(asked) => asked.request.connection(),
         }
     }
@@ -321,6 +413,10 @@ pub enum Response {
         /// to a session of revision 3 only.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         published: Vec<crate::published::PublishedInfo>,
+        /// The Redis connections whose keys the caller may read: told to a
+        /// session of revision 5 only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        redis: Vec<RedisInfo>,
     },
     Capabilities {
         connection: ConnectionInfo,
@@ -370,6 +466,22 @@ pub enum Response {
     Proposal {
         proposal: crate::proposed::ProposalStatus,
     },
+    /// What the caller may do on a Redis connection (revision 5).
+    KeysOffered {
+        connection: RedisInfo,
+    },
+    /// A page of keys (revision 5).
+    Keys {
+        page: KeysPage,
+    },
+    /// What one key is (revision 5).
+    KeyInspected {
+        key: KeyInfo,
+    },
+    /// When one key expires (revision 5).
+    KeyTtl {
+        key: TtlInfo,
+    },
     Status {
         /// The app's version.
         version: String,
@@ -379,6 +491,10 @@ pub enum Response {
         /// revision 4. A count, never which.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proposals: Option<usize>,
+        /// How many of them are Redis connections, whose keys the caller
+        /// may read: from revision 5, where there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redis: Option<usize>,
     },
     /// Why there is no answer: a code that does not change, and a sentence
     /// the caller can act on.

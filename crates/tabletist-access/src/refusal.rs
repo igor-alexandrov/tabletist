@@ -70,6 +70,20 @@ pub mod code {
     /// What rules side effects out is not visible to the connection's user
     /// (revision 4).
     pub const METADATA_NOT_VISIBLE: &str = "metadata_not_visible";
+    /// The key is under no prefix programs may read (revision 5).
+    pub const KEY_NOT_ALLOWED: &str = "key_not_allowed";
+    /// A Redis connection takes the requests for keys and nothing else
+    /// (revision 5).
+    pub const KEYS_ONLY: &str = "keys_only";
+    /// The continuation of a listing gives no page: used, too old, ended
+    /// or never given (revision 5).
+    pub const UNKNOWN_CONTINUATION: &str = "unknown_continuation";
+    /// The connection's Redis user has no right to it (revision 5).
+    pub const DENIED_BY_SERVER: &str = "denied_by_server";
+    /// The Redis server's reply was larger than is read (revision 5).
+    pub const REPLY_TOO_LARGE: &str = "reply_too_large";
+    /// The key was replaced while it was read (revision 5).
+    pub const KEY_CHANGED: &str = "key_changed";
 }
 
 /// A call that was not answered.
@@ -289,7 +303,11 @@ impl Refused {
             code::TIMEOUT => "timeout",
             code::CANCELLED => "cancelled",
             code::SERVER_STOPPED => "stopped",
-            code::QUERY_FAILED | code::CONNECTION_UNAVAILABLE => "error",
+            code::QUERY_FAILED
+            | code::CONNECTION_UNAVAILABLE
+            | code::DENIED_BY_SERVER
+            | code::REPLY_TOO_LARGE
+            | code::KEY_CHANGED => "error",
             _ => "refused",
         }
     }
@@ -302,7 +320,7 @@ impl From<tabletist_db::agent::Refusal> for Refused {
 }
 
 /// "10 s", "1.5 s".
-fn seconds(time: Duration) -> String {
+pub(crate) fn seconds(time: Duration) -> String {
     let millis = time.as_millis();
     if millis.is_multiple_of(1_000) {
         format!("{} s", millis / 1_000)

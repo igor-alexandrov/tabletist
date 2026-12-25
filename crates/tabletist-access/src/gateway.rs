@@ -9,6 +9,8 @@ use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::{ColumnEntry, Dialect, ObjectInfo, ObjectRef, Structure};
 use tokio_util::sync::CancellationToken;
 
+use crate::keys::{KeysAnswer, KeysAsk, RedisListed};
+
 /// A connection as an agent may know it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
@@ -166,6 +168,35 @@ pub trait Gateway: Send + Sync + 'static {
     ) -> Result<crate::proposed::ProposalStatus, crate::Refused> {
         let _ = id;
         Err(crate::proposed::unknown_proposal())
+    }
+
+    /// The Redis connections programs may read keys of, as granted now.
+    /// None, unless the gateway serves them: an MCP client and the
+    /// standalone command line never get one.
+    fn redis(&self) -> Vec<RedisListed> {
+        Vec::new()
+    }
+
+    /// Whether `listed` is still granted as it was, at its epoch: nothing
+    /// changed since, not even back again.
+    fn serves_redis(&self, listed: &RedisListed) -> bool {
+        let _ = listed;
+        false
+    }
+
+    /// Reads what `ask` says of `listed`'s keys, which the caller checked
+    /// against its prefixes. The whole call, its wait for the connection's
+    /// turn among it, ends within `ask`'s time and once `stop` is
+    /// cancelled, and whenever what is granted changes: nothing it read is
+    /// answered then.
+    fn read_keys(
+        &self,
+        listed: &RedisListed,
+        ask: &KeysAsk,
+        stop: &CancellationToken,
+    ) -> impl Future<Output = Result<KeysAnswer, crate::Refused>> + Send {
+        let _ = (ask, stop);
+        std::future::ready(Err(crate::requests::unknown_connection(&listed.name)))
     }
 }
 

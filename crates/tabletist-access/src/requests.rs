@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::gateway::{Gateway, Level, Listed};
+use crate::keys;
 use crate::notes::Notes;
 use crate::operations::{self, Described, Listing, kept, kept_values};
 use crate::published::{self, PublishedInfo};
@@ -120,13 +121,60 @@ async fn run_noting<G: Gateway>(
     revision: u32,
     mut note: Note,
 ) -> (Result<Response, Refused>, Note) {
-    let answer = match revision >= wire::OPERATIONS_REVISION {
-        // A proposal is made by someone: [`run_by`].
-        true if request.revision() >= wire::PROPOSALS_REVISION => Err(unreadable()),
-        true => operations(gateway, stop, request, &mut note)
+    let answer = match request {
+        // A proposal is made by someone: [`run_by`]. The service takes a
+        // tracked request apart first.
+        Request::Propose(_) | Request::Proposal(_) | Request::Tracked(_) => Err(unreadable()),
+        Request::Keys(_) | Request::InspectKey(_) | Request::KeyTtl(_)
+            if revision < wire::KEYS_REVISION =>
+        {
+            Err(unreadable())
+        }
+        // Boxed, as each of the reads below is.
+        Request::Keys(asked) => {
+            Box::pin(keys::answer(
+                gateway,
+                stop,
+                keys::Asked::List(asked),
+                &mut note,
+            ))
             .await
-            .and_then(within_a_message),
-        false => old(gateway, stop, request, &mut note).await,
+        }
+        Request::InspectKey(asked) => {
+            Box::pin(keys::answer(
+                gateway,
+                stop,
+                keys::Asked::Inspect(asked),
+                &mut note,
+            ))
+            .await
+        }
+        Request::KeyTtl(asked) => {
+            Box::pin(keys::answer(
+                gateway,
+                stop,
+                keys::Asked::Ttl(asked),
+                &mut note,
+            ))
+            .await
+        }
+        Request::Connections
+        | Request::Capabilities { .. }
+        | Request::Schemas { .. }
+        | Request::Tables { .. }
+        | Request::Describe { .. }
+        | Request::Query { .. }
+        | Request::Search { .. }
+        | Request::Status
+        | Request::Queries(_)
+        | Request::Inspect(_)
+        | Request::Run(_)
+        | Request::Guidance(_) => match revision >= wire::OPERATIONS_REVISION {
+            true => operations(gateway, stop, request, revision, &mut note)
+                .await
+                .and_then(within_a_message),
+            false => old(gateway, stop, request, &mut note).await,
+        },
     };
     let answer = answer.map_err(|refused| refused.reworded(in_its_words));
     (answer, note)
@@ -162,7 +210,10 @@ pub async fn run_by<G: Gateway>(
                 note.connection = Some((offered.listed.id.clone(), offered.listed.name.clone()));
                 Err(published::operations_only(&offered.listed.name))
             }
-            None => propose(gateway, stop, asked, by, &mut note).await,
+            None => match redis_named(gateway, Some(&asked.connection), revision) {
+                Some(listed) => Err(keys_only(&listed, &mut note)),
+                None => propose(gateway, stop, asked, by, &mut note).await,
+            },
         },
         Request::Proposal(asked) => crate::proposals::ProposalId::parse(&asked.id)
             .ok_or_else(crate::proposed::unknown_proposal)
@@ -202,6 +253,10 @@ pub(crate) async fn replay<G: Gateway>(
         | Request::Guidance(_)
         | Request::Propose(_)
         | Request::Proposal(_)
+        // The log keeps no key, so there is none to read again.
+        | Request::Keys(_)
+        | Request::InspectKey(_)
+        | Request::KeyTtl(_)
         | Request::Tracked(_) => (Err(unreadable()), note),
     }
 }
@@ -246,6 +301,9 @@ async fn old<G: Gateway>(
         | Request::Guidance(_)
         | Request::Propose(_)
         | Request::Proposal(_)
+        | Request::Keys(_)
+        | Request::InspectKey(_)
+        | Request::KeyTtl(_)
         | Request::Tracked(_) => Err(unreadable()),
         // A field its client cannot send.
         Request::Search { asked, .. } if asked.descriptions => Err(unreadable()),
@@ -253,13 +311,44 @@ async fn old<G: Gateway>(
     }
 }
 
-/// What a session of revision 3 is answered.
+/// The Redis connection of that name, to a session told of them.
+fn redis_named<G: Gateway>(
+    gateway: &G,
+    name: Option<&str>,
+    revision: u32,
+) -> Option<keys::RedisListed> {
+    match revision >= wire::KEYS_REVISION {
+        true => keys::named(gateway, name?),
+        false => None,
+    }
+}
+
+/// What a request for SQL is answered on a Redis connection.
+fn keys_only(listed: &keys::RedisListed, note: &mut Note) -> Refused {
+    note.connection = Some((listed.id.clone(), listed.name.clone()));
+    keys::keys_only(&listed.name)
+}
+
+/// What a session of revision 3 or above is answered, but for proposals
+/// and keys.
 async fn operations<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     request: &Request,
+    revision: u32,
     note: &mut Note,
 ) -> Result<Response, Refused> {
+    if let Some(listed) = redis_named(gateway, request.connection(), revision) {
+        return match request {
+            Request::Capabilities { .. } => {
+                note.connection = Some((listed.id.clone(), listed.name.clone()));
+                Ok(Response::KeysOffered {
+                    connection: keys::RedisInfo::of(&listed),
+                })
+            }
+            _ => Err(keys_only(&listed, note)),
+        };
+    }
     let only = request
         .connection()
         .and_then(|name| published::published_only(gateway, name));
@@ -286,10 +375,15 @@ async fn operations<G: Gateway>(
                 .filter(|offered| offered.level == Level::Published)
                 .map(PublishedInfo::of)
                 .collect();
-            note.rows = Some((connections.len() + published.len()) as u64);
+            let redis: Vec<keys::RedisInfo> = match revision >= wire::KEYS_REVISION {
+                true => gateway.redis().iter().map(keys::RedisInfo::of).collect(),
+                false => Vec::new(),
+            };
+            note.rows = Some((connections.len() + published.len() + redis.len()) as u64);
             Ok(Response::Connections {
                 connections,
                 published,
+                redis,
             })
         }
         (Request::Capabilities { .. }, Some(offered)) => {
@@ -357,6 +451,7 @@ fn within_a_message(response: Response) -> Result<Response, Refused> {
         | Response::Offered { .. }
         | Response::Queries { .. }
         | Response::Inspected { .. }
+        | Response::KeysOffered { .. }
         | Response::Guidance { .. } => true,
         Response::Ran { .. }
         | Response::Schemas { .. }
@@ -366,6 +461,10 @@ fn within_a_message(response: Response) -> Result<Response, Refused> {
         | Response::Found { .. }
         | Response::Status { .. }
         | Response::Proposal { .. }
+        // Bounded as they are made ([`crate::MAX_ANSWER_BYTES`]).
+        | Response::Keys { .. }
+        | Response::KeyInspected { .. }
+        | Response::KeyTtl { .. }
         | Response::Refused { .. }
         | Response::Tracked { .. } => false,
     };
@@ -454,6 +553,7 @@ async fn answer<G: Gateway>(
             Ok(Response::Connections {
                 connections,
                 published: Vec::new(),
+                redis: Vec::new(),
             })
         }
         Request::Capabilities { connection } => Ok(Response::Capabilities {
@@ -577,6 +677,7 @@ async fn answer<G: Gateway>(
             version: String::new(),
             connections: gateway.connections().len(),
             proposals: None,
+            redis: None,
         }),
         Request::Queries(_)
         | Request::Inspect(_)
@@ -584,13 +685,16 @@ async fn answer<G: Gateway>(
         | Request::Guidance(_)
         | Request::Propose(_)
         | Request::Proposal(_)
+        | Request::Keys(_)
+        | Request::InspectKey(_)
+        | Request::KeyTtl(_)
         // The service takes it apart first.
         | Request::Tracked(_) => Err(unreadable()),
     }
 }
 
 /// No connection of that name, in the command line's words.
-fn unknown_connection(connection: &str) -> Refused {
+pub(crate) fn unknown_connection(connection: &str) -> Refused {
     let name: String = connection.chars().take(MAX_ECHO_CHARS).collect();
     Refused::new(
         code::UNKNOWN_CONNECTION,

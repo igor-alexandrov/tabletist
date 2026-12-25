@@ -1103,3 +1103,51 @@ async fn a_rules_stale_entry_closes_the_connection_until_the_policy_is_fixed() {
     }
     agent.close().await;
 }
+
+/// Programs' Redis connections are the command line's: an agent of this
+/// server is told of none, by no tool, and none answers for one.
+#[tokio::test]
+async fn the_mcp_server_has_no_redis() {
+    let shop = Shop::new();
+    let told = async |shop: &Shop| {
+        let (server, _log) = server(shop);
+        let agent = Agent::connect(&server).await;
+        let tools = agent.client.list_all_tools().await.unwrap();
+        let listed = agent.call("list_connections", json!({})).await;
+        let mut said = vec![
+            serde_json::to_string(&tools).unwrap(),
+            listed.answer().to_string(),
+        ];
+        for (tool, arguments) in [
+            (
+                "run_query",
+                json!({ "connection": "Cache", "sql": "GET session:1" }),
+            ),
+            ("describe_schema", json!({ "connection": "Cache" })),
+        ] {
+            let called = agent.call(tool, arguments).await;
+            assert_eq!(called.refused(), "unknown_connection");
+            said.push(called.text);
+        }
+        agent.close().await;
+        said
+    };
+    let without = told(&shop).await;
+    shop.cache("Cache", true, &[b"session:"], &[(b"session:1", b"PRIVATE")]);
+    assert_eq!(told(&shop).await, without);
+    assert_eq!(shop.cache_reads(), 0);
+    for tool in [
+        "keys",
+        "inspect",
+        "ttl",
+        "list_keys",
+        "inspect_key",
+        "key_ttl",
+    ] {
+        let (server, _log) = server(&shop);
+        let agent = Agent::connect(&server).await;
+        let said = invalid(&agent, tool, json!({ "connection": "Cache" })).await;
+        assert!(said.starts_with("Unknown tool."), "{said}");
+        agent.close().await;
+    }
+}

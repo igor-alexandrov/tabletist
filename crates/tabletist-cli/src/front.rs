@@ -117,13 +117,18 @@ pub fn exit_code(code: &str) -> u8 {
         | "profile_not_allowed"
         | "administrator_forbids"
         | "audit_unavailable" => exit::UNAVAILABLE,
-        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query"
-        | "unknown_proposal" | "unknown_row" => exit::UNKNOWN,
-        "query_changed" | "operations_only" => exit::REFUSED,
-        "query_failed" => exit::QUERY_FAILED,
+        "unknown_connection"
+        | "unknown_schema"
+        | "unknown_table"
+        | "unknown_query"
+        | "unknown_proposal"
+        | "unknown_row"
+        | "unknown_continuation" => exit::UNKNOWN,
+        "query_changed" | "operations_only" | "key_not_allowed" | "keys_only" => exit::REFUSED,
+        "query_failed" | "denied_by_server" | "reply_too_large" => exit::QUERY_FAILED,
         "timeout" => exit::TIMEOUT,
         "cancelled" | "server_stopped" => exit::CANCELLED,
-        "connection_unavailable" | "busy" | "operations_paused" => exit::CONNECTION,
+        "connection_unavailable" | "busy" | "operations_paused" | "key_changed" => exit::CONNECTION,
         // The check's own codes (`not_read_only`, `table_hidden`,
         // `masked_column_used`, …), and any it comes to have.
         _ => exit::REFUSED,
@@ -275,6 +280,21 @@ impl Failed {
             code: code.to_owned(),
             message: message.into(),
         }
+    }
+}
+
+/// The key an argument names: as it is typed, or in base64. What was
+/// typed is never said back.
+pub fn key(given: String, base64: bool) -> Result<tabletist_db::redis::bytes::KeyBytes, Failed> {
+    use tabletist_db::redis::bytes::KeyBytes;
+    match base64 {
+        false => Ok(KeyBytes::Text(given)),
+        true => KeyBytes::from_base64(&given).ok_or_else(|| {
+            Failed::new(
+                "invalid_arguments",
+                "With --base64 the key is written in standard base64, with its padding.",
+            )
+        }),
     }
 }
 
@@ -777,6 +797,7 @@ mod tests {
                 version: "1".into(),
                 connections: 0,
                 proposals: None,
+                redis: None,
             };
             Outcome::Answered(Box::new(match request {
                 Request::Inspect(_) => Response::Inspected {
@@ -1053,6 +1074,12 @@ mod tests {
             ("query_changed", 5),
             ("operations_only", 5),
             ("operations_paused", 9),
+            ("unknown_continuation", 4),
+            ("key_not_allowed", 5),
+            ("keys_only", 5),
+            ("denied_by_server", 6),
+            ("reply_too_large", 6),
+            ("key_changed", 9),
             ("unknown_profile", 3),
             ("profile_untrusted", 3),
             ("profile_invalid", 3),

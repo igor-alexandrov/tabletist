@@ -875,7 +875,7 @@ fn confirm_keys(app: &mut App, saved: &crate::connections::SavedConnection) {
 
 #[cfg(any(unix, windows))]
 #[test]
-fn no_keep_approves_redis_keys_and_no_grant_of_them_serves_a_connection() {
+fn no_keep_approves_redis_keys_and_a_grant_of_them_serves_no_sql() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_on(dir.path(), MemoryAnchor::default());
     let saved = cache(&mut app);
@@ -885,14 +885,83 @@ fn no_keep_approves_redis_keys_and_no_grant_of_them_serves_a_connection() {
     assert!(app.approvals.record.server);
     assert!(app.approvals.record.keys.is_empty());
     assert_eq!(policy_connections(&app), Some(0));
-    // Confirmed and anchored, it is in the record, and still no program is
-    // told of the connection.
+    assert!(redis_served(&app).is_empty());
+    // Confirmed and anchored, it is in the record: its keys are served, and
+    // the connection is still none that serves SQL.
     confirm_keys(&mut app, &saved);
     assert_eq!(app.approvals.record.keys.len(), 1);
     assert_eq!(app.approvals.record.version, crate::approvals::KEYS_VERSION);
     let programs = app.programs();
     assert!(programs.readable.is_empty() && programs.offered.is_empty());
     assert_eq!(policy_connections(&app), Some(0));
+    let served = redis_served(&app);
+    assert_eq!(served.len(), 1);
+    assert_eq!(Some(&served[0].allowed), saved.agents.keys.as_ref());
+    assert_eq!(served[0].spec, saved.spec);
+}
+
+/// The Redis connections of the last policy the backend was sent.
+#[cfg(any(unix, windows))]
+fn redis_served(app: &App) -> Vec<crate::backend::RedisServed> {
+    app.backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::Agents(AgentsCommand::Policy { redis, .. }) => Some(redis.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Every change of the grant, of the file's ask or of the target reaches
+/// the backend by itself.
+#[cfg(any(unix, windows))]
+#[test]
+fn the_backend_is_told_of_each_change_of_redis_keys() {
+    use crate::approvals::Edit;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on(dir.path(), MemoryAnchor::default());
+    let mut saved = cache(&mut app);
+    app.serve_agents();
+    confirm_keys(&mut app, &saved);
+    assert_eq!(redis_served(&app).len(), 1);
+    // The file asks for more, which is held, then for less, which is not.
+    let granted = saved.agents.keys.clone().unwrap();
+    let mut wider = granted.clone();
+    wider.access = serde_json::from_value(serde_json::json!("values")).unwrap();
+    saved.agents.keys = Some(wider);
+    app.connections.upsert(saved.clone());
+    app.save_connections();
+    assert_eq!(redis_served(&app)[0].allowed, granted);
+    let mut fewer = granted.clone();
+    fewer.limits.keys = 7;
+    saved.agents.keys = Some(fewer.clone());
+    app.connections.upsert(saved.clone());
+    app.save_connections();
+    assert_eq!(redis_served(&app)[0].allowed, fewer);
+    // Withdrawn in the record alone.
+    app.approve(
+        vec![Edit::WithdrawKeys {
+            connection: saved.id.0.clone(),
+        }],
+        Vec::new(),
+    );
+    assert!(redis_served(&app).is_empty());
+    // Confirmed again, then another user, database or server.
+    let changes: [fn(&mut tabletist_db::ConnectSpec); 3] = [
+        |spec| spec.user = " ".into(),
+        |spec| spec.redis.get_or_insert_default().database = 9,
+        |spec| spec.port += 1,
+    ];
+    for change in changes {
+        confirm_keys(&mut app, &saved);
+        assert_eq!(redis_served(&app).len(), 1);
+        change(&mut saved.spec);
+        app.connections.upsert(saved.clone());
+        app.save_connections();
+        assert!(redis_served(&app).is_empty());
+    }
 }
 
 #[cfg(any(unix, windows))]

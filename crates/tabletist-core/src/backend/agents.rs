@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tabletist_access::keys::{KeysAnswer, KeysAsk, RedisListed};
 use tabletist_access::{Failure, Gateway, Listed, Log, Schemas, Session};
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::files::Attach;
@@ -24,6 +25,7 @@ use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use super::attach::{AttachSaved, AttachTo};
+use super::keys::{Keys, RedisServed};
 use super::{Outbox, lock};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
@@ -370,6 +372,8 @@ pub enum AgentsCommand {
         /// The person's descriptions shared with programs, by the id of a
         /// connection among `connections` ([`tabletist_access::notes`]).
         notes: NotesById,
+        /// The Redis connections programs may read keys of.
+        redis: Vec<RedisServed>,
     },
     /// Starts the server, with its log at `log`, which keeps calls for
     /// `log_days` days, listening in `endpoint` for `tabletist mcp`
@@ -667,9 +671,13 @@ impl Agents {
                 offered,
                 host_keys,
                 notes,
-            } => self
-                .gateway
-                .set_policies_noted(connections, offered, host_keys, notes),
+                redis,
+            } => {
+                // First: a grant of keys taken away waits for nothing else.
+                self.gateway.set_redis(redis, &host_keys);
+                self.gateway
+                    .set_policies_noted(connections, offered, host_keys, notes);
+            }
             AgentsCommand::LogDays(days) => {
                 self.log_days
                     .store(days, std::sync::atomic::Ordering::SeqCst);
@@ -1361,6 +1369,9 @@ struct Inner {
     checked: Mutex<HashMap<String, (Checked, bool)>>,
     /// Every proposed change, and its writes.
     proposals: super::proposals::Actor,
+    /// The Redis connections programs may read keys of: a policy, turns
+    /// and sessions of their own.
+    keys: Keys,
 }
 
 use tabletist_runtime::checked::Checked;
@@ -1458,6 +1469,7 @@ impl AppGateway {
     pub fn new(keyring: Keyring) -> Self {
         Self {
             inner: Arc::new(Inner {
+                keys: Keys::new(keyring.clone()),
                 keyring,
                 policy: Mutex::default(),
                 turns: Mutex::default(),
@@ -1467,6 +1479,13 @@ impl AppGateway {
                 proposals: super::proposals::Actor::default(),
             }),
         }
+    }
+
+    /// The Redis connections programs may read keys of from now on, apart
+    /// from [`Self::set_policies`]. A call on one that is not among them
+    /// any more, or not as it was, is ended.
+    pub fn set_redis(&self, served: Vec<RedisServed>, host_keys: &HostKeys) {
+        self.inner.keys.set_policy(served, host_keys);
     }
 
     /// The proposals actor.
@@ -1587,13 +1606,16 @@ impl AppGateway {
             .epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.close_free(|_| true);
+        self.inner.keys.close_all();
     }
 
     /// Programmatic access turned on or off: off, every proposal not yet
     /// committing is revoked, its write stopped, and none is made,
     /// approved or told until it is on again; on, the connections are
-    /// granted as the policy serves them now, under new epochs.
+    /// granted as the policy serves them now, under new epochs. So it is
+    /// with the keys of Redis connections.
     pub fn set_serving(&self, on: bool) {
+        self.inner.keys.set_serving(on);
         let policy = lock(&self.inner.policy);
         self.inner
             .proposals
@@ -1616,6 +1638,7 @@ impl AppGateway {
     /// that is in use is not idle.
     pub fn close_idle(&self, idle: Duration) {
         self.close_free(|open| open.used.elapsed() >= idle);
+        self.inner.keys.close_idle(idle);
     }
 }
 
@@ -1731,6 +1754,23 @@ impl Gateway for AppGateway {
         // never as a copy taken before a change.
         let policy = lock(&self.inner.policy);
         self.inner.proposals.status(id, &policy.connections)
+    }
+
+    fn redis(&self) -> Vec<RedisListed> {
+        self.inner.keys.listed()
+    }
+
+    fn serves_redis(&self, listed: &RedisListed) -> bool {
+        self.inner.keys.serves(listed)
+    }
+
+    async fn read_keys(
+        &self,
+        listed: &RedisListed,
+        ask: &KeysAsk,
+        stop: &CancellationToken,
+    ) -> Result<KeysAnswer, tabletist_access::Refused> {
+        self.inner.keys.read(listed, ask, stop).await
     }
 }
 
@@ -2135,20 +2175,39 @@ async fn open_quietly(
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
     }
+    let secrets = secrets_quietly(
+        keyring,
+        &agentable.id,
+        &agentable.spec,
+        (agentable.password, agentable.ssh_secret),
+        &agentable.password_command,
+    )
+    .await?;
+    Connection::connect_with(&agentable.spec, &secrets, host_keys, access)
+        .await
+        .map_err(|error| other(&error))
+}
+
+/// The secrets a connection's `modes` say, its password's and its SSH one,
+/// read quietly from the keyring or printed by its command: never a prompt.
+pub(super) async fn secrets_quietly(
+    keyring: &Keyring,
+    id: &ConnectionId,
+    spec: &ConnectSpec,
+    modes: (PasswordMode, PasswordMode),
+    password_command: &[String],
+) -> Result<Secrets, OpenFailure> {
+    let (password, ssh_secret) = modes;
     let mut secrets = Secrets::default();
     let needed = [
+        (SecretKind::Database, password, password_account(id)),
         (
-            SecretKind::Database,
-            agentable.password,
-            password_account(&agentable.id),
-        ),
-        (
-            SecretKind::for_ssh(&agentable.spec).unwrap_or(SecretKind::Database),
-            match SecretKind::for_ssh(&agentable.spec) {
-                Some(_) => agentable.ssh_secret,
+            SecretKind::for_ssh(spec).unwrap_or(SecretKind::Database),
+            match SecretKind::for_ssh(spec) {
+                Some(_) => ssh_secret,
                 None => PasswordMode::None,
             },
-            ssh_account(&agentable.id),
+            ssh_account(id),
         ),
     ];
     for (kind, mode, account) in needed {
@@ -2166,17 +2225,13 @@ async fn open_quietly(
             // after the token expired gets a new one. Why it failed goes to
             // the log without its stderr, which may name the person's
             // account; the agent is told the connection is unavailable.
-            PasswordMode::Command => {
-                match crate::password_command::run(&agentable.password_command).await {
-                    Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
-                    Err(failure) => return Err(OpenFailure::Other(failure.reason())),
-                }
-            }
+            PasswordMode::Command => match crate::password_command::run(password_command).await {
+                Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
+                Err(failure) => return Err(OpenFailure::Other(failure.reason())),
+            },
         }
     }
-    Connection::connect_with(&agentable.spec, &secrets, host_keys, access)
-        .await
-        .map_err(|error| other(&error))
+    Ok(secrets)
 }
 
 /// A call's place among those a policy can end ([`Inner::holding`]),
@@ -4212,6 +4267,29 @@ mod tests {
         ];
         let files = saved("files", "Bookshop exports", Environment::Local, spec);
         vec![shown, off, hides, ruled, asks, files]
+    }
+
+    /// A Files connection whose file names a Redis one, by hand: Redis has
+    /// no tables to join, and its keys are granted on their own.
+    #[test]
+    fn a_files_connection_attaches_no_redis() {
+        let mut spec = ConnectSpec::files(tabletist_db::files::Source::Folder(
+            "/data/bookshop-exports".into(),
+        ));
+        spec.attach = vec![Attach {
+            connection: "cache".into(),
+            name: "cache".into(),
+        }];
+        let redis = ConnectSpec::redis("127.0.0.1", 6379);
+        let saved = [
+            saved("cache", "Cache", Environment::Dev, redis),
+            saved("files", "Exports", Environment::Local, spec),
+        ];
+        let mut connections = agentable(&saved);
+        reach_attachments(&mut connections, &saved);
+        assert!(connections.iter().all(|each| each.id.0 != "cache"));
+        let files = connections.iter().find(|each| each.id.0 == "files");
+        assert!(files.unwrap().attach.is_empty());
     }
 
     #[test]

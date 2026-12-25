@@ -601,6 +601,11 @@ impl<G: Gateway> Service<G> {
         revision: u32,
         cancelled: &CancellationToken,
     ) -> wire::Response {
+        // An older session is told of no Redis connection, nor how many.
+        let redis = match revision >= wire::KEYS_REVISION {
+            true => self.inner.gateway.redis().len(),
+            false => 0,
+        };
         match request {
             // Asks no database and reads nothing of one: not a call, and not
             // in the log.
@@ -629,11 +634,13 @@ impl<G: Gateway> Service<G> {
                             .filter(|offered| offered.level == crate::Level::Published)
                             .count(),
                         false => 0,
-                    },
+                    }
+                    + redis,
                 proposals: match revision >= wire::PROPOSALS_REVISION {
                     true => Some(self.inner.gateway.proposable()),
                     false => None,
                 },
+                redis: (redis > 0).then_some(redis),
             },
             request => {
                 let (response, told) = self.cli_call(live, request, revision, cancelled).await;
@@ -786,6 +793,15 @@ impl<G: Gateway> Service<G> {
         }
     }
 
+    /// [`Self::published_named`], for a Redis connection whose keys a
+    /// session of revision 5 may read.
+    fn redis_named(&self, live: &Live, connection: Option<&str>) {
+        let named = connection.and_then(|name| crate::keys::named(&self.inner.gateway, name));
+        if let Some(listed) = named {
+            live.called(SystemTime::now(), Some(&listed.id));
+        }
+    }
+
     /// Counts a call of `live`'s in, and notes the connection it names.
     async fn begin<'a>(&self, live: &'a Live, connection: Option<&str>) -> Begun<'a> {
         let arrived = SystemTime::now();
@@ -912,6 +928,9 @@ impl<G: Gateway> Service<G> {
             |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
         if revision >= wire::OPERATIONS_REVISION {
             self.published_named(live, request.connection());
+        }
+        if revision >= wire::KEYS_REVISION {
+            self.redis_named(live, request.connection());
         }
         // Who a proposal is by: the session, and what its client called
         // itself, which is a label, not an identity.
@@ -1228,6 +1247,7 @@ mod tests {
             version: "1".into(),
             connections: 1,
             proposals: None,
+            redis: None,
         };
         let refused = Response::Refused {
             code: "table_hidden".into(),
