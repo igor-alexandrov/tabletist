@@ -357,6 +357,46 @@ fn a_service_ended_in_a_terminal_leaves_its_windows_open() {
     assert!(runs(window.id));
 }
 
+/// A package manager puts a new version in the service's place: it goes on,
+/// its windows are of the version that runs, and it stops when it is told to.
+#[test]
+fn a_service_whose_program_was_replaced_opens_windows_of_its_own_version() {
+    let place = Place::new();
+    let copy = place.root().join("tabletist-service-fixture");
+    // Copied by a process of its own: a file this one holds open to write
+    // is held by whatever another test starts then, and would not run.
+    let copied = Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_tabletist-service-fixture"))
+        .arg(&copy)
+        .status();
+    assert!(copied.unwrap().success());
+    let as_usual = place.command(&["service", "start", "--format", "json"]);
+    let mut start = Command::new(&copy);
+    start.args(as_usual.get_args());
+    for (name, value) in as_usual.get_envs() {
+        match value {
+            Some(value) => start.env(name, value),
+            None => start.env_remove(name),
+        };
+    }
+    start
+        .env("WAYLAND_DISPLAY", "none")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    place.finished(start.spawn().unwrap()).json();
+    let new = place.root().join("new");
+    std::fs::write(&new, "another version").unwrap();
+    std::fs::rename(&new, &copy).unwrap();
+    let window = opened(&place);
+    let read = place.query(SHOP, "SELECT title FROM books WHERE id = 1");
+    assert_eq!(read.code, 0, "{read:?}");
+    desktops(&place, 1);
+    window.quits();
+    assert_eq!(place.stop().json()["result"], "stopped");
+    assert_eq!(place.services(), Vec::<u32>::new());
+}
+
 #[test]
 fn a_window_that_never_shows_is_ended_and_said() {
     let place = Place::new();
