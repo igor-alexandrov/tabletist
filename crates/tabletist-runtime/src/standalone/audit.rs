@@ -6,12 +6,16 @@
 //! never over a link; one that is there must be the user's, exactly 0600
 //! and its only name (no hard link: no two logs, or another SQLite file,
 //! share it), and is never repaired. The rollback journal SQLite may make
-//! beside the log, the same way, is checked where it is there.
+//! beside the log, the same way, is checked where it is there. On Windows
+//! the user's folder stays the administrators', and its access control list
+//! says what the user may do there (`windows`).
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,12 +23,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tabletist_access::Log;
 
 use super::trust::Trust;
+use super::user::User;
 #[cfg(target_os = "linux")]
 use linux::{existing, identity, made_or_checked, user_folder};
 #[cfg(target_os = "macos")]
 use macos::{existing, identity, made_or_checked, user_folder};
+#[cfg(windows)]
+use windows::{existing, identity, made_or_checked, user_folder};
 
-pub use super::place::AUDIT as ROOT;
+pub use super::place::audit as root;
 
 /// The log's file, and the two SQLite keeps beside it in WAL.
 pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"];
@@ -34,10 +41,10 @@ pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlit
 /// checked where it is there.
 pub const JOURNAL: &str = "audit.sqlite3-journal";
 
-/// The folder of `profile`'s log for the user `uid`, as the operator lays
+/// The folder of `profile`'s log for `user`, as the operator lays
 /// it out.
-pub fn folder(profile: &str, uid: u32) -> PathBuf {
-    PathBuf::from(format!("{ROOT}/{profile}/{uid}"))
+pub fn folder(profile: &str, user: User) -> PathBuf {
+    PathBuf::from(root()).join(profile).join(user.to_string())
 }
 
 /// Why the audit log cannot be used: said with its place and the kind of
@@ -60,12 +67,12 @@ pub struct Checked {
     pub real: PathBuf,
 }
 
-/// Checks the place of `profile`'s log for the user `uid` and the files
+/// Checks the place of `profile`'s log for `user` and the files
 /// there, without making any.
-pub fn check(trust: &Trust, profile: &str, uid: u32) -> Result<Checked, Unavailable> {
-    let (folder, logical) = user_folder(trust, profile, uid)?;
+pub fn check(trust: &Trust, profile: &str, user: User) -> Result<Checked, Unavailable> {
+    let (folder, logical) = user_folder(trust, profile, user)?;
     for name in FILES.into_iter().chain([JOURNAL]) {
-        if let Some(problem) = existing(&folder, name, uid) {
+        if let Some(problem) = existing(&folder, name, user) {
             return Err(unavailable(&logical.join(name), &problem));
         }
     }
@@ -75,15 +82,15 @@ pub fn check(trust: &Trust, profile: &str, uid: u32) -> Result<Checked, Unavaila
     })
 }
 
-/// Opens `profile`'s log for the user `uid`: its files made where they
+/// Opens `profile`'s log for `user`: its files made where they
 /// are not there, each checked where it is.
-pub fn open(trust: &Trust, profile: &str, uid: u32) -> Result<Log, Unavailable> {
-    let (folder, logical) = user_folder(trust, profile, uid)?;
+pub fn open(trust: &Trust, profile: &str, user: User) -> Result<Log, Unavailable> {
+    let (folder, logical) = user_folder(trust, profile, user)?;
     for name in FILES {
-        made_or_checked(&folder, name, uid)
+        made_or_checked(&folder, name, user)
             .map_err(|problem| unavailable(&logical.join(name), &problem))?;
     }
-    if let Some(problem) = existing(&folder, JOURNAL, uid) {
+    if let Some(problem) = existing(&folder, JOURNAL, user) {
         return Err(unavailable(&logical.join(JOURNAL), &problem));
     }
     let checked = identity(&folder, FILES[0])
@@ -106,7 +113,7 @@ pub fn open(trust: &Trust, profile: &str, uid: u32) -> Result<Log, Unavailable> 
         ));
     }
     for name in FILES.into_iter().chain([JOURNAL]) {
-        if let Some(problem) = existing(&folder, name, uid) {
+        if let Some(problem) = existing(&folder, name, user) {
             return Err(unavailable(&logical.join(name), &problem));
         }
     }

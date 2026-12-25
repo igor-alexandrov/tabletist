@@ -47,6 +47,26 @@ exacl = { version = "0.13", default-features = false }
 # searching alone, and a volume's flags. Constants only, no call.
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# A file's owner and access control list, read from its open handle, which
+# std does not give: one call, `get_security_info`, whose bytes our own
+# parser reads (`standalone/acl.rs`). Its source was reviewed before it was
+# taken; the review is in docs/superpowers/plans/
+# 2026-12-25-standalone-cross-platform.md.
+win-authorization-sys = "0.1"
+# The user who runs the process, from its token, which std does not give.
+# Reviewed in the same place, with the crates that were not sound.
+win-security-identifier = "0.2"
+# Whether the process is elevated, from its token too: the crate above does
+# not say. Reviewed in the same place.
+check_elevation = "0.3"
+# The system's drive, and what kind of volume a drive is. Without its
+# `advapi` feature, whose reading of a token is not sound. Reviewed in the
+# same place.
+winsafe = { version = "0.0.29", features = ["kernel"] }
+# An open file's volume, index, links and attributes. Already in the tree.
+winapi-util = "0.1"
+
 [features]
 # The trust walk under a folder and owner a test chooses
 # (`Trust::under`): only the dev-dependencies turn it on, never a release.

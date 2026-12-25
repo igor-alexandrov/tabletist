@@ -2,7 +2,8 @@
 //! certificates and password files they name, the SQLite snapshots they
 //! serve, and the administrator's policy. What a trusted file is and why
 //! one is refused are the same on every system, and are here. How each
-//! system is asked is a backend of its own: `linux` and `macos`.
+//! system is asked is a backend of its own: `linux`,
+//! `macos` and `windows`.
 //!
 //! Since only an administrator can write anything on the way, a process
 //! that is not one cannot change a file, or put another in its place,
@@ -16,14 +17,22 @@ mod linux;
 #[cfg(target_os = "macos")]
 pub(in crate::standalone) mod macos;
 
+#[cfg(windows)]
+pub(in crate::standalone) mod windows;
+
 #[cfg(target_os = "linux")]
 pub use linux::Trust;
 #[cfg(target_os = "macos")]
 pub use macos::Trust;
+#[cfg(windows)]
+pub use windows::{Pins, Trust};
 
-use std::path::{Component, Path, PathBuf};
+#[cfg(not(windows))]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 
 /// The longest path a profile may name, in bytes.
+#[cfg(not(windows))]
 const MAX_PATH_BYTES: usize = 4096;
 
 /// What a trusted file is, and so how much of it is read.
@@ -78,6 +87,8 @@ pub enum Untrusted {
     /// A password file with nothing in it.
     Empty(PathBuf),
     TooLarge(PathBuf),
+    /// A file with a second name, which someone else may hold.
+    HardLink(PathBuf),
     /// Replaced between the walk and the read.
     Replaced(PathBuf),
     /// On a volume whose owners and modes prove nothing.
@@ -106,13 +117,12 @@ impl std::fmt::Display for Untrusted {
             Self::Absent(path) => write!(f, "{} is not there", path.display()),
             Self::MissingFolder(path) => write!(f, "the folder {} is not there", path.display()),
             Self::NotNormal(what) => write!(f, "{what} is not a plain absolute path"),
-            Self::Link(path) => write!(f, "{} is a symbolic link", path.display()),
-            Self::NotRoots(path) => write!(f, "{} is not root's", path.display()),
-            Self::Writable(path) => write!(
-                f,
-                "{} may be written by a group or by others",
-                path.display()
-            ),
+            Self::Link(path) => write!(f, "{} is {}", path.display(), words::LINK),
+            Self::NotRoots(path) => write!(f, "{} is not {}", path.display(), words::OWNERS),
+            Self::Writable(path) => write!(f, "{} may be {}", path.display(), words::WRITTEN),
+            Self::HardLink(path) => {
+                write!(f, "{} has another name (a hard link)", path.display())
+            }
             Self::NotAFolder(path) => write!(f, "{} is not a folder", path.display()),
             Self::NotAFile(path) => write!(f, "{} is not a regular file", path.display()),
             Self::OthersMayRead(path) => {
@@ -123,8 +133,9 @@ impl std::fmt::Display for Untrusted {
             Self::Replaced(path) => write!(f, "{} was replaced while it was read", path.display()),
             Self::Volume(path) => write!(
                 f,
-                "{} is on a volume that does not keep owners, or not on a local one",
-                path.display()
+                "{} is on a volume that {}, or not on a local one",
+                path.display(),
+                words::VOLUME
             ),
             Self::Spelled { path, system } => write!(
                 f,
@@ -140,6 +151,22 @@ impl std::fmt::Display for Untrusted {
             Self::Unreadable(path, why) => write!(f, "{} cannot be read ({why})", path.display()),
         }
     }
+}
+
+/// How each system's administrator says it.
+#[cfg(not(windows))]
+mod words {
+    pub const LINK: &str = "a symbolic link";
+    pub const OWNERS: &str = "root's";
+    pub const WRITTEN: &str = "written by a group or by others";
+    pub const VOLUME: &str = "does not keep owners";
+}
+#[cfg(windows)]
+mod words {
+    pub const LINK: &str = "a link, a junction or another reparse point";
+    pub const OWNERS: &str = "owned by the system or its administrators";
+    pub const WRITTEN: &str = "changed by others than administrators";
+    pub const VOLUME: &str = "is not NTFS";
 }
 
 /// A trusted file's bytes, and where they came from.
@@ -166,14 +193,20 @@ impl std::fmt::Debug for Trusted {
 pub struct Found {
     /// Where it is, for a driver to open.
     pub real: PathBuf,
-    /// Which file it is, to be found again: its device and inode.
+    /// Which file it is, to be found again: its device and inode, or its
+    /// volume's serial number and its index there.
     pub id: (u64, u64),
     /// Its first bytes, as many as were asked for.
     pub header: Vec<u8>,
+    /// It and the folders above it, held open: to be kept for as long as
+    /// the driver has it open.
+    #[cfg(windows)]
+    pub pins: Pins,
 }
 
 /// Whether `path` is absolute and normal: no `.` or `..`, no empty part,
 /// UTF-8, at most 4096 bytes.
+#[cfg(not(windows))]
 pub fn normal(path: &Path) -> Result<(), Untrusted> {
     let refused = || Untrusted::NotNormal(path.to_string_lossy().into_owned());
     let Some(text) = path.to_str().filter(|text| text.len() <= MAX_PATH_BYTES) else {
@@ -196,6 +229,26 @@ pub fn normal(path: &Path) -> Result<(), Untrusted> {
     Ok(())
 }
 
+/// Whether `path` is a plain path on a drive, `C:\a\b`: no share, device,
+/// stream, `/`, `.` or `..`, and at most 259 UTF-16 units.
+#[cfg(windows)]
+pub fn normal(path: &Path) -> Result<(), Untrusted> {
+    match path.to_str() {
+        Some(text) if super::acl::windows::plain(text) => Ok(()),
+        _ => Err(Untrusted::NotNormal(path.to_string_lossy().into_owned())),
+    }
+}
+
+/// Whether `written` is meant as an absolute path, not as one under the
+/// root; whether it is a plain one is for [`normal`].
+pub fn absolute(written: &str) -> bool {
+    if cfg!(windows) {
+        written.contains(':') || written.starts_with(['\\', '/'])
+    } else {
+        written.starts_with('/')
+    }
+}
+
 /// `reference`, as a profile writes it, as an absolute path: a relative one
 /// is under `root`, and may not leave it.
 pub fn reference(root: &Path, reference: &str) -> Result<PathBuf, Untrusted> {
@@ -203,7 +256,7 @@ pub fn reference(root: &Path, reference: &str) -> Result<PathBuf, Untrusted> {
     if reference.is_empty() {
         return Err(refused());
     }
-    let path = if reference.starts_with('/') {
+    let path = if absolute(reference) {
         PathBuf::from(reference)
     } else {
         root.join(reference)

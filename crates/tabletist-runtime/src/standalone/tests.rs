@@ -1148,6 +1148,10 @@ fn no_shipping_code_walks_from_another_root() {
     while let Some(folder) = stack.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap().path();
+            if entry.ends_with("standalone/tests") {
+                // Each system's own checks: modules of this one.
+                continue;
+            }
             if entry.is_dir() {
                 stack.push(entry);
             } else if entry.file_name().is_some_and(|n| n != "tests.rs") {
@@ -1159,7 +1163,7 @@ fn no_shipping_code_walks_from_another_root() {
             }
         }
     }
-    assert!(found > 0);
+    assert_eq!(found, 3, "one for each system");
 }
 
 #[tokio::test]

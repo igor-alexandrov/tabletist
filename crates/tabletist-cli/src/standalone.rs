@@ -61,7 +61,7 @@ pub fn after_help() -> String {
         "Each command reads one profile your administrator provisioned under \
          {}, and needs no running Tabletist and never asks one. \
          mcp, propose and proposal are refused. Exit codes: {}.",
-        tabletist_runtime::standalone::place::ROOT,
+        tabletist_runtime::standalone::place::root(),
         codes.join(", ")
     )
 }
