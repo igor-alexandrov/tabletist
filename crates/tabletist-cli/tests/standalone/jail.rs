@@ -12,10 +12,16 @@
 //! --map-auto` (subordinate ids in /etc/subuid) and `chroot`.
 #![allow(dead_code)]
 
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -98,6 +104,7 @@ impl Program {
     }
 }
 
+#[cfg(unix)]
 /// A tree that stands for `/` in the namespace: the test's files are
 /// root's there.
 pub struct Jail {
@@ -106,6 +113,7 @@ pub struct Jail {
     owned: Vec<String>,
 }
 
+#[cfg(unix)]
 impl Jail {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -329,6 +337,7 @@ exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
     }
 }
 
+#[cfg(unix)]
 impl Drop for Jail {
     /// The files the program's user made are removed as the namespace's
     /// root, which may.
@@ -447,6 +456,7 @@ pub fn slow_sql() -> String {
     )
 }
 
+#[cfg(unix)]
 /// A jail serving the Bookshop profile, its audit folder laid out.
 pub fn bookshop() -> Jail {
     let mut jail = Jail::new();

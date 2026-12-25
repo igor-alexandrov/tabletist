@@ -343,8 +343,9 @@ out an unsafe adapter of our own, so each native call comes from a library:
 | Windows identity, links, attributes | `winapi-util` 0.1 (in the tree): `file::information` | type-checked |
 | Windows final path | std `fs::canonicalize`, called while the pins are held | type-checked |
 | Windows owner and DACL | `win-authorization-sys` 0.1: `get_security_info(BorrowedHandle, ObjectType::FILE, OWNER \| DACL)`, then `as_bytes()` | type-checked; source read |
-| Windows user and elevation | `winsafe` 0.0.29: `OpenProcessToken`, `GetTokenInformation` (`User`, `Elevation`), `ConvertSidToStringSid` | type-checked |
-| Windows system drive, volume | `winsafe`: `GetSystemDirectory`, `GetDriveType`, `GetVolumeInformation` | source read |
+| Windows user | `win-security-identifier` 0.2: `StackSid::get_current_user_sid`, then `as_bytes()` | type-checked; source read |
+| Windows elevation | `check_elevation` 0.3: `is_elevated` | type-checked; source read |
+| Windows system drive, volume | `winsafe` 0.0.29, feature `kernel` alone: `GetSystemDirectory`, `GetDriveType`, `GetVolumeInformation` | source read |
 
 `win-authorization-sys` returns an owned copy of the self-relative security
 descriptor, whose layout is specified (R13). `acl.rs` parses those
@@ -359,6 +360,8 @@ this use:
 | Rejected | Why |
 |---|---|
 | `windows-permissions` 0.2.4 | Last pushed June 2023. `Ace::ace_type()` panics on an entry type it does not know, and `current_process_sid()` casts a `Vec<u8>` to `TOKEN_USER` without aligning it. Adds `winapi` 0.3, which is not in our lock. |
+| `winsafe`'s `GetTokenInformation` | Makes a `Box` of a structure from memory allocated as bytes, which breaks `Box::from_raw`'s contract where the box is made. Its feature, `advapi`, is off. |
+| `nt-token` 0.5.0 | Its `user()` casts a `Vec<u8>` to `TOKEN_USER` without aligning it. |
 | `seaworthy-fsguard` 1.0.0 | Closest in purpose, but needs Rust 1.100; the workspace is on 1.98. Also new, with one author. |
 | `windows-acl` 0.3.0 | 2021. |
 | `calcifer-macos-acl` 0.1.0 | Reads by descriptor, which is better than by path, but it is one project's internal crate; §3 shows the path is sound. |
@@ -366,10 +369,11 @@ this use:
 
 The crates are pinned by the lock's checksums and covered by the existing
 `cargo audit` job; the RustSec database had no entry for `exacl`,
-`win-authorization-sys` or `winsafe` on 2026-12-25. Batch 3 records a review of the exact source of the one function
-used. If the reviewer will not accept the crate, Windows waits: the rest of
-this design does not depend on it, and there is no weaker check to fall back
-to.
+`win-authorization-sys`, `win-security-identifier`, `check_elevation` or
+`winsafe` on 2026-12-25. The plan (Batch 3's library review) records a review
+of the exact source of the functions used. If the reviewer will not accept
+the crate, Windows waits: the rest of this design does not depend on it, and
+there is no weaker check to fall back to.
 
 `exacl` maps the permission bits it knows and drops others (read). The
 rights in §3 are all among those it knows.

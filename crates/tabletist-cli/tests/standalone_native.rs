@@ -1,8 +1,9 @@
-//! Standalone mode as it is installed on macOS, through the built
-//! `tabletist-cli`: the real root, held by root, and an ordinary user
-//! (`tests/standalone/native.rs`). The desktop's own runs the
-//! same tests.
-#![cfg(target_os = "macos")]
+//! Standalone mode as it is installed on macOS and Windows, through the
+//! built `tabletist-cli`: the real root, held by its administrators,
+//! and an ordinary user
+//! (`tests/standalone/native.rs` and `native_windows.rs`).
+//! The desktop's own runs the same tests.
+#![cfg(any(target_os = "macos", windows))]
 // `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
 #![allow(clippy::unwrap_used)]
 
@@ -10,7 +11,8 @@
 #[allow(unused_macros)]
 #[path = "standalone/jail.rs"]
 mod jail;
-#[path = "standalone/native.rs"]
+#[cfg_attr(target_os = "macos", path = "standalone/native.rs")]
+#[cfg_attr(windows, path = "standalone/native_windows.rs")]
 mod native;
 
 use jail::Program;

@@ -134,7 +134,8 @@ const ASKS: &[&[&str]] = &[
 fn unnamed(program: Program, text: &str) -> String {
     let name = program
         .binary()
-        .file_name()
+        // Without Windows' `.exe`, which no answer says.
+        .file_stem()
         .unwrap()
         .to_string_lossy()
         .into_owned();
