@@ -614,7 +614,24 @@ fn audit_tree() -> (Tree, PathBuf) {
     let tree = shop_tree();
     let real = tree.real(audit::folder("bookshop", me()).to_str().unwrap());
     std::fs::create_dir_all(&real).unwrap();
+    // A list of its own, with the entries it came with.
+    icacls(&real, &["/inheritance:d"]);
     (tree, real)
+}
+
+/// The same entries, taken from the folder above: refused until the folder
+/// has them as its own.
+#[test]
+fn an_audit_folder_that_inherits_is_refused() {
+    let (tree, folder) = audit_tree();
+    let open = || audit::open(&tree.trust(), "bookshop", me());
+    icacls(&folder, &["/inheritance:e"]);
+    let why = open().unwrap_err().0;
+    assert!(why.contains("inherits from the folder above"), "{why}");
+    assert!(audit::check(&tree.trust(), "bookshop", me()).is_err());
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    icacls(&folder, &["/inheritance:d"]);
+    drop(open().unwrap());
 }
 
 #[test]
@@ -660,6 +677,7 @@ fn the_workload_may_not_hold_more_than_its_folder_needs() {
     };
     let folder = tree.real(audit::folder("bookshop", workload).to_str().unwrap());
     std::fs::create_dir_all(&folder).unwrap();
+    icacls(&folder, &["/inheritance:d"]);
     let check = || audit::check(&tree.trust(), "bookshop", workload);
     grant(&folder, USERS, "(RX,WD)");
     grant(&folder, USERS, "(OI)(IO)F");

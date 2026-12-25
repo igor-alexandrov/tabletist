@@ -281,7 +281,7 @@ impl Trust {
             Some(Problem::Owner) => Err(Untrusted::NotRoots(at.to_path_buf())),
             Some(Problem::Writable) => Err(Untrusted::Writable(at.to_path_buf())),
             Some(Problem::Readable) => Err(Untrusted::OthersMayRead(at.to_path_buf())),
-            Some(Problem::Unknown) => Err(Untrusted::Unreadable(
+            Some(Problem::Inherits | Problem::Unknown) => Err(Untrusted::Unreadable(
                 at.to_path_buf(),
                 "its access control list is not understood".to_owned(),
             )),
