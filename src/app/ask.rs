@@ -1896,6 +1896,7 @@ mod tests {
                     hidden: Vec::new(),
                     visible_only: None,
                     masked: vec![phone.clone()],
+                    redis: Default::default(),
                 }],
             },
             locked: true,
