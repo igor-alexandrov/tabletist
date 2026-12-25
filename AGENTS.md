@@ -53,9 +53,12 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   (`crates/tabletist-core/tests/legacy_mcp.rs` checks). It reaches a
   database only through its `Gateway`, which lists the connections a
   caller may name and opens one by its id, and never names `ConnectSpec`,
-  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. The
-  app's backend implements the gateway; credentials are resolved there
-  alone.
+  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. Two
+  places implement the gateway and resolve credentials: the app's
+  backend, and the runtime's standalone gateway
+  (`crates/tabletist-runtime/src/standalone/gateway.rs`), which takes a
+  password only from a profile's password file, read through the trusted
+  walk (`standalone/secret.rs`), and nothing from the keychain.
 - `crates/tabletist-mcp` is the deprecated MCP server, an adapter over
   `tabletist-access`: only its `protocol` module names the SDK's types,
   and its `tests/secrets.rs` keeps it from credentials too. The command
