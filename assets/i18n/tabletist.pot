@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 14:42-0500\n"
+"POT-Creation-Date: 2026-12-25 15:19-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3597,6 +3597,11 @@ msgstr ""
 msgid "{version} available"
 msgstr ""
 
+#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
+#: src/ui/settings/terminal.rs
+msgid "Background service"
+msgstr ""
+
 #: src/menu.rs
 msgid "Tabletist"
 msgstr ""
@@ -4011,10 +4016,6 @@ msgstr ""
 
 #: src/ui/agents.rs src/ui/settings/updates.rs
 msgid "Copied the command"
-msgstr ""
-
-#: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Background service"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
@@ -14208,6 +14209,17 @@ msgstr ""
 #, rust-format
 msgid "exporting {name}"
 msgstr ""
+
+#: src/ui/settings/updates.rs
+msgid "stop it first"
+msgstr ""
+
+#: src/ui/settings/updates.rs
+#, rust-format
+msgid "stop it first, which discards {n} proposed change"
+msgid_plural "stop it first, which discards {n} proposed changes"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/settings/updates.rs
 msgid "Download progress"

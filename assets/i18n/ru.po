@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 14:42-0500\n"
+"POT-Creation-Date: 2026-12-25 15:19-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3726,6 +3726,11 @@ msgstr "Значение скопировано"
 msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
 msgstr "Запрос {n} больше 1 МБ: он не сохранится при выходе из Tabletist."
 
+#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
+#: src/ui/settings/terminal.rs
+msgid "Background service"
+msgstr "Фоновая служба"
+
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
 msgid "{version} available"
@@ -4209,10 +4214,6 @@ msgstr "Разрешить агентам…"
 #: src/ui/agents.rs
 msgid "Also:"
 msgstr "Также:"
-
-#: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Background service"
-msgstr "Фоновая служба"
 
 #: src/ui/agents.rs
 msgid "Calls on"
@@ -15083,6 +15084,21 @@ msgstr "выпущена {day}"
 #, rust-format
 msgid "saving {table}"
 msgstr "сохранение {table}"
+
+#: src/ui/settings/updates.rs
+msgid "stop it first"
+msgstr "сначала остановите её"
+
+#: src/ui/settings/updates.rs
+#, rust-format
+msgid "stop it first, which discards {n} proposed change"
+msgid_plural "stop it first, which discards {n} proposed changes"
+msgstr[0] ""
+"сначала остановите её: при этом отклонится {n} предложенное изменение"
+msgstr[1] ""
+"сначала остановите её: при этом отклонятся {n} предложенных изменения"
+msgstr[2] ""
+"сначала остановите её: при этом отклонятся {n} предложенных изменений"
 
 #: src/ui/settings/updates.rs
 #, rust-format
