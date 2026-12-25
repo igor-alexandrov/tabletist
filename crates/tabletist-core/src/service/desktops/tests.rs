@@ -638,3 +638,29 @@ fn a_replaced_program_opens_no_window() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(image.unchanged(), None);
 }
+
+/// Whatever else the service starts at the same moment, a password's command
+/// here, has no copy of the end a window gets: once the window is gone
+/// nobody holds it, and the link ends. macOS makes a pair and marks it
+/// closed-on-exec after, so there it is the lock of `tabletist_db::starting`
+/// that this holds to.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_started_beside_a_window_has_none_of_its_link() {
+    use tokio::io::AsyncReadExt;
+    // This test's own program, which ends at a flag it does not know.
+    let program = Program::here();
+    let mut busy = tokio::task::JoinSet::new();
+    for _ in 0..30 {
+        for _ in 0..4 {
+            // Longer than the look below: a copy it had would be there.
+            let words = ["sleep".to_owned(), "20".to_owned()];
+            busy.spawn(async move { crate::password_command::run(&words).await.is_ok() });
+        }
+        let (mut window, mut link) = program.spawn().unwrap();
+        window.wait().await.unwrap();
+        let mut read = [0; 1];
+        let ended = tokio::time::timeout(Duration::from_secs(5), link.read(&mut read)).await;
+        assert!(matches!(ended, Ok(Ok(0))), "another program has the link");
+    }
+}

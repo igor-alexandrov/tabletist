@@ -11,11 +11,13 @@ mod place;
 mod store;
 
 mod authority;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktops;
 mod freshness;
 mod lifecycle;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod processes;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod proposals;
 mod reads;
 mod refusals;
