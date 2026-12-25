@@ -37,10 +37,10 @@ statement with an agent's rights and limits, and writes the call to its
   Tabletist: the command writes nothing.
 
 :::note
-On a Linux server or CI runner without the app, the
+On a server or CI runner without the app, the
 [standalone command line](/standalone-command-line/),
 `tabletist-cli --profile <name>`, runs the read commands from a profile
-an administrator provisioned as root. It is chosen by the program or by
+an administrator provisioned. It is chosen by the program or by
 `tabletist --standalone`, never by what is running: plain `tabletist`
 always asks the app, and says so when the app is not running.
 :::
