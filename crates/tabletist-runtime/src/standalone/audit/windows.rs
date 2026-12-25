@@ -88,6 +88,9 @@ pub(super) fn user_folder(
             "someone may do more there than this user may: list it and make files",
         )),
         Some(Problem::Readable) => Err(refused("others may read it")),
+        Some(Problem::Inherits) => Err(refused(
+            "it inherits from the folder above it, and must have a list of its own",
+        )),
         Some(Problem::Unknown) => Err(refused("its access control list is not understood")),
     }
 }
@@ -202,6 +205,8 @@ fn as_it_must_be(folder: &Folder, file: &File, name: &str, user: User) -> Result
         None => Ok(true),
         Some(Problem::Owner) => Err("it is not this user's".into()),
         Some(Problem::Writable | Problem::Readable) => Err("others may read or change it".into()),
-        Some(Problem::Unknown) => Err("its access control list is not understood".into()),
+        Some(Problem::Inherits | Problem::Unknown) => {
+            Err("its access control list is not understood".into())
+        }
     }
 }

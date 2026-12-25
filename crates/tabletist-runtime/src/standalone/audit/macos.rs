@@ -62,7 +62,7 @@ pub(super) fn user_folder(
         None => Ok((opened, logical)),
         Some(Problem::Owner) => Err(unavailable(&logical, "it is not this user's")),
         Some(Problem::Writable) => Err(unavailable(&logical, "its mode is not 0700")),
-        Some(Problem::Readable | Problem::Unknown) => Err(unavailable(
+        Some(Problem::Readable | Problem::Inherits | Problem::Unknown) => Err(unavailable(
             &logical,
             "its access control list lets someone in",
         )),

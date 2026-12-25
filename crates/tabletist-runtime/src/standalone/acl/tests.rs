@@ -189,6 +189,7 @@ mod on_windows {
         let object = Descriptor {
             owner: Some(owner),
             dacl: Some(entries.to_vec()),
+            protected: true,
         };
         problem(&object, role, &TRUSTED)
     }
@@ -227,6 +228,7 @@ mod on_windows {
             let nobody = Descriptor {
                 owner: None,
                 dacl: Some(Vec::new()),
+                protected: true,
             };
             assert_eq!(problem(&nobody, role, &TRUSTED), Some(Problem::Owner));
         }
@@ -242,6 +244,7 @@ mod on_windows {
         let open = Descriptor {
             owner: Some(SYSTEM),
             dacl: None,
+            protected: true,
         };
         assert_eq!(
             problem(&open, Role::Ancestor, &TRUSTED),
@@ -342,6 +345,38 @@ mod on_windows {
                 Some(Problem::Readable)
             );
         }
+    }
+
+    /// Two descriptors, one bit apart: the workload's folder must have a
+    /// list of its own. Nothing else is held to it.
+    #[test]
+    fn the_audit_folder_takes_nothing_from_the_folder_above() {
+        let bytes = Bytes::new(ADMINISTRATORS)
+            .entry(0, 0x03, FULL, SYSTEM)
+            .entry(0, 0x03, FULL, ADMINISTRATORS)
+            .entry(0, 0, READ_AND_EXECUTE | right::WRITE_DATA, user());
+        let inherits = descriptor(&bytes.done()).unwrap();
+        let mut protected = bytes.done();
+        protected[3] |= 0x10;
+        let own = descriptor(&protected).unwrap();
+        assert!(own.protected && !inherits.protected);
+        assert_eq!((&own.owner, &own.dacl), (&inherits.owner, &inherits.dacl));
+
+        let folder = Role::AuditFolder(user());
+        assert_eq!(problem(&own, folder, &TRUSTED), None);
+        assert_eq!(
+            problem(&inherits, folder, &TRUSTED),
+            Some(Problem::Inherits)
+        );
+        for role in [Role::Ancestor, Role::AuditFile(user())] {
+            assert_eq!(problem(&inherits, role, &TRUSTED), None, "{role:?}");
+        }
+        // What someone holds is said before where it may come from.
+        let open = Bytes::new(ADMINISTRATORS).entry(0, 0x10, FULL, users());
+        assert_eq!(
+            problem(&descriptor(&open.done()).unwrap(), folder, &TRUSTED),
+            Some(Problem::Writable)
+        );
     }
 
     #[test]

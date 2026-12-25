@@ -16,6 +16,9 @@ pub enum Problem {
     Writable,
     /// Someone else may read what only the workload may.
     Readable,
+    /// It takes entries from the folder above it, where it must have a list
+    /// of its own.
+    Inherits,
     /// What it grants cannot be understood.
     Unknown,
 }
@@ -235,6 +238,9 @@ pub mod windows {
         /// `None` where there is no DACL or a NULL one: everyone may do
         /// everything. An empty one lets nobody do anything.
         pub dacl: Option<Vec<Entry>>,
+        /// Whether the DACL is kept from what the folder above it grants
+        /// (`SE_DACL_PROTECTED`).
+        pub protected: bool,
     }
 
     /// What a file or folder is to the command line.
@@ -266,7 +272,8 @@ pub mod windows {
         let Some(dacl) = &object.dacl else {
             return Some(Problem::Writable);
         };
-        dacl.iter()
+        let granted = dacl
+            .iter()
             .filter(|entry| entry.allow && !entry.inherit_only && !trusts(&entry.sid))
             .find_map(|entry| {
                 let harmless = match role {
@@ -285,11 +292,16 @@ pub mod windows {
                     beyond if beyond & !OWNING == 0 => Some(Problem::Writable),
                     _ => Some(Problem::Unknown),
                 }
-            })
+            });
+        // The workload's own folder says itself who is let in: a list that
+        // inherits changes with the folder above it.
+        let inherits = matches!(role, Role::AuditFolder(_)) && !object.protected;
+        granted.or(inherits.then_some(Problem::Inherits))
     }
 
     const SELF_RELATIVE: u16 = 0x8000;
     const DACL_PRESENT: u16 = 0x0004;
+    const DACL_PROTECTED: u16 = 0x1000;
     const INHERIT_ONLY: u8 = 0x08;
     const ALLOWED: u8 = 0;
     const DENIED: u8 = 1;
@@ -316,7 +328,11 @@ pub mod windows {
             at if control & DACL_PRESENT != 0 && at != 0 => Some(entries(bytes.get(at..)?)?),
             _ => None,
         };
-        Some(Descriptor { owner, dacl })
+        Some(Descriptor {
+            owner,
+            dacl,
+            protected: control & DACL_PROTECTED != 0,
+        })
     }
 
     fn entries(bytes: &[u8]) -> Option<Vec<Entry>> {

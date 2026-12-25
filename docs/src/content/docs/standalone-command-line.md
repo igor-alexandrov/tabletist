@@ -454,6 +454,8 @@ What each file and folder must be:
   alone, by its owner and its access control list. A folder made with a
   plain `mkdir` in `ProgramData` lets users add files, and is refused.
 - **Who may read a password file**: those, and the profile's `allowed_sids`.
+- **The workload's audit folder**: a list of its own that inherits nothing,
+  as `New-Held` gives it. One that inherits is refused, whatever it grants.
 - **What it is**: a file or folder itself, on a local NTFS volume, with no
   second name (a hard link). A junction, a symbolic link or a OneDrive
   placeholder is refused, and so are a network share and a `subst` drive.

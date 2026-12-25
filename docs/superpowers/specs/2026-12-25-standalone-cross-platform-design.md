@@ -202,7 +202,7 @@ followed (R6). Then, all read from that handle:
 | The drive's root, `ProgramData`, and any ancestor above a snapshot, up to its own folder | `DELETE`, `FILE_DELETE_CHILD`, `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE`, `GENERIC_ALL` |
 | `Tabletist`, `Standalone` and all below; the folder that holds a snapshot; every file | those, and `FILE_WRITE_DATA`/`ADD_FILE`, `FILE_APPEND_DATA`/`ADD_SUBDIRECTORY`, `FILE_WRITE_EA`, `FILE_WRITE_ATTRIBUTES` |
 | A password file | those, and `FILE_READ_DATA`, `GENERIC_READ`, except for a SID in the profile's `allowed_sids` |
-| The workload's audit folder | everything; the workload itself may list it and make files, and may not hold `DELETE`, `FILE_DELETE_CHILD`, `ADD_SUBDIRECTORY`, `WRITE_DAC` or `WRITE_OWNER` on it |
+| The workload's audit folder, whose DACL must be protected (`SE_DACL_PROTECTED`): one that inherits is refused | everything; the workload itself may list it and make files, and may not hold `DELETE`, `FILE_DELETE_CHILD`, `ADD_SUBDIRECTORY`, `WRITE_DAC` or `WRITE_OWNER` on it |
 | A file of its log | everything, except for the workload, which owns it |
 
 **Why the first row is weaker.** By default, ordinary users may create

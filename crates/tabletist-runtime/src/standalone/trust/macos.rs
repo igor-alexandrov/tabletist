@@ -357,7 +357,9 @@ impl Trust {
             Some(Problem::Owner) => Err(Untrusted::NotRoots(at.to_path_buf())),
             Some(Problem::Writable) => Err(Untrusted::Writable(at.to_path_buf())),
             Some(Problem::Readable) => Err(Untrusted::OthersMayRead(at.to_path_buf())),
-            Some(Problem::Unknown) => Err(unreadable(at, "its access is not understood")),
+            Some(Problem::Inherits | Problem::Unknown) => {
+                Err(unreadable(at, "its access is not understood"))
+            }
         }
     }
 
