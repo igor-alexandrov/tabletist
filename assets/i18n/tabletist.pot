@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 12:42-0500\n"
+"POT-Creation-Date: 2026-12-25 13:39-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -77,7 +77,8 @@ msgstr ""
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
-#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/references.rs src/ui/replay.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1287,6 +1288,18 @@ msgid "Show the log's investigations, or its calls"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Open the selected call's replay, and run nothing"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the replay in front"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel the replay in front"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Toggle sidebar"
 msgstr ""
 
@@ -2390,7 +2403,7 @@ msgstr ""
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
 #: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
 #: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs src/ui/replay.rs
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
@@ -2810,6 +2823,7 @@ msgid "Key file"
 msgstr ""
 
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
+#: src/ui/replay.rs
 msgid "Agent"
 msgstr ""
 
@@ -3549,6 +3563,17 @@ msgstr ""
 msgid "Key copied"
 msgstr ""
 
+#: src/app/replay.rs
+msgid ""
+"An ordinary editor on your own session: no longer the agent's call, and not "
+"held to what programs may read."
+msgstr ""
+
+#: src/app/replay.rs
+msgid ""
+"The call's values are left out: put your own in place of its parameters."
+msgstr ""
+
 #: src/app/scripts.rs
 #, rust-format
 msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
@@ -4271,6 +4296,7 @@ msgid "Time"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
+#: src/ui/replay.rs
 msgid "Connection"
 msgstr ""
 
@@ -4364,7 +4390,7 @@ msgstr ""
 msgid "A program names one as it calls, with {option}."
 msgstr ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/replay.rs
 msgid "Investigation"
 msgstr ""
 
@@ -4384,7 +4410,7 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/replay.rs
 msgid "Reference"
 msgstr ""
 
@@ -4400,8 +4426,12 @@ msgstr ""
 msgid "Open in SQL editor"
 msgstr ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/replay.rs
 msgid "Its connection was deleted."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Replay…"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -8776,7 +8806,7 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: src/ui/history.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "Cancelled"
 msgstr ""
 
@@ -11502,6 +11532,10 @@ msgid "opens read-only"
 msgstr ""
 
 #: src/ui/quick_open.rs
+msgid "Replay"
+msgstr ""
+
+#: src/ui/quick_open.rs
 msgid "current table"
 msgstr ""
 
@@ -11773,6 +11807,195 @@ msgstr[1] ""
 #: src/ui/references.rs
 #, rust-format
 msgid "{table} by {columns}, {count}"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid ""
+"The log has no call with this reference. It may be older than the log keeps."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The log of agents' calls could not be read."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Only a read query and a run of a published query can be replayed."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The call did not end with an answer."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The call was made without a reference."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Its caller asked for no reference, so its values were not kept."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Settings › Agents does not let the values of published queries be kept."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Its values were more than the log keeps."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The keyring has no key to check the call with."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid ""
+"It is not known which database it read, or where its connection leads now."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "What the log has is not the call Tabletist wrote, so it is not run."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Programmatic access is off."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Programs may not read its connection any more."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Its connection leads to another database now."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Its connection looks for tables in other schemas now."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The published query was changed or withdrawn since."
+msgstr ""
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Replay {reference}"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Replay of an agent's call"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Called"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Values"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "It was sent none."
+msgstr ""
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Value {n}"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Published query"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Revision"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Tabletist does not show the statement here."
+msgstr ""
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "true or false"
+msgstr ""
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "number"
+msgstr ""
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "text"
+msgstr ""
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "as typed"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid ""
+"Runs with what programs may read now. Results can differ from the agent's."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "It is being cancelled."
+msgstr ""
+
+#: src/ui/replay.rs src/ui/sql_editor.rs
+msgid "Run"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The call is being checked."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Check again"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Edit a copy"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Running as programs may read…"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "This call cannot be replayed"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The replay got no answer"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Checking the call…"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "Nothing has run"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "The rows show here once you run it."
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "cut at the most rows programs get"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "cut at the most programs are sent"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "masked"
+msgstr ""
+
+#: src/ui/replay.rs
+msgid "This replay could not be written to the log."
 msgstr ""
 
 #: src/ui/review.rs
@@ -14604,10 +14827,6 @@ msgid "Every query runs in a read-only transaction that is rolled back"
 msgstr ""
 
 #: src/ui/sql_editor.rs
-msgid "Run"
-msgstr ""
-
-#: src/ui/sql_editor.rs
 msgid "Ask in plain language"
 msgstr ""
 
@@ -15644,6 +15863,11 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "copy reference"
+msgstr ""
+
+#: src/ui/workspace.rs
+msgctxt "key hint"
+msgid "replay"
 msgstr ""
 
 #. Translators: the terminal status line's mode

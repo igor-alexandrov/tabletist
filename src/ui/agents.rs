@@ -163,7 +163,8 @@ pub fn show(
         crate::model::Tab::Agents(agents) => Some(agents),
         crate::model::Tab::Object(_)
         | crate::model::Tab::Sql(_)
-        | crate::model::Tab::History(_) => None,
+        | crate::model::Tab::History(_)
+        | crate::model::Tab::Replay(_) => None,
     });
     let view = agents_tab.map_or_else(AgentsView::default, |agents| agents.view);
     let empty = crate::model::AgentsLog::default();
@@ -184,6 +185,7 @@ pub fn show(
     let export_key = keymap.key(layout, crate::keymap::Command::ExportAgentsLog);
     let copy_reference_key = keymap.key(layout, crate::keymap::Command::CopyCallReference);
     let groups_key = keymap.key(layout, crate::keymap::Command::ToggleInvestigations);
+    let replay_key = keymap.key(layout, crate::keymap::Command::ReplayAgentsLogCall);
     // The selected call's connection, as it is saved now: whether its
     // statement opens, and the dialect it is read in.
     let call = log
@@ -362,6 +364,7 @@ pub fn show(
                     open: &open_key,
                     export: &export_key,
                     reference: &copy_reference_key,
+                    replay: &replay_key,
                     investigations: &groups_key,
                 };
                 let style = (&look, &palette, locale);
@@ -392,6 +395,9 @@ pub fn show(
                     }
                     Some(LogAsk::CopyReference(reference)) => {
                         copy_reference(ui.ctx(), &reference, locale);
+                    }
+                    Some(LogAsk::Replay(id)) => {
+                        actions.push(Action::ReplayAgentsLogCall { tab, id });
                     }
                     Some(LogAsk::Export) => actions.push(Action::ExportAgentsLog(tab)),
                     Some(LogAsk::More) => actions.push(Action::MoreAgentsLog(tab)),
@@ -1176,6 +1182,8 @@ enum LogAsk {
     Shows(crate::model::LogShows),
     /// A call's reference, to the clipboard.
     CopyReference(String),
+    /// A call's replay, by the call's place: its tab, and nothing run.
+    Replay(i64),
 }
 
 /// The Log view's bar at its top (the terminal's, and macOS's, which holds
@@ -1395,7 +1403,7 @@ fn log_view(
             ui,
             pane,
             logged,
-            (log.all, call, keys.reference),
+            (log.all, call, keys),
             (look, palette, locale),
         ) {
             ask = Some(asked);
@@ -2081,6 +2089,8 @@ pub(crate) struct LogKeys<'a> {
     pub export: &'a crate::keymap::Written,
     /// The selected call's reference, copied.
     pub reference: &'a crate::keymap::Written,
+    /// The selected call's replay.
+    pub replay: &'a crate::keymap::Written,
     /// The investigations, or the calls again.
     pub investigations: &'a crate::keymap::Written,
 }
@@ -2123,7 +2133,7 @@ fn log_pane(
     ui: &mut egui::Ui,
     rect: Rect,
     logged: &tabletist_access::Logged,
-    (all, call, reference_key): (bool, LogCall, &crate::keymap::Written),
+    (all, call, keys): (bool, LogCall, LogKeys<'_>),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Option<LogAsk> {
     let entry = &logged.entry;
@@ -2251,9 +2261,32 @@ fn log_pane(
                     ask = Some(LogAsk::Open(logged.id));
                 }
             }
+            // Its replay, where it can have one, and else why not. The rest
+            // of what a replay needs is looked at once its tab is open.
+            let why = crate::backend::replay::Unavailable::of(entry)
+                .map(|why| look.label(&super::replay::sentence(why).say(locale)));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let label = look.label(&gettext(locale, "Replay…"));
+                let mut button = states::key_button(&label, keys.replay, look);
+                if let Some(why) = &why {
+                    button = button.disabled(why);
+                }
+                let height = states::button_height(look);
+                if button.show(ui, height, look, palette).clicked() && why.is_none() {
+                    ask = Some(LogAsk::Replay(logged.id));
+                }
+                if let Some(why) = &why {
+                    let room = ui.available_width().max(140.0);
+                    Text::one(look, small, why, palette.secondary)
+                        .wrap(room)
+                        .layout(ui.ctx())
+                        .label(ui);
+                }
+            });
             if let Some(reference) = &tracking.reference {
                 let label = look.label(&gettext(locale, "Copy reference"));
-                let button = states::key_button(&label, reference_key, look);
+                let button = states::key_button(&label, keys.reference, look);
                 let height = states::button_height(look);
                 if button.show(ui, height, look, palette).clicked() {
                     ask = Some(LogAsk::CopyReference(reference.clone()));

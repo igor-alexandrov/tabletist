@@ -2021,7 +2021,9 @@ impl App {
                 .is_some_and(crate::model::SqlTab::exports);
         let scope = match table {
             Some(_) => Scope::Grid,
-            None if workspace.agents_in_front() => Scope::Agents,
+            None if workspace.agents_in_front() || workspace.active_replay().is_some() => {
+                Scope::Agents
+            }
             None if workspace.history_in_front() => Scope::History,
             None => Scope::SqlEditor,
         };

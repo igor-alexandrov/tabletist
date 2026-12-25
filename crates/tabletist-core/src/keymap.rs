@@ -268,6 +268,8 @@ pub enum When {
     ProposalsConfirm,
     /// A proposed change's review, with its box, Approve and Reject.
     ProposalReview,
+    /// A replay of a program's call is the tab in front.
+    Replay,
     /// The settings footer asks whether to install an update and restart,
     /// as `:update` has it.
     UpdateQuestion,
@@ -564,6 +566,9 @@ commands! {
     ExportAgentsLog = "export_agents_log",
     CopyCallReference = "copy_call_reference",
     ToggleInvestigations = "toggle_investigations",
+    ReplayAgentsLogCall = "replay_agents_log_call",
+    RunReplay = "run_replay",
+    CancelReplay = "cancel_replay",
     AllowAgents = "allow_agents",
     ShowAgentSettings = "show_agent_settings",
     ChangeAgentAccess = "change_agent_access",
@@ -1141,6 +1146,13 @@ impl Command {
                 "",
                 Window,
             )),
+            C::ReplayAgentsLogCall => agents(info(
+                msgid("Open the selected call's replay, and run nothing"),
+                "",
+                Window,
+            )),
+            C::RunReplay => agents(info(msgid("Run the replay in front"), "", Window)),
+            C::CancelReplay => agents(info(msgid("Cancel the replay in front"), "", Window)),
             C::ToggleSidebar => info(msgid("Toggle sidebar"), "Toggle sidebar", Navigation),
             C::PaneLeft => info(msgid("Pane to the left"), PANES, Navigation),
             C::PaneDown => info(msgid("Pane below"), PANES, Navigation),
@@ -2016,6 +2028,23 @@ pub const BINDINGS: &[Binding] = {
         bind(C::ExportAgentsLog, AGENTS, NONE, keys(&[k("E")])).when(When::AgentsLog),
         bind(C::CopyCallReference, AGENTS, NONE, keys(&[k("Y")])).when(When::AgentsLog),
         bind(C::ToggleInvestigations, AGENTS, NONE, keys(&[k("i")])).when(When::AgentsLog),
+        bind(C::ReplayAgentsLogCall, AGENTS, NONE, keys(&[k("r")])).when(When::AgentsLog),
+        // The replay tab's own: the keys a script's run and cancel have,
+        // which never reach it.
+        bind(
+            C::RunReplay,
+            AGENTS,
+            keys(&[k("cmd+enter")]),
+            keys(&[k("ctrl+enter")]),
+        )
+        .when(When::Replay),
+        bind(
+            C::CancelReplay,
+            AGENTS,
+            keys(&[k("cmd+.")]),
+            keys(&[k("ctrl+c")]),
+        )
+        .when(When::Replay),
         bind(C::AllowAgents, AGENTS, NONE, keys(&[k("e")])),
         bind(C::ShowAgentSettings, AGENTS, NONE, keys(&[k("s")])),
         bind(C::ChangeAgentAccess, CONNECTIONS, NONE, keys(&[k("a")])),

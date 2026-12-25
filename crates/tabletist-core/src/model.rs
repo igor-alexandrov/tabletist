@@ -1019,6 +1019,44 @@ pub enum Action {
         tab: ConnTabId,
         id: i64,
     },
+    /// The Log view: a call, by its place in the log, in a tab that can
+    /// run it again as programs may read now. It runs nothing.
+    ReplayAgentsLogCall {
+        tab: ConnTabId,
+        id: i64,
+    },
+    /// The replay tab: look again whether its call can be run.
+    CheckReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's Run: the call again, on the programs' own path.
+    RunReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    CancelReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's Edit a copy: its query in an ordinary SQL editor
+    /// of the person's own session, read-only and not run.
+    EditReplayCopy {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's answer: the keyboard's cell.
+    SelectReplayCell {
+        tab: ConnTabId,
+        id: TabId,
+        cell: CellPos,
+    },
+    MoveReplayCell {
+        tab: ConnTabId,
+        id: TabId,
+        rows: isize,
+        cols: isize,
+    },
     /// The Log view: select a call, by its place in the log.
     SelectAgentsLogCall {
         tab: ConnTabId,
@@ -4871,6 +4909,7 @@ pub enum TabName {
     Query(u32),
     Agents,
     History,
+    Replay,
 }
 
 impl TabName {
@@ -4881,6 +4920,7 @@ impl TabName {
             Tab::Sql(sql) => Self::Query(sql.number),
             Tab::Agents(_) => Self::Agents,
             Tab::History(_) => Self::History,
+            Tab::Replay(_) => Self::Replay,
         }
     }
 }
@@ -6656,6 +6696,8 @@ pub enum Tab {
     Agents(Box<AgentsTab>),
     /// Every statement run on the workspace's connection. One at most.
     History(Box<HistoryTab>),
+    /// A program's call, to be run again as programs may read now.
+    Replay(Box<ReplayTab>),
 }
 
 impl Tab {
@@ -6665,45 +6707,47 @@ impl Tab {
             Self::Sql(sql) => sql.id,
             Self::Agents(agents) => agents.id,
             Self::History(history) => history.id,
+            Self::Replay(replay) => replay.id,
         }
     }
 
     pub fn as_object(&self) -> Option<&ObjectTab> {
         match self {
             Self::Object(object) => Some(object.as_ref()),
-            Self::Sql(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Sql(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_object_mut(&mut self) -> Option<&mut ObjectTab> {
         match self {
             Self::Object(object) => Some(object.as_mut()),
-            Self::Sql(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Sql(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_sql(&self) -> Option<&SqlTab> {
         match self {
             Self::Sql(sql) => Some(sql.as_ref()),
-            Self::Object(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Object(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_sql_mut(&mut self) -> Option<&mut SqlTab> {
         match self {
             Self::Sql(sql) => Some(sql.as_mut()),
-            Self::Object(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Object(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     /// What the tab is loading; closing it cancels these. The Agents and
-    /// History tabs load nothing of the session's.
+    /// History tabs load nothing of the session's, and a replay never runs
+    /// on it: the App cancels one whose tab is gone.
     pub fn pending(&self) -> Vec<RequestId> {
         match self {
             Self::Object(object) => object.pending().collect(),
             // Its run, and the "What is sent?" its Ask field still reads.
             Self::Sql(sql) => sql.run.pending.into_iter().chain(sql.reading()).collect(),
-            Self::Agents(_) | Self::History(_) => Vec::new(),
+            Self::Agents(_) | Self::History(_) | Self::Replay(_) => Vec::new(),
         }
     }
 
@@ -6768,6 +6812,129 @@ impl std::fmt::Debug for HistoryTab {
             .field("read", &self.read)
             .field("selected", &self.selected)
             .field("clearing", &self.clearing)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A program's call, to be run again: what the log's seal vouches for, as
+/// the backend found it by its reference, and what the last run came to.
+/// It holds no session and no editor, and nothing of it is kept: no
+/// script, no closed tab, no history, no export. Its `Debug` leaves out
+/// the statement, the values and the rows.
+#[derive(Clone, PartialEq)]
+pub struct ReplayTab {
+    pub id: TabId,
+    pub reference: tabletist_access::Reference,
+    /// The check that is out.
+    pub checking: Option<u64>,
+    /// What the last check found: none until one was answered.
+    pub checked: Option<crate::backend::replay::Checked>,
+    /// A check found it to be a published query's run: its values, and an
+    /// answer they gave, are held only while the owner lets them be kept.
+    pub published: bool,
+    pub run: ReplayRun,
+    /// How many times it was asked to open: each time, its heading takes
+    /// the keyboard, and never Run.
+    pub opened: u64,
+    /// The cell of the answer the keyboard is on.
+    pub selection: Option<CellPos>,
+}
+
+/// Where a replay's run is.
+#[derive(Clone, PartialEq)]
+pub enum ReplayRun {
+    /// Nothing runs until the person says so.
+    NotRun,
+    Running {
+        asked: u64,
+        started: std::time::Instant,
+        /// The person cancelled it, and it has not ended yet.
+        cancelling: bool,
+    },
+    Ended {
+        /// The run, by the number it was asked with.
+        asked: u64,
+        result: Result<crate::backend::replay::Answer, crate::backend::replay::NotReplayed>,
+        /// Whether the log has it.
+        logged: bool,
+    },
+}
+
+impl ReplayTab {
+    pub fn new(id: TabId, reference: tabletist_access::Reference) -> Self {
+        Self {
+            id,
+            reference,
+            checking: None,
+            checked: None,
+            published: false,
+            run: ReplayRun::NotRun,
+            opened: 1,
+            selection: None,
+        }
+    }
+
+    /// The call, once the log's seal vouches for it.
+    pub fn call(&self) -> Option<&crate::backend::replay::Replayable> {
+        self.checked.as_ref()?.call.as_deref()
+    }
+
+    /// Why it cannot be run now, as the last check or run said.
+    pub fn unavailable(&self) -> Option<crate::backend::replay::Unavailable> {
+        self.checked.as_ref()?.unavailable
+    }
+
+    /// The run that is out.
+    pub fn running(&self) -> Option<u64> {
+        match self.run {
+            ReplayRun::Running { asked, .. } => Some(asked),
+            ReplayRun::NotRun | ReplayRun::Ended { .. } => None,
+        }
+    }
+
+    /// Whether Run runs it: the call was found, nothing stands against it,
+    /// and neither a check nor a run is out.
+    pub fn runs(&self) -> bool {
+        self.checking.is_none()
+            && self.running().is_none()
+            && self.call().is_some()
+            && self.unavailable().is_none()
+    }
+
+    /// Lets go of a published run's values, and of what they gave, for
+    /// `why`. A run that is out is not waited for any more.
+    pub fn forget_published(&mut self, why: crate::backend::replay::Unavailable) {
+        if !self.published {
+            return;
+        }
+        if let Some(checked) = &mut self.checked
+            && checked.call.take().is_some()
+        {
+            checked.unavailable.get_or_insert(why);
+        }
+        self.run = ReplayRun::NotRun;
+        self.selection = None;
+    }
+
+    /// The rows the last run answered.
+    pub fn rows(&self) -> Option<&tabletist_access::Rows> {
+        match &self.run {
+            ReplayRun::Ended {
+                result: Ok(answer), ..
+            } => Some(&answer.0),
+            ReplayRun::NotRun | ReplayRun::Running { .. } | ReplayRun::Ended { .. } => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ReplayTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplayTab")
+            .field("id", &self.id)
+            .field("reference", &self.reference)
+            .field("checking", &self.checking)
+            .field("checked", &self.checked)
+            .field("running", &self.running())
             .finish_non_exhaustive()
     }
 }
@@ -8998,7 +9165,7 @@ impl Workspace {
         match self.tab(self.active_tab?)? {
             Tab::Object(object) => (object.view == ObjectView::Data).then_some(object.id),
             Tab::Sql(sql) => sql.selected_row().map(|_| sql.id),
-            Tab::Agents(_) | Tab::History(_) => None,
+            Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => None,
         }
     }
 
@@ -9090,7 +9257,7 @@ impl Workspace {
     pub fn agents_tab(&self) -> Option<TabId> {
         self.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.id),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9098,7 +9265,7 @@ impl Workspace {
     pub fn agents_tab_mut(&mut self) -> Option<&mut AgentsTab> {
         self.tabs.iter_mut().find_map(|open| match open {
             Tab::Agents(agents) => Some(&mut **agents),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9111,7 +9278,7 @@ impl Workspace {
     pub fn history_tab(&self) -> Option<&HistoryTab> {
         self.tabs.iter().find_map(|open| match open {
             Tab::History(history) => Some(&**history),
-            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9119,7 +9286,7 @@ impl Workspace {
     pub fn history_tab_mut(&mut self) -> Option<&mut HistoryTab> {
         self.tabs.iter_mut().find_map(|open| match open {
             Tab::History(history) => Some(&mut **history),
-            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9128,9 +9295,38 @@ impl Workspace {
         self.active_tab.is_some() && self.active_tab == self.history_tab().map(|history| history.id)
     }
 
+    /// The replay of the tab `id`.
+    pub fn replay_tab(&self, id: TabId) -> Option<&ReplayTab> {
+        match self.tab(id)? {
+            Tab::Replay(replay) => Some(&**replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        }
+    }
+
+    /// The replay tabs, in strip order.
+    pub fn replay_tabs(&self) -> impl Iterator<Item = &ReplayTab> {
+        self.tabs.iter().filter_map(|open| match open {
+            Tab::Replay(replay) => Some(&**replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        })
+    }
+
+    pub fn replay_tabs_mut(&mut self) -> impl Iterator<Item = &mut ReplayTab> {
+        self.tabs.iter_mut().filter_map(|open| match open {
+            Tab::Replay(replay) => Some(&mut **replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        })
+    }
+
+    /// The replay in front, when the tab in front is one.
+    pub fn active_replay(&self) -> Option<&ReplayTab> {
+        self.replay_tab(self.active_tab?)
+    }
+
     /// Remembers `tab`, closed at the place `at` of the strip: a table or
     /// a view, or an editor with a script. An empty one has nothing to
-    /// offer, and History and Agents have a way in of their own.
+    /// offer, and History and Agents have a way in of their own. Nothing
+    /// is kept of a replay.
     pub fn remember_closed(&mut self, tab: &Tab, at: usize) {
         let what = match tab {
             Tab::Sql(sql) => {
@@ -9150,7 +9346,7 @@ impl Workspace {
                 kept: Box::new(crate::session::KeptTab::of(object)),
                 database: crate::session::database_of(&self.spec),
             },
-            Tab::Agents(_) | Tab::History(_) => return,
+            Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => return,
         };
         self.closed.insert(0, ClosedTab { at, what });
         trim_closed(&mut self.closed);

@@ -601,7 +601,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 && structure.is_none()
                 && !ddl
                 && plan.is_none()
-                && !workspace.history_in_front();
+                && !workspace.history_in_front()
+                && workspace.active_replay().is_none();
             workspace.pane == crate::model::Pane::Tree || nowhere_else
         });
     // That view has the keys: the tree does not, nor a field, a button or
@@ -709,13 +710,19 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && app
             .workspace(active)
             .is_some_and(crate::model::Workspace::history_in_front);
+    // A replay in front: of the Agents scope, by keys of its own. A
+    // script's Run and Cancel are read in no such tab.
+    let replay = (!on_picker)
+        .then(|| app.workspace(active)?.active_replay())
+        .flatten()
+        .is_some();
     let front = if on_picker {
         Scope::Connections
     } else if redis_window {
         Scope::Redis
     } else if sql.is_some() {
         Scope::SqlEditor
-    } else if agents {
+    } else if agents || replay {
         Scope::Agents
     } else if history {
         Scope::History
@@ -761,7 +768,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         &[Scope::Sidebar]
     } else if start {
         &[Scope::Start]
-    } else if agents {
+    } else if agents || replay {
         &[Scope::Agents]
     } else if history {
         &[Scope::History]
@@ -1752,6 +1759,16 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     {
         let (keymap, layout, locale) = (&app.keymap, app.layout(), app.locale);
         history_chords(keymap, layout, locale, ctx, active, history, &mut actions);
+    }
+    // The replay's Run and Cancel, wherever the keyboard is in its window;
+    // the arrows are its answer's off a button, a field and the tree.
+    if !editing
+        && app.dialog.is_none()
+        && let Some(replay) = app.workspace(active).and_then(Workspace::active_replay)
+    {
+        let moves = !focused && !on_tree;
+        let keys = (&*app.keymap, app.layout());
+        replay_chords(keys, ctx, (active, replay), moves, &mut actions);
     }
     if !editing && app.dialog.is_none() {
         // A click ends a first key's wait: what is typed after it is typed
@@ -3062,6 +3079,66 @@ fn history_chords(
     });
 }
 
+/// The replay tab's keys that are no letters: its Run and its Cancel, each
+/// a fresh press, and where `moves` the arrows and the page keys, which a
+/// result's rows have.
+fn replay_chords(
+    (keymap, layout): (&Keymap, Layout),
+    ctx: &egui::Context,
+    (tab, replay): (ConnTabId, &crate::model::ReplayTab),
+    moves: bool,
+    actions: &mut Vec<Action>,
+) {
+    let id = replay.id;
+    ctx.input_mut(|input| {
+        let on = |input: &mut egui::InputState, command: Command| {
+            asked(input, keymap, layout, command, Scope::Agents, true).fresh
+        };
+        if on(input, Command::RunReplay) && replay.runs() {
+            actions.push(Action::RunReplay { tab, id });
+        }
+        if replay.running().is_some() && on(input, Command::CancelReplay) {
+            actions.push(Action::CancelReplay { tab, id });
+        }
+        if !moves || replay.rows().is_none() {
+            return;
+        }
+        for (command, page) in [
+            (Command::MoveRow, 1),
+            (Command::MoveColumn, 1),
+            (Command::MovePage, REPLAY_PAGE),
+        ] {
+            let chords: Vec<_> = keymap
+                .chords_now(layout, command, Scope::Results, true)
+                .collect();
+            for keys in chords {
+                let (rows, cols) = match keys {
+                    "up" => (-1, 0),
+                    "down" => (1, 0),
+                    "left" => (0, -1),
+                    "right" => (0, 1),
+                    "pgup" => (-page, 0),
+                    "pgdn" => (page, 0),
+                    "home" => (isize::MIN, 0),
+                    "end" => (isize::MAX, 0),
+                    // A letter is the letters' to read.
+                    _ => continue,
+                };
+                let count = presses(input, layout, keys).count;
+                actions.extend((0..count).map(|_| Action::MoveReplayCell {
+                    tab,
+                    id,
+                    rows,
+                    cols,
+                }));
+            }
+        }
+    });
+}
+
+/// How far a page key moves in a replay's answer.
+const REPLAY_PAGE: isize = 10;
+
 /// What one of the History tab's commands does with the selected entry:
 /// only what the entry offers.
 fn history_command(
@@ -3106,7 +3183,8 @@ fn agents_log(workspace: &Workspace) -> Option<&crate::model::AgentsLog> {
         crate::model::Tab::Agents(agents) => Some(&agents.log),
         crate::model::Tab::Object(_)
         | crate::model::Tab::Sql(_)
-        | crate::model::Tab::History(_) => None,
+        | crate::model::Tab::History(_)
+        | crate::model::Tab::Replay(_) => None,
     })
 }
 
@@ -3119,7 +3197,8 @@ fn agents_view(workspace: &Workspace) -> Option<crate::model::AgentsView> {
         crate::model::Tab::Agents(agents) => Some(agents.view),
         crate::model::Tab::Object(_)
         | crate::model::Tab::Sql(_)
-        | crate::model::Tab::History(_) => None,
+        | crate::model::Tab::History(_)
+        | crate::model::Tab::Replay(_) => None,
     })
 }
 
@@ -3839,6 +3918,7 @@ fn letters(
         crate::keymap::When::AgentsLog => {
             agents_view(workspace) == Some(crate::model::AgentsView::Log)
         }
+        crate::keymap::When::Replay => workspace.active_replay().is_some(),
         crate::keymap::When::ClearingHistory => {
             history_shown(workspace).is_some_and(|history| history.clearing)
         }
@@ -4210,6 +4290,30 @@ fn letters(
                 });
                 if let Some(reference) = reference {
                     crate::ui::agents::copy_reference(ctx, reference, app.locale);
+                }
+            }
+            (Some(Command::ReplayAgentsLogCall), _)
+                if agents_view(workspace) == Some(crate::model::AgentsView::Log) =>
+            {
+                let call = log.and_then(|log| {
+                    let id = log.selected?;
+                    log.calls.iter().find(|logged| logged.id == id)
+                });
+                if let Some(logged) = call
+                    && crate::backend::replay::Unavailable::of(&logged.entry).is_none()
+                {
+                    let id = logged.id;
+                    actions.push(Action::ReplayAgentsLogCall { tab, id });
+                }
+            }
+            (Some(Command::MoveInAgentSessions), _) if workspace.active_replay().is_some() => {
+                if let Some(replay) = workspace.active_replay() {
+                    actions.push(Action::MoveReplayCell {
+                        tab,
+                        id: replay.id,
+                        rows: if char == 'k' { -1 } else { 1 },
+                        cols: 0,
+                    });
                 }
             }
             (Some(Command::ToggleInvestigations), _)

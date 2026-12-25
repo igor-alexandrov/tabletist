@@ -39,6 +39,7 @@ mod editing;
 mod export;
 mod history;
 mod import;
+mod replay;
 pub use export::{ExportFacts, ResultFacts};
 pub(crate) mod ask;
 mod assistant;
@@ -349,6 +350,9 @@ pub struct App {
     /// (its undo history holds copies of the script) is dropped once a
     /// frame has the `egui::Context` to drop it from.
     pub closed_editors: Vec<(ConnTabId, TabId)>,
+    /// The replays sent and not ended: one whose tab is gone is cancelled
+    /// ([`App::leave_replays`]).
+    replays_out: std::collections::BTreeSet<u64>,
     /// How long after the last keystroke a foreign key picker's search is
     /// sent. `key_picker::DELAY`; nothing in the tests.
     pub lookup_delay: std::time::Duration,
@@ -630,6 +634,7 @@ impl App {
             window_title: "Tabletist".into(),
             window_asks: Vec::new(),
             closed_editors: Vec::new(),
+            replays_out: std::collections::BTreeSet::new(),
             lookup_delay: crate::key_picker::DELAY,
             references_pause: crate::references::PAUSE,
             caret_blinks: true,
@@ -1210,6 +1215,8 @@ impl App {
         self.stop_orphaned_run();
         self.follow_assistant_pane();
         self.follow_suggestions();
+        self.forget_published_replays();
+        self.leave_replays();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -1900,7 +1907,7 @@ impl App {
                             let (columns, rows, _) = sql.shown_rows()?;
                             ("query", columns, rows)
                         }
-                        Tab::Agents(_) | Tab::History(_) => return None,
+                        Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => return None,
                     };
                     let tabletist_db::Value::Bytes(bytes) = rows.get(row)?.get(col)? else {
                         return None;
@@ -2796,12 +2803,19 @@ impl App {
                 }
             }
             Action::OpenAgentsLogCall { tab, id } => self.open_agents_log_call(tab, id),
+            action @ (Action::ReplayAgentsLogCall { .. }
+            | Action::CheckReplay { .. }
+            | Action::RunReplay { .. }
+            | Action::CancelReplay { .. }
+            | Action::EditReplayCopy { .. }
+            | Action::SelectReplayCell { .. }
+            | Action::MoveReplayCell { .. }) => self.apply_replay(action),
             Action::ExportAgentsLog(tab) => {
                 let filter = self.workspace(tab).and_then(|workspace| {
                     let conn = workspace.conn_id.0.clone();
                     workspace.tabs.iter().find_map(|open| match open {
                         Tab::Agents(agents) => Some(agents.log.filter(&conn)),
-                        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+                        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
                     })
                 });
                 if let Some(filter) = filter {
@@ -3701,9 +3715,12 @@ impl App {
                     workspace.catalog_changed();
                     // The other database has other objects, but a SQL
                     // editor's text is the user's work: it stays, and so
-                    // do the connection's Agents and History tabs.
-                    workspace.tabs.retain(|open| {
-                        matches!(open, Tab::Sql(_) | Tab::Agents(_) | Tab::History(_))
+                    // do the connection's Agents and History tabs, and a
+                    // replay, which is held to where its call was answered
+                    // and never runs on this window's session.
+                    workspace.tabs.retain(|open| match open {
+                        Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => true,
+                        Tab::Object(_) => false,
                     });
                     workspace.active_tab = workspace
                         .active_tab
@@ -6134,8 +6151,14 @@ impl App {
                 AgentsEvent::InvestigationsRead { asked, groups } => {
                     self.investigations_read(asked, groups);
                 }
-                // Nothing asks for a replay yet.
-                AgentsEvent::ReplayChecked { .. } | AgentsEvent::Replayed { .. } => {}
+                AgentsEvent::ReplayChecked { asked, checked } => {
+                    self.replay_checked(asked, checked);
+                }
+                AgentsEvent::Replayed {
+                    asked,
+                    result,
+                    logged,
+                } => self.replayed(asked, result, logged),
                 AgentsEvent::Reviewed => self.reviewed(),
                 AgentsEvent::Proposals(cards) => self.proposals_told(cards),
                 AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
@@ -8918,7 +8941,7 @@ impl App {
         let workspace = self.workspace(tab)?;
         let selected = workspace.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.selected.as_ref()),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })?;
         let listed = self.agents.listed(&workspace.conn_id);
         listed
@@ -9000,7 +9023,7 @@ impl App {
             .and_then(|workspace| {
                 workspace.tabs.iter().find_map(|open| match open {
                     Tab::Agents(agents) => Some(agents),
-                    Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+                    Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
                 })
             })
             .and_then(|agents| agents.log.calls.iter().find(|logged| logged.id == id))
@@ -9011,6 +9034,16 @@ impl App {
         let (Some(sql), Some(on)) = (entry.sql, entry.connection_id) else {
             return;
         };
+        self.open_statement(tab, on, |driver| {
+            logged_statement(driver, &sql, entry.params.as_deref())
+        });
+    }
+
+    /// `text`, for the driver of the connection `on`, in a new SQL editor
+    /// of that connection on its saved database: this window's where it is
+    /// one, else another's, else one that is opened. The editor is
+    /// read-only and nothing is run. Nothing for a connection deleted since.
+    fn open_statement(&mut self, tab: ConnTabId, on: String, text: impl Fn(Driver) -> String) {
         let conn = crate::connections::ConnectionId(on);
         let Some(saved) = self.connections.get(&conn).cloned() else {
             return;
@@ -9049,7 +9082,7 @@ impl App {
                 id
             }
         };
-        let text = logged_statement(saved.spec.driver, &sql, entry.params.as_deref());
+        let text = text(saved.spec.driver);
         let Some(id) = self.new_sql_tab(target) else {
             return;
         };
