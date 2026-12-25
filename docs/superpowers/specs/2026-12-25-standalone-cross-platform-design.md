@@ -219,7 +219,9 @@ folder into a reparse point; ours is not empty while a pinned child exists
 **A folder made first by someone else.** A user may create
 `ProgramData\Tabletist` before the administrator does. Its owner is then
 that user, and it is refused. The provisioning recipe creates each folder
-with its final protected DACL in one call and never repairs one it finds: a
+with its final protected DACL in one call that fails where the name is taken
+(`CreateDirectoryW`; .NET's `CreateDirectory` accepts a folder that is
+there), stops there, and never repairs one it finds: a
 handle opened before a DACL was tightened keeps the access it was given.
 
 **Inheritance.** Inherited entries are in the child's own DACL, already

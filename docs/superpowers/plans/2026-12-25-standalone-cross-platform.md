@@ -356,6 +356,23 @@ Gate: the reviewer reproduces doctor, connections, a bound query and a
 pinned published run through both programs on Linux, and reads the CI
 results for the rest, or the report says that they do not exist yet.
 
+### Batch 5 as built
+
+- The guide has one table of places, then a recipe for each system. The
+  example profile stays Linux's, since a test runs it as written.
+- The Windows recipe is run as written by `smoke-windows.ps1`, and its
+  helper `New-Held` by `native_windows.rs` too: a name that is taken (a
+  folder, a file, a junction, a folder an ordinary user made first in
+  `ProgramData`) is refused and unchanged. It calls `CreateDirectoryW`
+  through PowerShell's `Add-Type`, since .NET's own call accepts a folder
+  that is there. The layout is one block: pasted line by line, a console
+  would go on after a refused folder.
+- The macOS recipe has not been run as written. Its owners and modes are
+  those the native and smoke tests lay out. All of this waits for CI.
+- `connections.md`, `what-is-tabletist.md` and the README said nothing of
+  standalone mode's systems, so they are unchanged.
+- No desktop string changed, so the translations did not either.
+
 ## Shared files, for the other pairs
 
 | File | Change here | Risk |
