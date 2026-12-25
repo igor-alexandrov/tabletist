@@ -173,6 +173,39 @@ pub async fn run_by<G: Gateway>(
     (answer, note)
 }
 
+/// Runs `request`, a call of the log's, again for the person, held to
+/// `held` ([`Service::replay`](crate::Service::replay)): as a command line
+/// of this version is answered now. Only what reads may be run again.
+pub(crate) async fn replay<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    request: &Request,
+    held: &crate::tracked::HeldTo,
+) -> (Result<Response, Refused>, Note) {
+    let note = Note {
+        held: Some(held.clone()),
+        ..Note::default()
+    };
+    match request {
+        Request::Query { .. } | Request::Run(_) => {
+            run_noting(gateway, stop, request, wire::REVISION, note).await
+        }
+        Request::Status
+        | Request::Connections
+        | Request::Capabilities { .. }
+        | Request::Schemas { .. }
+        | Request::Tables { .. }
+        | Request::Describe { .. }
+        | Request::Search { .. }
+        | Request::Queries(_)
+        | Request::Inspect(_)
+        | Request::Guidance(_)
+        | Request::Propose(_)
+        | Request::Proposal(_)
+        | Request::Tracked(_) => (Err(unreadable()), note),
+    }
+}
+
 /// A program's proposal: checked as it came, then previewed and held by
 /// the app. The log keeps its connection and its count of changes, never
 /// a value, a name or its reason.

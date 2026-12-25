@@ -167,6 +167,66 @@ pub struct Pins {
     pub values: Option<Values>,
 }
 
+/// What a replay is held to: where the call it runs again was answered,
+/// and against what. It answers there or not at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldTo {
+    /// The connection's id: its name may be another's by now.
+    pub connection: String,
+    /// [`Pins::target`].
+    pub target: String,
+    /// [`Pins::schema`].
+    pub schema: String,
+}
+
+/// What was no longer as a replay is held to: nothing was read then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moved {
+    /// The connection reaches another place, or its name is another's.
+    Target,
+    /// Its unqualified names would resolve against something else.
+    Schema,
+}
+
+/// A call to run again, for the person: a read, and nothing else.
+#[derive(Clone, PartialEq)]
+pub struct Replay {
+    /// Of the call that is run again.
+    pub reference: Reference,
+    /// A [`crate::wire::Request::Query`] or a [`crate::wire::Request::Run`].
+    pub request: crate::wire::Request,
+    pub held: HeldTo,
+}
+
+/// Its reference alone: the request is the caller's SQL and values.
+impl fmt::Debug for Replay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Replay")
+            .field("reference", &self.reference)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a replay came to.
+pub struct Replayed {
+    pub answer: Result<crate::wire::Response, crate::Refused>,
+    /// Why it was refused, where it was not held to.
+    pub moved: Option<Moved>,
+    /// Whether the log has it.
+    pub logged: bool,
+}
+
+/// How it ended, and nothing it answered.
+impl fmt::Debug for Replayed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Replayed")
+            .field("code", &self.answer.as_ref().err().map(|no| no.code))
+            .field("moved", &self.moved)
+            .field("logged", &self.logged)
+            .finish()
+    }
+}
+
 /// Why a call that answered is not kept so that it can be replayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

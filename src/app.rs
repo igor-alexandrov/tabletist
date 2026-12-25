@@ -6134,6 +6134,8 @@ impl App {
                 AgentsEvent::InvestigationsRead { asked, groups } => {
                     self.investigations_read(asked, groups);
                 }
+                // Nothing asks for a replay yet.
+                AgentsEvent::ReplayChecked { .. } | AgentsEvent::Replayed { .. } => {}
                 AgentsEvent::Reviewed => self.reviewed(),
                 AgentsEvent::Proposals(cards) => self.proposals_told(cards),
                 AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
@@ -8729,7 +8731,10 @@ impl App {
             // or a program of theirs did, and is not told of each.
             let told = match session.transport {
                 tabletist_access::Transport::Mcp => true,
-                tabletist_access::Transport::Cli | tabletist_access::Transport::Standalone => false,
+                tabletist_access::Transport::Cli
+                | tabletist_access::Transport::Standalone
+                // The person's own replay, which is no session of a program's.
+                | tabletist_access::Transport::App => false,
             };
             if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));

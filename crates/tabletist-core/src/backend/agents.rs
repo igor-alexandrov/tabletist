@@ -34,6 +34,7 @@ use crate::secrets::{Keyring, password_account, ssh_account};
 mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+pub mod replay;
 pub(super) mod seal;
 pub mod test_cli;
 
@@ -406,6 +407,26 @@ pub enum AgentsCommand {
         connection: Option<String>,
         asked: u64,
     },
+    /// Whether the call of `reference` can be replayed now, by the log
+    /// and by what programs are served: no database is opened. Answered
+    /// with [`AgentsEvent::ReplayChecked`], `asked` with it.
+    ReplayCheck {
+        kept: replay::Kept,
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    /// Runs the call of `reference` again, for the person who pressed Run:
+    /// as programs may read now, and held to where it was answered. The
+    /// window sends the reference alone. Answered with
+    /// [`AgentsEvent::Replayed`], `asked` with it.
+    Replay {
+        kept: replay::Kept,
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    /// Cancels the [`AgentsCommand::Replay`] that `asked`, at its
+    /// database. Nothing where it has ended.
+    CancelReplay { asked: u64 },
     /// Tells the person an agent connected, where the desktop takes a
     /// notification (Linux). Its Review is [`AgentsEvent::Reviewed`].
     Notify { summary: String, body: String },
@@ -439,7 +460,7 @@ pub enum AgentsCommand {
 }
 
 /// What the backend tells of the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AgentsEvent {
     /// It runs. `kept_aside` is where a log that could not be read was put.
     Started {
@@ -466,6 +487,18 @@ pub enum AgentsEvent {
     InvestigationsRead {
         asked: u64,
         groups: Result<tabletist_access::Groups, String>,
+    },
+    /// What the [`AgentsCommand::ReplayCheck`] that `asked` found.
+    ReplayChecked {
+        asked: u64,
+        checked: replay::Checked,
+    },
+    /// What the [`AgentsCommand::Replay`] that `asked` came to, and
+    /// whether the log could take it.
+    Replayed {
+        asked: u64,
+        result: Result<replay::Answer, replay::NotReplayed>,
+        logged: bool,
     },
     /// The person clicked Review on a notification.
     Reviewed,
@@ -549,6 +582,8 @@ pub(super) struct Agents {
     /// reads each time.
     keep_values: Arc<AtomicBool>,
     keyring: Keyring,
+    /// The cancel of each replay that runs, by its `asked`.
+    replaying: Arc<Mutex<HashMap<u64, CancellationToken>>>,
     /// Tells the app of proposals as they change, from the first command.
     proposals_told: Option<tokio::task::JoinHandle<()>>,
 }
@@ -563,7 +598,21 @@ impl Agents {
             turn: Arc::default(),
             starting: Arc::default(),
             log_days: Arc::default(),
+            replaying: Arc::default(),
             proposals_told: None,
+        }
+    }
+
+    fn replays(&self, kept: replay::Kept) -> replay::Replays {
+        replay::Replays {
+            seal: seal::CallSeal::new(
+                self.keyring.clone(),
+                kept.log.parent().unwrap_or(&kept.log),
+                Arc::clone(&self.keep_values),
+            ),
+            kept,
+            gateway: self.gateway.clone(),
+            running: Arc::clone(&self.running),
         }
     }
 
@@ -644,6 +693,45 @@ impl Agents {
                         groups,
                     }));
                 });
+            }
+            AgentsCommand::ReplayCheck {
+                kept,
+                reference,
+                asked,
+            } => {
+                let (replays, outbox) = (self.replays(kept), outbox.clone());
+                tokio::spawn(async move {
+                    let checked = replays.check(&reference).await;
+                    outbox.emit(super::Event::Agents(AgentsEvent::ReplayChecked {
+                        asked,
+                        checked,
+                    }));
+                });
+            }
+            AgentsCommand::Replay {
+                kept,
+                reference,
+                asked,
+            } => {
+                let (replays, outbox) = (self.replays(kept), outbox.clone());
+                let cancel = CancellationToken::new();
+                let replaying = Arc::clone(&self.replaying);
+                lock(&replaying).insert(asked, cancel.clone());
+                tokio::spawn(async move {
+                    // Boxed: a call's future is deep.
+                    let (result, logged) = Box::pin(replays.run(&reference, &cancel)).await;
+                    lock(&replaying).remove(&asked);
+                    outbox.emit(super::Event::Agents(AgentsEvent::Replayed {
+                        asked,
+                        result,
+                        logged,
+                    }));
+                });
+            }
+            AgentsCommand::CancelReplay { asked } => {
+                if let Some(cancel) = lock(&self.replaying).get(&asked) {
+                    cancel.cancel();
+                }
             }
             AgentsCommand::Notify { summary, body } => {
                 #[cfg(target_os = "linux")]

@@ -312,8 +312,7 @@ impl Keys {
     }
 }
 
-/// A run's values from their JSON, every number the one that was written:
-/// serde_json's own reading of a fraction may end one place off.
+/// A run's values from their JSON, every number the one that was written.
 fn exact(text: &[u8]) -> Option<Values> {
     #[derive(Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -327,18 +326,22 @@ fn exact(text: &[u8]) -> Option<Values> {
         .map(|(name, raw)| {
             let given = match raw {
                 Raw::Text(text) => Given::Text(text),
-                Raw::Json(raw) => {
-                    let value: serde_json::Value = serde_json::from_str(raw.get()).ok()?;
-                    Given::Json(match value.is_f64() {
-                        true => serde_json::Number::from_f64(raw.get().parse().ok()?)?.into(),
-                        false => value,
-                    })
-                }
+                Raw::Json(raw) => Given::Json(exact_json(raw)?),
             };
             Some((name, given))
         })
         .collect::<Option<_>>()
         .map(Values)
+}
+
+/// A value from its JSON, a fraction read by Rust's own parser, which
+/// gives back the very number its shortest form was written from.
+pub(super) fn exact_json(raw: &RawValue) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(raw.get()).ok()?;
+    Some(match value.is_f64() {
+        true => serde_json::Number::from_f64(raw.get().parse().ok()?)?.into(),
+        false => value,
+    })
 }
 
 fn written(kept: &Kept) -> Option<String> {

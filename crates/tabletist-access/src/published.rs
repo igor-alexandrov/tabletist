@@ -229,6 +229,7 @@ pub async fn run<G: Gateway>(
     note.request = Some(
         json!({ "query": echo(&asked.query), "publication": echo(&asked.publication) }).to_string(),
     );
+    note.holds(&listed)?;
     let approved = pinned(&offered, asked)?;
     note.request = Some(logged(&approved));
     if asked.asked.rows == Some(0) || asked.asked.timeout_ms == Some(0) {
@@ -267,8 +268,7 @@ pub async fn run<G: Gateway>(
     // publication is still the one in force, on the connection as it was.
     still(gateway, &offered, &approved, asked)?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
-    let reading =
-        crate::operations::read_in(&session, &read, limits, &listed.sources, note.tracked);
+    let reading = crate::operations::read_in(&session, &read, limits, &listed.sources, note);
     let (schema, answer) = within(stop, limits, reading).await;
     // And once more after the read, whatever it came to: a run whose
     // publication was withdrawn while it ran answers nothing of it, and

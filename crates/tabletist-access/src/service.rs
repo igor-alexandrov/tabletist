@@ -16,7 +16,9 @@ use crate::gateway::Gateway;
 use crate::log::{Entry, Log};
 use crate::refusal::Refused;
 use crate::stop::{Stop, Why};
-use crate::tracked::{self, Answered, Pins, Reference, Sealer, Tracking, Withheld};
+use crate::tracked::{
+    self, Answered, HeldTo, Moved, Pins, Reference, Replay, Replayed, Sealer, Tracking, Withheld,
+};
 use crate::wire;
 
 /// How a program is connected.
@@ -34,6 +36,9 @@ pub enum Transport {
     /// --standalone`): served in its own process from an operator's
     /// profile, with no app and no connection to one.
     Standalone,
+    /// No program's: the person's own, in the app ([`Service::replay`]).
+    /// It opens no session.
+    App,
 }
 
 impl Transport {
@@ -42,6 +47,7 @@ impl Transport {
             Self::Mcp => "stdio",
             Self::Cli => "cli",
             Self::Standalone => "standalone",
+            Self::App => "app",
         }
     }
 }
@@ -49,6 +55,12 @@ impl Transport {
 /// What a command-line session's agent is called in the log: a label for
 /// how the calls came, never who made them.
 pub const CLI_AGENT: &str = "tabletist CLI";
+
+/// What the log calls the agent of a replay: the app, for the person.
+pub const APP_AGENT: &str = "Tabletist";
+
+/// A replay's name in the log.
+pub const REPLAY: &str = "replay";
 
 /// How long the command line is given to send its request once its
 /// connection is taken.
@@ -192,6 +204,26 @@ pub struct Note {
     pub tracked: bool,
     /// What a tracked read that answered ran against.
     pub pins: Option<Pins>,
+    /// What a replay is held to, where the call is one: a read that would
+    /// not be is refused before it runs, and `moved` says why.
+    pub held: Option<HeldTo>,
+    pub moved: Option<Moved>,
+}
+
+impl Note {
+    /// Refuses a replay that found `listed` where the call it runs again
+    /// was answered elsewhere. Asked of every read, before it opens
+    /// anything.
+    pub(crate) fn holds(&mut self, listed: &crate::Listed) -> Result<(), Refused> {
+        let Some(held) = &self.held else {
+            return Ok(());
+        };
+        if listed.id == held.connection && listed.target.as_ref() == Some(&held.target) {
+            return Ok(());
+        }
+        self.moved = Some(Moved::Target);
+        Err(Refused::changed(&listed.name))
+    }
 }
 
 /// What a call's work came to: its answer or its refusal, and what the
@@ -378,6 +410,15 @@ struct Named<'a> {
     connection: Option<&'a str>,
     /// What its caller asked the log to keep it under.
     tracked: Option<&'a wire::TrackedAsked>,
+    /// The call it runs again, where it is a replay.
+    replays: Option<&'a Reference>,
+}
+
+/// What the log has of a call that ended.
+struct Recorded {
+    /// Of a tracked call, what its caller is told.
+    told: Option<wire::CallTold>,
+    logged: bool,
 }
 
 /// How a call ended, for the log: its answer's size, or its refusal.
@@ -617,10 +658,20 @@ impl<G: Gateway> Service<G> {
         if let Some(agent) = agent {
             let _ = named.set(agent.to_owned());
         }
-        let live = Arc::new(Live {
+        let live = Arc::new(self.live(origin, named));
+        self.sessions().push(live.clone());
+        self.inner.changed.send_replace(());
+        SessionGuard {
+            server: self.clone(),
+            live,
+        }
+    }
+
+    fn live(&self, origin: Origin, agent: OnceLock<String>) -> Live {
+        Live {
             id: uuid::Uuid::new_v4().to_string(),
             origin,
-            agent: named,
+            agent,
             connected_at: SystemTime::now(),
             calls: AtomicU64::new(0),
             stop: self.inner.stop.child(),
@@ -628,12 +679,47 @@ impl<G: Gateway> Service<G> {
             running: AtomicUsize::new(0),
             used: Mutex::default(),
             changed: Arc::clone(&self.inner.changed),
-        });
-        self.sessions().push(live.clone());
-        self.inner.changed.send_replace(());
-        SessionGuard {
-            server: self.clone(),
-            live,
+        }
+    }
+
+    /// Runs a call of the log again, for the person: through what a
+    /// command line's own request goes through, with what programs may
+    /// read now, and held to where the call was answered. `cancelled` is
+    /// the person's cancel.
+    ///
+    /// It is a call of no session: no program is connected for it. The log
+    /// has it by the call's reference, with how it ended and its counts,
+    /// and never with its statement or a value of it.
+    pub async fn replay(&self, replay: &Replay, cancelled: &CancellationToken) -> Replayed {
+        let origin = Origin {
+            transport: Transport::App,
+            project: None,
+        };
+        let live = self.live(origin, OnceLock::from(APP_AGENT.to_owned()));
+        let named = Named {
+            operation: REPLAY,
+            connection: replay.request.connection(),
+            tracked: None,
+            replays: Some(&replay.reference),
+        };
+        let mut moved = None;
+        let size =
+            |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
+        let called = self
+            .call_as(&live, named, cancelled, size, async |gateway, stop| {
+                let (answer, note) =
+                    crate::requests::replay(gateway, &stop, &replay.request, &replay.held).await;
+                moved = note.moved;
+                Ok::<_, std::convert::Infallible>(Done { answer, note })
+            })
+            .await;
+        match called {
+            Ok((answer, recorded)) => Replayed {
+                answer,
+                moved,
+                logged: recorded.logged,
+            },
+            Err(never) => match never {},
         }
     }
 
@@ -770,12 +856,13 @@ impl<G: Gateway> Service<G> {
             operation,
             connection,
             tracked: None,
+            replays: None,
         };
         let (answer, _) = self.call_as(live, named, cancelled, size, work).await?;
         Ok(answer)
     }
 
-    /// [`Service::call`], and for a tracked call what the log has of it.
+    /// [`Service::call`], and what the log has of it.
     async fn call_as<T, E>(
         &self,
         live: &Live,
@@ -783,7 +870,7 @@ impl<G: Gateway> Service<G> {
         cancelled: &CancellationToken,
         size: impl Fn(&T) -> usize,
         work: impl AsyncFnOnce(&G, Stop) -> Result<Done<T>, E>,
-    ) -> Result<(Result<T, Refused>, Option<wire::CallTold>), E> {
+    ) -> Result<(Result<T, Refused>, Recorded), E> {
         let begun = self.begin(live, named.connection).await;
         let stop = live.stop.child();
         let refuse = |refused: Refused| Done {
@@ -807,8 +894,8 @@ impl<G: Gateway> Service<G> {
             Ok(answer) => Ended::Answered(size(answer)),
             Err(refused) => Ended::Refused(refused),
         };
-        let told = self.record(live, begun, named, note, ended).await;
-        Ok((answer, told))
+        let recorded = self.record(live, begun, named, note, ended).await;
+        Ok((answer, recorded))
     }
 
     /// Runs one command-line request of `live`'s and writes it to the log.
@@ -846,6 +933,7 @@ impl<G: Gateway> Service<G> {
                     operation: request.operation(),
                     connection: request.connection(),
                     tracked,
+                    replays: None,
                 },
                 cancelled,
                 size,
@@ -864,13 +952,13 @@ impl<G: Gateway> Service<G> {
             )
             .await;
         match called {
-            Ok((Ok(response), told)) => (response, told),
-            Ok((Err(refused), told)) => {
+            Ok((Ok(response), recorded)) => (response, recorded.told),
+            Ok((Err(refused), recorded)) => {
                 let refused = wire::Response::Refused {
                     code: refused.code.to_owned(),
                     message: refused.message,
                 };
-                (refused, told)
+                (refused, recorded.told)
             }
             Err(never) => match never {},
         }
@@ -931,9 +1019,9 @@ impl<G: Gateway> Service<G> {
         live: &Live,
         begun: Begun<'_>,
         named: Named<'_>,
-        note: Note,
+        mut note: Note,
         ended: Ended<'_>,
-    ) -> Option<wire::CallTold> {
+    ) -> Recorded {
         let name = named.operation;
         live.calls.fetch_add(1, Ordering::Relaxed);
         let used = note.connection.as_ref().map(|(id, _)| id.as_str());
@@ -953,6 +1041,16 @@ impl<G: Gateway> Service<G> {
             code.map(|code| format!(" ({code})")).unwrap_or_default(),
             took.as_millis()
         );
+        // A replay is logged by the call it runs again: the statement, its
+        // values, its columns' names and what a database said of them are
+        // there already, under that call's seal.
+        let message = message.filter(|_| named.replays.is_none());
+        if let Some(reference) = named.replays {
+            note.sql = None;
+            note.params = None;
+            note.masked = None;
+            note.request = Some(serde_json::json!({ "reference": reference }).to_string());
+        }
         let (connection_id, connection) = note.connection.unzip();
         let agent = live.agent.get().map_or(UNNAMED, String::as_str).to_owned();
         let mut call = Call {
@@ -999,6 +1097,7 @@ impl<G: Gateway> Service<G> {
             tracking: Tracking::default(),
         };
         let mut told = None;
+        let mut logged = true;
         if let Some(asked) = named.tracked {
             self.track(&mut entry, asked, note.pins).await;
             told = Some(wire::CallTold {
@@ -1022,6 +1121,7 @@ impl<G: Gateway> Service<G> {
             // turn every read into an error.
             Err(error) => {
                 log::error!("an agent's call is not in the log: {error}");
+                logged = false;
                 // And never with a reference to what is not there.
                 told = told.map(|_| wire::CallTold {
                     reference: None,
@@ -1034,7 +1134,7 @@ impl<G: Gateway> Service<G> {
         // Nobody may be listening.
         let _ = self.inner.calls.send(call);
         drop(begun);
-        told
+        Recorded { told, logged }
     }
 }
 
