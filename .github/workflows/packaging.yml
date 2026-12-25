@@ -146,6 +146,7 @@ jobs:
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/tabletist-dmg dist/tabletist-dev-macos-universal.dmg
           /tmp/tabletist-dmg/Tabletist.app/Contents/MacOS/tabletist --version
+          bash packaging/service-check.sh /tmp/tabletist-dmg/Tabletist.app/Contents/MacOS/tabletist
           test -f /tmp/tabletist-dmg/Tabletist.app/Contents/Resources/tabletist.icns
           hdiutil detach /tmp/tabletist-dmg
 
@@ -304,7 +305,17 @@ jobs:
           if ($found -notlike '*\tabletist.com') { throw "tabletist runs $found" }
           & "$app\tabletist.com" connections --format json --endpoint "$env:TEMP\no-tabletist-here" 2>$null
           if ($LASTEXITCODE -ne 3) { throw "tabletist.com connections without the app exited $LASTEXITCODE" }
-          # The step ends with the last native command's exit code: that 3
+          # The background service: nothing runs, and none starts where
+          # programmatic access was never turned on.
+          $service = & "$app\tabletist.com" service status --format json
+          if ($LASTEXITCODE -ne 0) { throw "service status exited $LASTEXITCODE" }
+          if ($service -notmatch '"state":"stopped"') { throw "service status said $service" }
+          & "$app\tabletist.com" service start --format json 2>$null
+          if ($LASTEXITCODE -ne 5) { throw "service start with access off exited $LASTEXITCODE" }
+          # Installed over itself: Setup asks that copy for its service.
+          $again = Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($again.ExitCode -ne 0) { throw "installing over itself exited $($again.ExitCode)" }
+          # The step ends with the last native command's exit code: that 5
           # was the one asked for.
           $global:LASTEXITCODE = 0
           $marker = "$app\tabletist-installer.txt"
@@ -366,6 +377,8 @@ jobs:
         run: |
           appimage="dist/tabletist-dev-${{ matrix.target }}.AppImage"
           "$appimage" --version
+          # Through its mount, from which it starts the AppImage again.
+          bash packaging/service-check.sh "$PWD/$appimage"
           "$appimage" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/tabletist
           test -f squashfs-root/.DirIcon
