@@ -2983,6 +2983,9 @@ struct StatusAsked {
     /// Whether the workspace's agents list has sessions, elsewhere ones
     /// too.
     listed: bool,
+    /// Whether a program's proposal waits for the person and the Agents tab
+    /// shows another view than theirs.
+    proposals: bool,
     /// Whether the call selected in the Agents tab's Log view was made on
     /// a connection still saved.
     call_saved: bool,
@@ -3189,6 +3192,11 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
             .flatten(),
         saved: saved(&workspace.conn_id),
         listed: !app.agents.listed(&workspace.conn_id).is_empty(),
+        proposals: app.agents.waiting() > 0
+            && !workspace.tabs.iter().any(|open| {
+                matches!(open, crate::model::Tab::Agents(agents)
+                    if agents.view == crate::model::AgentsView::Proposals)
+            }),
         call_saved,
         labels,
         editing: editing_asked(app, tab),
@@ -3329,6 +3337,11 @@ fn status_line(
     // Whether its connection is saved: one saved no more has nothing to
     // allow.
     let agents_saved = asked.saved;
+    // The tab's own `p`, while a proposal waits.
+    let agents_proposals_key = asked.proposals.then(|| {
+        let scope = crate::keymap::Scope::Agents;
+        keymap.key_in(layout, Command::ShowProposals, scope)
+    });
     // Whether its list has sessions, elsewhere ones too.
     let agents_listed = asked.listed;
     let (run_key, run_all_key) = (key(Command::RunStatement), key(Command::RunAll));
@@ -3973,6 +3986,12 @@ fn status_line(
                     }
                 }
                 None => agents_hints.push((&agents_log_key, &*log_words[0], true)),
+            }
+            // What waits for the person comes first, whoever is connected.
+            // Translators: a key hint: shows the changes programs proposed.
+            let proposals_word = gettext(locale, "proposals");
+            if let Some(key) = &agents_proposals_key {
+                agents_hints.insert(0, (key, &*proposals_word, true));
             }
             agents_hints.push((&sidebar_key, &*tables_word, true));
             if let Some((chosen, said, shown)) = &history_line {

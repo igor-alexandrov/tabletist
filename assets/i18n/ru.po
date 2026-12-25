@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 15:19-0500\n"
+"POT-Creation-Date: 2026-12-25 16:13-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -16447,6 +16447,11 @@ msgstr "не команда: {command}"
 #: src/ui/workspace.rs
 msgid "nothing pending"
 msgstr "ничего не ожидает"
+
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
+msgstr "предложения"
 
 #: src/ui/workspace.rs
 msgid "results"
