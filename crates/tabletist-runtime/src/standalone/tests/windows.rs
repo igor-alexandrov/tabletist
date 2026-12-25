@@ -4,6 +4,7 @@
 //! folder of the test's own user, which stands for an administrator beside
 //! the real ones; what needs another user is `tests/standalone_native.rs`.
 
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -54,15 +55,31 @@ fn revoke(real: &Path, sid: &str) {
     icacls(real, &["/remove", &format!("*{sid}")]);
 }
 
-/// Runs `line` in `cmd`, whose own commands make junctions.
-fn cmd(words: &[&std::ffi::OsStr]) {
-    let output = Command::new("cmd").arg("/d").arg("/c").args(words).output();
-    let output = output.unwrap();
-    assert!(output.status.success(), "{words:?}: {output:?}");
+/// Makes a junction with `cmd`'s own command. Each path is in quotes, where
+/// `&` is a letter like any other: `Command` puts them round a word with a
+/// space in it alone, and `cmd` would run what follows the `&`.
+fn junction(at: &Path, to: &Path) {
+    let line = format!("mklink /J \"{}\" \"{}\"", at.display(), to.display());
+    let output = Command::new("cmd")
+        .args(["/d", "/c"])
+        .raw_arg(&line)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{line}: {output:?}");
 }
 
-fn junction(at: &Path, to: &Path) {
-    cmd(&["mklink".as_ref(), "/J".as_ref(), at.as_ref(), to.as_ref()]);
+#[test]
+fn a_junction_is_made_whatever_its_path_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["plain", "a&b", "a & b", "a^b (c)"] {
+        let (at, to) = (dir.path().join(name), dir.path().join(format!("{name}-to")));
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(to.join("there"), name).unwrap();
+        junction(&at, &to);
+        let is = std::fs::symlink_metadata(&at).unwrap();
+        assert!(is.file_type().is_symlink(), "{name}: {is:?}");
+        assert_eq!(std::fs::read_to_string(at.join("there")).unwrap(), name);
+    }
 }
 
 /// A tree standing for the drive's root, only the administrators' and the

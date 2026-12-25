@@ -15,6 +15,22 @@ fn chmod_acl(words: &[&str], real: &Path) {
     assert!(output.status.success(), "chmod {words:?}: {output:?}");
 }
 
+/// Takes the lists off these files and folders when the test ends, passed
+/// or not: an entry that denies `delete` would keep the tree from being
+/// removed.
+struct Unlisted<'a>(&'a [&'a Path]);
+
+impl Drop for Unlisted<'_> {
+    fn drop(&mut self) {
+        for real in self.0 {
+            let _ = std::process::Command::new("/bin/chmod")
+                .arg("-N")
+                .arg(real)
+                .output();
+        }
+    }
+}
+
 /// Every right by which someone could change the file or folder.
 const CHANGING_FILE: [&str; 7] = [
     "write",
@@ -81,6 +97,9 @@ fn an_acl_entry_that_changes_nothing_is_let_by() {
     let tree = Tree::new();
     let real = tree.put("/etc/x/a.toml", "x", 0o644);
     let folder = tree.real("/etc/x");
+    let base = tree.real("/");
+    let lists = [real.as_path(), folder.as_path()];
+    let unlisted = Unlisted(&lists);
     chmod_acl(
         &[
             "+a",
@@ -102,6 +121,10 @@ fn an_acl_entry_that_changes_nothing_is_let_by() {
         read(&tree, "/etc/x/made.toml", Kind::Profile),
         Err(Untrusted::Writable("/etc/x/made.toml".into()))
     );
+    // The tree goes with the test: nothing is left behind.
+    drop(unlisted);
+    drop(tree);
+    assert!(!base.exists(), "{base:?}");
 }
 
 #[test]
