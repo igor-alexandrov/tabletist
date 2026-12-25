@@ -3,7 +3,8 @@
 //! in the clear to 127.0.0.1 and with verify-full against a test CA.
 //! Images are never pulled: where Podman, openssl or an image is missing,
 //! the test says it was skipped, or fails where the standalone tests are
-//! required. Containers are disposable and named for the test.
+//! required. Containers are disposable and named for the test, and kept
+//! until the test drops them, so one that stopped can say why.
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -12,18 +13,35 @@ use std::time::{Duration, Instant};
 use crate::PROGRAM;
 use crate::jail::*;
 
-/// A container of the test's, removed when dropped.
+/// A container of the test's, removed when dropped. Held only once
+/// `podman run` has made it, and named to Podman by the id that run gave,
+/// so a drop never removes a container that is not this test's.
 struct Container {
     name: String,
+    id: String,
     port: u16,
+    /// The values of its environment, which a diagnostic never says.
+    secrets: Vec<String>,
 }
 
 impl Drop for Container {
     fn drop(&mut self) {
         let _ = Command::new("podman")
-            .args(["rm", "-f", "-t", "0", &self.name])
+            // `-v`: the image's anonymous volumes (MySQL's and MariaDB's
+            // /var/lib/mysql) go with it, not left in Podman's store.
+            .args(["rm", "-f", "-v", "-t", "0", &self.id])
             .output();
     }
+}
+
+/// `text` with each of `secrets`, and the test role's password, replaced:
+/// what a container's diagnostic may say.
+fn redacted(text: &[u8], secrets: &[String]) -> String {
+    let mut text = String::from_utf8_lossy(text).into_owned();
+    for secret in secrets.iter().map(String::as_str).chain([SENTINEL]) {
+        text = text.replace(secret, "•••");
+    }
+    text
 }
 
 /// Why `image` cannot be run here, where it cannot.
@@ -48,32 +66,112 @@ impl Container {
             image.replace([':', '/', '.'], "-")
         );
         let mut command = Command::new("podman");
-        command.args(["run", "-d", "--rm", "--pull=never", "--name", &name]);
+        // No `--rm`: a server that exits keeps its state and its log for
+        // `why_not`, and `drop` removes it.
+        command.args(["run", "-d", "--pull=never", "--name", &name]);
         command.args(["-p", &format!("127.0.0.1::{inner}")]);
         for pair in env {
             command.args(["-e", pair]);
         }
         command.args(options).arg(image).args(extra);
         let output = command.output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let port = Command::new("podman")
-            .args(["port", &name, &inner.to_string()])
+        let secrets: Vec<String> = env
+            .iter()
+            .filter_map(|pair| pair.split_once('=').map(|(_, value)| value))
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect();
+        // Not made: nothing of ours to remove, and a container that has
+        // the name already is someone else's.
+        assert!(
+            output.status.success(),
+            "podman run: {} {}",
+            output.status,
+            redacted(&output.stderr, &secrets).trim()
+        );
+        let mut container = Self {
+            name,
+            id: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+            port: 0,
+            secrets,
+        };
+        assert!(!container.id.is_empty(), "podman run gave no id");
+        let said = Command::new("podman")
+            .args(["port", &container.id, &inner.to_string()])
             .output()
             .unwrap();
-        let port = String::from_utf8_lossy(&port.stdout);
-        let port = port
+        let port = String::from_utf8_lossy(&said.stdout)
             .lines()
             .next()
             .and_then(|line| line.rsplit(':').next())
-            .and_then(|port| port.trim().parse().ok())
-            .expect("the container's port");
-        Self { name, port }
+            .and_then(|port| port.trim().parse().ok());
+        match port {
+            Some(port) => container.port = port,
+            None => panic!(
+                "{} has no port for {inner}: {}\n{}",
+                container.name,
+                container.redacted(&said.stderr).trim(),
+                container.why_not(None)
+            ),
+        }
+        container
+    }
+
+    fn redacted(&self, text: &[u8]) -> String {
+        redacted(text, &self.secrets)
+    }
+
+    /// Whether Podman says the container is still running.
+    fn running(&self) -> bool {
+        Command::new("podman")
+            .args(["inspect", "--format", "{{.State.Running}}", &self.id])
+            .output()
+            .is_ok_and(|output| output.stdout.trim_ascii() == b"true")
+    }
+
+    /// What can be told of a container that is not ready: its state, the
+    /// end of its log, the last probe's words and the space left where
+    /// Podman keeps its storage, each redacted.
+    fn why_not(&self, probe: Option<&Output>) -> String {
+        let podman = |args: &[&str]| {
+            Command::new("podman")
+                .args(args)
+                .output()
+                .map(|output| {
+                    let mut said = output.stdout;
+                    said.extend_from_slice(&output.stderr);
+                    self.redacted(&said)
+                })
+                .unwrap_or_else(|error| format!("podman could not run: {error}"))
+        };
+        let state = podman(&[
+            "inspect",
+            "--format",
+            "status={{.State.Status}} exit={{.State.ExitCode}} \
+             oom_killed={{.State.OOMKilled}} error={{.State.Error}}",
+            &self.id,
+        ]);
+        let log = podman(&["logs", "--tail", "60", &self.id]);
+        let root = podman(&["info", "--format", "{{.Store.GraphRoot}}"]);
+        let space = Command::new("df")
+            .args(["-Pk", root.trim()])
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        let probe = probe.map_or_else(
+            || "none".to_owned(),
+            |probe| format!("{} {}", probe.status, self.redacted(&probe.stderr).trim()),
+        );
+        format!(
+            "state: {}\nlast probe: {probe}\nspace:\n{space}log:\n{log}",
+            state.trim(),
+        )
     }
 
     /// Runs `program` in the container with `stdin`.
     fn exec(&self, program: &[&str], stdin: &str) -> Output {
         let mut child = Command::new("podman")
-            .args(["exec", "-i", &self.name])
+            .args(["exec", "-i", &self.id])
             .args(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -89,14 +187,27 @@ impl Container {
         child.wait_with_output().unwrap()
     }
 
-    /// Waits until `program` succeeds in the container.
+    /// Waits until `program` succeeds in the container; fails at once,
+    /// saying why, where the container has stopped.
     fn ready(&self, program: &[&str]) {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            if self.exec(program, "").status.success() {
+            let probe = self.exec(program, "");
+            if probe.status.success() {
                 return;
             }
-            assert!(Instant::now() < deadline, "{} did not start", self.name);
+            let stopped = !self.running();
+            assert!(
+                !stopped && Instant::now() < deadline,
+                "{} did not start ({}):\n{}",
+                self.name,
+                if stopped {
+                    "it stopped"
+                } else {
+                    "not ready in 120 s"
+                },
+                self.why_not(Some(&probe))
+            );
             std::thread::sleep(Duration::from_millis(500));
         }
     }
@@ -336,7 +447,7 @@ fn postgres_is_read_through_a_profile_and_only_read() {
         let copied = Command::new("podman")
             .args(["cp"])
             .arg(certs.path().join(name))
-            .arg(format!("{}:/var/lib/postgresql/{name}", server.name))
+            .arg(format!("{}:/var/lib/postgresql/{name}", server.id))
             .status()
             .unwrap();
         assert!(copied.success());
@@ -597,7 +708,17 @@ fn mysql_like(image: &str, client: &str, env: &[&str], root_password: &str) {
         image,
         3306,
         env,
-        &["-v".into(), mount],
+        &[
+            "-v".into(),
+            mount,
+            // The data directory in memory, not the image's anonymous
+            // volume on the host's disk: the server is disposable, and its
+            // first start (InnoDB's redo, undo and system files, written
+            // and synced twice by the entrypoint's two starts) then waits
+            // on no disk the build and the other tests share.
+            "--tmpfs".into(),
+            "/var/lib/mysql:rw,size=1g".into(),
+        ],
         &[
             "--ssl-ca=/certs/ca.pem",
             "--ssl-cert=/certs/server.crt",
@@ -652,4 +773,23 @@ fn mariadb_is_read_through_a_profile_and_only_read() {
         ],
         "admin-only-in-the-container",
     );
+}
+
+/// A diagnostic never says a container's environment values or the test
+/// role's password, wherever they appear in what it quotes.
+#[test]
+fn a_containers_diagnostic_says_no_secret() {
+    let secrets = ["admin-only-in-the-container".into(), "bookshop".into()];
+    let said = redacted(
+        format!(
+            "[Entrypoint]: root password admin-only-in-the-container\n\
+             Access denied for 'tabletist_ci' ({SENTINEL}) on bookshop\n"
+        )
+        .as_bytes(),
+        &secrets,
+    );
+    for secret in ["admin-only-in-the-container", "bookshop", SENTINEL] {
+        assert!(!said.contains(secret), "{secret}: {said}");
+    }
+    assert!(said.contains("[Entrypoint]: root password •••"), "{said}");
 }
