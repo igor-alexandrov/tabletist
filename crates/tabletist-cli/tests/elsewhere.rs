@@ -1,8 +1,8 @@
-//! `tabletist-cli` on Windows and any other system standalone mode is not on: it builds and starts, says its
-//! version and help, and refuses standalone mode before anything is read,
-//! with `not_supported` and exit 2. Linux's tests
-//! are `tests/standalone.rs`, macOS's `tests/standalone_native.rs`.
-#![cfg(not(any(target_os = "linux", target_os = "macos")))]
+//! `tabletist-cli` on a system standalone mode is not on: it builds and
+//! starts, says its version and help, and refuses standalone mode before
+//! anything is read, with `not_supported` and exit 2. Linux's tests are
+//! `tests/standalone.rs`, macOS's and Windows' `tests/standalone_native.rs`.
+#![cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 // `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
 #![allow(clippy::unwrap_used)]
 
