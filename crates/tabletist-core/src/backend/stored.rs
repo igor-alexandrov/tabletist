@@ -124,6 +124,7 @@ pub fn handle(
     let running = saves.running();
     let mut anchor = KeyringAnchor {
         keyring: keyring.clone(),
+        asking: store::Asking::Person,
         account: match &command {
             StoredCommand::ReadApprovals { state, .. } | StoredCommand::Approve { state, .. } => {
                 crate::secrets::approvals_account(state)

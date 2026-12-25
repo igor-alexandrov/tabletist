@@ -39,25 +39,40 @@ pub trait RecordFile {
     fn lock(&self) -> PathBuf;
 }
 
+/// Who is there to answer the keyring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asking {
+    /// The person is at the window: the keyring may ask them to unlock it.
+    Person,
+    /// Nobody asked for this: where the keyring would have to ask, it is
+    /// an error, and nothing is shown.
+    Nobody,
+}
+
 /// The anchor in the OS keyring, waited on from a blocking thread.
 pub struct KeyringAnchor {
     pub keyring: Keyring,
+    pub asking: Asking,
     pub account: String,
     pub runtime: tokio::runtime::Handle,
 }
 
 impl AnchorStore for KeyringAnchor {
     fn read(&mut self) -> Result<Option<String>, SecretError> {
-        self.runtime
-            .block_on(self.keyring.read(&self.account).wait())
+        let read = match self.asking {
+            Asking::Person => self.keyring.read(&self.account),
+            Asking::Nobody => self.keyring.read_quietly(&self.account),
+        };
+        self.runtime.block_on(read.wait())
     }
 
     fn write(&mut self, text: &str) -> Result<(), SecretError> {
-        self.runtime.block_on(
-            self.keyring
-                .write(&self.account, SecretString(text.to_owned()))
-                .wait(),
-        )
+        let secret = SecretString(text.to_owned());
+        let write = match self.asking {
+            Asking::Person => self.keyring.write(&self.account, secret),
+            Asking::Nobody => self.keyring.write_quietly(&self.account, secret),
+        };
+        self.runtime.block_on(write.wait())
     }
 }
 
