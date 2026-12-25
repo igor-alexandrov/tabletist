@@ -229,3 +229,27 @@ fn the_cli_archive_is_never_the_apps() {
         assert!(!refused.status.success(), "{target}");
     }
 }
+
+/// `release.yml` publishes what `sign` and `publish` download, and both
+/// leave out the programs the `macos` job has yet to sign: a bare
+/// `tabletist-cli` of one processor, unsigned.
+#[test]
+fn no_unsigned_macos_program_is_published() {
+    let workflow = include_str!("../.github/workflows/release.yml").replace("\r\n", "\n");
+    let uploaded: Vec<&str> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("name: macos-"))
+        .filter(|name| !name.starts_with("universal"))
+        .collect();
+    assert_eq!(uploaded, ["unsigned-cli-${{ matrix.target }}"]);
+    let left_out: Vec<&str> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pattern: \"!"))
+        .collect();
+    assert_eq!(left_out.len(), 2, "{left_out:?}");
+    for pattern in left_out {
+        for name in ["macos-universal-binary", "macos-unsigned-*"] {
+            assert!(pattern.contains(name), "{pattern} lets {name} by");
+        }
+    }
+}
