@@ -919,3 +919,134 @@ fn neither_mode_falls_back_to_the_other() {
     assert!(is(&refused(&output), (Some(2), "invalid_arguments")));
     assert!(!untimed(&output.stderr).contains("bookshop"));
 }
+
+/// The website's page, whose helper is run here as it is written.
+const GUIDE: &str = include_str!("../../../../docs/src/content/docs/standalone-command-line.md");
+
+/// What the guide's `New-Held` says of a folder it is asked to make: `made`,
+/// or why it stopped.
+fn new_held(at: &str, sddl: &str) -> String {
+    let helper = GUIDE
+        .split("```powershell\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|block| block.contains("function New-Held"))
+        .unwrap();
+    let said = powershell(
+        ". ([scriptblock]::Create($env:HELPER))\n\
+         try { New-Held $env:AT $env:SDDL; 'made' } catch { \"$_\" }",
+        &[("HELPER", helper), ("AT", at), ("SDDL", sddl)],
+    );
+    String::from_utf8(said.stdout).unwrap().trim().to_owned()
+}
+
+/// The owner, group and access control list of `at`.
+fn sddl_of(at: &str) -> String {
+    let said = powershell(
+        "[System.IO.Directory]::GetAccessControl($env:AT).Sddl",
+        &[("AT", at)],
+    );
+    let sddl = String::from_utf8(said.stdout).unwrap();
+    // Whether an inherited part was ever worked out says nothing here.
+    sddl.trim().replace("D:PAI(", "D:P(")
+}
+
+/// Removes a folder a test made beside `TOP`.
+struct Removed(String);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The guide's helper makes a folder with its owner and list, and takes no
+/// name that is there, whatever is there: its owner, list and content stay.
+#[test]
+fn the_guides_helper_makes_a_folder_or_changes_nothing() {
+    const HELD: &str = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+    const OTHER: &str = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    let world = world!();
+    let dir = tempfile::Builder::new()
+        .prefix("held")
+        .tempdir_in(&world.runner.dir)
+        .unwrap();
+    let at = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let taken = |what: &str, at: &str| {
+        let said = new_held(at, OTHER);
+        assert!(
+            said.starts_with(&format!("{at} is there already")),
+            "{what}: {said}"
+        );
+    };
+
+    let made = at("made");
+    assert_eq!(new_held(&made, HELD), "made");
+    assert_eq!(sddl_of(&made), HELD);
+    let kept = format!("{made}\\kept");
+    std::fs::write(&kept, "kept").unwrap();
+    taken("its own", &made);
+    assert_eq!(sddl_of(&made), HELD);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+
+    let file = at("file");
+    std::fs::write(&file, "a file").unwrap();
+    taken("a file", &file);
+    assert_eq!(std::fs::read(&file).unwrap(), b"a file");
+
+    // A junction, to a folder and to nothing.
+    for (name, there) in [("junction", true), ("dangling", false)] {
+        let (link, target) = (at(name), at(&format!("{name}-target")));
+        std::fs::create_dir(&target).unwrap();
+        let output = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J", &link, &target])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        if !there {
+            std::fs::remove_dir(&target).unwrap();
+        }
+        taken(name, &link);
+        assert_eq!(Path::new(&target).exists(), there, "{name}");
+    }
+
+    let below = at("missing\\below");
+    let said = new_held(&below, HELD);
+    assert!(said.contains("was not made: Windows error 3"), "{said}");
+    assert!(!Path::new(&at("missing")).exists());
+
+    // Asked for at once, it is made for one alone.
+    let raced = at("raced");
+    let said: Vec<String> = std::thread::scope(|scope| {
+        let asked: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| new_held(&raced, HELD)))
+            .collect();
+        asked.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    assert_eq!(
+        said.iter().filter(|said| *said == "made").count(),
+        1,
+        "{said:?}"
+    );
+}
+
+/// `ProgramData` lets every user make a folder, so one may take the name
+/// first: the guide's helper then stops, and the folder stays theirs.
+#[test]
+fn a_folder_a_user_made_first_is_not_taken_over() {
+    let world = world!();
+    let squat = Removed(format!("{TOP}-first-{}", std::process::id()));
+    let output = world.run_job(Job::new(
+        r"C:\Windows\System32\cmd.exe",
+        &["/d", "/c", "mkdir", &squat.0],
+    ));
+    assert!(output.status.success(), "{output:?}");
+    let before = sddl_of(&squat.0);
+    assert!(
+        before.contains(&format!("O:{}", world.runner.sid)),
+        "{before}"
+    );
+    let said = new_held(&squat.0, "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    assert!(said.contains("is there already"), "{said}");
+    assert_eq!(sddl_of(&squat.0), before);
+}
