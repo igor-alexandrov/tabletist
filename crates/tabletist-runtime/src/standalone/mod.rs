@@ -17,7 +17,6 @@ pub mod profile;
 pub mod secret;
 #[cfg(target_os = "linux")]
 pub mod token;
-#[cfg(target_os = "linux")]
 pub mod trust;
 
 /// Where the administrator's policy is, as the desktop reads it on Linux.
