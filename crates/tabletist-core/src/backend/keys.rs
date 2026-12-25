@@ -284,13 +284,22 @@ impl Keys {
         // Its turn come, the grant is as it was, or nothing is read: in
         // one hold of the lock with its place among the calls a change
         // ends.
-        let (served, host_keys) = {
+        let granted = {
             let mut state = lock(&self.state);
-            let Some(served) = state.at(&listed.id, listed.epoch).cloned() else {
-                return Err(Self::changed(&state, listed));
-            };
-            state.holding.insert(id.clone(), revoked.clone());
-            (served, state.host_keys.clone())
+            match state.at(&listed.id, listed.epoch).cloned() {
+                Some(served) => {
+                    state.holding.insert(id.clone(), revoked.clone());
+                    Ok((served, state.host_keys.clone()))
+                }
+                None => Err(Self::changed(&state, listed)),
+            }
+        };
+        let (served, host_keys) = match granted {
+            Ok(granted) => granted,
+            Err(refused) => {
+                self.let_go(turn);
+                return Err(refused);
+            }
         };
         let held = Held { keys: self, id };
         let mut taken = None;
@@ -299,8 +308,12 @@ impl Keys {
             KeysWhat::Continue { token, .. } => {
                 let kept = self
                     .scans
-                    .take(token, &listed.id, listed.epoch, Instant::now())
-                    .ok_or_else(keys::unknown_continuation)?;
+                    .take(token, &listed.id, listed.epoch, Instant::now());
+                let Some(kept) = kept else {
+                    drop(held);
+                    self.let_go(turn);
+                    return Err(keys::unknown_continuation());
+                };
                 // A copy goes on: a call that fails gives the one it took
                 // back.
                 let copy = kept.listing().clone();
@@ -365,18 +378,25 @@ impl Keys {
         // epoch that ended meanwhile: a change that came since the lock was
         // let go finds the turn held.
         drop(held);
-        self.let_go(turn, listed);
+        self.let_go(turn);
         drop(closed);
         answer
     }
 
     /// Lets a turn go under the lock a change takes, its session closed
-    /// where one came.
-    fn let_go(&self, mut turn: tokio::sync::OwnedMutexGuard<Option<Open>>, listed: &RedisListed) {
+    /// where its epoch is over: a change that found the turn held could not
+    /// close it. Every way out of a call that has its turn goes by here.
+    fn let_go(&self, mut turn: tokio::sync::OwnedMutexGuard<Option<Open>>) {
         let state = lock(&self.state);
-        let closed = match state.at(&listed.id, listed.epoch) {
-            Some(_) => None,
-            None => turn.take(),
+        let serves = |open: &Open| {
+            state
+                .served
+                .iter()
+                .any(|(_, epoch)| state.on && *epoch == open.epoch)
+        };
+        let closed = match turn.as_ref().is_some_and(serves) {
+            true => None,
+            false => turn.take(),
         };
         drop(turn);
         drop(state);

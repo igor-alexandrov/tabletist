@@ -34,6 +34,8 @@ pub const MAX_KEY_BYTES: usize = 16 * 1024;
 const STEP: u32 = 100;
 
 /// What is kept of an answer's size for what is not its keys or preview.
+/// Of a key's answer, for what is about its preview alone: the rest of it,
+/// the key's name with it, is measured.
 const AROUND: usize = 1024;
 
 /// A Redis connection as a program may know it, granted at one epoch.
@@ -490,12 +492,27 @@ struct Room {
 }
 
 impl Room {
+    /// What is about a part: its names, its quotes and its length.
+    const FRAME: usize = 96;
+
+    /// Takes `size` of what is left; `None` where it does not fit.
+    fn takes(&mut self, size: usize) -> Option<()> {
+        match self.left.checked_sub(size) {
+            Some(left) => {
+                self.left = left;
+                Some(())
+            }
+            None => {
+                self.whole = false;
+                None
+            }
+        }
+    }
+
     /// `cut` as it is told, in no more than what is left; `None` where
     /// nothing is.
     fn part(&mut self, cut: Cut) -> Option<Part> {
-        // The names, the quotes and the length.
-        const FRAME: usize = 96;
-        let Some(room) = self.left.checked_sub(FRAME) else {
+        let Some(room) = self.left.checked_sub(Self::FRAME) else {
             self.whole = false;
             return None;
         };
@@ -536,7 +553,7 @@ impl Room {
             }
         } as u64;
         self.whole &= kept == length;
-        self.left -= (FRAME + json_size(&value)).min(self.left);
+        self.left -= (Self::FRAME + json_size(&value)).min(self.left);
         Some(Part {
             value,
             encoding,
@@ -562,11 +579,14 @@ impl Room {
 }
 
 /// A preview as it is told, and whether it is all of the value.
-fn preview(kind: &KeyType, content: Content, whole: bool) -> (Option<PreviewInfo>, bool) {
-    let mut room = Room {
-        left: MAX_ANSWER_BYTES - AROUND,
-        whole,
-    };
+/// `left` is how much of the answer it may take, as JSON.
+fn preview(
+    kind: &KeyType,
+    content: Content,
+    whole: bool,
+    left: usize,
+) -> (Option<PreviewInfo>, bool) {
+    let mut room = Room { left, whole };
     let told = match content {
         Content::Text(text) => room.part(text).map(PreviewInfo::String),
         Content::Items(items) => {
@@ -588,9 +608,12 @@ fn preview(kind: &KeyType, content: Content, whole: bool) -> (Option<PreviewInfo
             scored
                 .into_iter()
                 .map_while(|(member, score)| {
+                    // Hundreds of digits, for the largest and the smallest.
+                    let score = score_text(score);
+                    room.takes(json_size(&score))?;
                     Some(ScoredPart {
                         member: room.part(member)?,
-                        score: score_text(score),
+                        score,
                     })
                 })
                 .collect(),
@@ -599,12 +622,10 @@ fn preview(kind: &KeyType, content: Content, whole: bool) -> (Option<PreviewInfo
             entries
                 .into_iter()
                 .map_while(|(id, fields)| {
-                    let id = room.part(Cut {
-                        length: id.len() as u64,
-                        bytes: id.into_bytes(),
-                    })?;
+                    // Whole or not at all: a part of an ID is another's.
+                    room.takes(json_size(&id) + Room::FRAME)?;
                     Some(EntryPart {
-                        id: id.value,
+                        id,
                         fields: room.fields(fields),
                     })
                 })
@@ -654,36 +675,35 @@ fn key_info(key: &[u8], inspected: Inspected) -> KeyInfo {
             preview: read,
         } => {
             let (state, ttl_ms) = state(ttl);
-            let (preview, preview_complete, preview_omitted) = match read {
-                Ok(read) => {
-                    let (told, whole) = preview(&kind, read.content, read.whole);
-                    (told, whole, None)
-                }
-                Err(why) => (
-                    None,
-                    false,
-                    Some(match why {
-                        Omitted::NotAllowed => PreviewOmitted::NotAllowed,
-                        Omitted::TooLarge => PreviewOmitted::TooLarge,
-                        Omitted::Unsupported => PreviewOmitted::UnsupportedType,
-                    }),
-                ),
-            };
-            KeyInfo {
+            let mut info = KeyInfo {
                 state,
                 ttl_ms,
                 length,
                 length_unit: length.and(length_unit(&kind)).map(str::to_owned),
-                kind: Some(match kind {
+                kind: Some(match &kind {
                     // As Redis names it, not the window's tag.
                     KeyType::Json => "ReJSON-RL".to_owned(),
                     kind => kind.tag().to_owned(),
                 }),
-                preview,
-                preview_complete,
-                preview_omitted,
                 ..missing
+            };
+            match read {
+                Ok(read) => {
+                    // The key's name comes back in the answer, and as JSON
+                    // it may be six times as long as it is.
+                    let left = MAX_ANSWER_BYTES.saturating_sub(json_size(&info) + AROUND);
+                    (info.preview, info.preview_complete) =
+                        preview(&kind, read.content, read.whole, left);
+                }
+                Err(why) => {
+                    info.preview_omitted = Some(match why {
+                        Omitted::NotAllowed => PreviewOmitted::NotAllowed,
+                        Omitted::TooLarge => PreviewOmitted::TooLarge,
+                        Omitted::Unsupported => PreviewOmitted::UnsupportedType,
+                    });
+                }
             }
+            info
         }
     }
 }
@@ -936,17 +956,25 @@ pub(crate) async fn answer<G: Gateway>(
             key: key_info(key, inspected),
         },
     };
-    // The last thing before it leaves: what it was read under still holds.
-    match gateway.serves_redis(&listed) {
-        true => Ok(response),
-        false => {
+    // What it was read under still holds; and again once it is in the log,
+    // which may take its time ([`withdrawn`]).
+    match withdrawn(gateway, &listed) {
+        None => {
+            note.redis = Some(listed);
+            Ok(response)
+        }
+        Some(refused) => {
             note.rows = None;
-            Err(changed(
-                &listed.name,
-                named(gateway, &listed.name).is_some(),
-            ))
+            Err(refused)
         }
     }
+}
+
+/// What a call is answered in place of what it read under `listed`, where
+/// that is no longer what is granted.
+pub(crate) fn withdrawn<G: Gateway>(gateway: &G, listed: &RedisListed) -> Option<Refused> {
+    (!gateway.serves_redis(listed))
+        .then(|| changed(&listed.name, named(gateway, &listed.name).is_some()))
 }
 
 /// What a request for keys is answered on a connection that has none.

@@ -314,6 +314,45 @@ async fn a_grant_changed_before_the_answer_gives_none() {
     }
 }
 
+/// The log waits for its file, and the grant is taken back meanwhile: what
+/// was read is in the log, and the caller gets none of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_taken_back_while_the_call_is_logged_gives_no_answer() {
+    let mut asked = requests_for_keys();
+    asked.push(json!({ "op": "capabilities", "connection": CACHE }));
+    for asked in asked {
+        let shop = cached(true);
+        let (server, log) = service(&shop);
+        // Held as another process's write holds it.
+        let other = rusqlite::Connection::open(shop.path("agents.sqlite3")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let call = tokio::spawn({
+            let (server, asked) = (server.clone(), asked.to_string());
+            async move { raw(&server, &asked, 5).await }
+        });
+        // Read by now, and waiting for the log.
+        let reads = usize::from(asked["op"] != "capabilities");
+        let begun = std::time::Instant::now();
+        while shop.cache_reads() < reads && begun.elapsed().as_secs() < 5 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(shop.cache_reads(), reads, "{asked}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!call.is_finished(), "{asked}");
+        shop.uncache();
+        other.execute_batch("ROLLBACK").unwrap();
+        let answer = call.await.unwrap();
+        assert!(!answer.contains(MARKER), "{answer}");
+        assert!(!answer.contains("session:"), "{answer}");
+        let answer: Json = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["code"], code::UNKNOWN_CONNECTION, "{asked}");
+        // The read was made, and the log says so.
+        let entries = entries(&log).await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].result, "ok");
+    }
+}
+
 #[tokio::test]
 async fn a_request_is_read_strictly() {
     let shop = cached(true);

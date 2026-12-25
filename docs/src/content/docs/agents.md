@@ -465,8 +465,7 @@ Two kinds of call can be replayed, where the call ended **ok**:
 
 Nothing else can: not a proposal, not a request to the assistant, not a
 read of [Redis keys](/command-line/#redis-keys), whose names the log never
-has. Where a
-call cannot be replayed, Tabletist says why:
+has. Where a call cannot be replayed, Tabletist says why:
 
 - programmatic access is off, or programs may not read the connection any
   more;

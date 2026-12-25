@@ -360,6 +360,60 @@ async fn a_change_ends_the_free_session_and_the_listings_and_the_same_policy_end
 }
 
 /// A connection reached through SSH is trusted by its host's key too.
+/// A change that comes while a call has the turn, or is next for it, finds
+/// the session held: the call closes it, though it is refused before it
+/// reads anything.
+#[tokio::test]
+async fn a_call_refused_before_it_reads_leaves_no_session_of_a_grant_that_is_over() {
+    let Some(server) = server() else {
+        return;
+    };
+    seed(&server, &[&["SET", "session:1", "a"]]);
+    let cache = served(
+        &server,
+        "cache",
+        0,
+        allowed(KeysAccess::Values, &["session:"]),
+    );
+    let gateway = gateway(vec![cache.clone()]);
+    let turn = |gateway: &AppGateway| {
+        let state = lock(&gateway.keys().state);
+        Arc::clone(&state.turns[&cache.id])
+    };
+    // The one that is next in line.
+    assert!(ask(&gateway, inspect(NAME, "session:1")).await.is_ok());
+    let held = turn(&gateway).lock_owned().await;
+    let next = tokio::spawn({
+        let gateway = gateway.clone();
+        async move { ask(&gateway, inspect(NAME, "session:1")).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    set(&gateway, Vec::new());
+    assert_eq!(sessions(&server), 1, "held, so the change could not");
+    drop(held);
+    assert_eq!(code_of(next.await.unwrap()), code::UNKNOWN_CONNECTION);
+    settled(&server, 0).await;
+    // The way out of a call with an unknown continuation: it lets go of the
+    // turn, and closes what a change that came before could not.
+    set(&gateway, vec![cache.clone()]);
+    assert!(ask(&gateway, inspect(NAME, "session:1")).await.is_ok());
+    let held = turn(&gateway).lock_owned().await;
+    set(&gateway, Vec::new());
+    assert_eq!(sessions(&server), 1);
+    gateway.keys().let_go(held);
+    settled(&server, 0).await;
+    // Under a grant that holds, it keeps the session for the next call, and
+    // leaves nothing in the calls' place.
+    set(&gateway, vec![cache.clone()]);
+    assert!(ask(&gateway, inspect(NAME, "session:1")).await.is_ok());
+    let unknown = page(&gateway, Some("scan_none".into()), 1).await;
+    assert_eq!(code_of(unknown), code::UNKNOWN_CONTINUATION);
+    assert!(lock(&gateway.keys().state).holding.is_empty());
+    assert_eq!(sessions(&server), 1);
+    set(&gateway, Vec::new());
+    settled(&server, 0).await;
+}
+
 #[test]
 fn another_trusted_host_key_is_another_epoch_only_through_ssh() {
     let plain = {

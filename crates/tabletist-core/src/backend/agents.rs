@@ -1481,6 +1481,12 @@ impl AppGateway {
         }
     }
 
+    /// What serves keys, for its own tests.
+    #[cfg(test)]
+    pub(super) fn keys(&self) -> &Keys {
+        &self.inner.keys
+    }
+
     /// The Redis connections programs may read keys of from now on, apart
     /// from [`Self::set_policies`]. A call on one that is not among them
     /// any more, or not as it was, is ended.

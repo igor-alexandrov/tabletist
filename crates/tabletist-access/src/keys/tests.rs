@@ -393,6 +393,69 @@ fn a_preview_fits_an_answer_whatever_its_bytes_are() {
     }
 }
 
+/// The key's name comes back in the answer, and with it whatever is about
+/// the preview: the whole line is what is bounded.
+#[test]
+fn an_answer_is_bounded_with_the_longest_key_in_it() {
+    // Six bytes of JSON for each of these.
+    let key = vec![1u8; MAX_KEY_BYTES];
+    let binary = vec![0xff; MAX_KEY_BYTES];
+    let long = vec![1u8; 256 * 1024];
+    let each: Vec<Cut> = (0..500).map(|_| cut(&[1; 400], 400)).collect();
+    let pairs: Vec<(Cut, Cut)> = each.iter().map(|cut| (cut.clone(), cut.clone())).collect();
+    let small = vec![(cut(b"", 0), cut(b"", 0)); 1500];
+    let contents = [
+        (KeyType::String, Content::Text(cut(&long, 256 * 1024))),
+        (KeyType::List, Content::Items(each.clone())),
+        (KeyType::Set, Content::Items(each.clone())),
+        (KeyType::Hash, Content::Pairs(pairs.clone())),
+        (KeyType::Hash, Content::Pairs(small.clone())),
+        // A score of more than three hundred digits, each time.
+        (
+            KeyType::ZSet,
+            Content::Scored(vec![(cut(b"m", 1), -5e-324); 1000]),
+        ),
+        (
+            KeyType::Stream,
+            Content::Entries(vec![
+                (
+                    "18446744073709551615-18446744073709551615".into(),
+                    small[..2].to_vec()
+                );
+                1000
+            ]),
+        ),
+        (
+            KeyType::Stream,
+            Content::Entries(vec![("7-0".into(), pairs)]),
+        ),
+    ];
+    for key in [&key, &binary] {
+        for (kind, content) in contents.clone() {
+            let info = key_info(
+                key,
+                Inspected::Found {
+                    kind: kind.clone(),
+                    length: Some(u64::MAX),
+                    ttl: Ttl::Left(u64::MAX),
+                    preview: Ok(Preview {
+                        content,
+                        whole: true,
+                    }),
+                },
+            );
+            assert!(!info.preview_complete, "{kind:?}");
+            assert!(info.preview.is_some(), "{kind:?}");
+            let line = json_size(&Response::KeyInspected { key: info });
+            assert!(line < MAX_ANSWER_BYTES, "{kind:?}: {line}");
+            if kind == KeyType::String {
+                // And no less is given than fits.
+                assert!(line > MAX_ANSWER_BYTES - 2 * AROUND, "{line}");
+            }
+        }
+    }
+}
+
 #[test]
 fn nothing_that_prints_these_says_what_they_hold() {
     let scope = scope(&["PRIVATE"]);

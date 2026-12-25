@@ -342,9 +342,9 @@ async fn operations<G: Gateway>(
         return match request {
             Request::Capabilities { .. } => {
                 note.connection = Some((listed.id.clone(), listed.name.clone()));
-                Ok(Response::KeysOffered {
-                    connection: keys::RedisInfo::of(&listed),
-                })
+                let connection = keys::RedisInfo::of(&listed);
+                note.redis = Some(listed);
+                Ok(Response::KeysOffered { connection })
             }
             _ => Err(keys_only(&listed, note)),
         };

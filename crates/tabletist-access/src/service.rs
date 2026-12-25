@@ -209,6 +209,9 @@ pub struct Note {
     /// not be is refused before it runs, and `moved` says why.
     pub held: Option<HeldTo>,
     pub moved: Option<Moved>,
+    /// The Redis grant the answer was read under: the answer is given only
+    /// while it holds. Not kept in the log.
+    pub redis: Option<crate::keys::RedisListed>,
 }
 
 impl Note {
@@ -940,6 +943,7 @@ impl<G: Gateway> Service<G> {
             project: live.origin.project.clone(),
             transport: live.origin.transport.as_str().to_owned(),
         };
+        let mut under = None;
         let called = self
             .call_as(
                 live,
@@ -952,7 +956,7 @@ impl<G: Gateway> Service<G> {
                 cancelled,
                 size,
                 async |gateway, stop| {
-                    let (answer, note) = crate::requests::run_by(
+                    let (answer, mut note) = crate::requests::run_by(
                         gateway,
                         &stop,
                         request,
@@ -961,10 +965,21 @@ impl<G: Gateway> Service<G> {
                         tracked.is_some(),
                     )
                     .await;
+                    under = note.redis.take();
                     Ok::<_, std::convert::Infallible>(Done { answer, note })
                 },
             )
             .await;
+        // The call is in the log by now, and that may have waited for the
+        // disk: what was granted when it was read may have been taken back
+        // meanwhile. The log has the read, which was made; the caller gets
+        // none of it.
+        let withdrawn =
+            under.and_then(|listed| crate::keys::withdrawn(&self.inner.gateway, &listed));
+        let called = match (called, withdrawn) {
+            (Ok((Ok(_), recorded)), Some(refused)) => Ok((Err(refused), recorded)),
+            (called, _) => called,
+        };
         match called {
             Ok((Ok(response), recorded)) => (response, recorded.told),
             Ok((Err(refused), recorded)) => {
