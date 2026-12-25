@@ -1,8 +1,11 @@
 //! The standalone command line's trusted half: an operator's profile under
 //! a fixed root, the administrator's policy, and the gateway over what they
-//! serve. Linux only in this phase: elsewhere there is only
-//! [`not_supported`], and nothing is read (design §2).
+//! serve. It runs on Linux only in this version: elsewhere there is only
+//! [`not_supported`], and nothing is read (design §2). The rules for macOS
+//! and Windows ([`acl`], [`sid`]) are here already, tested on every system
+//! and used on none yet.
 
+pub mod acl;
 #[cfg(target_os = "linux")]
 pub mod audit;
 #[cfg(target_os = "linux")]
@@ -15,6 +18,7 @@ pub mod gateway;
 pub mod profile;
 #[cfg(target_os = "linux")]
 pub mod secret;
+pub mod sid;
 #[cfg(target_os = "linux")]
 pub mod token;
 pub mod trust;
