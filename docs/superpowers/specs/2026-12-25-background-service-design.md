@@ -412,10 +412,16 @@ would ask the person, it is an error, and nothing is shown.
 | Publication withdrawn | its calls end |
 | Record moved forward by a desktop and verifies | new policy, no restart |
 
-A paused service tries again when an input changes, when a desktop asks, or
-when its state is asked, at most once a second. The data endpoint is closed
-then, so a command that finds nobody there asks the control endpoint how the
-service is, and is served if that made it serve again. None of these can prompt.
+A paused service tries again when an input changes, when a desktop asks, and
+by itself where the reason may end with no file changed (a keyring that was
+locked): 2 seconds after the pause, then 4, 8, 16 and every 30, each look
+quiet and bounded as any other. None of these can prompt.
+
+**Asking changes nothing.** `status`, `doctor` and the `Status` request of
+either endpoint say how the service was at its last look. They read no
+approval, write no record, open no endpoint and resume nothing, paused or
+not, so `Status` is the one request that does not wait for a check. A command
+that finds the data endpoint closed asks the control endpoint why, to say it.
 
 **Lowering writes (O2).** When the files lower access while no desktop runs,
 the service lowers the record. Otherwise a program could edit access off and
