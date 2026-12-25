@@ -54,7 +54,7 @@ pub fn write(
     write_called(response, None, format, style, out, notes)
 }
 
-/// [`write`], with what is said of the call: as JSON its `call` key, in
+/// [`write()`], with what is said of the call: as JSON its `call` key, in
 /// the last line of rows written as JSON Lines, and a line of `notes`
 /// where the format has no room for it, or the log does not have the call.
 pub fn write_called(
