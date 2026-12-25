@@ -217,13 +217,14 @@ jobs:
       - name: Packages and libraries
         run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli
       # Unsigned: only the macos job needs it. sign and publish leave
-      # macos-unsigned-* out of the release.
+      # macos-unsigned-* out of the release. Kept long enough to run the
+      # macos job again, days later, without building again.
       - uses: actions/upload-artifact@v4
         with:
           name: macos-unsigned-cli-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/tabletist-cli
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 15
 
   # The build sees no Apple secrets: cargo runs the build scripts and proc
   # macros of every dependency, so the signing job below never runs cargo.
@@ -246,16 +247,19 @@ jobs:
           lipo -create target/aarch64-apple-darwin/release/tabletist \
             target/x86_64-apple-darwin/release/tabletist -output universal/tabletist
       # Only the signing job needs it; publish leaves it out of the release.
+      # Kept as long as the command line's, for the same reason.
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal-binary
           path: universal/tabletist
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 15
 
-  # Signs, notarizes and packages the binaries without building anything: the
-  # app's, and the standalone command line's two. Each Apple secret is set
-  # only on the steps that use it.
+  # Signs, notarizes and packages the binaries without building anything or
+  # running what was built: the app's, and the standalone command line's two.
+  # A program run here could sign with the keychain's identity whatever a
+  # dependency told it to; cli-macos-check runs them. Each Apple secret is
+  # set only on the steps that use it.
   macos:
     name: macOS universal app and tabletist-cli
     needs: [macos-build, cli-macos-build]
@@ -362,11 +366,6 @@ jobs:
             bash packaging/cli/archive.sh "cli/macos-unsigned-cli-${target}/tabletist-cli" \
               "$TAG" "$target" dist/cli
           done
-          # The bytes in the archive are the signed ones.
-          tar xzf "dist/cli/tabletist-cli-${TAG}-aarch64-apple-darwin.tar.gz" -C "$RUNNER_TEMP"
-          packed="$RUNNER_TEMP/tabletist-cli-${TAG}-aarch64-apple-darwin/tabletist-cli"
-          codesign --verify --strict --verbose=2 "$packed"
-          "$packed" --version
       - uses: actions/upload-artifact@v4
         with:
           name: cli-macos
@@ -381,6 +380,36 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
           fi
 
+  # The packed programs, each on its own processor, in a job with no secret,
+  # no keychain and no token: this is where they are run. sign waits for it,
+  # so a program that does not start is not published.
+  cli-macos-check:
+    name: tabletist-cli archive (${{ matrix.target }})
+    needs: [version, macos]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-macos
+          path: dist
+      # The bytes in the archive are the signed ones.
+      - name: Signed, and starts
+        run: |
+          name="tabletist-cli-${TAG}-${{ matrix.target }}"
+          tar xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/$name/tabletist-cli"
+          "$RUNNER_TEMP/$name/tabletist-cli" --version
+
   # Signs checksums.txt for the app's updater (fastframe-update), which
   # downloads nothing from a release whose signature does not verify. The
   # only job that sees the signing key: it runs no cargo and has a read-only
@@ -389,7 +418,7 @@ jobs:
   # unsigned release.
   sign:
     name: Checksums and signature
-    needs: [build, cli, macos]
+    needs: [build, cli, macos, cli-macos-check]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release-signing
