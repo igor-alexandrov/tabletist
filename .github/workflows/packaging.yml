@@ -173,6 +173,9 @@ jobs:
             msvc: arm64
     steps:
       - uses: actions/checkout@v4
+      - name: The Windows scripts hand programs their arguments whole
+        shell: powershell
+        run: packaging/ci/test-invoke-program.ps1
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.target }}
       - uses: ilammy/msvc-dev-cmd@v1
