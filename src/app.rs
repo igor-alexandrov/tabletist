@@ -30,6 +30,7 @@ use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
 mod approvals;
+mod beside;
 mod changed;
 mod closed;
 mod commands;
@@ -367,6 +368,11 @@ pub struct App {
     /// The agent server is the app's to start and stop
     /// ([`App::serve_agents`]): not in tests, nor in the demo.
     serves_agents: bool,
+    /// Who serves programs: this window, or a background service.
+    pub supervision: crate::supervision::Supervision,
+    /// What the person asked of the service, until it is done or is not.
+    pub service_asked: Option<crate::model::ServiceAct>,
+    pub(crate) beside: beside::Waits,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
     /// What agents may do as the approved record says it, in the form the
@@ -631,6 +637,9 @@ impl App {
             lookups: Vec::new(),
             closing: false,
             serves_agents: false,
+            supervision: Default::default(),
+            service_asked: None,
+            beside: Default::default(),
             agents: crate::model::AgentsState::default(),
             agents_shown,
             approvals: approvals::State::default(),
@@ -2814,6 +2823,7 @@ impl App {
             }
             Action::KeepAgentChanges(said) => self.keep_agent_changes(&said),
             Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
+            Action::Service(act) => self.act_on_service(act),
             Action::ConfirmProposals(id) => self.confirm_proposals(&id),
             Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
             Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
@@ -6066,17 +6076,20 @@ impl App {
                 AgentsEvent::Stopped => self.agents.sessions.clear(),
                 AgentsEvent::Started { kept_aside: None } => {}
                 // What a server said as it stopped is not the server now.
-                AgentsEvent::Sessions(open) if self.agents_on() => {
+                AgentsEvent::Sessions(open) if self.agents_on() || self.supervision.attached() => {
                     self.tell_of_sessions(&open);
                     self.agents.sessions = open;
                 }
                 AgentsEvent::Sessions(_) => {}
-                AgentsEvent::Called(call) => {
-                    let on = call.connection.clone();
-                    self.record_call(&call);
-                    self.agents.called(call);
-                    self.log_called(on.as_deref());
-                }
+                AgentsEvent::Called(call) => self.call_told(call, true),
+                AgentsEvent::Quiet(event) => self.told_quietly(*event),
+                AgentsEvent::Snapshot {
+                    sessions,
+                    proposals,
+                    calls,
+                } => self.snapshot_told(sessions, proposals, calls),
+                AgentsEvent::Service(now) => self.supervised(now),
+                AgentsEvent::ServiceSaid(said) => self.service_said(said),
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
                 AgentsEvent::Proposals(cards) => self.proposals_told(cards),
@@ -6694,10 +6707,11 @@ impl App {
         // The app's own change: a target or limits it changed is approved
         // with it, as the person made it.
         self.approve_own_edits();
-        self.backend.send(Command::Save {
-            path: self.dirs.connections_file(),
-            file: StateFile::Connections(self.connections.clone()),
-        });
+        self.save_policy_file(
+            self.dirs.connections_file(),
+            StateFile::Connections(self.connections.clone()),
+        );
+        self.beside.acted = true;
         // The list's rows say what a connection's files are.
         self.read_sources();
         // Every change to a connection is saved: what agents may use
@@ -6809,7 +6823,10 @@ impl App {
         }
         // What the files take away is taken into the record.
         if !lowered.is_empty() {
-            self.approve(lowered, Vec::new());
+            match self.supervision.served_elsewhere() {
+                true => self.lowered_beside(&lowered),
+                false => self.approve(lowered, Vec::new()),
+            }
         }
     }
 
@@ -7099,10 +7116,8 @@ impl App {
         // The save is newer than any text handed over with the file: where
         // one of those was written, this lands over it.
         self.settings_file.offered.clear();
-        self.backend.send(Command::Save {
-            path: self.dirs.settings_file(),
-            file: StateFile::Settings(text),
-        });
+        self.save_policy_file(self.dirs.settings_file(), StateFile::Settings(text));
+        self.beside.acted = true;
     }
 
     /// The text the app holds of its settings file, to hand over with the
@@ -10640,6 +10655,8 @@ impl App {
             self.window_theme = mode;
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(mode));
         }
+        // A hidden window hears the service too.
+        self.settle();
         // A hidden window draws no frame: its close request is answered
         // here, or nothing would hold it back.
         self.hold_close(ctx);
@@ -10889,6 +10906,7 @@ impl App {
         crate::ui::focus::paint(ui.ctx(), &self.look, &self.palette);
         crate::ui::keys::after_frame(ui.ctx());
         self.apply_actions();
+        self.settle();
         self.tick_lookups(ui.ctx());
         // A list that opened or changed shows on the next frame.
         if self.refresh_completion(ui.ctx()) {

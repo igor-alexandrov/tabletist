@@ -1,0 +1,118 @@
+//! A desktop with no window, as the background service starts one: the
+//! backend the window has, in the same role, and what it hears written down
+//! for the test in `desktop-<pid>.said`, a JSON line each. What the test has
+//! it do is read from `desktop-<pid>.do.<n>`, in order. How a desktop comes
+//! up is told by files beside them: `desktop.never` shows no window, and
+//! `desktop.crash` ends before it does.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use serde_json::{Value as Json, json};
+use tabletist_core::approvals::lowering::Lowering;
+use tabletist_core::backend::{
+    AgentsCommand, AgentsEvent, Backend, Beginning, Command, Event, ServiceCommand, Waker,
+};
+use tabletist_core::paths::AppDirs;
+use tabletist_core::secrets::Keyring;
+use tabletist_core::supervision::Supervision;
+
+pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
+    if root.join("desktop.crash").exists() {
+        return ExitCode::FAILURE;
+    }
+    let me = std::process::id();
+    let mut said = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join(format!("desktop-{me}.said")))
+        .expect("the test's folder");
+    let mut backend = Backend::start_as(
+        Waker::new(|| {}),
+        Keyring::start(crate::store::FileStore::new(root)),
+        beginning,
+    );
+    let service = |command| Command::Agents(AgentsCommand::Service(command));
+    if !root.join("desktop.never").exists() {
+        backend.send(service(ServiceCommand::Shown));
+    }
+    let mut next = 0;
+    loop {
+        for event in backend.poll() {
+            if let Event::Agents(event) = event {
+                let line = line(&event, true);
+                writeln!(said, "{line}").expect("the test's folder");
+            }
+        }
+        let file = root.join(format!("desktop-{me}.do.{next}"));
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            next += 1;
+            let asked: Json = serde_json::from_str(&text).expect("a command");
+            let dir = dirs.agents_dir();
+            match asked["do"].as_str().unwrap_or_default() {
+                "quit" => return ExitCode::SUCCESS,
+                "stop_session" => backend.send(Command::Agents(AgentsCommand::StopSession(
+                    asked["id"].as_str().unwrap_or_default().to_owned(),
+                ))),
+                "read_log" => backend.send(Command::Agents(AgentsCommand::ReadLog {
+                    log: root.join("not the log"),
+                    filter: Default::default(),
+                    before: None,
+                    asked: 7,
+                })),
+                "lower" => backend.send(service(ServiceCommand::Lower(vec![Lowering::Server]))),
+                "stop_service" => backend.send(service(ServiceCommand::Stop { dir })),
+                "start_service" => backend.send(service(ServiceCommand::Start { dir })),
+                // What a password command or a tunnel has: its descriptors.
+                "child" => {
+                    let output = std::process::Command::new("ls")
+                        .args(["-l", "/proc/self/fd"])
+                        .output()
+                        .expect("ls");
+                    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                    writeln!(said, "{}", json!({ "child": text })).expect("the test's folder");
+                }
+                other => panic!("no such command: {other}"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// `event` as the test reads it; `keeps`: this desktop tells the person.
+fn line(event: &AgentsEvent, keeps: bool) -> Json {
+    match event {
+        AgentsEvent::Service(Supervision::Attached(status)) => {
+            json!({ "service": "attached", "status": status })
+        }
+        AgentsEvent::Service(Supervision::Beside(status)) => {
+            json!({ "service": "beside", "status": status })
+        }
+        AgentsEvent::Service(Supervision::Gone) => json!({ "service": "gone" }),
+        AgentsEvent::Service(Supervision::Embedded) => json!({ "service": "embedded" }),
+        AgentsEvent::Snapshot {
+            sessions,
+            proposals,
+            calls,
+        } => json!({
+            "snapshot": sessions.iter().map(|open| &open.id).collect::<Vec<_>>(),
+            "proposals": proposals.len(),
+            "calls": calls.iter().map(|(call, _)| call.logged).collect::<Vec<_>>(),
+        }),
+        AgentsEvent::Sessions(open) => json!({
+            "sessions": open.iter().map(|open| &open.id).collect::<Vec<_>>(),
+            "keeps": keeps,
+        }),
+        AgentsEvent::Called(call) => json!({
+            "called": call.logged, "result": call.result, "keeps": keeps,
+        }),
+        AgentsEvent::Quiet(event) => line(event, false),
+        AgentsEvent::LogRead { asked, page } => json!({
+            "log": page.as_ref().map(|page| page.total).ok(), "asked": asked,
+        }),
+        AgentsEvent::ServiceSaid(said) => json!({ "said": format!("{said:?}") }),
+        _ => json!({ "other": true }),
+    }
+}

@@ -1106,6 +1106,8 @@ pub enum Action {
     KeepAgentChangesFromBar(Vec<crate::agents_shown::Raised>),
     /// Open Review programmatic access.
     ReviewAccess,
+    /// About the background service.
+    Service(ServiceAct),
     /// Opens the proposals confirmation of a connection.
     ConfirmProposals(ConnectionId),
     /// Keeps the proposals grant of `id` exactly as the confirmation
@@ -5432,6 +5434,8 @@ impl SettingsPane {
                 SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
                 SettingsRow::Option(OptionId::AgentsNotify),
+                SettingsRow::Service,
+                SettingsRow::ServiceWindow,
             ],
             // The status over it is no row: its keys are the pane's.
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
@@ -5449,6 +5453,18 @@ pub enum CliTest {
     Tested(crate::backend::CliTested),
 }
 
+/// What the person can do about who serves programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceAct {
+    /// Start the background service, which serves in this window's place.
+    Start,
+    Stop,
+    /// Open a window that is attached to it.
+    Open,
+    /// This window serves programs from now on.
+    ServeHere,
+}
+
 /// A row of the terminal look's Settings screen that the cursor can be on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsRow {
@@ -5462,6 +5478,10 @@ pub enum SettingsRow {
     AgentsTest,
     /// MCP, deprecated: Enter opens the migration guide.
     AgentsLegacy,
+    /// The background service: Enter starts it, or stops it.
+    Service,
+    /// This window beside it: Enter opens an attached one, or serves here.
+    ServiceWindow,
     /// The provider's API key: kept, tested.
     AiKey,
     /// The model asked.
@@ -5473,7 +5493,9 @@ impl SettingsRow {
     pub fn option(self) -> Option<crate::settings::OptionId> {
         match self {
             Self::Option(option) => Some(option),
-            Self::AgentsStatus
+            Self::Service
+            | Self::ServiceWindow
+            | Self::AgentsStatus
             | Self::AgentsAccess
             | Self::AgentsTest
             | Self::AgentsLegacy

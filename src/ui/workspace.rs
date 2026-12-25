@@ -396,7 +396,24 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
         log_days: app.settings.mcp_log_days,
         proposals: app.agents.proposals.clone(),
         reviews: app.agents.reviews.clone(),
+        beside: beside(app),
     })
+}
+
+/// What the Agents tab says of who serves programs: nothing where this
+/// window does, or is attached to a service that serves.
+fn beside(app: &App) -> Option<super::settings::background::Said> {
+    use crate::supervision::{State, Supervision};
+    match &app.supervision {
+        Supervision::Embedded => return None,
+        Supervision::Attached(status) if status.state == State::Serving => return None,
+        Supervision::Attached(_) | Supervision::Beside(_) | Supervision::Gone => {}
+    }
+    Some(super::settings::background::said(
+        &app.supervision,
+        app.service_asked,
+        app.agents_on(),
+    ))
 }
 
 /// The strip of tabs, handed its workspace and the keymap.

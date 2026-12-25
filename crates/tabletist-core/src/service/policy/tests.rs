@@ -168,7 +168,7 @@ impl Kept {
 
     /// The connections a look serves.
     fn served(&mut self) -> Result<usize, Why> {
-        let look = self.reader.look();
+        let look = self.reader.look(&[]);
         look.policy.map(|policy| policy.readable.len())
     }
 }
@@ -299,7 +299,7 @@ fn what_was_seen_taken_away_while_the_keyring_is_locked_is_kept() {
                 true => kept.settings(OFF),
                 false => kept.connections(AgentAccess::Off),
             }
-            assert!(kept.reader.look().policy.is_err());
+            assert!(kept.reader.look(&[]).policy.is_err());
             assert!(kept.dirs.approvals_denied_file().exists());
             kept.settings(ON);
             kept.connections(AgentAccess::Read);
@@ -328,7 +328,7 @@ fn the_last_verified_record_stands_in_for_one_that_cannot_be_read() {
     std::fs::remove_file(kept.dirs.approvals_file()).unwrap();
     kept.ring.locked.store(true, Ordering::SeqCst);
     kept.connections(AgentAccess::Off);
-    assert!(kept.reader.look().policy.is_err());
+    assert!(kept.reader.look(&[]).policy.is_err());
     std::fs::write(kept.dirs.approvals_file(), record).unwrap();
     kept.ring.locked.store(false, Ordering::SeqCst);
     kept.connections(AgentAccess::Read);
@@ -346,7 +346,7 @@ fn only_an_approval_made_after_a_lowering_gives_it_back() {
         let stale = kept.window_reads();
         kept.ring.locked.store(locked, Ordering::SeqCst);
         kept.connections(AgentAccess::Off);
-        kept.reader.look().policy.ok();
+        kept.reader.look(&[]).policy.ok();
         kept.ring.locked.store(false, Ordering::SeqCst);
         kept.connections(AgentAccess::Read);
         let approved = kept.window_approves(&stale);
@@ -397,7 +397,7 @@ fn a_settings_file_that_does_not_read_is_not_access_off() {
 fn a_change_of_any_file_is_seen_and_a_look_makes_it_known() {
     let runtime = runtime();
     let mut kept = Kept::new(runtime.handle());
-    kept.reader.look();
+    kept.reader.look(&[]);
     assert!(!kept.reader.changed());
     for file in [
         kept.dirs.settings_file(),
@@ -410,7 +410,7 @@ fn a_change_of_any_file_is_seen_and_a_look_makes_it_known() {
         // The same words in another file are a change as well.
         crate::util::write_atomic(&file, &text).unwrap();
         assert!(kept.reader.changed(), "{}", file.display());
-        kept.reader.look();
+        kept.reader.look(&[]);
         assert!(!kept.reader.changed(), "{}", file.display());
     }
 }

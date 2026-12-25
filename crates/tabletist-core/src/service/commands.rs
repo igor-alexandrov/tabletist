@@ -12,7 +12,7 @@ use tabletist_cli::commands::{ServiceSub, Sub};
 
 use super::launch::{self, Counts, Said, Started, Stopped};
 use super::run::{Ended, Setup, run};
-use super::{Found, Owned, find};
+use super::{Asked, Found, Owned, find};
 use crate::cli::{Failed, Format, exit, failed};
 use crate::control::{ReviewCode, State, Status, Why};
 
@@ -49,9 +49,9 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
                 None => setup().endpoint,
             };
             match command {
-                ServiceSub::Start { endpoint, .. } => start(format, &dir(endpoint)),
+                ServiceSub::Start { endpoint, .. } => start_command(format, &dir(endpoint)),
                 ServiceSub::Status { endpoint, .. } => status(format, &dir(endpoint)),
-                ServiceSub::Stop { endpoint, .. } => stop(format, &dir(endpoint)),
+                ServiceSub::Stop { endpoint, .. } => stop_command(format, &dir(endpoint)),
             }
         }
         _ => failed(
@@ -266,46 +266,61 @@ fn owned(found: &Found) -> (&'static str, String) {
     }
 }
 
-fn conflict(format: Format, found: &Found) -> ExitCode {
+fn in_the_way(found: &Found) -> Failed {
     let (code, message) = owned(found);
-    failed(format, &Failed::new(code, message))
+    Failed::new(code, message)
 }
 
 /// The system would not say: nothing is claimed.
-fn unknown(format: Format, error: &std::io::Error) -> ExitCode {
-    failed(
-        format,
-        &Failed::new(
-            "internal",
-            format!("The service's state could not be told: {}.", error.kind()),
-        ),
+fn untold(error: &std::io::Error) -> Failed {
+    Failed::new(
+        "internal",
+        format!("The service's state could not be told: {}.", error.kind()),
     )
 }
 
+/// Starts the service in `dir` for a window, or finds it running.
+pub async fn start(dir: &Path) -> Asked {
+    match launch::start(dir).await.map(began) {
+        Ok(Ok(_)) => Asked::Done,
+        Ok(Err(failed)) => Asked::Not(failed.message),
+        Err(error) => Asked::Not(untold(&error).message),
+    }
+}
+
+/// Stops the service in `dir` for a window.
+pub async fn stop(dir: &Path) -> Asked {
+    match launch::stop(dir).await.map(ended) {
+        Ok(Ok(_)) => Asked::Done,
+        Ok(Err(failed)) => Asked::Not(failed.message),
+        Err(error) => Asked::Not(untold(&error).message),
+    }
+}
+
+/// How a start went, as the command says it.
+fn began(started: Started) -> Result<(&'static str, Box<Status>), Failed> {
+    match started {
+        Started::Anew(status) => Ok(("started", status)),
+        Started::AlreadyRunning(status) => Ok(("already_running", status)),
+        Started::Conflict(found) => Err(in_the_way(&found)),
+        Started::NotReady { code, message } => Err(Failed::new(&code, message)),
+        Started::TimedOut => Err(Failed::new(
+            "start_timeout",
+            "The service was not ready in 15 seconds, and what was started is ended. \
+             The system keyring may not be answering.",
+        )),
+    }
+}
+
 /// `tabletist service start`.
-fn start(format: Format, dir: &Path) -> ExitCode {
-    let started = match on_runtime(format, launch::start(dir)) {
-        Ok(started) => started,
+fn start_command(format: Format, dir: &Path) -> ExitCode {
+    let (result, status) = match on_runtime(format, launch::start(dir)) {
+        Ok(Ok(started)) => match began(started) {
+            Ok(started) => started,
+            Err(why) => return failed(format, &why),
+        },
+        Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
-    };
-    let (result, status) = match started {
-        Ok(Started::Anew(status)) => ("started", status),
-        Ok(Started::AlreadyRunning(status)) => ("already_running", status),
-        Ok(Started::Conflict(found)) => return conflict(format, &found),
-        Ok(Started::NotReady { code, message }) => {
-            return failed(format, &Failed::new(&code, message));
-        }
-        Ok(Started::TimedOut) => {
-            return failed(
-                format,
-                &Failed::new(
-                    "start_timeout",
-                    "The service was not ready in 15 seconds, and what was started is ended. \
-                     The system keyring may not be answering.",
-                ),
-            );
-        }
-        Err(error) => return unknown(format, &error),
     };
     if no_display() {
         let _ = writeln!(
@@ -330,7 +345,7 @@ fn start(format: Format, dir: &Path) -> ExitCode {
 }
 
 /// Whether this session has no display to open a window on (Linux).
-fn no_display() -> bool {
+pub(super) fn no_display() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     cfg!(target_os = "linux") && !set("WAYLAND_DISPLAY") && !set("DISPLAY")
 }
@@ -339,7 +354,7 @@ fn no_display() -> bool {
 fn status(format: Format, dir: &Path) -> ExitCode {
     let owned = match on_runtime(format, find(dir)) {
         Ok(Ok(found)) => Owned::from(found),
-        Ok(Err(error)) => return unknown(format, &error),
+        Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
     };
     let text = text_of(&owned);
@@ -376,6 +391,7 @@ fn text_of(owned: &Owned) -> String {
     lines.push(format!("sessions        {}", service.sessions));
     lines.push(format!("calls           {}", service.calls));
     lines.push(format!("proposals       {}", service.proposals_pending));
+    lines.push(format!("windows         {}", service.desktops));
     lines.push(format!(
         "review          {}",
         match service.review_why {
@@ -390,50 +406,58 @@ fn text_of(owned: &Owned) -> String {
     lines.join("\n")
 }
 
+/// How a stop went: what ended with it, or nothing where there was no
+/// service.
+fn ended(stopped: Stopped) -> Result<Option<Counts>, Failed> {
+    match stopped {
+        Stopped::Ended(counts) => Ok(Some(counts)),
+        Stopped::NotRunning => Ok(None),
+        Stopped::Conflict(found) => Err(in_the_way(&found)),
+        Stopped::TimedOut => Err(Failed::new(
+            "stop_timeout",
+            "The service was asked to stop and still runs after 15 seconds. Nothing was \
+             ended by force.",
+        )),
+    }
+}
+
 /// `tabletist service stop`.
-fn stop(format: Format, dir: &Path) -> ExitCode {
+fn stop_command(format: Format, dir: &Path) -> ExitCode {
     let stopped = match on_runtime(format, launch::stop(dir)) {
-        Ok(stopped) => stopped,
+        Ok(Ok(stopped)) => stopped,
+        Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
     };
-    match stopped {
-        Ok(Stopped::Ended(Counts {
-            sessions,
-            discarded,
-            executing,
-        })) => {
-            let mut text = "The background service is stopped.".to_owned();
-            if discarded > 0 {
-                text = format!("{text} Proposals discarded: {discarded}.");
-            }
-            if executing > 0 {
-                text = format!(
-                    "{text} Writes under way when it stopped: {executing}. The log of calls \
-                     says how each ended."
-                );
-            }
-            let body = json!({
-                "result": "stopped",
-                "sessions": sessions,
-                "discarded": discarded,
-                "executing": executing,
-            });
-            said(format, body, &text)
+    let Counts {
+        sessions,
+        discarded,
+        executing,
+    } = match ended(stopped) {
+        Ok(Some(counts)) => counts,
+        Ok(None) => {
+            return said(
+                format,
+                json!({ "result": "not_running" }),
+                "The background service is not running.",
+            );
         }
-        Ok(Stopped::NotRunning) => said(
-            format,
-            json!({ "result": "not_running" }),
-            "The background service is not running.",
-        ),
-        Ok(Stopped::Conflict(found)) => conflict(format, &found),
-        Ok(Stopped::TimedOut) => failed(
-            format,
-            &Failed::new(
-                "stop_timeout",
-                "The service was asked to stop and still runs after 15 seconds. Nothing was \
-                 ended by force.",
-            ),
-        ),
-        Err(error) => unknown(format, &error),
+        Err(why) => return failed(format, &why),
+    };
+    let mut text = "The background service is stopped.".to_owned();
+    if discarded > 0 {
+        text = format!("{text} Proposals discarded: {discarded}.");
     }
+    if executing > 0 {
+        text = format!(
+            "{text} Writes under way when it stopped: {executing}. The log of calls \
+             says how each ended."
+        );
+    }
+    let body = json!({
+        "result": "stopped",
+        "sessions": sessions,
+        "discarded": discarded,
+        "executing": executing,
+    });
+    said(format, body, &text)
 }

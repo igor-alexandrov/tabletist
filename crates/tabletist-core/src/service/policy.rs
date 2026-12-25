@@ -47,6 +47,8 @@ pub(super) struct Look {
     pub policy: Result<Box<Policy>, Why>,
     /// Something was taken away and is kept nowhere but here.
     pub unsaved: bool,
+    /// The files are not those of the last look.
+    pub changed: bool,
 }
 
 /// A file as the system describes it, without reading it.
@@ -156,8 +158,12 @@ impl Reader {
     /// before anything is served, however short it was there to be read
     /// ([`store::follow`]). Blocks, on the keyring too, which is asked
     /// quietly, after what was taken away is kept.
-    pub fn look(&mut self) -> Look {
-        self.prints = Self::printed(&self.dirs);
+    /// `lowered`: what a person took away in a desktop, taken off as what
+    /// the files take away is.
+    pub fn look(&mut self, lowered: &[Lowering]) -> Look {
+        let prints = Self::printed(&self.dirs);
+        let changed = prints != self.prints;
+        self.prints = prints;
         let again = match self.beside {
             Some(at) => at.elapsed() >= AGAIN,
             // Left by an earlier run: tried once now.
@@ -182,10 +188,12 @@ impl Reader {
                     .map(|record| read.lowerings(record, &managed, dirs.home.as_deref()))
                     .unwrap_or(Ok(Vec::new()));
                 found = Some((managed, read));
-                taken.unwrap_or_else(|Gives| {
+                let mut taken = taken.unwrap_or_else(|Gives| {
                     gives = true;
                     Vec::new()
-                })
+                });
+                taken.extend_from_slice(lowered);
+                taken
             },
         );
         self.unkept = followed.unkept;
@@ -214,6 +222,7 @@ impl Reader {
         Look {
             policy,
             unsaved: self.unkept.is_some(),
+            changed,
         }
     }
 

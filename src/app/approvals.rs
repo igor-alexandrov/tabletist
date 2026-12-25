@@ -76,6 +76,25 @@ impl State {
         self.asked.is_some() || !self.queued.is_empty()
     }
 
+    /// Whether something the person gave waits to be written, or for an
+    /// answer before it can be.
+    pub(crate) fn grants_wait(&self) -> bool {
+        self.asked.is_some() && self.queued.iter().any(|edit| !edit.lowers())
+    }
+
+    /// The record as another left it, read while nothing is written here.
+    pub(super) fn take_shared(&mut self, loaded: Loaded) {
+        // The keyring did not answer, or nothing was read yet: as it was.
+        if !self.loaded || self.session_only || loaded.why == Some(Why::NoKeyring) {
+            return;
+        }
+        self.why = loaded.why;
+        self.paused = loaded.seen.is_none();
+        self.seen = loaded.seen;
+        let read = loaded.record.unwrap_or(loaded.base);
+        self.record = read.lowered(&self.withdrawn);
+    }
+
     pub fn authority(&self) -> crate::approvals::Authority {
         use crate::approvals::Authority;
         match (self.loaded, &self.why, self.session_only, &self.seen) {
@@ -240,11 +259,21 @@ impl App {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
                     let lasted = approved.failure.is_none();
+                    let sent = std::mem::take(&mut self.approvals.sending);
+                    if approved.failure == Some(Failure::Moved) && self.approve_again(&sent) {
+                        return;
+                    }
+                    self.approvals.sending = sent;
                     self.approvals_written(*approved);
                     self.proposals_write_answered(lasted);
                     self.confirm_proposals_after_write();
                 }
             }
+            StoredEvent::Shared {
+                asked,
+                connections,
+                loaded,
+            } => self.shared_read(asked, connections, *loaded),
             StoredEvent::Library { asked, result } => self.library_read(asked, result),
             StoredEvent::LibraryChanged { asked, result } => self.library_changed(asked, *result),
             StoredEvent::Validated { asked, result } => {
@@ -290,6 +319,18 @@ impl App {
             self.open_access_review();
         }
         self.send_queued();
+    }
+
+    /// Says that another changed what is approved.
+    pub(super) fn say_moved(&mut self) {
+        self.approvals.asking.clear();
+        self.notice = Some(
+            crate::i18n::gettext(
+                self.locale,
+                "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
+            )
+            .into_owned(),
+        );
     }
 
     /// Drops what waits to be written, but what takes away (which holds
@@ -347,6 +388,7 @@ impl App {
         self.approvals.after = waiting;
         match approved.failure {
             None => {
+                self.approved_beside();
                 // What lasted is the record the next start verifies.
                 self.approvals.why = None;
                 self.mirror_record(true);
@@ -438,6 +480,7 @@ impl App {
     pub(crate) fn flush_at_exit(&mut self, budget: std::time::Duration) {
         let deadline = std::time::Instant::now() + budget;
         loop {
+            self.settle();
             self.backend
                 .flush(deadline.saturating_duration_since(std::time::Instant::now()));
             let mut answered = false;
@@ -451,13 +494,19 @@ impl App {
             // Each round takes an answer to a write sent before it, so the
             // rounds end with the queue, or the budget.
             if !answered || std::time::Instant::now() >= deadline {
-                return;
+                break;
             }
         }
+        self.settle_last();
+        self.backend
+            .flush(deadline.saturating_duration_since(std::time::Instant::now()));
     }
 
     /// Sends what is queued, where no read or write is under way.
-    fn send_queued(&mut self) {
+    pub(super) fn send_queued(&mut self) {
+        if self.approvals_wait() {
+            return;
+        }
         let state = &mut self.approvals;
         let waiting = !state.queued.is_empty() || !state.publishes.is_empty();
         if state.asked.is_some() || !waiting || !state.loaded {
@@ -488,6 +537,11 @@ impl App {
             }),
         };
         state.publishing = draft.is_some();
+        let files = match draft {
+            Some(_) => Vec::new(),
+            None => self.take_waiting_files(),
+        };
+        let state = &self.approvals;
         let command = StoredCommand::Approve {
             asked,
             state: self.dirs.state.clone(),
@@ -497,6 +551,7 @@ impl App {
             edits: state.sending.clone(),
             now_ms: crate::app::history::now_ms(),
             draft,
+            files,
         };
         self.backend.send(Command::Stored(command));
         self.take_answered();

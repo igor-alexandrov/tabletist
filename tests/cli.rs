@@ -23,6 +23,48 @@ fn version_prints_the_package_version() {
     );
 }
 
+/// The flag of a window the background service opens is no way in: with no
+/// link on the standard input the program ends, shows nothing and starts
+/// nothing. Beside another argument it is an unknown one.
+#[test]
+fn the_flag_of_an_attached_window_opens_none_by_itself() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |arguments: &[&str], stdin: std::process::Stdio| {
+        tabletist()
+            .args(arguments)
+            .stdin(stdin)
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("XDG_STATE_HOME", home.path())
+            .env("XDG_RUNTIME_DIR", home.path())
+            .env("LOCALAPPDATA", home.path())
+            .env("APPDATA", home.path())
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap()
+    };
+    let flag = tabletist::link::FLAG;
+    for stdin in [std::process::Stdio::null(), std::process::Stdio::piped()] {
+        let output = run(&[flag], stdin);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+    }
+    for arguments in [
+        &[flag, "--demo"][..],
+        &["--verbose", flag],
+        &[flag, "status"],
+    ] {
+        let output = run(arguments, std::process::Stdio::null());
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+    }
+    let left = std::fs::read_dir(home.path()).unwrap().count();
+    assert_eq!(left, 0, "nothing is made");
+    // Nor is it in the help.
+    let help = tabletist().arg("--help").output().unwrap();
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("attached"));
+}
+
 /// A proposal given where `propose` takes none, or anything after an
 /// id, is never said back: the mistake is said by kind. Help is clap's.
 #[test]

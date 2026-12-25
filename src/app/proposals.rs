@@ -138,6 +138,7 @@ impl App {
         if let Some(id) = id
             && status == Some(Status::Pending)
             && !self.agents.reviews.contains_key(&id)
+            && self.reviews_here()
         {
             self.backend
                 .send(Command::Agents(AgentsCommand::ReviewProposal(id)));

@@ -150,11 +150,13 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-c
 # unlock it (`secrets::linux_locked`), for a read an agent's call made.
 secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
 
-# The background service's own session (`setsid`) and the end asked of the
-# child its start holds, both safe calls. tabletist-runtime builds it with
+# The background service's own session (`setsid`), the end asked of the
+# child its start holds, and in a window the service opened the link taken
+# off the standard input (`dup2`) and the device files' identity, all safe
+# calls. tabletist-runtime builds it with
 # these features already.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process", "stdio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }

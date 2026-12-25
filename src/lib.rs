@@ -21,13 +21,14 @@ pub mod ui;
 
 #[cfg(test)]
 pub use tabletist_core::fixtures;
-#[cfg(any(unix, windows))]
-pub use tabletist_core::service;
 pub use tabletist_core::{
     agents_shown, approvals, assistant, backend, cell_filter, changed, cli, clock, color_scheme,
     completion, connections, css_color, dates, descriptions, desktop_theme, edit, endpoint, env,
     export, export_sheet, font_files, format, history, i18n, ids, import, json, json_part,
     key_picker, keymap, keyspace, known_hosts, labels, managed, model, password_command, paths,
     plan_view, programs, proposals, queries, recents, references, relay, review, scripts, search,
-    secrets, selection, session, settings, source_names, theme, totals, update, util, vim, zones,
+    secrets, selection, session, settings, source_names, supervision, theme, totals, update, util,
+    vim, zones,
 };
+#[cfg(any(unix, windows))]
+pub use tabletist_core::{control, link, service};

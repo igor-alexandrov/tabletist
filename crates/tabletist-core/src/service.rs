@@ -11,23 +11,33 @@
 //! [`find`] says who owns the directory, for the commands and for
 //! `tabletist doctor`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tabletist_access::wire::{Request, Response};
 
+use crate::backend::Beginning;
 use crate::cli::Outcome;
 use crate::control::{self, Ask, Status, Told, Untold};
 use crate::ownership;
 
 mod commands;
+mod desktops;
 mod launch;
 mod policy;
 mod run;
 
-pub use commands::main;
+pub use commands::{main, start, stop};
 pub use run::Setup;
+
+/// What came of asking for a service to start or to stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    Done,
+    /// Why not, in the words the command says it in.
+    Not(String),
+}
 
 /// Who owns the agents' directory, and serves programs or would.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,4 +156,42 @@ async fn background(dir: &Path) -> Option<Found> {
         Ok(Told::Stopping { .. } | Told::Shown | Told::Refused { .. })
         | Err(Untold::NotRunning | Untold::NotProven | Untold::NoAnswer) => None,
     }
+}
+
+/// Where the window of a start opens.
+#[derive(Debug)]
+pub enum Opening {
+    /// The service opened it: this program is done.
+    There,
+    Here(Beginning),
+}
+
+/// Asks the service of `dir`, where there is one, to open the window a start
+/// is for; `plain`: it asks for nothing else. Where the service cannot, the
+/// window opens here, beside it. With no service nothing is asked and
+/// nothing waits.
+pub fn opening(dir: PathBuf, plain: bool) -> Opening {
+    if !control::may_run(&dir) {
+        return Opening::Here(Beginning::Embedded);
+    }
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return Opening::Here(Beginning::Beside(dir));
+    };
+    runtime.block_on(async {
+        match control::ask(&dir, Ask::Status {}).await {
+            // Its files were left by one that is gone.
+            Err(Untold::NotRunning) => return Opening::Here(Beginning::Embedded),
+            // Of this build: a window of another is not the one started.
+            Ok(Told::Status(status)) if plain && status.version == env!("CARGO_PKG_VERSION") => {
+                if let Ok(Told::Shown) = control::ask(&dir, Ask::ShowDesktop {}).await {
+                    return Opening::There;
+                }
+            }
+            Ok(_) | Err(_) => {}
+        }
+        Opening::Here(Beginning::Beside(dir))
+    })
 }

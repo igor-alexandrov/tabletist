@@ -176,10 +176,10 @@ mod said {
                 "{message}"
             );
         }
-        // No window can be asked for in this version either.
+        // A service started with no display opens no window.
         assert_eq!(
             say(&json!({ "op": "show_desktop" }), &key)["code"],
-            "review_unavailable"
+            "no_display"
         );
         // The other endpoint's key is no key here.
         let other = self::key(&place, "mcp.key");

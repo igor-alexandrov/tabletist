@@ -46,7 +46,10 @@ pub(crate) mod service {
     pub(crate) use super::agents::gate::{Keeper, gate};
     pub(crate) use super::agents::listen::{Bound, Endpoint, Files, Place, bind};
     pub(crate) use super::agents::serving::Serving;
+    pub(crate) use super::agents::{Tell, read_log, tell_proposals};
 }
+#[cfg(any(unix, windows))]
+pub use agents::beside::{Beginning, NotOpened, ServiceCommand, ServiceSaid};
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
@@ -865,6 +868,18 @@ impl Backend {
     /// Starts the backend thread and its runtime with the given keyring: the
     /// OS keyring normally, `Keyring::memory()` in demo mode and tests.
     pub fn start_with(waker: Waker, keyring: Keyring) -> Self {
+        #[cfg(any(unix, windows))]
+        return Self::start_as(waker, keyring, Beginning::default());
+        #[cfg(not(any(unix, windows)))]
+        Self::start_as(waker, keyring)
+    }
+
+    /// [`Self::start_with`], for a window that finds a background service.
+    pub fn start_as(
+        waker: Waker,
+        keyring: Keyring,
+        #[cfg(any(unix, windows))] beginning: Beginning,
+    ) -> Self {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::channel();
         let outbox = Outbox {
@@ -899,7 +914,13 @@ impl Backend {
                     watched: worker_watched,
                     ..worker
                 };
-                runtime.block_on(worker.run(command_rx, ready));
+                #[cfg(any(unix, windows))]
+                let mut worker = worker;
+                runtime.block_on(async {
+                    #[cfg(any(unix, windows))]
+                    worker.agents.begin(beginning, &worker.outbox);
+                    worker.run(command_rx, ready).await;
+                });
             })
             .expect("spawn the backend thread");
         let runtime = handle_rx.recv().ok();
@@ -1797,6 +1818,33 @@ impl Saves {
             });
         }
         self.idle.notify_waiters();
+    }
+
+    /// Writes `file` to `path` here, and comes back once it is there or
+    /// failed, which is said as for any save. Blocks.
+    fn save_now(&self, path: PathBuf, file: StateFile, outbox: &Outbox) {
+        use std::collections::hash_map::Entry;
+        let runs = match lock(&self.pending).entry(path.clone()) {
+            Entry::Occupied(mut next) => {
+                *next.get_mut() = Some(file);
+                true
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(Some(file));
+                false
+            }
+        };
+        if !runs {
+            self.write(&path, outbox);
+        }
+        self.landed(&path);
+    }
+
+    /// Waits until nothing is on its way to `path`. Blocks.
+    fn landed(&self, path: &Path) {
+        while lock(&self.pending).contains_key(path) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Counts a stored command as running until the guard drops.

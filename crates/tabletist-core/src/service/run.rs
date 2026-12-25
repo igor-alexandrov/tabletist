@@ -4,8 +4,8 @@
 //! never crosses a policy, nor a policy another.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tabletist_access::Log;
@@ -14,9 +14,11 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use super::desktops::{Desktops, Said};
 use super::policy::{Look, Policy, Reader};
+use crate::approvals::lowering::Lowering;
 use crate::backend::AppGateway;
-use crate::backend::service::{Keeper, Serving, gate};
+use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
 use crate::control::{self, Ask, Code, Question, ReviewCode, State, Status, Told, Why};
 use crate::ownership::Owner;
 use crate::paths::AppDirs;
@@ -129,6 +131,10 @@ struct Service {
     unsaved: bool,
     stopping: bool,
     control: Option<control::Listening>,
+    desktops: Desktops,
+    /// What a person took away in a desktop, for the next look to take off
+    /// the record. The look that has them takes them, once.
+    lowered: Arc<Mutex<Vec<Lowering>>>,
 }
 
 impl Service {
@@ -152,6 +158,7 @@ impl Service {
         gateway.set_gate(gate);
         let runtime = waits()
             .map_err(|error| Ended::Failed(format!("waiting for the keyring failed: {error}")))?;
+        let desktops = Desktops::new(dirs.agents_log_file());
         let mut service = Self {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             started_at: std::time::SystemTime::now()
@@ -173,6 +180,8 @@ impl Service {
             unsaved: false,
             stopping: false,
             control: None,
+            desktops,
+            lowered: Arc::default(),
         };
         // What the files take away is off the record after this, also where
         // it refuses to start: files put back later do not bring it back.
@@ -190,7 +199,12 @@ impl Service {
         // by whom.
         let control = control::listen(Arc::clone(&service.owner), questions);
         service.control = Some(control.map_err(Ended::Failed)?);
+        tokio::spawn(tell_proposals(
+            service.gateway.proposals().clone(),
+            service.desktops.hub.clone(),
+        ));
         service.apply(look);
+        service.desktops.hub.status(service.status());
         match &service.serving {
             Ok(_) => Ok((service, heard)),
             Err(why) => Err(Ended::Refused(*why)),
@@ -233,6 +247,11 @@ impl Service {
                         break;
                     }
                 }
+                Some((id, said)) = self.desktops.heard.recv() => {
+                    if self.desktop_said(id, said).await {
+                        break;
+                    }
+                }
             }
         }
         self.end(questions).await;
@@ -244,9 +263,14 @@ impl Service {
             // Said as it is, and nothing looked at: whoever asks changes
             // nothing by it.
             Ask::Status {} => (Told::Status(self.status()), false),
-            Ask::ShowDesktop {} => {
-                let code = Code::ReviewUnavailable;
+            Ask::ShowDesktop {} if self.stopping => {
+                let code = Code::Stopping;
                 (Told::Refused { code }, false)
+            }
+            // Answered once it is up, or is not.
+            Ask::ShowDesktop {} => {
+                self.desktops.show(question.answer);
+                return false;
             }
             Ask::Stop {} if self.stopping => {
                 let code = Code::Stopping;
@@ -259,12 +283,41 @@ impl Service {
         stops
     }
 
+    /// Does what a desktop asks, and says whether it was to stop.
+    async fn desktop_said(&mut self, id: u64, said: Said) -> bool {
+        match said {
+            Said::Shown => self.desktops.came(id, true),
+            Said::Gone => self.desktops.came(id, false),
+            Said::StopService if self.stopping => {}
+            Said::StopService => {
+                self.begin_stop();
+                return true;
+            }
+            Said::Lower(lowerings) => {
+                self.lowered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(lowerings);
+                if !self.stopping {
+                    self.check().await;
+                }
+            }
+            Said::LookAgain if self.stopping => {}
+            Said::LookAgain => {
+                self.recovers = RECOVERS;
+                self.check().await;
+            }
+        }
+        false
+    }
+
     /// Everything that came is refused from here on. What that ended.
     fn begin_stop(&mut self) -> Told {
         self.stopping = true;
         let now = self.status();
         self.pause(Why::Unavailable);
         self.keeper.answer(self.keeper.begin(), false);
+        self.desktops.hub.status(self.status());
         Told::Stopping {
             instance: now.instance,
             sessions: now.sessions,
@@ -297,12 +350,16 @@ impl Service {
                 Some(question) = questions.recv() => {
                     self.answer(question).await;
                 }
+                Some((id, said)) = self.desktops.heard.recv() => {
+                    self.desktop_said(id, said).await;
+                }
             }
         }
         actor.set_log(None);
         if let Some(control) = self.control.take() {
             control.finish().await;
         }
+        self.desktops.finish().await;
         drop(self.log.take());
         // The owner, last: the next service may start from here on.
         drop(self.owner);
@@ -345,8 +402,13 @@ impl Service {
     async fn check(&mut self) {
         let turn = self.keeper.begin();
         let look = self.look().await;
+        let changed = look.as_ref().is_some_and(|look| look.changed);
         self.apply(look);
         self.keeper.answer(turn, self.serving.is_ok());
+        self.desktops.hub.status(self.status());
+        if changed {
+            self.desktops.hub.files_changed();
+        }
     }
 
     /// Serves what `look` says, or pauses.
@@ -384,8 +446,17 @@ impl Service {
             return;
         };
         let owner = Arc::clone(&self.owner);
-        match Serving::start(&self.gateway, owner, log, Arc::clone(&self.log_days)) {
-            Ok(serving) => self.serving = Ok(serving),
+        match Serving::start(
+            &self.gateway,
+            owner,
+            log,
+            Arc::clone(&self.log_days),
+            &self.desktops.hub,
+        ) {
+            Ok(serving) => {
+                self.desktops.hub.serves(Some(serving.server().clone()));
+                self.serving = Ok(serving);
+            }
             Err(_) => self.pause(Why::Unavailable),
         }
     }
@@ -395,6 +466,7 @@ impl Service {
     /// revoked.
     fn pause(&mut self, why: Why) {
         if let Ok(mut serving) = std::mem::replace(&mut self.serving, Err(why)) {
+            self.desktops.hub.serves(None);
             serving.stop();
             self.ending.spawn(async move { serving.ended().await });
         }
@@ -436,7 +508,14 @@ impl Service {
     }
 
     async fn look(&mut self) -> Option<Look> {
-        self.read(Reader::look).await
+        let lowered = Arc::clone(&self.lowered);
+        self.read(move |reader| {
+            let mut waiting = lowered.lock().unwrap_or_else(PoisonError::into_inner);
+            let lowered = std::mem::take(&mut *waiting);
+            drop(waiting);
+            reader.look(&lowered)
+        })
+        .await
     }
 
     /// Whether a file changed, or cannot be told to be the same.
@@ -494,7 +573,7 @@ impl Service {
             calls,
             proposals_pending,
             proposals_executing,
-            desktops: 0,
+            desktops: count(self.desktops.hub.attached()),
             review_available: false,
             review_why: Some(ReviewCode::NotSupported),
             withdrawal_unsaved: self.unsaved,

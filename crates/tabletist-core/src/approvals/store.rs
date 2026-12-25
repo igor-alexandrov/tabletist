@@ -334,6 +334,48 @@ pub fn approve(
     edits: &[Edit],
     now_ms: i64,
 ) -> Approved {
+    approve_after(&mut || {}, anchor, file, base, expected, edits, now_ms)
+}
+
+/// [`approve`], with `first` done under the record's lock before anything
+/// is compared or written, and done all the same where nothing is.
+pub fn approve_after(
+    first: &mut dyn FnMut(),
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    base: &Record,
+    expected: Option<&Seen>,
+    edits: &[Edit],
+    now_ms: i64,
+) -> Approved {
+    let mut begun = false;
+    let approved = approving(
+        &mut || {
+            begun = true;
+            first();
+        },
+        anchor,
+        file,
+        base,
+        expected,
+        edits,
+        now_ms,
+    );
+    if !begun {
+        first();
+    }
+    approved
+}
+
+fn approving(
+    first: &mut dyn FnMut(),
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    base: &Record,
+    expected: Option<&Seen>,
+    edits: &[Edit],
+    now_ms: i64,
+) -> Approved {
     let lowered = base.lowered(edits);
     let asked = match base.apply(edits, now_ms) {
         Ok(asked) => asked,
@@ -366,6 +408,7 @@ pub fn approve(
     };
     let lock = file.lock();
     let done = crate::util::locked(&lock, || {
+        first();
         // 1. The anchor is exactly the one this app saw, `pending` and all.
         let found = match anchor.read() {
             Ok(text) => text,

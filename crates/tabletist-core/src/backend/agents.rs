@@ -32,6 +32,8 @@ use crate::ownership::Owner;
 use crate::secrets::{Keyring, password_account, ssh_account};
 
 #[cfg(any(unix, windows))]
+pub mod beside;
+#[cfg(any(unix, windows))]
 pub(crate) mod gate;
 #[cfg(any(unix, windows))]
 pub(crate) mod listen;
@@ -410,6 +412,9 @@ pub enum AgentsCommand {
         on: bool,
         asked: u64,
     },
+    /// About the background service, where one runs or is to.
+    #[cfg(any(unix, windows))]
+    Service(beside::ServiceCommand),
 }
 
 /// What the backend tells of the server.
@@ -455,6 +460,23 @@ pub enum AgentsEvent {
         id: tabletist_access::proposals::ProposalId,
         answer: Answered,
     },
+    /// Who serves programs now, where it is not this window or no longer
+    /// another.
+    Service(crate::supervision::Supervision),
+    /// Everything the background service says, as it is now: what was
+    /// known before is replaced. The calls are those not told yet, the
+    /// oldest first, each with whether this window keeps it in the history.
+    Snapshot {
+        sessions: Vec<tabletist_access::SessionInfo>,
+        proposals: Vec<crate::proposals::review::Card>,
+        calls: Vec<(tabletist_access::Call, bool)>,
+    },
+    /// Another window tells the person of this, and keeps it in the
+    /// history: it is shown here and no more.
+    Quiet(Box<AgentsEvent>),
+    /// The person is told of this once.
+    #[cfg(any(unix, windows))]
+    ServiceSaid(beside::ServiceSaid),
 }
 
 /// What the person's answer to a proposal came to.
@@ -524,9 +546,18 @@ pub(super) struct Agents {
     log_days: Arc<AtomicU32>,
     /// Tells the app of proposals as they change, from the first command.
     proposals_told: Option<tokio::task::JoinHandle<()>>,
+    /// Whether another serves programs, and the way to it.
+    #[cfg(any(unix, windows))]
+    beside: beside::Beside,
 }
 
 impl Agents {
+    /// Takes the window's place beside a service, on the runtime.
+    #[cfg(any(unix, windows))]
+    pub fn begin(&mut self, beginning: beside::Beginning, outbox: &impl Tell) {
+        self.beside.begin(beginning, outbox);
+    }
+
     pub fn new(keyring: Keyring) -> Self {
         Self {
             gateway: AppGateway::new(keyring),
@@ -535,10 +566,16 @@ impl Agents {
             starting: Arc::default(),
             log_days: Arc::default(),
             proposals_told: None,
+            #[cfg(any(unix, windows))]
+            beside: beside::Beside::default(),
         }
     }
 
     pub fn handle(&mut self, command: AgentsCommand, outbox: &impl Tell) {
+        #[cfg(any(unix, windows))]
+        let Some(command) = self.beside.handle(command, outbox) else {
+            return;
+        };
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
             // The worker made the actor off the runtime: its expiry keeps
@@ -547,6 +584,8 @@ impl Agents {
             self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
         }
         match command {
+            #[cfg(any(unix, windows))]
+            AgentsCommand::Service(_) => {}
             AgentsCommand::ReviewProposal(id) => {
                 let review = self.gateway.proposals().review_of(&id).map(Box::new);
                 outbox.tell(AgentsEvent::ProposalReview { id, review });
@@ -873,7 +912,7 @@ fn proposes(agentable: &Agentable) -> bool {
 
 /// Tells the app of every proposal kept, now and after each step of any
 /// one's life, for as long as the backend runs.
-async fn tell_proposals(actor: super::proposals::Actor, outbox: impl Tell) {
+pub(crate) async fn tell_proposals(actor: super::proposals::Actor, outbox: impl Tell) {
     let mut changes = actor.changes();
     // None at the start is what the app knows already: nothing is said
     // until there is something, and from then on each change.
@@ -910,7 +949,7 @@ async fn sessions(
 
 /// A page of the log at `log`, opened to read: nothing is made or set
 /// aside. No log yet is an empty one.
-async fn read_log(
+pub(crate) async fn read_log(
     log: PathBuf,
     filter: tabletist_access::LogFilter,
     before: Option<i64>,

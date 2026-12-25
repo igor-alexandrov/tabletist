@@ -43,6 +43,8 @@ mod assistant_settings_tests;
 pub mod attach_list;
 #[cfg(test)]
 mod attached_tests;
+#[cfg(test)]
+mod background_tests;
 pub mod banner;
 #[cfg(test)]
 mod button_keys_tests;

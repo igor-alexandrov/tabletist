@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicU32;
 
 use tabletist_access::{Log, Service};
 
-use super::{AppGateway, chores, listen};
+use super::{AppGateway, Tell, called, chores, listen, sessions};
 use crate::ownership::Owner;
 
 /// The server while programs can reach it. Dropped, they cannot.
@@ -16,6 +16,8 @@ pub(crate) struct Serving {
     server: Service<AppGateway>,
     gateway: AppGateway,
     chores: tokio::task::JoinHandle<()>,
+    /// Says the sessions as they change, and each call as it ends.
+    watching: tokio::task::JoinHandle<()>,
     listening: Option<listen::Listening>,
 }
 
@@ -26,12 +28,15 @@ impl Serving {
         owner: Arc<Owner>,
         log: &Log,
         log_days: Arc<AtomicU32>,
+        told: &impl Tell,
     ) -> Result<Self, String> {
         let server = Service::new(gateway.clone(), log.clone(), env!("CARGO_PKG_VERSION"));
         gateway.proposals().keep_time();
         gateway.proposals().set_log(Some(log.clone()));
         // Before it listens: the first program there finds it serving.
         gateway.set_serving(true);
+        // As well: no session opens unseen, and no call ends untold.
+        let (changes, calls) = (server.changes(), server.calls());
         let listening = match listen::listen_owned(owner, server.clone()) {
             Ok(listening) => listening,
             Err(error) => {
@@ -40,8 +45,12 @@ impl Serving {
                 return Err(error);
             }
         };
+        let watching = tokio::spawn(sessions(server.clone(), changes, told.clone()));
+        // It ends with the server, once the last call is told.
+        tokio::spawn(called(calls, told.clone()));
         Ok(Self {
             server,
+            watching,
             gateway: gateway.clone(),
             chores: tokio::spawn(chores(log.clone(), gateway.clone(), log_days)),
             listening: Some(listening),
@@ -60,6 +69,7 @@ impl Serving {
         self.gateway.set_serving(false);
         self.server.stop();
         self.chores.abort();
+        self.watching.abort();
         self.gateway.close_all();
     }
 

@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::backend::service::{Bound, Endpoint, Files, Place, bind};
 use crate::endpoint::{self, Names, reach};
 use crate::ownership::Owner;
+pub use crate::supervision::{ReviewCode, State, Status, Why};
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,30 @@ pub const MAX_LINE: usize = 4 * 1024;
 
 /// How long one connection may take, from its first byte to its answer.
 pub const TIME: Duration = Duration::from_secs(5);
+
+/// How long the answer to [`Ask::ShowDesktop`] may take beyond that: it
+/// comes once a window is up, or did not come up.
+pub const SHOWING: Duration = Duration::from_secs(13);
+
+/// Whether a service may run in `dir`: it left a file there to be reached
+/// by. All that a start with no service pays.
+pub fn may_run(dir: &Path) -> bool {
+    let name = if cfg!(windows) {
+        NAMES.pipe
+    } else {
+        NAMES.socket
+    };
+    std::fs::symlink_metadata(dir.join(name)).is_ok()
+}
+
+impl Ask {
+    fn time(self) -> Duration {
+        match self {
+            Self::Status {} | Self::Stop {} => TIME,
+            Self::ShowDesktop {} => TIME + SHOWING,
+        }
+    }
+}
 
 /// The most connections taken at once. The next wait in the system's queue.
 const MAX_CONNECTIONS: usize = 8;
@@ -94,109 +119,6 @@ pub enum Ask {
     ShowDesktop {},
 }
 
-/// What the service is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Serving,
-    /// It runs and serves nothing: [`Status::why`].
-    Paused,
-    Stopping,
-}
-
-/// Why nothing is served.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Why {
-    /// The settings turn programmatic access off.
-    AccessOff,
-    /// The administrator's policy does, or could not be read.
-    ForbiddenByPolicy,
-    /// What the person approved is not there, does not verify against the
-    /// keyring, or could not be checked without asking them.
-    ApprovalsUnverified,
-    /// The settings or the saved connections could not be read.
-    FilesUnreadable,
-    /// Something was taken away and could be kept nowhere: it holds only
-    /// while this service serves nothing.
-    WithdrawalUnsaved,
-    /// It could not listen, or could not write the log of calls.
-    Unavailable,
-}
-
-impl Why {
-    /// Its code, as it is on the wire and in a command's words.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::AccessOff => "access_off",
-            Self::ForbiddenByPolicy => "forbidden_by_policy",
-            Self::ApprovalsUnverified => "approvals_unverified",
-            Self::FilesUnreadable => "files_unreadable",
-            Self::WithdrawalUnsaved => "withdrawal_unsaved",
-            Self::Unavailable => "unavailable",
-        }
-    }
-
-    /// What it means, and what the person can do.
-    pub fn said(self) -> &'static str {
-        match self {
-            Self::AccessOff => {
-                "Programmatic access is off. Open Tabletist and turn on Allow programmatic \
-                 access in Settings › Agents."
-            }
-            Self::ForbiddenByPolicy => {
-                "Your administrator's policy turns programmatic access off, or could not be \
-                 read: ask your administrator."
-            }
-            Self::ApprovalsUnverified => {
-                "What programs may do could not be verified against the system keyring, or was \
-                 never approved. Unlock the keyring, open Tabletist and review access."
-            }
-            Self::FilesUnreadable => {
-                "Tabletist's settings or saved connections could not be read. Open Tabletist to \
-                 see why."
-            }
-            Self::WithdrawalUnsaved => {
-                "Access was taken away and that could not be saved, so nothing is served. Unlock \
-                 the keyring, and check that Tabletist's folder can be written."
-            }
-            Self::Unavailable => {
-                "The service could not listen for programs, or could not open its log of calls."
-            }
-        }
-    }
-}
-
-/// Why no desktop can review a proposal now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewCode {
-    /// This version of the service has no way to a desktop.
-    NotSupported,
-}
-
-/// The service, as it says it is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Status {
-    /// Random for each start: which run this is, and no credential.
-    pub instance: String,
-    pub version: String,
-    pub protocol: u32,
-    pub state: State,
-    pub why: Option<Why>,
-    /// Seconds since 1970.
-    pub started_at: u64,
-    pub sessions: u32,
-    /// The calls running now.
-    pub calls: u32,
-    pub proposals_pending: u32,
-    pub proposals_executing: u32,
-    pub desktops: u32,
-    pub review_available: bool,
-    pub review_why: Option<ReviewCode>,
-    pub withdrawal_unsaved: bool,
-}
-
 /// What the service answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "told", rename_all = "snake_case")]
@@ -227,7 +149,14 @@ pub enum Code {
     Unreadable,
     /// The caller did not prove it holds the key.
     NotProven,
-    ReviewUnavailable,
+    /// It cannot open a desktop on this system.
+    DesktopUnavailable,
+    /// It was started where there is no display.
+    NoDisplay,
+    /// As many desktops as it keeps are open, or are asked for.
+    TooMany,
+    /// The desktop it started did not come up.
+    NotShown,
     /// It is ending, and answers nothing more.
     Stopping,
 }
@@ -290,7 +219,7 @@ pub async fn ask(dir: &Path, ask: Ask) -> Result<Told, Untold> {
 
 /// [`ask`], speaking `protocol`.
 async fn ask_as(dir: &Path, ask: Ask, protocol: u32) -> Result<Told, Untold> {
-    tokio::time::timeout(TIME, asking(dir, ask, protocol))
+    tokio::time::timeout(ask.time(), asking(dir, ask, protocol))
         .await
         .unwrap_or(Err(Untold::NoAnswer))
 }
@@ -423,7 +352,7 @@ async fn accept(
         let (key, questions) = (Arc::clone(&key), questions.clone());
         tokio::spawn(async move {
             let _place = place;
-            let _ = tokio::time::timeout(TIME, serve(stream, &key, &questions, PROTOCOL)).await;
+            serve(stream, &key, &questions, PROTOCOL).await;
         });
     }
 }
@@ -435,10 +364,31 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     questions: &mpsc::Sender<Question>,
     protocol: u32,
 ) {
-    // Its version decides nothing: the one that differs says so itself.
-    let Some(hello) = line::<Hello>(&mut stream).await else {
-        return;
+    // Who is slow to ask is let go; what was asked has its own time.
+    let heard = tokio::time::timeout(TIME, heard(&mut stream, key, protocol)).await;
+    let told = match heard {
+        Err(_) | Ok(None) => return,
+        Ok(Some(Err(refused))) => refused,
+        Ok(Some(Ok(ask))) => match tokio::time::timeout(ask.time(), told(ask, questions)).await {
+            Ok(told) => told,
+            Err(_) => return,
+        },
     };
+    let said = async {
+        let _ = stream.write_all(&endpoint::line_of(&told)).await;
+        let _ = stream.shutdown().await;
+    };
+    let _ = tokio::time::timeout(TIME, said).await;
+}
+
+/// Greets the caller and reads its question: `None` where it went away.
+async fn heard<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    key: &str,
+    protocol: u32,
+) -> Option<Result<Ask, Told>> {
+    // Its version decides nothing: the one that differs says so itself.
+    let hello = line::<Hello>(stream).await?;
     let version = env!("CARGO_PKG_VERSION");
     let proven = Proven {
         version: version.to_owned(),
@@ -446,29 +396,21 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         challenge: endpoint::new_nonce(),
         proof: prove(key, Side::Service, &hello.challenge, version, protocol),
     };
-    if stream.write_all(&endpoint::line_of(&proven)).await.is_err() {
-        return;
-    }
-    let told = match endpoint::read_line(&mut stream, MAX_LINE).await {
+    stream.write_all(&endpoint::line_of(&proven)).await.ok()?;
+    match endpoint::read_line(stream, MAX_LINE).await {
         // It read the version, and went away: nothing was asked.
-        Ok(None) => return,
-        Ok(Some(line)) => told(&line, &hello, &proven, key, questions).await,
-        Err(_) => Told::Refused {
-            code: Code::Unreadable,
-        },
-    };
-    let _ = stream.write_all(&endpoint::line_of(&told)).await;
-    let _ = stream.shutdown().await;
+        Ok(None) => None,
+        Ok(Some(line)) => Some(asked(&line, &hello, &proven, key)),
+        Err(_) => Some(Err(refused(Code::Unreadable))),
+    }
 }
 
-async fn told(
-    line: &[u8],
-    hello: &Hello,
-    proven: &Proven,
-    key: &str,
-    questions: &mpsc::Sender<Question>,
-) -> Told {
-    let refused = |code| Told::Refused { code };
+fn refused(code: Code) -> Told {
+    Told::Refused { code }
+}
+
+/// The question in `line`, where it comes with the proof.
+fn asked(line: &[u8], hello: &Hello, proven: &Proven, key: &str) -> Result<Ask, Told> {
     // The proof first: what holds no key is told nothing of the question.
     #[derive(Deserialize)]
     struct Proof {
@@ -484,17 +426,17 @@ async fn told(
     let proved = serde_json::from_slice::<Proof>(line)
         .is_ok_and(|given| endpoint::same_key(&given.proof, &ours));
     if !proved {
-        return refused(Code::NotProven);
+        return Err(refused(Code::NotProven));
     }
-    let Ok(asked) = serde_json::from_slice::<Asked>(line) else {
-        return refused(Code::Unreadable);
-    };
+    match serde_json::from_slice::<Asked>(line) {
+        Ok(asked) => Ok(asked.ask),
+        Err(_) => Err(refused(Code::Unreadable)),
+    }
+}
+
+async fn told(ask: Ask, questions: &mpsc::Sender<Question>) -> Told {
     let (answer, told) = oneshot::channel();
-    let question = Question {
-        ask: asked.ask,
-        answer,
-    };
-    if questions.send(question).await.is_err() {
+    if questions.send(Question { ask, answer }).await.is_err() {
         return refused(Code::Stopping);
     }
     told.await.unwrap_or(refused(Code::Stopping))
