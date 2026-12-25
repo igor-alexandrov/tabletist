@@ -1048,18 +1048,19 @@ impl Connection {
         }
     }
 
-    /// The device and inode of the SQLite file this session has open: the
-    /// file its path named before the open and after the first reads, and
-    /// that SQLite says has not moved. None for a server, or where it
-    /// cannot be told. The standalone command line compares it with the
-    /// file its trusted walk found.
-    #[cfg(unix)]
+    /// The device and inode of the SQLite file this session has open, or on
+    /// Windows its volume's serial number and its index there: the file its
+    /// path named before the open and after the first reads, and that
+    /// SQLite says has not moved. None for a server, or where it cannot be
+    /// told. The standalone command line compares it with the file its
+    /// trusted walk found.
+    #[cfg(any(unix, windows))]
     pub fn opened_file(&self) -> Option<(u64, u64)> {
         match &self.inner {
             Inner::Sqlite(conn) => conn
                 .identity
                 .as_ref()
-                .map(sqlite::file_id::OpenedFile::device_and_inode),
+                .and_then(sqlite::file_id::OpenedFile::numbers),
             Inner::Postgres(_)
             | Inner::MySql(_)
             | Inner::BigQuery(_)
