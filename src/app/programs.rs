@@ -13,10 +13,9 @@
 use std::time::Duration;
 
 use super::App;
-use crate::approvals::keys::{KeysNow, keys_in_force};
+use super::redis_keys::KeysAsked;
 use crate::approvals::{Level, Publication};
 use crate::backend::{Agentable, Offering, Operation, RedisServed};
-use crate::connections::target::keys_target;
 use crate::connections::{ConnectionId, SavedConnection};
 use crate::queries::desk::dialect_key;
 
@@ -92,26 +91,13 @@ impl App {
     /// of what the file asks, the administrator lets through and the
     /// verified record grants, on the target it was confirmed for.
     fn redis_served(&self) -> Vec<RedisServed> {
-        let home = self.dirs.home.as_deref();
-        let record = self.approvals.loaded.then_some(&self.approvals.record);
         let saved = &self.connections.connections;
         let mut served = Vec::new();
         for (saved, name) in saved.iter().zip(crate::backend::agent_names(saved)) {
-            // Only a Redis connection has such a target.
-            let Ok(target) = keys_target(saved) else {
+            let Some(KeysAsked { target, now, .. }) = self.keys_asked(saved) else {
                 continue;
             };
-            let asked = saved
-                .agents
-                .keys
-                .as_ref()
-                .and_then(|asked| self.managed.keys_allowed(&saved.spec, home, asked));
-            let now = KeysNow {
-                authority: self.approvals.authority(),
-                target: Some(&target),
-                asked: asked.as_ref(),
-            };
-            let Ok(allowed) = keys_in_force(record, &saved.id.0, &now).allowed else {
+            let Ok(allowed) = now.allowed else {
                 continue;
             };
             served.push(RedisServed {

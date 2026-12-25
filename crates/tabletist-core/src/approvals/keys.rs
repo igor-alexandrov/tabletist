@@ -10,7 +10,8 @@
 //! what it is told of it (`crate::backend::RedisServed`).
 
 use serde::{Deserialize, Serialize};
-use tabletist_runtime::keys::KeysAllowed;
+pub use tabletist_db::redis::scope::Prefixes;
+pub use tabletist_runtime::keys::{KeysAccess, KeysAllowed, KeysLimits};
 
 use super::{Authority, Edit, Record};
 use crate::connections::SavedConnection;

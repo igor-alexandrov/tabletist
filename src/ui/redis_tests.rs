@@ -829,13 +829,20 @@ fn each_test_state_says_its_cause_and_keeps_the_servers_code() {
 }
 
 #[test]
-fn the_agents_row_says_redis_has_none_yet() {
+fn a_new_connection_gives_programs_none_of_its_keys() {
     if !crate::endpoint::AVAILABLE {
         return;
     }
     let mut harness = Harness::new();
     redis_dialog(&mut harness);
-    assert!(harness.has("Agents for Redis come later"));
+    assert!(harness.has("Programs read nothing of this connection."));
+    assert!(
+        !form(&mut harness)
+            .programs_keys
+            .to_saved()
+            .unwrap()
+            .is_some_and(|keys| keys.gives())
+    );
 }
 
 /// Quick open's results in a Redis window for `query`, as listed.

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 13:39-0500\n"
+"POT-Creation-Date: 2026-12-26 09:55-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -996,10 +996,9 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
-#: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
-#: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
-#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
-#: src/ui/sidebar.rs
+#: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
+#: src/ui/settings/agents.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr ""
 
@@ -1209,6 +1208,10 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the confirmation of what programs may propose"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of the keys programs may read"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -2401,10 +2404,10 @@ msgstr ""
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
-#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs src/ui/replay.rs
-#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/keys_confirm.rs
+#: src/ui/notes.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/replay.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
@@ -2952,6 +2955,45 @@ msgstr ""
 #: crates/tabletist-core/src/model.rs
 #, rust-format
 msgid "Format · {format}"
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Type the characters the keys begin with."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "A prefix is at most 256 bytes long."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "It is listed already, or one of the two is the start of the other."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+#, rust-format
+msgid "A connection has at most {n} prefix."
+msgid_plural "A connection has at most {n} prefixes."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Add a key prefix programs may read, or turn programs off."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Keys per page is a number from 1 to 1000."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Preview elements is a number from 1 to 500."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Preview size is a number of KB from 1 to 128."
+msgstr ""
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Timeout is a number of seconds from 1 to 60."
 msgstr ""
 
 #: crates/tabletist-core/src/recents.rs
@@ -3854,6 +3896,39 @@ msgstr ""
 
 #: src/ui/access_review.rs
 #, rust-format
+msgid "database {index}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "no TLS"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/connect_dialog/redis.rs
+#: src/ui/import_dialog.rs
+msgid "TLS"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "TLS, the host name not checked"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "CA file {path}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "client certificate {path}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "client key {path}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
 msgid "through SSH {host}"
 msgstr ""
 
@@ -3913,6 +3988,29 @@ msgstr ""
 
 #: src/ui/access_review.rs
 msgid "Needs its own confirmation: Keep all does not keep it."
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{name} · Redis keys"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Programs may read these keys only once you confirm them here."
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Review the keys of {name}…"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Prefixes: {prefixes}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "Programs read less than this until you confirm it."
 msgstr ""
 
 #: src/ui/access_review.rs
@@ -4019,10 +4117,9 @@ msgstr ""
 msgid "Copied the reference"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
-#: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/keys_confirm.rs
+#: src/ui/picker.rs src/ui/settings/agents.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr ""
 
@@ -4133,7 +4230,8 @@ msgid "On this connection"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
-#: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
+#: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
+#: src/ui/settings/agents.rs
 msgid "Access"
 msgstr ""
 
@@ -4295,8 +4393,8 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
-#: src/ui/replay.rs
+#: src/ui/agents.rs src/ui/keys_confirm.rs src/ui/proposals.rs
+#: src/ui/propose_confirm.rs src/ui/replay.rs
 msgid "Connection"
 msgstr ""
 
@@ -4775,6 +4873,7 @@ msgid "Context"
 msgstr ""
 
 #: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+#: src/ui/connect_dialog/redis_programs.rs
 #, rust-format
 msgid "Remove {name}"
 msgstr ""
@@ -5912,7 +6011,7 @@ msgstr ""
 msgid "Statement timeout, seconds"
 msgstr ""
 
-#: src/ui/connect_dialog/agents.rs
+#: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis_programs.rs
 msgid "Timeout, seconds"
 msgstr ""
 
@@ -6264,8 +6363,9 @@ msgstr ""
 msgid "Let programs propose changes to these tables"
 msgstr ""
 
-#: src/ui/connect_dialog/proposals.rs src/ui/file_list.rs src/ui/notes.rs
-#: src/ui/queries.rs src/ui/settings/assistant.rs
+#: src/ui/connect_dialog/proposals.rs src/ui/connect_dialog/redis_programs.rs
+#: src/ui/file_list.rs src/ui/notes.rs src/ui/queries.rs
+#: src/ui/settings/assistant.rs
 msgid "Remove"
 msgstr ""
 
@@ -6581,20 +6681,12 @@ msgstr ""
 msgid "Key limit"
 msgstr ""
 
-#: src/ui/connect_dialog/redis.rs
-msgid "Agents for Redis come later"
-msgstr ""
-
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/terminal.rs
 msgid "Host : Port"
 msgstr ""
 
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
 msgid "Sign in"
-msgstr ""
-
-#: src/ui/connect_dialog/redis.rs src/ui/import_dialog.rs
-msgid "TLS"
 msgstr ""
 
 #: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/terminal.rs
@@ -6615,6 +6707,88 @@ msgstr ""
 
 #: src/ui/connect_dialog/redis.rs
 msgid "Only matching"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Programs"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"Only database {database}, as set under Server: another index asks you again."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Saving asks you to confirm what is new, and turning this off takes it back "
+"at once."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "What programs read"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
+msgid "Key prefixes"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Key prefix programs may read"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Add prefix"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Every key that begins with exactly these characters: * and ? are characters "
+"like any other. Hidden characters and spaces count, and show in quotes."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Keys per page"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Preview elements"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Preview size, KB"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"The file asks for {bytes} bytes: saved as it is unless the size is changed."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid "In force: {access}, under {prefixes}."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"In force: {access}, under {prefixes}. The rest waits for you to confirm it."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Programmatic access is off for the whole app: programs read nothing until it "
+"is on in Settings."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Administrator: programs may read none of these keys."
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid "Administrator: at most {access}, under {prefixes}. {limits}."
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/queries.rs
@@ -6659,8 +6833,8 @@ msgid "Group"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/propose_confirm.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/import_dialog.rs src/ui/keys_confirm.rs src/ui/picker.rs
+#: src/ui/propose_confirm.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr ""
 
@@ -8710,7 +8884,7 @@ msgstr ""
 msgid "one transaction"
 msgstr ""
 
-#: src/ui/history.rs src/ui/propose_confirm.rs
+#: src/ui/history.rs src/ui/keys_confirm.rs src/ui/propose_confirm.rs
 msgid "none"
 msgstr ""
 
@@ -9233,6 +9407,111 @@ msgstr ""
 
 #: src/ui/keys.rs
 msgid "Row yanked"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Names"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Names and values"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Programs read nothing of this connection."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Programs read key names, types, lengths and expiry, never a value."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Programs also read what the keys hold, a bounded preview at a time."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Without {separator} at the end, a prefix also covers every longer name that "
+"begins the same way: {prefixes}"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
+"{size} KB a preview, {seconds} s a call"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
+"{size} bytes a preview, {seconds} s a call"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Not in force: the administrator's policy lets programs read none of it."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Off: programs read nothing of this connection."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Not in force: it needs the system keyring, which holds the proof of what you "
+"approve."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Not in force: you have not confirmed it."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Not in force: the connection reaches something else than what you confirmed."
+msgstr ""
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr ""
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid "Limits"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "Let programs read these keys"
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Programs on this computer may then read the keys of {name} that begin with "
+"one of these prefixes, and no others. They never write."
+msgstr ""
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"The administrator's policy lowers what the connection asks for: this is what "
+"is left."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Letting programs read keys needs the system keyring, which did not answer. "
+"Nothing is kept."
+msgstr ""
+
+#: src/ui/keys_confirm.rs
+msgid "The administrator's policy lets programs read none of these keys."
 msgstr ""
 
 #: src/ui/label_chooser.rs
@@ -10158,6 +10437,10 @@ msgstr ""
 #: src/ui/picker.rs
 #, rust-format
 msgid "Group {group}"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "Keys programs may read…"
 msgstr ""
 
 #: src/ui/picker.rs
@@ -11088,10 +11371,6 @@ msgid "No: the connection is read-only"
 msgstr ""
 
 #: src/ui/propose_confirm.rs
-msgid "Reaches"
-msgstr ""
-
-#: src/ui/propose_confirm.rs
 msgid "Writable"
 msgstr ""
 
@@ -11100,20 +11379,10 @@ msgid "Hidden"
 msgstr ""
 
 #: src/ui/propose_confirm.rs
-msgid "Limits"
-msgstr ""
-
-#: src/ui/propose_confirm.rs
 #, rust-format
 msgid ""
 "Programs may then propose changes to {name}. Nothing is written until you "
 "approve each one in its Agents tab; programs never write by themselves."
-msgstr ""
-
-#: src/ui/propose_confirm.rs
-msgid ""
-"What it binds changed since it was shown, and nothing was kept. This is it "
-"as it is now."
 msgstr ""
 
 #: src/ui/propose_confirm.rs

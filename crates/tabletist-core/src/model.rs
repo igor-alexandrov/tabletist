@@ -11,6 +11,11 @@ use tabletist_db::{ConnectSpec, Driver, Filter, FilterOp, SshAuth, SshSpec, TlsM
 use crate::backend::{Event, RequestId, SessionId};
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
 
+mod keys;
+pub use keys::{
+    KeysConfirm, KeysEdit, KeysRefused, KeysStanding, TypedPrefixRefused, prefix_words,
+};
+
 /// Identifies a connection tab for its whole life, whatever its position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnTabId(pub u64);
@@ -1151,6 +1156,15 @@ pub enum Action {
     ReviewAccess,
     /// Opens the proposals confirmation of a connection.
     ConfirmProposals(ConnectionId),
+    /// Opens the confirmation of the keys programs may read of a Redis
+    /// connection.
+    ConfirmKeys(ConnectionId),
+    /// Keeps the grant of `id`'s keys exactly as the confirmation `token`
+    /// showed it, or nothing.
+    GrantKeys {
+        id: ConnectionId,
+        token: u64,
+    },
     /// Keeps the proposals grant of `id` exactly as the confirmation
     /// `token` showed it, where that is still what it shows.
     GrantProposals {
@@ -2558,6 +2572,8 @@ pub struct ConnectionForm {
     pub agents_table_pick: Option<usize>,
     /// What programs may propose, as the person edits it here.
     pub proposals: ProposalsEdit,
+    /// What programs may read of a Redis connection's keys.
+    pub programs_keys: KeysEdit,
     /// Rows per answer, as typed.
     pub agents_rows: String,
     /// The statement's timeout in seconds, as typed.
@@ -2916,6 +2932,7 @@ impl Default for ConnectionForm {
             agents_loaded: None,
             agents_table_pick: None,
             proposals: ProposalsEdit::of(None),
+            programs_keys: KeysEdit::of(None),
             agents_rows: crate::connections::Agents::default().rows.to_string(),
             agents_timeout: crate::connections::Agents::default()
                 .timeout_secs
@@ -3295,6 +3312,7 @@ impl ConnectionForm {
             agents_loaded: None,
             agents_table_pick: None,
             proposals: ProposalsEdit::of(saved.agents.proposals.as_ref()),
+            programs_keys: KeysEdit::of(saved.agents.keys.as_ref()),
             agents_rows: saved.agents.rows.to_string(),
             agents_timeout: saved.agents.timeout_secs.to_string(),
             show_agents: false,
@@ -3880,10 +3898,11 @@ impl ConnectionForm {
         // A Redis connection keeps no agents' settings: agents get none of
         // it, and its file entry has no table for them.
         let agents = match spec.driver {
-            // What programs may read of its keys has no field here: it stays
-            // what it was.
             Driver::Redis => crate::connections::Agents {
-                keys: self.agents.keys.clone(),
+                keys: self
+                    .programs_keys
+                    .to_saved()
+                    .map_err(|why| why.english().to_owned())?,
                 ..Default::default()
             },
             Driver::Postgres
@@ -4085,7 +4104,17 @@ impl ConnectionForm {
                 false => None,
             },
             // A connection made another type has no keys to read.
-            keys: None,
+            keys: match self.driver {
+                Driver::Redis => self
+                    .programs_keys
+                    .to_saved()
+                    .map_err(|why| why.english().to_owned())?,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => None,
+            },
         })
     }
 }
@@ -4419,6 +4448,9 @@ pub enum Dialog {
     /// "Let programs propose changes to these tables": the one way a
     /// proposals grant is kept (spec §3).
     ConfirmProposals(Box<ProposalsConfirm>),
+    /// "Let programs read these keys": the one way a grant of a Redis
+    /// connection's keys is kept.
+    ConfirmKeys(Box<KeysConfirm>),
     /// Save as query, or a saved query's name, words and parameters.
     QueryDetails(Box<crate::queries::desk::QueryDetails>),
     /// A saved query's run form.
