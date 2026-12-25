@@ -2706,7 +2706,7 @@ impl App {
                     });
                 // The log as it is now, each time it is shown.
                 if shown.is_some() && view == crate::model::AgentsView::Log {
-                    self.read_agents_log(tab, false);
+                    self.read_shown_log(tab);
                 }
             }
             Action::OpenProposal { tab, id } => self.open_proposal(tab, id),
@@ -2723,14 +2723,36 @@ impl App {
                 self.reject_proposal(tab, &id, &digest);
             }
             Action::ToggleAgentsLogScope(tab) => {
+                let Some(conn) = self
+                    .workspace(tab)
+                    .map(|workspace| workspace.conn_id.0.clone())
+                else {
+                    return;
+                };
                 if let Some(agents) = self
                     .workspace_mut(tab)
                     .and_then(crate::model::Workspace::agents_tab_mut)
                 {
-                    agents.log.all = !agents.log.all;
-                    agents.log.selected = None;
+                    agents.log.toggle_scope(&conn);
                 }
-                self.read_agents_log(tab, false);
+                self.read_shown_log(tab);
+            }
+            Action::ShowAgentsLogAs { tab, shows } => {
+                if let Some(agents) = self
+                    .workspace_mut(tab)
+                    .and_then(crate::model::Workspace::agents_tab_mut)
+                {
+                    let log = &mut agents.log;
+                    if log.shows == shows {
+                        return;
+                    }
+                    log.shows = shows;
+                    log.filters_open = false;
+                    log.details_open = false;
+                    // The list comes back on the one that was open.
+                    log.investigations.selected = log.investigation.clone();
+                }
+                self.read_shown_log(tab);
             }
             Action::MoreAgentsLog(tab) => self.read_agents_log(tab, true),
             Action::FilterAgentsLog { tab, filter } => {
@@ -2749,6 +2771,13 @@ impl App {
                         }
                         AgentsLogFilter::Search(text) => {
                             std::mem::replace(&mut log.search, text.clone()) != text
+                        }
+                        // Its calls, beside the other filters.
+                        AgentsLogFilter::Investigation(open) => {
+                            let listed = log.shows != crate::model::LogShows::Calls;
+                            log.shows = crate::model::LogShows::Calls;
+                            std::mem::replace(&mut log.investigation, open.clone()) != open
+                                || listed
                         }
                     };
                     if changed {
@@ -2806,6 +2835,24 @@ impl App {
                     .and_then(crate::model::Workspace::agents_tab_mut)
                 {
                     let log = &mut agents.log;
+                    if log.shows == crate::model::LogShows::Investigations {
+                        let listed = &mut log.investigations;
+                        let at = listed
+                            .selected
+                            .as_ref()
+                            .and_then(|open| listed.groups.iter().position(|group| open.is(group)));
+                        let to = match at {
+                            None => 0,
+                            Some(at) => at
+                                .saturating_add_signed(step)
+                                .min(listed.groups.len().saturating_sub(1)),
+                        };
+                        listed.selected = listed
+                            .groups
+                            .get(to)
+                            .map(crate::model::LogInvestigation::of);
+                        return;
+                    }
                     let at = log
                         .selected
                         .and_then(|id| log.calls.iter().position(|logged| logged.id == id));
@@ -6084,6 +6131,9 @@ impl App {
                     self.log_called(on.as_deref());
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
+                AgentsEvent::InvestigationsRead { asked, groups } => {
+                    self.investigations_read(asked, groups);
+                }
                 AgentsEvent::Reviewed => self.reviewed(),
                 AgentsEvent::Proposals(cards) => self.proposals_told(cards),
                 AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
@@ -8449,6 +8499,87 @@ impl App {
         workspace.pane = Pane::Grid;
     }
 
+    /// Reads what the Log view of `tab` lists: its calls, or the
+    /// investigations.
+    fn read_shown_log(&mut self, tab: ConnTabId) {
+        let shows = self
+            .workspace_mut(tab)
+            .and_then(crate::model::Workspace::agents_tab_mut)
+            .map(|agents| agents.log.shows);
+        match shows {
+            Some(crate::model::LogShows::Calls) => self.read_agents_log(tab, false),
+            Some(crate::model::LogShows::Investigations) => self.read_investigations(tab),
+            None => {}
+        }
+    }
+
+    /// Reads the investigations of the Log view of `tab`, those of its
+    /// scope.
+    fn read_investigations(&mut self, tab: ConnTabId) {
+        let asked = self.next_id();
+        let log = self.dirs.agents_log_file();
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        let conn = workspace.conn_id.0.clone();
+        let Some(agents) = workspace.agents_tab_mut() else {
+            return;
+        };
+        agents.log.investigations.asked = Some(asked);
+        let connection = (!agents.log.all).then_some(conn);
+        self.backend
+            .send(Command::Agents(AgentsCommand::ReadInvestigations {
+                log,
+                connection,
+                asked,
+            }));
+    }
+
+    /// The investigations, for the tab that asked for them.
+    fn investigations_read(
+        &mut self,
+        asked: u64,
+        groups: Result<tabletist_access::Groups, String>,
+    ) {
+        let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
+        for tab in tabs {
+            let Some(agents) = self
+                .workspace_mut(tab)
+                .and_then(crate::model::Workspace::agents_tab_mut)
+            else {
+                continue;
+            };
+            let listed = &mut agents.log.investigations;
+            if listed.asked != Some(asked) {
+                continue;
+            }
+            listed.asked = None;
+            listed.read = true;
+            let again = std::mem::take(&mut listed.stale);
+            match groups {
+                Ok(groups) => {
+                    listed.groups = groups.groups;
+                    listed.more = groups.more;
+                    listed.failed = None;
+                    if let Some(open) = &listed.selected
+                        && !listed.groups.iter().any(|group| open.is(group))
+                    {
+                        listed.selected = None;
+                    }
+                }
+                Err(error) => {
+                    // Its words are the file's and SQLite's, never a call's.
+                    log::warn!("the log's investigations could not be read: {error}");
+                    listed.failed = Some(error);
+                }
+            }
+            if again {
+                self.read_investigations(tab);
+            }
+            return;
+        }
+    }
+
     /// Reads the first page of the Log view of `tab`, or, with `more`, the
     /// page after its last call. One read at a time.
     fn read_agents_log(&mut self, tab: ConnTabId, more: bool) {
@@ -8512,6 +8643,7 @@ impl App {
                     log.more = page.more;
                     if !more {
                         log.agents = page.agents.clone();
+                        log.elsewhere = page.elsewhere;
                     }
                     log.failed = None;
                     // A call that is not on the page any more is not
@@ -8564,10 +8696,17 @@ impl App {
                 continue;
             };
             let log = &mut agents.log;
-            let shows = agents.view == crate::model::AgentsView::Log
-                && log.calls.len() <= crate::backend::LOG_PAGE as usize
-                && (log.all || here);
-            if !shows {
+            if agents.view != crate::model::AgentsView::Log || !(log.all || here) {
+                continue;
+            }
+            if log.shows == crate::model::LogShows::Investigations {
+                match log.investigations.asked {
+                    Some(_) => log.investigations.stale = true,
+                    None => self.read_investigations(tab),
+                }
+                continue;
+            }
+            if log.calls.len() > crate::backend::LOG_PAGE as usize {
                 continue;
             }
             match log.asked {

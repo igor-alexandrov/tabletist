@@ -1034,7 +1034,7 @@ fn the_logs_filters_read_an_agents_calls_a_result_and_a_search() {
     wanted.result = Some("refused".into());
     assert_eq!(log_filter(&harness), wanted);
     // What the requests hold, as it is typed.
-    focus_field(&mut harness, "Search requests");
+    focus_field(&mut harness, "Requests or a reference");
     harness.frame(vec![egui::Event::Text("from books".into())]);
     harness.settle();
     wanted.search = Some("from books".into());
@@ -1228,7 +1228,7 @@ fn omarchys_enter_shows_the_calls_pane_esc_closes_it_and_o_opens_its_statement()
     harness.settle();
     // The bar names the keys of the call selected, where it has the room;
     // a narrow window leaves them to the footer.
-    let hint = "/ filter · E export · enter details · o open in sql tab";
+    let hint = "/ filter · E export · i investigations · enter details · o open in sql tab";
     let narrow = harness.size;
     harness.size = egui::vec2(1600.0, narrow.y);
     harness.settle();
@@ -1531,7 +1531,7 @@ fn the_logs_bar_keeps_its_filters_count_and_export_apart_as_the_window_narrows()
         harness.size = egui::vec2(width, 700.0);
         harness.settle();
         let rect = |label: &str| harness.painted_rect(label);
-        let search = rect("Search requests…").expect("the search");
+        let search = rect("Requests or a reference…").expect("the search");
         let export = rect("Export…").expect("Export…");
         let results = rect("All results").expect("the result filter");
         assert!(
@@ -2924,5 +2924,485 @@ fn nobody_here_on_published_queries_gives_the_queries_command() {
         harness.click("Copy");
         harness.settle();
         assert_eq!(harness.copied.as_deref(), Some(command.as_str()));
+    }
+}
+
+/// macOS's, Windows', Linux's classic look and Omarchy's.
+fn every_look() -> [Look; 4] {
+    [
+        Look::macos(),
+        Look::standard(),
+        Look::macos().with_keys(crate::keymap::Layout::Windows),
+        Look::omarchy(),
+    ]
+}
+
+/// The Log view's state in `tab`.
+fn log_of(harness: &Harness, tab: ConnTabId) -> crate::model::AgentsLog {
+    harness
+        .app
+        .workspace(tab)
+        .unwrap()
+        .tabs
+        .iter()
+        .find_map(|open| match open {
+            crate::model::Tab::Agents(agents) => Some(agents.log.clone()),
+            _ => None,
+        })
+        .expect("the Agents tab")
+}
+
+/// Nothing was asked to run, and no SQL editor opened.
+fn nothing_ran(harness: &Harness, tab: ConnTabId, before: usize) {
+    for sent in &harness.app.backend.sent[before..] {
+        assert!(
+            matches!(
+                sent,
+                crate::backend::Command::Agents(
+                    crate::backend::AgentsCommand::ReadLog { .. }
+                        | crate::backend::AgentsCommand::ReadInvestigations { .. }
+                )
+            ),
+            "{sent:?}"
+        );
+    }
+    let tabs = &harness.app.workspace(tab).unwrap().tabs;
+    assert!(
+        !tabs
+            .iter()
+            .any(|open| matches!(open, crate::model::Tab::Sql(_)))
+    );
+}
+
+/// Gives the search `text`, as a paste does.
+fn paste_in_search(harness: &mut Harness, look: &Look, text: &str) {
+    if look.terminal {
+        super::tests::type_key(harness, egui::Key::Slash, "/");
+        harness.settle();
+    } else {
+        focus_field(harness, "Requests or a reference");
+    }
+    harness.frame(vec![egui::Event::Paste(text.into())]);
+    harness.settle();
+}
+
+#[test]
+fn a_pasted_reference_finds_its_call_and_runs_nothing() {
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+        let reference = tabletist_access::Reference::new();
+        let before = harness.app.backend.sent.len();
+        // With the spaces a copy from a terminal brings.
+        paste_in_search(&mut harness, &look, &format!(" {} ", reference.as_str()));
+        assert_eq!(
+            log_filter(&harness),
+            tabletist_access::LogFilter {
+                connection: Some(conn.clone()),
+                reference: Some(reference.clone()),
+                ..tabletist_access::LogFilter::default()
+            },
+            "{}",
+            look.name
+        );
+        nothing_ran(&harness, tab, before);
+        assert_eq!(log_of(&harness, tab).selected, None, "{}", look.name);
+        // Less than a whole one is text of a request, as it was.
+        let part = &reference.as_str()[..12];
+        harness.app.apply(Action::FilterAgentsLog {
+            tab,
+            filter: crate::model::AgentsLogFilter::Search(part.into()),
+        });
+        let filter = log_filter(&harness);
+        assert_eq!(
+            (filter.search.as_deref(), filter.reference),
+            (Some(part), None)
+        );
+    }
+}
+
+#[test]
+fn a_reference_on_another_connection_offers_all_connections() {
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        let reference = tabletist_access::Reference::new();
+        harness.app.apply(Action::FilterAgentsLog {
+            tab,
+            filter: crate::model::AgentsLogFilter::Search(reference.as_str().into()),
+        });
+        let (asked, _) = log_asked(&harness);
+        let page = tabletist_access::Page {
+            elsewhere: true,
+            ..tabletist_access::Page::default()
+        };
+        said(
+            &mut harness,
+            AgentsEvent::LogRead {
+                asked,
+                page: Ok(page),
+            },
+        );
+        harness.settle();
+        let words = look.label("This call is on another connection.");
+        assert!(harness.has(&words), "{}", look.name);
+        // Said and offered: the scope is as it was until it is asked for.
+        assert!(!log_of(&harness, tab).all, "{}", look.name);
+        assert!(log_filter(&harness).connection.is_some(), "{}", look.name);
+        harness.click(&look.label("Show all connections"));
+        harness.settle();
+        assert!(log_of(&harness, tab).all, "{}", look.name);
+        let filter = log_filter(&harness);
+        assert_eq!(filter.connection, None, "{}", look.name);
+        assert_eq!(filter.reference, Some(reference), "{}", look.name);
+    }
+}
+
+/// An investigation of `calls` calls on the connection `id`.
+fn group(id: &str, name: &str, label: &str, calls: u64) -> tabletist_access::Group {
+    tabletist_access::Group {
+        connection_id: id.into(),
+        connection: Some(name.into()),
+        investigation: label.into(),
+        calls,
+        first_ms: 1_791_880_982_000,
+        last_ms: 1_791_880_990_000,
+        agents: vec!["Claude Code".into(), "Cursor".into()],
+        projects: Vec::new(),
+    }
+}
+
+/// Answers the last read of the investigations with `groups`.
+fn investigations_answered(
+    harness: &mut Harness,
+    groups: Vec<tabletist_access::Group>,
+    more: bool,
+) -> Option<String> {
+    let (asked, connection) = harness
+        .app
+        .backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|sent| match sent {
+            crate::backend::Command::Agents(
+                crate::backend::AgentsCommand::ReadInvestigations {
+                    asked, connection, ..
+                },
+            ) => Some((*asked, connection.clone())),
+            _ => None,
+        })
+        .expect("a read of the investigations");
+    let groups = tabletist_access::Groups { groups, more };
+    said(
+        harness,
+        AgentsEvent::InvestigationsRead {
+            asked,
+            groups: Ok(groups),
+        },
+    );
+    harness.settle();
+    connection
+}
+
+/// Shows the investigations, by the look's own way.
+fn show_investigations(harness: &mut Harness, look: &Look) {
+    if look.terminal {
+        super::tests::type_key(harness, egui::Key::I, "i");
+    } else {
+        harness.click("Investigations");
+    }
+    harness.settle();
+}
+
+#[test]
+fn investigations_name_their_connection_when_names_are_the_same() {
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        harness.size = egui::vec2(1500.0, 800.0);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
+        // Another saved connection of the same name.
+        let mut twin = harness.app.connections.get(&conn).unwrap().clone();
+        twin.id = crate::connections::ConnectionId("0twin000-1111".into());
+        harness.app.connections.upsert(twin.clone());
+        let before = harness.app.backend.sent.len();
+        show_investigations(&mut harness, &look);
+        harness.app.apply(Action::ToggleAgentsLogScope(tab));
+        let groups = vec![
+            group(&twin.id.0, "Fixture · dev", "Late-Orders", 2),
+            group(&conn.0, "Fixture · dev", "Late-Orders", 3),
+            group("gone-1234567", "Fixture · dev", "Late-Orders", 1),
+        ];
+        let connection = investigations_answered(&mut harness, groups, false);
+        assert_eq!(connection, None, "{}", look.name);
+        let names = crate::backend::agent_names(&harness.app.connections.connections);
+        assert_ne!(names[0], names[1]);
+        for name in names
+            .iter()
+            .map(String::as_str)
+            .chain(["Fixture · dev (gone1234)"])
+        {
+            assert!(harness.painted_rect(name).is_some(), "{} {name}", look.name);
+        }
+        // The label as it was given, in every look.
+        assert!(
+            harness.painted_rect("Late-Orders").is_some(),
+            "{}",
+            look.name
+        );
+        // Opened, the twin's calls alone, though every connection shows.
+        let twins = names
+            .iter()
+            .zip(&harness.app.connections.connections)
+            .find(|(_, saved)| saved.id == twin.id)
+            .map(|(name, _)| name.clone())
+            .unwrap();
+        let at = harness.painted_rect(&twins).unwrap().center();
+        super::tests::click_at(&mut harness, at);
+        harness.settle();
+        let filter = log_filter(&harness);
+        assert_eq!(
+            filter.connection.as_ref(),
+            Some(&twin.id.0),
+            "{}",
+            look.name
+        );
+        assert_eq!(filter.investigation.as_deref(), Some("Late-Orders"));
+        nothing_ran(&harness, tab, before);
+        // What is open says whose it is.
+        let open = if look.terminal {
+            format!("filters investigation Late-Orders on {twins}")
+        } else {
+            format!("Investigation Late-Orders on {twins}")
+        };
+        assert!(harness.has(&open), "{} {open}", look.name);
+        // This connection alone: it has none of the twin's.
+        harness.app.apply(Action::ToggleAgentsLogScope(tab));
+        assert_eq!(log_filter(&harness).investigation, None, "{}", look.name);
+    }
+}
+
+#[test]
+fn opening_an_investigation_keeps_the_other_filters() {
+    use crate::model::AgentsLogFilter;
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+        for filter in [
+            AgentsLogFilter::Agent(Some("Cursor".into())),
+            AgentsLogFilter::Result(Some("ok".into())),
+            AgentsLogFilter::Search("books".into()),
+        ] {
+            harness.app.apply(Action::FilterAgentsLog { tab, filter });
+        }
+        log_answered(&mut harness);
+        harness.settle();
+        show_investigations(&mut harness, &look);
+        let groups = vec![group(&conn, "Fixture · dev", "late-orders", 2)];
+        let asked = investigations_answered(&mut harness, groups, true);
+        assert_eq!(asked.as_ref(), Some(&conn), "{}", look.name);
+        let more = "The log has more: only the 1 investigation called last is listed.";
+        assert!(harness.has(&look.label(more)), "{}", look.name);
+        let at = harness.painted_rect("late-orders").unwrap().center();
+        super::tests::click_at(&mut harness, at);
+        harness.settle();
+        let wanted = tabletist_access::LogFilter {
+            connection: Some(conn.clone()),
+            agent: Some("Cursor".into()),
+            result: Some("ok".into()),
+            search: Some("books".into()),
+            investigation: Some("late-orders".into()),
+            reference: None,
+        };
+        assert_eq!(log_filter(&harness), wanted, "{}", look.name);
+        log_answered(&mut harness);
+        harness.settle();
+        // Closed: every filter but it stays.
+        if look.terminal {
+            super::tests::type_key(&mut harness, egui::Key::Slash, "/");
+            harness.settle();
+            let row = harness.painted_rect("label").expect("its row");
+            let all = harness
+                .text_rects
+                .iter()
+                .find(|(text, at)| text == "all" && (at.center().y - row.center().y).abs() < 4.0)
+                .map(|(_, at)| at.center())
+                .expect("all, on its row");
+            super::tests::click_at(&mut harness, all);
+        } else {
+            harness.click("Close investigation");
+        }
+        harness.settle();
+        let wanted = tabletist_access::LogFilter {
+            investigation: None,
+            ..wanted
+        };
+        assert_eq!(log_filter(&harness), wanted, "{}", look.name);
+    }
+}
+
+/// A call its caller tracked.
+fn tracked_entry(harness: &Harness, tab: ConnTabId) -> (tabletist_access::Entry, String) {
+    let reference = tabletist_access::Reference::new().as_str().to_owned();
+    let entry = tabletist_access::Entry {
+        at_ms: 1_791_880_982_000,
+        agent: "tabletist CLI".into(),
+        transport: "cli".into(),
+        connection_id: Some(harness.app.workspace(tab).unwrap().conn_id.0.clone()),
+        connection: Some("Fixture · dev".into()),
+        tool: "run_query".into(),
+        sql: Some("SELECT 7".into()),
+        result: "ok".into(),
+        tracking: tabletist_access::Tracking {
+            reference: Some(reference.clone()),
+            investigation: Some("Late-Orders".into()),
+            ..tabletist_access::Tracking::default()
+        },
+        ..tabletist_access::Entry::default()
+    };
+    (entry, reference)
+}
+
+#[test]
+fn copy_reference_copies_the_reference_alone() {
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        harness.size = egui::vec2(1400.0, 900.0);
+        let (entry, reference) = tracked_entry(&harness, tab);
+        select_logged(&mut harness, tab, entry);
+        // The pane has both as they were given.
+        assert!(
+            harness.painted_rect("Late-Orders").is_some(),
+            "{}",
+            look.name
+        );
+        assert!(harness.has(&reference), "{}", look.name);
+        harness.copied = None;
+        harness.click(&look.label("Copy reference"));
+        assert_eq!(harness.copied.as_deref(), Some(reference.as_str()));
+        if look.terminal {
+            harness.copied = None;
+            super::tests::type_key(&mut harness, egui::Key::Y, "Y");
+            assert_eq!(harness.copied.as_deref(), Some(reference.as_str()));
+        }
+        assert_eq!(
+            crate::ui::toast::said(&harness.ctx).as_deref(),
+            Some("Copied the reference"),
+            "{}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn calls_without_a_reference_look_as_they_did() {
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        harness.size = egui::vec2(1400.0, 900.0);
+        let (mut entry, _) = tracked_entry(&harness, tab);
+        entry.tracking = tabletist_access::Tracking::default();
+        select_logged(&mut harness, tab, entry);
+        assert!(harness.painted_rect("SELECT 7").is_some(), "{}", look.name);
+        for said in ["Reference", "Investigation", "Copy reference"] {
+            assert!(!harness.has(&look.label(said)), "{} {said}", look.name);
+        }
+        harness.copied = None;
+        if look.terminal {
+            super::tests::type_key(&mut harness, egui::Key::Y, "Y");
+        }
+        assert_eq!(harness.copied, None, "{}", look.name);
+    }
+}
+
+#[test]
+fn the_new_controls_are_reached_by_the_keyboard() {
+    use crate::model::LogShows;
+    use egui::{Key, Modifiers};
+    for look in every_look() {
+        let (mut harness, tab) = on_the_log(look);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+        // Tab, until the control named `label` has the keyboard.
+        let reach = |harness: &mut Harness, label: &str| {
+            let mut seen = Vec::new();
+            for _ in 0..60 {
+                harness.press(Key::Tab, Modifiers::NONE);
+                let tree = harness.settle();
+                let at = tree.focus;
+                let named = tree
+                    .nodes
+                    .iter()
+                    .find(|(id, _)| *id == at)
+                    .and_then(|(_, node)| node.label().map(str::to_owned));
+                if named
+                    .as_deref()
+                    .and_then(|named| named.strip_prefix(label))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ·"))
+                {
+                    return;
+                }
+                seen.push(named);
+            }
+            panic!("{}: Tab never reached {label}: {seen:?}", look.name);
+        };
+        if look.terminal {
+            super::tests::type_key(&mut harness, Key::I, "i");
+        } else {
+            // One stop of Tab's, as every switch is: the arrows pick.
+            reach(&mut harness, "Calls");
+            harness.press(Key::ArrowRight, Modifiers::NONE);
+        }
+        harness.settle();
+        assert_eq!(log_of(&harness, tab).shows, LogShows::Investigations);
+        let groups = vec![
+            group(&conn, "Fixture · dev", "first-one", 2),
+            group(&conn, "Fixture · dev", "second-one", 1),
+        ];
+        investigations_answered(&mut harness, groups, false);
+        if look.terminal {
+            super::tests::type_key(&mut harness, Key::J, "j");
+            super::tests::type_key(&mut harness, Key::J, "j");
+            let selected = log_of(&harness, tab).investigations.selected;
+            assert_eq!(
+                selected.map(|open| open.label).as_deref(),
+                Some("second-one")
+            );
+        } else {
+            reach(&mut harness, "second-one");
+        }
+        harness.press(Key::Enter, Modifiers::NONE);
+        harness.settle();
+        assert_eq!(
+            log_of(&harness, tab).shows,
+            LogShows::Calls,
+            "{}",
+            look.name
+        );
+        assert_eq!(
+            log_filter(&harness).investigation.as_deref(),
+            Some("second-one"),
+            "{}",
+            look.name
+        );
+        // And closed.
+        if look.terminal {
+            super::tests::type_key(&mut harness, Key::Slash, "/");
+            harness.settle();
+            // From the search, past the agents and the results: the row's
+            // first word is every call.
+            for _ in 0..40 {
+                harness.press(Key::Tab, Modifiers::NONE);
+                harness.settle();
+                let row = harness.painted_rect("label").unwrap();
+                let focused = crate::ui::focus::hinted(&harness.ctx);
+                if focused.is_some_and(|(at, _)| (at.center().y - row.center().y).abs() < 6.0) {
+                    break;
+                }
+            }
+            harness.press(Key::Space, Modifiers::NONE);
+        } else {
+            reach(&mut harness, "Close investigation");
+            harness.press(Key::Enter, Modifiers::NONE);
+        }
+        harness.settle();
+        assert_eq!(log_filter(&harness).investigation, None, "{}", look.name);
     }
 }

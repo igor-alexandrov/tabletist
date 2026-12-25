@@ -596,6 +596,8 @@ impl App {
                     let log = &mut agents.log;
                     (log.all, log.agent, log.result) = (false, None, None);
                     log.search.clear();
+                    log.investigation = None;
+                    log.shows = crate::model::LogShows::Calls;
                     log.filters_open = false;
                     log.selected = None;
                     log.seek = Some(call);

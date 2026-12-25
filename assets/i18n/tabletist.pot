@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-25 12:42-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -994,7 +994,7 @@ msgid "Prompt"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
-#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
+#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
 #: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
 #: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
 #: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
@@ -1276,6 +1276,14 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Export the log's calls that pass its filters"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the selected call's reference in the log"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the log's investigations, or its calls"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -3888,12 +3896,22 @@ msgstr ""
 
 #: src/ui/access_review.rs
 msgid ""
+"Tabletist's settings file has the log keep more than this computer approved. "
+"Until you keep it, the log keeps none of it."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid ""
 "Tabletist's files give programs more than this computer approved. Until you "
 "keep it, programs get none of it."
 msgstr ""
 
 #: src/ui/access_review.rs
 msgid "Programmatic access is turned on."
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "The log keeps the values given to published queries, encrypted."
 msgstr ""
 
 #: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
@@ -3970,6 +3988,10 @@ msgstr ""
 
 #: src/ui/agents.rs src/ui/settings/updates.rs
 msgid "Copied the command"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Copied the reference"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
@@ -4198,6 +4220,10 @@ msgstr ""
 msgid "this connection"
 msgstr ""
 
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "investigations"
+msgstr ""
+
 #. Translators: a key hint, what Enter does on a
 #. plan's node: opens its details.
 #: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
@@ -4210,6 +4236,14 @@ msgstr ""
 
 #: src/ui/agents.rs
 msgid "No calls to export."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "This call is on another connection."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Show all connections"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -4266,6 +4300,95 @@ msgid "Show more"
 msgstr ""
 
 #: src/ui/agents.rs
+msgid "deleted connection"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "investigation {label} on {connection}"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Calls"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Investigations"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "The log lists"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Close investigation"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Investigation {label} on {connection}"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "the {n} called last"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} investigation"
+msgid_plural "{n} investigations"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "calls"
+msgstr ""
+
+#: src/ui/agents.rs src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgctxt "key hint"
+msgid "open"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "No investigations on this connection in the log."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "No investigations in the log."
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "A program names one as it calls, with {option}."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Investigation"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "First call"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Last call"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "The log has more: only the {n} investigation called last is listed."
+msgid_plural ""
+"The log has more: only the {n} investigations called last are listed."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/agents.rs
+msgid "Reference"
+msgstr ""
+
+#: src/ui/agents.rs
 msgid "Rows themselves are not logged."
 msgstr ""
 
@@ -4279,6 +4402,10 @@ msgstr ""
 
 #: src/ui/agents.rs
 msgid "Its connection was deleted."
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Copy reference"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -4422,10 +4549,6 @@ msgid "Model"
 msgstr ""
 
 #: src/ui/agents.rs
-msgid "Calls on"
-msgstr ""
-
-#: src/ui/agents.rs
 msgid "All agents"
 msgstr ""
 
@@ -4434,7 +4557,11 @@ msgid "All results"
 msgstr ""
 
 #: src/ui/agents.rs
-msgid "Search requests…"
+msgid "Requests or a reference…"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Calls on"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/export.rs
@@ -4460,6 +4587,10 @@ msgstr ""
 msgid "filters"
 msgstr ""
 
+#: src/ui/agents.rs src/ui/start.rs
+msgid "search"
+msgstr ""
+
 #: src/ui/agents.rs
 msgid "agent"
 msgstr ""
@@ -4468,8 +4599,9 @@ msgstr ""
 msgid "result"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/start.rs
-msgid "search"
+#: src/ui/agents.rs
+msgctxt "investigation"
+msgid "label"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -9147,6 +9279,10 @@ msgid "programmatic access was turned on"
 msgstr ""
 
 #: src/ui/mod.rs
+msgid "the log may keep the values given to published queries"
+msgstr ""
+
+#: src/ui/mod.rs
 #, rust-format
 msgid "programs may run the published queries of {name}"
 msgstr ""
@@ -9178,6 +9314,13 @@ msgstr ""
 
 #: src/ui/mod.rs
 msgid ", "
+msgstr ""
+
+#: src/ui/mod.rs
+#, rust-format
+msgid ""
+"Changed outside Tabletist: {changes}. Until you answer, none of it is in "
+"force. Keep it, or put it back?"
 msgstr ""
 
 #: src/ui/mod.rs
@@ -9384,12 +9527,6 @@ msgstr ""
 
 #: src/ui/pane_hints.rs
 msgid "panes"
-msgstr ""
-
-#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgctxt "key hint"
-msgid "open"
 msgstr ""
 
 #: src/ui/pane_hints.rs src/ui/picker.rs src/ui/settings/terminal.rs
@@ -12680,6 +12817,10 @@ msgid "Keep the activity log"
 msgstr ""
 
 #: src/ui/settings/mod.rs
+msgid "Keep published queries' values"
+msgstr ""
+
+#: src/ui/settings/mod.rs
 msgid "Notify when an agent connects"
 msgstr ""
 
@@ -12854,6 +12995,12 @@ msgstr ""
 
 #: src/ui/settings/mod.rs
 msgid "Every call and its SQL, never the rows. On this computer only"
+msgstr ""
+
+#: src/ui/settings/mod.rs
+msgid ""
+"Encrypted, for as long as the log keeps the call. While off, none is kept, "
+"and none kept before is used"
 msgstr ""
 
 #: src/ui/settings/mod.rs
@@ -13644,6 +13791,13 @@ msgid "no ddl, no multiple statements, no copy, no secrets sent"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid ""
+"values given to published queries are kept only if you say so: encrypted, "
+"for as long as the log keeps the call; while off, none is kept, and none "
+"kept before is used"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "to"
 msgstr ""
 
@@ -13717,6 +13871,10 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "shows it"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "encrypted, as long as the call"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15485,7 +15643,7 @@ msgid "activity"
 msgstr ""
 
 #: src/ui/workspace.rs
-msgid "calls"
+msgid "copy reference"
 msgstr ""
 
 #. Translators: the terminal status line's mode

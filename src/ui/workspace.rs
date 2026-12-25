@@ -3204,6 +3204,7 @@ fn shown_log(
             let log = &agents.log;
             let call = log
                 .selected
+                .filter(|_| log.shows == crate::model::LogShows::Calls)
                 .and_then(|id| log.calls.iter().find(|logged| logged.id == id));
             Some((log, call))
         }
@@ -3302,12 +3303,27 @@ fn status_line(
         key(Command::OpenAgentsLogCall),
         key(Command::ExportAgentsLog),
     );
+    let (agents_reference_key, agents_groups_key) = (
+        key(Command::CopyCallReference),
+        key(Command::ToggleInvestigations),
+    );
     // Its Log view, while it shows: whether every connection's, whether a
     // call is selected, and whether that call's statement opens (it has
-    // one, on a connection still saved).
+    // one, on a connection still saved); whether it has a reference, and
+    // whether the investigations are listed, one of them selected.
     let agents_log = shown_log(workspace).map(|(log, call)| {
         let opens = call.is_some_and(|logged| logged.entry.sql.is_some() && asked.call_saved);
-        (log.all, call.is_some(), opens, log.total > 0)
+        let referred = call.is_some_and(|logged| logged.entry.tracking.reference.is_some());
+        let listed = (log.shows == crate::model::LogShows::Investigations)
+            .then(|| log.investigations.selected.is_some());
+        (
+            log.all,
+            call.is_some(),
+            opens,
+            log.total > 0,
+            referred,
+            listed,
+        )
     });
     // Whether its connection is saved: one saved no more has nothing to
     // allow.
@@ -3934,22 +3950,40 @@ fn status_line(
                 gettext(locale, "details"),
                 pgettext(locale, "key hint", "open"),
                 gettext(locale, "export"),
+                gettext(locale, "investigations"),
+                gettext(locale, "copy reference"),
             ];
             match agents_log {
                 // The Log view's keys in the place of the activity's.
-                Some((all, selected, opens, any)) => {
+                Some((all, _, _, _, _, Some(chosen))) => {
+                    let scope = if all { &*log_words[4] } else { &*log_words[3] };
+                    agents_hints = vec![
+                        (&agents_log_key, &*log_words[1], true),
+                        (&agents_groups_key, &*log_words[2], true),
+                        (&agents_scope_key, scope, true),
+                        (&agents_move_key, &*log_words[9], true),
+                    ];
+                    if chosen {
+                        agents_hints.push((&agents_details_key, &*log_words[7], true));
+                    }
+                }
+                Some((all, selected, opens, any, referred, None)) => {
                     let scope = if all { &*log_words[4] } else { &*log_words[3] };
                     agents_hints = vec![
                         (&agents_log_key, &*log_words[1], true),
                         (&agents_scope_key, scope, true),
                         (&agents_filter_key, &*log_words[5], true),
                         (&agents_move_key, &*log_words[2], true),
+                        (&agents_groups_key, &*log_words[9], true),
                     ];
                     if selected {
                         agents_hints.push((&agents_details_key, &*log_words[6], true));
                     }
                     if opens {
                         agents_hints.push((&agents_open_key, &*log_words[7], true));
+                    }
+                    if referred {
+                        agents_hints.push((&agents_reference_key, &*log_words[10], true));
                     }
                     if any {
                         agents_hints.push((&agents_export_key, &*log_words[8], true));

@@ -1422,10 +1422,15 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // The terminal look's list of sessions has Enter of its own,
             // and so has its log with a call selected, unless the person
             // went to the tree.
-            let log_call = app
-                .workspace(tab)
-                .and_then(agents_log)
-                .is_some_and(|log| log.selected.is_some());
+            let log_call =
+                app.workspace(tab)
+                    .and_then(agents_log)
+                    .is_some_and(|log| match log.shows {
+                        crate::model::LogShows::Calls => log.selected.is_some(),
+                        crate::model::LogShows::Investigations => {
+                            log.investigations.selected.is_some()
+                        }
+                    });
             let list = terminal
                 && (agents_lists(app, tab) || log_call)
                 && app
@@ -3973,6 +3978,30 @@ fn letters(
     // Enter in the Log view shows the selected call's details, and closes
     // them; never a focused button's.
     let log = agents_log(workspace);
+    // Its list of investigations has keys of its own: Enter opens the one
+    // selected.
+    let listed = log.filter(|log| log.shows == crate::model::LogShows::Investigations);
+    let log = log.filter(|log| log.shows == crate::model::LogShows::Calls);
+    if let Some(open) = listed.and_then(|log| log.investigations.selected.clone())
+        && !crate::ui::focus::on_control(ctx)
+        && ctx
+            .input_mut(|input| {
+                asked(
+                    input,
+                    &app.keymap,
+                    layout,
+                    Command::ShowAgentsLogDetails,
+                    Scope::Agents,
+                    true,
+                )
+            })
+            .fresh
+    {
+        actions.push(Action::FilterAgentsLog {
+            tab,
+            filter: crate::model::AgentsLogFilter::Investigation(Some(open)),
+        });
+    }
     if let Some(log) = log
         && log.selected.is_some()
         && !crate::ui::focus::on_control(ctx)
@@ -4171,6 +4200,28 @@ fn letters(
                     actions.push(Action::OpenAgentsLogCall { tab, id });
                 }
             }
+            (Some(Command::CopyCallReference), _)
+                if agents_view(workspace) == Some(crate::model::AgentsView::Log) =>
+            {
+                let reference = log.and_then(|log| {
+                    let id = log.selected?;
+                    let call = log.calls.iter().find(|logged| logged.id == id)?;
+                    call.entry.tracking.reference.as_deref()
+                });
+                if let Some(reference) = reference {
+                    crate::ui::agents::copy_reference(ctx, reference, app.locale);
+                }
+            }
+            (Some(Command::ToggleInvestigations), _)
+                if agents_view(workspace) == Some(crate::model::AgentsView::Log) =>
+            {
+                let shows = match listed.is_some() {
+                    true => crate::model::LogShows::Calls,
+                    false => crate::model::LogShows::Investigations,
+                };
+                actions.push(Action::ShowAgentsLogAs { tab, shows });
+            }
+            (Some(Command::FilterAgentsLog), _) if listed.is_some() => {}
             (Some(Command::FilterAgentsLog), _)
                 if agents_view(workspace) == Some(crate::model::AgentsView::Log) =>
             {

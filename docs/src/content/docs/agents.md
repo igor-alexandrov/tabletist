@@ -371,9 +371,10 @@ error on one reaches the program and the log as its code alone.
 The bar narrows the list: **This connection** or **All connections**, one
 agent of those that called or **All agents**, one way a call ended
 (**ok**, **refused**, **failed**, **timed out**, **cancelled**,
-**stopped**) or **All results**, and **Search requests…**, which finds
+**stopped**) or **All results**, and **Requests or a reference…**, which finds
 the text anywhere in a statement, in the tables asked for, or in what
-was searched for, English letters in either case. The count then says how many
+was searched for, English letters in either case, or the one call with
+the reference pasted there. The count then says how many
 calls match. :look[In the Omarchy look, `L` switches between this connection and all of them, and `/` opens the other filters over the list, with the keyboard in the search: :key[Tab] moves to the agents and the results, :key[Enter] or :key[Space] picks one, and :key[Esc] closes them and keeps them.]{omarchy all} A line under the
 bar says what they are set to.
 

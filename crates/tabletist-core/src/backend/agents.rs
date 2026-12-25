@@ -398,6 +398,14 @@ pub enum AgentsCommand {
         before: Option<i64>,
         asked: u64,
     },
+    /// Reads the investigations of the log at `log`, on `connection` or on
+    /// every one, [`LOG_GROUPS`] at most. Answered with
+    /// [`AgentsEvent::InvestigationsRead`], `asked` with it.
+    ReadInvestigations {
+        log: PathBuf,
+        connection: Option<String>,
+        asked: u64,
+    },
     /// Tells the person an agent connected, where the desktop takes a
     /// notification (Linux). Its Review is [`AgentsEvent::Reviewed`].
     Notify { summary: String, body: String },
@@ -453,6 +461,12 @@ pub enum AgentsEvent {
         asked: u64,
         page: Result<tabletist_access::Page, String>,
     },
+    /// The investigations, for the [`AgentsCommand::ReadInvestigations`]
+    /// that `asked`; or why the log could not be read.
+    InvestigationsRead {
+        asked: u64,
+        groups: Result<tabletist_access::Groups, String>,
+    },
     /// The person clicked Review on a notification.
     Reviewed,
     /// What the [`AgentsCommand::TestCli`] that `asked` found.
@@ -487,6 +501,9 @@ pub enum Answered {
 
 /// How many calls a page of the log holds.
 pub const LOG_PAGE: u32 = 200;
+
+/// The most investigations the Log view lists.
+pub const LOG_GROUPS: u32 = 100;
 
 /// How long a connection an agent used is kept open with nothing to do.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -612,6 +629,20 @@ impl Agents {
                 tokio::spawn(async move {
                     let page = read_log(log, filter, before).await;
                     outbox.emit(super::Event::Agents(AgentsEvent::LogRead { asked, page }));
+                });
+            }
+            AgentsCommand::ReadInvestigations {
+                log,
+                connection,
+                asked,
+            } => {
+                let outbox = outbox.clone();
+                tokio::spawn(async move {
+                    let groups = read_investigations(log, connection).await;
+                    outbox.emit(super::Event::Agents(AgentsEvent::InvestigationsRead {
+                        asked,
+                        groups,
+                    }));
                 });
             }
             AgentsCommand::Notify { summary, body } => {
@@ -962,6 +993,25 @@ async fn read_log(
     }
 }
 
+/// The investigations of the log at `log`, opened to read as
+/// [`read_log`]'s is.
+async fn read_investigations(
+    log: PathBuf,
+    connection: Option<String>,
+) -> Result<tabletist_access::Groups, String> {
+    let opened = tokio::task::spawn_blocking(move || Log::open_to_read(&log))
+        .await
+        .map_err(|_| "opening it failed".to_owned())?
+        .map_err(|error| error.to_string())?;
+    match opened {
+        Some(log) => log
+            .investigations(connection, LOG_GROUPS)
+            .await
+            .map_err(|error| error.to_string()),
+        None => Ok(tabletist_access::Groups::default()),
+    }
+}
+
 /// How an export of the log is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
@@ -1042,7 +1092,7 @@ enum Field<'a> {
 fn fields<'a>(
     entry: &'a tabletist_access::Entry,
     at: Option<&'a str>,
-) -> [(&'static str, Field<'a>); 22] {
+) -> [(&'static str, Field<'a>); 24] {
     use Field::{Number, Text};
     [
         ("at", Text(at)),
@@ -1067,6 +1117,13 @@ fn fields<'a>(
         ("bytes", Number(entry.bytes)),
         ("masked", Text(entry.masked.as_deref())),
         ("took_ms", Number(entry.took_ms)),
+        // At the end, after the fields every export had. What a replay
+        // needs is never here.
+        ("reference", Text(entry.tracking.reference.as_deref())),
+        (
+            "investigation",
+            Text(entry.tracking.investigation.as_deref()),
+        ),
     ]
 }
 
@@ -3534,25 +3591,34 @@ mod tests {
         }
     }
 
-    /// The export is as it was: nothing of a replay is among its fields.
+    /// The reference and the label come after every field an export had,
+    /// and nothing of a replay is among them.
     #[test]
-    fn an_export_has_nothing_of_a_replay() {
+    fn an_export_ends_with_reference_and_label_and_has_no_seal() {
+        let reference = tabletist_access::Reference::new();
         let mut call = logged(1, "tabletist CLI", "ok", None);
         call.entry.tracking = tabletist_access::Tracking {
-            reference: None,
-            investigation: None,
+            reference: Some(reference.as_str().to_owned()),
+            investigation: Some("late-orders".into()),
             replay: Some("private-replay".into()),
             seal: Some("private-seal".into()),
         };
         let fields = fields(&call.entry, None);
-        assert_eq!(fields.len(), 22);
+        assert_eq!(fields.len(), 24);
         assert!(!format!("{:?}", call.entry).contains("private-"));
-        for (name, field) in fields {
-            assert!(!["replay", "seal"].contains(&name));
-            if let Field::Text(Some(text)) = field {
-                assert!(!text.contains("private-"), "{name}");
-            }
+        let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names[21..], ["took_ms", "reference", "investigation"]);
+        assert!(!names.contains(&"replay") && !names.contains(&"seal"));
+        for format in [LogFormat::Csv, LogFormat::JsonLines] {
+            let written = exported(std::slice::from_ref(&call), format);
+            assert!(!written.contains("private-"), "{written}");
         }
+        let csv = exported(std::slice::from_ref(&call), LogFormat::Csv);
+        assert!(csv.ends_with(&format!(",4,{},late-orders\r\n", reference.as_str())));
+        let lines = exported(&[call], LogFormat::JsonLines);
+        let line: serde_json::Value = serde_json::from_str(lines.trim_end()).unwrap();
+        assert_eq!(line["reference"], reference.as_str());
+        assert_eq!(line["investigation"], "late-orders");
     }
 
     /// A call of the log, as an export reads it.
@@ -3594,12 +3660,13 @@ mod tests {
         assert_eq!(
             csv_head(),
             "at,at_ms,session,agent,project,transport,connection_id,connection,tool,sql,params,\
-             request,result,code,message,ran_as,rows,matched,columns,bytes,masked,took_ms\r\n"
+             request,result,code,message,ran_as,rows,matched,columns,bytes,masked,took_ms,\
+             reference,investigation\r\n"
         );
         assert_eq!(
             exported(&calls, LogFormat::Csv),
             "2026-10-13T08:43:02.001Z,1791880982001,s1,\"Claude, Code\",,stdio,shop,,\
-             run_query,\"SELECT 'a'\n FROM \"\"t\"\"\",\"[7,\"\"a\"\"]\",,ok,,,,3,,,,,4\r\n"
+             run_query,\"SELECT 'a'\n FROM \"\"t\"\"\",\"[7,\"\"a\"\"]\",,ok,,,,3,,,,,4,,\r\n"
         );
         // JSON Lines: an object a line, its keys in the fields' order,
         // `null` for nothing, numbers as numbers, the values as the log
@@ -3736,6 +3803,67 @@ mod tests {
         let shop = read(&mut backend, Some("shop"));
         assert_eq!((shop.calls.len(), shop.total), (1, 1));
         assert_eq!(read(&mut backend, None).total, 2);
+    }
+
+    /// The investigations of one connection, or of them all: a label on
+    /// two connections is two. With no log, none, and no file made.
+    #[test]
+    fn the_investigations_are_read_by_connection_and_make_no_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let read = |backend: &mut Backend, connection: Option<&str>| {
+            backend.send(Command::Agents(AgentsCommand::ReadInvestigations {
+                log: path.clone(),
+                connection: connection.map(str::to_owned),
+                asked: 9,
+            }));
+            match told(backend, WAIT) {
+                Some(Event::Agents(AgentsEvent::InvestigationsRead { asked: 9, groups })) => {
+                    groups.unwrap()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            read(&mut backend, None),
+            tabletist_access::Groups::default()
+        );
+        assert!(!path.exists());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let log = Log::open(&path).unwrap().log;
+            for (at_ms, on) in [(1, "shop"), (2, "shop"), (3, "ledger")] {
+                let entry = tabletist_access::Entry {
+                    at_ms,
+                    connection_id: Some(on.into()),
+                    tool: "run_query".into(),
+                    result: "ok".into(),
+                    tracking: tabletist_access::Tracking {
+                        reference: Some(tabletist_access::Reference::new().as_str().into()),
+                        investigation: Some("late-orders".into()),
+                        ..tabletist_access::Tracking::default()
+                    },
+                    ..tabletist_access::Entry::default()
+                };
+                log.record(entry).await.unwrap();
+            }
+        });
+        let counted = |groups: tabletist_access::Groups| -> Vec<(String, u64)> {
+            groups
+                .groups
+                .into_iter()
+                .map(|group| (group.connection_id, group.calls))
+                .collect()
+        };
+        assert_eq!(
+            counted(read(&mut backend, Some("shop"))),
+            [("shop".to_owned(), 2)]
+        );
+        assert_eq!(
+            counted(read(&mut backend, None)),
+            [("ledger".to_owned(), 1), ("shop".to_owned(), 2)]
+        );
     }
 
     #[test]

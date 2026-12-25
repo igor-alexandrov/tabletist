@@ -1005,6 +1005,11 @@ pub enum Action {
         tab: ConnTabId,
         open: bool,
     },
+    /// The Log view: its calls, or the investigations they were made for.
+    ShowAgentsLogAs {
+        tab: ConnTabId,
+        shows: LogShows,
+    },
     /// The Log view: its calls that pass its filters, every one, to a file
     /// the person chooses, as CSV or JSON Lines.
     ExportAgentsLog(ConnTabId),
@@ -6956,8 +6961,63 @@ pub enum AgentsLogFilter {
     /// The calls that ended one way, as the log says it, or every one.
     Result(Option<String>),
     /// The calls whose request holds this text: every call where it is
-    /// empty.
+    /// empty. A whole reference is one call's, and finds that call alone.
     Search(String),
+    /// The calls of one investigation, or every one.
+    Investigation(Option<LogInvestigation>),
+}
+
+/// An investigation opened in the Log view: a label on one connection.
+/// The same label on another connection is another investigation, whatever
+/// the two connections are called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogInvestigation {
+    pub connection_id: String,
+    /// The connection's name, as its latest call has it.
+    pub connection: Option<String>,
+    pub label: String,
+}
+
+impl LogInvestigation {
+    pub fn of(group: &tabletist_access::Group) -> Self {
+        Self {
+            connection_id: group.connection_id.clone(),
+            connection: group.connection.clone(),
+            label: group.investigation.clone(),
+        }
+    }
+
+    /// Whether it is the one `group` lists.
+    pub fn is(&self, group: &tabletist_access::Group) -> bool {
+        self.connection_id == group.connection_id && self.label == group.investigation
+    }
+}
+
+/// What the Log view lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LogShows {
+    #[default]
+    Calls,
+    /// The calls grouped by their label and connection.
+    Investigations,
+}
+
+/// The investigations the Log view lists, those of its scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogGroups {
+    pub groups: Vec<tabletist_access::Group>,
+    /// Whether the log has more than were read.
+    pub more: bool,
+    /// The read that is out.
+    pub asked: Option<u64>,
+    /// A call ended while a read was out: they are read again once it is
+    /// in.
+    pub stale: bool,
+    pub failed: Option<String>,
+    /// Whether they were read once at least, of this scope.
+    pub read: bool,
+    /// The one the terminal look's keys are on.
+    pub selected: Option<LogInvestigation>,
 }
 
 /// A call's values, as the log keeps them (`Entry::params`): each one's
@@ -7000,6 +7060,14 @@ pub struct AgentsLog {
     pub result: Option<String>,
     /// Text the requests shown hold; none where it is empty.
     pub search: String,
+    /// The investigation whose calls alone are shown.
+    pub investigation: Option<LogInvestigation>,
+    /// Its calls, or the investigations.
+    pub shows: LogShows,
+    pub investigations: LogGroups,
+    /// The search is a reference of another connection's call: the list,
+    /// which has none, says so.
+    pub elsewhere: bool,
     /// The agents that called on what is shown, whatever else is
     /// filtered: what the agent filter offers. Said by each first page.
     pub agents: Vec<String>,
@@ -7035,18 +7103,45 @@ pub struct AgentsLog {
 impl AgentsLog {
     /// Whether any filter but the connection's is set.
     pub fn filtered(&self) -> bool {
-        self.agent.is_some() || self.result.is_some() || !self.search.is_empty()
+        self.agent.is_some()
+            || self.result.is_some()
+            || !self.search.is_empty()
+            || self.investigation.is_some()
     }
 
     /// The filter a page of it is read with, the calls on `conn` alone
-    /// where it shows this connection's.
+    /// where it shows this connection's. An investigation is its own
+    /// connection's, under every connection's too. A search that is a
+    /// whole reference looks that call up; anything else is looked for in
+    /// the requests.
     pub fn filter(&self, conn: &str) -> tabletist_access::LogFilter {
+        let reference = tabletist_access::Reference::parse(self.search.trim());
+        let investigation = self.investigation.as_ref();
         tabletist_access::LogFilter {
-            connection: (!self.all).then(|| conn.to_owned()),
+            connection: match self.all {
+                true => investigation.map(|open| open.connection_id.clone()),
+                false => Some(conn.to_owned()),
+            },
             agent: self.agent.clone(),
             result: self.result.clone(),
-            search: (!self.search.is_empty()).then(|| self.search.clone()),
-            ..tabletist_access::LogFilter::default()
+            search: (reference.is_none() && !self.search.is_empty()).then(|| self.search.clone()),
+            investigation: investigation.map(|open| open.label.clone()),
+            reference,
+        }
+    }
+
+    /// This connection's calls, or every one's again. An investigation of
+    /// another connection has no calls on `conn`: it is closed.
+    pub fn toggle_scope(&mut self, conn: &str) {
+        self.all = !self.all;
+        self.selected = None;
+        self.elsewhere = false;
+        self.investigations = LogGroups::default();
+        if !self.all {
+            self.investigation = self
+                .investigation
+                .take()
+                .filter(|open| open.connection_id == conn);
         }
     }
 }

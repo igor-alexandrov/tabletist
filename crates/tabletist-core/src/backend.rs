@@ -35,8 +35,8 @@ mod updates;
 
 pub use agents::seal::{CallSeal, NotOpened, OpenedCall};
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_PAGE, LeftOut,
-    NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
+    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_GROUPS, LOG_PAGE,
+    LeftOut, NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
     reach_attachments_within, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
