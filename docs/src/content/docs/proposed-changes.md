@@ -252,7 +252,10 @@ A stale proposal offers no way to overwrite what changed: the program
 reads the rows again and proposes anew if you still want it.
 
 Tabletist keeps proposals in memory only. A finished one is kept for an
-hour, at most 500 of them. After Tabletist restarts it knows none:
+hour, at most 500 of them. Where the
+[background service](/command-line/#the-background-service) runs, it holds
+them, also with every window closed, until it is stopped: open Tabletist to
+review them. After Tabletist, or the service, restarts it knows none:
 `tabletist proposal` answers `unknown_proposal`, nothing waits, and
 nothing is sent again. A program is told of a proposal only while the
 connection is as it was when the proposal was made, and its table can

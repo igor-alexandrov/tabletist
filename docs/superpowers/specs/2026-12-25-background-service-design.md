@@ -241,7 +241,7 @@ refusal; that is guidance, not a control.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Link | `UnixStream::pair` | `UnixStream::pair` | two anonymous pipes, as standard input and output |
+| Link | `UnixStream::pair` | `UnixStream::pair` | none (O1 in §16); two anonymous pipes were the first idea |
 | Handing over | `Stdio::from(OwnedFd)`, safe | the same | `Stdio::from`, safe |
 | Taking standard input away | `rustix::stdio::dup2_stdin`, safe | the same | needs `SetStdHandle` and closing the old handle: only through a safe dependency, see O1 |
 | Other spawns meanwhile | close-on-exec is set atomically | not atomic in std (*to prove*): pair and spawn happen under one lock taken by every spawn of the service | std spawns under its own lock (*to prove*) |
@@ -686,6 +686,22 @@ what it writes within the moment of a save is still lost.
   Permissions macOS gives by responsible process may fall to the launching
   terminal (*to prove*).
 
+### As batch 5 built it
+
+- **Settings › Updates** lists a running service with the work a restart
+  would interrupt, says how many proposals end with it, and shows where it is
+  stopped. It never stops it. A service of another control protocol cannot be
+  stopped from there and holds nothing up, as with a package manager.
+- **The setup program** asks the installed `tabletist.com service status`
+  before it touches a file. Where a service runs it asks the person, runs
+  `service stop`, and installs nothing where that fails. A windowless program
+  does not close when Windows' restart manager asks it to. The uninstaller
+  does the same. A silent run, as winget's, has nobody to ask: it stops a
+  service that holds no proposal, and installs nothing over one that does.
+- **A replaced program.** Linux opens windows from `/proc/self/exe`, tested
+  with a service whose file was replaced. Elsewhere on Unix the path is used
+  while the same file is there: device, inode, size and time.
+
 ## 11. Fail-closed cases
 
 | Case | Programs | Approvals |
@@ -784,3 +800,38 @@ Windows jobs in each terminal) is listed one by one in the final report.
 | O5 | Canvas boards | None, and no external work in this phase. The interface keeps to controls the app has |
 | O6 | Make the service non-dumpable on Linux | Optional, batch 5, for the service alone. It must not be inherited by desktops, whose portals may need it |
 | O7 | Should a service without a display refuse to start? | No: it warns |
+
+### O1 at batch 5: Windows
+
+A link that needs no unsafe function was worked out:
+
+1. The service makes the first and only instance of a pipe with a random
+   name, local clients only, and starts the window with a piped standard
+   input.
+2. It writes the name and a secret of that one start there, and closes it.
+   The window reads to the end of file before any thread or program starts.
+   What it later runs inherits a standard input that is at its end, and no
+   secret.
+3. The window opens the pipe, whose handle is not inheritable, and both
+   prove the secret, as the endpoints do with their keys. It is used once.
+
+The name of a pipe can be listed, so another program may connect first. It
+then fails the proof, and the window does not open: a nuisance, and no
+approval. A pipe made in the service's place cannot prove the secret either.
+Duplicating handles stays what §4 says of a program with the person's rights.
+
+It is not built. Three claims are facts about Windows that only a test there
+can show: that no other program the service starts gets the read end between
+its making and its handing over, that a program the window runs has neither
+the pipe nor the secret, and that a second client is refused. No Windows
+machine was at hand, and a path to approvals is not shipped on reasoning
+alone. So Windows makes no link: reads and proposals are served, and a
+proposal is reviewed where Tabletist itself serves.
+
+### O6 at batch 5: not done
+
+Making the service non-dumpable would keep a program of the same user from
+its memory and descriptors on Linux. It also hides `/proc/PID/exe` from that
+user, which SSH agents and password managers read to say which program asks,
+and to decide. Those that answer Tabletist today could refuse the service.
+Most distributions limit tracing to a program's own children already.

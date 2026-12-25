@@ -196,6 +196,18 @@ this batch adversarially before batch 5.
 
 Gate: whole workspace, documentation and packaging checks, final review.
 
+Built: an update waits for the service to be stopped, the setup program stops
+it first, and the packaging jobs ask each package how the service is. Not
+built: O1 and O6, for the reasons in §16 of the design. Integration (6) waits
+for the coordinator.
+
+Left to hand tests, one by one: an attached window on a real Wayland, X11 and
+macOS desktop, its place in front of others when it opens; an AppImage's
+mount once its service stopped and a window stays; what macOS asks when the
+service was started from a terminal; what logging out does on each system;
+the Windows setup program with a service running, asked and silent; the
+service in each Windows terminal's job.
+
 ## Risks
 
 | Risk | Watch for | Answer |
