@@ -645,9 +645,7 @@ not another command, not a login, not an update. `tabletist serve` runs the
 same service in the foreground, until `Ctrl+C`.
 
 `stop` ends its calls and discards the proposals nobody has approved. It
-never stops an open Tabletist. In this version a proposed change cannot be
-reviewed while the service runs: stop it, open Tabletist and propose
-again.
+never stops an open Tabletist.
 
 ### Its windows
 
@@ -657,10 +655,21 @@ service's programs and calls, and stop them. Close the window and the
 service goes on; open it again and it shows how everything is now. With
 several windows, one of them tells you of a new agent.
 
+[Proposed changes](#where-it-stands) wait in the service, also with no
+window open: `propose` and `proposal` then say on standard error how you can
+see them. Open Tabletist, and an attached window shows them to review,
+approve and reject. Nothing else can: no command approves. The service checks
+your approvals anew before it saves one, and saves it itself, so you can
+close the window. Where the window loses the service before it hears what
+came of an approval, it says that the change may have been saved: read the
+table to know.
+
 A window opens **not attached** where the service cannot open one: on
 Windows, with an option such as `--verbose`, or where the service was
 started with no display, as over SSH. It works as ever, and what you
-approve in it is served, but it does not show the service's programs.
+approve in it is served, but it does not show the service's programs or
+their proposed changes. Where the service can open no window, stop it and
+serve from Tabletist to have changes proposed.
 **Settings › Agents** says which it is, and has **Open attached window**.
 
 **Settings › Agents** also starts and stops the service. When it stops, the

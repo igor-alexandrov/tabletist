@@ -603,8 +603,20 @@ and build must be equal, so it needs no compatibility rules.
   in a snapshot whose it was to keep. So a change is told once also where
   the oldest window closes or falls behind. `Changed` has a `Files` event:
   the desktops read the settings, the connections and the record again.
-  `Review`, `Answered`, `Approve` and `Reject` and the codec for `Value` come
-  with batch 4; until then those are unknown frames, which end the link.
+- **As batch 4 built it.** `Approve` and `Reject` carry a second digest
+  beside the plan's: the *seal*, SHA-256 over the review as the link carries
+  it. The desktop makes it again from what it decoded, and shows and answers
+  a review only where the two are equal; the plan's own digest cannot be made
+  there, since a plan is not sent. The service takes an answer only with both
+  digests of a review it sent on that link, and ends the link otherwise.
+  Bytes go as hex. A second approval of a proposal whose first is not
+  answered is `NotNow`, and keeps the link.
+- **An approval is checked anew.** Before `approve_proposal` the service
+  waits for a quiet look at the files, the record and the keyring that began
+  after the frame came, and again before the session that writes is opened,
+  which may be after a wait for its turn. A whole frame is acted on also
+  where its link ends next; a part of one is not. The actor's four admissions
+  are as they were.
 - **Broken frames** end the link. The desktop says the connection to the
   service was lost, clears reviews and disables their buttons. An approval
   sent and not answered is shown as *outcome unknown here*. A new desktop
@@ -628,17 +640,27 @@ So beside a service, attached or not:
   files go in the approval's own command. They are written under
   `approvals.lock` before the record, and also where the approval is
   refused;
-- the window does not write what the files take away: the service does. It
-  sends `Lower` too, so that this holds at once and also where the file
-  could not be saved;
+- what the person takes away in the window, the window writes itself
+  (`store::lower`, which needs no base and can only take away) and says to
+  the service with `Lower`. Said to the service alone, it would be lost where
+  the parent is forged. What the person gives next waits for that write, and
+  is dropped and said where the record then holds what another changed. What
+  only the files take away, the service writes;
 - an approval that finds the anchor moved is read again and sent once more,
   only where the record approves exactly what it was made against. Else it
   is given up and said, as before;
 - `Files` has every window read the connections and the record of one
   moment, asking the person nothing. A window that is writing reads after.
 
-Two windows that save the connections within that moment can still write
-over each other's change in the file. Neither can widen what is approved.
+A save is of what changed, not of the file as the window remembers it
+(`backend/over.rs`). Under the file's own lock it compares what the window
+last knew, what it wants and what is there. Where one side changed a
+setting, or a part of a connection, that change stands. Where both did, the
+file's does and the person is told; of what programs may do it is the less of
+the two. A deleted connection stays deleted, and a file that does not read is
+not written over. So a window that has not heard yet that access was taken
+away cannot put it back by saving something else. An editor asks for no lock:
+what it writes within the moment of a save is still lost.
 
 ## 10. Updates and packaging
 
