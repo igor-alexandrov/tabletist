@@ -144,8 +144,9 @@ The program is not signed, so SmartScreen may warn about a downloaded copy.
 
 ### Uninstall
 
-Remove `/usr/local/bin/tabletist-cli`, or on Windows
-`C:\Program Files\Tabletist CLI` and its entry in the `PATH`. That leaves
+Remove `/usr/local/bin/tabletist-cli`, or on Windows the folder
+`Tabletist CLI` in Program Files (`$env:ProgramFiles`) and its entry in the
+`PATH`. That leaves
 the profiles, secrets and audit logs. To remove them too, the logs of every
 profile included, delete these folders as an administrator:
 
@@ -153,7 +154,7 @@ profile included, delete these folders as an administrator:
 | --- | --- |
 | Linux | `/etc/tabletist/standalone` and `/var/lib/tabletist/standalone` |
 | macOS | `/Library/Application Support/Tabletist/Standalone` |
-| Windows | `C:\ProgramData\Tabletist\Standalone`, the policy in it included |
+| Windows | `C:\ProgramData\Tabletist\Standalone`, on the drive Windows is on (`$env:SystemDrive`), the policy in it included |
 
 On Linux and macOS, leave the `managed.toml` in the folder above: it is
 [the app's policy too](/administrator-policy/).
@@ -434,7 +435,10 @@ Then check as the workload. `runas /user:ci cmd` opens a console of its own:
 
 To change a file, write it as `<name>.new` and run `Publish-Held` again. A
 command that starts between the two may be refused, and never reads half a
-file. For another workload, where the first one's `doctor` finds the root
+file. While a command has the old file open, as it has a snapshot it reads,
+Windows does not wait: `Move-Item` fails, the old file stays in use and
+`<name>.new` stays beside it. Run `Publish-Held` again once the command has
+ended. For another workload, where the first one's `doctor` finds the root
 in order, make its own folders under `secrets`, `snapshots` and `audit` with
 `New-Held`, and publish its profile. The shared folders stay as they are.
 
@@ -624,8 +628,9 @@ query does too: a profile is approved whole or not at all.
   administrator's folder: rollback journal, not WAL, with no `-wal`, `-shm` or
   `-journal` file beside it. It is opened read-only and never changed.
   Publish a new snapshot by writing a new file in the folder and renaming
-  it over the old one. On Windows that waits until no command has the old
-  one open, and a snapshot another program has open for writing is refused.
+  it over the old one. On Windows the rename fails while a command has the
+  old one open: [try again](#provision-on-windows) once it has ended. A
+  snapshot another program has open for writing is refused.
 - **Queries** are published queries, as in
   [Saved queries](/saved-queries/): a name, a title, the SQL,
   typed parameters, the slots that place them, and the columns the answer
