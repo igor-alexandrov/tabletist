@@ -44,6 +44,7 @@ pub mod model;
 pub mod password_command;
 pub mod paths;
 pub mod plan_view;
+pub mod programs;
 pub mod proposals;
 pub mod queries;
 pub mod recents;

@@ -4,7 +4,7 @@
 //! and Ask through the approval record, one audience at a time.
 //!
 //! Nothing here sends a description anywhere: what programs are told is
-//! worked out with the policy (`app::programs`), and checked again by the
+//! worked out with the policy (`crate::programs`), and checked again by the
 //! gateway against the catalog when it would be sent.
 
 use std::collections::HashMap;

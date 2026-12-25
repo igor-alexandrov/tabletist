@@ -3,8 +3,6 @@
 use crate::backend::attach::AttachTo;
 use crate::backend::{Backend, SessionId};
 use crate::connections::SavedConnections;
-// How an administrator's policy lowers what agents may do.
-use crate::managed::Floor as _;
 use std::collections::HashMap;
 
 use tabletist_db::{
@@ -6743,78 +6741,27 @@ impl App {
     /// Whether the agent server is on: the settings say so, that is not
     /// held, and the administrator's policy allows it.
     pub fn agents_on(&self) -> bool {
-        use crate::agents_shown::Raised;
-        self.approvals.loaded
-            && self.settings.mcp_enabled
-            && !self.agents_held.contains(&Raised::Server)
-            && self.managed.server_allowed()
+        self.programs_inputs().server_on()
     }
 
     /// What agents may do on `saved` now: its access, or what was shown
-    /// where a change made outside the app is held. A change of its masked
-    /// columns held against a shown entry that does not read leaves it Off
-    /// meanwhile: what that entry masked cannot be said, so it cannot be
-    /// kept masked.
+    /// where a change made outside the app is held
+    /// ([`crate::programs::Inputs::access`]).
     pub fn agents_access(&self, saved: &SavedConnection) -> crate::connections::AgentAccess {
-        use crate::agents_shown::Raised;
-        let masked = self
-            .agents_held
-            .iter()
-            .any(|raise| matches!(raise, Raised::Masked { id, .. } if *id == saved.id));
-        if masked && self.agents_shown.masked_of(&saved.id).unread {
-            return crate::connections::AgentAccess::Off;
-        }
-        // Another target than was approved: nothing of it until kept.
-        let moved = self
-            .agents_held
-            .iter()
-            .any(|raise| matches!(raise, Raised::Target { id } if *id == saved.id));
-        if moved || !self.approvals.loaded {
-            return crate::connections::AgentAccess::Off;
-        }
-        let held = self
-            .agents_held
-            .iter()
-            .any(|raise| matches!(raise, Raised::Access { id, .. } if *id == saved.id));
-        match held {
-            true => self.agents_shown.access_of(&saved.id),
-            false => saved.agents.access,
-        }
+        self.programs_inputs().access(saved)
     }
 
     /// The tables agents may not read on `saved` now: its own, or what was
     /// shown where a change made outside the app that hides less is held.
     pub fn agents_tables(&self, saved: &SavedConnection) -> tabletist_db::agent::Tables {
-        use crate::agents_shown::Raised;
-        let held = self
-            .agents_held
-            .iter()
-            .any(|raise| matches!(raise, Raised::Tables { id, .. } if *id == saved.id));
-        match held {
-            true => self.agents_shown.tables_of(&saved.id),
-            false => saved.agents.tables.clone(),
-        }
+        self.programs_inputs().tables(saved)
     }
 
     /// The columns agents get masked on `saved` now: its own, and where a
     /// change made outside the app that masks less is held, what was shown
-    /// with them, so that a column that change also masks is masked at
-    /// once.
+    /// with them.
     pub fn agents_masked(&self, saved: &SavedConnection) -> Vec<tabletist_db::agent::ColumnName> {
-        use crate::agents_shown::Raised;
-        let held = self
-            .agents_held
-            .iter()
-            .any(|raise| matches!(raise, Raised::Masked { id, .. } if *id == saved.id));
-        let mut masked = saved.agents.masked.clone();
-        if held {
-            for shown in self.agents_shown.masked_of(&saved.id).columns {
-                if !masked.contains(&shown) {
-                    masked.push(shown);
-                }
-            }
-        }
-        masked
+        self.programs_inputs().masked(saved)
     }
 
     /// Compares what the files let agents do with what was last shown:
@@ -6829,21 +6776,11 @@ impl App {
             return;
         }
         // What was approved, as the checks below and what is served read it.
-        self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
-        let enabled = self.settings.mcp_enabled;
-        let (raised, _) = crate::approvals::standing::compare(
-            &self.approvals.record,
-            enabled,
-            &self.connections.connections,
-            &|saved| self.approval_now(saved),
-        );
+        let standing = self.programs_files().standing(Some(&self.approvals.record));
+        self.agents_shown = standing.shown;
+        let raised = standing.held;
         // What the files lower, against the record with what is on its way.
-        let (_, lowered) = crate::approvals::standing::compare(
-            &self.pending_record(),
-            enabled,
-            &self.connections.connections,
-            &|saved| self.approval_now(saved),
-        );
+        let (_, lowered) = self.programs_files().compare(&self.pending_record());
         if !raised.is_empty() && raised != self.agents_held {
             // Which connections, and to what, is the person's to read.
             log::warn!(
@@ -7129,7 +7066,7 @@ impl App {
             return;
         }
         // What programs get, from the one place the reviews read it too
-        // (`app::programs`): the connections served for SQL, those that
+        // (`crate::programs`): the connections served for SQL, those that
         // offer published queries, and the publications in force.
         let programs = self.programs();
         self.backend.send(Command::Agents(AgentsCommand::Policy {
@@ -7138,142 +7075,6 @@ impl App {
             host_keys: self.host_keys.clone(),
             notes: programs.notes,
         }));
-    }
-
-    /// The saved connections as agents get them now, and those agents may
-    /// use, with the administrator's sources: what a change made outside
-    /// the app holds back is not given, and nothing above the
-    /// administrator's policy.
-    pub(crate) fn agents_connections(
-        &self,
-    ) -> (Vec<SavedConnection>, Vec<crate::backend::Agentable>) {
-        let home = self.dirs.home.as_deref();
-        let shown: Vec<SavedConnection> = self
-            .connections
-            .connections
-            .iter()
-            .map(|saved| {
-                let mut now = saved.clone();
-                now.agents.access = self.agents_access(saved);
-                now.agents.tables = self.agents_tables(saved);
-                now.agents.masked = self.agents_masked(saved);
-                self.managed.floor(&saved.spec, home, &mut now.agents);
-                self.within_approval(&mut now);
-                now
-            })
-            .collect();
-        let mut connections = crate::backend::agentable(&shown);
-        // A rule's tables and columns, which the checks take beside the
-        // person's; and what programs may propose, as in force (see
-        // `within_approval`), on a connection the person may write to.
-        for agentable in &mut connections {
-            agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
-            if let Some(now) = shown.iter().find(|saved| saved.id == agentable.id) {
-                agentable.writable =
-                    !(now.read_only() || self.managed.forces_read_only(&now.spec, home));
-                agentable.proposals = now.agents.proposals.clone().filter(|_| agentable.writable);
-            }
-        }
-        (shown, connections)
-    }
-
-    /// Takes `now`, what agents get of a connection, down to what the
-    /// record approves of it: its level and its limits, the least of the
-    /// two. Where its target or guards are not the approved ones, nothing.
-    fn within_approval(&self, now: &mut SavedConnection) {
-        use crate::approvals::{Asked, in_force};
-        let level = crate::approvals::standing::level_of(now.agents.access);
-        let mut asked = self.approval_now(now);
-        let asked = Asked {
-            level,
-            target: asked.target.take(),
-            sources: asked.sources,
-            limits: asked.limits,
-        };
-        let record = self.approvals.loaded.then_some(&self.approvals.record);
-        let in_force = in_force(record, &now.id.0, &asked);
-        now.agents.access = crate::approvals::standing::access_of(in_force.level);
-        now.agents.rows = in_force.limits.rows;
-        now.agents.timeout_secs =
-            u32::try_from(in_force.limits.timeout_ms / 1_000).unwrap_or(u32::MAX);
-        now.agents.proposals = self.proposals_in_force(now, in_force.level, &asked);
-    }
-
-    /// What programs may propose on `now` (already within the
-    /// administrator's limits): what the files ask and an anchored record
-    /// grants, both; nothing elsewhere.
-    fn proposals_in_force(
-        &self,
-        now: &SavedConnection,
-        level: crate::approvals::Level,
-        asked: &crate::approvals::Asked,
-    ) -> Option<crate::proposals::Proposals> {
-        self.proposable_of(now, level, asked).allowed.ok()
-    }
-
-    /// What programs may propose on `saved` as agents get it now, and
-    /// whether the files ask more than that: the held part waits for its
-    /// own confirmation.
-    pub(crate) fn proposable_now(
-        &self,
-        saved: &SavedConnection,
-    ) -> crate::approvals::ProposeInForce {
-        let (now, level, asked) = self.agents_now(saved);
-        self.proposable_of(&now, level, &asked)
-    }
-
-    /// `saved` as agents get it now, the level in force, and what it asks:
-    /// the target and the guards a proposals grant is bound to, as
-    /// [`App::proposable_now`] checks them.
-    pub(crate) fn agents_now(
-        &self,
-        saved: &SavedConnection,
-    ) -> (
-        SavedConnection,
-        crate::approvals::Level,
-        crate::approvals::Asked,
-    ) {
-        use crate::approvals::{Asked, in_force};
-        let home = self.dirs.home.as_deref();
-        let mut now = saved.clone();
-        now.agents.access = self.agents_access(saved);
-        now.agents.tables = self.agents_tables(saved);
-        now.agents.masked = self.agents_masked(saved);
-        self.managed.floor(&saved.spec, home, &mut now.agents);
-        let level = crate::approvals::standing::level_of(now.agents.access);
-        let mut asked = self.approval_now(&now);
-        let asked = Asked {
-            level,
-            target: asked.target.take(),
-            sources: asked.sources,
-            limits: asked.limits,
-        };
-        let record = self.approvals.loaded.then_some(&self.approvals.record);
-        let level = in_force(record, &now.id.0, &asked).level;
-        (now, level, asked)
-    }
-
-    fn proposable_of(
-        &self,
-        now: &SavedConnection,
-        level: crate::approvals::Level,
-        asked: &crate::approvals::Asked,
-    ) -> crate::approvals::ProposeInForce {
-        let home = self.dirs.home.as_deref();
-        let read_only = now.read_only() || self.managed.forces_read_only(&now.spec, home);
-        let propose_now = crate::approvals::ProposeNow {
-            authority: self.approvals.authority(),
-            level,
-            driver: now.spec.driver,
-            target: asked.target.as_ref(),
-            sources: &asked.sources,
-            environment: now.environment,
-            read_only,
-            administrator_forbids: self.managed.forbids_proposals(&now.spec, home),
-            asked: now.agents.proposals.as_ref(),
-        };
-        let record = self.approvals.loaded.then_some(&self.approvals.record);
-        crate::approvals::proposable(record, &now.id.0, &propose_now)
     }
 
     fn start_agents(&mut self) {
