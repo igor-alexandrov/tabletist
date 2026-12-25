@@ -53,7 +53,8 @@ audit logs stay where they are, on an upgrade and when you uninstall.
 ```sh
 TAG=vX.Y.Z                           # the release's tag
 TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
-grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | sha256sum --check &&
+awk -v name="tabletist-cli-$TAG-$TARGET.tar.gz" '$2 == name' checksums.txt |
+  sha256sum --check &&
   tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
   sudo install -m 0755 -o root -g root \
     "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/ &&
@@ -67,7 +68,8 @@ To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
 ```sh
 TAG=vX.Y.Z                           # the release's tag
 TARGET=aarch64-apple-darwin          # Apple Silicon; Intel: x86_64-apple-darwin
-grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check &&
+awk -v name="tabletist-cli-$TAG-$TARGET.tar.gz" '$2 == name' checksums.txt |
+  shasum -a 256 --check &&
   tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
   sudo mkdir -p /usr/local/bin &&
   sudo install -m 0755 -o root -g wheel \
