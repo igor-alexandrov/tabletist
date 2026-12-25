@@ -119,9 +119,11 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
     // No console window flashes up beside the app for a console program.
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let mut child = command
-        .spawn()
-        .map_err(|error| Failure::Start(error.to_string()))?;
+    let started = {
+        let _alone = tabletist_db::starting::alone();
+        command.spawn()
+    };
+    let mut child = started.map_err(|error| Failure::Start(error.to_string()))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(Failure::Start("its output could not be read".into()));
     };
