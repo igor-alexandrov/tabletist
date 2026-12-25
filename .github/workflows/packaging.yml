@@ -69,6 +69,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: packaging-release-${{ matrix.target }}
       - name: Drop DuckDB's cached sources
         shell: bash
@@ -125,6 +126,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: packaging-release-${{ matrix.target }}
       - name: Drop DuckDB's cached sources
         shell: bash
@@ -305,6 +307,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: packaging-release-${{ matrix.target }}
       - name: Drop DuckDB's cached sources
         shell: bash

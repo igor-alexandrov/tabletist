@@ -37,14 +37,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: docs/package-lock.json
+      # Split restore and save so PRs can reuse main's npm downloads.
+      - uses: actions/cache/restore@v4
+        id: npm
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-${{ runner.arch }}-npm-${{ hashFiles('docs/package-lock.json') }}
       - name: Install the site's packages
         working-directory: docs
         run: npm ci
       - name: Build and check the site
         working-directory: docs
         run: npm run check
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.npm.outputs.cache-hit != 'true'
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm.outputs.cache-primary-key }}
       - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main'
         with:
