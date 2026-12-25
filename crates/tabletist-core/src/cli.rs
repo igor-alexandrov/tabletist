@@ -128,13 +128,30 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
         Err(not) => return Outcome::Failed(unreached(not.why)),
     };
     match answer {
-        crate::endpoint::Answer::Cli { protocol, revision }
-            if protocol == wire::PROTOCOL && revision < needs(request) =>
-        {
+        crate::endpoint::Answer::Cli {
+            protocol, revision, ..
+        } if protocol == wire::PROTOCOL && revision < needs(request) => {
             return Outcome::Broke(Failed::new(
                 "app_too_old",
                 "The Tabletist that is running is older than this command, and cannot answer \
                  it. Update Tabletist, or quit it and open it again after an update.",
+            ));
+        }
+        // An app of this revision may be older than tracked calls: asked
+        // nothing, rather than the request without what the caller asked.
+        crate::endpoint::Answer::Cli {
+            protocol,
+            ref features,
+            ..
+        } if protocol == wire::PROTOCOL
+            && matches!(request, Request::Tracked(_))
+            && !features.iter().any(|name| name == wire::TRACKED_CALLS) =>
+        {
+            return Outcome::Broke(Failed::new(
+                "app_too_old",
+                "The Tabletist that is running is older than --investigation and --reference, \
+                 and was asked nothing. Update Tabletist, or quit it and open it again after \
+                 an update.",
             ));
         }
         crate::endpoint::Answer::Cli { protocol, .. } if protocol == wire::PROTOCOL => {}
@@ -262,6 +279,34 @@ mod tests {
                 }
                 false => assert!(sent, "{outcome:?}"),
             }
+        }
+    }
+
+    /// An app of this very revision that does not say it reads tracked
+    /// calls is sent nothing of one, and never the request without what
+    /// its caller asked. The same request, untracked, it is sent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_without_the_feature_is_never_sent_a_tracked_request() {
+        let read = Request::Describe {
+            connection: "Bookshop · dev".into(),
+            table: "orders".into(),
+        };
+        let tracked = Request::Tracked(wire::TrackedAsked {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+            request: Box::new(read.clone()),
+        });
+        for (request, refused) in [(tracked, true), (read, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, wire::REVISION).await;
+            let outcome = DesktopAsker { dir: at }.ask(&request).await;
+            let (_, sent) = app.await.unwrap();
+            assert_eq!(sent, !refused, "{outcome:?}");
+            let too_old =
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old");
+            assert_eq!(too_old, refused, "{outcome:?}");
         }
     }
 

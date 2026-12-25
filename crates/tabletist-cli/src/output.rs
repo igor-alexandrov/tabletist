@@ -80,6 +80,7 @@ pub fn write(
         Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
+        Response::Tracked { response, .. } => write(response, format, style, out, notes),
     }
 }
 

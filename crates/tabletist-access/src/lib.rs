@@ -30,6 +30,7 @@ pub mod requests;
 pub mod search;
 mod service;
 mod stop;
+pub mod tracked;
 pub mod wire;
 
 pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
@@ -47,3 +48,4 @@ pub use service::{
     Service, SessionGuard, SessionInfo, Transport, project,
 };
 pub use stop::{Stop, Why};
+pub use tracked::{Investigation, Reference, Tracking};

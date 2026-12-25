@@ -196,7 +196,8 @@ async fn old<G: Gateway>(
         | Request::Run(_)
         | Request::Guidance(_)
         | Request::Propose(_)
-        | Request::Proposal(_) => Err(unreadable()),
+        | Request::Proposal(_)
+        | Request::Tracked(_) => Err(unreadable()),
         // A field its client cannot send.
         Request::Search { asked, .. } if asked.descriptions => Err(unreadable()),
         _ => answer(gateway, stop, request, note, false).await,
@@ -316,7 +317,8 @@ fn within_a_message(response: Response) -> Result<Response, Refused> {
         | Response::Found { .. }
         | Response::Status { .. }
         | Response::Proposal { .. }
-        | Response::Refused { .. } => false,
+        | Response::Refused { .. }
+        | Response::Tracked { .. } => false,
     };
     if !discovery {
         return Ok(response);
@@ -532,7 +534,9 @@ async fn answer<G: Gateway>(
         | Request::Run(_)
         | Request::Guidance(_)
         | Request::Propose(_)
-        | Request::Proposal(_) => Err(unreadable()),
+        | Request::Proposal(_)
+        // The service takes it apart first.
+        | Request::Tracked(_) => Err(unreadable()),
     }
 }
 

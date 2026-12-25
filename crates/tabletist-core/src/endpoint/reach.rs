@@ -252,6 +252,8 @@ pub(crate) mod testing {
         dir: &Path,
         revision: u32,
     ) -> tokio::task::JoinHandle<(Option<u32>, bool)> {
+        // It says no feature, as an app from before there were any.
+        let features = Vec::new();
         use tokio::io::AsyncWriteExt;
         std::fs::create_dir_all(dir).unwrap();
         let key = endpoint::new_key();
@@ -278,6 +280,7 @@ pub(crate) mod testing {
             let cli = endpoint::Answer::Cli {
                 protocol: tabletist_access::wire::PROTOCOL,
                 revision,
+                features,
             };
             stream.write_all(&endpoint::line_of(&cli)).await.unwrap();
             let sent = tokio::time::timeout(
