@@ -253,3 +253,35 @@ fn no_unsigned_macos_program_is_published() {
         }
     }
 }
+
+/// No package of the standalone command line installs a command the desktop
+/// app installs: `tabletist`, `tabletist.exe` or `tabletist.com`.
+#[test]
+fn no_cli_package_installs_the_apps_commands() {
+    let formula = include_str!("../packaging/homebrew/tabletist-cli-formula.rb.in");
+    let installed: Vec<&str> = formula
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("bin.install "))
+        .collect();
+    assert_eq!(installed, ["\"tabletist-cli\""]);
+    assert!(formula.starts_with("class TabletistCli < Formula"));
+
+    let manifest = include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.installer.yaml.in");
+    let values = |key: &str| -> Vec<&str> {
+        manifest
+            .lines()
+            .filter_map(|line| {
+                line.trim_start_matches([' ', '-'])
+                    .strip_prefix(key)?
+                    .strip_prefix(": ")
+            })
+            .collect()
+    };
+    assert_eq!(values("PackageIdentifier"), ["Tabletist.TabletistCLI"]);
+    assert_eq!(values("PortableCommandAlias"), ["tabletist-cli"; 2]);
+    let programs = values("RelativeFilePath");
+    assert_eq!(programs.len(), 2);
+    for program in programs {
+        assert!(program.ends_with("\\tabletist-cli.exe"), "{program}");
+    }
+}

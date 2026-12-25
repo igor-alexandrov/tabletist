@@ -6,11 +6,16 @@ const LICENSE: &str = include_str!("../LICENSE");
 const NOTICES: &str = include_str!("../THIRD_PARTY_NOTICES.md");
 
 /// What ships `LICENSE`: the release archives, the standalone command
-/// line's archive, the Windows installer and the AUR's two packages.
+/// line's archive and its Homebrew formula, the Windows installer and the
+/// AUR's two packages.
 const PACKAGING: &[(&str, &str)] = &[
     (
         "packaging/cli/archive.sh",
         include_str!("../packaging/cli/archive.sh"),
+    ),
+    (
+        "packaging/homebrew/tabletist-cli-formula.rb.in",
+        include_str!("../packaging/homebrew/tabletist-cli-formula.rb.in"),
     ),
     (
         ".github/workflows/release.yml",
