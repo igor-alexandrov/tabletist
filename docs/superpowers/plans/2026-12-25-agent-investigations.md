@@ -10,7 +10,8 @@ the backend and sends it through the same restricted function a command
 line's request takes.
 
 **Tech stack:** Rust, serde, rusqlite, hmac and sha2 (already in core),
-egui, clap. No new dependency.
+egui, clap, and `ring`, which is in `Cargo.lock` already and becomes a direct
+dependency of core.
 
 The design is `docs/superpowers/specs/2026-12-25-agent-investigations-design.md`,
 cited as §n. Batches run in order on `phase4-5-agent-experience`, one
@@ -32,12 +33,13 @@ flock "$LOCK" env RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no
 
 `cargo` is `~/.cargo/bin/cargo`. Take the lock per command, never while
 waiting for review. Server tests use containers of this phase's own names
-and dynamic ports; a report says which suites ran and which skipped. No
-`Cargo.lock`, shared config, packaging or Redis change. No push.
+and dynamic ports; a report says which suites ran and which skipped.
+`Cargo.lock` gains one line, core's `ring`. No shared config, packaging or Redis change. No push.
 
 ## Batch 1: references, investigations, the log and the seal
 
-Gate: §12.1 (values of a referenced run) is answered.
+D8 as §7 settles it: the owner's setting is added here, its control in
+batch 3.
 
 **1.1 Names.** Create `crates/tabletist-access/src/tracked.rs`; export it in
 `lib.rs`.
@@ -127,16 +129,23 @@ and `the_schema_context_is_the_database`; `backend/agents.rs`
 
 - [ ] Tests, code, commit `Say what a read's names resolve against`.
 
-**1.5 Seal and issue.** In `tracked.rs`:
+**1.5 The owner's setting.** `mcp.keep_published_values` in core's
+`settings.rs`, a bool, `false`, read and written as `mcp.notify` is, with its
+row in `settings-file.md`. `AgentsCommand::KeepValues(bool)` tells the
+backend at the start and on a change. Test:
+`published_values_are_kept_only_once_the_owner_says_so`.
+
+**1.6 Seal and issue.** In `tracked.rs`:
 
 ```rust
 pub struct Sealed { pub replay: String, pub seal: String }
+pub struct Answered<'a> { /* private: only the service makes one */ }
 pub trait Sealer: Send + Sync {
-    /// `None` where there is no key.
-    fn seal<'a>(&'a self, entry: &'a Entry, pins: &'a Pins)
-        -> Pin<Box<dyn Future<Output = Option<Sealed>> + Send + 'a>>;
+    fn seal<'a>(&'a self, call: Answered<'a>)
+        -> Pin<Box<dyn Future<Output = Result<Sealed, Withheld>> + Send + 'a>>;
 }
 pub struct Pins { pub target: String, pub schema: String, pub asked: Asked, pub values: Option<Values> }
+pub enum Withheld { NotAsked, NotAllowed, NoKey, Cut, Target, Schema }
 pub enum Context<'a> { Ignore, Record, Expect(&'a str) }
 ```
 
@@ -148,15 +157,15 @@ Context<'_>)`, which `run_by` calls with `Ignore`; `operations::read` and
 returned the row. `record` returns whether it was written.
 
 Core: create `crates/tabletist-core/src/backend/agents/seal.rs` with
-`CallSeal { keyring, account }`, `seal` and
-`verify(&Entry) -> Result<Pins, NotSealed>`; add
+`CallSeal { keyring, account, keep_values }`, `seal` and
+`open(&Entry) -> Result<Pins, NotOpened>`; add
 `secrets::calls_account(state)`.
 
 Tests: `tests/tracked.rs` (new, access)
 `two_sessions_share_an_investigation_and_not_a_reference`,
 `a_call_that_is_not_logged_has_no_reference`,
 `a_refused_call_has_a_reference_and_is_not_replayable`,
-`a_run_s_values_are_kept_only_with_a_reference`,
+`a_run_s_values_are_offered_only_with_a_reference`,
 `a_published_run_never_logs_its_sql`,
 `cut_values_are_not_replayable`,
 `an_untracked_call_asks_the_database_nothing_more`,
@@ -164,6 +173,9 @@ Tests: `tests/tracked.rs` (new, access)
 `a_seal_holds_across_a_restart`,
 `any_changed_field_breaks_the_seal` (each field in turn, null against
 empty), `without_a_keyring_nothing_is_sealed`,
+`published_values_are_kept_encrypted_and_only_when_allowed`,
+`values_moved_to_another_call_do_not_open`,
+`turning_the_setting_off_closes_what_was_kept`,
 `the_key_is_not_the_endpoint_s`; `backend/agents.rs`
 `the_app_s_log_names_no_label_or_reference`.
 
@@ -208,7 +220,8 @@ misses that, report the figure; do not tune the fixture.
 
 ## Batch 3: finding calls in Agents
 
-Gate: the boards of §10 are approved on the design canvas.
+Existing patterns, checked headless in both looks (§10). The owner's setting
+of 1.5 gets its control in Settings › Agents here, off, in all looks.
 
 Modify `crates/tabletist-core/src/model.rs` (`AgentsLog`,
 `AgentsLogFilter::{Investigation, Reference}`, `LogShows::{Calls,
@@ -236,7 +249,7 @@ conflict tests cover the new rows.
 `crates/tabletist-core/src/backend/agents/replay.rs`:
 
 ```rust
-pub enum Unavailable { NotInLog, NotReplayable, NoAnswer, ValuesNotKept, ValuesCut, Unverified,
+pub enum Unavailable { NotInLog, NotReplayable, NoAnswer, NotAsked, NotAllowed, NoKey, ValuesCut, Unverified,
     AccessOff, ConnectionGone, NotAllowed, TargetChanged, ContextChanged, PublicationChanged }
 pub struct Replayable { /* what the tab shows: no SQL for a run */ }
 // AgentsCommand: ReplayCheck { asked, reference }, Replay { asked, reference }, CancelReplay { asked }
@@ -302,7 +315,7 @@ Tests, `src/ui/replay_tests.rs` (new):
   egui events; the grid equals the process's JSON; a mask is then added and
   a second Run shows `•••`.
 - [ ] Docs: `agents.md` (references, investigations, replay, and the
-  sentence on published values if D8 stands), `command-line.md`,
+  sentence on published values and the owner's setting), `command-line.md`,
   `sql-editor.md`, `standalone-command-line.md`, `keyboard-shortcuts.md`,
   with the hand-off example. Root-relative links, no version named.
 - [ ] `skills/tabletist/SKILL.md`: when to use a label and a reference, to

@@ -47,7 +47,7 @@ and any wire revision. Nothing here stores a result.
 | D5 | A keyed seal decides what may be replayed | The log is a file other programs can write |
 | D6 | Replay has its own tab, not an SQL editor | The ordinary Run, the kept scripts and Ask never see it |
 | D7 | Replay runs the very code a program's call runs, in the app's gateway | Current grants, masks and limits by construction |
-| D8 | `--reference` on `run` keeps the run's values in the log of calls | Needed for typed rebinding. **Changes a Phase 3 promise: needs a yes (§12)** |
+| D8 | A published run's values are kept only where the owner allowed it, and then encrypted (§7) | Keeps the Phase 3 promise by default: a program alone cannot make Tabletist keep them |
 
 ## 3. References
 
@@ -146,8 +146,8 @@ Four columns added to `calls`, each nullable:
 |---|---|
 | `reference` | `call_…` |
 | `investigation` | the label |
-| `replay` | JSON: `{"v":1, "target", "schema", "rows", "timeout_ms", "values"}` |
-| `seal` | hex HMAC-SHA256 |
+| `replay` | JSON. Sealed: `{"v":1, "target", "schema", "rows", "timeout_ms", "bindings"}`. Not replayable: `{"v":1, "withheld": code}` |
+| `seal` | hex HMAC-SHA256; null where the call cannot be replayed |
 
 with a unique partial index on `reference` and one on
 `(connection_id, investigation, id)`, both only where not null.
@@ -168,7 +168,8 @@ with a unique partial index on `reference` and one on
 - Untracked calls leave all four null.
 
 **Export** gains two columns at the end, `reference` and `investigation`.
-`replay` and `seal` are never exported.
+`replay` and `seal` are never exported, and no view of a call shows them.
+The row of a published run keeps `sql` and `params` null, as before.
 
 ## 7. Provenance
 
@@ -180,6 +181,9 @@ looks like an agent's call. Being in the log therefore proves nothing.
   apart from it. It is read quietly, and made when a tracked call first
   needs it, only where the keyring says plainly that there is none. It is
   never `mcp.key`, which command lines can read.
+- **One key per use.** What the keyring holds signs nothing itself. Three
+  keys are derived from it, by HMAC over a name each: the seal's, the
+  target pin's and the bindings'.
 - **Seal**: HMAC-SHA256 over a fixed domain string and each field with its
   length before it: reference, time, session, connection id, tool, SQL,
   values, request, result, investigation and `replay`. A null and an empty
@@ -190,11 +194,32 @@ looks like an agent's call. Being in the log therefore proves nothing.
   after opening covers it. The log keeps an HMAC of the digest, not a plain
   hash: hosts and users are guessable.
 - `tabletist-access` defines a `Sealer` trait and holds no key; core
-  implements it.
+  implements it. What it is given to seal can be made only by the service,
+  from the call it has just answered. Nothing seals a row read back from the
+  log, so the log cannot be used to have a forged row signed.
+- **A query's text and values** are in the row already. The seal covers them
+  there and copies neither.
 - **No key, or a keyring that refuses**: the call is answered and recorded,
   with a reference and `replayable: false`. After a restart, a seal that
   cannot be checked blocks replay and nothing else: the row still shows,
   filters and opens by hand.
+
+**A published run's values** (D8). By default they are kept nowhere, as
+Phase 3 promises. They are kept only when all three hold:
+
+1. the owner turned on `mcp.keep_published_values` in the desktop's settings
+   (`false` by default; its control comes in batch 3);
+2. the caller gave `--reference`;
+3. the run was authorized and ended `ok`.
+
+They are then encrypted with AES-256-GCM (`ring`, which TLS already brings)
+under the bindings' key, with a fresh random nonce. The row's other sealed
+fields are the additional data, so the text cannot be moved to another row.
+They go in `replay` alone: never plaintext, never `params` or `request`,
+and never in details, exports, history or Ask. Opening them asks the
+setting again: turned off, it also closes what was kept before, which goes
+with its row at the end of retention. A run whose values are not kept has a
+reference, is found by it, and says why it cannot be replayed.
 
 This is no boundary against a program with the person's full rights, which
 may be able to ask the keyring too. The approvals record says the same of
@@ -206,8 +231,10 @@ read now, and only when the person presses Run.
 | Call | Replay |
 |---|---|
 | `query`, tracked, ended `ok`, values whole | yes |
-| `run --reference`, ended `ok` | yes, while that exact publication is in force |
-| `run --investigation` without `--reference` | no: values not kept |
+| `run --reference`, ended `ok`, the owner keeps values | yes, while that exact publication is in force and the setting is on |
+| `run --reference`, the owner does not keep values | no: `not_allowed` |
+| `run --investigation` without `--reference` | no: `not_asked` |
+| Any, without a key in the keyring | no: `no_key` |
 | Refused, failed, timed out, cancelled, stopped | no |
 | Untracked or older calls, other tools, MCP calls | no |
 | Proposals, writes, Ask requests, replays | never |
@@ -218,9 +245,9 @@ the JSON array as it came. It is read back from its raw text: a whole number
 as `i64`, any other as `f64` with Rust's correctly rounded parser, which
 returns the number the shortest form was written from. `serde_json`'s
 default float reading does not promise that, so it is not used here. A
-decimal an agent sent as a string stays a string. For `run`, `values` holds
-the given values by name as the wire had them, and `contract::bind` binds
-them again to the same publication. Nothing is put into SQL text.
+decimal an agent sent as a string stays a string. For `run`, the decrypted
+bindings are the given values by name as the wire had them, and
+`contract::bind` binds them again to the same publication. Nothing is put into SQL text.
 
 **Schema context.** `Target` pins host, user, database, file and
 attachments, but on PostgreSQL a role's `search_path` can change on the
@@ -278,8 +305,8 @@ are copied, and it gets no entry in the SQL history. A replay that cannot be
 logged says so in the tab.
 
 **Reasons** are a closed enum, each with its own sentence: not in the log,
-not a replayable call, did not end with an answer, values not kept, values
-cut, cannot be verified, access off, connection gone, no longer allowed,
+not a replayable call, did not end with an answer, values not asked to be
+kept, values not allowed to be kept, no key, values cut, cannot be verified, access off, connection gone, no longer allowed,
 target changed, schema context changed, publication changed. A refusal from
 step 7 uses the words programs get. None quotes a value or a database.
 
@@ -335,9 +362,13 @@ their own (`RunReplay`, `CancelReplay`), so Run statement never reaches it.
 On macOS, Windows and Linux the controls are reached by Tab and by the
 menus' usual path. Focus lands on the tab's heading, not on Run.
 
-The boards for the switch, the details and the replay tab must go on the
-design canvas in both looks before batch 3. The canvas is Igor's and outside
-this worktree: nothing was drawn in this batch.
+**The owner's setting** stands with the log's other settings in Settings ›
+Agents, off, and says that values are kept encrypted for as long as the log
+keeps the call.
+
+The controls follow the patterns the Agents tab and the grids already have,
+in both looks, and are checked by headless tests in this worktree. No canvas
+is needed for this phase.
 
 ## 11. Command line
 
@@ -376,16 +407,11 @@ refused with `not_in_standalone` before the profile is read: standalone has
 its own audit, which the desktop does not read or import. Help, completions
 and docs say so.
 
-## 12. For the architect
+## 12. Settled in review
 
-1. **D8 needs a yes.** Phase 3 §13 and `/agents` say a published run's
-   values are never logged. The brief asks for replay with original typed
-   bindings and shows `run … --reference`. I propose keeping the values only
-   when `--reference` is given, only in the log of calls, for its retention,
-   shown in the call's details and stated in the docs. The program chooses
-   this, not the person. If that is not wanted, `run` stays findable but not
-   replayable: `values` is left out and one eligibility row changes.
-2. **Design boards** before batch 3 (§10).
+1. **D8**: the owner's opt-in, `--reference` and a successful authorized run
+   together, encrypted, as §7 says. The Phase 3 promise holds by default.
+2. **No design canvas gate**: existing patterns and headless checks (§10).
 3. **Integration.** `Response`, `Request`, `Answer::Cli` and `Listed` gain
    members and `Session` gains `schema_context`. 5.1 will touch the same
    types; both changes are additive. 5.1 must answer "none" for Redis. No
@@ -397,5 +423,7 @@ and docs say so.
 - The target pin covers how a server is reached, not that the same server
   answers there.
 - Without a keyring there is no replay.
+- Turning the setting off closes kept values; it does not rewrite the log.
+  The ciphertext goes with its row.
 - A label is what the caller typed. The docs ask agents to put no customer
   data in it; Tabletist cannot check that.
