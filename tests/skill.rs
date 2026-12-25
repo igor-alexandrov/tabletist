@@ -420,6 +420,96 @@ fn every_standalone_example_names_a_profile() {
     assert!(standalone >= 12, "{standalone}");
 }
 
+/// The page's Windows examples run the program by its path, which has a
+/// space: what follows it parses, and names a profile, as anywhere else.
+#[test]
+fn every_windows_example_parses() {
+    let page = PAGES[4].1;
+    let mut read = 0;
+    for line in page.lines() {
+        let Some((_, arguments)) = line.split_once("tabletist-cli.exe\" ") else {
+            continue;
+        };
+        let arguments = arguments.trim_end_matches('`');
+        parses(&format!("tabletist-cli {arguments}"))
+            .unwrap_or_else(|error| panic!("{line}: {error}"));
+        assert!(
+            arguments == "--version" || arguments.starts_with("--profile ci "),
+            "{line}"
+        );
+        read += 1;
+    }
+    assert!(read >= 3, "{read}");
+}
+
+/// The page's Windows recipe makes each folder with `New-Held`, which takes
+/// no name that is there, and lays everything out in one block, so that
+/// nothing after a refused folder runs. The native tests run both.
+#[test]
+fn the_windows_recipe_takes_over_no_folder() {
+    let blocks: Vec<&str> = PAGES[4]
+        .1
+        .split("```powershell\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect();
+    let one = |marker: &str| {
+        let found: Vec<&&str> = blocks.iter().filter(|b| b.contains(marker)).collect();
+        assert_eq!(found.len(), 1, "{marker}");
+        *found[0]
+    };
+    let helper = one("function New-Held");
+    assert!(helper.contains("CreateDirectoryW(folder, ref security)"));
+    assert!(helper.contains("$code -eq 183") && helper.contains("$code -ne 0"));
+    let layout = one("New-Held $top $users");
+    assert!(layout.starts_with("& {\n") && layout.ends_with("\n}\n"));
+    assert!(layout.contains("$ErrorActionPreference = 'Stop'"));
+    for text in [helper, layout] {
+        for loose in [
+            "Test-Path",
+            "New-Item",
+            "mkdir",
+            "]::CreateDirectory",
+            "Remove-Item",
+        ] {
+            assert!(!text.contains(loose), "{loose}");
+        }
+    }
+}
+
+/// The page and the skill name each system's fixed places, this one's as
+/// the program has them.
+#[test]
+fn the_places_are_said_for_every_system() {
+    let page = PAGES[4].1;
+    for place in [
+        "/etc/tabletist/standalone",
+        "/etc/tabletist/managed.toml",
+        "/var/lib/tabletist/standalone/audit",
+        "/Library/Application Support/Tabletist/Standalone",
+        "/Library/Application Support/Tabletist/managed.toml",
+        "C:\\ProgramData\\Tabletist\\Standalone",
+    ] {
+        assert!(page.contains(place), "the page: {place}");
+    }
+    for folder in [
+        "/etc/tabletist/",
+        "/var/lib/tabletist/",
+        "/Library/Application Support/Tabletist/",
+        "C:\\ProgramData\\Tabletist\\",
+    ] {
+        assert!(flat(SKILL).contains(folder), "the skill: {folder}");
+    }
+    // The program's help names this system's root.
+    let help = tabletist_cli::standalone::after_help();
+    let roots = [
+        "/etc/tabletist/standalone",
+        "/Library/Application Support/Tabletist/Standalone",
+        "\\ProgramData\\Tabletist\\Standalone",
+    ];
+    assert!(roots.iter().any(|root| help.contains(root)), "{help}");
+}
+
 /// The website's example profile serves `shop` published: its queries
 /// alone. No standalone example asks it for SQL of its own or its
 /// catalogue, which would be refused with `operations_only`.
@@ -467,6 +557,7 @@ fn the_skill_uses_a_profile_only_as_provisioned() {
         "Tabletist not running",
         "Treat a profile's refusal as final",
         "Never read, copy or edit a profile, a password file",
+        "Never run it with `sudo` or elevated to get past a refusal",
         "not_in_standalone",
         "chose it for this task and told you the profile's name",
         "`doctor` included",
