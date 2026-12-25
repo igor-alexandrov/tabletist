@@ -1,7 +1,7 @@
 # Phase 4.2 plan: a local background service
 
 The design is `docs/superpowers/specs/2026-12-25-background-service-design.md`;
-its sections are cited as §n and its open decisions as On. Batches run in
+its sections are cited as §n and its decisions as On. Batches run in
 order, in local linear commits on `phase4-2-background-service`. Each commit
 passes the checks. Each batch ends at a Codex review gate before the next
 starts. Nothing is pushed.
@@ -18,9 +18,10 @@ flock /tmp/tabletist-parallel.oruImNf6/build.lock \
 RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
 ```
 
-The lock is held for one build at a time and never while waiting. Focused
-tests come first. Server suites run where a phase-specific or already
-running test server answers, and each report says which were skipped.
+The lock is held for each full build by itself and never while waiting.
+Focused tests come first. Server suites run only against servers started for
+this phase, with their own names and ports, never one that is already
+running. Each report says which were skipped.
 `assets/i18n/update.sh --check` where a desktop string changes, `cd docs &&
 npm run check` where a page changes.
 
@@ -33,8 +34,8 @@ lint is weakened; matches over `Driver` and `Dialect` stay exhaustive.
 ```
 batch 0 design ──▶ 1 seams ──▶ 2 service, CLI reads ──▶ 3 desktop attached
                                                              │
-                     O1, O2 settled before 2 and 3           ▼
-                     O5 boards approved before 3      4 proposal review
+                                                             ▼
+                                                      4 proposal review
                                                              │
                                                              ▼
                                               5 native, docs, integration
@@ -52,23 +53,27 @@ behaves exactly as before.
    code: levels, managed ceilings, held raises, changed targets and guards,
    hidden and masked, limits, publications, descriptions, session-only,
    withdrawn. Committed before anything moves.
-2. **`programs::derive`** in `tabletist-core` (§7). Move the logic of
+2. **`programs`** in `tabletist-core` (§7). Move the logic of
    `agents_connections`, `within_approval`, `proposable_of`,
    `App::programs` and `operations_on`. `App` builds `Inputs` and keeps
-   what it shows. The golden tests now call `derive`.
-3. **`ownership::Owner`** holds `mcp.lock`. `listen_locked` borrows it
-   instead of owning it. The embedded desktop keeps taking it when it starts
+   what it shows. The golden tests run unchanged, and once more over a
+   record loaded with no window.
+3. **`ownership::Owner`** holds `mcp.lock`. What listens shares it
+   instead of owning the file. The embedded desktop keeps taking it when it starts
    serving and dropping it when it stops, so that a second desktop can still
    take over as it can today.
-4. **Quiet anchor.** `store::load` takes how the keyring may be asked. The
-   window keeps the asking kind. A fixture keyring counts prompts.
-5. **`Lowering`** (O2): a type made only by checking an edit against the
-   entry it narrows. Property tests: applying any `Lowering` never raises a
-   level, limit or publication, or unhides or unmasks anything.
+4. **Quiet anchor.** `KeyringAnchor` says who is there to answer the
+   keyring, for reads and writes. The window keeps the asking kind. A
+   fixture keyring counts prompts.
+5. **`Lowering`** (O2), `store::lower` and the durable denials (§7), used by
+   nobody yet. Tests over every kind of record: no `Lowering` raises a level,
+   limit or publication, or unhides or unmasks anything; each step of the
+   write that fails stays denied at the next start.
 6. **Event sink.** `Agents` reports through a trait, with the window's
    outbox as one implementation.
 
-Commits: golden tests; `derive`; `Owner`; quiet anchor; `Lowering`; sink.
+Commits: golden tests; `programs`; `Owner`; sink; quiet anchor;
+`Lowering`; documents.
 
 Gate: all present tests pass unchanged, the golden tests pass before and
 after the move, no new module names a window crate.
@@ -81,7 +86,9 @@ Goal: `serve`, `service start | status | stop`, and reads with no window.
    bounds. `ShowDesktop` answers `review_unavailable` for now.
 2. **`service`**: takes `Owner`, derives the policy, opens the control
    endpoint, then the data endpoint. Serving, paused and stopping as in §6.
-3. **Freshness** (§7): watches, fingerprints, `withdrawn`, lowering writes.
+3. **Freshness** (§7): watches, fingerprints, lowering writes with their
+   denials, and the record verified quietly for every request, on pooled
+   sessions too, and every two seconds while anything is in flight.
 4. **Commands**: `Sub::Serve` and `Sub::Service` in `tabletist-cli`,
    refused in standalone; dispatch before any window, updater or logger
    side effect it does not need; exit codes, JSON, help and completions.
@@ -104,7 +111,8 @@ its suites are unaffected.
 
 ## Batch 3: the desktop attached
 
-Before code: O1 settled, and the boards of O5 approved in both looks.
+Before code on Windows: a safe way to seal standard input found (O1), or
+review left unavailable there. No boards (O5).
 
 1. **`link`** (§9): frames, lossless values, sequence numbers, spawn,
    sealing of standard input, build equality. Per-platform code apart, each
@@ -161,7 +169,7 @@ this batch adversarially before batch 5.
    authorized; until then they are reported as not run.
 2. Updates (§10): stopping before an update, mismatch, replaced executable,
    the installer with a service running.
-3. O6, for the service alone, or a note why not.
+3. O6, optional, for the service alone, or a note why not.
 4. Documents: the agents page (what the service is, the limits of §4, no
    display, logout), command reference, `SKILL.md` (never start or stop a
    service to get around a refusal), README where it says what must run.
@@ -180,13 +188,13 @@ Gate: whole workspace, documentation and packaging checks, final review.
 |---|---|---|
 | Moving the derivation changes a grant | golden tests | tests first, in their own commit |
 | The macOS spawn lock misses a spawn in a dependency | native grandchild test | no approvals on macOS until it passes |
-| Windows sealing not accepted | O1 | reads and proposals only there |
-| Keyring reads prompt though asked quietly | fixture counter, hand test on macOS | paused, never retried on a timer |
+| No safe way to seal standard input on Windows | O1 | reads and proposals only there |
+| Keyring reads prompt though asked quietly | fixture counter, hand test on macOS | paused; that platform is not shipped until it is quiet |
+| Verifying for every request is slow on some keyring | timing in batch 2, per platform | requests that arrive together share a check; never a longer-lived answer |
 | Process tests are flaky | repeated runs | wait for states with deadlines, never sleep for luck |
 | Conflicts in `src/app.rs` and `commands.rs` | siblings' branches | small commits, integrate last |
 
-## Not decided here
+## Decided at the review
 
-O1 to O7 of the design wait for the reviewer. O1 and O2 change code in
-batches 3 and 1. O3, O4 and O7 change words and one branch each. O5 blocks
-only the interface part of batch 3. O6 can wait until batch 5.
+O1 to O7 are settled as §16 of the design has them. O2 is built in batch 1
+and used in batch 2. O1 can still leave Windows without review.

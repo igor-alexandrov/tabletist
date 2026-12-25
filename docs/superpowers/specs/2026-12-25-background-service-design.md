@@ -23,8 +23,9 @@ Out of scope: a remote API, TCP, a system-wide daemon, installation, login
 autostart, a CLI command that starts the service by itself, proposals that
 outlive the service, unattended writes, new MCP capabilities.
 
-Status: design for review. Nothing here is built. Statements about the
-present code were read at 635505df. Statements marked *to prove* are
+Status: reviewed; the decisions of §16 are taken. Batch 1 builds the parts
+in the core that the service needs, and no service yet. Statements about the
+code before it were read at 635505df. Statements marked *to prove* are
 platform behaviour the design relies on and no test has shown yet.
 
 ## 1. What exists
@@ -102,6 +103,7 @@ platform behaviour the design relies on and no test has shown yet.
 | A person's database sessions, edits, scripts | the desktop process | the service never sees them |
 | Proposals and their execution | the service's `Actor` | desktops ask, over the link |
 | `approvals.json` and anchor | desktops (any edit), service (lowering only) | both by the existing lock and compare-and-swap |
+| `approvals_denied.json` | the service adds to it; whoever writes the anchored record that holds it all removes it | every reader takes it off the record (§7) |
 | The log of calls | the service writes and prunes | desktops read pages through the link |
 
 ### Dependency graph
@@ -240,11 +242,12 @@ refusal; that is guidance, not a control.
 |---|---|---|---|
 | Link | `UnixStream::pair` | `UnixStream::pair` | two anonymous pipes, as standard input and output |
 | Handing over | `Stdio::from(OwnedFd)`, safe | the same | `Stdio::from`, safe |
-| Taking standard input away | `rustix::stdio::dup2_stdin`, safe | the same | needs `SetStdHandle` and closing the old handle: **unsafe**, see O1 |
+| Taking standard input away | `rustix::stdio::dup2_stdin`, safe | the same | needs `SetStdHandle` and closing the old handle: only through a safe dependency, see O1 |
 | Other spawns meanwhile | close-on-exec is set atomically | not atomic in std (*to prove*): pair and spawn happen under one lock taken by every spawn of the service | std spawns under its own lock (*to prove*) |
 | If any of it cannot be established | no link, no approvals, the reason in status and the desktop | same | same |
 
-Every platform starts closed: a link counts as an approver only after the
+The private child is accepted as a design, subject to this proof. Every
+platform starts closed: a link counts as an approver only after the
 child reports that its standard input was replaced. A platform whose native
 test does not pass ships with review unavailable and says so.
 
@@ -341,62 +344,108 @@ back.
 
 ## 7. Policy, approvals and freshness
 
-`programs::derive` is a pure function moved out of the window's crate:
+`programs` is the derivation moved out of the window's crate. It reads,
+asks and writes nothing: it is given what was read.
 
 ```rust
-pub struct Inputs<'a> {
-    pub settings: &'a Settings,
-    pub connections: &'a [Connection],
+pub struct Files<'a> {              // what the files and the policy say
+    pub enabled: bool,
+    pub connections: &'a [SavedConnection],
     pub managed: &'a Managed,
-    pub library: &'a Library,
-    pub descriptions: &'a Descriptions,
-    pub approved: Approved<'a>,        // verified record, or a session's own, or none
-    pub withdrawn: &'a Withdrawn,      // lowered here and not yet in the record
-    pub now: SystemTime,
+    pub home: Option<&'a Path>,
+    pub descriptions: Option<&'a Descriptions>,
 }
-pub fn derive(inputs: &Inputs<'_>) -> Derived; // policy, held raises, lowering edits
+pub struct Approvals<'a> {          // what the person approved
+    pub record: Option<&'a Record>,
+    pub authority: Authority,
+}
+pub struct Inputs<'a> {             // both, and what is held between them
+    pub files: Files<'a>,
+    pub approvals: Approvals<'a>,
+    pub held: &'a [Raised],
+    pub shown: &'a Shown,
+}
 ```
 
-The window and the service call the same function. Session-only approvals can
-only be given by the window: the service's `Approved` has no way to be made
-from anything but a verified record.
+The window and the service call the same functions. Session-only approvals
+can only be given by the window: the service makes its `Approvals` with
+`Approvals::verified`, from a record just loaded, which has no way to say
+"this session".
 
-**The service reads again** when a watched file changes, when a desktop
-says "look again", and when a cheap fingerprint of the inputs differs. The
-fingerprint is compared before each session is accepted and each second
-while any session, call or proposal is open. A lowering made outside
-therefore reaches calls in flight within about a second plus the database's
-time to cancel. One made in an attached desktop is applied before its
-record is written.
+**The service reads the files again** when a watched file changes, when a
+desktop says "look again", and when a cheap fingerprint of the inputs
+differs. A lowering made outside reaches calls in flight within about a
+second plus the database's time to cancel. One made in an attached desktop
+is applied before its record is written.
+
+**The service verifies the record again** against the keyring, whether or
+not a file changed. A keyring that was locked or lost changes no file, so
+the fingerprint alone would go on serving:
+
+- before each request is let through, also on a session that is open or
+  pooled. A request counts only on a check that *began* after it arrived;
+  requests that arrive together share one;
+- once every two seconds while a call, a session's transaction or a proposal
+  is open, so that what is in flight ends too;
+- before a proposal's write, with the actor's other admissions.
+
+A check has two seconds. One that fails, or does not answer, refuses the
+requests that wait for it and pauses the service, which ends every call and
+session. Every check reads quietly (`Asking::Nobody`): where the keyring
+would ask the person, it is an error, and nothing is shown.
 
 **What each finding does:**
 
 | Finding | Effect |
 |---|---|
 | Access off, managed policy forbids or cannot be read | paused |
-| Record or anchor cannot be verified, keyring lost or locked after start, **once a re-read is needed** | paused |
+| Record or anchor cannot be verified, keyring lost or locked after start | paused, at the next request or check |
 | Record being written (its lock is held) | waits at most 2 s, then paused |
 | Connection removed, target or guards changed, limits raised | that connection is off or held, calls ended |
 | Publication withdrawn | its calls end |
 | Record moved forward by a desktop and verifies | new policy, no restart |
 
-The keyring is read quietly: a read that would prompt is a refusal. A paused
-service tries again when an input changes, or when a desktop asks, not on a
-timer that could prompt in a loop.
+A paused service tries again when an input changes, when a desktop asks, or
+when a request arrives, at most once a second. None of these can prompt.
 
-**No resurrection.** A lowering goes first into `withdrawn`, in memory. It
-leaves there only when a verified record itself shows it. A desktop with an
-older record in hand cannot undo it: its write fails with `Moved`.
+**Lowering writes (O2).** When the files lower access while no desktop runs,
+the service lowers the record. Otherwise a program could edit access off and
+on again and have it back. `Edit::Grant` may be emitted today to narrow
+guards or limits, and replaces the whole entry, so the service's writer
+takes a type of its own. Each `Lowering` is the least of itself and what it
+meets: a level no higher than, limits no more than, guards that hide at
+least. Where two lists of tables cannot be put together, the connection is
+off.
 
-**Lowering writes.** When the files lower access while no desktop runs, the
-service lowers the record, by the existing lock and compare-and-swap.
-Otherwise a program could edit access off and on again and have it back.
-`Edit::Grant` may be emitted today to narrow guards or limits, and does not
-count as lowering. The service's writer therefore takes a type of its own,
-`Lowering`, which can only be made from an edit checked against the entry it
-narrows. A write that does not last leaves the withdrawal in memory and is
-shown in status. A service then restarted has the record's older grant, and
-the files, which still say lower, hold it down.
+`store::lower` runs under `approvals.lock` and takes **no base from its
+caller**. It reads and verifies the record as it is on disk at that moment,
+takes the lowerings off, checks that the result gives nothing the locked
+record did not, and writes by the present compare-and-swap. So it cannot
+bring back an older record, and a grant a desktop made meanwhile for another
+connection stays. A desktop with an older record in hand fails with `Moved`.
+
+**No resurrection after a restart.** The write can fail while the keyring is
+locked. If the files are then put back and the service restarted, the record
+would still grant what was taken away. So a lowering is written to
+`approvals_denied.json`, beside the record, *before* the record is tried:
+
+1. Every load, the desktop's too, takes the denials off the verified record.
+2. They are removed only once an anchored record holds them all, or when the
+   person approves a record that was read with them. An approval made
+   without having read them fails with `Moved`.
+3. A file of denials that does not read, or is of a newer version, approves
+   nothing until the person approves again.
+4. Where the disk takes no new bytes either, the record itself is moved into
+   their place, which is the case of 3.
+5. Where even that fails, `Kept::Nowhere` says so: the service serves
+   nothing, says so in status, and tries again while it lives.
+
+Without the file, which is every installation until a service lowers
+something, all of this is as before. The file can only deny, so it needs no
+anchor. Its limits: a program with the person's rights can delete it while
+the keyring is locked, as it can the process (§4), a Tabletist older than
+this phase does not read it, and after 5 a restart has nothing to go by but
+the files.
 
 **Secrets.** Database passwords come from the keyring, quietly, or from the
 connection's command. Connections that ask for a password or wait on an
@@ -541,6 +590,8 @@ inbox keep one model.
 | Case | Programs | Approvals |
 |---|---|---|
 | No verified record, locked keyring | nothing served | none |
+| Keyring lost while serving, no file changed | nothing served from the next request, calls in flight ended at the next check | none |
+| Denials that do not read | nothing served | none |
 | Managed policy unreadable | nothing served | none |
 | Link not sealed, or platform not proven | served | unavailable, said in status and desktop |
 | No display for the service | served | unavailable until it is started from a desktop session |
@@ -578,8 +629,8 @@ available, and **Stop service**. For one without: **Start service**, off by
 default and never pressed for them. An unattached window says so. Texts are
 translated like all others, and every control has its AccessKit name.
 
-New interface is drawn on the design canvas in both looks and approved
-before batch 3 writes it (O5).
+The interface uses controls the app already has, in both looks. No boards
+are drawn for it (O5).
 
 ## 14. Test strategy
 
@@ -598,7 +649,7 @@ deadline; a guard ends only the children the test spawned.
 | Lifecycle | Real processes: cold start with no display variables, repeated start, 20 simultaneous starts with one owner, survival after the launching terminal goes, stop with nothing left, kill and restart over stale files, incompatible owner left alone, embedded owner left alone |
 | Reads | Two commands share one database session; cancellation reaches the server; Published only, hidden, masked, pinned, ceilings, all through the present suites run against the service |
 | Refusal to start | Access off, managed forbids, no record, tampered record, locked keyring, each with its code and with no prompt asked of the fixture |
-| Freshness | Outside lowering ends a running call; off and on again stays held; restart after a lowering; stale desktop write is `Moved`; keyring lost |
+| Freshness | Outside lowering ends a running call; off and on again stays held; restart after a lowering; stale desktop write is `Moved`; keyring lost with no file changed, for a new session, a pooled one and a call in flight; lowering refused by the keyring, restart, files put back: still denied |
 | Authority | A crafted client sends every link message to both endpoints and none is taken; forged parent; hidden flag alone; grandchild finds no descriptor; `/proc/PID/fd` cannot be opened; approve without a review, with another digest, from another link |
 | Proposals | Submitted detached, approved once; two desktops approve together; link cut before, inside and after the frame; stop before and during commit; lost acknowledgement; expiry and revocation with no desktop |
 | Activity | One log row per call with 0, 1 and 3 desktops; slow desktop gets a snapshot; one notification |
@@ -621,14 +672,14 @@ Windows jobs in each terminal) is listed one by one in the final report.
 
 4.2 is integrated last, onto the other three.
 
-## 16. Open decisions
+## 16. Decisions of the review
 
-| # | Question | Recommendation |
+| # | Question | Decided |
 |---|---|---|
-| O1 | Windows needs one unsafe function to take the link out of the standard handles | A crate of a few lines, allowed unsafe like `tabletist-appkit`, tested natively. Without it, Windows ships with no attached desktop, reads and proposals only |
-| O2 | May the service write the record to lower it? | Yes, with the `Lowering` type. Without it, access turned off and on again outside comes back without review |
-| O3 | Start when the record is unverified: refuse, or start paused? | Refuse. The person is at the terminal and can act |
+| O1 | Windows needs an unsafe function to take the link out of the standard handles | A safe dependency, or a safe way around it, consistent with `AGENTS.md`. No new exemption for unsafe code. If neither is found, review is unavailable on Windows, and reads and proposals are served |
+| O2 | May the service write the record to lower it? | Yes, lowering only, against the record as it is under the lock, by compare-and-swap. Nothing widens and nothing stale comes back (§7) |
+| O3 | Start when the record is unverified | Refuse |
 | O4 | After the service stops, may an attached desktop serve? | Only by an explicit button |
-| O5 | Canvas boards before batch 3 | Yes, both looks: service state, paused, unattached, review lost, update question |
-| O6 | Make the service non-dumpable on Linux | Try in batch 5 for the service alone. It must not be inherited by desktops, whose portals may need it |
-| O7 | Should a service without a display refuse to start? | No: warn. Reads are its main use |
+| O5 | Canvas boards | None, and no external work in this phase. The interface keeps to controls the app has |
+| O6 | Make the service non-dumpable on Linux | Optional, batch 5, for the service alone. It must not be inherited by desktops, whose portals may need it |
+| O7 | Should a service without a display refuse to start? | No: it warns |
