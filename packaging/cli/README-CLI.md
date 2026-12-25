@@ -114,8 +114,7 @@ Otherwise write its path in quotes, as it has a space: in PowerShell
 `& "$env:ProgramFiles\Tabletist CLI\tabletist-cli.exe" --profile ci doctor`,
 in `cmd` the same without the `&` and with `%ProgramFiles%`.
 
-To uninstall, remove `C:\Program Files\Tabletist CLI` and that entry of the
-PATH.
+To uninstall, remove that folder of Program Files and its entry of the PATH.
 
 ## Use
 
