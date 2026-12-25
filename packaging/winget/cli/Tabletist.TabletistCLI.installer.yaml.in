@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: Tabletist.TabletistCLI
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+UpgradeBehavior: install
+Commands:
+- tabletist-cli
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/igor-alexandrov/tabletist/releases/download/v@VERSION@/tabletist-cli-v@VERSION@-x86_64-pc-windows-msvc.zip
+  InstallerSha256: @X64_SHA256@
+  NestedInstallerFiles:
+  - RelativeFilePath: tabletist-cli-v@VERSION@-x86_64-pc-windows-msvc\tabletist-cli.exe
+    PortableCommandAlias: tabletist-cli
+- Architecture: arm64
+  InstallerUrl: https://github.com/igor-alexandrov/tabletist/releases/download/v@VERSION@/tabletist-cli-v@VERSION@-aarch64-pc-windows-msvc.zip
+  InstallerSha256: @ARM64_SHA256@
+  NestedInstallerFiles:
+  - RelativeFilePath: tabletist-cli-v@VERSION@-aarch64-pc-windows-msvc\tabletist-cli.exe
+    PortableCommandAlias: tabletist-cli
+ManifestType: installer
+ManifestVersion: 1.28.0

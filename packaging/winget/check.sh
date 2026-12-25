@@ -2,7 +2,7 @@
 # Check rendered winget manifests for the mistakes we can make here, before
 # winget-pkgs' validation sees them:
 #
-#   packaging/winget/check.sh <manifest-dir>
+#   packaging/winget/check.sh <manifest-dir> [identifier] [files-dir]
 #
 # - each file is valid against winget's JSON schema 1.28.0, pinned at a
 #   microsoft/winget-cli commit (check-jsonschema, pinned, in a throwaway
@@ -10,11 +10,14 @@
 # - no @PLACEHOLDER@ is left;
 # - the three agree on the identifier and version;
 # - each InstallerUrl downloads, and its SHA-256 is the manifest's.
+# [identifier] is Tabletist.Tabletist unless given. With [files-dir], a file
+# is looked for there instead of downloaded: a package no release has yet.
 # Needs python3, curl and sha256sum.
 set -euo pipefail
 
 dir="$1"
-id=Tabletist.Tabletist
+id="${2:-Tabletist.Tabletist}"
+files="${3:-}"
 schemas=https://raw.githubusercontent.com/microsoft/winget-cli/dafe5e7795c6b36e2a8cea86aa9fddec898df795/schemas/JSON/manifests/v1.28.0
 checker_version=0.39.0
 
@@ -59,7 +62,19 @@ paste -d' ' \
   <(sed -n 's/^  InstallerSha256: //p' "$dir/$id.installer.yaml") |
 while read -r url sha256; do
   [ -n "$sha256" ] || { echo "no InstallerSha256 for $url" >&2; exit 1; }
-  curl --fail --location --retry 3 --silent --show-error "$url" --output "$work/installer.exe"
-  echo "${sha256,,}  $work/installer.exe" | sha256sum --check --strict --quiet
+  if [ -n "$files" ]; then
+    cp "$files/${url##*/}" "$work/installer"
+  else
+    curl --fail --location --retry 3 --silent --show-error "$url" --output "$work/installer"
+  fi
+  echo "${sha256,,}  $work/installer" | sha256sum --check --strict --quiet
   echo "$url: SHA-256 matches"
+  # A portable program is found in its zip by the path the manifest gives.
+  if [[ "$url" == *.zip ]]; then
+    name="$(basename "$url" .zip)"
+    nested="$(sed -n "s/^  - RelativeFilePath: \($name\\\\.*\)/\1/p" "$dir/$id.installer.yaml" | tr '\\' /)"
+    python3 -m zipfile --list "$work/installer" | grep -F "$nested " >/dev/null ||
+      { echo "no ${nested:-program of $name} in $url" >&2; exit 1; }
+    echo "$url: holds $nested"
+  fi
 done
