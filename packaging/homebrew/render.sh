@@ -28,6 +28,9 @@ sum() {
   printf '%s' "$found"
 }
 
+# sed would read these three in what it puts in: `&` is the text it found,
+# `\` takes the next character as it is, and `|` ends it.
+base="$(printf '%s' "$base" | sed 's/[\\&|]/\\&/g')"
 fill=(-e "s/@VERSION@/${version}/g" -e "s|@BASE@|${base}|g")
 # `ask PLACEHOLDER FILE`: only a template that has it needs the file.
 ask() {
