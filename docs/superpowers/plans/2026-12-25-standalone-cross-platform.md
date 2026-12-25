@@ -107,6 +107,25 @@ tests and the CI job.
 Gate: Linux green; macOS type-checked. Uncertainties 1 and 2 stay open until
 the CI job has run.
 
+### Batch 2 as built
+
+- The fixed places are in `standalone/place.rs`, one set a system.
+- Besides its groups, the walk asks at every folder whether the process may
+  write it (`faccessat` with `AT_EACCESS`): the kernel lists sixteen groups
+  at most, and this counts them all.
+- An audit file's own ACL is not read, since only a path could read it. The
+  workload may add an entry to its own log and let someone in; nobody else
+  can, and nothing made there starts with one.
+- `tests/standalone_native.rs` runs as the runner's user and starts each
+  program with `sudo -u` as the ordinary one, not as that user itself: most
+  tests change root's files between two commands. It lays the real root out
+  anew for each test, and only where the script left its mark.
+- The transcript is shared (`tests/standalone/transcript.rs`). A publication's
+  token binds its snapshot's path, so tokens are set aside on macOS and
+  nothing else is.
+- Hard links are refused for the audit log alone, as on Linux.
+- The native job runs clippy too: the quality job compiles no macOS code.
+
 ## Batch 3: Windows
 
 Goal: as batch 2, for Windows, with the policy required.

@@ -204,6 +204,37 @@ jobs:
         env:
           TABLETIST_STANDALONE_REQUIRED: "1"
 
+  # Standalone mode as it is installed on macOS, on Apple silicon and on
+  # Intel: the real root under /Library/Application Support, held by root,
+  # and both programs run as an ordinary user the script makes. The trust
+  # checks of the runtime crate run there too, against access control lists
+  # and a volume of their own: on Intel, only here. Nothing is skipped.
+  standalone-macos:
+    name: standalone (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
+      # and marks them complete with an empty file, which a restored cache
+      # can come without: the build script then cannot unpack them again.
+      - name: Drop DuckDB's cached sources
+        run: rm -rf target/duckdb-sources
+      - run: cargo test --locked -p tabletist-runtime --no-fail-fast
+      # The quality job's clippy runs on Linux, which compiles none of this.
+      - run: cargo clippy --locked -p tabletist-runtime -p tabletist-cli --all-targets -- -D warnings
+      - run: packaging/ci/standalone-macos.sh
+        env:
+          TABLETIST_STANDALONE_DISPOSABLE: "1"
+
   integration-build:
     name: Build Linux integration tests
     runs-on: ubuntu-latest
