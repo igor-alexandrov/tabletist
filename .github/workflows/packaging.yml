@@ -55,24 +55,50 @@ jobs:
             docker.io/library/debian:stable-slim \
             bash /smoke/smoke.sh /dist/tabletist-cli-v0.0.0-dev-${{ matrix.target }}.tar.gz
 
+  macos-build:
+    name: macOS binary (${{ matrix.target }})
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: packaging-release-${{ matrix.target }}
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf "target/${{ matrix.target }}/duckdb-sources"
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/tabletist
+          if-no-files-found: error
+          retention-days: 15
+
   macos:
     name: macOS app and DMG
+    needs: macos-build
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Build both architectures
-        run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-apple-darwin'
+          path: binaries
       - name: Universal binary
         run: |
           mkdir -p universal
-          lipo -create target/aarch64-apple-darwin/release/tabletist \
-            target/x86_64-apple-darwin/release/tabletist -output universal/tabletist
-          lipo -archs universal/tabletist
+          chmod +x binaries/*/tabletist
+          lipo -create binaries/aarch64-apple-darwin/tabletist \
+            binaries/x86_64-apple-darwin/tabletist -output universal/tabletist
+          lipo universal/tabletist -verify_arch arm64 x86_64
       - name: App and DMG (ad-hoc signed)
         run: |
           mkdir -p dist
@@ -97,6 +123,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: packaging-release-${{ matrix.target }}
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf "target/${{ matrix.target }}/duckdb-sources"
       - uses: ilammy/msvc-dev-cmd@v1
       - run: cargo build --release --locked --target ${{ matrix.target }} --features console
       - name: No Visual C++ runtime needed
@@ -271,6 +303,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: packaging-release-${{ matrix.target }}
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf "target/${{ matrix.target }}/duckdb-sources"
       # fuse3 to run the AppImage the way a desktop does, mounted.
       - run: |
           sudo apt-get update

@@ -20,7 +20,7 @@ env:
 # over 20 minutes on a runner before a test starts, so the limits below
 # leave room for it. The cache is saved only by a job that passes.
 # Build the database and core tests together so their dependency features
-# agree and Cargo compiles bundled DuckDB only once per database job.
+# agree and Cargo compiles bundled DuckDB only once across integration jobs.
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -195,8 +195,8 @@ jobs:
         env:
           TABLETIST_STANDALONE_REQUIRED: "1"
 
-  postgres:
-    name: postgres integration
+  integration-build:
+    name: Build Linux integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -209,6 +209,34 @@ jobs:
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
+      # The app's gateway for the MCP server, which opens its own sessions:
+      # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
+      # which wants these.
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - run: bash .github/integration.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration-tests
+          path: ${{ runner.temp }}/integration.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 15
+
+  postgres:
+    name: postgres integration
+    needs: integration-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-tests
+          path: ${{ runner.temp }}
+      - run: bash .github/integration.sh unpack
       - name: Start PostgreSQL
         run: |
           docker compose up -d postgres
@@ -216,41 +244,25 @@ jobs:
             pg_isready -h localhost -p 55432 && break
             sleep 1
           done
-      # The app's gateway for the MCP server, which opens its own sessions:
-      # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
-      # which wants these.
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: bash .github/integration.sh postgres
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
   mysql:
     name: mysql integration
+    needs: integration-build
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
-      # and marks them complete with an empty file, which a restored cache
-      # can come without: the build script then cannot unpack them again.
-      - name: Drop DuckDB's cached sources
-        shell: bash
-        run: rm -rf target/duckdb-sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-tests
+          path: ${{ runner.temp }}
+      - run: bash .github/integration.sh unpack
       - name: Start MySQL
         run: docker compose up -d --wait mysql
-      # The app's gateway for the MCP server, which opens its own sessions:
-      # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
-      # which wants these.
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
+      - run: bash .github/integration.sh mysql
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
       # The tests' user holds no PROCESS, so above a proposal's preview is
@@ -258,7 +270,7 @@ jobs:
       # compose's root (its credentials are the compose's, public), every
       # proposal test runs, and one that would stop short fails.
       - name: Proposals as an administrator
-        run: cargo test --locked -p tabletist-db --test proposals
+        run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -273,7 +285,7 @@ jobs:
             SET GLOBAL partial_revokes = ON;
             GRANT TRIGGER ON tabletist.* TO 'root'@'%';"
       - name: Proposals with partial revokes on
-        run: cargo test --locked -p tabletist-db --test proposals
+        run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: mysql://root:tabletist-root@localhost:53306/tabletist
@@ -282,6 +294,7 @@ jobs:
   # The MySQL tests again, against MariaDB.
   mariadb:
     name: mariadb ${{ matrix.version }} integration
+    needs: integration-build
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -290,49 +303,37 @@ jobs:
         version: ["11.4"]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
-      # and marks them complete with an empty file, which a restored cache
-      # can come without: the build script then cannot unpack them again.
-      - name: Drop DuckDB's cached sources
-        shell: bash
-        run: rm -rf target/duckdb-sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-tests
+          path: ${{ runner.temp }}
+      - run: bash .github/integration.sh unpack
       - name: Start MariaDB
         run: docker compose up -d --wait mariadb
         env:
           MARIADB_VERSION: ${{ matrix.version }}
-      # The app's gateway for the MCP server, which opens its own sessions:
-      # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
-      # which wants these.
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test proposals --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
+      - run: bash .github/integration.sh mariadb
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
       # As in the mysql job: every proposal test, as the compose's root.
       - name: Proposals as an administrator
-        run: cargo test --locked -p tabletist-db --test proposals
+        run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
 
   ssh:
     name: ssh integration
+    needs: integration-build
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
-      # and marks them complete with an empty file, which a restored cache
-      # can come without: the build script then cannot unpack them again.
-      - name: Drop DuckDB's cached sources
-        shell: bash
-        run: rm -rf target/duckdb-sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-tests
+          path: ${{ runner.temp }}
+      - run: bash .github/integration.sh unpack
       - name: Start PostgreSQL, MySQL and SSH
         run: docker compose up -d --build --wait postgres mysql ssh
       - name: Load the test key into an agent
@@ -342,8 +343,8 @@ jobs:
           ssh-add crates/tabletist-db/tests/ssh/id_ed25519
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - run: cargo test --locked -p tabletist-db --test ssh
+      - run: bash .github/integration.sh ssh
         env:
           TABLETIST_TEST_SSH_URL: ssh://tabletist:tabletist@localhost:52222
           TABLETIST_TEST_SSH_AGENT: "1"
-      - run: cargo test --locked -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
+      - run: bash .github/integration.sh ssh-agent
