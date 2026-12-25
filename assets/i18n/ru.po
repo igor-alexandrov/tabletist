@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-26 09:55-0500\n"
+"POT-Creation-Date: 2026-12-26 09:57-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9838,20 +9838,22 @@ msgstr "В группе {group} есть подключения, которые 
 #: src/ui/keys_confirm.rs
 #, rust-format
 msgid ""
-"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
-"{size} KB a preview, {seconds} s a call"
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, KB: {size} · Seconds a call: {seconds}"
 msgstr ""
-"Не больше {keys} ключей и {steps} шагов сканирования на страницу, {elements} "
-"элементов и {size} КБ в предпросмотре, {seconds} с на вызов"
+"Ключей на странице: {keys} · Шагов сканирования на странице: {steps} · "
+"Элементов в предпросмотре: {elements} · Размер предпросмотра, КБ: {size} · "
+"Секунд на вызов: {seconds}"
 
 #: src/ui/keys_confirm.rs
 #, rust-format
 msgid ""
-"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
-"{size} bytes a preview, {seconds} s a call"
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, bytes: {size} · Seconds a call: {seconds}"
 msgstr ""
-"Не больше {keys} ключей и {steps} шагов сканирования на страницу, {elements} "
-"элементов и {size} байт в предпросмотре, {seconds} с на вызов"
+"Ключей на странице: {keys} · Шагов сканирования на странице: {steps} · "
+"Элементов в предпросмотре: {elements} · Размер предпросмотра, байт: {size} · "
+"Секунд на вызов: {seconds}"
 
 #: src/ui/keys_confirm.rs
 msgid "Let programs read these keys"

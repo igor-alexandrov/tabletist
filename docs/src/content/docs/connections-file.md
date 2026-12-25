@@ -166,7 +166,8 @@ its host and port, and the rest in tables of its own: no `tls`,
 `ca_file` or `database` at its top, and no `[connections.agents]` table:
 what programs may read of its keys is
 [a table of its own](#keys-for-programs). It is saved read-only. A file
-that holds one says `version = 12`.
+that holds one says `version = 12`, or a later version where something
+else in it asks for one, as that table does (`version = 15`).
 
 ```toml
 [[connections]]

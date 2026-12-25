@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-26 09:55-0500\n"
+"POT-Creation-Date: 2026-12-26 09:57-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -9439,15 +9439,15 @@ msgstr ""
 #: src/ui/keys_confirm.rs
 #, rust-format
 msgid ""
-"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
-"{size} KB a preview, {seconds} s a call"
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, KB: {size} · Seconds a call: {seconds}"
 msgstr ""
 
 #: src/ui/keys_confirm.rs
 #, rust-format
 msgid ""
-"At most {keys} keys and {steps} scan steps a page, {elements} elements and "
-"{size} bytes a preview, {seconds} s a call"
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, bytes: {size} · Seconds a call: {seconds}"
 msgstr ""
 
 #: src/ui/keys_confirm.rs

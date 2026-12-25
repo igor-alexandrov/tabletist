@@ -74,20 +74,21 @@ pub(crate) fn loose_line(locale: Locale, prefixes: &Prefixes, separator: &str) -
     })
 }
 
-/// The limits in words, each exactly as granted: the preview's size in KB
-/// where that is whole, otherwise in bytes.
+/// The limits, each exactly as granted: the preview's size in KB where that
+/// is whole, otherwise in bytes. Each number stands after what it counts,
+/// so that 1 of it needs no words of its own in any language.
 pub(crate) fn limits_line(locale: Locale, keys: &KeysAllowed) -> String {
     let limits = keys.limits;
     let (words, size) = match limits.bytes.is_multiple_of(1024) {
         true => (
             msgid(
-                "At most {keys} keys and {steps} scan steps a page, {elements} elements and {size} KB a preview, {seconds} s a call",
+                "Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: {elements} · Preview size, KB: {size} · Seconds a call: {seconds}",
             ),
             limits.bytes / 1024,
         ),
         false => (
             msgid(
-                "At most {keys} keys and {steps} scan steps a page, {elements} elements and {size} bytes a preview, {seconds} s a call",
+                "Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: {elements} · Preview size, bytes: {size} · Seconds a call: {seconds}",
             ),
             limits.bytes,
         ),
@@ -226,6 +227,10 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &KeysConfirm) -> Vec<Act
                             egui::Sense::hover(),
                         );
                         laid.paint(ui.painter(), label_at.min);
+                        // Only painted, it would be told to no screen reader.
+                        if !label.is_empty() {
+                            widgets::announce(ui, label_at, &label);
+                        }
                         Text::one(&look, widgets::body(&look), &value, palette.text)
                             .wrap(ui.available_width())
                             .layout(ui.ctx())

@@ -237,7 +237,7 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
-    /// Show one Redis key: its type, length and expiry, and the start of its value where the person allows values.
+    /// Show one Redis key: its type, length and expiry, and a part of its value where the person allows values.
     #[command(after_help = help::INSPECT_EXAMPLES)]
     Inspect {
         /// The Redis connection's name, as `tabletist connections` lists it.

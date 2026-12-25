@@ -35,7 +35,7 @@ An agent reads with these commands:
 | `tabletist query` | Runs one `SELECT`, `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, and returns its rows |
 | `tabletist queries` | Lists the queries you published on a connection, or shows one: its parameters, columns and revision |
 | `tabletist run` | Runs a published query with typed values: never a statement of its own |
-| `tabletist keys`, `tabletist inspect`, `tabletist ttl` | List the [Redis keys](/command-line/#redis-keys) you chose, and read one: its type, length, expiry and, where you let them, the start of its value |
+| `tabletist keys`, `tabletist inspect`, `tabletist ttl` | List the [Redis keys](/command-line/#redis-keys) you chose, and read one: its type, length, expiry and, where you let them, a part of its value |
 
 [Command line](/command-line/) has each command's options and
 answers.

@@ -49,6 +49,10 @@ fn cache(look: Look, keys: Option<KeysAllowed>) -> (Harness, ConnectionId) {
     (harness, id)
 }
 
+/// The limits a grant has unless others are asked for.
+const LIMITS: &str = "Keys a page: 100 · Scan steps a page: 100 · Preview elements: 50 · \
+                      Preview size, KB: 16 · Seconds a call: 10";
+
 /// The same, confirmed in its dialog.
 fn confirmed(look: Look, keys: KeysAllowed) -> (Harness, ConnectionId) {
     let (mut harness, id) = cache(look, Some(keys));
@@ -261,7 +265,7 @@ fn a_wider_grant_asks_first_and_cancel_changes_nothing() {
             NAME,
             "Programs read key names, types, lengths and expiry, never a value.",
             "\"session:\"",
-            "At most 100 keys and 100 scan steps a page, 50 elements and 16 KB a preview, 10 s a call",
+            LIMITS,
         ] {
             assert!(harness.has(said), "{name}: {said}");
         }
@@ -468,9 +472,9 @@ fn an_administrators_limit_is_said() {
         assert_eq!(
             said,
             format!(
-                "{} At most 7 keys and 100 scan steps a page, 50 elements and 16 KB a preview, \
-                 10 s a call.",
-                look.label("Administrator: at most Names, under \"session:a\".")
+                "{} {}.",
+                look.label("Administrator: at most Names, under \"session:a\"."),
+                LIMITS.replacen("100", "7", 1)
             ),
             "{name}"
         );
@@ -589,6 +593,55 @@ fn a_prefix_that_hides_something_is_written_out() {
         check(&mut harness, "review");
         harness.app.apply(Action::ConfirmKeys(id));
         check(&mut harness, "confirmation");
+    }
+}
+
+/// The labels in the order a screen reader comes to them.
+fn read_out(tree: &egui::accesskit::TreeUpdate) -> Vec<String> {
+    let nodes: std::collections::HashMap<_, _> =
+        tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let mut next = vec![tree.tree.as_ref().expect("a whole tree").root];
+    let mut said = Vec::new();
+    while let Some(node) = next.pop().and_then(|id| nodes.get(&id)) {
+        if node.role() == egui::accesskit::Role::Label {
+            said.extend(node.value().or_else(|| node.label()).map(str::to_owned));
+        }
+        next.extend(node.children().iter().rev());
+    }
+    said
+}
+
+/// What stands beside each fact is told to a screen reader before it, and
+/// a limit of 1 reads as well as any.
+#[test]
+fn the_confirmations_facts_have_their_names_and_limits_of_one_read_well() {
+    for look in Look::ALL {
+        let name = look.name;
+        let mut asked = asks("names", json!(["cart:", "session:"]));
+        asked.limits.keys = 1;
+        asked.limits.steps = 1;
+        asked.limits.elements = 1;
+        asked.limits.bytes = 1;
+        asked.limits.timeout_secs = 1;
+        let (mut harness, id) = cache(look, Some(asked));
+        harness.app.apply(Action::ConfirmKeys(id));
+        let tree = harness.settle();
+        let said = read_out(&tree);
+        let at = |words: &str| {
+            said.iter()
+                .position(|label| label == words)
+                .unwrap_or_else(|| panic!("{name}: {words}: {said:?}"))
+        };
+        let limits = "Keys a page: 1 · Scan steps a page: 1 · Preview elements: 1 · \
+                      Preview size, bytes: 1 · Seconds a call: 1";
+        for (fact, value) in [
+            ("Environment", "dev"),
+            ("Key prefixes", "\"cart:\""),
+            ("Limits", limits),
+        ] {
+            assert_eq!(at(fact) + 1, at(value), "{name}: {fact}");
+        }
+        assert!(!said.iter().any(String::is_empty), "{name}");
     }
 }
 

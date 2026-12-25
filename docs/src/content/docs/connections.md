@@ -478,7 +478,7 @@ Scripts and [agents](/agents/) read none of a Redis connection's keys
 until you choose which. Under **Programs**, in the connection's editor:
 
 1. Choose what programs read. **Names** gives key names, types, lengths
-   and expiry. **Names and values** also gives the start of what a key
+   and expiry. **Names and values** also gives a part of what a key
    holds. **Off** gives nothing, and the connection does not exist to
    them.
 2. Add the prefixes programs may read, such as `session:`. A key is

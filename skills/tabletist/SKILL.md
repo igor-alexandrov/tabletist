@@ -312,9 +312,11 @@ nothing writes.
 
    `state` `missing` is an answer: the key is not there now, whether it
    expired, was deleted or never was. A `preview` with
-   `"preview_complete": false` is the start of the value, not all of it,
-   and there is no way to get the rest. `preview_omitted` `not_allowed`
-   means the person shares names only.
+   `"preview_complete": false` is a part of the value, and there is no way
+   to get the rest. Of a string, a list, a sorted set or a stream it is
+   the start; of a hash or a set it is some fields or members in no order,
+   so one that is not in it may still be in the key. `preview_omitted`
+   `not_allowed` means the person shares names only.
 
    A name with `"encoding": "base64"` is given back with `--base64`.
 

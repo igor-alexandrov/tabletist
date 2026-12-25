@@ -379,7 +379,7 @@ tabletist keys "Bookshop cache · dev" --pattern 'session:*' --limit 50 --format
 ```
 
 ```json
-{"keys":[{"key":"session:123","encoding":"utf8"},{"key":"/wA6MQ==","encoding":"base64"}],"complete":false,"stopped":"page","continuation":"scan_5f0c9a417be24d3f8a1c6e90b7d2f354","long_names":0}
+{"keys":[{"key":"session:123","encoding":"utf8"},{"key":"c2Vzc2lvbjr/MQ==","encoding":"base64"}],"complete":false,"stopped":"page","continuation":"scan_5f0c9a417be24d3f8a1c6e90b7d2f354","long_names":0}
 ```
 
 A page ends when it is full, or after the work or half the time one call
@@ -421,15 +421,17 @@ too:
   `persistent`, or `missing`. A key that is not there is an answer, exit
   0. Redis answers alike for a key that expired, was deleted or never
   was, so nothing more can be said.
-- `preview` is the start of the value, where you let programs read
-  values: `string`, `fields`, `items`, `members`, `scored` or `entries`.
+- `preview` is a part of the value, where you let programs read values:
+  the start of a `string`, a list's first `items`, a sorted set's
+  `scored` members from the lowest score, a stream's oldest `entries`, or
+  some of a hash's `fields` or a set's `members`, in no order.
   `preview_complete` says whether it is all of it. A part that was cut
   has its whole length in `cut_of`. There is no way to ask for the rest.
 - `preview_omitted` says why there is none: `not_allowed` (names only),
   `too_large`, or `unsupported_type`, a module's.
 - A name or a value that is not UTF-8 is written in base64, with
   `encoding` `base64`. Give such a name back with `--base64`:
-  `tabletist inspect "Bookshop cache · dev" /wA6MQ== --base64`.
+  `tabletist inspect "Bookshop cache · dev" c2Vzc2lvbjr/MQ== --base64`.
 
 A key given on the command line can be seen by other programs in the
 process list and is kept in the shell's history. Where a key's name is

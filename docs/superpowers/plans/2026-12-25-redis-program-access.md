@@ -843,6 +843,24 @@ Where the code departs from the tasks above, the code holds:
   clicks, an anchored record in a test keyring, the app's backend, a real
   Redis and the built command line.
 
+### After review
+
+- An answer of `inspect` is bounded as a whole line. What is left for the
+  preview is measured after the key's own name, which JSON can make six
+  times as long, and a score's digits and an entry's ID are counted.
+- The grant is checked once more after the call is in the log, for the
+  three commands and for `capabilities`. The log keeps the read as made,
+  though the caller is refused.
+- A call refused before it reads closes the session where its grant is
+  over, as one that read does.
+- A length read before the value never makes a preview whole by itself. A
+  string is asked for one byte more than is given; a list, a sorted set, a
+  stream, a set or a hash that gave as many as were asked for is measured
+  again; and a set or a hash is whole only where its scan ended.
+- `capabilities` writes a prefix whole in a table.
+- The limits are labels with numbers (`Keys a page: 1`), which need no
+  plural, and the confirmation's labels are announced.
+
 ## Batch 5: evidence
 
 **Files:** create `tests/redis_access.rs` at the root: the app's backend on an endpoint of its own, the built CLI (`TABLETIST_TEST_PROGRAM` or built once), a disposable server on a free port with the least user of §5, and raw wire lines beside each command.
