@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use tabletist_db::{ConnectSpec, Driver};
+use tabletist_db::{ConnectSpec, Driver, RedisSpec, RedisTls};
 
 use super::{PasswordMode, SavedConnection};
 
@@ -53,6 +53,25 @@ pub struct Target {
     pub ssh_secret: PasswordMode,
     /// Each connection a Files connection attaches, in order.
     pub attach: Vec<Attached>,
+    /// A Redis connection's database and TLS, of [`keys_target`]'s alone.
+    /// Left out where there is none, so any other target is written as it
+    /// was before Redis had one, and what was approved for it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redis: Option<RedisTarget>,
+}
+
+/// What a Redis connection reaches beside its server. How its keys are
+/// browsed is no part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedisTarget {
+    /// The database's index: another index is another target.
+    pub database: u32,
+    pub tls: bool,
+    pub ca: Option<String>,
+    pub cert: Option<String>,
+    pub key: Option<String>,
+    pub verify_host: bool,
 }
 
 impl Target {
@@ -82,8 +101,11 @@ pub struct Attached {
 /// Why a connection has no target programs may be approved for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetError {
-    /// A Redis connection: programs get none.
+    /// A Redis connection, which SQL never reaches: what programs may read
+    /// of its keys is a grant of its own, for [`keys_target`].
     Redis,
+    /// Not a Redis connection, where only one has keys.
+    NotRedis,
     /// Attachments that lead back to a connection they start from, or go
     /// deeper than [`MAX_DEPTH`].
     Loop,
@@ -95,9 +117,10 @@ pub enum TargetError {
     NotUtf8,
     /// A part that could not be written as data.
     Unwritable,
-    /// A SQLite file named by a relative path: the file it opens depends
-    /// on the directory Tabletist runs in, so an approval of it could
-    /// cover another file than the one reviewed. Refused, never resolved.
+    /// A SQLite file, or a Redis certificate, named by a relative path:
+    /// the file it opens depends on the directory Tabletist runs in, so an
+    /// approval of it could cover another file than the one reviewed.
+    /// Refused, never resolved.
     /// (A path rooted without a drive, on Windows, is bound to the drive.)
     Relative,
 }
@@ -120,6 +143,84 @@ fn target_within(
     if *nodes > MAX_NODES {
         return Err(TargetError::TooLarge);
     }
+    match saved.spec.driver {
+        Driver::Redis => return Err(TargetError::Redis),
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
+    }
+    path.push(saved.id.0.clone());
+    let mut attached = Vec::with_capacity(saved.spec.attach.len());
+    for each in &saved.spec.attach {
+        let target = match all.iter().find(|other| other.id.0 == each.connection) {
+            Some(other) => Some(Box::new(target_within(other, all, path, nodes)?)),
+            None => None,
+        };
+        attached.push(Attached {
+            name: each.name.clone(),
+            connection: each.connection.clone(),
+            target,
+        });
+    }
+    path.pop();
+    described(saved, attached, None)
+}
+
+/// The target of a Redis connection's keys, for the grant of its own that
+/// lets programs read them ([`crate::approvals::keys`]). Only a Redis
+/// connection has one, and nothing that serves SQL asks for it.
+pub fn keys_target(saved: &SavedConnection) -> Result<Target, TargetError> {
+    match saved.spec.driver {
+        Driver::Redis => {}
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            return Err(TargetError::NotRedis);
+        }
+    }
+    // Every field named, as below.
+    let RedisSpec {
+        database,
+        tls:
+            RedisTls {
+                enabled,
+                ca,
+                cert,
+                key,
+                verify_host,
+            },
+        browsing: _,
+    } = saved.spec.redis_spec();
+    let file = |file: Option<std::path::PathBuf>| match file {
+        None => Ok(None),
+        // As a SQLite file's: a relative one depends on the folder
+        // Tabletist runs in.
+        Some(file) if !file.is_absolute() => Err(TargetError::Relative),
+        Some(file) => path_text(&Some(file)),
+    };
+    let redis = RedisTarget {
+        database,
+        tls: enabled,
+        ca: file(ca)?,
+        cert: file(cert)?,
+        key: file(key)?,
+        verify_host,
+    };
+    described(saved, Vec::new(), Some(redis))
+}
+
+fn path_text(path: &Option<std::path::PathBuf>) -> Result<Option<String>, TargetError> {
+    match path {
+        None => Ok(None),
+        Some(path) => path
+            .to_str()
+            .map(|text| Some(text.to_owned()))
+            .ok_or(TargetError::NotUtf8),
+    }
+}
+
+/// `saved`'s target, with what it attaches and its Redis part.
+fn described(
+    saved: &SavedConnection,
+    attached: Vec<Attached>,
+    redis: Option<RedisTarget>,
+) -> Result<Target, TargetError> {
     // Every field named: a field added to the spec does not compile here
     // until it is decided whether it changes what is reached.
     let ConnectSpec {
@@ -133,23 +234,13 @@ fn target_within(
         tls,
         ca_file,
         ssh,
+        // `keys_target` takes it, and `target_within` the attachments.
         redis: _,
         files,
         csv,
-        attach,
+        attach: _,
     } = &saved.spec;
-    match driver {
-        Driver::Redis => return Err(TargetError::Redis),
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
-    }
     let data = |value: &dyn erased::Data| value.json().map_err(|_| TargetError::Unwritable);
-    let path_text = |path: &Option<std::path::PathBuf>| match path {
-        None => Ok(None),
-        Some(path) => path
-            .to_str()
-            .map(|text| Some(text.to_owned()))
-            .ok_or(TargetError::NotUtf8),
-    };
     // Without a root (`shop.db`, `../shop.db`, or on Windows `C:shop.db`)
     // the file depends on the folder Tabletist runs in: refused. Rooted
     // without a drive (`\shop.db` on Windows) it depends on the drive
@@ -165,20 +256,6 @@ fn target_within(
         }
         Some(file) => Some(file.clone()),
     };
-    path.push(saved.id.0.clone());
-    let mut attached = Vec::with_capacity(attach.len());
-    for each in attach {
-        let target = match all.iter().find(|other| other.id.0 == each.connection) {
-            Some(other) => Some(Box::new(target_within(other, all, path, nodes)?)),
-            None => None,
-        };
-        attached.push(Attached {
-            name: each.name.clone(),
-            connection: each.connection.clone(),
-            target,
-        });
-    }
-    path.pop();
     let password_command = match saved.password {
         PasswordMode::Command => Some(crate::util::sha256(
             serde_json::to_string(&saved.password_command)
@@ -205,6 +282,7 @@ fn target_within(
         password_command,
         ssh_secret: saved.ssh_secret,
         attach: attached,
+        redis,
     })
 }
 
