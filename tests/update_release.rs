@@ -348,3 +348,49 @@ fn what_is_signed_is_kept_for_another_try() {
         assert!(job.contains("retention-days: 15"), "{job}");
     }
 }
+
+/// `packaging/homebrew/render.sh` puts the base URL in as it is, whatever
+/// `sed` would make of its characters.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_formulas_base_url_is_put_in_as_it_is() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let dir = tempfile::tempdir().unwrap();
+    let checksums = dir.path().join("checksums.txt");
+    let sums: String = ["aarch64", "x86_64"]
+        .iter()
+        .map(|arch| {
+            format!(
+                "{:064}  tabletist-cli-v1.2.3-{arch}-apple-darwin.tar.gz\n",
+                0
+            )
+        })
+        .collect();
+    std::fs::write(&checksums, sums).unwrap();
+    let render = |base: Option<&str>| {
+        let output = std::process::Command::new("bash")
+            .arg(format!("{root}/packaging/homebrew/render.sh"))
+            .arg(format!(
+                "{root}/packaging/homebrew/tabletist-cli-formula.rb.in"
+            ))
+            .arg("1.2.3")
+            .arg(&checksums)
+            .args(base)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let github = "https://github.com/igor-alexandrov/tabletist/releases/download";
+    for (given, base) in [
+        (None, github),
+        (Some("file:///tmp/releases"), "file:///tmp/releases"),
+        (Some("file:///tmp/a&b"), "file:///tmp/a&b"),
+        (Some(r"file:///tmp/a\1|b\&c"), r"file:///tmp/a\1|b\&c"),
+    ] {
+        let formula = render(given);
+        let url = format!("{base}/v1.2.3/tabletist-cli-v1.2.3-aarch64-apple-darwin.tar.gz");
+        assert!(formula.contains(&url), "{url}: {formula}");
+        assert!(!formula.contains("@BASE@"), "{formula}");
+    }
+}
