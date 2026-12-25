@@ -34,9 +34,18 @@ serde_json = "1"
 
 # The standalone command line's trusted files are walked with descriptors:
 # each folder opened without following a link, its owner and mode read from
-# the open descriptor. Linux only in this phase; the version in the tree.
-[target.'cfg(target_os = "linux")'.dependencies]
+# the open descriptor. Linux and macOS; the version in the tree.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# A file's access control list, which may let someone write what its mode
+# bits do not. rustix reads none and std neither; this one does, with the
+# `unsafe` on its side.
+exacl = { version = "0.13", default-features = false }
+# macOS's own numbers that rustix does not name: how a folder is opened for
+# searching alone, and a volume's flags. Constants only, no call.
+libc = "0.2"
 
 [features]
 # The trust walk under a folder and owner a test chooses

@@ -1,31 +1,30 @@
 //! The standalone command line's trusted half: an operator's profile under
 //! a fixed root, the administrator's policy, and the gateway over what they
-//! serve. It runs on Linux only in this version: elsewhere there is only
-//! [`not_supported`], and nothing is read (design §2). The rules for macOS
-//! and Windows ([`acl`], [`sid`]) are here already, tested on every system
-//! and used on none yet.
+//! serve. It runs on Linux and macOS in this version: elsewhere there is
+//! only [`not_supported`], and nothing is read (design §2). The rules for
+//! macOS and Windows ([`acl`], [`sid`]) are tested on every system; those
+//! for Windows are used on none yet.
 
 pub mod acl;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod audit;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod doctor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod effective;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod gateway;
-#[cfg(target_os = "linux")]
+pub mod place;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod profile;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod secret;
 pub mod sid;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod token;
 pub mod trust;
 
-/// Where the administrator's policy is, as the desktop reads it on Linux.
-#[cfg(target_os = "linux")]
-pub const POLICY: &str = "/etc/tabletist/managed.toml";
+pub use place::POLICY;
 
 /// Why a profile serves nothing to this process, with the code a refusal
 /// carries (design, Denial matrix).
@@ -58,7 +57,7 @@ pub mod code {
 
 /// Reads the profile `name` and the administrator's policy through `trust`,
 /// and gives what they serve to the user `euid`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Effective, Refused> {
     let provisioned = read_profile(trust, name)?;
     let managed = read_policy(trust);
@@ -66,7 +65,7 @@ pub fn load(trust: &trust::Trust, name: &str, euid: u32) -> Result<effective::Ef
 }
 
 /// The profile `name`, read through `trust` and checked whole.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn read_profile(trust: &trust::Trust, name: &str) -> Result<profile::Profile, Refused> {
     use std::path::PathBuf;
 
@@ -109,7 +108,7 @@ pub fn read_profile(trust: &trust::Trust, name: &str) -> Result<profile::Profile
 /// The administrator's policy, read through `trust`: none only where the
 /// file is not there under trusted folders, and unreadable (forbidding
 /// everything) where it is there and cannot be trusted or read.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn read_policy(trust: &trust::Trust) -> crate::policy::managed::Managed {
     use crate::policy::managed::Managed;
     use std::path::Path;
@@ -135,7 +134,7 @@ pub fn read_policy(trust: &trust::Trust) -> crate::policy::managed::Managed {
 
 /// What `provisioned` serves the user `euid` under `managed`, the CA files
 /// of the connections it serves read through `trust`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn served(
     trust: &trust::Trust,
     provisioned: &profile::Profile,
@@ -167,16 +166,16 @@ pub fn served(
     })
 }
 
-/// Standalone mode is Linux's alone in this phase: elsewhere this is all
-/// there is of it, and nothing is read.
+/// Standalone mode is Linux's and macOS's in this version: elsewhere this
+/// is all there is of it, and nothing is read.
 pub fn not_supported() -> Refused {
     Refused::new(
         code::NOT_SUPPORTED,
-        "Standalone mode is available on Linux only in this version.",
+        "Standalone mode is available on Linux and macOS only in this version.",
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -185,11 +184,11 @@ fn capitalized(text: &str) -> String {
 }
 
 /// The effective user id of this process.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
 #[cfg(test)]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod tests;

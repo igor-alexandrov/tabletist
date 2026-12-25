@@ -32,7 +32,7 @@ const MAX_KIND_CHARS: usize = 64;
 pub const VERSION: u32 = 1;
 
 /// Where profiles are, and what a relative path in one is under.
-pub const ROOT: &str = "/etc/tabletist/standalone";
+pub use super::place::ROOT;
 
 /// The bounds on a whole profile: whatever it holds, so much and no more
 /// is kept in memory and checked.

@@ -8,7 +8,10 @@
 //! share it), and is never repaired. The rollback journal SQLite may make
 //! beside the log, the same way, is checked where it is there.
 
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,10 +19,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tabletist_access::Log;
 
 use super::trust::Trust;
+#[cfg(target_os = "linux")]
 use linux::{existing, identity, made_or_checked, user_folder};
+#[cfg(target_os = "macos")]
+use macos::{existing, identity, made_or_checked, user_folder};
 
-/// The folder of every profile's audit logs.
-pub const ROOT: &str = "/var/lib/tabletist/standalone/audit";
+pub use super::place::AUDIT as ROOT;
 
 /// The log's file, and the two SQLite keeps beside it in WAL.
 pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"];
