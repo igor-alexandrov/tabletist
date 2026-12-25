@@ -28,6 +28,7 @@ pub fn set_program(name: &'static str) {
 
 use tabletist_access::wire::{self, Request, Response};
 
+use crate::called::{Called, Tracking};
 use crate::output;
 
 /// How an answer is written.
@@ -140,6 +141,10 @@ pub struct Invocation {
     pub endpoint: Option<PathBuf>,
     /// For a run: the revision and the publication the caller was shown.
     pub pins: Pins,
+    /// Whether the JSON is the compact one.
+    pub compact: bool,
+    /// What the log is to keep the call under, and to say of it.
+    pub tracking: Option<Tracking>,
 }
 
 /// What `tabletist run` pins: the run is refused `query_changed` where
@@ -467,15 +472,25 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
             _ = tokio::signal::ctrl_c() => Outcome::Interrupted,
         };
         match outcome {
-            Outcome::Answered(response) => match *response {
-                Response::Refused { code, message } => report(format, &Failed { code, message }),
+            Outcome::Answered(response) => match told(*response) {
+                (Response::Refused { code, message }, told) => {
+                    let call = say(invocation.tracking.as_ref(), told.as_ref());
+                    report_call(format, &Failed { code, message }, call)
+                }
                 // Written on a thread of its own, while Ctrl+C is still
                 // heard: a reader that stops reading holds the write, and
                 // the command must still end when it is asked to.
-                response => {
-                    let standalone = asker.standalone();
-                    let writing =
-                        tokio::task::spawn_blocking(move || written(&response, format, standalone));
+                (response, told) => {
+                    let style = output::Style {
+                        color: format == Format::Table && colors(),
+                        standalone: asker.standalone(),
+                        compact: invocation.compact,
+                    };
+                    let tracking = invocation.tracking.clone();
+                    let writing = tokio::task::spawn_blocking(move || {
+                        let call = say(tracking.as_ref(), told.as_ref());
+                        written(&response, call, format, style)
+                    });
                     tokio::select! {
                         code = writing => code.unwrap_or(exit::INTERNAL),
                         _ = tokio::signal::ctrl_c() => {
@@ -503,18 +518,33 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// An answer, and what the log has of its call where the app said it.
+fn told(response: Response) -> (Response, Option<wire::CallTold>) {
+    match response {
+        Response::Tracked { call, response } => (*response, Some(call)),
+        response => (response, None),
+    }
+}
+
+/// What the command says of its call: where it asked for something, and
+/// the app told of it.
+fn say<'a>(tracking: Option<&'a Tracking>, told: Option<&'a wire::CallTold>) -> Option<Called<'a>> {
+    tracking?.say(told?)
+}
+
 /// Writes `response` to stdout, its notes to stderr. A reader that went
 /// away (`| head`) is no failure: what it read was the answer.
-fn written(response: &Response, format: Format, standalone: bool) -> u8 {
-    let style = output::Style {
-        color: format == Format::Table && colors(),
-        standalone,
-    };
+fn written(
+    response: &Response,
+    call: Option<Called<'_>>,
+    format: Format,
+    style: output::Style,
+) -> u8 {
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
     let mut notes = std::io::stderr();
-    let done =
-        output::write(response, format, style, &mut out, &mut notes).and_then(|()| out.flush());
+    let done = output::write_called(response, call, format, style, &mut out, &mut notes)
+        .and_then(|()| out.flush());
     match done {
         Ok(()) => exit::OK,
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => exit::OK,
@@ -541,8 +571,13 @@ pub fn failed(format: Format, failed: &Failed) -> ExitCode {
 /// Says why a command failed, on stderr: JSON where the answer would have
 /// been JSON. Its exit code.
 fn report(format: Format, failed: &Failed) -> u8 {
+    report_call(format, failed, None)
+}
+
+/// [`report`], for a call the app refused and told of.
+fn report_call(format: Format, failed: &Failed, call: Option<Called<'_>>) -> u8 {
     // Nothing comes of a stderr that is closed.
-    let _ = writeln!(std::io::stderr(), "{}", said(format, failed));
+    let _ = writeln!(std::io::stderr(), "{}", said(format, failed, call));
     exit_code(&failed.code)
 }
 
@@ -555,32 +590,47 @@ fn as_this_program(message: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// The line that says why a command failed.
-fn said(format: Format, failed: &Failed) -> String {
+/// What says why a command failed, and of its call: in JSON one line, with
+/// a `call` beside the `error`, so that stderr is one JSON value as ever;
+/// else a line for each.
+fn said(format: Format, failed: &Failed, call: Option<Called<'_>>) -> String {
     let message = as_this_program(&failed.message);
     match format {
-        Format::Json | Format::Jsonl => serde_json::json!({
-            "error": { "code": failed.code, "message": message }
-        })
-        .to_string(),
+        Format::Json | Format::Jsonl => {
+            let mut json = serde_json::json!({
+                "error": { "code": failed.code, "message": message }
+            });
+            if let Some(call) = call {
+                json["call"] = call.json();
+            }
+            json.to_string()
+        }
         // A database's error can quote a row's value: written as text,
         // never as what a terminal would act on.
-        Format::Table | Format::Csv => format!(
-            "{}: {} ({})",
-            program(),
-            output::plain(&message),
-            failed.code
-        ),
+        Format::Table | Format::Csv => {
+            let error = format!(
+                "{}: {} ({})",
+                program(),
+                output::plain(&message),
+                failed.code
+            );
+            match call {
+                Some(call) => format!("{error}\n{}: {}", program(), call.said()),
+                None => error,
+            }
+        }
     }
 }
 
 /// Asks what `invocation` asks. A run is pinned first: `inspect` names
 /// the publication in force, which is checked against the caller's pins
 /// and is the only one the run may run. The service refuses the run where
-/// another is in force by then.
+/// another is in force by then. What the log is to keep the call under
+/// goes with the run alone, or with the one request of any other command.
 pub async fn asked(asker: &impl Asker, invocation: &Invocation) -> Outcome {
+    let tracking = invocation.tracking.as_ref();
     let Request::Run(run) = &invocation.request else {
-        return asker.ask(&invocation.request).await;
+        return ask_tracked(asker, &invocation.request, tracking).await;
     };
     let inspect = Request::Inspect(wire::InspectAsked {
         connection: run.connection.clone(),
@@ -605,7 +655,35 @@ pub async fn asked(asker: &impl Asker, invocation: &Invocation) -> Outcome {
     }
     let mut run = run.clone();
     run.publication = now.publication;
-    asker.ask(&Request::Run(run)).await
+    ask_tracked(asker, &Request::Run(run), tracking).await
+}
+
+/// Asks `request`, with what the log is to keep it under where the caller
+/// said so. An answer that says nothing of the call is then no answer:
+/// what the caller asked for is never left out without a word.
+async fn ask_tracked(
+    asker: &impl Asker,
+    request: &Request,
+    tracking: Option<&Tracking>,
+) -> Outcome {
+    let Some(tracking) = tracking else {
+        return asker.ask(request).await;
+    };
+    match asker.ask(&tracking.of(request.clone())).await {
+        Outcome::Answered(response)
+            if !matches!(
+                *response,
+                Response::Tracked { .. } | Response::Refused { .. }
+            ) =>
+        {
+            Outcome::Broke(Failed::new(
+                "transport",
+                "Tabletist's answer said nothing of the call. Run the tabletist that came with \
+                 the app.",
+            ))
+        }
+        outcome => outcome,
+    }
 }
 
 /// `request` as the line it is sent on: its JSON, in which serde escapes
@@ -655,6 +733,164 @@ mod tests {
         let over = line(&request(most + 1)).unwrap_err();
         assert_eq!(over.code, "too_large");
         assert_eq!(exit_code(&over.code), exit::USAGE);
+    }
+
+    fn tracking() -> Tracking {
+        Tracking {
+            investigation: tabletist_access::Investigation::parse(&"x".repeat(64)),
+            reference: true,
+        }
+    }
+
+    /// What a tracked request adds counts towards the most the app reads:
+    /// said here, and never sent to be cut.
+    #[test]
+    fn a_tracked_request_is_measured_with_its_envelope() {
+        let request = |statement: usize| {
+            tracking().of(Request::Query {
+                connection: "Shop".into(),
+                sql: "x".repeat(statement),
+                params: Vec::new(),
+                asked: tabletist_access::Asked::default(),
+            })
+        };
+        let around = serde_json::to_vec(&request(0)).unwrap().len();
+        let most = tabletist_access::MAX_MESSAGE_BYTES - around;
+        let sent = line(&request(most)).unwrap();
+        assert_eq!(sent.len(), tabletist_access::MAX_MESSAGE_BYTES + 1);
+        assert!(wire::read_request(&sent[..sent.len() - 1]).is_ok());
+        assert_eq!(line(&request(most + 1)).unwrap_err().code, "too_large");
+    }
+
+    /// Answers a run's two requests, and remembers what it was asked.
+    #[derive(Default)]
+    struct Remembering {
+        requests: std::sync::Mutex<Vec<Request>>,
+        /// Answers as an app that says nothing of the call.
+        forgets: bool,
+    }
+
+    impl Asker for Remembering {
+        async fn ask(&self, request: &Request) -> Outcome {
+            self.requests.lock().unwrap().push(request.clone());
+            let status = Response::Status {
+                version: "1".into(),
+                connections: 0,
+                proposals: None,
+            };
+            Outcome::Answered(Box::new(match request {
+                Request::Inspect(_) => Response::Inspected {
+                    query: tabletist_access::published::QueryInfo {
+                        name: "monthly_revenue".into(),
+                        title: String::new(),
+                        description: String::new(),
+                        revision: 1,
+                        publication: "pub_1".into(),
+                        parameters: Vec::new(),
+                        columns: Vec::new(),
+                        rows: None,
+                        timeout_ms: None,
+                    },
+                },
+                Request::Tracked(_) if !self.forgets => Response::Tracked {
+                    call: wire::CallTold {
+                        reference: None,
+                        investigation: None,
+                        recorded: false,
+                        replayable: false,
+                    },
+                    response: Box::new(status),
+                },
+                _ => status,
+            }))
+        }
+    }
+
+    fn invocation(request: Request, tracking: Option<Tracking>) -> Invocation {
+        Invocation {
+            request,
+            format: Some(Format::Json),
+            endpoint: None,
+            pins: Pins::default(),
+            compact: false,
+            tracking,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_run_is_tracked_not_its_inspect() {
+        let run = Request::Run(wire::RunAsked {
+            connection: "Shop".into(),
+            query: "monthly_revenue".into(),
+            publication: String::new(),
+            values: wire::Values::default(),
+            asked: tabletist_access::Asked::default(),
+        });
+        for tracked in [false, true] {
+            let asker = Remembering::default();
+            let invocation = invocation(run.clone(), tracked.then(tracking));
+            let outcome = asked(&asker, &invocation).await;
+            assert!(matches!(outcome, Outcome::Answered(_)), "{outcome:?}");
+            let sent = asker.requests.into_inner().unwrap();
+            assert_eq!(sent.len(), 2);
+            assert!(matches!(sent[0], Request::Inspect(_)));
+            match (&sent[1], tracked) {
+                (Request::Run(run), false) => assert_eq!(run.publication, "pub_1"),
+                (Request::Tracked(asked), true) => {
+                    assert!(matches!(&*asked.request, Request::Run(run)
+                        if run.publication == "pub_1"));
+                    assert!(asked.reference);
+                }
+                (other, _) => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// An answer that says nothing of a tracked call is no answer.
+    #[tokio::test]
+    async fn an_answer_that_forgot_the_call_is_refused() {
+        let asker = Remembering {
+            forgets: true,
+            ..Remembering::default()
+        };
+        let read = Request::Schemas {
+            connection: "Shop".into(),
+        };
+        let outcome = asked(&asker, &invocation(read.clone(), Some(tracking()))).await;
+        assert!(
+            matches!(&outcome, Outcome::Broke(failed) if failed.code == "transport"),
+            "{outcome:?}"
+        );
+        let outcome = asked(&asker, &invocation(read, None)).await;
+        assert!(matches!(outcome, Outcome::Answered(_)), "{outcome:?}");
+    }
+
+    /// A refusal keeps its `error` and its code, with the call beside it.
+    #[test]
+    fn a_refusal_keeps_its_error_and_names_its_call() {
+        let failed = Failed::new("query_failed", "no such table: x");
+        let tracking = tracking();
+        let told = wire::CallTold {
+            reference: Some(tabletist_access::Reference::new()),
+            investigation: tracking.investigation.clone(),
+            recorded: true,
+            replayable: true,
+        };
+        let reference = told.reference.clone().unwrap();
+        for format in [Format::Json, Format::Jsonl] {
+            let plain: serde_json::Value =
+                serde_json::from_str(&said(format, &failed, None)).unwrap();
+            let mut with: serde_json::Value =
+                serde_json::from_str(&said(format, &failed, tracking.say(&told))).unwrap();
+            let call = with.as_object_mut().unwrap().remove("call").unwrap();
+            assert_eq!(call["reference"], reference.as_str());
+            assert_eq!(with, plain);
+        }
+        let plain = said(Format::Table, &failed, None);
+        assert_eq!(
+            said(Format::Table, &failed, tracking.say(&told)),
+            format!("{plain}\n{}: reference {}", program(), reference.as_str())
+        );
     }
 
     fn param_values(given: &[&str]) -> Result<wire::Values, Failed> {
@@ -885,12 +1121,13 @@ mod tests {
     #[test]
     fn a_failure_is_said_as_text_a_terminal_does_not_act_on() {
         let failed = Failed::new("query_failed", "invalid input: \"\x1b]0;owned\x07\"");
-        let line = said(Format::Table, &failed);
+        let line = said(Format::Table, &failed, None);
         assert!(!line.contains('\x1b') && !line.contains('\x07'), "{line:?}");
         assert!(line.ends_with("(query_failed)"), "{line:?}");
-        let json: serde_json::Value = serde_json::from_str(&said(Format::Json, &failed)).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&said(Format::Json, &failed, None)).unwrap();
         assert_eq!(json["error"]["message"], failed.message);
-        assert!(!said(Format::Json, &failed).contains('\x1b'));
+        assert!(!said(Format::Json, &failed, None).contains('\x1b'));
     }
 
     #[test]

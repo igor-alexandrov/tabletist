@@ -392,7 +392,7 @@ another format it is `invalid_arguments`. The default forms do not change.
 
 | Answer | Compact form |
 |---|---|
-| Rows | `{"compact":1,"columns":[names],"types":[…],"kinds":[…],"masked":[indexes],"rows":[…],"truncated":bool,"truncated_by":…}` |
+| Rows | `{"compact":1,"columns":[names],"types":[…],"kinds":[…],"masked":[indexes, where one is masked],"rows":[…],"truncated":bool,"truncated_by":…}` |
 | Description | one line; each column `{"name","type"}` plus `nullable`, `masked`, `generated` only when true, and the texts it has |
 | Tables, schemas, search, others | one line; the schema said once for a listing |
 

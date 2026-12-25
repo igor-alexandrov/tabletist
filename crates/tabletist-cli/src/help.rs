@@ -38,13 +38,15 @@ pub const SEARCH_EXAMPLES: &str = "Examples:
 pub const DESCRIBE_EXAMPLES: &str = "Examples:
   tabletist describe \"Bookshop · production\" orders
   tabletist describe \"Bookshop · production\" sales.orders --format json
+  tabletist describe \"Bookshop · production\" orders --compact
   tabletist describe \"Bookshop · production\" --guidance --format json";
 
 pub const QUERY_EXAMPLES: &str = "Examples:
   tabletist query Bookshop 'SELECT count(*) FROM orders'
   tabletist query Bookshop 'SELECT * FROM orders WHERE id = $1' --params '[42]'
   tabletist query Bookshop --file report.sql --format csv
-  echo 'SELECT 1' | tabletist query Bookshop --stdin";
+  echo 'SELECT 1' | tabletist query Bookshop --stdin
+  tabletist query Bookshop 'SELECT count(*) FROM orders' --compact --investigation refund-check --reference";
 
 pub const QUERIES_EXAMPLES: &str = "Examples:
   tabletist queries \"Bookshop · dev\"
@@ -63,7 +65,8 @@ the values in it keeps nothing out.
 Examples:
   tabletist run \"Bookshop · dev\" monthly_revenue --param month=2026-12-01
   tabletist run \"Bookshop · dev\" monthly_revenue --params-json '{\"month\": \"2026-12-01\"}' --format json
-  tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json";
+  tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json
+  tabletist run \"Bookshop · dev\" monthly_revenue --param month=2026-12-01 --investigation refund-check --reference";
 
 pub const PROPOSE_EXAMPLES: &str = "A proposal changes one table: keyed changes (up to 100 \
 inserts, updates and deletes, each row named by its primary key; an insert names every \
@@ -146,6 +149,11 @@ pub fn refused_because(command: &str) -> Option<&'static str> {
     }
 }
 
+/// Why standalone mode takes no `--investigation` and no `--reference`.
+pub const TRACKING_REFUSED: &str = "--investigation and --reference are not available in \
+standalone mode: they point a person to a call in the Tabletist app's activity log, and a \
+profile's calls are in its own audit log, which the app does not read.";
+
 fn standalone_words(command: &str) -> Standalone {
     let (about, notes, examples): (_, _, &[&str]) = match command {
         "connections" => (None, None, &["connections", "connections --format json"]),
@@ -168,6 +176,7 @@ fn standalone_words(command: &str) -> Standalone {
             &[
                 "describe bookshop public.books",
                 "describe bookshop public.books --format json",
+                "describe bookshop public.books --compact",
                 "describe bookshop --guidance --format json",
             ],
         ),
@@ -192,6 +201,7 @@ fn standalone_words(command: &str) -> Standalone {
                 "query bookshop 'SELECT count(*) FROM orders'",
                 "query bookshop 'SELECT id, total FROM orders WHERE id = $1' --params '[42]' --format json",
                 "query bookshop --file report.sql --format csv",
+                "query bookshop 'SELECT count(*) FROM orders' --compact",
             ],
         ),
         "queries" => (
@@ -283,7 +293,13 @@ pub fn standalone_command(mut program: clap::Command, invocation: &str) -> clap:
                 .map(|arg| arg.get_id().as_str().to_owned())
                 .collect();
             for id in ids {
+                let tracking = matches!(id.as_str(), "investigation" | "reference");
                 sub = sub.mut_arg(id, |arg| {
+                    if tracking {
+                        return arg
+                            .help("Not available in standalone mode: it points to the app's activity log.")
+                            .long_help(None::<&str>);
+                    }
                     let help = arg.get_help().map(ToString::to_string);
                     let long = arg.get_long_help().map(ToString::to_string);
                     let arg = match help {

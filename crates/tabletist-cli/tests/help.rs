@@ -128,6 +128,18 @@ fn every_help_path_teaches_this_program() {
             }
         }
     }
+    for name in ["query", "describe", "run"] {
+        let text = said(&[name, "--help"]);
+        assert!(text.contains("--compact"), "{name}");
+        for flag in ["--investigation", "--reference"] {
+            let (_, after) = text.split_once(flag).unwrap();
+            let next: String = after.lines().take(2).collect();
+            assert!(
+                next.contains("Not available in standalone mode"),
+                "{name}: {next}"
+            );
+        }
+    }
     let doctor = said(&["doctor", "--help"]);
     assert!(doctor.contains("opens no database"), "{doctor}");
     assert!(doctor.contains("asks no app"), "{doctor}");

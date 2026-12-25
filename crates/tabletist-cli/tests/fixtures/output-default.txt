@@ -1,0 +1,679 @@
+=== connections, Json
+{
+  "connections": [
+    {
+      "access": "read",
+      "capabilities": {
+        "describe_tables": true,
+        "explain": true,
+        "list_schemas": true,
+        "list_tables": true,
+        "parameters": true,
+        "query": true,
+        "write": false
+      },
+      "engine": "SQLite",
+      "environment": "dev",
+      "execution": "read_only_transaction",
+      "hidden": [
+        "customers"
+      ],
+      "limits": {
+        "rows": 500,
+        "timeout_seconds": 1.5
+      },
+      "masked": [
+        "orders.email"
+      ],
+      "name": "Bookshop · dev",
+      "parameters": "?",
+      "rows": 500,
+      "timeout_s": 1.5
+    },
+    {
+      "access": "published",
+      "capabilities": {
+        "describe_tables": false,
+        "explain": false,
+        "list_schemas": false,
+        "list_tables": false,
+        "parameters": false,
+        "queries": true,
+        "query": false,
+        "write": false
+      },
+      "engine": "PostgreSQL",
+      "limits": {
+        "rows": 100,
+        "timeout_seconds": 10
+      },
+      "name": "Reports",
+      "rows": 100,
+      "timeout_ms": 10000
+    }
+  ]
+}
+--- stderr
+=== connections, Jsonl
+{"access":"read","capabilities":{"describe_tables":true,"explain":true,"list_schemas":true,"list_tables":true,"parameters":true,"query":true,"write":false},"engine":"SQLite","environment":"dev","execution":"read_only_transaction","hidden":["customers"],"limits":{"rows":500,"timeout_seconds":1.5},"masked":["orders.email"],"name":"Bookshop · dev","parameters":"?","rows":500,"timeout_s":1.5}
+{"access":"published","capabilities":{"describe_tables":false,"explain":false,"list_schemas":false,"list_tables":false,"parameters":false,"queries":true,"query":false,"write":false},"engine":"PostgreSQL","limits":{"rows":100,"timeout_seconds":10},"name":"Reports","rows":100,"timeout_ms":10000}
+--- stderr
+=== connections, Csv
+name,engine,environment,access,execution,query,rows,timeout_seconds
+Bookshop · dev,SQLite,dev,read,read_only_transaction,yes,500,1.5
+Reports,PostgreSQL,,published,"",no,100,10
+--- stderr
+=== connections, Table
+name           │ engine     │ environment │ access            │ rows │ timeout │ guards
+───────────────┼────────────┼─────────────┼───────────────────┼──────┼─────────┼─────────────────
+Bookshop · dev │ SQLite     │ dev         │ read              │  500 │ 1.5 s   │ hidden or masked
+Reports        │ PostgreSQL │             │ published queries │  100 │ 10 s    │
+--- stderr
+=== capabilities, Json
+{
+  "access": "read",
+  "capabilities": {
+    "describe_tables": true,
+    "explain": true,
+    "list_schemas": true,
+    "list_tables": true,
+    "parameters": true,
+    "query": true,
+    "write": false
+  },
+  "engine": "SQLite",
+  "environment": "dev",
+  "execution": "read_only_transaction",
+  "hidden": [
+    "customers"
+  ],
+  "limits": {
+    "rows": 500,
+    "timeout_seconds": 1.5
+  },
+  "masked": [
+    "orders.email"
+  ],
+  "name": "Bookshop · dev",
+  "parameters": "?",
+  "rows": 500,
+  "timeout_s": 1.5
+}
+--- stderr
+=== capabilities, Jsonl
+{"access":"read","capabilities":{"describe_tables":true,"explain":true,"list_schemas":true,"list_tables":true,"parameters":true,"query":true,"write":false},"engine":"SQLite","environment":"dev","execution":"read_only_transaction","hidden":["customers"],"limits":{"rows":500,"timeout_seconds":1.5},"masked":["orders.email"],"name":"Bookshop · dev","parameters":"?","rows":500,"timeout_s":1.5}
+--- stderr
+=== capabilities, Csv
+key,value
+name,Bookshop · dev
+engine,SQLite
+environment,dev
+access,read
+execution,read_only_transaction
+parameters,?
+list_schemas,yes
+list_tables,yes
+describe_tables,yes
+query,yes
+parameters_bound,yes
+explain,yes
+write,no
+rows,500
+timeout_seconds,1.5
+hidden,customers
+masked,orders.email
+--- stderr
+=== capabilities, Table
+name              Bookshop · dev
+engine            SQLite
+environment       dev
+access            read
+execution         read_only_transaction
+parameters        ?
+list_schemas      yes
+list_tables       yes
+describe_tables   yes
+query             yes
+parameters_bound  yes
+explain           yes
+write             no
+rows              500
+timeout_seconds   1.5
+hidden            customers
+masked            orders.email
+--- stderr
+=== offered, Json
+{
+  "access": "published",
+  "capabilities": {
+    "describe_tables": false,
+    "explain": false,
+    "list_schemas": false,
+    "list_tables": false,
+    "parameters": false,
+    "queries": true,
+    "query": false,
+    "write": false
+  },
+  "engine": "PostgreSQL",
+  "limits": {
+    "rows": 100,
+    "timeout_seconds": 10
+  },
+  "name": "Reports",
+  "rows": 100,
+  "timeout_ms": 10000
+}
+--- stderr
+=== offered, Jsonl
+{"access":"published","capabilities":{"describe_tables":false,"explain":false,"list_schemas":false,"list_tables":false,"parameters":false,"queries":true,"query":false,"write":false},"engine":"PostgreSQL","limits":{"rows":100,"timeout_seconds":10},"name":"Reports","rows":100,"timeout_ms":10000}
+--- stderr
+=== offered, Csv
+key,value
+name,Reports
+engine,PostgreSQL
+environment,""
+access,published
+queries,yes
+query,no
+rows,100
+timeout_seconds,10
+--- stderr
+=== offered, Table
+name             Reports
+engine           PostgreSQL
+environment
+access           published
+queries          yes
+query            no
+rows             100
+timeout_seconds  10
+--- stderr
+=== queries, Json
+{
+  "connection": "Reports",
+  "queries": [
+    {
+      "columns": [],
+      "description": "By month.",
+      "name": "monthly_revenue",
+      "parameters": [
+        {
+          "choices": [
+            "new",
+            "paid, in full"
+          ],
+          "description": "The order's",
+          "name": "status",
+          "nullable": true,
+          "type": "text"
+        }
+      ],
+      "publication": "pub_00000000000000000000000000000001",
+      "revision": 2,
+      "rows": 500,
+      "timeout_ms": 30000,
+      "title": "Orders and revenue"
+    }
+  ]
+}
+--- stderr
+=== queries, Jsonl
+{"columns":[],"description":"By month.","name":"monthly_revenue","parameters":[{"choices":["new","paid, in full"],"description":"The order's","name":"status","nullable":true,"type":"text"}],"publication":"pub_00000000000000000000000000000001","revision":2,"rows":500,"timeout_ms":30000,"title":"Orders and revenue"}
+--- stderr
+=== queries, Csv
+name,title,revision,publication,parameters
+monthly_revenue,Orders and revenue,2,pub_00000000000000000000000000000001,"status (text, or null)"
+--- stderr
+=== queries, Table
+name            │ title              │ revision │ parameters
+────────────────┼────────────────────┼──────────┼───────────────────────
+monthly_revenue │ Orders and revenue │        2 │ status (text, or null)
+--- stderr
+=== inspected, Json
+{
+  "columns": [],
+  "description": "By month.",
+  "name": "monthly_revenue",
+  "parameters": [
+    {
+      "choices": [
+        "new",
+        "paid, in full"
+      ],
+      "description": "The order's",
+      "name": "status",
+      "nullable": true,
+      "type": "text"
+    }
+  ],
+  "publication": "pub_00000000000000000000000000000001",
+  "revision": 2,
+  "rows": 500,
+  "timeout_ms": 30000,
+  "title": "Orders and revenue"
+}
+--- stderr
+=== inspected, Jsonl
+{"columns":[],"description":"By month.","name":"monthly_revenue","parameters":[{"choices":["new","paid, in full"],"description":"The order's","name":"status","nullable":true,"type":"text"}],"publication":"pub_00000000000000000000000000000001","revision":2,"rows":500,"timeout_ms":30000,"title":"Orders and revenue"}
+--- stderr
+=== inspected, Csv
+key,value
+name,monthly_revenue
+title,Orders and revenue
+description,By month.
+revision,2
+publication,pub_00000000000000000000000000000001
+rows,500
+timeout_seconds,30
+parameter status,"text, or null: one of new, paid, in full. The order's"
+--- stderr
+=== inspected, Table
+name              monthly_revenue
+title             Orders and revenue
+description       By month.
+revision          2
+publication       pub_00000000000000000000000000000001
+rows              500
+timeout_seconds   30
+parameter status  text, or null: one of new, paid, in full. The order's
+--- stderr
+=== schemas, Json
+{
+  "default": "public",
+  "schemas": [
+    "public",
+    "sales"
+  ]
+}
+--- stderr
+=== schemas, Jsonl
+{"default":true,"name":"public"}
+{"default":false,"name":"sales"}
+--- stderr
+=== schemas, Csv
+name,default
+public,yes
+sales,no
+--- stderr
+=== schemas, Table
+schema │
+───────┼────────
+public │ default
+sales  │
+--- stderr
+=== tables, Json
+{
+  "schema": "sales",
+  "tables": [
+    {
+      "kind": "table",
+      "name": "orders",
+      "rows_estimate": 40,
+      "schema": "sales"
+    },
+    {
+      "kind": "view",
+      "name": "buyers",
+      "reads_masked": "customers.email",
+      "schema": "sales"
+    }
+  ]
+}
+--- stderr
+=== tables, Jsonl
+{"kind":"table","name":"orders","rows_estimate":40,"schema":"sales"}
+{"kind":"view","name":"buyers","reads_masked":"customers.email","schema":"sales"}
+--- stderr
+=== tables, Csv
+schema,name,kind,rows_estimate,reads_masked
+sales,orders,table,40,
+sales,buyers,view,,customers.email
+--- stderr
+=== tables, Table
+name   │ kind  │ rows │ notes
+───────┼───────┼──────┼──────────────────────────────────────────────
+orders │ table │  ~40 │
+buyers │ view  │      │ reads masked customers.email: may not be read
+(2 tables)
+--- stderr
+=== described, Json
+{
+  "columns": [
+    {
+      "name": "id",
+      "nullable": false,
+      "type": "INTEGER"
+    },
+    {
+      "default": "'new'",
+      "description": "Where it stands",
+      "name": "status",
+      "nullable": true,
+      "type": "TEXT",
+      "values": [
+        "new",
+        "paid, in full"
+      ]
+    },
+    {
+      "comment": {
+        "characters": 5000,
+        "cut": "said"
+      },
+      "generated": true,
+      "masked": true,
+      "name": "email",
+      "nullable": true,
+      "type": "TEXT"
+    }
+  ],
+  "comment": "Every order",
+  "description": "One row an order",
+  "descriptions_cut": true,
+  "foreign_keys": [
+    {
+      "columns": [
+        "customer_id"
+      ],
+      "on_delete": "no action",
+      "referenced_columns": [
+        "id"
+      ],
+      "references": "customers"
+    }
+  ],
+  "indexes": [
+    {
+      "columns": [
+        "status"
+      ],
+      "name": "orders_status",
+      "unique": false
+    }
+  ],
+  "kind": "table",
+  "name": "orders",
+  "primary_key": [
+    "id"
+  ],
+  "reads_masked": "customers.email",
+  "referenced_by": [
+    {
+      "columns": [
+        "order_id"
+      ],
+      "on_delete": "cascade",
+      "table": "order_items"
+    }
+  ],
+  "schema": "sales"
+}
+--- stderr
+=== described, Jsonl
+{"generated":false,"masked":false,"name":"id","nullable":false,"type":"INTEGER"}
+{"default":"'new'","description":"Where it stands","generated":false,"masked":false,"name":"status","nullable":true,"type":"TEXT","values":["new","paid, in full"]}
+{"comment":{"characters":5000,"cut":"said"},"generated":true,"masked":true,"name":"email","nullable":true,"type":"TEXT"}
+--- stderr
+tabletist: Some descriptions were left out: they are more than one answer gives. A column without one may have one.
+=== described, Csv
+name,type,nullable,masked,generated,default,values,comment,description
+id,INTEGER,no,no,no,,,,
+status,TEXT,yes,no,no,'new',"[""new"",""paid, in full""]",,Where it stands
+email,TEXT,yes,yes,yes,,,said,
+--- stderr
+tabletist: 1 default or comment was cut at 2000 characters. --format json says how long each was.
+tabletist: Some descriptions were left out: they are more than one answer gives. A column without one may have one.
+=== described, Table
+sales.orders (table)
+Every order
+Described: One row an order
+Some descriptions were left out: they are more than one answer gives.
+Reads the masked column customers.email: it may not be read.
+
+column │ type    │ nullable │ default │ notes
+───────┼─────────┼──────────┼─────────┼──────────────────────────────────────────────────────
+id     │ INTEGER │ not null │         │ primary key
+status │ TEXT    │          │ 'new'   │ one of new, paid, in full; described: Where it stands
+email  │ TEXT    │          │         │ masked; generated; said…
+
+Foreign keys
+  (customer_id) → customers (id), on delete no action
+
+Referenced by
+  order_items (order_id), on delete cascade
+
+Indexes
+  orders_status (status)
+--- stderr
+=== rows, Json
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}],"row_count":3,"rows":[[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1],[null,2,"12345678901234567890.0001","•••",null,null,"NaN"],[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]],"took_ms":12,"truncated":false}
+--- stderr
+=== rows, Jsonl
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}]}
+[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1]
+[null,2,"12345678901234567890.0001","•••",null,null,"NaN"]
+[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]
+{"row_count":3,"took_ms":12,"truncated":false}
+--- stderr
+=== rows, Csv
+id,id,total,email,note,cover,ratio
+9223372036854775807,-1,170.920,•••,"",[binary 4 bytes],0.1
+,2,12345678901234567890.0001,•••,,,NaN
+3,3,,,"é,""
+",null,true
+--- stderr
+tabletist: 1 value was cut at 2000 characters. --format json says how long each was.
+=== rows, Table
+                 id │ id │                     total │ email │ note   │ cover            │ ratio
+────────────────────┼────┼───────────────────────────┼───────┼────────┼──────────────────┼──────
+9223372036854775807 │ -1 │                   170.920 │ •••   │        │ <binary 4 bytes> │   0.1
+NULL                │  2 │ 12345678901234567890.0001 │ •••   │ NULL   │ NULL             │   NaN
+                  3 │  3 │ NULL                      │ NULL  │ é,"\n… │ null             │ true
+(3 rows, 12 ms)
+--- stderr
+=== rows, row limit, Json
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}],"row_count":3,"rows":[[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1],[null,2,"12345678901234567890.0001","•••",null,null,"NaN"],[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]],"took_ms":12,"truncated":true,"truncated_by":"row_limit"}
+--- stderr
+=== rows, row limit, Jsonl
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}]}
+[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1]
+[null,2,"12345678901234567890.0001","•••",null,null,"NaN"]
+[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]
+{"row_count":3,"took_ms":12,"truncated":true,"truncated_by":"row_limit"}
+--- stderr
+=== rows, row limit, Csv
+id,id,total,email,note,cover,ratio
+9223372036854775807,-1,170.920,•••,"",[binary 4 bytes],0.1
+,2,12345678901234567890.0001,•••,,,NaN
+3,3,,,"é,""
+",null,true
+--- stderr
+tabletist: The answer holds the first 3 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.
+tabletist: 1 value was cut at 2000 characters. --format json says how long each was.
+=== rows, row limit, Table
+                 id │ id │                     total │ email │ note   │ cover            │ ratio
+────────────────────┼────┼───────────────────────────┼───────┼────────┼──────────────────┼──────
+9223372036854775807 │ -1 │                   170.920 │ •••   │        │ <binary 4 bytes> │   0.1
+NULL                │  2 │ 12345678901234567890.0001 │ •••   │ NULL   │ NULL             │   NaN
+                  3 │  3 │ NULL                      │ NULL  │ é,"\n… │ null             │ true
+(3 rows, 12 ms. The answer holds the first 3 rows: the connection's row limit. --limit asks for fewer; the connection's own limit is the most.)
+--- stderr
+=== ran, size, Json
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}],"query":{"name":"monthly_revenue","publication":"pub_00000000000000000000000000000001","revision":2},"row_count":3,"rows":[[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1],[null,2,"12345678901234567890.0001","•••",null,null,"NaN"],[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]],"took_ms":12,"truncated":true,"truncated_by":"size"}
+--- stderr
+=== ran, size, Jsonl
+{"columns":[{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"id","type":"BIGINT"},{"kind":"numeric","name":"total","type":"DECIMAL(18,3)"},{"kind":"text","masked":true,"name":"email","type":"TEXT"},{"kind":"text","name":"note"},{"kind":"binary","name":"cover","type":"BLOB"},{"kind":"numeric","name":"ratio","type":"REAL"}]}
+[9223372036854775807,-1,"170.920","•••","",{"binary_bytes":4},0.1]
+[null,2,"12345678901234567890.0001","•••",null,null,"NaN"]
+[3,3,null,null,{"characters":5000,"cut":"é,\"\n"},"null",true]
+{"query":{"name":"monthly_revenue","publication":"pub_00000000000000000000000000000001","revision":2},"row_count":3,"took_ms":12,"truncated":true,"truncated_by":"size"}
+--- stderr
+=== ran, size, Csv
+id,id,total,email,note,cover,ratio
+9223372036854775807,-1,170.920,•••,"",[binary 4 bytes],0.1
+,2,12345678901234567890.0001,•••,,,NaN
+3,3,,,"é,""
+",null,true
+--- stderr
+tabletist: The answer holds the first 3 rows: an answer is kept under 256 kB.
+tabletist: 1 value was cut at 2000 characters. --format json says how long each was.
+tabletist: ran monthly_revenue, revision 2 (pub_00000000000000000000000000000001)
+=== ran, size, Table
+                 id │ id │                     total │ email │ note   │ cover            │ ratio
+────────────────────┼────┼───────────────────────────┼───────┼────────┼──────────────────┼──────
+9223372036854775807 │ -1 │                   170.920 │ •••   │        │ <binary 4 bytes> │   0.1
+NULL                │  2 │ 12345678901234567890.0001 │ •••   │ NULL   │ NULL             │   NaN
+                  3 │  3 │ NULL                      │ NULL  │ é,"\n… │ null             │ true
+(3 rows, 12 ms. The answer holds the first 3 rows: an answer is kept under 256 kB.. Ran monthly_revenue, revision 2 (pub_00000000000000000000000000000001))
+--- stderr
+=== found, Json
+{
+  "columns": "searched",
+  "matches": [
+    {
+      "kind": "table",
+      "schema": "sales",
+      "table": "orders"
+    },
+    {
+      "column": "email",
+      "kind": "column",
+      "masked": true,
+      "schema": "sales",
+      "table": "orders",
+      "type": "TEXT"
+    }
+  ],
+  "schemas_left_out": false,
+  "truncated": true
+}
+--- stderr
+=== found, Jsonl
+{"kind":"table","schema":"sales","table":"orders"}
+{"column":"email","kind":"column","masked":true,"schema":"sales","table":"orders","type":"TEXT"}
+{"columns":"searched","schemas_left_out":false,"truncated":true}
+--- stderr
+=== found, Csv
+schema,table,kind,column,type,masked
+sales,orders,table,,,no
+sales,orders,column,email,TEXT,yes
+--- stderr
+tabletist: There may be more matches than these: more matched than --limit, a schema had more names than one listing reads, or more tables were described than one search of descriptions reads (20). Narrow the pattern, name a --schema, or raise --limit.
+=== found, Table
+schema │ table  │ kind   │ column │ type │ notes
+───────┼────────┼────────┼────────┼──────┼───────
+sales  │ orders │ table  │        │      │
+sales  │ orders │ column │ email  │ TEXT │ masked
+(2 matches. There may be more matches than these: more matched than --limit, a schema had more names than one listing reads, or more tables were described than one search of descriptions reads (20). Narrow the pattern, name a --schema, or raise --limit)
+--- stderr
+=== guidance, Json
+{
+  "connection": "Shop",
+  "cut": true,
+  "guidance": [
+    {
+      "about": [
+        "orders",
+        "order_items"
+      ],
+      "text": "Paid orders only,\nnever \"new\" ones.",
+      "title": "Revenue"
+    }
+  ]
+}
+--- stderr
+=== guidance, Jsonl
+{"about":["orders","order_items"],"text":"Paid orders only,\nnever \"new\" ones.","title":"Revenue"}
+{"cut":true}
+--- stderr
+=== guidance, Csv
+title,about,text
+Revenue,orders order_items,"Paid orders only,
+never ""new"" ones."
+--- stderr
+tabletist: Some guidance was left out: it names more tables than one answer reads.
+=== guidance, Table
+Revenue
+  about orders, order_items
+  Paid orders only,
+  never "new" ones.
+(1 piece of guidance. Some guidance was left out: it names more tables than one answer reads)
+--- stderr
+=== proposal, Json
+{
+  "connection": "Shop",
+  "created_at": "2026-12-25T10:00:00Z",
+  "expires_at": "2026-12-25T11:00:00Z",
+  "impact": {
+    "operation": "update",
+    "rows": 1
+  },
+  "outcome": {
+    "code": "database_error",
+    "database_code": "23505"
+  },
+  "proposal": "prop_00000000000000000000000000000001",
+  "status": "failed"
+}
+--- stderr
+It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.
+=== proposal, Jsonl
+{"connection":"Shop","created_at":"2026-12-25T10:00:00Z","expires_at":"2026-12-25T11:00:00Z","impact":{"operation":"update","rows":1},"outcome":{"code":"database_error","database_code":"23505"},"proposal":"prop_00000000000000000000000000000001","status":"failed"}
+--- stderr
+It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.
+=== proposal, Csv
+key,value
+proposal,prop_00000000000000000000000000000001
+connection,Shop
+status,failed
+created_at,2026-12-25T10:00:00Z
+expires_at,2026-12-25T11:00:00Z
+operation,update
+rows,1
+outcome,database_error
+rows_written,""
+database_code,23505
+--- stderr
+It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.
+=== proposal, Table
+proposal       prop_00000000000000000000000000000001
+connection     Shop
+status         failed
+created_at     2026-12-25T10:00:00Z
+expires_at     2026-12-25T11:00:00Z
+operation      update
+rows           1
+outcome        database_error
+rows_written
+database_code  23505
+--- stderr
+It was not saved: it was cancelled, ran out of time, could not reach the database or have its lock, or the database refused it (`outcome.code` says which, where it is known). Nothing was written.
+=== status, Json
+{
+  "connections": 2,
+  "proposals": 1,
+  "version": "2026.12.1"
+}
+--- stderr
+=== status, Jsonl
+{
+  "connections": 2,
+  "proposals": 1,
+  "version": "2026.12.1"
+}
+--- stderr
+=== status, Csv
+{
+  "connections": 2,
+  "proposals": 1,
+  "version": "2026.12.1"
+}
+--- stderr
+=== status, Table
+{
+  "connections": 2,
+  "proposals": 1,
+  "version": "2026.12.1"
+}
+--- stderr

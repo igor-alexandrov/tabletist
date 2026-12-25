@@ -43,6 +43,14 @@ fn reads_are_served_from_the_snapshot_and_leave_it_as_it_was() {
         ),
     ));
     assert!(all["rows"].as_array().unwrap().len() <= 100, "{all}");
+    // Compact is the command's own work: the same rows and masks.
+    let ask = ["query", "shop", "SELECT id, email FROM orders LIMIT 2"];
+    let full = json(&jail.run(program, &args("bookshop", &ask)));
+    let compact = [&ask[..], &["--compact"]].concat();
+    let compact = json(&jail.run(program, &args("bookshop", &compact)));
+    assert_eq!(compact["rows"], full["rows"], "{compact}");
+    assert_eq!(compact["columns"], serde_json::json!(["id", "email"]));
+    assert_eq!(compact["masked"], serde_json::json!([1]), "{compact}");
     // Masked: read as the mask, never filtered on.
     let masked = json(&jail.run(
         program,
@@ -1370,6 +1378,11 @@ fn commands_that_need_the_app_are_refused_before_anything_is_read() {
         &["propose", "shop", "--json-stdin"][..],
         &["proposal", "pr_1"],
         &["mcp"],
+        // The app's activity log has them, and a profile's audit log is
+        // its own.
+        &["query", "shop", "--stdin", "--reference"],
+        &["describe", "shop", "orders", "--investigation", "a"],
+        &["run", "shop", "q", "--params-stdin", "--reference"],
     ] {
         let mut child = Command::new(PROGRAM.binary())
             .args(PROGRAM.leading())

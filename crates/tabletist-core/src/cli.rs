@@ -58,17 +58,21 @@ pub fn main(invocation: Invocation) -> ExitCode {
         .endpoint
         .clone()
         .unwrap_or_else(|| crate::paths::AppDirs::discover().agents_dir());
-    tabletist_cli::front::main(invocation, DesktopAsker { dir })
+    let tracked = invocation.tracking.is_some();
+    tabletist_cli::front::main(invocation, DesktopAsker { dir, tracked })
 }
 
 /// Asks the running app, through its endpoint in `dir`.
 pub struct DesktopAsker {
     pub dir: PathBuf,
+    /// Whether the command's call is to be tracked: an app that cannot is
+    /// then asked nothing at all, neither the request before the call.
+    pub tracked: bool,
 }
 
 impl Asker for DesktopAsker {
     async fn ask(&self, request: &Request) -> Outcome {
-        ask(&self.dir, request).await
+        ask_app(&self.dir, request, self.tracked).await
     }
 }
 
@@ -105,9 +109,15 @@ fn needs(request: &Request) -> u32 {
     request.revision()
 }
 
-/// Reaches the app, asks `request`, and reads the answer.
-#[cfg(any(unix, windows))]
+/// [`ask_app`], for a request that is the whole of what is asked.
 async fn ask(dir: &Path, request: &Request) -> Outcome {
+    ask_app(dir, request, false).await
+}
+
+/// Reaches the app, asks `request`, and reads the answer. A `tracked`
+/// command's request is asked only of an app that tracks calls.
+#[cfg(any(unix, windows))]
+async fn ask_app(dir: &Path, request: &Request, tracked: bool) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     // Too long for the app to read: said before anything is sent.
     let line = match line(request) {
@@ -144,7 +154,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
             ref features,
             ..
         } if protocol == wire::PROTOCOL
-            && matches!(request, Request::Tracked(_))
+            && (tracked || matches!(request, Request::Tracked(_)))
             && !features.iter().any(|name| name == wire::TRACKED_CALLS) =>
         {
             return Outcome::Broke(Failed::new(
@@ -205,7 +215,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
 
 /// Nothing to reach here (`endpoint::AVAILABLE`).
 #[cfg(not(any(unix, windows)))]
-async fn ask(_dir: &Path, _request: &Request) -> Outcome {
+async fn ask_app(_dir: &Path, _request: &Request, _tracked: bool) -> Outcome {
     let _ = (REACH_TIME, MAX_RESPONSE, unreached);
     Outcome::Failed(Failed::new(
         "not_running",
@@ -265,8 +275,14 @@ mod tests {
                 format: Some(Format::Json),
                 endpoint: Some(at.clone()),
                 pins: Pins::default(),
+                compact: false,
+                tracking: None,
             };
-            let outcome = asked(&DesktopAsker { dir: at.clone() }, &invocation).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: false,
+            };
+            let outcome = asked(&asker, &invocation).await;
             let (said, sent) = app.await.unwrap();
             assert_eq!(said, Some(wire::REVISION));
             match refused {
@@ -301,13 +317,94 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let at = dir.path().join("run");
             let app = crate::endpoint::reach::testing::app_of_revision(&at, wire::REVISION).await;
-            let outcome = DesktopAsker { dir: at }.ask(&request).await;
+            let outcome = DesktopAsker {
+                dir: at,
+                tracked: false,
+            }
+            .ask(&request)
+            .await;
             let (_, sent) = app.await.unwrap();
             assert_eq!(sent, !refused, "{outcome:?}");
             let too_old =
                 matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old");
             assert_eq!(too_old, refused, "{outcome:?}");
         }
+    }
+
+    /// A tracked `run` begins with a request that is not tracked: an app
+    /// without the feature is not sent that one either. A compact answer
+    /// is the command's own work, and is asked of the same app.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_without_the_feature_is_asked_nothing_for_a_tracked_run() {
+        let tracking = tabletist_cli::called::Tracking {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+        };
+        for tracking in [Some(tracking), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, wire::REVISION).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: tracking.is_some(),
+            };
+            let tracked = tracking.is_some();
+            let invocation = Invocation {
+                request: Request::Run(wire::RunAsked {
+                    connection: "Bookshop · dev".into(),
+                    query: "monthly_revenue".into(),
+                    publication: String::new(),
+                    values: wire::Values::default(),
+                    asked: tabletist_access::Asked::default(),
+                }),
+                format: Some(Format::Json),
+                endpoint: Some(at),
+                pins: Pins::default(),
+                compact: true,
+                tracking,
+            };
+            let outcome = asked(&asker, &invocation).await;
+            let (_, sent) = app.await.unwrap();
+            assert_eq!(sent, !tracked, "{outcome:?}");
+            let too_old =
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old");
+            assert_eq!(too_old, tracked, "{outcome:?}");
+        }
+    }
+
+    /// The largest answer fits what a command reads with what is said of
+    /// its call around it, which is the same few bytes for any answer.
+    #[test]
+    fn the_largest_tracked_answer_fits_what_a_command_reads() {
+        use tabletist_access::{Cell, Column, Investigation, Kind, Reference, Rows};
+        let cells = tabletist_access::MAX_ANSWER_BYTES / 2;
+        // The shortest cells there are, so the most of them.
+        let rows = Rows {
+            columns: vec![Column {
+                name: "n".into(),
+                type_name: "INTEGER".into(),
+                kind: Kind::Numeric,
+                masked: false,
+            }],
+            rows: vec![vec![Cell::Int(1)]; cells],
+            cut: None,
+            took_ms: 0,
+        };
+        let inner = Response::Rows { rows };
+        let alone = serde_json::to_vec(&inner).unwrap().len();
+        let tracked = Response::Tracked {
+            call: wire::CallTold {
+                reference: Some(Reference::new()),
+                investigation: Investigation::parse(&"x".repeat(64)),
+                recorded: true,
+                replayable: true,
+            },
+            response: Box::new(inner),
+        };
+        let whole = serde_json::to_vec(&tracked).unwrap().len();
+        assert!(whole - alone < 512, "{}", whole - alone);
+        assert!((whole as u64) < MAX_RESPONSE / 2, "{whole}");
     }
 
     /// An app of the first revision is asked what it knows, and never a
