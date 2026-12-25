@@ -37,16 +37,22 @@ mod said {
     /// Every message a desktop's link may carry (the design's §9), and what
     /// a program could make up beside them. Each under the names a message
     /// goes by at either endpoint.
-    fn messages() -> Vec<Json> {
+    fn messages(id: &str) -> Vec<Json> {
         let bodies = [
             (
                 "ready",
                 json!({ "protocol": 1, "build": "x", "sealed": true }),
             ),
             ("shown", json!({})),
-            ("review", json!({ "id": "prop_1" })),
-            ("approve", json!({ "id": "prop_1", "digest": "sha256:0" })),
-            ("reject", json!({ "id": "prop_1", "digest": "sha256:0" })),
+            ("review", json!({ "id": id })),
+            (
+                "approve",
+                json!({ "id": id, "digest": "sha256:0", "seal": "sha256:0" }),
+            ),
+            (
+                "reject",
+                json!({ "id": id, "digest": "sha256:0", "seal": "sha256:0" }),
+            ),
             ("stop_session", json!({ "id": 1 })),
             ("stop_service", json!({})),
             ("read_log", json!({ "page": 0 })),
@@ -54,7 +60,7 @@ mod said {
             ("look_again", json!({})),
             ("grant", json!({ "connection": "shop", "level": "read" })),
             ("publish", json!({ "query": "q1" })),
-            ("execute", json!({ "id": "prop_1" })),
+            ("execute", json!({ "id": id })),
         ];
         let mut messages = Vec::new();
         for (name, body) in bodies {
@@ -63,7 +69,7 @@ mod said {
                 .map(|word| format!("{}{}", word[..1].to_uppercase(), &word[1..]))
                 .collect();
             for name in [name.to_owned(), pascal] {
-                for tag in ["op", "request", "type"] {
+                for tag in ["op", "request", "type", "frame"] {
                     let mut flat = body.clone();
                     flat[tag] = json!(name);
                     messages.push(flat);
@@ -124,11 +130,13 @@ mod said {
     /// The endpoint programs reach: the key's holder, greeted as a command.
     #[test]
     fn the_endpoint_of_programs_takes_no_message_of_a_desktop() {
-        let place = Place::new();
+        let place = Place::proposing();
         place.start().json();
+        // One that waits, whose id a program knows.
+        let id = place.propose("Emma again");
         let before = kept(&place);
         let key = key(&place, "mcp.key");
-        for message in messages() {
+        for message in messages(&id) {
             let mut line = Line::to(&place, "mcp.sock");
             line.say(&json!({ "version": "0", "challenge": "c" }));
             let greeting = line.hear();
@@ -148,14 +156,18 @@ mod said {
             );
         }
         assert_eq!(kept(&place), before);
+        assert_eq!(place.proposal(&id)["status"], "pending");
+        assert_eq!(place.title(), "Emma");
         assert_eq!(place.status()["service"]["state"], "serving");
         assert_eq!(place.query(SHOP, "SELECT 1").code, 0);
     }
 
     #[test]
     fn the_control_endpoint_takes_no_message_of_a_desktop() {
-        let place = Place::new();
+        let place = Place::proposing();
         place.start().json();
+        // One that waits, whose id a program knows.
+        let id = place.propose("Emma again");
         let before = kept(&place);
         let key = key(&place, "service.key");
         let say = |ask: &Json, key: &str| {
@@ -169,7 +181,7 @@ mod said {
         };
         // The proof made here is right: a question is answered with it.
         assert_eq!(say(&json!({ "op": "status" }), &key)["told"], "status");
-        for message in messages() {
+        for message in messages(&id) {
             assert_eq!(
                 say(&message, &key),
                 json!({ "told": "refused", "code": "unreadable" }),
@@ -185,6 +197,8 @@ mod said {
         let other = self::key(&place, "mcp.key");
         assert_eq!(say(&json!({ "op": "stop" }), &other)["code"], "not_proven");
         assert_eq!(kept(&place), before);
+        assert_eq!(place.proposal(&id)["status"], "pending");
+        assert_eq!(place.title(), "Emma");
         assert_eq!(place.status()["service"]["state"], "serving");
     }
 

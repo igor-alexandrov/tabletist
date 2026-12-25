@@ -1,0 +1,202 @@
+//! Proposals through a service on PostgreSQL, MySQL and MariaDB, where a
+//! server is given: submitted with no window, answered in one, and written
+//! once by the service's own session.
+//!
+//! `TABLETIST_TEST_PG_URL` and `TABLETIST_TEST_MYSQL_URL` name the servers.
+//! On MySQL and MariaDB a proposal needs an account that sees the table
+//! whole; with `TABLETIST_TEST_PROPOSALS_STRICT` one that does not fails.
+
+use serde_json::{Value as Json, json};
+use tabletist_core::connections::{PasswordMode, SavedConnection};
+use tabletist_core::proposals::{AllowedTable, Operation, Proposals};
+use tabletist_db::{Access, ConnectSpec, Connection, HostKeys, ScriptMode, Secrets, Value};
+
+use crate::desktops::{Desktop, opened};
+use crate::place::{Place, Said};
+use crate::proposals::ends;
+
+struct Server {
+    spec: ConnectSpec,
+    secrets: Secrets,
+    postgres: bool,
+    table: String,
+}
+
+impl Server {
+    fn of(variable: &str) -> Option<Self> {
+        let url = std::env::var(variable).ok()?;
+        if url.trim().is_empty() {
+            return None;
+        }
+        let (mut spec, secrets) = ConnectSpec::from_url(&url).unwrap();
+        spec.tls = tabletist_db::TlsMode::Disable;
+        let postgres = variable.contains("PG");
+        let schema = match postgres {
+            true => "public".to_owned(),
+            false => spec.database.clone(),
+        };
+        // Its own, of this run: another may use the same server.
+        let table = format!("{schema}.service_p42_{}", std::process::id());
+        Some(Self {
+            spec,
+            secrets,
+            postgres,
+            table,
+        })
+    }
+
+    fn run(&self, script: &str) -> Vec<Vec<Value>> {
+        let dialect = match self.postgres {
+            true => tabletist_db::Dialect::Postgres,
+            false => tabletist_db::Dialect::MySql,
+        };
+        let statements = tabletist_db::sql::statements(dialect, script);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let keys = HostKeys::default();
+            let person =
+                Connection::connect_with(&self.spec, &self.secrets, &keys, Access::Writable)
+                    .await
+                    .unwrap();
+            let stop = tabletist_db::StopFlag::new();
+            let outcome = person
+                .run_script(&statements, 100, ScriptMode::Write, &stop)
+                .await
+                .unwrap();
+            let _ = person.close().await;
+            let mut rows = Vec::new();
+            for result in outcome.results {
+                match result.outcome {
+                    tabletist_db::StatementOutcome::Rows { rows: read, .. } => rows = read,
+                    tabletist_db::StatementOutcome::Error { error, .. } => panic!("{error}"),
+                    _ => {}
+                }
+            }
+            rows
+        })
+    }
+
+    fn title(&self, id: i64) -> String {
+        let read = format!("SELECT title FROM {} WHERE id = {id}", self.table);
+        match self.run(&read).remove(0).remove(0) {
+            Value::Text(title) => title.into_string(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The Bookshop's place, its first connection this server's.
+    fn place(&self) -> Place {
+        let place = Place::unapproved();
+        let mut connections = place.connections();
+        connections[0] = SavedConnection {
+            password: PasswordMode::Command,
+            password_command: vec![
+                "printf".into(),
+                "%s".into(),
+                self.secrets.password.clone().unwrap_or_default(),
+            ],
+            spec: self.spec.clone(),
+            ..connections[0].clone()
+        };
+        connections[0].agents.tables = tabletist_db::agent::Tables::All;
+        connections[0].agents.masked = Vec::new();
+        connections[0].agents.proposals = Some(Proposals {
+            tables: vec![AllowedTable {
+                table: self.table.parse().unwrap(),
+                operations: vec![Operation::Update],
+            }],
+            limits: Default::default(),
+        });
+        place.save(&connections);
+        place.approve_all(&connections);
+        place
+    }
+
+    fn proposes(&self, place: &Place, title: &str) -> Said {
+        let (schema, table) = self.table.split_once('.').unwrap();
+        place.proposes_all(&json!([{
+            "op": "update", "schema": schema, "table": table,
+            "key": { "id": 2 }, "set": { "title": title },
+        }]))
+    }
+}
+
+/// The table goes with the test, whatever becomes of it.
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.run(&format!("DROP TABLE IF EXISTS {}", self.table));
+    }
+}
+
+fn answered(window: &Desktop, place: &Place, id: &str, what: &str) -> Json {
+    let digest = window.reviews(id);
+    window.answers(what, id, &digest);
+    window.answered(id);
+    ends(place, id)
+}
+
+fn writes_once(server: &Server) {
+    let varies = match server.postgres {
+        true => "",
+        false => " ENGINE = InnoDB",
+    };
+    server.run(&format!(
+        "CREATE TABLE {table} (id INT PRIMARY KEY, title VARCHAR(40)){varies};
+         INSERT INTO {table} VALUES (1, 'Dune'), (2, 'Emma'), (3, 'Momo');",
+        table = server.table
+    ));
+    let place = server.place();
+    place.start_on_a_display().json();
+    let said = server.proposes(&place, "Emma, 1815");
+    if said.code != 0 && !server.postgres {
+        assert_eq!(said.refusal(), "metadata_not_visible", "{said:?}");
+        assert!(
+            std::env::var_os("TABLETIST_TEST_PROPOSALS_STRICT").is_none(),
+            "this account sees no table whole: {said:?}"
+        );
+        assert_eq!(server.title(2), "Emma");
+        eprintln!("skipped: the tests' account sees no table whole");
+        return;
+    }
+    let id = said.json()["proposal"].as_str().unwrap().to_owned();
+    assert_eq!(server.title(2), "Emma");
+    let window = opened(&place);
+    let told = answered(&window, &place, &id, "approve");
+    assert_eq!(told["status"], "committed", "{told}");
+    assert_eq!(told["outcome"]["rows_written"], 1);
+    assert_eq!(server.title(2), "Emma, 1815");
+    assert_eq!(server.title(1), "Dune");
+    // Rejected, then one whose row changed behind it: neither is written.
+    let next = |title: &str| -> String {
+        let told = server.proposes(&place, title).json();
+        told["proposal"].as_str().unwrap().to_owned()
+    };
+    let id = next("Rejected");
+    assert_eq!(
+        answered(&window, &place, &id, "reject")["status"],
+        "rejected"
+    );
+    let id = next("Stale");
+    let digest = window.reviews(&id);
+    server.run(&format!(
+        "UPDATE {} SET title = 'By hand' WHERE id = 2",
+        server.table
+    ));
+    window.answers("approve", &id, &digest);
+    assert_eq!(ends(&place, &id)["status"], "stale");
+    assert_eq!(server.title(2), "By hand");
+}
+
+#[test]
+fn a_server_is_written_once_by_what_was_approved() {
+    let mut any = false;
+    for variable in ["TABLETIST_TEST_PG_URL", "TABLETIST_TEST_MYSQL_URL"] {
+        if let Some(server) = Server::of(variable) {
+            any = true;
+            writes_once(&server);
+        }
+    }
+    if !any {
+        eprintln!("skipped: no server URL is set");
+    }
+}

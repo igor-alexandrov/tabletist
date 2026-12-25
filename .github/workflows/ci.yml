@@ -263,6 +263,10 @@ jobs:
       - run: bash .github/integration.sh postgres
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
+      # Proposals held by the background service, answered in a window of its.
+      - run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        env:
+          TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
   mysql:
     name: mysql integration
@@ -287,6 +291,11 @@ jobs:
       # proposal test runs, and one that would stop short fails.
       - name: Proposals as an administrator
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: Proposals through the background service
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -334,6 +343,11 @@ jobs:
       # As in the mysql job: every proposal test, as the compose's root.
       - name: Proposals as an administrator
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: Proposals through the background service
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"

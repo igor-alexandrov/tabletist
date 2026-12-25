@@ -15,5 +15,9 @@ mod authority;
 mod desktops;
 mod freshness;
 mod lifecycle;
+#[cfg(target_os = "linux")]
+mod proposals;
 mod reads;
 mod refusals;
+#[cfg(target_os = "linux")]
+mod servers;
