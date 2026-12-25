@@ -6,11 +6,13 @@
 //! the system spells it, and have no access control list that lets anyone
 //! change it (design §3).
 //!
-//! An ACL is read by path, since no safe library reads one by descriptor.
-//! That is sound from the top down: when a file's is read, every folder
-//! above it was found writable by root alone, so only root can change what
-//! the path names. It is therefore never done below a folder a workload may
-//! write.
+//! An ACL is read from the open descriptor, as the numbers the system keeps.
+//! Whom an entry names is not asked: root needs no entry, so whom one lets
+//! in does not matter, and to turn it into a user or a group macOS would ask
+//! its directory service, which may ask a server. `doctor` takes this walk
+//! and connects to nothing. What is left is the system's own: to let this
+//! process open a file at all, macOS may look up which groups its user is
+//! in, as it does for every program.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -19,7 +21,6 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
-use exacl::{AclEntryKind, AclOption, Flag};
 use rustix::fs::{Access, AtFlags, CWD, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 
@@ -39,22 +40,17 @@ pub(in crate::standalone) fn searching() -> OFlags {
     OFlags::from_bits_retain(libc::O_SEARCH.cast_unsigned()) | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
-/// The entries of the access control list of the file at `real`, itself and
-/// not what a link there names. Only for a path no workload can change.
-pub(in crate::standalone) fn entries(real: &Path) -> Result<Vec<Entry>, String> {
-    let read = exacl::getfacl(real, AclOption::SYMLINK_ACL)
-        .map_err(|error| format!("its access control list: {}", error.kind()))?;
-    read.iter()
-        .map(|entry| match entry.kind {
-            // Neither an allow nor a deny entry: what it does is not known.
-            AclEntryKind::Unknown => {
-                Err("its access control list has an entry of no known kind".to_owned())
-            }
-            _ => Ok(Entry {
-                allow: entry.allow,
-                only_inherit: entry.flags.contains(Flag::ONLY_INHERIT),
-                rights: entry.perms.bits(),
-            }),
+/// The entries of the access control list of what is open as `file`; none
+/// where it has no list. No name is looked up. The list's own flags are left:
+/// they say how it is inherited, never who is let in.
+pub(in crate::standalone) fn entries(file: &impl AsFd) -> Result<Vec<Entry>, String> {
+    calcifer_macos_acl::read_acl(file.as_fd())
+        .map_err(|error| format!("its access control list: {}", error.kind()))?
+        .entries
+        .iter()
+        .map(|entry| {
+            Entry::read(entry.tag, entry.flags, entry.permissions)
+                .ok_or_else(|| "its access control list has an entry of no known kind".to_owned())
         })
         .collect()
 }
@@ -98,11 +94,13 @@ pub struct Trust {
     owner: u32,
 }
 
-/// A file the walk came to and looked at, not opened yet.
+/// A file the walk came to and looked at, not opened yet: its access control
+/// list is judged as `role` once it is, before a byte is read.
 struct Leaf {
     folder: OwnedFd,
     name: OsString,
     stat: Stat,
+    role: Role,
 }
 
 impl Trust {
@@ -217,7 +215,8 @@ impl Trust {
     }
 
     /// Checks the folders to the file at `logical`, then looks at the file
-    /// without opening it or following a link.
+    /// without opening it or following a link. [`Self::open`] judges the
+    /// rest.
     fn leaf(&self, logical: &Path, role: Role) -> Result<Leaf, Untrusted> {
         normal(logical)?;
         let (folder, name) = self.folder_of(logical)?;
@@ -231,12 +230,18 @@ impl Trust {
             FileType::Symlink => return Err(Untrusted::Link(logical.to_path_buf())),
             _ => return Err(Untrusted::NotAFile(logical.to_path_buf())),
         }
-        self.held(&stat, logical, role)?;
-        Ok(Leaf { folder, name, stat })
+        self.held(&stat, &[], logical, role)?;
+        Ok(Leaf {
+            folder,
+            name,
+            stat,
+            role,
+        })
     }
 
     /// Opens the file `leaf` for reading from its folder's descriptor: it
-    /// must be the file that was looked at.
+    /// must be the file that was looked at, and its access control list must
+    /// let nobody change it.
     fn open(&self, leaf: &Leaf, logical: &Path) -> Result<File, Untrusted> {
         let opened = rustix::fs::openat(
             &leaf.folder,
@@ -253,6 +258,8 @@ impl Trust {
             return Err(Untrusted::Replaced(logical.to_path_buf()));
         }
         self.placed(&opened, logical)?;
+        let acl = entries(&opened).map_err(|why| unreadable(logical, why))?;
+        self.held(&now, &acl, logical, leaf.role)?;
         Ok(File::from(opened))
     }
 
@@ -315,7 +322,8 @@ impl Trust {
         } else {
             Role::Held
         };
-        self.held(&stat, at, role)?;
+        let acl = entries(folder).map_err(|why| unreadable(at, why))?;
+        self.held(&stat, &acl, at, role)?;
         self.not_an_administrators(at)
     }
 
@@ -342,16 +350,9 @@ impl Trust {
     }
 
     /// Whether root alone may change the file or folder `at`, whose own
-    /// parents were found to be so.
-    fn held(&self, stat: &Stat, at: &Path, role: Role) -> Result<(), Untrusted> {
-        let real = self.real(at);
-        let acl = entries(&real).map_err(|why| unreadable(at, why))?;
-        let now = rustix::fs::statat(CWD, &real, AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(|error| unreadable(at, error))?;
-        if id(&now) != id(stat) {
-            return Err(Untrusted::Replaced(at.to_path_buf()));
-        }
-        match problem(&object(stat, &acl), role, self.owner) {
+    /// parents were found to be so, by its owner, its mode and `acl`.
+    fn held(&self, stat: &Stat, acl: &[Entry], at: &Path, role: Role) -> Result<(), Untrusted> {
+        match problem(&object(stat, acl), role, self.owner) {
             None => Ok(()),
             Some(Problem::Owner) => Err(Untrusted::NotRoots(at.to_path_buf())),
             Some(Problem::Writable) => Err(Untrusted::Writable(at.to_path_buf())),
@@ -403,22 +404,11 @@ fn parts(logical: &Path) -> Vec<&OsStr> {
         .collect()
 }
 
-/// The rules' rights are the ones the library reads.
+/// The rules' numbers are the library's, where it names them. The native
+/// tests set the others with `chmod +a`.
 const _: () = {
-    use crate::standalone::acl::macos::right;
-    use exacl::Perm;
-    assert!(right::READ == Perm::READ.bits());
-    assert!(right::WRITE == Perm::WRITE.bits());
-    assert!(right::EXECUTE == Perm::EXECUTE.bits());
-    assert!(right::DELETE == Perm::DELETE.bits());
-    assert!(right::APPEND == Perm::APPEND.bits());
-    assert!(right::DELETE_CHILD == Perm::DELETE_CHILD.bits());
-    assert!(right::READ_ATTRIBUTES == Perm::READATTR.bits());
-    assert!(right::WRITE_ATTRIBUTES == Perm::WRITEATTR.bits());
-    assert!(right::READ_EXTENDED == Perm::READEXTATTR.bits());
-    assert!(right::WRITE_EXTENDED == Perm::WRITEEXTATTR.bits());
-    assert!(right::READ_SECURITY == Perm::READSECURITY.bits());
-    assert!(right::WRITE_SECURITY == Perm::WRITESECURITY.bits());
-    assert!(right::CHANGE_OWNER == Perm::CHOWN.bits());
-    assert!(right::SYNCHRONIZE == Perm::SYNC.bits());
+    use crate::standalone::acl::macos::{ALLOW, DENY, right};
+    assert!(ALLOW == calcifer_macos_acl::TAG_ALLOW);
+    assert!(DENY == calcifer_macos_acl::TAG_DENY);
+    assert!(right::DELETE == calcifer_macos_acl::PERMISSION_DELETE);
 };

@@ -146,12 +146,11 @@ skipped, since each child's own ACL is read. Deny entries only take away and
 are skipped. A password file may carry no allow entry at all. An ACL that
 cannot be read is refused.
 
-**Reading it by path is sound here.** The library reads an ACL by path, not
-by descriptor. The walk goes from the top down. When a child's ACL is read,
-every folder above it has already been shown writable by root alone, so only
-root can change what the path names. The child's identity is compared before
-and after, as a second check. The induction begins at `/`, which the system
-owns.
+**It is read from the open descriptor**, so it is the list of the object that
+was judged and is used, whatever its path names by then. A file's is read once
+the file is open, after its owner, mode and identity, and before a byte of it
+is read. Whom an entry names is never looked up: that would ask the directory
+service, which may ask a server (§8).
 
 **System folders administrators may write.** A stock macOS may give the
 `admin` group write access to `/Library/Application Support` (to be read on
@@ -163,12 +162,12 @@ rename our folder without `sudo`. So **a workload whose groups include 80 is
 refused**, as an elevated one is on Windows. Every folder from `Tabletist`
 down is root's alone.
 
-**The audit folder's files.** The induction above ends at the workload's own
-folder, whose content the workload can change. No ACL is read by path below
-it. The folder's own ACL is read by path, which is sound since its parent is
-root's; it must have no allow entry at all, inherited ones included, so
-nothing made in it starts with one. The files are checked by descriptor:
-owner, mode 0600, one link.
+**The audit folder's files.** The workload can change what is in its own
+folder. That folder's ACL must have no allow entry at all, inherited ones
+included, so nothing made in it starts with one. The files are looked at from
+the folder's descriptor: owner, mode 0600, one link. Their own ACLs are not
+read: that takes a descriptor of the file, and closing any descriptor of a
+file drops the locks SQLite holds on it in the process.
 
 **Limits.** The walk cannot see a mount root places later; root is trusted.
 Someone who can disable System Integrity Protection or use `sudo` is an
@@ -340,7 +339,7 @@ out an unsafe adapter of our own, so each native call comes from a library:
 |---|---|---|
 | macOS descriptors | `rustix` 1 (in the tree): `openat`, `statat`, `fstat`, `fstatfs`, `getpath`, `process::geteuid` | type-checked |
 | `O_SEARCH`, mount flags | `libc` 0.2 (in the tree), constants only | type-checked |
-| macOS ACL | `exacl` 0.13: `getfacl(path, AclOption::SYMLINK_ACL)`, `AclEntry { allow, perms, flags }` | type-checked; source read |
+| macOS ACL | `calcifer-macos-acl` 0.1.0, that version alone: `read_acl(BorrowedFd)`, `Entry { tag, flags, permissions }` | type-checked; source read |
 | Windows open, share mode | std `OpenOptionsExt::{access_mode, share_mode, custom_flags}` | type-checked |
 | Windows identity, links, attributes | `winapi-util` 0.1 (in the tree): `file::information` | type-checked |
 | Windows final path | std `fs::canonicalize`, called while the pins are held | type-checked |
@@ -366,7 +365,8 @@ this use:
 | `nt-token` 0.5.0 | Its `user()` casts a `Vec<u8>` to `TOKEN_USER` without aligning it. |
 | `seaworthy-fsguard` 1.0.0 | Closest in purpose, but needs Rust 1.100; the workspace is on 1.98. Also new, with one author. |
 | `windows-acl` 0.3.0 | 2021. |
-| `calcifer-macos-acl` 0.1.0 | Reads by descriptor, which is better than by path, but it is one project's internal crate; §3 shows the path is sound. |
+| `exacl` 0.13 | Used first, and taken out in review: for each entry it calls `mbr_uuid_to_id` and then looks the name up, which macOS answers from its directory service, and that may ask a server. It has no way to read an entry without. `doctor` must connect to nothing. It also reads by path, and drops the permission bits it has no name for. |
+| `mac-stat` 1.0.0 | Reads the same bytes, but was published two days before this was written, and holds far more code than the one call. |
 | Running `icacls` or `ls -le` | Output is localized and made for people; a program found by path is one more thing to trust. |
 
 The crates are pinned by the lock's checksums and covered by the existing
@@ -377,8 +377,18 @@ of the exact source of the functions used. If the reviewer will not accept
 the crate, Windows waits: the rest of this design does not depend on it, and
 there is no weaker check to fall back to.
 
-`exacl` maps the permission bits it knows and drops others (read). The
-rights in §3 are all among those it knows.
+`calcifer-macos-acl` is one project's internal crate, of 280 lines with no
+dependencies. Its source was read whole, and is the same as in its repository
+at the commit it names. It calls `acl_get_fd_np`, copies the list with
+`acl_copy_ext_native`, checks the size and the count, and gives each entry's
+kind, flags and rights as the kernel numbers them. It looks up no name.
+Rights without a name are kept, and `acl.rs` refuses them. If the crate goes
+away, what it does is small enough to be asked of another library.
+
+What is left is the kernel's: to decide whether a process may open a file,
+macOS may ask its directory service which groups that process's user is in.
+That holds for every program that opens a file, and cannot be turned off
+here.
 
 ### 9. Audit
 
