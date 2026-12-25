@@ -12,6 +12,11 @@ abort "Missing native Windows tests" unless windows.sort == %w[windows-11-arm wi
 expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows test]
 abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 
+# The background service's processes run on every platform.
+processes = jobs.dig("test", "steps").find { |step| step.fetch("run", "").match?(/service-fixture --test service$/) }
+abort "Missing service process tests" unless processes && !processes.key?("if")
+abort "Service processes must use the test profile of their platform" unless processes["run"].include?("runner.os != 'Windows' && '--config .github/ci-tests.toml'")
+
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
   abort "Missing #{command}" unless quality.include?(command)
@@ -42,6 +47,12 @@ suites = jobs.dig("integration-build", "steps").flat_map do |step|
       abort "Missing strict proposals" unless env["TABLETIST_TEST_PROPOSALS_STRICT"] == "1"
       url = env.fetch("TABLETIST_TEST_MYSQL_URL")
       [name, URI(url).port, URI(url).user, env["TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL"] == url]
+    when "service"
+      url = env["TABLETIST_TEST_PG_URL"]
+      next [name, URI(url).port] if url
+      abort "Missing strict service proposals" unless env["TABLETIST_TEST_PROPOSALS_STRICT"] == "1"
+      url = URI(env.fetch("TABLETIST_TEST_MYSQL_URL"))
+      [name, url.port, url.user]
     else
       name
     end
@@ -49,8 +60,9 @@ suites = jobs.dig("integration-build", "steps").flat_map do |step|
 end
 
 expected = [
-  "build", ["ssh", 52222], "ssh-agent", ["postgres", 55432],
-  ["mysql", 53306], ["proposals", 53306, "root", false], ["proposals", 53306, "root", true],
-  ["mariadb", 53307], ["proposals", 53307, "root", false]
+  "build", ["ssh", 52222], "ssh-agent", ["postgres", 55432], ["service", 55432],
+  ["mysql", 53306], ["proposals", 53306, "root", false], ["service", 53306, "root"],
+  ["proposals", 53306, "root", true],
+  ["mariadb", 53307], ["proposals", 53307, "root", false], ["service", 53307, "root"]
 ]
 abort "Unexpected integration suites #{suites.inspect}" unless suites == expected

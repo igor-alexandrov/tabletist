@@ -107,7 +107,7 @@ jobs:
       # builds (tests/interface.rs holds every other workflow to that).
       - name: The background service's processes
         timeout-minutes: 30
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service
+        run: cargo test --locked ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }} -p tabletist-core --features service-fixture --test service
       # The quality job's clippy runs on Linux, which compiles none of the
       # macOS and Windows `unsafe` (`fonts.rs`, `macos/opening.rs`,
       # `windows.rs`): this holds their SAFETY notes.
@@ -339,7 +339,7 @@ jobs:
       # Proposals held by the background service, answered in a window of its.
       - name: PostgreSQL proposals through the background service
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
       - name: MySQL integration
@@ -359,7 +359,7 @@ jobs:
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
       - name: MySQL proposals through the background service
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -396,7 +396,7 @@ jobs:
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
       - name: MariaDB proposals through the background service
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
-        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
