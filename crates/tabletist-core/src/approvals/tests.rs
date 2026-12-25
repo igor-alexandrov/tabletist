@@ -10,9 +10,9 @@ use crate::connections::target::target;
 use crate::fixtures::fixture_connection;
 use crate::secrets::SecretError;
 
-const SHOP: &str = "conn-shop";
+pub(super) const SHOP: &str = "conn-shop";
 
-fn shop_target(host: &str) -> Target {
+pub(super) fn shop_target(host: &str) -> Target {
     let mut saved = fixture_connection();
     saved.id = crate::connections::ConnectionId(SHOP.into());
     saved.spec = ConnectSpec {
@@ -39,14 +39,14 @@ fn hidden(tables: &[&str], masked: &[&str]) -> Sources {
     )
 }
 
-fn limits(rows: u32) -> Limits {
+pub(super) fn limits(rows: u32) -> Limits {
     Limits {
         rows,
         timeout_ms: 10_000,
     }
 }
 
-fn granted(level: Level) -> Granted {
+pub(super) fn granted(level: Level) -> Granted {
     Granted {
         level,
         target: shop_target("db.example.com"),
@@ -100,7 +100,7 @@ fn to_publish(query: &str, name: &str) -> ToPublish {
     }
 }
 
-fn published() -> Record {
+pub(super) fn published() -> Record {
     Record::empty()
         .apply(
             &[
@@ -417,6 +417,9 @@ impl AnchorStore for Anchored {
 struct Filed {
     bytes: Option<Vec<u8>>,
     fail: bool,
+    denied: Option<Vec<u8>>,
+    fail_denied: bool,
+    fail_withhold: bool,
     lock: PathBuf,
 }
 
@@ -433,6 +436,26 @@ impl RecordFile for Filed {
         Ok(())
     }
 
+    fn read_denied(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.denied.clone())
+    }
+
+    fn write_denied(&mut self, bytes: Option<&[u8]>) -> std::io::Result<()> {
+        if self.fail_denied {
+            return Err(std::io::Error::other("disk full"));
+        }
+        self.denied = bytes.map(<[u8]>::to_vec);
+        Ok(())
+    }
+
+    fn withhold(&mut self) -> std::io::Result<()> {
+        if self.fail_withhold || self.bytes.is_none() {
+            return Err(std::io::Error::other("read-only"));
+        }
+        self.denied = self.bytes.take();
+        Ok(())
+    }
+
     fn lock(&self) -> PathBuf {
         self.lock.clone()
     }
@@ -443,6 +466,9 @@ fn place() -> (tempfile::TempDir, Anchored, Filed) {
     let file = Filed {
         bytes: None,
         fail: false,
+        denied: None,
+        fail_denied: false,
+        fail_withhold: false,
         lock: dir.path().join("approvals.lock"),
     };
     (dir, Anchored::default(), file)
@@ -892,6 +918,223 @@ fn the_ask_switch_holds_the_target_it_was_turned_on_for() {
     assert!(record.lowered(&[off]).ask.is_empty());
 }
 
+/// The shop approved for reading, the service on.
+fn reading() -> (tempfile::TempDir, Anchored, Filed) {
+    let (dir, mut anchor, mut file) = place();
+    let edits = [
+        Edit::Server(true),
+        Edit::Grant {
+            connection: SHOP.into(),
+            granted: Box::new(granted(Level::Read)),
+        },
+    ];
+    assert!(approve(&mut anchor, &mut file, &edits).lasted);
+    anchor.writes = 0;
+    (dir, anchor, file)
+}
+
+fn shop_off() -> Vec<lowering::Lowering> {
+    vec![lowering::Lowering::Level {
+        connection: SHOP.into(),
+        at_most: Level::Off,
+    }]
+}
+
+fn level_at_start(anchor: &mut Anchored, file: &mut Filed) -> Option<Level> {
+    store::load(anchor, file)
+        .record
+        .map(|record| record.connections[SHOP].level)
+}
+
+#[test]
+fn a_lowering_is_taken_from_the_record_as_it_is_now() {
+    let (_dir, mut anchor, mut file) = reading();
+    // Another Tabletist publishes and grants after this one last looked:
+    // what it wrote stays, and what is taken away is taken from that.
+    let other = Edit::Grant {
+        connection: "stock".into(),
+        granted: Box::new(granted(Level::Read)),
+    };
+    assert!(approve(&mut anchor, &mut file, &[other]).lasted);
+    let lowered = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!(lowered.kept, store::Kept::Recorded);
+    assert_eq!(file.denied, None);
+    let now = store::load(&mut anchor, &mut file).record.unwrap();
+    assert_eq!(Some(&now), lowered.record.as_ref());
+    assert_eq!(now.connections[SHOP].level, Level::Off);
+    assert_eq!(now.connections["stock"].level, Level::Read);
+    // Nothing left to take: nothing written.
+    let writes = anchor.writes;
+    let again = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!(again.kept, store::Kept::Recorded);
+    assert_eq!((anchor.writes, &file.denied), (writes, &None));
+}
+
+#[test]
+fn a_window_that_read_before_a_lowering_cannot_write_over_it() {
+    let (_dir, mut anchor, mut file) = reading();
+    let stale = store::load(&mut anchor, &mut file);
+    store::lower(&mut anchor, &mut file, &shop_off());
+    let late = |anchor: &mut Anchored, file: &mut Filed| {
+        let edits = [Edit::Ask {
+            connection: SHOP.into(),
+            target: None,
+        }];
+        store::approve(anchor, file, &stale.base, stale.seen.as_ref(), &edits, 1)
+    };
+    assert_eq!(
+        late(&mut anchor, &mut file).failure,
+        Some(store::Failure::Moved)
+    );
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Off));
+    // Nor where only the denial was written, and the anchor did not move.
+    let (_dir, mut anchor, mut file) = reading();
+    let stale = store::load(&mut anchor, &mut file);
+    anchor.absent = true;
+    assert_eq!(
+        store::lower(&mut anchor, &mut file, &shop_off()).kept,
+        store::Kept::Denied
+    );
+    anchor.absent = false;
+    let edits = [Edit::Server(true)];
+    let late = store::approve(
+        &mut anchor,
+        &mut file,
+        &stale.base,
+        stale.seen.as_ref(),
+        &edits,
+        1,
+    );
+    assert_eq!(late.failure, Some(store::Failure::Moved));
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Off));
+}
+
+#[test]
+fn a_lowering_the_keyring_refused_is_denied_at_every_start_until_recorded() {
+    let (_dir, mut anchor, mut file) = reading();
+    anchor.absent = true;
+    let refused = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!(refused.record, None, "nothing verified, nothing approved");
+    assert_eq!(refused.kept, store::Kept::Denied);
+    // The process ends, the keyring is back, and the files ask as before:
+    // the record still grants it, and the denial holds.
+    anchor.absent = false;
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Off));
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Off));
+    // Tried again with nothing new: recorded, and the denial goes.
+    let recorded = store::lower(&mut anchor, &mut file, &[]);
+    assert_eq!(recorded.kept, store::Kept::Recorded);
+    assert_eq!(file.denied, None);
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Off));
+}
+
+#[test]
+fn the_person_can_give_back_what_was_denied() {
+    let (_dir, mut anchor, mut file) = reading();
+    anchor.absent = true;
+    store::lower(&mut anchor, &mut file, &shop_off());
+    anchor.absent = false;
+    let kept = approve(
+        &mut anchor,
+        &mut file,
+        &[Edit::Grant {
+            connection: SHOP.into(),
+            granted: Box::new(granted(Level::Read)),
+        }],
+    );
+    assert!(kept.lasted, "{:?}", kept.failure);
+    assert_eq!(file.denied, None);
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Read));
+}
+
+#[test]
+fn each_step_that_fails_leaves_the_lowering_in_force_at_the_next_start() {
+    // The first write to the keyring, the record's, and the last.
+    for step in [2_u8, 3, 4] {
+        for disk_takes_denials in [true, false] {
+            let (_dir, mut anchor, mut file) = reading();
+            file.fail_denied = !disk_takes_denials;
+            match step {
+                2 => anchor.fail_write = Some(1),
+                3 => file.fail = true,
+                _ => anchor.fail_write = Some(2),
+            }
+            let lowered = store::lower(&mut anchor, &mut file, &shop_off());
+            let said = format!("step {step}, denials {disk_takes_denials}");
+            if let Some(record) = &lowered.record {
+                assert_eq!(record.connections[SHOP].level, Level::Off, "{said}");
+            }
+            let kept = match (disk_takes_denials, step) {
+                (true, _) => store::Kept::Denied,
+                (false, 2) => store::Kept::Withheld,
+                (false, _) => store::Kept::Unanchored,
+            };
+            assert_eq!(lowered.kept, kept, "{said}");
+            anchor.fail_write = None;
+            file.fail = false;
+            file.fail_denied = false;
+            let next = level_at_start(&mut anchor, &mut file);
+            assert!(matches!(next, None | Some(Level::Off)), "{said}: {next:?}");
+        }
+    }
+}
+
+#[test]
+fn a_lowering_kept_nowhere_is_said_and_kept_once_something_answers() {
+    let (_dir, mut anchor, mut file) = reading();
+    anchor.absent = true;
+    file.fail_denied = true;
+    file.fail_withhold = true;
+    let lowered = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!((lowered.record, lowered.kept), (None, store::Kept::Nowhere));
+    // The disk takes the record put aside: nothing is approved, whatever
+    // the keyring says later, until the person approves.
+    file.fail_withhold = false;
+    let lowered = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!(lowered.kept, store::Kept::Withheld);
+    anchor.absent = false;
+    file.fail_denied = false;
+    assert_eq!(level_at_start(&mut anchor, &mut file), None);
+    let kept = approve(&mut anchor, &mut file, &[Edit::Server(true)]);
+    assert!(kept.lasted, "{:?}", kept.failure);
+    assert!(kept.in_force.connections.is_empty());
+}
+
+#[test]
+fn denials_that_do_not_read_approve_nothing_until_the_person_does() {
+    let (_dir, mut anchor, mut file) = reading();
+    file.denied = Some(b"{\"version\":9}".to_vec());
+    let loaded = store::load(&mut anchor, &mut file);
+    assert_eq!((loaded.record, loaded.why), (None, Some(Why::Unreadable)));
+    let lowered = store::lower(&mut anchor, &mut file, &shop_off());
+    assert_eq!(lowered.record, None);
+    assert!(file.denied.is_some(), "left as it was");
+    assert!(approve(&mut anchor, &mut file, &[Edit::Server(true)]).lasted);
+    assert_eq!(file.denied, None);
+    let now = store::load(&mut anchor, &mut file).record.unwrap();
+    assert!(now.server && now.connections.is_empty());
+}
+
+#[test]
+fn the_denials_on_disk_are_beside_the_record_and_go_with_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = store::DiskRecord {
+        path: dir.path().join("approvals.json"),
+    };
+    assert_eq!(file.read_denied().unwrap(), None);
+    file.write_denied(None).unwrap();
+    file.write_denied(Some(b"kept")).unwrap();
+    assert!(dir.path().join("approvals_denied.json").exists());
+    assert_eq!(file.read_denied().unwrap().as_deref(), Some(&b"kept"[..]));
+    file.write_denied(None).unwrap();
+    assert_eq!(file.read_denied().unwrap(), None);
+    // Put aside whole: no record, and denials in its place.
+    file.write(b"record").unwrap();
+    file.withhold().unwrap();
+    assert_eq!(RecordFile::read(&mut file).unwrap(), None);
+    assert_eq!(file.read_denied().unwrap().as_deref(), Some(&b"record"[..]));
+}
+
 /// A keyring locked until someone unlocks it, which counts how often it
 /// asked them to.
 struct Asks {
@@ -967,6 +1210,8 @@ fn a_locked_keyring_is_asked_for_the_person_and_never_for_nobody() {
     };
     let mut quiet = anchor(store::Asking::Nobody);
     assert_eq!(store::load(&mut quiet, &mut file).why, Some(Why::NoKeyring));
+    let lowered = store::lower(&mut quiet, &mut file, &shop_off());
+    assert_eq!(lowered.kept, store::Kept::Denied);
     assert!(AnchorStore::write(&mut quiet, "x").is_err());
     assert_eq!(asked.load(Ordering::SeqCst), 0);
     let mut person = anchor(store::Asking::Person);

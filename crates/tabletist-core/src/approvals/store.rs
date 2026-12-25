@@ -17,10 +17,20 @@
 //! as it is for the keyring's return, and what the person approves holds
 //! for that session alone, which the app keeps.
 //!
+//! What is taken away with nobody at the screen goes through [`lower`],
+//! which can give nothing: it starts from the record as it is on disk under
+//! the lock, never from one held in memory. It writes what it takes away
+//! beside the record first (`approvals_denied.json`), so that a write the
+//! keyring refuses is not forgotten by a restart: [`load`] takes those
+//! denials off whatever the record approves, and they go only once an
+//! anchored record holds them, or the person approved a record that was
+//! read with them.
+//!
 //! Blocking: run on a blocking thread, never on the interface's.
 
 use std::path::PathBuf;
 
+use super::lowering::{self, Lowering};
 use super::{Edit, EditError, Record, Verified, Why, Written};
 use crate::secrets::{Keyring, SecretError, SecretString};
 
@@ -35,6 +45,14 @@ pub trait RecordFile {
     /// The file's bytes; `None` where there is no file.
     fn read(&mut self) -> std::io::Result<Option<Vec<u8>>>;
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    /// The denials' bytes; `None` where there are none.
+    fn read_denied(&mut self) -> std::io::Result<Option<Vec<u8>>>;
+    /// Writes the denials, or with `None` removes them.
+    fn write_denied(&mut self, bytes: Option<&[u8]>) -> std::io::Result<()>;
+    /// Puts the record itself in the denials' place, with no new bytes on
+    /// the disk: there is no record then, and denials that do not read, so
+    /// nothing is approved until the person approves again.
+    fn withhold(&mut self) -> std::io::Result<()>;
     /// The lock file every writer holds.
     fn lock(&self) -> PathBuf;
 }
@@ -124,17 +142,44 @@ impl RecordFile for DiskRecord {
         crate::util::write_atomic(&self.path, bytes)
     }
 
+    fn read_denied(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        crate::util::read_bounded(&self.denied(), super::MAX_RECORD_BYTES)
+    }
+
+    fn write_denied(&mut self, bytes: Option<&[u8]>) -> std::io::Result<()> {
+        match bytes {
+            Some(bytes) => crate::util::write_atomic(&self.denied(), bytes),
+            None => match std::fs::remove_file(self.denied()) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    fn withhold(&mut self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, self.denied())
+    }
+
     fn lock(&self) -> PathBuf {
         self.path.with_file_name("approvals.lock")
     }
 }
 
+impl DiskRecord {
+    fn denied(&self) -> PathBuf {
+        self.path.with_file_name("approvals_denied.json")
+    }
+}
+
 /// The anchor exactly as this app last read or wrote it, its `pending`
-/// included: what a write must find in the keyring to go ahead. Only
-/// [`load`] and [`approve`] make one, so a write is always made against a
-/// state this app saw under the lock.
+/// included, and the denials beside the record: what a write must find
+/// again to go ahead. Only [`load`] and [`approve`] make one, so a write is
+/// always made against a state this app saw under the lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Seen(Option<String>);
+pub struct Seen {
+    anchor: Option<String>,
+    denied: Option<Vec<u8>>,
+}
 
 /// What the start found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +224,18 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
         Ok(text) => text,
         Err(_) => return unverified(Why::NoKeyring, None, None),
     };
-    let seen = Seen(text.clone());
+    let denied = match file.read_denied() {
+        Ok(denied) => denied,
+        Err(error) => {
+            // What was taken away cannot be said: nothing is approved.
+            log::warn!("could not read what was denied: {error}");
+            return unverified(Why::Unreadable, None, None);
+        }
+    };
+    let seen = Seen {
+        anchor: text.clone(),
+        denied: denied.clone(),
+    };
     let bytes = match file.read() {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -187,14 +243,26 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
             return unverified(Why::Unreadable, Some(seen), None);
         }
     };
+    let lower = match denied.as_deref().map(lowering::read_denied) {
+        None => Vec::new(),
+        Some(Some(lower)) => lower,
+        Some(None) => {
+            log::warn!("what was denied does not read: nothing is approved");
+            return unverified(Why::Unreadable, Some(seen), bytes.as_deref());
+        }
+    };
     match super::verify(bytes.as_deref(), text.as_deref()) {
-        Verified::Current(record) => Loaded {
-            base: record.clone(),
-            record: Some(record),
-            why: None,
-            seen: Some(seen),
-        },
+        Verified::Current(record) => {
+            let record = record.lowered_by(&lower);
+            Loaded {
+                base: record.clone(),
+                record: Some(record),
+                why: None,
+                seen: Some(seen),
+            }
+        }
         Verified::Finish(record, written) => {
+            let record = record.lowered_by(&lower);
             let finished = super::Anchor {
                 generation: written.generation,
                 current: Some(written.digest),
@@ -203,7 +271,10 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
             .write();
             // Unfinished, the next start finds the same and finishes it;
             // until then this app writes nothing.
-            let seen = anchor.write(&finished).ok().map(|()| Seen(Some(finished)));
+            let seen = anchor.write(&finished).ok().map(|()| Seen {
+                anchor: Some(finished),
+                denied,
+            });
             Loaded {
                 base: record.clone(),
                 record: Some(record),
@@ -300,69 +371,275 @@ pub fn approve(
             Ok(text) => text,
             Err(_) => return failed(Failure::Keyring, asked.clone()),
         };
-        if found != expected.0 {
+        // So are the denials: one added since is not in the base.
+        let denied = match file.read_denied() {
+            Ok(denied) => denied,
+            Err(_) => return failed(Failure::Step(1), asked.clone()),
+        };
+        if found != expected.anchor || denied != expected.denied {
             return failed(Failure::Moved, asked.clone());
         }
-        let read = found.as_deref().and_then(super::Anchor::read);
-        // Above every generation the anchor names, a pending one included,
-        // so that no two writes ever name the same.
-        let next = read.as_ref().map_or(0, |read| {
-            read.pending.as_ref().map_or(read.generation, |pending| {
-                pending.generation.max(read.generation)
-            })
-        }) + 1;
-        let mut record = asked.clone();
-        record.generation = next;
-        let Some(bytes) = record.write() else {
-            return Approved {
+        match write(anchor, file, found.as_deref(), asked.clone()) {
+            Ok((record, current)) => {
+                // The base was read with the denials taken off, so what the
+                // person approved now stands in their place.
+                let denied = denied.filter(|_| !forget_denied(file));
+                Approved {
+                    in_force: record.clone(),
+                    asked: record,
+                    lasted: true,
+                    failure: None,
+                    seen: Some(Seen {
+                        anchor: Some(current),
+                        denied,
+                    }),
+                }
+            }
+            Err(Unwritten::Invalid) => Approved {
                 in_force: base.clone(),
                 asked: asked.clone(),
                 lasted: false,
                 failure: Some(Failure::Edit(EditError::TooMany)),
                 seen: Some(expected.clone()),
-            };
-        };
-        let digest = crate::util::sha256(&bytes);
-        // 2. The write under way. A `pending` this app saw left by a write
-        // that failed is replaced: the review it follows was explicit.
-        let pending = super::Anchor {
-            generation: read.as_ref().map_or(0, |read| read.generation),
-            current: read.and_then(|read| read.current),
-            pending: Some(Written {
-                generation: next,
-                digest: digest.clone(),
-            }),
-        };
-        if anchor.write(&pending.write()).is_err() {
-            return failed(Failure::Step(2), record);
-        }
-        // From here the old record is no longer approved: a withdrawal that
-        // stops now does not come back at the next start.
-        // 3. The record.
-        if let Err(error) = file.write(&bytes) {
-            log::warn!("could not write the approvals: {error}");
-            return failed(Failure::Step(3), record);
-        }
-        // 4. The anchor names it.
-        let current = super::Anchor {
-            generation: next,
-            current: Some(digest),
-            pending: None,
-        }
-        .write();
-        if anchor.write(&current).is_err() {
-            return failed(Failure::Step(4), record);
-        }
-        Approved {
-            in_force: record.clone(),
-            asked: record,
-            lasted: true,
-            failure: None,
-            seen: Some(Seen(Some(current))),
+            },
+            Err(Unwritten::Step(step, record)) => failed(Failure::Step(step), *record),
         }
     });
     done.unwrap_or_else(|error| {
         log::warn!("could not take the approvals lock: {error}");
         failed(Failure::Step(1), asked)
     })
+}
+
+/// Why [`write`] did not write.
+enum Unwritten {
+    /// The record breaks a rule or is too large: nothing was touched.
+    Invalid,
+    /// The step that failed, and the record it was writing.
+    Step(u8, Box<Record>),
+}
+
+/// Steps 2 to 4, under the lock: `record` in the next generation after
+/// `found`, the anchor as it was just read. The record as written, and the
+/// anchor that names it.
+fn write(
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    found: Option<&str>,
+    mut record: Record,
+) -> Result<(Record, String), Unwritten> {
+    let read = found.and_then(super::Anchor::read);
+    // Above every generation the anchor names, a pending one included,
+    // so that no two writes ever name the same.
+    let next = read.as_ref().map_or(0, |read| {
+        read.pending.as_ref().map_or(read.generation, |pending| {
+            pending.generation.max(read.generation)
+        })
+    }) + 1;
+    record.generation = next;
+    let Some(bytes) = record.write() else {
+        return Err(Unwritten::Invalid);
+    };
+    let digest = crate::util::sha256(&bytes);
+    // 2. The write under way. A `pending` this app saw left by a write
+    // that failed is replaced: the review it follows was explicit.
+    let pending = super::Anchor {
+        generation: read.as_ref().map_or(0, |read| read.generation),
+        current: read.and_then(|read| read.current),
+        pending: Some(Written {
+            generation: next,
+            digest: digest.clone(),
+        }),
+    };
+    if anchor.write(&pending.write()).is_err() {
+        return Err(Unwritten::Step(2, Box::new(record)));
+    }
+    // From here the old record is no longer approved: a withdrawal that
+    // stops now does not come back at the next start.
+    // 3. The record.
+    if let Err(error) = file.write(&bytes) {
+        log::warn!("could not write the approvals: {error}");
+        return Err(Unwritten::Step(3, Box::new(record)));
+    }
+    // 4. The anchor names it.
+    let current = super::Anchor {
+        generation: next,
+        current: Some(digest),
+        pending: None,
+    }
+    .write();
+    if anchor.write(&current).is_err() {
+        return Err(Unwritten::Step(4, Box::new(record)));
+    }
+    Ok((record, current))
+}
+
+/// Removes the denials an anchored record now holds. Whether they are gone:
+/// ones that stay deny again what they denied, and no more.
+fn forget_denied(file: &mut dyn RecordFile) -> bool {
+    file.write_denied(None)
+        .inspect_err(|error| log::warn!("could not remove what was denied: {error}"))
+        .is_ok()
+}
+
+/// Where what [`lower`] took away is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// In the record, and the anchor names it.
+    Recorded,
+    /// Beside the record: taken off it at every start until it is in it.
+    Denied,
+    /// The anchor no longer names the old record: the next start finishes
+    /// the new one, or approves nothing.
+    Unanchored,
+    /// Neither the keyring nor the disk took a word of it, so the record
+    /// was put aside whole: nothing is approved until the person approves
+    /// again.
+    Withheld,
+    /// Nowhere: the record could not even be put aside. It holds only
+    /// while the caller holds it, which must serve nothing meanwhile.
+    Nowhere,
+}
+
+/// What [`lower`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lowered {
+    /// What is approved now, with everything taken away; `None` where the
+    /// record could not be verified: nothing is approved.
+    pub record: Option<Record>,
+    pub kept: Kept,
+}
+
+/// Takes `lowerings` away from the record as it is now, under the lock,
+/// with nobody at the screen. Nothing the caller holds is written: what
+/// another Tabletist approved since stays, less what is taken away here.
+/// What an earlier call kept beside the record is taken with it, so a caller
+/// tries again by calling this with nothing; after [`Kept::Nowhere`], with
+/// the same lowerings.
+pub fn lower(
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    lowerings: &[Lowering],
+) -> Lowered {
+    let lock = file.lock();
+    let done = crate::util::locked(&lock, || {
+        let lowered = lower_locked(anchor, file, lowerings);
+        if lowered.kept != Kept::Nowhere {
+            return lowered;
+        }
+        match file.withhold() {
+            Ok(()) => Lowered {
+                record: None,
+                kept: Kept::Withheld,
+            },
+            Err(error) => {
+                log::error!("what was taken away could not be kept anywhere: {error}");
+                lowered
+            }
+        }
+    });
+    done.unwrap_or_else(|error| {
+        log::warn!("could not take the approvals lock: {error}");
+        Lowered {
+            record: None,
+            kept: Kept::Nowhere,
+        }
+    })
+}
+
+fn lower_locked(
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    lowerings: &[Lowering],
+) -> Lowered {
+    let nothing = |kept: Kept| Lowered { record: None, kept };
+    let mut lower = match file.read_denied() {
+        Ok(None) => Vec::new(),
+        Ok(Some(bytes)) => match lowering::read_denied(&bytes) {
+            Some(lower) => lower,
+            // Denies everything until the person approves again.
+            None => return nothing(Kept::Denied),
+        },
+        Err(error) => {
+            log::warn!("could not read what was denied: {error}");
+            return nothing(Kept::Nowhere);
+        }
+    };
+    // Kept beside the record before anything else is tried.
+    let before = lower.len();
+    for lowering in lowerings {
+        if !lower.contains(lowering) {
+            lower.push(lowering.clone());
+        }
+    }
+    let denied = lower.len() == before
+        || lowering::write_denied(lower.clone()).is_some_and(|bytes| {
+            file.write_denied(Some(&bytes))
+                .inspect_err(|error| log::warn!("could not keep what was denied: {error}"))
+                .is_ok()
+        });
+    let kept = match denied {
+        true => Kept::Denied,
+        false => Kept::Nowhere,
+    };
+    let Ok(mut found) = anchor.read() else {
+        return nothing(kept);
+    };
+    let bytes = match file.read() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log::warn!("could not read the approvals: {error}");
+            return nothing(kept);
+        }
+    };
+    let current = match super::verify(bytes.as_deref(), found.as_deref()) {
+        Verified::Current(record) => record,
+        Verified::Finish(record, written) => {
+            let finished = super::Anchor {
+                generation: written.generation,
+                current: Some(written.digest),
+                pending: None,
+            }
+            .write();
+            if anchor.write(&finished).is_err() {
+                return nothing(kept);
+            }
+            found = Some(finished);
+            record
+        }
+        Verified::Unverified(_) => return nothing(kept),
+    };
+    let next = current.lowered_by(&lower);
+    if next == current {
+        if !lower.is_empty() {
+            forget_denied(file);
+        }
+        return Lowered {
+            record: Some(next),
+            kept: Kept::Recorded,
+        };
+    }
+    if !next.gives_no_more_than(&current) {
+        log::error!("a lowering would have given something: nothing is approved");
+        return nothing(kept);
+    }
+    match write(anchor, file, found.as_deref(), next.clone()) {
+        Ok((record, _)) => {
+            forget_denied(file);
+            Lowered {
+                record: Some(record),
+                kept: Kept::Recorded,
+            }
+        }
+        Err(Unwritten::Invalid) => nothing(kept),
+        Err(Unwritten::Step(step, _)) => Lowered {
+            record: Some(next),
+            kept: match (denied, step) {
+                (true, _) => Kept::Denied,
+                // A write to the keyring that failed may not have landed.
+                (false, ..=2) => Kept::Nowhere,
+                (false, _) => Kept::Unanchored,
+            },
+        },
+    }
 }
