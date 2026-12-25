@@ -68,6 +68,16 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   lists the rest. Persisted names stay as they are: `[mcp]` in
   `settings.toml`, `mcp.sock`, `mcp.key`, `mcp.lock` and `mcp.pipe` in
   the agents folder, and the pipe prefix `tabletist-mcp-`.
+- The background service (`tabletist serve`, `tabletist service`) is
+  `crates/tabletist-core/src/service.rs` and the modules under it: it owns
+  the agents folder (`ownership`), derives what programs get as the window
+  does (`programs`), checks the approvals quietly for every request
+  (`backend/agents/gate.rs`), and answers `control.rs`, whose files are
+  `service.sock`, `service.key` and `service.pipe`. It may only lower
+  access: nothing in it approves, prompts or draws. Its process tests run a
+  fixture program with a keyring in a file, which no release has: `cargo
+  test --locked -p tabletist-core --features service-fixture --test
+  service`.
 - The command line's commands are clap definitions in
   `crates/tabletist-cli/src/commands.rs`, which both programs take: the
   desktop's top level is in `src/entrypoint.rs`, `tabletist-cli`'s in

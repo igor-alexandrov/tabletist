@@ -276,7 +276,7 @@ the answer says how many.
 ### States of an owner
 
 ```
- stopped ──start──▶ starting ──ready──▶ serving ◀──policy──▶ paused
+ stopped ──start──▶ checking ──ready──▶ serving ◀──policy──▶ paused
     ▲                  │ failed             │                   │
     │                  ▼                    └──────stop─────────┤
     └───────────── (lock released) ◀── stopping ◀───────────────┘
@@ -285,6 +285,11 @@ the answer says how many.
 *Paused* means the service runs and holds the lock but serves nothing: the
 data endpoint is closed, sessions are ended and proposals revoked. It
 returns to serving only when a verified record allows it.
+
+*Checking* is no state anybody is told: the control endpoint opens only once
+the policy is there, so a start that is refused was never reachable. An
+owner found holding the lock and saying nothing is asked again for two
+seconds, and by a start for eight.
 
 ### Events
 
@@ -372,9 +377,11 @@ can only be given by the window: the service makes its `Approvals` with
 `Approvals::verified`, from a record just loaded, which has no way to say
 "this session".
 
-**The service reads the files again** when a watched file changes, when a
-desktop says "look again", and when a cheap fingerprint of the inputs
-differs. A lowering made outside reaches calls in flight within about a
+**The service reads the files again** when a cheap fingerprint of the inputs
+(size, times and inode, compared every second) differs, and when a desktop
+says "look again". Nothing is watched: a watch can be lost, on a network
+home or when a folder is replaced, and the second it would save is not the
+bound, since every request is checked by itself. A lowering made outside reaches calls in flight within about a
 second plus the database's time to cancel. One made in an attached desktop
 is applied before its record is written.
 
@@ -406,7 +413,9 @@ would ask the person, it is an error, and nothing is shown.
 | Record moved forward by a desktop and verifies | new policy, no restart |
 
 A paused service tries again when an input changes, when a desktop asks, or
-when a request arrives, at most once a second. None of these can prompt.
+when its state is asked, at most once a second. The data endpoint is closed
+then, so a command that finds nobody there asks the control endpoint how the
+service is, and is served if that made it serve again. None of these can prompt.
 
 **Lowering writes (O2).** When the files lower access while no desktop runs,
 the service lowers the record. Otherwise a program could edit access off and
@@ -416,6 +425,11 @@ takes a type of its own. Each `Lowering` is the least of itself and what it
 meets: a level no higher than, limits no more than, guards that hide at
 least. Where two lists of tables cannot be put together, the connection is
 off.
+
+What the files take away is not served from the first look on. It is written
+once two looks 300 ms apart agree, because an editor that empties a file and
+then writes it must not cost the person their approvals. A start that is
+refused writes it as well.
 
 `store::lower` runs under `approvals.lock` and takes **no base from its
 caller**. It reads and verifies the record as it is on disk at that moment,
@@ -468,7 +482,7 @@ struct Status {
     instance: String,          // random for each start, no credential
     version: String,
     protocol: u32,
-    state: ServiceState,       // starting, serving, paused, stopping
+    state: State,              // serving, paused, stopping
     why: Option<PausedCode>,
     started_at: u64,
     sessions: u32, calls: u32,
@@ -477,7 +491,7 @@ struct Status {
     review_available: bool, review_why: Option<ReviewCode>,
     withdrawal_unsaved: bool,
 }
-enum Told { Status(Status), Stopping { discarded: u32 }, Shown, Refused { code: ControlCode } }
+enum Told { Status(Status), Stopping { instance, sessions, discarded, executing }, Shown, Refused { code: ControlCode } }
 ```
 
 The greeting before it proves the key both ways and carries version and
@@ -489,7 +503,7 @@ agents or database errors are in any answer.
 | Command | Exit 0 | Otherwise |
 |---|---|---|
 | `serve` | stopped in order | 3 owner conflict, 5 refused by policy, 130 interrupted before ready |
-| `service start` | started, or `already_running` | 3 `desktop_serving`, `incompatible`, `inaccessible`; 5 `access_off`, `forbidden_by_policy`, `approvals_unverified`; 7 `start_timeout` |
+| `service start` | started, or `already_running` | 3 `desktop_serving`, `incompatible`, `inaccessible`; 5 `access_off`, `forbidden_by_policy`, `approvals_unverified`, `files_unreadable`, `withdrawal_unsaved`; 7 `start_timeout` |
 | `service status` | any state it could tell | 1 it could not tell |
 | `service stop` | stopped, or `not_running` | 3 `desktop_serving`, `incompatible`, `inaccessible`; 7 `stop_timeout` |
 
