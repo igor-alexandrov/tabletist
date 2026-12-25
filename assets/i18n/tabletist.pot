@@ -3235,7 +3235,7 @@ msgstr[1] ""
 msgid "Look at what programs would get, then keep it in the review."
 msgstr ""
 
-#: src/app/approvals.rs
+#: src/app/approvals.rs src/app/beside.rs
 msgid ""
 "Could not save the change to programmatic access. What was taken away is "
 "off; what was given is not, until it is saved."
@@ -3305,9 +3305,8 @@ msgstr ""
 
 #: src/app/beside.rs
 msgid ""
-"The background service holds these changes, and they cannot be reviewed "
-"there in this version. Stop the service and serve from this window to review "
-"what programs propose."
+"The background service holds these changes. Open an attached window to "
+"review them."
 msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
@@ -11312,6 +11311,10 @@ msgid "Reject"
 msgstr ""
 
 #: src/ui/proposals.rs
+msgid "Approved here. Checking that it is still allowed, then saving…"
+msgstr ""
+
+#: src/ui/proposals.rs
 msgid ""
 "Saving… It can still be stopped before it commits, by turning programmatic "
 "access off."
@@ -11357,6 +11360,13 @@ msgstr ""
 
 #: src/ui/proposals.rs
 msgid ""
+"The link to the background service ended before it said what came of this: "
+"the change may have been written. Tabletist does not send it again. Read the "
+"table to know."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
 "No answer came to COMMIT: the change may have been written. Tabletist does "
 "not send it again. Read the table to know."
 msgstr ""
@@ -11379,6 +11389,17 @@ msgstr ""
 
 #: src/ui/proposals.rs
 msgid "Too many writes are under way. Approve it again in a moment."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"The background service could not check what programs may do. Unlock the "
+"keyring, then approve it again."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"This window could not show the proposal whole, so it cannot be answered here."
 msgstr ""
 
 #: src/ui/propose_confirm.rs src/ui/sql_complete.rs
