@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use serde_json::{Value as Json, json};
+use tabletist_access::proposals::ProposalId;
 use tabletist_core::approvals::lowering::Lowering;
 use tabletist_core::backend::{
     AgentsCommand, AgentsEvent, Backend, Beginning, Command, Event, ServiceCommand, Waker,
@@ -62,6 +63,17 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                     before: None,
                     asked: 7,
                 })),
+                "review" => backend.send(Command::Agents(AgentsCommand::ReviewProposal(proposal(
+                    &asked,
+                )))),
+                "approve" => backend.send(Command::Agents(AgentsCommand::ApproveProposal {
+                    id: proposal(&asked),
+                    digest: asked["digest"].as_str().unwrap_or_default().to_owned(),
+                })),
+                "reject" => backend.send(Command::Agents(AgentsCommand::RejectProposal {
+                    id: proposal(&asked),
+                    digest: asked["digest"].as_str().unwrap_or_default().to_owned(),
+                })),
                 "lower" => backend.send(service(ServiceCommand::Lower(vec![Lowering::Server]))),
                 "stop_service" => backend.send(service(ServiceCommand::Stop { dir })),
                 "start_service" => backend.send(service(ServiceCommand::Start { dir })),
@@ -79,6 +91,10 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn proposal(asked: &Json) -> ProposalId {
+    ProposalId::parse(asked["id"].as_str().unwrap_or_default()).expect("an id")
 }
 
 /// `event` as the test reads it; `keeps`: this desktop tells the person.
@@ -113,6 +129,21 @@ fn line(event: &AgentsEvent, keeps: bool) -> Json {
             "log": page.as_ref().map(|page| page.total).ok(), "asked": asked,
         }),
         AgentsEvent::ServiceSaid(said) => json!({ "said": format!("{said:?}") }),
+        AgentsEvent::Proposals(cards) => json!({
+            "cards": cards.iter().map(|card| json!([card.id.as_str(), card.status.key()]))
+                .collect::<Vec<_>>(),
+            "keeps": keeps,
+        }),
+        AgentsEvent::ProposalReview { id, review } => json!({
+            "review": id.as_str(),
+            "digest": review.as_ref().map(|review| &review.card.digest),
+            "reason": review.as_ref().map(|review| &review.reason),
+            "rows": review.as_ref().map(|review| review.rows.len()),
+        }),
+        AgentsEvent::ProposalAnswered { id, answer } => json!({
+            "answered": id.as_str(), "answer": format!("{answer:?}"),
+        }),
+        AgentsEvent::LinkOver => json!({ "link": "over" }),
         _ => json!({ "other": true }),
     }
 }

@@ -336,6 +336,12 @@ jobs:
         run: bash .github/integration.sh postgres
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
+      # Proposals held by the background service, answered in a window of its.
+      - name: PostgreSQL proposals through the background service
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
+        env:
+          TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
       - name: MySQL integration
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: bash .github/integration.sh mysql
@@ -348,6 +354,12 @@ jobs:
       - name: MySQL proposals as an administrator
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: MySQL proposals through the background service
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -379,6 +391,12 @@ jobs:
       - name: MariaDB proposals as an administrator
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: MariaDB proposals through the background service
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service servers
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value as Json;
 use tabletist_access::contract::{ParamType, Parameter};
 use tabletist_core::approvals::store::{self, Asking, DiskRecord, KeyringAnchor};
-use tabletist_core::approvals::{Column, Edit, Granted, Guards, Level, Limits, ToPublish};
+use tabletist_core::approvals::{
+    Column, Edit, Granted, Guards, Level, Limits, ProposeGrant, ToPublish,
+};
 use tabletist_core::connections::{
     AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection, SavedConnections,
 };
@@ -16,6 +18,7 @@ use tabletist_core::env::Environment;
 use tabletist_core::managed::Managed;
 use tabletist_core::paths::AppDirs;
 use tabletist_core::programs::Files;
+use tabletist_core::proposals::{AllowedTable, Operation, Proposals};
 use tabletist_core::secrets::{Keyring, approvals_account};
 use tabletist_db::agent::{ColumnName, Tables};
 
@@ -184,6 +187,27 @@ impl Place {
             .map_or(0, |asked| asked.lines().count())
     }
 
+    /// A Bookshop where programs may propose changes of `books`, asked for
+    /// by the files and approved, too.
+    pub fn proposing() -> Self {
+        let place = Self::unapproved();
+        place.save(&place.with_proposals());
+        place.approve_all(&place.with_proposals());
+        place
+    }
+
+    pub fn with_proposals(&self) -> Vec<SavedConnection> {
+        let mut connections = self.connections();
+        connections[0].agents.proposals = Some(Proposals {
+            tables: vec![AllowedTable {
+                table: "main.books".parse().unwrap(),
+                operations: vec![Operation::Update],
+            }],
+            limits: Default::default(),
+        });
+        connections
+    }
+
     /// Runs `work` with the record's anchor, as the desktop has it: with
     /// the person there. What it asked them is not counted.
     pub fn as_desktop<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
@@ -208,8 +232,11 @@ impl Place {
 
     /// The person approves, on screen, everything the files ask.
     pub fn approve(&self) {
-        let connections = self.connections();
-        let edits = self.edits(&connections);
+        self.approve_all(&self.connections());
+    }
+
+    pub fn approve_all(&self, connections: &[SavedConnection]) {
+        let edits = self.edits(connections);
         self.as_desktop(|anchor, file| {
             let loaded = store::load(anchor, file);
             let approved =
@@ -246,6 +273,19 @@ impl Place {
                     limits: now.limits,
                 }),
             });
+            if let Some(proposals) = &saved.agents.proposals {
+                edits.push(Edit::Propose {
+                    connection: saved.id.0.clone(),
+                    grant: Box::new(ProposeGrant {
+                        target: target.clone(),
+                        guards: guards.clone(),
+                        environment: saved.environment,
+                        writable: true,
+                        proposals: proposals.clone(),
+                        approved_ms: 1,
+                    }),
+                });
+            }
             if published {
                 edits.push(Edit::Publish(Box::new(ToPublish {
                     query: "q1".into(),
@@ -331,6 +371,46 @@ impl Place {
 
     pub fn query(&self, connection: &str, sql: &str) -> Said {
         self.run(&["query", connection, sql, "--format", "json"])
+    }
+
+    /// Has a program propose that the second book is called `title`, and
+    /// what it is told.
+    pub fn proposes(&self, title: &str) -> Said {
+        self.proposes_all(&serde_json::json!([{
+            "op": "update", "table": "books", "key": { "id": 2 },
+            "set": { "title": title },
+        }]))
+    }
+
+    /// Has a program propose `changes` on the first connection.
+    pub fn proposes_all(&self, changes: &Json) -> Said {
+        use std::io::Write;
+        let mut command = self.command(&["propose", SHOP, "--json-stdin", "--format", "json"]);
+        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+        let proposed = serde_json::json!({ "reason": "Its other title", "changes": changes });
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(proposed.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        self.finished(child)
+    }
+
+    /// The id of a proposal made so, which waits.
+    pub fn propose(&self, title: &str) -> String {
+        let told = self.proposes(title).json();
+        assert_eq!(told["status"], "pending", "{told}");
+        told["proposal"].as_str().unwrap().to_owned()
+    }
+
+    /// How a proposal stands, as a program is told.
+    pub fn proposal(&self, id: &str) -> Json {
+        self.run(&["proposal", id, "--format", "json"]).json()
+    }
+
+    /// The second book's title, as the file has it.
+    pub fn title(&self) -> String {
+        let books = rusqlite::Connection::open(self.file()).unwrap();
+        let read = "SELECT title FROM books WHERE id = 2";
+        books.query_row(read, [], |row| row.get(0)).unwrap()
     }
 
     /// `serve` in the foreground, once it says it is ready.

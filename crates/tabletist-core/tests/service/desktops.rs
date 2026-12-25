@@ -13,13 +13,13 @@ use serde_json::{Value as Json, json};
 use crate::place::{LONG, Place, SHOP, Said, WAIT};
 
 /// A desktop of `place`, by its process.
-struct Desktop<'a> {
-    place: &'a Place,
-    id: u32,
-    asked: std::cell::Cell<u32>,
+pub struct Desktop<'a> {
+    pub place: &'a Place,
+    pub id: u32,
+    pub asked: std::cell::Cell<u32>,
 }
 
-fn found(place: &Place) -> Vec<u32> {
+pub fn found(place: &Place) -> Vec<u32> {
     let files = std::fs::read_dir(place.root()).unwrap();
     let mut found: Vec<u32> = files
         .filter_map(|file| {
@@ -34,7 +34,7 @@ fn found(place: &Place) -> Vec<u32> {
     found
 }
 
-fn runs(id: u32) -> bool {
+pub fn runs(id: u32) -> bool {
     // One that ended and is not waited for yet runs nothing.
     std::fs::read_to_string(format!("/proc/{id}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
 }
@@ -44,7 +44,7 @@ fn open(place: &Place) -> Said {
 }
 
 /// Opens a window as an ordinary start does, and finds it.
-fn opened(place: &Place) -> Desktop<'_> {
+pub fn opened(place: &Place) -> Desktop<'_> {
     let before = found(place);
     let said = open(place);
     assert_eq!(said.code, 0, "{said:?}");
@@ -60,13 +60,13 @@ fn opened(place: &Place) -> Desktop<'_> {
 }
 
 /// Another one: the service takes two asked for at once as one.
-fn another(place: &Place) -> Desktop<'_> {
+pub fn another(place: &Place) -> Desktop<'_> {
     std::thread::sleep(Duration::from_millis(2_100));
     opened(place)
 }
 
 impl Desktop<'_> {
-    fn said(&self) -> Vec<Json> {
+    pub fn said(&self) -> Vec<Json> {
         let file = self.place.root().join(format!("desktop-{}.said", self.id));
         let text = std::fs::read_to_string(file).unwrap_or_default();
         text.lines()
@@ -74,7 +74,7 @@ impl Desktop<'_> {
             .collect()
     }
 
-    fn until(&self, what: &str, holds: impl Fn(&Json) -> bool) -> Json {
+    pub fn until(&self, what: &str, holds: impl Fn(&Json) -> bool) -> Json {
         let deadline = Instant::now() + WAIT;
         loop {
             let said = self.said();
@@ -86,7 +86,7 @@ impl Desktop<'_> {
         }
     }
 
-    fn has(&self, what: Json) {
+    pub fn has(&self, what: Json) {
         let asked = self.asked.replace(self.asked.get() + 1);
         let file = format!("desktop-{}.do.{asked}", self.id);
         self.place
@@ -107,7 +107,7 @@ impl Desktop<'_> {
         }
     }
 
-    fn quits(self) {
+    pub fn quits(self) {
         self.has(json!({ "do": "quit" }));
         self.ends();
     }
@@ -126,7 +126,7 @@ impl Drop for Desktop<'_> {
     }
 }
 
-fn desktops(place: &Place, count: u64) {
+pub fn desktops(place: &Place, count: u64) {
     place.until("counted its desktops", |status| {
         status["service"]["desktops"] == count
     });
@@ -437,12 +437,12 @@ fn nothing_else_has_the_link() {
 }
 
 /// Runs a desktop with `stdin` as whoever pretends to be its service.
-fn forged(place: &Place, stdin: Stdio) -> std::process::Child {
+pub fn forged(place: &Place, stdin: Stdio) -> std::process::Child {
     let mut command = place.command(&[tabletist_core::link::FLAG]);
     command.stdin(stdin).spawn().unwrap()
 }
 
-fn frame(value: &Json) -> Vec<u8> {
+pub fn frame(value: &Json) -> Vec<u8> {
     let body = value.to_string().into_bytes();
     let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
     frame.extend(body);
