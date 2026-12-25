@@ -598,9 +598,11 @@ Administrator: names only, under session:   (where a rule lowers it)
   not. Redis browsing does not change.
 
 These are words, not a design. The project draws a feature on the design
-canvas in both looks before it is built, and that is not done here: no
-outside service was used in this batch. The boards must be drawn and agreed
-before Batch 4. Batches 1 to 3 do not depend on them.
+canvas in both looks before it is built. Batch 4 was asked for with local
+text sketches only and no outside service, so the controls were built from
+this sketch and the parts the editor has already, and the boards are still
+to be drawn and agreed. The plan's "Batch 4 as built" lists where the
+controls differ from the sketch.
 
 ### Decisions for review
 

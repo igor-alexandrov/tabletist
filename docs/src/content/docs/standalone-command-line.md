@@ -16,7 +16,9 @@ makes that log optional (see [The audit log](#the-audit-log)).
   `tabletist-cli` starts, says its version and help, and refuses every
   command with `not_supported`.
 - **PostgreSQL, MySQL, MariaDB and SQLite snapshots.** Files (DuckDB),
-  BigQuery, Redis and SSH tunnels are refused.
+  BigQuery, Redis and SSH tunnels are refused, and so are `keys`,
+  `inspect` and `ttl`, which read [Redis keys](/command-line/#redis-keys)
+  through the app.
 - **Reads only.** `connections`, `capabilities`, `schemas`, `tables`,
   `describe`, `search`, `query`, `queries`, `run` and `doctor`.
   Proposals and MCP need a person in the app, and are refused with

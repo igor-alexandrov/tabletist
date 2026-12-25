@@ -471,7 +471,73 @@ server: `AUTH`, `HELLO`, `PING`, `INFO`, `SELECT`,
 `JSON.GET`, `JSON.TYPE`, `CONFIG GET databases` and
 `CLIENT SETNAME tabletist` (so `CLIENT LIST` names it). For the server
 itself to refuse writes, sign in as an ACL user without write permission.
-Agents cannot reach a Redis connection yet.
+
+### Let programs read keys
+
+Scripts and [agents](/agents/) read none of a Redis connection's keys
+until you choose which. Under **Programs**, in the connection's editor:
+
+1. Choose what programs read. **Names** gives key names, types, lengths
+   and expiry. **Names and values** also gives the start of what a key
+   holds. **Off** gives nothing, and the connection does not exist to
+   them.
+2. Add the prefixes programs may read, such as `session:`. A key is
+   readable when its name begins with exactly those characters. `*` and
+   `?` are characters like any other, capital letters matter, and there is
+   no way to write "every key". End a prefix with the separator:
+   `session` also covers `sessions-admin:1`, and the editor says so. At
+   most 32, and none inside another.
+3. Set how much one call takes, if the defaults do not suit: 100 keys a
+   page, 10 seconds, and for a preview 50 elements and 16 KB.
+4. Save. Tabletist shows the server, the database, the user, the
+   prefixes and the limits, and asks. **Let programs read these keys**
+   puts exactly that in force. Cancel leaves it asked for and not given.
+
+The prefixes hold for one database of one server, as the connection signs
+in now. Change the server, the database, the user, TLS or the tunnel, and
+programs read nothing until you confirm again. So it is with a wider
+access, another prefix or a higher limit: what you confirmed before stays
+in force, and the rest waits in **Settings › Agents**, under
+[Review programmatic access](/agents/#review-programmatic-access), which
+says why. A change made in `connections.toml` by hand or by a program
+waits there too, and **Keep all** does not keep it. It needs the
+[system keyring](/agents/#without-a-keyring).
+
+Taking away needs no question. A prefix removed, **Off**, the
+**Allow programmatic access** switch and deleting the connection each hold
+from the next call on, and end a listing under way.
+
+A name with characters that hide or look like others is shown in quotes
+with those characters written out (`"\u{0441}:"`), and one that is no text
+as `base64`. A prefix that is no text can be given only
+[in the file](/connections-file/).
+
+[Redis keys](/command-line/#redis-keys) has the commands. Nothing a
+program sends reaches Redis as a command: Tabletist builds each one,
+matches patterns itself, and checks every name before it tells it.
+
+### The rights the Redis user needs
+
+Sign in as a user of its own that can only read, and only these keys, so
+that Redis keeps the same line. What each command of Tabletist's sends:
+
+| For | Redis commands |
+| --- | --- |
+| Connecting | `HELLO`, and `SELECT` for a database other than 0 |
+| `tabletist keys` | `SCAN` |
+| `tabletist ttl` | `PTTL` |
+| `tabletist inspect` | `TYPE`, `PTTL`, `STRLEN`, `HLEN`, `LLEN`, `SCARD`, `ZCARD`, `XLEN` |
+| Values | `GETRANGE`, `HSCAN`, `LRANGE`, `SSCAN`, `ZRANGE`, `XRANGE` |
+
+```
+ACL SETUSER tabletist on >a-long-password ~session:* ~cart:* +hello +select +scan +pttl +type +strlen +hlen +llen +scard +zcard +xlen +getrange +hscan +lrange +sscan +zrange +xrange
+```
+
+The browser in the window needs more: the list under
+[Read-only](#read-only). `SCAN` names every key of the database to
+whoever may run it, whatever keys the user is limited to, which is why
+Tabletist checks each name too. A right that is missing is said to the
+program as `denied_by_server`.
 
 ## TLS
 

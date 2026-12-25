@@ -793,25 +793,55 @@ Starts only once the boards of §13 are drawn in both looks and agreed.
 
 ### Task 4.1: controls, confirmation and review
 
-- [ ] `redis_programs.rs`: §13's controls for the sheet and the terminal look, in place of `redis::agents`. State in `ConnectionForm`; each change an `Action`.
-- [ ] `keys_confirm.rs`: the confirmation before `Edit::GrantKeys`, opened when a saved form asks more than is approved; `target_words` learns `RedisTarget`.
-- [ ] `access_review.rs`: a row for a held ask (`KeysInForce::held`), confirmed by its own button and never by Keep, and `WhyNoKeys` in words.
-- [ ] Tests in `src/ui/redis_programs_tests.rs`, in each look: `every_control_has_a_tab_stop_and_a_name`; `a_wider_grant_asks_first_and_cancel_changes_nothing`; `off_is_in_force_before_the_file_is_written`; `an_edit_of_the_file_is_held`; `an_administrators_limit_is_said`; `browsing_works_as_before` (the existing `redis_tests.rs` unedited). By-eye shots stay local.
+- [x] `redis_programs.rs`: §13's controls for the sheet and the terminal look, in place of `redis::agents`. State in `ConnectionForm`; each change an `Action`.
+- [x] `keys_confirm.rs`: the confirmation before `Edit::GrantKeys`, opened when a saved form asks more than is approved; `target_words` learns `RedisTarget`.
+- [x] `access_review.rs`: a row for a held ask (`KeysInForce::held`), confirmed by its own button and never by Keep, and `WhyNoKeys` in words.
+- [x] Tests in `src/ui/redis_programs_tests.rs`, in each look: `every_control_has_a_tab_stop_and_a_name`; `a_wider_grant_asks_first_and_cancel_changes_nothing`; `off_is_in_force_before_the_file_is_written`; `an_edit_of_the_file_is_held`; `an_administrators_limit_is_said`; `browsing_works_as_before` (the existing `redis_tests.rs` unedited). By-eye shots stay local.
 - [ ] Commit "Let a person grant programs Redis key prefixes".
 
 ### Task 4.2: words, pages and the skill
 
-- [ ] Help examples and `help --json` for the three commands; completions; `skills/tabletist/SKILL.md` with a Redis section: discover with `connections`, follow `continuation` while `complete` is false, treat an empty page as unfinished, never widen after a refusal, `queries` for published queries.
-- [ ] Pages: `command-line.md`, `connections.md`, `connections-file.md` (version 15), `administrator-policy.md` (update the apps first), `agents.md`, `speed-and-security.md` (§5's ACL table, §12's "What still shows"), `standalone-command-line.md`, `database-mcp-server.md`, `README.md`. Root-relative links.
-- [ ] `tests/skill.rs` and the page tests parse every example with the CLI's own definition.
-- [ ] `assets/i18n/update.sh`, translate ru and pt-BR, then `assets/i18n/update.sh --check`; `cd docs && npm ci && npm run check`.
+- [x] Help examples and `help --json` for the three commands; completions; `skills/tabletist/SKILL.md` with a Redis section: discover with `connections`, follow `continuation` while `complete` is false, treat an empty page as unfinished, never widen after a refusal, `queries` for published queries.
+- [x] Pages: `command-line.md`, `connections.md`, `connections-file.md` (version 15), `administrator-policy.md` (update the apps first), `agents.md`, `speed-and-security.md` (§5's ACL table, §12's "What still shows"), `standalone-command-line.md`, `database-mcp-server.md`, `README.md`. Root-relative links.
+- [x] `tests/skill.rs` and the page tests parse every example with the CLI's own definition.
+- [x] `assets/i18n/update.sh`, translate ru and pt-BR, then `assets/i18n/update.sh --check`; `cd docs && npm ci && npm run check`.
 - [ ] Commit "Explain Redis key access in help, pages and the skill".
 
 **Gate 4:** full checks.
 
 ### Batch 4 as built
 
-Written at the end of the batch.
+Where the code departs from the tasks above, the code holds:
+
+- The boards were not drawn first: the batch was asked for with local text
+  sketches and no outside service. They are still owed (spec §13).
+- The prefixes are a list with a **Remove** button each and one field with
+  **Add prefix**, not chips: each has a Tab stop and a name of its own, and
+  Enter in the field adds. A prefix left typed is taken at Save.
+- The database is a sentence, not a field. The most `SCAN` steps of a call
+  have no field either; the file's number is kept, and the limits in words
+  say it.
+- The administrator's limit and why a grant is not in force are said in
+  the editor, the confirmation and the review from the same functions, so
+  the three cannot differ.
+- A prefix that does not end in the connection's separator is said in all
+  three (`session` also covers `sessions-admin:1`), not refused.
+- The confirmation is shown after the file is written, for exactly what
+  the file then asks. What was shown is pinned; where the connection, the
+  policy or its environment changed meanwhile, it is shown anew and
+  nothing is kept. Esc closes it, by a command of its own
+  (`close_keys_confirm`), and Cancel is the default.
+- Less is in force at the save itself, before any question, and Off is
+  saved even where another field holds what cannot be.
+- The connection list says a Redis connection's level too, and its menu
+  opens the editor: a level alone, with no prefixes, would give nothing.
+- The keys' types reach the app through `tabletist_core::approvals::keys`.
+  The app crate has no new dependency.
+- `redis_tests.rs` has one test renamed, the one that looked for "Agents
+  for Redis come later". The others are as they were.
+- `src/ui/redis_programs_live_tests.rs` joins the ends: the window's own
+  clicks, an anchored record in a test keyring, the app's backend, a real
+  Redis and the built command line.
 
 ## Batch 5: evidence
 
@@ -852,6 +882,6 @@ Written at the end of the batch.
 
 - CI's Linux job installs `redis-server` from Ubuntu and names no version
   here; macOS and Windows compile and skip. Neither was run for this plan.
-- The design canvas is not updated (§13).
+- The design canvas is not updated: the boards of §13 are still owed.
 - ru and pt-BR texts need a native reader.
 - D1 to D6 of the spec wait for a yes. D1, D2, D3 and D5 shape Batch 1.
