@@ -88,6 +88,7 @@ static NONE_SHOWN: crate::model::ProposalsShown = crate::model::ProposalsShown {
     changed: None,
     status: None,
     not_taken: None,
+    sending: false,
 };
 
 /// What the Agents tab asks of the app, answered by its caller.
