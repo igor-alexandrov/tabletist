@@ -321,6 +321,14 @@ fn keys_are_taken_away_and_never_granted() {
     let without = record.lowered_by(&withdraw);
     assert!(without.keys.is_empty() && without.version < record.needed_version());
 
+    // One about keys confirmed again since says nothing of the new grant.
+    let mut again = record.clone();
+    again.keys.get_mut(CACHE).unwrap().approved_ms = 2;
+    for lowering in narrow.iter().chain(&withdraw) {
+        assert!(lowering.is_about(&record, &record.clone()));
+        assert!(!lowering.is_about(&record, &again));
+    }
+
     // More of the keys, of any kind, is told.
     let more: [&dyn Fn(&mut super::super::keys::KeysGrant); 4] = [
         &|grant| grant.keys = allowed("values", &["session:", "cart:", "stock:"], 100),
