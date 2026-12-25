@@ -314,43 +314,63 @@ async fn a_grant_changed_before_the_answer_gives_none() {
     }
 }
 
-/// The log waits for its file, and the grant is taken back meanwhile: what
-/// was read is in the log, and the caller gets none of it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_grant_taken_back_while_the_call_is_logged_gives_no_answer() {
+/// The log waits for its turn on the disk, and the grant is taken back
+/// meanwhile: what was read is in the log, and the caller gets none of it.
+#[test]
+fn a_grant_taken_back_while_the_call_is_logged_gives_no_answer() {
+    // One thread runs every task, and one alone may block: while the test
+    // has that one, no entry is written, however long it takes.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
     let mut asked = requests_for_keys();
     asked.push(json!({ "op": "capabilities", "connection": CACHE }));
     for asked in asked {
-        let shop = cached(true);
-        let (server, log) = service(&shop);
-        // Held as another process's write holds it.
-        let other = rusqlite::Connection::open(shop.path("agents.sqlite3")).unwrap();
-        other.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let call = tokio::spawn({
-            let (server, asked) = (server.clone(), asked.to_string());
-            async move { raw(&server, &asked, 5).await }
-        });
-        // Read by now, and waiting for the log.
-        let reads = usize::from(asked["op"] != "capabilities");
-        let begun = std::time::Instant::now();
-        while shop.cache_reads() < reads && begun.elapsed().as_secs() < 5 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        assert_eq!(shop.cache_reads(), reads, "{asked}");
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(!call.is_finished(), "{asked}");
-        shop.uncache();
-        other.execute_batch("ROLLBACK").unwrap();
-        let answer = call.await.unwrap();
-        assert!(!answer.contains(MARKER), "{answer}");
-        assert!(!answer.contains("session:"), "{answer}");
-        let answer: Json = serde_json::from_str(&answer).unwrap();
-        assert_eq!(answer["code"], code::UNKNOWN_CONNECTION, "{asked}");
-        // The read was made, and the log says so.
-        let entries = entries(&log).await;
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].result, "ok");
+        runtime.block_on(taken_back_while_logged(asked));
     }
+}
+
+async fn taken_back_while_logged(asked: Json) {
+    let shop = cached(true);
+    let (server, log) = service(&shop);
+    // Let go of when it is dropped, by a failed assertion too.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let disk = tokio::task::spawn_blocking(move || {
+        let _ = held.recv();
+    });
+    let mut changes = server.changes();
+    let call = tokio::spawn({
+        let (server, asked) = (server.clone(), asked.to_string());
+        async move { raw(&server, &asked, 5).await }
+    });
+    // A call is counted once its answer is made, with the grant checked,
+    // and in the same step its entry is handed to the log: seen from this
+    // thread, a call that is counted waits for the log.
+    let counted = changes.wait_for(|()| {
+        let sessions = server.open_sessions();
+        sessions.iter().any(|session| session.calls == 1)
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), counted)
+        .await
+        .unwrap_or_else(|_| panic!("never logged: {asked}"))
+        .unwrap();
+    let reads = usize::from(asked["op"] != "capabilities");
+    assert_eq!(shop.cache_reads(), reads, "{asked}");
+    assert!(!call.is_finished(), "{asked}");
+    shop.uncache();
+    drop(release);
+    disk.await.unwrap();
+    let answer = call.await.unwrap();
+    assert!(!answer.contains(MARKER), "{answer}");
+    assert!(!answer.contains("session:"), "{answer}");
+    let answer: Json = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["code"], code::UNKNOWN_CONNECTION, "{asked}");
+    // The read was made, and the log says so.
+    let entries = entries(&log).await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].result, "ok");
 }
 
 #[tokio::test]
