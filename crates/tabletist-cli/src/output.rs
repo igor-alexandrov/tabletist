@@ -615,7 +615,8 @@ fn redis_offered_out(
                     seconds(limits.timeout_ms).to_string(),
                 ),
             ]);
-            facts_out(&facts, format, style, out)
+            // Whole: a prefix cut short is another, and a wider one.
+            facts_said(&facts, format, style, out)
         }
     }
 }
@@ -2209,6 +2210,34 @@ mod tests {
         } }));
         for format in EACH {
             assert_eq!(written(&last, format).1, "");
+        }
+    }
+
+    /// A prefix cut short would be another prefix, and a wider grant.
+    #[test]
+    fn a_granted_prefix_is_whole_and_acts_on_no_terminal() {
+        let long = format!("tenant:{}:", "a".repeat(240));
+        let response = told(json!({ "answer": "keys_offered", "connection": {
+            "name": "Bookshop cache", "engine": "Redis", "environment": "dev", "database": 2,
+            "access": "names",
+            "prefixes": [
+                { "prefix": long, "encoding": "utf8" },
+                { "prefix": "s\u{1b}[2J:\n", "encoding": "utf8" },
+                { "prefix": "/wA=", "encoding": "base64" },
+            ],
+            "limits": { "keys": 100, "elements": 50, "bytes": 16384, "steps": 100,
+                        "timeout_ms": 10000 },
+        } }));
+        for format in EACH {
+            let (out, notes) = written(&response, format);
+            assert!(out.contains(&long), "{out}");
+            assert_eq!(notes, "");
+            if matches!(format, Format::Table) {
+                assert!(!out.contains('\u{1b}') && !out.contains('…'), "{out:?}");
+                assert!(out.contains("s\\u{1b}[2J:\\n"), "{out}");
+                assert!(out.contains("base64 /wA="), "{out}");
+                assert_eq!(out.lines().count(), 13, "{out}");
+            }
         }
     }
 

@@ -297,6 +297,89 @@ async fn a_key_that_changes_while_it_is_read_is_said_to() {
     assert_eq!(reader.inspect(&key(), bounds).await, Err(ReadError::Lost));
 }
 
+/// The length is read before the value: one that grew in between is never
+/// said to be all there, nor one the server did not finish.
+#[tokio::test]
+async fn a_value_that_grew_since_it_was_measured_is_not_whole() {
+    let bounds = Some(Bounds {
+        elements: 2,
+        bytes: 4,
+    });
+    // The script, the length that is told, and whether the preview is whole.
+    for (script, length, whole) in [
+        // As long as is given, and no longer.
+        (vec!["+string\r\n", ":4\r\n", "$4\r\nabcd\r\n"], 4, true),
+        // Longer than was measured, but all of it is given.
+        (vec!["+string\r\n", ":2\r\n", "$4\r\nabcd\r\n"], 4, true),
+        // It grew past what is given: measured again.
+        (
+            vec!["+string\r\n", ":4\r\n", "$5\r\nabcde\r\n", ":9\r\n"],
+            9,
+            false,
+        ),
+        // And shrank before it was: still not whole.
+        (
+            vec!["+string\r\n", ":4\r\n", "$5\r\nabcde\r\n", ":1\r\n"],
+            5,
+            false,
+        ),
+        // Known to be longer: not measured twice.
+        (vec!["+string\r\n", ":9\r\n", "$5\r\nabcde\r\n"], 9, false),
+        // As many items as were asked for are the first of more.
+        (
+            vec![
+                "+list\r\n",
+                ":2\r\n",
+                "*2\r\n$1\r\na\r\n$1\r\nb\r\n",
+                ":3\r\n",
+            ],
+            2,
+            false,
+        ),
+        (
+            vec![
+                "+list\r\n",
+                ":2\r\n",
+                "*2\r\n$1\r\na\r\n$1\r\nb\r\n",
+                ":2\r\n",
+            ],
+            2,
+            true,
+        ),
+        // Fewer than were asked for are all there are.
+        (vec!["+list\r\n", ":1\r\n", "*1\r\n$1\r\na\r\n"], 1, true),
+        // The server has more of the set to go through.
+        (
+            vec!["+set\r\n", ":1\r\n", "*2\r\n$1\r\n7\r\n*1\r\n$1\r\na\r\n"],
+            1,
+            false,
+        ),
+        (
+            vec!["+set\r\n", ":1\r\n", "*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n"],
+            1,
+            true,
+        ),
+    ] {
+        let (mut reader, server) = reader().await;
+        let mut said = script.clone();
+        said.push(":-1\r\n");
+        let _sent = answer(server, replies(&said));
+        let Ok(Inspected::Found {
+            length: told,
+            preview: Ok(preview),
+            ..
+        }) = reader.inspect(&key(), bounds).await
+        else {
+            panic!("{script:?}");
+        };
+        assert_eq!((told, preview.whole), (Some(length), whole), "{script:?}");
+        if let Content::Text(text) = preview.content {
+            assert!(text.bytes.len() <= 4, "{script:?}");
+            assert_eq!(text.length, length, "{script:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_modules_type_has_no_length_and_no_preview() {
     for (name, kind) in [

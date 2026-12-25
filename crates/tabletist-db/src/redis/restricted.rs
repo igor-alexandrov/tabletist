@@ -433,23 +433,10 @@ impl Reader {
             Value::SimpleString(name) if name.len() <= MAX_TYPE_NAME => KeyType::of(&name),
             _ => return Err(ReadError::Server),
         };
-        let length: Option<&[u8]> = match kind {
-            KeyType::Missing => return Ok(Inspected::Missing),
-            KeyType::String => Some(b"STRLEN"),
-            KeyType::Hash => Some(b"HLEN"),
-            KeyType::List => Some(b"LLEN"),
-            KeyType::Set => Some(b"SCARD"),
-            KeyType::ZSet => Some(b"ZCARD"),
-            KeyType::Stream => Some(b"XLEN"),
-            KeyType::Json | KeyType::Other(_) => None,
-        };
-        let length = match length {
-            None => None,
-            Some(command) => match self.send(&[command, key]).await? {
-                Value::Int(length) => Some(u64::try_from(length).map_err(|_| ReadError::Server)?),
-                _ => return Err(ReadError::Server),
-            },
-        };
+        if matches!(kind, KeyType::Missing) {
+            return Ok(Inspected::Missing);
+        }
+        let mut length = self.length(key, &kind).await?;
         let preview = match (preview, length) {
             (None, _) => Err(Omitted::NotAllowed),
             (Some(_), None) => Err(Omitted::Unsupported),
@@ -462,6 +449,15 @@ impl Reader {
                 Err(error) => return Err(error),
             },
         };
+        // A string that grew since it was measured is told as long as it was
+        // read to be.
+        if let Ok(Preview {
+            content: Content::Text(text),
+            ..
+        }) = &preview
+        {
+            length = length.max(Some(text.length));
+        }
         Ok(match self.pttl(key).await? {
             Ttl::Missing => Inspected::Missing,
             ttl @ (Ttl::Persistent | Ttl::Left(_)) => Inspected::Found {
@@ -473,8 +469,31 @@ impl Reader {
         })
     }
 
-    /// The first part of `key`'s value; `None` for a type without a
-    /// bounded read.
+    /// How long `key` is, in what its type counts; `None` for a type that
+    /// has no length.
+    async fn length(&mut self, key: &[u8], kind: &KeyType) -> Result<Option<u64>> {
+        let command: &[u8] = match kind {
+            KeyType::String => b"STRLEN",
+            KeyType::Hash => b"HLEN",
+            KeyType::List => b"LLEN",
+            KeyType::Set => b"SCARD",
+            KeyType::ZSet => b"ZCARD",
+            KeyType::Stream => b"XLEN",
+            KeyType::Json | KeyType::Other(_) | KeyType::Missing => return Ok(None),
+        };
+        match self.send(&[command, key]).await? {
+            Value::Int(length) => u64::try_from(length)
+                .map(Some)
+                .map_err(|_| ReadError::Server),
+            _ => Err(ReadError::Server),
+        }
+    }
+
+    /// The first part of `key`'s value, or some of it for a type without an
+    /// order; `None` for a type without a bounded read.
+    ///
+    /// `length` was read before it, and the value may have grown since: it
+    /// alone never makes a preview whole.
     async fn preview(
         &mut self,
         key: &[u8],
@@ -488,14 +507,22 @@ impl Reader {
         let count = elements.to_string();
         let last = (elements - 1).to_string();
         let mut room = Room::of(elements, bytes);
+        // Whether the server gave all it had of it, where it says so.
+        let mut ended = true;
         let content = match kind {
             KeyType::String => {
-                let last = (bytes - 1).to_string();
+                // One byte more than is given, which says there is more.
+                let last = bytes.to_string();
                 let text = bulk(
                     self.send(&[b"GETRANGE", key, b"0", last.as_bytes()])
                         .await?,
                 )?;
                 let mut text = room.cut(text);
+                // More of it than it was told to have: it is measured again.
+                let length = match text.length > length && !room.whole {
+                    true => self.length(key, kind).await?.unwrap_or_default(),
+                    false => length,
+                };
                 // As long as it was told to be, or as it was read to be.
                 text.length = text.length.max(length);
                 room.whole &= text.bytes.len() as u64 == text.length;
@@ -512,13 +539,17 @@ impl Reader {
                 let found = self
                     .send(&[b"SSCAN", key, b"0", b"COUNT", count.as_bytes()])
                     .await?;
-                Content::Items(room.items(list(cursor_and(found)?.1)?)?)
+                let (next, found) = cursor_and(found)?;
+                ended = next == 0;
+                Content::Items(room.items(list(found)?)?)
             }
             KeyType::Hash => {
                 let found = self
                     .send(&[b"HSCAN", key, b"0", b"COUNT", count.as_bytes()])
                     .await?;
-                Content::Pairs(room.pairs(list(cursor_and(found)?.1)?)?)
+                let (next, found) = cursor_and(found)?;
+                ended = next == 0;
+                Content::Pairs(room.pairs(list(found)?)?)
             }
             KeyType::ZSet => {
                 let found = self
@@ -552,11 +583,7 @@ impl Reader {
                     }
                     entries.push((id, room.pairs(list(fields)?)?));
                 }
-                room.whole &= entries.len() as u64 == length;
-                return Ok(Some(Preview {
-                    content: Content::Entries(entries),
-                    whole: room.whole,
-                }));
+                Content::Entries(entries)
             }
             KeyType::Json | KeyType::Other(_) | KeyType::Missing => return Ok(None),
         };
@@ -564,12 +591,16 @@ impl Reader {
             Content::Items(items) => items.len(),
             Content::Pairs(pairs) => pairs.len(),
             Content::Scored(scored) => scored.len(),
-            Content::Text(_) | Content::Entries(_) => 0,
+            Content::Entries(entries) => entries.len(),
+            Content::Text(_) => 0,
         };
-        Ok(Some(Preview {
-            content,
-            whole: room.whole && shown as u64 == length,
-        }))
+        let mut whole = room.whole && ended && shown as u64 == length;
+        // As many as were asked for may be the first of more, where it grew
+        // since it was measured.
+        if whole && shown >= elements as usize {
+            whole = self.length(key, kind).await? == Some(length);
+        }
+        Ok(Some(Preview { content, whole }))
     }
 }
 
