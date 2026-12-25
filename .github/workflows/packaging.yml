@@ -2,9 +2,9 @@ name: Packaging
 
 # Builds the macOS app and DMG, the Windows installer and the Linux AppImage
 # the way the release does, and installs or runs them, whenever packaging
-# changes; builds the standalone tabletist-cli archive alone, without the
-# GUI's build dependencies, and runs it as a non-root user in a clean
-# container; renders the Homebrew formula and the winget manifests for the
+# changes; builds the standalone tabletist-cli archives alone, without the
+# GUI's build dependencies, and runs each as an ordinary user, on Linux in a
+# clean container; renders the Homebrew formula and the winget manifests for the
 # latest release and checks them. No signing here.
 # CI covers ordinary source and test edits, including standalone mode.
 # Keep the PR and main path lists in sync. Use workflow_dispatch for a
@@ -91,6 +91,125 @@ jobs:
           docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/cli:/smoke:ro" \
             docker.io/library/debian:stable-slim \
             bash /smoke/smoke.sh /dist/tabletist-cli-v0.0.0-dev-${{ matrix.target }}.tar.gz
+
+  # The same on macOS: smoke-macos.sh installs the archive, provisions the
+  # real root and runs the examples as an ordinary user it makes. Then the
+  # Homebrew formula, which no job sends anywhere, installs that archive.
+  cli-macos:
+    name: tabletist-cli archive (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            other: x86_64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            other: aarch64-apple-darwin
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ANALYTICS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
+      - name: Packages and libraries
+        run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli
+      # Ad-hoc signed. Homebrew reads the version from the archive's URL,
+      # so the archive has the program's own, under a release's path.
+      - name: Archive
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "tabletist-cli") | .version')"
+          base="$RUNNER_TEMP/github.com/igor-alexandrov/tabletist/releases/download"
+          bash packaging/cli/sign-macos.sh target/${{ matrix.target }}/release/tabletist-cli
+          bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli \
+            "v$version" ${{ matrix.target }} "$base/v$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+      - name: Installed, run as an ordinary user, upgraded and uninstalled
+        env:
+          TABLETIST_STANDALONE_DISPOSABLE: "1"
+        run: bash packaging/cli/smoke-macos.sh "$BASE/v$VERSION/tabletist-cli-v$VERSION-${{ matrix.target }}.tar.gz"
+      # The other processor's archive is the other job's: its sum here is a
+      # stand-in.
+      - name: Homebrew formula
+        run: |
+          (cd "$BASE/v$VERSION" && shasum -a 256 tabletist-cli-*.tar.gz) > "$RUNNER_TEMP/checksums.txt"
+          printf '%064d  tabletist-cli-v%s-${{ matrix.other }}.tar.gz\n' 0 "$VERSION" >> "$RUNNER_TEMP/checksums.txt"
+          brew tap-new --no-git tabletist/test
+          tap="$(brew --repository tabletist/test)"
+          mkdir -p "$tap/Formula"
+          bash packaging/homebrew/render.sh packaging/homebrew/tabletist-cli-formula.rb.in "$VERSION" \
+            "$RUNNER_TEMP/checksums.txt" "file://$BASE" > "$tap/Formula/tabletist-cli.rb"
+          cat "$tap/Formula/tabletist-cli.rb"
+          brew style --formula tabletist/test/tabletist-cli
+          brew install --formula tabletist/test/tabletist-cli
+          brew test tabletist/test/tabletist-cli
+          codesign --verify --strict "$(brew --prefix)/bin/tabletist-cli"
+          test ! -e "$(brew --prefix)/bin/tabletist"
+          brew uninstall --formula tabletist/test/tabletist-cli
+          test ! -e "$(brew --prefix)/bin/tabletist-cli"
+
+  # And on Windows, each on its own processor: smoke-windows.ps1 installs the
+  # archive under Program Files and runs the examples through cmd.
+  cli-windows:
+    name: tabletist-cli archive (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            msvc: x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            msvc: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
+      - name: Packages and libraries
+        shell: bash
+        run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli.exe
+      - name: Archive
+        shell: bash
+        run: bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli.exe v0.0.0-dev ${{ matrix.target }} dist
+      - name: Installed, run as an ordinary user, upgraded and uninstalled
+        shell: powershell
+        env:
+          TABLETIST_STANDALONE_DISPOSABLE: "1"
+        run: packaging/cli/smoke-windows.ps1 "dist\tabletist-cli-v0.0.0-dev-${{ matrix.target }}.zip"
+
+  # The command line's winget manifests, which no job submits: valid against
+  # winget's schema, and each names the program where the zip has it. No
+  # release has these archives yet, so stand-ins are packed here.
+  cli-winget-manifests:
+    name: tabletist-cli winget manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf 'a stand-in\n' > stand-in.exe
+          chmod +x stand-in.exe
+          for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            bash packaging/cli/archive.sh stand-in.exe v0.0.0 "$target" dist
+          done
+          (cd dist && sha256sum -- *.zip > checksums.txt)
+          bash packaging/winget/render.sh 0.0.0 dist/checksums.txt winget cli
+          for file in winget/*.yaml; do echo "== ${file##*/}"; cat "$file"; done
+          bash packaging/winget/check.sh winget Tabletist.TabletistCLI dist
 
   macos-build:
     name: macOS binary (${{ matrix.target }})

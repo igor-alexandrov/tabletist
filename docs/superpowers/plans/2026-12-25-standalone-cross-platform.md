@@ -307,6 +307,33 @@ packaging CI.
 Gate: Linux archive unchanged byte for byte for the same inputs; workflow
 files pass `actionlint` if it is installed, and the report says if not.
 
+### Batch 4 as built
+
+- `archive.sh` packs the six targets. Linux's command is untouched (same
+  bytes as before for the same input). macOS' tar has no `--sort` or
+  `--mtime`, so names are given in order and times set on the files. The
+  Windows zip is written by Python 3, which every runner has.
+- `check.sh` picks its list by the system it runs on. Item 2 said the lists
+  come from the first native build. There has been none, so they come from
+  evidence instead: macOS' from the frameworks the resolved crates link,
+  Windows' from what the released app (0.11.1) imports, less a window's
+  libraries. The first native run confirms them or fails and names the
+  library. A new one is then reviewed, not added to get past the check.
+- macOS programs are built on a runner of each processor, not
+  cross-compiled, so the check can run them; Windows' too. `macos` signs and
+  notarizes both in one submission. `notarytool --wait` can end with 0 on a
+  refusal and nothing can be stapled to a bare program, so `sign-macos.sh`
+  reads the status and then asks `codesign` for the ticket. That job's
+  timeout went from 150 to 240 minutes for the second wait on Apple's queue.
+- The unsigned programs are artifacts named `macos-unsigned-*`, which `sign`
+  and `publish` leave out; a test in `update_release.rs` reads both patterns.
+- The winget templates are in `packaging/winget/cli/`: `render.sh` fills
+  every template beside it, and the app's manifests must stay three.
+- The smoke tests for macOS and Windows make a user and provision the real
+  root, so they run only on a disposable CI runner.
+- `.gitattributes` keeps `packaging/cli/` at LF: Git's bash runs the scripts
+  on Windows.
+
 ## Batch 5: documentation, skill and the final check
 
 1. `standalone-command-line.md`: provisioning for each system with synthetic
