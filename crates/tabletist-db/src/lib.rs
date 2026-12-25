@@ -1042,7 +1042,11 @@ impl Connection {
                 .identity
                 .as_ref()
                 .map(sqlite::file_id::OpenedFile::device_and_inode),
-            _ => None,
+            Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::Files(_) => None,
         }
     }
 
