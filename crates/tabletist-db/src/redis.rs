@@ -12,6 +12,8 @@
 //! `AUTH`, no `SELECT` of its own): this module signs in itself, through
 //! the same check, so the handshake's words are on the list too.
 
+pub mod scope;
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
