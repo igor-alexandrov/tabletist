@@ -23,8 +23,10 @@ makes that log optional (see [The audit log](#the-audit-log)).
   `not_in_standalone`.
 - **Chosen, never fallen into.** Standalone mode is `tabletist-cli`, or
   `tabletist --standalone`, with a `--profile`. Plain `tabletist` always
-  asks the running app, and when the app is not running it says so and
-  stops. Neither ever falls back to the other.
+  asks the running app or its
+  [background service](/command-line/#the-background-service), and when
+  neither is running it says so and stops. Neither mode ever falls back to
+  the other.
 
 ## What it protects, and what it does not
 

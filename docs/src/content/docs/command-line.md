@@ -28,7 +28,8 @@ itself: the app opens the connection with its saved login, runs the
 statement with an agent's rights and limits, and writes the call to its
 [log](/agents/#the-log). So:
 
-- Tabletist has to be running, with programmatic access on.
+- Tabletist has to be running, with programmatic access on: open, or as
+  [the background service](#the-background-service).
 - A command sees the connections agents may use, and nothing more:
   whatever the connection lets you do in the app, it reads only, and
   never what is [hidden](/agents/#hide-tables) or
@@ -42,7 +43,8 @@ On a Linux server or CI runner without the app, the
 `tabletist-cli --profile <name>`, runs the read commands from a profile
 an administrator provisioned as root. It is chosen by the program or by
 `tabletist --standalone`, never by what is running: plain `tabletist`
-always asks the app, and says so when the app is not running.
+always asks the app or its background service, and says so when neither
+is running.
 :::
 
 ## Get started
@@ -640,12 +642,27 @@ first, then quit it. One of the two serves at a time.
 
 `start` waits until the service answers, for 15 seconds at most, and
 changes nothing where it runs already. The service goes on after the
-terminal is closed, until you stop it or log out. Nothing else starts it:
-not another command, not a login, not an update. `tabletist serve` runs the
-same service in the foreground, until `Ctrl+C`.
+terminal is closed, until you stop it or the computer shuts down. Logging
+out ends it on some systems and not on others: run `tabletist service stop`
+first where that matters. Nothing else starts it: not another command, not a
+login, not an update. `tabletist serve` runs the same service in the
+foreground, until `Ctrl+C`.
 
 `stop` ends its calls and discards the proposals nobody has approved. It
-never stops an open Tabletist.
+never stops an open Tabletist. To end programs' access without stopping it,
+turn **Allow programmatic access** off.
+
+| | An open Tabletist | The background service | [Standalone](/standalone-command-line/) |
+| --- | --- | --- | --- |
+| Started by | Opening the app | `tabletist service start`, or **Settings › Agents** | Each command, with `--profile` |
+| Runs until | You quit it | You stop it, with every window closed too | The command ends |
+| Serves | What you approved in Tabletist | The same | What an administrator's profile grants |
+| Needs | The keyring, or your review at every start | The keyring, unlocked, and access approved before | Neither: Linux only |
+| Changes programs propose | Reviewed in its window | Reviewed in a window attached to it, on Linux and macOS | None |
+
+No command moves from one to another by itself. A coding agent should not
+start the service, or change to another mode, because a command was refused:
+that is yours to decide.
 
 ### Its windows
 
@@ -716,6 +733,32 @@ refusal goes to standard error:
 | `files_unreadable` | 5 | The settings or the saved connections do not read: open Tabletist to see why |
 | `withdrawal_unsaved` | 5 | What was taken away could not be written down: free some space, or look at the state folder's permissions |
 | `start_timeout`, `stop_timeout` | 7 | Not within 15 seconds. What `start` had started is ended; `stop` ends nothing by force |
+
+### Updating while it runs
+
+The service goes on running the version it was started from. Stop it and
+start it again after an update.
+
+- **Settings › Updates** does not restart to install while the service runs.
+  It lists the service under what a restart would interrupt, with how many
+  proposals would be discarded: stop it in **Settings › Agents**. The new
+  version does not start it for you.
+- The Windows setup program and its uninstaller ask, and then stop the
+  service. Run silently, as winget does, they stop it only when no proposed
+  change waits. Where it does not stop, nothing is installed or removed.
+- A package manager replaces the program and leaves the service running. On
+  Linux it still opens attached windows, of its own version. On macOS it
+  opens none until you start it again.
+
+### If it does not work
+
+| What you see | What to do |
+| --- | --- |
+| `start` says `approvals_unverified`, or the service pauses with it | The keyring is locked, or does not answer. Unlock it: the service serves again within 30 seconds. It never asks for the password itself. Where a computer has no keyring, the service cannot run |
+| A command says `connection_unavailable` | The connection needs an answer from you, such as a password asked for each time or a new SSH host. Open it in Tabletist, and save the password or trust the host |
+| No attached window opens | The service was started with no display. Run `stop`, then `start` in a terminal on your desktop. Proposals that wait are discarded |
+| `state` is `inaccessible` | Something holds the lock and does not answer. Tabletist ends no process for you: quit Tabletist, or end the service in your system's process list |
+| The service crashed, or was ended by force | Run `start` again. What it left behind is cleared. Proposals are gone, and one that was being saved may have been: read the rows |
 
 ## Help for programs
 
