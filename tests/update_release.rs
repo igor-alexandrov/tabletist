@@ -141,12 +141,24 @@ fn the_markers_hold_what_the_updater_reads() {
     );
 }
 
+/// The targets the standalone command line is packed for, with the ending
+/// of its archive and the program's name in it.
+#[cfg(target_os = "linux")]
+const CLI_TARGETS: &[(&str, &str, &str)] = &[
+    ("x86_64-unknown-linux-gnu", "tar.gz", "tabletist-cli"),
+    ("aarch64-unknown-linux-gnu", "tar.gz", "tabletist-cli"),
+    ("x86_64-apple-darwin", "tar.gz", "tabletist-cli"),
+    ("aarch64-apple-darwin", "tar.gz", "tabletist-cli"),
+    ("x86_64-pc-windows-msvc", "zip", "tabletist-cli.exe"),
+    ("aarch64-pc-windows-msvc", "zip", "tabletist-cli.exe"),
+];
+
 /// The standalone command line's archive (`packaging/cli/archive.sh`) is
 /// never one the updater takes for the app's: fastframe-update asks a
-/// release for `tabletist-v<version>-<target>.tar.gz` by its exact name,
-/// and finds the program in the folder of that name beside the portable
-/// marker. The CLI's archive has another name, another folder and no
-/// marker, and the same files give the same bytes.
+/// release for `tabletist-v<version>-<target>` and an ending by its exact
+/// name, and finds the program in the folder of that name beside the
+/// portable marker. The CLI's archive has another name, another folder and
+/// no marker, and the same files give the same bytes.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_cli_archive_is_never_the_apps() {
@@ -154,7 +166,7 @@ fn the_cli_archive_is_never_the_apps() {
     use std::process::Command;
 
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("tabletist-cli");
+    let binary = dir.path().join("a program");
     std::fs::write(&binary, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/cli/archive.sh");
@@ -170,39 +182,50 @@ fn the_cli_archive_is_never_the_apps() {
             .output()
             .unwrap()
     };
-    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+    for (target, ending, program) in CLI_TARGETS {
         let out = dir.path().join(target);
         let made = pack(target, &out);
         assert!(made.status.success(), "{made:?}");
-        let name = format!("tabletist-cli-v0.12.0-{target}.tar.gz");
-        let archive = out.join(&name);
+        let archive = out.join(format!("tabletist-cli-v0.12.0-{target}.{ending}"));
         assert_eq!(
             String::from_utf8_lossy(&made.stdout).trim(),
             archive.display().to_string()
         );
-        assert_ne!(name, format!("tabletist-v0.12.0-{target}.tar.gz"));
-        let listed = Command::new("tar")
-            .arg("-tzf")
-            .arg(&archive)
-            .output()
-            .unwrap();
-        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let listed = if *ending == "zip" {
+            Command::new("python3")
+                .args(["-c", "import sys, zipfile\nfor name in zipfile.ZipFile(sys.argv[1]).namelist(): print(name)"])
+                .arg(&archive)
+                .output()
+        } else {
+            Command::new("tar").arg("-tzf").arg(&archive).output()
+        }
+        .unwrap();
+        assert!(listed.status.success(), "{listed:?}");
+        let listed = String::from_utf8(listed.stdout).unwrap();
         let folder = format!("tabletist-cli-v0.12.0-{target}/");
-        assert!(
-            listed.lines().all(|line| line.starts_with(&folder)),
-            "{listed}"
-        );
-        assert!(!listed.contains("tabletist-portable.txt"), "{listed}");
-        assert!(
-            listed.contains(&format!("{folder}tabletist-cli\n")),
-            "{listed}"
-        );
+        // Those files and no other: so no marker, and nothing the app or
+        // its console program is called.
+        let mut files: Vec<&str> = listed
+            .lines()
+            .map(|line| line.strip_prefix(&folder).unwrap())
+            .filter(|line| !line.is_empty())
+            .collect();
+        files.sort_unstable();
+        let mut expected = [
+            "LICENSE",
+            "README-CLI.md",
+            "THIRD_PARTY_NOTICES.md",
+            program,
+        ];
+        expected.sort_unstable();
+        assert_eq!(files, expected, "{target}");
         // Packed again, byte for byte the same.
         let first = std::fs::read(&archive).unwrap();
         assert!(pack(target, &out).status.success());
         assert_eq!(std::fs::read(&archive).unwrap(), first);
     }
-    // Linux only.
-    let refused = pack("x86_64-pc-windows-msvc", &dir.path().join("windows"));
-    assert!(!refused.status.success());
+    for target in ["x86_64-unknown-linux-musl", "macos-universal"] {
+        let refused = pack(target, &dir.path().join("refused"));
+        assert!(!refused.status.success(), "{target}");
+    }
 }
