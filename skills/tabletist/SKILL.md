@@ -136,7 +136,9 @@ rephrase it to get past a refusal.
 
    Exit code 0 means ready. Otherwise its `actions` say what the person
    has to do (open Tabletist, allow programmatic access, open a
-   connection to it). Tell them; do not try to do it yourself.
+   connection to it). Tell them; do not try to do it yourself. Starting
+   `tabletist service start` is theirs to decide too: never run `serve` or
+   `service start` on your own, to get past a refusal least of all.
 
 2. List the connections you may use, and what each allows:
 

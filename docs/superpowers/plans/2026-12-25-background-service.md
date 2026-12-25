@@ -86,7 +86,7 @@ Goal: `serve`, `service start | status | stop`, and reads with no window.
    bounds. `ShowDesktop` answers `review_unavailable` for now.
 2. **`service`**: takes `Owner`, derives the policy, opens the control
    endpoint, then the data endpoint. Serving, paused and stopping as in §6.
-3. **Freshness** (§7): watches, fingerprints, lowering writes with their
+3. **Freshness** (§7): fingerprints every second, lowering writes with their
    denials, and the record verified quietly for every request, on pooled
    sessions too, and every two seconds while anything is in flight.
 4. **Commands**: `Sub::Serve` and `Sub::Service` in `tabletist-cli`,

@@ -593,6 +593,7 @@ protocol        1.2
 access          yes
 policy allows   yes
 app reached     yes
+served by       embedded
 app version     0.12.0
 connections     2
 proposals       1
@@ -601,7 +602,8 @@ proposals       1
 With `--format json` it writes the same as an object, with
 `schema_version`, `status`, `version`, `platform`, `executable`,
 `protocol`, `revision`, `access_enabled`, `policy_allows`, `app` (with
-`reached`, `version`, `connections`, `proposals` and `problem`) and
+`reached`, `version`, `connections`, `proposals` and `problem`), `service`
+(who serves programs, as `tabletist service status` says it) and
 `actions`, the things to do in words. `proposals` is how many of the
 connections take proposals now, and is left out by an app older than
 proposals. It never writes the key the app and the command line share,
@@ -616,6 +618,73 @@ or anything of a connection's but how many there are.
 | `not_running` | Tabletist is not running | 3 |
 | `incompatible` | The running Tabletist is another version, too old for this program | 3 |
 | `unreachable` | Tabletist is running, but did not answer | 3 |
+
+## The background service
+
+Programs reach the connections you opened through a Tabletist that is
+open. To serve them with no window, start the background service
+yourself:
+
+```sh
+tabletist service start
+tabletist service status
+tabletist service stop
+```
+
+It serves what you approved in Tabletist, and nothing more: the same
+connections, access levels, hidden tables, masked columns, limits,
+published queries and log. It approves nothing, and never asks you
+anything: not a database password, and not to unlock the keyring. Turn on
+**Allow programmatic access** and open your connections in Tabletist
+first, then quit it. One of the two serves at a time.
+
+`start` waits until the service answers, for 15 seconds at most, and
+changes nothing where it runs already. The service goes on after the
+terminal is closed, until you stop it or log out. Nothing else starts it:
+not another command, not a login, not an update. `tabletist serve` runs the
+same service in the foreground, until `Ctrl+C`.
+
+`stop` ends its calls and discards the proposals nobody has approved. It
+never stops an open Tabletist. In this version a proposed change cannot be
+reviewed while the service runs: stop it, open Tabletist and propose
+again.
+
+What you take away in `connections.toml`, `settings.toml` or the
+administrator's policy holds from the next call on, and ends the calls it
+forbids within a few seconds. The service takes it off
+[the approval record](/agents/#the-approval-record) as well, so putting the
+line back does not give it back: approve it again in Tabletist. What you
+approve in Tabletist is served without a restart.
+
+For each call, and every two seconds while one runs, the service checks
+your approvals against the system keyring. Where it cannot, or where access
+is off, it is **paused**: it runs, serves nothing, and says why. It serves
+again by itself once the reason is gone.
+
+| `state` | What it means |
+| --- | --- |
+| `background` | The service runs. `service` says whether it is `serving`, `paused` or `stopping`, why it is paused, and how many sessions, calls and proposals it has |
+| `embedded` | An open Tabletist serves programs itself |
+| `stopped` | Nothing serves programs |
+| `incompatible` | A service of another version runs. Stop it with the `tabletist` that started it |
+| `inaccessible` | Something holds Tabletist's folder and does not answer. It is left alone |
+
+`status` opens no database, and starts, changes and stops nothing. With
+`--format json` each command writes one object with `schema_version`, and
+`start` and `stop` say what they did in `result`: `started`,
+`already_running`, `stopped` or `not_running`, each with exit code 0. A
+refusal goes to standard error:
+
+| Code | Exit | What to do |
+| --- | --- | --- |
+| `desktop_serving` | 3 | Quit the open Tabletist, or go on using it |
+| `already_running` | 3 | Said by `serve`: the service runs already |
+| `incompatible`, `inaccessible` | 3 | See the table above |
+| `access_off`, `forbidden_by_policy` | 5 | Turn on **Allow programmatic access**, or ask your administrator |
+| `approvals_unverified` | 5 | Unlock the keyring, then open Tabletist and review access |
+| `files_unreadable` | 5 | The settings or the saved connections do not read: open Tabletist to see why |
+| `withdrawal_unsaved` | 5 | What was taken away could not be written down: free some space, or look at the state folder's permissions |
+| `start_timeout`, `stop_timeout` | 7 | Not within 15 seconds. What `start` had started is ended; `stop` ends nothing by force |
 
 ## Help for programs
 
@@ -876,7 +945,7 @@ Run `tabletist doctor` first: it says what is wrong, and what to do.
 
 | It says | Do this |
 | --- | --- |
-| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents** |
+| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents**. Or start [the background service](#the-background-service); where it runs and is paused, the message says why |
 | `app_too_old` | The Tabletist running is older than this `tabletist`: quit it and open it again, after an update |
 | `unknown_connection` | Run `tabletist connections` for the names, and quote one with spaces. A connection whose access is **Off** is not listed |
 | `connection_unavailable` | Tabletist could not open the connection without you: a password asked for each time, a locked keyring, or an SSH host not trusted yet. Open it in Tabletist to see why |
