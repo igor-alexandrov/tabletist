@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 14:01-0500\n"
+"POT-Creation-Date: 2026-12-25 14:42-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3258,7 +3258,7 @@ msgid "Another publication is being saved. Publish again once it is."
 msgstr ""
 "Сохраняется другая публикация. Опубликуйте снова, когда она сохранится."
 
-#: src/app/approvals.rs
+#: src/app/approvals.rs src/app/beside.rs
 msgid ""
 "Could not save the change to programmatic access. What was taken away is "
 "off; what was given is not, until it is saved."
@@ -3321,13 +3321,11 @@ msgstr ""
 
 #: src/app/beside.rs
 msgid ""
-"The background service holds these changes, and they cannot be reviewed "
-"there in this version. Stop the service and serve from this window to review "
-"what programs propose."
+"The background service holds these changes. Open an attached window to "
+"review them."
 msgstr ""
-"Эти изменения хранит фоновая служба, и в этой версии их нельзя проверить. "
-"Остановите службу и обслуживайте программы из этого окна, чтобы проверять их "
-"предложения."
+"Эти изменения хранит фоновая служба. Откройте подключённое окно, чтобы "
+"проверить их."
 
 #: src/app/beside.rs
 #, rust-format
@@ -11105,6 +11103,10 @@ msgid "Approve waits a moment after the review changes"
 msgstr "После изменения проверки «Одобрить» ждёт мгновение"
 
 #: src/ui/proposals.rs
+msgid "Approved here. Checking that it is still allowed, then saving…"
+msgstr "Одобрено здесь. Проверяем, что это ещё разрешено, затем сохраняем…"
+
+#: src/ui/proposals.rs
 msgid "As sent: a structured change"
 msgstr "Как отправлено: структурированное изменение"
 
@@ -11396,6 +11398,24 @@ msgid "Status"
 msgstr "Состояние"
 
 #: src/ui/proposals.rs
+msgid ""
+"The background service could not check what programs may do. Unlock the "
+"keyring, then approve it again."
+msgstr ""
+"Фоновая служба не смогла проверить права программ. Разблокируйте связку "
+"ключей и одобрите ещё раз."
+
+#: src/ui/proposals.rs
+msgid ""
+"The link to the background service ended before it said what came of this: "
+"the change may have been written. Tabletist does not send it again. Read the "
+"table to know."
+msgstr ""
+"Связь с фоновой службой прервалась раньше, чем она сообщила результат: "
+"изменение могло быть записано. Tabletist не отправляет его повторно. "
+"Проверьте таблицу."
+
+#: src/ui/proposals.rs
 msgid "This proposal can no longer be answered as shown."
 msgstr "На это предложение больше нельзя ответить в показанном виде."
 
@@ -11406,6 +11426,13 @@ msgstr "Это предложение больше не хранится"
 #: src/ui/proposals.rs
 msgid "This proposal is no longer kept."
 msgstr "Это предложение больше не хранится."
+
+#: src/ui/proposals.rs
+msgid ""
+"This window could not show the proposal whole, so it cannot be answered here."
+msgstr ""
+"Это окно не смогло показать предложение целиком, поэтому ответить на него "
+"здесь нельзя."
 
 #: src/ui/proposals.rs
 msgid "Tick the box first"

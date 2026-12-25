@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 14:01-0500\n"
+"POT-Creation-Date: 2026-12-25 14:42-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3257,7 +3257,7 @@ msgid "Another publication is being saved. Publish again once it is."
 msgstr ""
 "Outra publicação está sendo salva. Publique de novo quando ela terminar."
 
-#: src/app/approvals.rs
+#: src/app/approvals.rs src/app/beside.rs
 msgid ""
 "Could not save the change to programmatic access. What was taken away is "
 "off; what was given is not, until it is saved."
@@ -3320,13 +3320,11 @@ msgstr ""
 
 #: src/app/beside.rs
 msgid ""
-"The background service holds these changes, and they cannot be reviewed "
-"there in this version. Stop the service and serve from this window to review "
-"what programs propose."
+"The background service holds these changes. Open an attached window to "
+"review them."
 msgstr ""
-"O serviço em segundo plano guarda essas mudanças, e nesta versão não é "
-"possível revisá-las. Pare o serviço e atenda programas a partir desta janela "
-"para revisar o que eles propõem."
+"O serviço em segundo plano guarda essas mudanças. Abra uma janela vinculada "
+"para revisá-las."
 
 #: src/app/beside.rs
 #, rust-format
@@ -10986,6 +10984,11 @@ msgid "Approve waits a moment after the review changes"
 msgstr "Aprovar espera um momento depois que a revisão muda"
 
 #: src/ui/proposals.rs
+msgid "Approved here. Checking that it is still allowed, then saving…"
+msgstr ""
+"Aprovado aqui. Verificando se ainda é permitido e, em seguida, salvando…"
+
+#: src/ui/proposals.rs
 msgid "As sent: a structured change"
 msgstr "Como enviado: uma alteração estruturada"
 
@@ -11269,6 +11272,24 @@ msgid "Status"
 msgstr "Status"
 
 #: src/ui/proposals.rs
+msgid ""
+"The background service could not check what programs may do. Unlock the "
+"keyring, then approve it again."
+msgstr ""
+"O serviço em segundo plano não conseguiu verificar o que os programas podem "
+"fazer. Desbloqueie o chaveiro e aprove novamente."
+
+#: src/ui/proposals.rs
+msgid ""
+"The link to the background service ended before it said what came of this: "
+"the change may have been written. Tabletist does not send it again. Read the "
+"table to know."
+msgstr ""
+"A ligação com o serviço em segundo plano terminou antes que ele informasse o "
+"resultado: a mudança pode ter sido gravada. O Tabletist não a envia de novo. "
+"Leia a tabela para saber."
+
+#: src/ui/proposals.rs
 msgid "This proposal can no longer be answered as shown."
 msgstr "Esta proposta não pode mais ser respondida como mostrada."
 
@@ -11279,6 +11300,13 @@ msgstr "Esta proposta não é mais guardada"
 #: src/ui/proposals.rs
 msgid "This proposal is no longer kept."
 msgstr "Esta proposta não é mais guardada."
+
+#: src/ui/proposals.rs
+msgid ""
+"This window could not show the proposal whole, so it cannot be answered here."
+msgstr ""
+"Esta janela não conseguiu mostrar a proposta inteira, então não é possível "
+"respondê-la aqui."
 
 #: src/ui/proposals.rs
 msgid "Tick the box first"
