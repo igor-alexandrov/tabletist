@@ -220,6 +220,10 @@ fn in_force(
 }
 
 #[cfg(test)]
+#[cfg(any(unix, windows))]
+mod golden;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::approvals::{Guards, Limits};

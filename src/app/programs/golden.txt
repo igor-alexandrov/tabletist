@@ -1,0 +1,314 @@
+== as approved
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== the switch off in the files
+on=false
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== a level lowered
+on=true
+held=
+shown shop Published rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Published all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=[]
+effective shop=Published ledger=Published stock=Read lake=Read
+propose shop OperationsOnly held=false
+== a level raised
+on=true
+held=Access(ledger)
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== lowered, then raised back
+on=true
+held=Access(stock)
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Off rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read lake all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Off lake=Read
+propose shop allowed held=true
+== another target
+on=true
+held=Target(lake) Target(shop)
+shown shop Off rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Off rows=500 secs=10
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+notes=[]
+effective shop=Off ledger=Published stock=Read lake=Off
+propose shop Unknown held=false
+== nothing hidden or masked
+on=true
+held=Tables(shop) Masked(shop)
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== more hidden and masked
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all_except[costs]-[items.price] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all_except[costs]-[items.price] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== rows raised and time lowered
+on=true
+held=Limits(stock)
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=3
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=3 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=3 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== proposals asked for more
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== proposals on a read-only connection
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=false proposes=none
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop Off(ReadOnly) held=false
+== production
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=none
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop Off(Environment) held=false
+== a connection deleted
+on=true
+held=Target(lake)
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Off rows=500 secs=10
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+notes=[]
+effective ledger=Published stock=Read lake=Off
+propose
+== a connection never approved
+on=true
+held=Access(new)
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+shown new Off rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== descriptions changed
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=[Update]
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=[]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop allowed held=true
+== the administrator turns programs off
+on=false
+held=
+shown shop Off rows=500 secs=10
+shown ledger Off rows=500 secs=10
+shown stock Off rows=500 secs=10
+shown lake Off rows=500 secs=10
+notes=[]
+effective shop=Off ledger=Off stock=Off lake=Off
+propose shop Unknown held=false
+== the administrator's ceilings
+on=true
+held=
+shown shop Published rows=20 secs=2
+shown ledger Off rows=500 secs=10
+shown stock Read rows=7 secs=10
+shown lake Off rows=500 secs=10
+read stock all[]-[] rows=7 secs=10 attach=[] writable=false proposes=none
+offer shop Published all_except[customers]-[orders.email] & all_except[staff]-[orders.phone] [monthly_revenue@1 rows=20 secs=2]
+offer stock Read all[]-[] []
+notes=[]
+effective shop=Published ledger=Off stock=Read lake=Off
+propose shop OperationsOnly held=false
+== the administrator's policy does not read
+on=false
+held=
+shown shop Off rows=500 secs=10
+shown ledger Off rows=500 secs=10
+shown stock Off rows=500 secs=10
+shown lake Off rows=500 secs=10
+notes=[]
+effective shop=Off ledger=Off stock=Off lake=Off
+propose shop Unknown held=false
+== the record not read yet
+on=false
+held=
+shown shop Off rows=500 secs=10
+shown ledger Off rows=500 secs=10
+shown stock Off rows=500 secs=10
+shown lake Off rows=500 secs=10
+notes=[]
+effective shop=Off ledger=Off stock=Off lake=Off
+propose shop Unknown held=false
+== the record approves nothing
+on=false
+held=Server Access(shop) Access(ledger) Access(stock) Access(lake)
+shown shop Off rows=500 secs=10
+shown ledger Off rows=500 secs=10
+shown stock Off rows=500 secs=10
+shown lake Off rows=500 secs=10
+notes=[]
+effective shop=Off ledger=Off stock=Off lake=Off
+propose shop Unknown held=false
+== kept for the session alone
+on=true
+held=
+shown shop Read rows=500 secs=10
+shown ledger Published rows=500 secs=10
+shown stock Read rows=500 secs=10
+shown lake Read rows=500 secs=10
+read shop all_except[customers]-[orders.email] rows=500 secs=10 attach=[] writable=true proposes=none
+read stock all[]-[] rows=500 secs=10 attach=[] writable=true proposes=none
+read lake all[]-[] rows=500 secs=10 attach=[stock] writable=true proposes=none
+offer shop Read all_except[customers]-[orders.email] [monthly_revenue@1 rows=50 secs=5]
+offer ledger Published all[]-[] [monthly_revenue@1 rows=50 secs=5]
+offer stock Read all[]-[] []
+offer lake Read all[]-[] []
+notes=["shop"]
+effective shop=Read ledger=Published stock=Read lake=Read
+propose shop Off(Unanchored) held=false

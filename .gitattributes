@@ -17,3 +17,6 @@ docs/src/content/docs/*.md text eol=lf
 
 # The answers both standalone programs must give, compared line by line: LF on every checkout.
 crates/tabletist-cli/tests/fixtures/standalone-transcript.txt text eol=lf
+
+# What programs get, as recorded before the derivation moved: LF on every checkout.
+src/app/programs/golden.txt text eol=lf
