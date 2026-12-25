@@ -74,9 +74,10 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         )),
         Err(why) => {
             checks.push(Check::new("root", false, why.to_string()));
-            actions.push(
-                "Ask your administrator to lay out /etc/tabletist/standalone, root-held.".into(),
-            );
+            actions.push(format!(
+                "Ask your administrator to lay out {}, root-held.",
+                root.display()
+            ));
             return unavailable(checks, actions);
         }
     }

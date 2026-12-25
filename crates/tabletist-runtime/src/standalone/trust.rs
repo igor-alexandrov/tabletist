@@ -2,7 +2,7 @@
 //! certificates and password files they name, the SQLite snapshots they
 //! serve, and the administrator's policy. What a trusted file is and why
 //! one is refused are the same on every system, and are here. How each
-//! system is asked is a backend of its own: `linux` alone in this version.
+//! system is asked is a backend of its own: `linux` and `macos`.
 //!
 //! Since only an administrator can write anything on the way, a process
 //! that is not one cannot change a file, or put another in its place,
@@ -13,8 +13,13 @@
 #[cfg(target_os = "linux")]
 mod linux;
 
+#[cfg(target_os = "macos")]
+pub(in crate::standalone) mod macos;
+
 #[cfg(target_os = "linux")]
 pub use linux::Trust;
+#[cfg(target_os = "macos")]
+pub use macos::Trust;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -75,6 +80,15 @@ pub enum Untrusted {
     TooLarge(PathBuf),
     /// Replaced between the walk and the read.
     Replaced(PathBuf),
+    /// On a volume whose owners and modes prove nothing.
+    Volume(PathBuf),
+    /// Another spelling of the path the system gives the file.
+    Spelled {
+        path: PathBuf,
+        system: PathBuf,
+    },
+    /// A folder administrators may write, and this process is one's.
+    Administers(PathBuf),
     /// Could not be opened or read; the system's kind of error.
     Unreadable(PathBuf, String),
 }
@@ -107,6 +121,22 @@ impl std::fmt::Display for Untrusted {
             Self::Empty(path) => write!(f, "the password file {} is empty", path.display()),
             Self::TooLarge(path) => write!(f, "{} is larger than it may be", path.display()),
             Self::Replaced(path) => write!(f, "{} was replaced while it was read", path.display()),
+            Self::Volume(path) => write!(
+                f,
+                "{} is on a volume that does not keep owners, or not on a local one",
+                path.display()
+            ),
+            Self::Spelled { path, system } => write!(
+                f,
+                "{} is not how the system writes it: write {}",
+                path.display(),
+                system.display()
+            ),
+            Self::Administers(path) => write!(
+                f,
+                "{} is for administrators to write, and this user is one: run it as one who is not",
+                path.display()
+            ),
             Self::Unreadable(path, why) => write!(f, "{} cannot be read ({why})", path.display()),
         }
     }
