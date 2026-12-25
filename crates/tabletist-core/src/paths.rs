@@ -267,6 +267,12 @@ impl AppDirs {
         self.state.join("approvals.json")
     }
 
+    /// What was taken off that record and could not be written into it yet
+    /// (`approvals::store`): beside it, and gone once it is in it.
+    pub fn approvals_denied_file(&self) -> PathBuf {
+        self.state.join("approvals_denied.json")
+    }
+
     /// Where DuckDB keeps the readers it installs for Files connections
     /// (Excel's): the app's, not DuckDB's own `~/.duckdb`.
     pub fn duckdb_extensions_dir(&self) -> PathBuf {

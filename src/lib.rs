@@ -21,6 +21,8 @@ pub mod ui;
 
 #[cfg(test)]
 pub use tabletist_core::fixtures;
+#[cfg(any(unix, windows))]
+pub use tabletist_core::service;
 pub use tabletist_core::{
     agents_shown, approvals, assistant, backend, cell_filter, changed, cli, clock, color_scheme,
     completion, connections, css_color, dates, descriptions, desktop_theme, edit, endpoint, env,

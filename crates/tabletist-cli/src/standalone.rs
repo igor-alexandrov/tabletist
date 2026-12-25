@@ -59,7 +59,7 @@ pub fn after_help() -> String {
     format!(
         "Each command reads one profile your administrator provisioned under \
          /etc/tabletist/standalone, and needs no running Tabletist and never asks one. \
-         mcp, propose and proposal are refused. Exit codes: {}.",
+         mcp, propose, proposal, serve and service are refused. Exit codes: {}.",
         codes.join(", ")
     )
 }
@@ -97,7 +97,11 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
     // Refused before anything is read: what needs the app or a person in it.
     if matches!(
         sub,
-        Sub::Mcp { .. } | Sub::Propose { .. } | Sub::Proposal { .. }
+        Sub::Mcp { .. }
+            | Sub::Propose { .. }
+            | Sub::Proposal { .. }
+            | Sub::Serve { .. }
+            | Sub::Service { .. }
     ) {
         return crate::front::failed(format, &not_in_standalone(&sub));
     }
@@ -126,6 +130,8 @@ pub fn not_in_standalone(sub: &Sub) -> Failed {
     let name = match sub {
         Sub::Mcp { .. } => "mcp",
         Sub::Propose { .. } => "propose",
+        Sub::Serve { .. } => "serve",
+        Sub::Service { .. } => "service",
         _ => "proposal",
     };
     let why = crate::help::refused_because(name).unwrap_or("it needs the app");

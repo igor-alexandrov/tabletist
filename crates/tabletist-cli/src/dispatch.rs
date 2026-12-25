@@ -1,7 +1,7 @@
 //! What a command asks, as both programs read it from its arguments: the
 //! request, its format and its pins, with a statement or values read from
-//! a file or stdin first. `mcp`, `help`, `doctor` and `completions` are
-//! each program's own, and are handed back.
+//! a file or stdin first. `mcp`, `help`, `doctor`, `completions`, `serve`
+//! and `service` are each program's own, and are handed back.
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -38,7 +38,8 @@ pub fn format_of(sub: &Sub) -> Format {
         | Sub::Run { common, .. }
         | Sub::Propose { common, .. }
         | Sub::Proposal { common, .. } => common.format.map(Into::into),
-        Sub::Doctor { format, .. } => format.map(Into::into),
+        Sub::Doctor { format, .. } | Sub::Serve { format, .. } => format.map(Into::into),
+        Sub::Service { command } => command.given().0.map(Into::into),
         Sub::Mcp { .. } | Sub::Completions { .. } | Sub::Help { .. } => None,
     };
     given.unwrap_or_else(|| Format::default_for(std::io::stdout().is_terminal()))
@@ -59,7 +60,10 @@ pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
         | Sub::Run { common, .. }
         | Sub::Propose { common, .. }
         | Sub::Proposal { common, .. } => common.endpoint.as_deref(),
-        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } => endpoint.as_deref(),
+        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } | Sub::Serve { endpoint, .. } => {
+            endpoint.as_deref()
+        }
+        Sub::Service { command } => command.given().1,
         Sub::Completions { .. } | Sub::Help { .. } => None,
     }
 }
@@ -78,6 +82,8 @@ pub fn build(sub: Sub) -> Built {
         sub @ (Sub::Mcp { .. }
         | Sub::Help { .. }
         | Sub::Doctor { .. }
+        | Sub::Serve { .. }
+        | Sub::Service { .. }
         | Sub::Completions { .. }) => return Built::Own(sub),
         Sub::Search {
             connection,

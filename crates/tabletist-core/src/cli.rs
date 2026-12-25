@@ -68,8 +68,39 @@ pub struct DesktopAsker {
 
 impl Asker for DesktopAsker {
     async fn ask(&self, request: &Request) -> Outcome {
-        ask(&self.dir, request).await
+        let asked = ask(&self.dir, request).await;
+        #[cfg(any(unix, windows))]
+        if matches!(&asked, Outcome::Failed(failed) if failed.code == "not_running") {
+            return instead(&self.dir, request, asked).await;
+        }
+        asked
     }
+}
+
+/// What a request that found nobody comes to: a background service that is
+/// paused takes none, and says why when it is asked how it is. Being asked
+/// makes it look again, so that a keyring unlocked since is noticed; where
+/// it serves after that, the request is made once more. Nothing is started.
+#[cfg(any(unix, windows))]
+async fn instead(dir: &Path, request: &Request, asked: Outcome) -> Outcome {
+    use crate::control::{self, Ask, State, Told};
+    let Ok(Told::Status(status)) = control::ask(dir, Ask::Status {}).await else {
+        return asked;
+    };
+    match (status.state, status.why) {
+        (State::Serving, _) => ask(dir, request).await,
+        (State::Paused, Some(why)) => Outcome::Failed(Failed::new(
+            "not_running",
+            format!("Tabletist's background service is paused. {}", why.said()),
+        )),
+        (State::Paused, None) | (State::Stopping, _) => asked,
+    }
+}
+
+/// [`ask`], and nothing more where nobody answers.
+#[cfg(any(unix, windows))]
+pub(crate) async fn ask_at(dir: &Path, request: &Request) -> Outcome {
+    ask(dir, request).await
 }
 
 /// How long a command tries the endpoint: the app may be starting.
@@ -85,7 +116,8 @@ fn unreached(unreached: Unreached) -> Failed {
         Unreached::NotRunning => Failed::new(
             "not_running",
             "Tabletist is not running, or programmatic access is off in it. Open Tabletist \
-             and turn on Allow programmatic access in Settings › Agents, then try again.",
+             and turn on Allow programmatic access in Settings › Agents, then try again. To \
+             serve programs with no window, the person can run `tabletist service start`.",
         ),
         Unreached::Busy => Failed::new("endpoint_busy", crate::endpoint::BUSY),
         Unreached::NotProven => Failed::new(

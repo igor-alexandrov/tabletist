@@ -942,6 +942,68 @@ fn the_doctor_runs_with_the_app_closed() {
     }
 }
 
+/// `tabletist` in folders of the test's own, with no session bus: the
+/// system keyring cannot be reached, nor be asked for anything.
+#[cfg(target_os = "linux")]
+fn alone(dir: &std::path::Path, words: &[&str]) -> std::process::Output {
+    tabletist()
+        .args(words)
+        .args(["--format", "json", "--endpoint"])
+        .arg(dir.join("run"))
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .expect("run tabletist")
+}
+
+/// The shipped program's own service commands, over the system's keyring:
+/// with approvals it cannot verify it serves nothing, in the foreground or
+/// started, and leaves nothing running. What it does with approvals is in
+/// `crates/tabletist-core/tests/service`.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_service_serves_nothing_it_cannot_verify() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = |output: &std::process::Output| {
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let said: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        said["error"]["code"].as_str().unwrap().to_owned()
+    };
+    let status = || {
+        let output = alone(dir.path(), &["service", "status"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let said: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        said["state"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(status(), "stopped");
+    assert!(!dir.path().join("run").exists());
+
+    // The machine's own policy may forbid it first (/etc/tabletist).
+    let either = |code: &str, expected: &str| code == expected || code == "forbidden_by_policy";
+    let serve = alone(dir.path(), &["serve"]);
+    assert_eq!(serve.status.code(), Some(5));
+    assert!(either(&code(&serve), "access_off"));
+    let config = dir.path().join("config/tabletist");
+    assert!(config.is_dir(), "the folder the settings are read from");
+    std::fs::write(config.join("settings.toml"), "[mcp]\nenabled = true\n").unwrap();
+    std::fs::write(config.join("connections.toml"), "version = 3\n").unwrap();
+    for words in [&["serve"][..], &["service", "start"]] {
+        let output = alone(dir.path(), words);
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert!(either(&code(&output), "approvals_unverified"), "{output:?}");
+        assert_eq!(status(), "stopped");
+    }
+    let stop = alone(dir.path(), &["service", "stop"]);
+    assert_eq!(stop.status.code(), Some(0));
+    let said: serde_json::Value = serde_json::from_slice(&stop.stdout).unwrap();
+    assert_eq!(said["result"], "not_running");
+}
+
 #[test]
 fn each_shell_gets_its_completions() {
     for (shell, says) in [

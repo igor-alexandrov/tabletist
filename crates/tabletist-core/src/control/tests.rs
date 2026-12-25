@@ -1,0 +1,226 @@
+use super::*;
+
+/// A service in a directory of its own that answers `Status` with nothing
+/// under way, and keeps what it was asked.
+struct Played {
+    dir: tempfile::TempDir,
+    asked: Arc<std::sync::Mutex<Vec<Ask>>>,
+    _listening: Listening,
+}
+
+fn status() -> Status {
+    Status {
+        instance: "one".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        protocol: PROTOCOL,
+        state: State::Serving,
+        why: None,
+        started_at: 1,
+        sessions: 0,
+        calls: 0,
+        proposals_pending: 0,
+        proposals_executing: 0,
+        desktops: 0,
+        review_available: false,
+        review_why: Some(ReviewCode::NotSupported),
+        withdrawal_unsaved: false,
+    }
+}
+
+fn play() -> Played {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Owner::take(dir.path()).unwrap());
+    let (questions, mut heard) = mpsc::channel::<Question>(8);
+    let listening = listen(owner, questions).unwrap();
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    tokio::spawn(async move {
+        while let Some(question) = heard.recv().await {
+            kept.lock().unwrap().push(question.ask);
+            let _ = question.answer.send(Told::Status(status()));
+        }
+    });
+    Played {
+        dir,
+        asked,
+        _listening: listening,
+    }
+}
+
+impl Played {
+    fn asked(&self) -> Vec<Ask> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    /// Says `line` in place of the caller's second one, its proof made with
+    /// `key` where it has `PROOF` in it, and reads the answer.
+    async fn say(&self, line_of: &str, key: Option<&str>) -> serde_json::Value {
+        let mut stream = reach::connect(self.dir.path(), &NAMES).await.unwrap();
+        let hello = Hello {
+            version: "0".into(),
+            protocol: PROTOCOL,
+            challenge: endpoint::new_nonce(),
+        };
+        stream.write_all(&endpoint::line_of(&hello)).await.unwrap();
+        let proven: Proven = line(&mut stream).await.unwrap();
+        let own = std::fs::read_to_string(self.dir.path().join(NAMES.key)).unwrap();
+        let proof = prove(
+            key.unwrap_or(&own),
+            Side::Caller,
+            &proven.challenge,
+            "0",
+            PROTOCOL,
+        );
+        let said = format!("{}\n", line_of.replace("PROOF", &proof));
+        // Refused half way where it is too long.
+        let _ = stream.write_all(said.as_bytes()).await;
+        line(&mut stream).await.unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn a_question_with_the_key_is_answered() {
+    let service = play();
+    assert_eq!(
+        ask(service.dir.path(), Ask::Status {}).await,
+        Ok(Told::Status(status()))
+    );
+    assert_eq!(service.asked(), [Ask::Status {}]);
+}
+
+#[tokio::test]
+async fn nothing_but_the_three_questions_is_taken() {
+    let service = play();
+    let refused = |code: &str| serde_json::json!({ "told": "refused", "code": code });
+    // What a desktop's link will say, a program's request, and a question
+    // with something beside it: none of them is one.
+    for said in [
+        r#"{"proof":"PROOF","ask":{"op":"approve","id":"prop_1","digest":"sha256:0"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"reject","id":"prop_1"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"grant","connection":"c1"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"look_again"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"status","verbose":true}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"show_desktop","proposal":"prop_1"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"stop"},"force":true}"#,
+        r#"{"proof":"PROOF"}"#,
+        r#"{"proof":"PROOF","ask":"status"}"#,
+    ] {
+        assert_eq!(
+            service.say(said, None).await,
+            refused("unreadable"),
+            "{said}"
+        );
+    }
+    assert_eq!(service.asked(), []);
+}
+
+#[tokio::test]
+async fn a_caller_without_the_key_is_told_nothing() {
+    let service = play();
+    let stop = r#"{"proof":"PROOF","ask":{"op":"stop"}}"#;
+    let not_proven = serde_json::json!({ "told": "refused", "code": "not_proven" });
+    assert_eq!(service.say(stop, Some("another")).await, not_proven);
+    // Without it, whether the question reads is not said either.
+    for said in [
+        r#"{"proof":"","ask":{"op":"stop"}}"#,
+        r#"{"ask":{"op":"stop"}}"#,
+        r#"{"proof":"","ask":{"op":"approve"}}"#,
+        "stop",
+    ] {
+        assert_eq!(service.say(said, None).await, not_proven, "{said}");
+    }
+    assert_eq!(service.asked(), []);
+}
+
+/// The proofs of one endpoint are no use at the other, whichever key they
+/// were made with.
+#[test]
+fn the_proofs_are_not_those_of_the_endpoint_programs_reach() {
+    let mut proofs = std::collections::HashSet::new();
+    for side in [Side::Service, Side::Caller] {
+        assert!(proofs.insert(prove("key", side, "challenge", "1", 1)));
+        // Another version or protocol is another proof.
+        assert!(proofs.insert(prove("key", side, "challenge", "1", 11)));
+        assert!(proofs.insert(prove("key", side, "challenge", "2", 1)));
+    }
+    for side in [endpoint::Side::App, endpoint::Side::Relay] {
+        assert!(proofs.insert(endpoint::prove("key", side, "challenge")));
+    }
+}
+
+#[tokio::test]
+async fn a_line_too_long_is_refused_and_the_next_question_answered() {
+    let service = play();
+    let long = format!(
+        r#"{{"proof":"PROOF","ask":{{"op":"status"}},"x":"{}"}}"#,
+        "x".repeat(MAX_LINE)
+    );
+    let told = service.say(&long, None).await;
+    // The refusal, or a connection closed on the rest of the line.
+    assert!(told.is_null() || told["code"] == "unreadable", "{told}");
+    assert!(ask(service.dir.path(), Ask::Status {}).await.is_ok());
+    assert_eq!(service.asked(), [Ask::Status {}]);
+}
+
+/// Connections that say nothing hold no more places than there are, and
+/// for no longer than one may take.
+#[tokio::test(start_paused = true)]
+async fn silent_connections_do_not_keep_a_question_out_for_long() {
+    let service = play();
+    let mut silent = Vec::new();
+    for _ in 0..MAX_CONNECTIONS {
+        silent.push(reach::connect(service.dir.path(), &NAMES).await.unwrap());
+    }
+    // The caller's own time is the same: the second try finds a place.
+    let mut told = Err(Untold::NoAnswer);
+    for _ in 0..3 {
+        told = ask(service.dir.path(), Ask::Status {}).await;
+        if told.is_ok() {
+            break;
+        }
+    }
+    assert!(told.is_ok(), "{told:?}");
+    drop(silent);
+}
+
+#[tokio::test]
+async fn another_protocol_is_told_before_anything_is_asked() {
+    let service = play();
+    assert_eq!(
+        ask_as(service.dir.path(), Ask::Stop {}, PROTOCOL + 1).await,
+        Err(Untold::Incompatible {
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol: PROTOCOL,
+        })
+    );
+    assert_eq!(service.asked(), []);
+}
+
+#[tokio::test]
+async fn files_left_behind_answer_nothing_and_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ask(dir.path(), Ask::Status {}).await,
+        Err(Untold::NotRunning)
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let service = play();
+    let at = service.dir.path().to_owned();
+    // As a killed service leaves them: the socket is there, and nobody
+    // listens.
+    #[cfg(unix)]
+    {
+        let left = dir.path().join(NAMES.socket);
+        drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
+        assert_eq!(
+            ask(dir.path(), Ask::Status {}).await,
+            Err(Untold::NotRunning)
+        );
+        assert!(left.exists());
+    }
+    // One that ended in order leaves none.
+    drop(service._listening);
+    assert!(!at.join(NAMES.key).exists());
+    assert!(!at.join(NAMES.socket).exists());
+    assert!(!at.join(NAMES.pipe).exists());
+}

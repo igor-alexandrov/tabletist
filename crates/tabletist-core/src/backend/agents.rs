@@ -32,9 +32,13 @@ use crate::ownership::Owner;
 use crate::secrets::{Keyring, password_account, ssh_account};
 
 #[cfg(any(unix, windows))]
-mod listen;
+pub(crate) mod gate;
+#[cfg(any(unix, windows))]
+pub(crate) mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+#[cfg(any(unix, windows))]
+pub(crate) mod serving;
 pub mod test_cli;
 
 pub use test_cli::CliTested;
@@ -1170,6 +1174,9 @@ struct Inner {
     checked: Mutex<HashMap<String, (Checked, bool)>>,
     /// Every proposed change, and its writes.
     proposals: super::proposals::Actor,
+    /// What each call passes first, in a service with no window.
+    #[cfg(any(unix, windows))]
+    gate: std::sync::OnceLock<gate::Gate>,
 }
 
 use tabletist_runtime::checked::Checked;
@@ -1274,8 +1281,16 @@ impl AppGateway {
                 holding: Mutex::default(),
                 checked: Mutex::default(),
                 proposals: super::proposals::Actor::default(),
+                #[cfg(any(unix, windows))]
+                gate: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// Every call passes `gate` from now on, for good.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn set_gate(&self, gate: gate::Gate) {
+        let _ = self.inner.gate.set(gate);
     }
 
     /// The proposals actor.
@@ -1443,6 +1458,15 @@ fn listed_of(agentable: &Agentable) -> Option<Listed> {
 
 impl Gateway for AppGateway {
     type Session = AppSession;
+
+    #[cfg(any(unix, windows))]
+    async fn admit(&self) -> bool {
+        match self.inner.gate.get() {
+            Some(gate) => gate.passes().await,
+            // The window keeps the policy current.
+            None => true,
+        }
+    }
 
     fn connections(&self) -> Vec<Listed> {
         lock(&self.inner.policy)

@@ -39,7 +39,7 @@ const MAX_GREETINGS: usize = 64;
 
 /// The endpoint while the server listens on it. Dropped, it listens no
 /// more, and its socket and key are gone.
-pub(super) struct Listening {
+pub(crate) struct Listening {
     stop: CancellationToken,
     _files: Files,
 }
@@ -50,12 +50,26 @@ impl Drop for Listening {
     }
 }
 
+/// An endpoint made and not listened on yet: its files, its key, and where
+/// callers connect.
+pub(crate) struct Bound<E> {
+    pub files: Files,
+    pub key: String,
+    pub endpoint: E,
+}
+
+/// Where callers connect on this system.
+#[cfg(unix)]
+pub(crate) type Place = UnixListener;
+#[cfg(windows)]
+pub(crate) type Place = Pipe;
+
 /// The socket and the key the server made, removed when it stops: each
 /// only while it is the one it made, which a later start may have put
 /// another in the place of. On Windows the file that names the pipe, in
 /// the socket's place: the pipe goes with its last instance. The
 /// directory's owner is let go after them.
-struct Files {
+pub(crate) struct Files {
     #[cfg(unix)]
     socket: Option<(PathBuf, (u64, u64))>,
     #[cfg(windows)]
@@ -98,22 +112,29 @@ pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listenin
 /// or on Windows the pipe. Waits for nothing. The owner is kept until the
 /// socket and the key are gone; whoever else keeps it owns the directory
 /// after that, and may listen there again.
-pub(super) fn listen_owned(
+pub(crate) fn listen_owned(
     owner: Arc<Owner>,
     server: Service<AppGateway>,
 ) -> Result<Listening, String> {
-    #[cfg(unix)]
-    return listen_on_socket(owner, server);
-    #[cfg(windows)]
-    return listen_on_pipe(owner, server);
+    let Bound {
+        files,
+        key,
+        endpoint,
+    } = bind(owner, &endpoint::DATA)?;
+    let stop = CancellationToken::new();
+    tokio::spawn(accept(endpoint, Arc::new(key), server, stop.clone()));
+    Ok(Listening {
+        stop,
+        _files: files,
+    })
 }
 
 /// The key, new for this start, written before anything is listened on: a
 /// relay that connects the moment it can reads the key of this start, not
 /// one an ended start left.
-fn new_key(owner: Arc<Owner>) -> Result<(Files, String), String> {
+fn new_key(owner: Arc<Owner>, names: &endpoint::Names) -> Result<(Files, String), String> {
     let key = endpoint::new_key();
-    let key_file = owner.dir().join(endpoint::KEY);
+    let key_file = owner.dir().join(names.key);
     let files = Files {
         #[cfg(unix)]
         socket: None,
@@ -127,10 +148,10 @@ fn new_key(owner: Arc<Owner>) -> Result<(Files, String), String> {
     Ok((files, key))
 }
 
-/// Listens on the socket in `owner`'s directory.
+/// Makes the socket `names` says in `owner`'s directory, and its key.
 #[cfg(unix)]
-fn listen_on_socket(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Listening, String> {
-    let socket = owner.dir().join(endpoint::SOCKET);
+pub(crate) fn bind(owner: Arc<Owner>, names: &endpoint::Names) -> Result<Bound<Place>, String> {
+    let socket = owner.dir().join(names.socket);
     match std::fs::symlink_metadata(&socket) {
         // With the lock held, a socket there was left by a Tabletist that
         // ended.
@@ -142,7 +163,7 @@ fn listen_on_socket(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Li
         Ok(_) => return Err(format!("{} is in the way", socket.display())),
         Err(_) => {}
     }
-    let (mut files, key) = new_key(owner)?;
+    let (mut files, key) = new_key(owner, names)?;
     let listener = UnixListener::bind(&socket)
         .map_err(|error| format!("could not listen at {}: {error}", socket.display()))?;
     let made = std::fs::symlink_metadata(&socket)
@@ -151,23 +172,22 @@ fn listen_on_socket(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Li
     files.socket = Some((socket.clone(), made));
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("could not make {} private: {error}", socket.display()))?;
-    let stop = CancellationToken::new();
-    tokio::spawn(accept(listener, Arc::new(key), server, stop.clone()));
-    Ok(Listening {
-        stop,
-        _files: files,
+    Ok(Bound {
+        files,
+        key,
+        endpoint: listener,
     })
 }
 
-/// Listens on a pipe of a new name, which it writes in `owner`'s
-/// directory. The first instance is this server's own, or it does not
-/// listen; no other computer's relay is taken.
+/// Makes a pipe of a new name, which it writes in `owner`'s directory where
+/// `names` says, and its key. The first instance is this server's own, or
+/// it does not listen; no other computer's caller is taken.
 #[cfg(windows)]
-fn listen_on_pipe(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<Listening, String> {
+pub(crate) fn bind(owner: Arc<Owner>, names: &endpoint::Names) -> Result<Bound<Place>, String> {
     // The name an ended start left goes before the new key is written: a
     // relay that read it would find, at best, a pipe another account made
     // of that name since.
-    let pipe_file = owner.dir().join(endpoint::PIPE);
+    let pipe_file = owner.dir().join(names.pipe);
     match std::fs::remove_file(&pipe_file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(format!(
@@ -177,8 +197,8 @@ fn listen_on_pipe(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<List
         }
         _ => {}
     }
-    let (mut files, key) = new_key(owner)?;
-    let name = endpoint::new_pipe();
+    let (mut files, key) = new_key(owner, names)?;
+    let name = names.new_pipe();
     let first = ServerOptions::new()
         .first_pipe_instance(true)
         .reject_remote_clients(true)
@@ -188,28 +208,22 @@ fn listen_on_pipe(owner: Arc<Owner>, server: Service<AppGateway>) -> Result<List
     crate::util::write_atomic(&pipe_file, name.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", pipe_file.display()))?;
     files.pipe = Some((pipe_file, name.clone()));
-    let stop = CancellationToken::new();
-    tokio::spawn(accept(
-        Pipe {
+    Ok(Bound {
+        files,
+        key,
+        endpoint: Pipe {
             waiting: first,
             name,
         },
-        Arc::new(key),
-        server,
-        stop.clone(),
-    ));
-    Ok(Listening {
-        stop,
-        _files: files,
     })
 }
 
 /// Where relays connect: a socket's listener, or a pipe's instance that
 /// waits for one.
-trait Endpoint: Send + 'static {
+pub(crate) trait Endpoint: Send + 'static {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
     /// The next relay that connects.
-    async fn next(&mut self) -> std::io::Result<Self::Stream>;
+    fn next(&mut self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
 }
 
 #[cfg(unix)]
@@ -224,7 +238,7 @@ impl Endpoint for UnixListener {
 /// The pipe: the instance a relay connects to next, and its name, which
 /// the next instance takes.
 #[cfg(windows)]
-struct Pipe {
+pub(crate) struct Pipe {
     waiting: NamedPipeServer,
     name: String,
 }

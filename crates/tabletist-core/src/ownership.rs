@@ -84,6 +84,23 @@ impl Owner {
     }
 }
 
+/// Whether somebody owns `dir` at this moment. Makes nothing: no folder,
+/// no lock file and no wait. An owner that is starting may miss a lock this
+/// holds for an instant, which [`LOCK_GRACE`] covers; two that ask at once
+/// do not see each other.
+pub fn is_held(dir: &Path) -> std::io::Result<bool> {
+    let file = match std::fs::File::open(dir.join(endpoint::LOCK)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 /// The directory's lock, opened, and made where there is none.
 pub(crate) fn lock_file(dir: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
@@ -116,10 +133,12 @@ mod tests {
         let at = dir.path().join("run");
         // Nothing there: nobody's, and asking makes nothing.
         assert!(!Owner::is_another(&at));
+        assert!(!is_held(&at).unwrap());
         assert!(!at.exists());
         let owner = Owner::take(&at).unwrap();
         assert_eq!(owner.dir(), at);
         assert!(Owner::is_another(&at));
+        assert!(is_held(&at).unwrap());
         assert_eq!(
             Owner::take(&at).map(|_| ()).unwrap_err(),
             endpoint::ANOTHER_SERVES
@@ -127,6 +146,7 @@ mod tests {
         // The lock's file stays: it is the lock that says who owns it.
         drop(owner);
         assert!(at.join(endpoint::LOCK).exists());
+        assert!(!is_held(&at).unwrap());
         assert!(!Owner::is_another(&at));
         Owner::take(&at).unwrap();
     }

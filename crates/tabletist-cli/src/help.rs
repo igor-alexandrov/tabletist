@@ -101,6 +101,29 @@ Examples:
   tabletist doctor
   tabletist doctor --format json";
 
+pub const SERVE_AFTER: &str = "It stays in the foreground. `tabletist service start` runs the \
+same service in the background. It serves what you approved in Tabletist and nothing more: it \
+approves nothing, never asks for a password or the keyring's, and serves nothing while your \
+approvals cannot be checked against the system keyring. Exit codes: 0 stopped, 3 another \
+Tabletist serves already, 5 programmatic access is off, forbidden, or cannot be verified, 130 \
+interrupted before it was ready.
+
+Examples:
+  tabletist serve
+  tabletist serve --format json";
+
+pub const SERVICE_AFTER: &str = "Nothing but `tabletist service start` starts the service: no \
+other command does, nor a login. It goes on after the terminal is closed, until it is stopped \
+or you log out. Stopping it discards the proposals nobody has approved. An open Tabletist that \
+serves programs itself is never stopped. Exit codes: 0 done, or nothing to do; 1 the state \
+could not be told; 3 an open Tabletist serves, or the service is of another version or does not \
+answer; 5 programmatic access is off, forbidden, or cannot be verified; 7 not in 15 seconds.
+
+Examples:
+  tabletist service start
+  tabletist service status --format json
+  tabletist service stop";
+
 /// The program's help after its commands: what they read, and every exit
 /// code, from `cli::exit::ALL`.
 pub fn after_help() -> String {
@@ -110,8 +133,9 @@ pub fn after_help() -> String {
         .collect();
     format!(
         "Without a command, Tabletist opens its window. The commands read the connections you \
-         open to programmatic access, through the running Tabletist, read-only: turn on Allow \
-         programmatic access in Settings › Agents first. `tabletist mcp` is deprecated: use \
+         open to programmatic access, through the running Tabletist, or the background service \
+         `tabletist service start` starts, read-only: turn on Allow programmatic access in \
+         Settings › Agents first. `tabletist mcp` is deprecated: use \
          these commands for new integrations. Exit codes: {}.",
         codes.join(", ")
     )
@@ -142,6 +166,9 @@ pub fn refused_because(command: &str) -> Option<&'static str> {
     match command {
         "mcp" => Some("MCP is served by the Tabletist app"),
         "propose" | "proposal" => Some("proposals are approved by a person in the app"),
+        "serve" | "service" => {
+            Some("the background service serves what a person approved in the app")
+        }
         _ => None,
     }
 }
@@ -469,10 +496,31 @@ pub fn exit_meaning(code: u8, meaning: &'static str, standalone: bool) -> &'stat
     }
 }
 
+/// [`command_described`], and the commands of its own where it has any
+/// (`service start`), each described the same way.
+fn command_entry(program: &str, command: &clap::Command) -> Json {
+    let mut entry = command_described(program, command);
+    let within = format!("{program} {}", command.get_name());
+    let own: Vec<Json> = command
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+        .map(|sub| {
+            let mut own = command_described(&within, sub);
+            // Served or refused as the command it belongs to.
+            own["standalone"] = json!(standalone(command.get_name()));
+            own
+        })
+        .collect();
+    if !own.is_empty() {
+        entry["commands"] = json!(own);
+    }
+    entry
+}
+
 /// A command: what it is for, its arguments in order, its options, the
 /// groups it takes one of, the formats it writes, its examples, and
 /// whether it is deprecated.
-fn command_entry(program: &str, command: &clap::Command) -> Json {
+fn command_described(program: &str, command: &clap::Command) -> Json {
     let about = command.get_about().map(ToString::to_string);
     let deprecated = about
         .as_deref()
@@ -535,7 +583,7 @@ fn command_entry(program: &str, command: &clap::Command) -> Json {
 /// before anything is read.
 pub fn standalone(command: &str) -> &'static str {
     match command {
-        "mcp" | "propose" | "proposal" => "refused",
+        "mcp" | "propose" | "proposal" | "serve" | "service" => "refused",
         _ => "served",
     }
 }
@@ -727,7 +775,7 @@ mod tests {
         let json = program_json(&program());
         for command in json["commands"].as_array().unwrap() {
             let name = command["name"].as_str().unwrap();
-            let refused = ["mcp", "propose", "proposal"].contains(&name);
+            let refused = ["mcp", "propose", "proposal", "serve", "service"].contains(&name);
             assert_eq!(
                 command["standalone"],
                 if refused { "refused" } else { "served" },

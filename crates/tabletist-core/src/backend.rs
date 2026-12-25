@@ -38,6 +38,15 @@ pub use agents::{
     NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
     reach_attachments_within, reaching,
 };
+/// What a service with no window stands on (`crate::service`): the
+/// gateway's server, its gate and its endpoints, with none of the window's
+/// commands and events.
+#[cfg(any(unix, windows))]
+pub(crate) mod service {
+    pub(crate) use super::agents::gate::{Keeper, gate};
+    pub(crate) use super::agents::listen::{Bound, Endpoint, Files, Place, bind};
+    pub(crate) use super::agents::serving::Serving;
+}
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};

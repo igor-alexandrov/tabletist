@@ -4,6 +4,10 @@
 //! `tabletist` crate's, which stands on this one and re-exports each
 //! module at its own root; nothing here names them.
 
+// A gateway's call holds a database driver's whole client, and a session of
+// programs holds that: proving the lot `Send` takes more steps than 128.
+#![recursion_limit = "256"]
+
 pub mod agents_shown;
 pub mod approvals;
 pub mod assistant;
@@ -15,6 +19,8 @@ pub mod clock;
 pub mod color_scheme;
 pub mod completion;
 pub mod connections;
+#[cfg(any(unix, windows))]
+pub mod control;
 pub mod css_color;
 pub mod dates;
 pub mod descriptions;
@@ -56,6 +62,8 @@ pub mod scripts;
 pub mod search;
 pub mod secrets;
 pub mod selection;
+#[cfg(any(unix, windows))]
+pub mod service;
 pub mod session;
 pub mod settings;
 pub mod source_names;
