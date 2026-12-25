@@ -1,11 +1,11 @@
 //! The background service: what programs are served by with no window open
 //! (`docs/superpowers/specs/2026-12-25-background-service-design.md`).
 //!
-//! `tabletist serve` runs it in the foreground ([`run`]); `tabletist
-//! service start` starts one of its own ([`launch`]). It owns the agents'
+//! `tabletist serve` runs it in the foreground (`run`); `tabletist
+//! service start` starts one of its own (`launch`). It owns the agents'
 //! directory for its whole life, as a window owns it while it serves
 //! ([`crate::ownership`]), reads what the person approved and never gives
-//! any more ([`policy`]), and is asked about itself through an endpoint of
+//! any more (`policy`), and is asked about itself through an endpoint of
 //! its own ([`crate::control`]). Nothing starts it but a person's command.
 //!
 //! [`find`] says who owns the directory, for the commands and for

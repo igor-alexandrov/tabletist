@@ -16,7 +16,7 @@
 //! programs it writes to the anchored record, as with no service.
 //!
 //! A proposal is answered here and nowhere else. An answer names the review
-//! it is given to by two digests: the plan's, and the [`seal`] of the frame
+//! it is given to by two digests: the plan's, and the `seal` of the frame
 //! the desktop was sent. The service takes it only for a review it sent on
 //! this very link, and approves only after a check of its own.
 
