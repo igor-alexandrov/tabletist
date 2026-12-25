@@ -1267,9 +1267,26 @@ impl Harness {
 impl Harness {
     pub fn with_backend(size: egui::Vec2, backend: crate::backend::Backend) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
+        let app = App::new(AppDirs::at(dir.path()), Settings::default().into(), backend);
+        Self::with_app(size, app, dir)
+    }
+
+    /// The app as it starts over the files in `folder`, which outlive it:
+    /// one closed and opened again finds what the one before left.
+    pub fn over(
+        size: egui::Vec2,
+        folder: &std::path::Path,
+        backend: crate::backend::Backend,
+    ) -> Self {
+        let dirs = AppDirs::at(folder);
+        let settings = Settings::load(&dirs);
+        let app = App::new(dirs, settings, backend);
+        Self::with_app(size, app, tempfile::tempdir().expect("temp dir"))
+    }
+
+    fn with_app(size: egui::Vec2, mut app: App, dir: tempfile::TempDir) -> Self {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
-        let mut app = App::new(AppDirs::at(dir.path()), Settings::default().into(), backend);
         // Tests stay deterministic on every OS.
         app.look = crate::theme::Look::standard();
         // A search is sent on the frame after the keystroke, not 150 ms

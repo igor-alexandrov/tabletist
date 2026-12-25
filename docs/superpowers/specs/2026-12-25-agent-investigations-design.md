@@ -341,9 +341,15 @@ Above Run: "Runs with what programs may read now. Results can differ from
 the agent's." Nothing runs on open, selection, focus or paste. The answer
 sits below in the results grid, masked values as `•••`.
 
-**Edit a copy** (`query` only) detaches: it is the existing manual opening,
-an ordinary read-only editor on the person's own session, with a line saying
-it is no longer the agent's call and is not held to what programs may read.
+**Edit a copy** (`query` only) detaches: it puts the statement alone in an
+ordinary read-only editor on the person's own session, under lines saying
+it is no longer the agent's call, is not held to what programs may read, and
+has the call's values left out. An editor's text is saved and sent to Ask,
+so no value goes into it. Open in SQL editor, the manual way, is as it was.
+
+Once keeping published values is no longer in force, an open replay of a
+published run lets go of its values and of what they answered, a late
+answer to a check or a run among them.
 The replay tab itself cannot be edited, so no edited text ever carries the
 reference.
 

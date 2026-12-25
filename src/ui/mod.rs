@@ -23,6 +23,9 @@ mod proposals_tests;
 // endpoint, which only these systems have.
 #[cfg(test)]
 #[cfg(any(unix, windows))]
+mod investigations_live_tests;
+#[cfg(test)]
+#[cfg(any(unix, windows))]
 mod proposals_live_tests;
 #[cfg(test)]
 mod propose_grant_tests;

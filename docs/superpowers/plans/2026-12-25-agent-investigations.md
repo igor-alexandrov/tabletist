@@ -204,7 +204,7 @@ Tests: `front.rs` `only_the_run_is_tracked_not_its_inspect`; `output.rs`
 **2.2 Compact.** In `output.rs`, `rows_compact`, `described_compact` and a
 one-line writer for the rest (§11).
 
-Tests: `compact_rows_lose_nothing` (duplicate names, null against empty,
+Tests: `compact_rows_are_the_full_forms_bytes` (duplicate names, null against empty,
 19-digit integer, `170.920`, masked, cut, binary, both kinds of truncation:
 rebuilt and compared with the full form),
 `compact_descriptions_say_what_the_full_form_says`,
@@ -213,7 +213,7 @@ rebuilt and compared with the full form),
 bytes for each fixture, asserts compact is smaller for all and that the
 `orders` description is at most 60% of the full form. If measurement
 misses that, report the figure; do not tune the fixture.
-`tests/cli.rs` `compact_works_with_an_older_app`; the standalone suite
+`tests/cli.rs` `an_app_without_the_feature_is_asked_nothing_for_a_tracked_run`; the standalone suite
 `compact_works_standalone`.
 
 - [ ] Tests, code, commit `Add --compact`.
@@ -288,7 +288,7 @@ as text), `a_value_that_cannot_be_sent_is_not_replayed`,
 `src/app/replay.rs` and `src/ui/replay.rs`; `When::Replay`, `RunReplay` and
 `CancelReplay` in `keymap.rs`. Every `match` on `Tab` gets its own arm;
 those in `scripts.rs`, `session.rs` and closed tabs keep nothing. **Edit a
-copy** calls `open_agents_log_call`.
+copy** opens the statement alone, without its values.
 
 Tests, `src/ui/replay_tests.rs` (new):
 `opening_focusing_and_pasting_run_nothing`,
@@ -341,13 +341,13 @@ Tests, `src/ui/replay_tests.rs` (new):
 | Partial historical logs | `a_log_of_an_older_version_gains_the_columns_and_keeps_its_calls`, `a_call_of_an_older_log_is_not_replayable` |
 | Expired references | `retention_takes_the_reference_with_the_call`, `an_expired_call_is_not_found` |
 | Unsupported parameters | `cut_values_are_not_replayable`, `a_value_that_cannot_be_sent_is_not_replayed` |
-| Lossless precision | `every_value_comes_back_exactly`, `compact_rows_lose_nothing` |
+| Lossless precision | `every_value_comes_back_exactly`, `compact_rows_are_the_full_forms_bytes` |
 | Revoked access | `access_withdrawn_or_off_blocks_it`, `access_withdrawn_while_it_runs_ends_it` |
 | Masks, hidden tables | `a_mask_added_since_applies`, `a_table_hidden_since_is_refused` |
 | Cancellation | `a_cancel_stops_it_at_the_database`, `closing_the_tab_cancels` |
-| Older peers | `an_app_without_the_feature_is_never_sent_a_tracked_request`, `an_older_command_line_reads_an_answer_with_features`, `an_older_app_reads_writes_and_prunes_a_migrated_log`, `compact_works_with_an_older_app` |
+| Older peers | `an_app_without_the_feature_is_never_sent_a_tracked_request`, `an_older_command_line_reads_an_answer_with_features`, `an_older_app_reads_writes_and_prunes_a_migrated_log`, `an_app_without_the_feature_is_asked_nothing_for_a_tracked_run` |
 | Machine output | `the_default_forms_are_unchanged`, `the_reference_is_where_each_format_has_room`, `compact_is_smaller_on_the_bookshop` |
 | UI focus | `focus_starts_on_the_heading`, `the_new_controls_are_reached_by_the_keyboard` |
 | Log-write failure, concurrent writers | `a_call_that_is_not_logged_has_no_reference`, `many_writers_each_get_their_own_reference` |
 | Untrusted log contents | `a_row_written_by_hand_is_not_replayed`, `an_edited_row_is_not_replayed`, `any_changed_field_breaks_the_seal` |
-| No new path to original values | `no_request_reads_a_reference_back`, `nothing_of_a_replay_is_kept`, `ask_is_sent_nothing_of_a_replay`, `an_export_ends_with_reference_and_label_and_has_no_seal`, `a_published_run_shows_no_sql` |
+| No new path to original values | `no_request_reads_a_reference_back`, `nothing_of_a_replay_is_kept`, `ask_is_sent_nothing_of_a_replay`, `an_export_ends_with_reference_and_label_and_has_no_seal`, `a_published_run_shows_no_sql`, `a_copy_takes_none_of_the_values_anywhere`, `published_values_leave_the_tab_once_they_may_not_be_kept` |

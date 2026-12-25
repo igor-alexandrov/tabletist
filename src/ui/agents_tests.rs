@@ -974,7 +974,7 @@ fn log_answered_empty(harness: &mut Harness) {
 
 /// Gives the keyboard to the field named `label`, as a screen reader
 /// would.
-fn focus_field(harness: &mut Harness, label: &str) {
+pub(super) fn focus_field(harness: &mut Harness, label: &str) {
     use egui::accesskit::Role;
     let tree = harness.settle();
     let field = tree
