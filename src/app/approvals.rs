@@ -122,7 +122,7 @@ impl Default for State {
 }
 
 /// What programs get now: whether the service runs, and the connections.
-pub(crate) type Served = (bool, super::programs::Programs);
+pub(crate) type Served = (bool, crate::programs::Programs);
 
 impl State {
     /// Whether `edit` is already the latest intent on its way for what it
@@ -224,23 +224,7 @@ impl App {
 
     /// What the files ask of `saved` now, as an approval takes it.
     pub(crate) fn approval_now(&self, saved: &SavedConnection) -> Now {
-        let home = self.dirs.home.as_deref();
-        let mut sources = tabletist_db::agent::Sources::person(
-            saved.agents.tables.clone(),
-            saved.agents.masked.clone(),
-        );
-        sources.administrator = self.managed.sources(&saved.spec, home);
-        let target = match saved.spec.driver.agent_support() {
-            Some(_) => {
-                crate::connections::target::target(saved, &self.connections.connections).ok()
-            }
-            None => None,
-        };
-        Now {
-            target,
-            sources,
-            limits: standing::limits_of(saved),
-        }
+        self.programs_files().now(saved)
     }
 
     /// The record's answers.

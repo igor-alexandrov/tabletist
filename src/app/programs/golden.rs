@@ -422,3 +422,39 @@ fn what_programs_get_is_as_recorded() {
         panic!("what programs get changed, first at line {at:?}:\n{said}");
     }
 }
+
+#[test]
+fn a_service_with_no_window_derives_the_same_from_the_same_files() {
+    let mut compared = 0;
+    for (name, change) in CASES {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = approved(dir.path());
+        change(&mut app);
+        app.check_agents();
+        let mut anchor = app.backend.anchor.clone().unwrap();
+        let loaded = crate::approvals::store::load(
+            &mut anchor,
+            &mut crate::approvals::store::DiskRecord {
+                path: app.dirs.approvals_file(),
+            },
+        );
+        // Not the cases that change what the window alone holds.
+        if app.approvals.authority() != Authority::Anchored
+            || loaded.record.as_ref() != Some(&app.approvals.record)
+        {
+            continue;
+        }
+        let files = app.programs_files();
+        let standing = files.standing(loaded.record.as_ref());
+        let headless = crate::programs::Inputs::new(
+            files,
+            crate::programs::Approvals::verified(&loaded),
+            &standing,
+        );
+        assert_eq!(headless.server_on(), app.agents_on(), "{name}");
+        assert_eq!(headless.programs(), app.programs(), "{name}");
+        assert_eq!(standing.held, app.agents_held, "{name}");
+        compared += 1;
+    }
+    assert!(compared >= CASES.len() - 3, "{compared}");
+}

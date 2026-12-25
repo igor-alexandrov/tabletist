@@ -6,8 +6,8 @@
 //! each administrator's rule lets through
 //! ([`tabletist_runtime::policy::managed::Managed::keys_allowed`]), and the
 //! grant, taken only from a record the keyring's anchor verified. The
-//! app works it out (`App::redis_served`), and the backend serves programs
-//! what it is told of it (`crate::backend::RedisServed`).
+//! derivation works it out ([`crate::programs::Inputs::keys_asked`]), and
+//! the backend serves programs what it is told of it (`crate::backend::RedisServed`).
 
 use serde::{Deserialize, Serialize};
 pub use tabletist_db::redis::scope::Prefixes;

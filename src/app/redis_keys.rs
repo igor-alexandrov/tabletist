@@ -7,21 +7,12 @@
 //! nothing.
 
 use super::App;
-use crate::approvals::keys::{KeysAccess, KeysAllowed};
-use crate::approvals::keys::{KeysInForce, KeysNow, WhyNoKeys, keys_in_force};
+use crate::approvals::keys::{KeysAccess, KeysAllowed, KeysInForce, WhyNoKeys};
 use crate::approvals::{Authority, Edit, keys::KeysGrant};
 use crate::connections::target::{Target, keys_target};
 use crate::connections::{ConnectionId, SavedConnection};
 use crate::model::{ConnectionForm, Dialog, KeysConfirm, KeysRefused, KeysStanding};
-
-/// What one Redis connection's file asks, and how that stands.
-pub(crate) struct KeysAsked {
-    pub target: Target,
-    /// Less what the administrator takes away; `None` where nothing is
-    /// left, or nothing is asked.
-    pub asked: Option<KeysAllowed>,
-    pub now: KeysInForce,
-}
+use crate::programs::KeysAsked;
 
 /// A connection whose file asks for keys programs do not get, as the
 /// access review lists it.
@@ -56,28 +47,10 @@ fn separator_of(saved: &SavedConnection) -> String {
 }
 
 impl App {
-    /// How what `saved`'s file asks of its keys stands now: what is
-    /// served, what the review lists and what the editor says are this one
-    /// answer. `None` where it is no Redis connection.
+    /// How what `saved`'s file asks of its keys stands now
+    /// ([`crate::programs::Inputs::keys_asked`]).
     pub(crate) fn keys_asked(&self, saved: &SavedConnection) -> Option<KeysAsked> {
-        let target = keys_target(saved).ok()?;
-        let home = self.dirs.home.as_deref();
-        let asked = saved
-            .agents
-            .keys
-            .as_ref()
-            .and_then(|asked| self.managed.keys_allowed(&saved.spec, home, asked));
-        let record = self.approvals.loaded.then_some(&self.approvals.record);
-        let now = keys_in_force(
-            record,
-            &saved.id.0,
-            &KeysNow {
-                authority: self.approvals.authority(),
-                target: Some(&target),
-                asked: asked.as_ref(),
-            },
-        );
-        Some(KeysAsked { target, asked, now })
+        self.programs_inputs().keys_asked(saved)
     }
 
     /// Whether programs read `saved`'s names, its values too, or nothing;
