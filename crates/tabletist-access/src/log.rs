@@ -912,6 +912,20 @@ mod tests {
         }
     }
 
+    /// `dir` by its real path, for a test of `open_shared`, which refuses
+    /// a link anywhere in its path: macOS's temporary folder is under
+    /// /var, a link to /private/var, and TMPDIR may be a link anywhere.
+    /// Only the test's own folder is resolved; the opener still refuses
+    /// links. On Windows the path is kept as the temporary folder gives
+    /// it: canonicalizing would make it a verbatim `\\?\` path.
+    fn real(dir: &Path) -> PathBuf {
+        if cfg!(windows) {
+            dir.to_path_buf()
+        } else {
+            dir.canonicalize().unwrap()
+        }
+    }
+
     fn open(path: &Path) -> Log {
         let opened = Log::open(path).unwrap();
         assert_eq!(opened.kept_aside, None);
@@ -1520,13 +1534,14 @@ mod tests {
     /// they were, not turned to WAL on the way to the refusal.
     #[test]
     fn a_shared_file_that_is_not_this_versions_log_is_left_as_it_was() {
-        let dir = tempfile::tempdir().unwrap();
-        let later = dir.path().join("later.sqlite3");
+        let held = tempfile::tempdir().unwrap();
+        let dir = real(held.path());
+        let later = dir.join("later.sqlite3");
         Connection::open(&later)
             .unwrap()
             .execute_batch(&format!("{SCHEMA} PRAGMA user_version = 2;"))
             .unwrap();
-        let other = dir.path().join("other.sqlite3");
+        let other = dir.join("other.sqlite3");
         Connection::open(&other)
             .unwrap()
             .execute_batch("CREATE TABLE notes (body TEXT)")
@@ -1553,10 +1568,11 @@ mod tests {
     #[test]
     fn a_shared_log_opened_cold_by_many_at_once_opens_for_each() {
         for round in 0..20 {
-            let dir = tempfile::tempdir().unwrap();
-            let file = dir.path().join("audit.sqlite3");
+            let held = tempfile::tempdir().unwrap();
+            let dir = real(held.path());
+            let file = dir.join("audit.sqlite3");
             for name in ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"] {
-                std::fs::write(dir.path().join(name), "").unwrap();
+                std::fs::write(dir.join(name), "").unwrap();
             }
             let start = std::sync::Barrier::new(16);
             let opened: Vec<Result<(), String>> = std::thread::scope(|scope| {

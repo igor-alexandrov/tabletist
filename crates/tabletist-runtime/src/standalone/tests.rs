@@ -19,7 +19,13 @@ const SENTINEL: &str = "zz-sentinel-secret-7f3a";
 /// A tree standing for `/`, everything in it the test user's and
 /// writable by it alone.
 struct Tree {
-    dir: tempfile::TempDir,
+    /// Held for its removal; the tree is at `base`.
+    _dir: tempfile::TempDir,
+    /// The folder's real path, its links resolved: the audit log is opened
+    /// by its path with SQLite's no-follow flag, which refuses a link
+    /// anywhere in it, and TMPDIR may be a link. Only the test's own
+    /// folder is resolved; the walk and the opener still refuse links.
+    base: PathBuf,
     /// The process' own user: every file of the tree is its, as root's are
     /// on a system; the audit log's files it makes are its too.
     uid: u32,
@@ -34,7 +40,8 @@ impl Tree {
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
-            dir,
+            base: dir.path().canonicalize().unwrap(),
+            _dir: dir,
             uid: super::euid(),
             workload: match super::euid() {
                 0 => 1000,
@@ -44,11 +51,11 @@ impl Tree {
     }
 
     fn trust(&self) -> Trust {
-        Trust::under(self.dir.path(), self.uid)
+        Trust::under(&self.base, self.uid)
     }
 
     fn real(&self, logical: &str) -> PathBuf {
-        self.dir.path().join(logical.trim_start_matches('/'))
+        self.base.join(logical.trim_start_matches('/'))
     }
 
     /// Writes `bytes` at `logical`, its folders 0755 and it `mode`.
@@ -56,7 +63,7 @@ impl Tree {
         let real = self.real(logical);
         let mut folder = real.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&folder).unwrap();
-        while folder.starts_with(self.dir.path()) && folder != self.dir.path() {
+        while folder.starts_with(&self.base) && folder != self.base {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
             folder.pop();
         }
@@ -156,7 +163,7 @@ fn a_folder_or_file_others_may_write_is_refused() {
         Untrusted::Writable("/etc/x".into())
     );
     chmod(&tree.real("/etc/x"), 0o755);
-    chmod(tree.dir.path(), 0o775);
+    chmod(&tree.base, 0o775);
     assert_eq!(
         read(&tree, "/etc/x/a.toml", Kind::Profile).unwrap_err(),
         Untrusted::Writable("/".into())
@@ -167,7 +174,7 @@ fn a_folder_or_file_others_may_write_is_refused() {
 fn another_owner_is_not_trusted() {
     let tree = Tree::new();
     tree.put("/etc/x/a.toml", "x", 0o644);
-    let other = Trust::under(tree.dir.path(), tree.uid + 1);
+    let other = Trust::under(&tree.base, tree.uid + 1);
     assert_eq!(
         other
             .read(Path::new("/etc/x/a.toml"), Kind::Profile)
