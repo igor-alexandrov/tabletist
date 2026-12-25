@@ -12,11 +12,17 @@
 //!
 //! Frames are a length of four bytes and JSON, in order. Both sides are the
 //! same build, and end the link at anything they do not know. No frame
-//! approves, grants or publishes, and none can be made to: what a desktop
-//! gives programs it writes to the anchored record, as with no service.
+//! grants or publishes, and none can be made to: what a desktop gives
+//! programs it writes to the anchored record, as with no service.
+//!
+//! A proposal is answered here and nowhere else. An answer names the review
+//! it is given to by two digests: the plan's, and the [`seal`] of the frame
+//! the desktop was sent. The service takes it only for a review it sent on
+//! this very link, and approves only after a check of its own.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tabletist_access::proposals::ProposalId;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::approvals::lowering::Lowering;
@@ -24,7 +30,7 @@ use crate::supervision::Status;
 
 pub(crate) mod carried;
 
-use carried::{CallLine, CardLine, FilterLine, PageLine, SessionLine};
+use carried::{AnswerLine, CallLine, CardLine, FilterLine, PageLine, ReviewLine, SessionLine};
 
 /// The frames' version, beside the build: neither has to do with the
 /// protocols programs and commands speak.
@@ -68,6 +74,29 @@ pub(crate) enum ToDesktop {
         asked: u64,
         page: Result<PageLine, String>,
     },
+    /// The review that was asked for, with its [`seal`]; none where the
+    /// proposal is not pending any more.
+    Review {
+        #[serde(with = "carried::id")]
+        id: ProposalId,
+        review: Option<Box<ReviewLine>>,
+        seal: String,
+    },
+    /// What came of an answer.
+    Answered {
+        #[serde(with = "carried::id")]
+        id: ProposalId,
+        answer: AnswerLine,
+    },
+}
+
+/// SHA-256 of a review as a link carries it, in hex. The desktop makes it
+/// again from what it decoded and shows, so a value that came out as
+/// another cannot be approved.
+pub(crate) fn seal(review: &ReviewLine) -> Option<String> {
+    let bytes = serde_json::to_vec(review).ok()?;
+    // With room for the rest of its frame.
+    (bytes.len() <= MAX_TO_DESKTOP - 4 * 1024).then(|| crate::util::sha256(&bytes))
 }
 
 /// A call that ended before the snapshot it is in, by the change that said
@@ -128,6 +157,25 @@ pub(crate) enum ToService {
     },
     /// Something was written.
     LookAgain {},
+    /// The person opened this proposal.
+    Review {
+        #[serde(with = "carried::id")]
+        id: ProposalId,
+    },
+    /// The person approved the plan `digest` as the review `seal` shows it,
+    /// or rejected it.
+    Approve {
+        #[serde(with = "carried::id")]
+        id: ProposalId,
+        digest: String,
+        seal: String,
+    },
+    Reject {
+        #[serde(with = "carried::id")]
+        id: ProposalId,
+        digest: String,
+        seal: String,
+    },
 }
 
 /// Writes one frame.
@@ -191,7 +239,8 @@ impl std::fmt::Debug for Inherited {
 /// Whoever runs this program with a pair of their own gets this far. What
 /// they have then is a window showing what they say, over the files of the
 /// person it runs as, and no more than that: nothing said on a link gives
-/// programs anything, in the window or in a service.
+/// programs anything, in the window or in a service, and an approval given
+/// in that window goes to them and to no service.
 #[cfg(unix)]
 pub fn inherit() -> Option<Inherited> {
     use std::io::{Read, Write};

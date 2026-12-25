@@ -471,6 +471,10 @@ pub enum AgentsEvent {
         proposals: Vec<crate::proposals::review::Card>,
         calls: Vec<(tabletist_access::Call, bool)>,
     },
+    /// The link to the background service ended: its sessions are known no
+    /// more, nor what waits there, and a write it had begun may have been
+    /// saved or not.
+    LinkOver,
     /// Another window tells the person of this, and keeps it in the
     /// history: it is shown here and no more.
     Quiet(Box<AgentsEvent>),
@@ -487,6 +491,10 @@ pub enum Answered {
     Rejected,
     /// Not taken, and why.
     NotTaken(super::proposals::NotApproved),
+    /// An approval was sent to the background service, and the link ended
+    /// before its answer: the change may have been written. It is not sent
+    /// again.
+    Unknown,
 }
 
 /// How many calls a page of the log holds.
@@ -1348,14 +1356,42 @@ impl AppGateway {
     ) -> Result<(), super::proposals::NotApproved> {
         let keyring = self.inner.keyring.clone();
         let host_keys = lock(&self.inner.policy).host_keys.clone();
+        let gateway = self.clone();
         let open: super::proposals::Opener = Box::new(move |agentable: Agentable| {
             Box::pin(async move {
+                // It may have waited for its turn: in a service with no
+                // window, what the person lets programs do is checked again
+                // before anything can be written.
+                if !gateway.admit().await {
+                    return None;
+                }
                 open_for_proposal(&keyring, &agentable, &host_keys, Access::Writable)
                     .await
                     .ok()
             })
         });
         self.inner.proposals.approve(id, digest, open)
+    }
+
+    /// [`Self::approve_proposal`] for a window of the background service:
+    /// first a check of what the person approved that begins now, and asks
+    /// nobody anything.
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn approve_checked(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+    ) -> Result<(), super::proposals::NotApproved> {
+        use super::proposals::NotApproved;
+        if !self.admit().await {
+            // What the check found may have ended it, which says more.
+            return Err(match self.inner.proposals.status_now(id) {
+                Some(tabletist_access::proposals::Status::Revoked) => NotApproved::Revoked,
+                Some(tabletist_access::proposals::Status::Expired) => NotApproved::Expired,
+                _ => NotApproved::Unverified,
+            });
+        }
+        self.approve_proposal(id, digest)
     }
 
     /// `offered` with each operation whose statement does not pass its

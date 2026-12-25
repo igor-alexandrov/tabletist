@@ -8,10 +8,13 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tabletist_access::proposals::{DatabaseCode, Outcome, ProposalId, Status};
 use tabletist_access::{Call, Entry, LogFilter, Logged, Page, SessionInfo, Transport};
-use tabletist_db::ObjectRef;
+use tabletist_db::{ObjectRef, Value};
 
+use crate::backend::{Answered, NotApproved};
 use crate::proposals::Operation;
-use crate::proposals::review::{Card, Claimed};
+use crate::proposals::review::{
+    AsSent, Card, Claimed, Column, Placeholders, Review, Row, Sent, Statement, Step, Target,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Transport", rename_all = "snake_case")]
@@ -180,7 +183,7 @@ mod code {
 }
 
 /// A proposal's id, by the form every id has.
-mod id {
+pub(crate) mod id {
     use super::*;
 
     pub fn serialize<S: Serializer>(id: &ProposalId, to: S) -> Result<S::Ok, S::Error> {
@@ -317,6 +320,341 @@ impl From<CardLine> for Card {
             created,
             expires,
             by: by.map(|ClaimedLine { agent, project }| Claimed { agent, project }),
+        }
+    }
+}
+
+/// A value, whole: a float by its bits, since JSON has neither every float
+/// nor a word for what is not a number, and bytes in hex.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ValueLine {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(u64),
+    Text(Box<str>),
+    #[serde(with = "hex")]
+    Bytes(Box<[u8]>),
+}
+
+mod hex {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut text = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+            text.push(char::from(DIGITS[usize::from(byte & 15)]));
+        }
+        to.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Box<[u8]>, D::Error> {
+        let text = String::deserialize(from)?;
+        let digit = |byte: u8| char::from(byte).to_digit(16);
+        text.as_bytes()
+            .chunks(2)
+            .map(|pair| match pair {
+                [high, low] => u8::try_from(digit(*high)? * 16 + digit(*low)?).ok(),
+                _ => None,
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| serde::de::Error::custom("no bytes"))
+    }
+}
+
+impl From<Value> for ValueLine {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(value) => Self::Bool(value),
+            Value::Int(value) => Self::Int(value),
+            Value::Float(value) => Self::Float(value.to_bits()),
+            Value::Text(value) => Self::Text(value),
+            Value::Bytes(value) => Self::Bytes(value),
+        }
+    }
+}
+
+impl From<ValueLine> for Value {
+    fn from(line: ValueLine) -> Self {
+        match line {
+            ValueLine::Null => Self::Null,
+            ValueLine::Bool(value) => Self::Bool(value),
+            ValueLine::Int(value) => Self::Int(value),
+            ValueLine::Float(bits) => Self::Float(f64::from_bits(bits)),
+            ValueLine::Text(value) => Self::Text(value),
+            ValueLine::Bytes(value) => Self::Bytes(value),
+        }
+    }
+}
+
+type Named = Vec<(String, ValueLine)>;
+
+fn all<A, B: From<A>>(all: Vec<A>) -> Vec<B> {
+    all.into_iter().map(B::from).collect()
+}
+
+fn named<A, B: From<A>, N>(all: Vec<(N, A)>) -> Vec<(N, B)> {
+    all.into_iter()
+        .map(|(name, value)| (name, value.into()))
+        .collect()
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ColumnLine {
+    name: String,
+    key: bool,
+    changed: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RowLine {
+    operation: Operation,
+    before: Option<Vec<ValueLine>>,
+    after: Option<Vec<ValueLine>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum SentLine {
+    Update { key: Named, set: Named },
+    Delete { key: Named },
+    Insert { values: Named },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AsSentLine {
+    text: String,
+    params: Vec<(ValueLine, Vec<String>)>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Step", rename_all = "snake_case")]
+enum StepDef {
+    Begin,
+    Lock,
+    Check,
+    Reread,
+    Absent,
+    Write,
+    ReadBack,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Placeholders", rename_all = "snake_case")]
+enum PlaceholdersDef {
+    Numbered,
+    Positional,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatementLine {
+    #[serde(with = "StepDef")]
+    step: Step,
+    text: String,
+    params: Vec<ValueLine>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetLine {
+    engine: String,
+    database: Option<String>,
+    role: Option<String>,
+    #[serde(with = "ObjectDef")]
+    table: ObjectRef,
+}
+
+/// A pending proposal, whole: sent only to the desktop whose person opened
+/// it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviewLine {
+    card: CardLine,
+    reason: String,
+    target: TargetLine,
+    columns: Vec<ColumnLine>,
+    rows: Vec<RowLine>,
+    sent: Vec<SentLine>,
+    sql: Option<AsSentLine>,
+    #[serde(with = "PlaceholdersDef")]
+    placeholders: Placeholders,
+    statements: Vec<StatementLine>,
+}
+
+impl From<Review> for ReviewLine {
+    fn from(review: Review) -> Self {
+        let Review {
+            card,
+            reason,
+            target:
+                Target {
+                    engine,
+                    database,
+                    role,
+                    table,
+                },
+            columns,
+            rows,
+            sent,
+            sql,
+            placeholders,
+            statements,
+        } = review;
+        let column = |Column { name, key, changed }| ColumnLine { name, key, changed };
+        let row = |Row {
+                       operation,
+                       before,
+                       after,
+                   }| RowLine {
+            operation,
+            before: before.map(all),
+            after: after.map(all),
+        };
+        let change = |sent| match sent {
+            Sent::Update { key, set } => SentLine::Update {
+                key: named(key),
+                set: named(set),
+            },
+            Sent::Delete { key } => SentLine::Delete { key: named(key) },
+            Sent::Insert { values } => SentLine::Insert {
+                values: named(values),
+            },
+        };
+        let statement = |Statement { step, text, params }| StatementLine {
+            step,
+            text,
+            params: all(params),
+        };
+        Self {
+            card: card.into(),
+            reason,
+            target: TargetLine {
+                engine,
+                database,
+                role,
+                table,
+            },
+            columns: columns.into_iter().map(column).collect(),
+            rows: rows.into_iter().map(row).collect(),
+            sent: sent.into_iter().map(change).collect(),
+            sql: sql.map(|AsSent { text, params }| AsSentLine {
+                text,
+                params: params
+                    .into_iter()
+                    .map(|(value, columns)| (value.into(), columns))
+                    .collect(),
+            }),
+            placeholders,
+            statements: statements.into_iter().map(statement).collect(),
+        }
+    }
+}
+
+impl From<ReviewLine> for Review {
+    fn from(line: ReviewLine) -> Self {
+        let ReviewLine {
+            card,
+            reason,
+            target:
+                TargetLine {
+                    engine,
+                    database,
+                    role,
+                    table,
+                },
+            columns,
+            rows,
+            sent,
+            sql,
+            placeholders,
+            statements,
+        } = line;
+        let column = |ColumnLine { name, key, changed }| Column { name, key, changed };
+        let row = |RowLine {
+                       operation,
+                       before,
+                       after,
+                   }| Row {
+            operation,
+            before: before.map(all),
+            after: after.map(all),
+        };
+        let change = |sent| match sent {
+            SentLine::Update { key, set } => Sent::Update {
+                key: named(key),
+                set: named(set),
+            },
+            SentLine::Delete { key } => Sent::Delete { key: named(key) },
+            SentLine::Insert { values } => Sent::Insert {
+                values: named(values),
+            },
+        };
+        let statement = |StatementLine { step, text, params }| Statement {
+            step,
+            text,
+            params: all(params),
+        };
+        Self {
+            card: card.into(),
+            reason,
+            target: Target {
+                engine,
+                database,
+                role,
+                table,
+            },
+            columns: columns.into_iter().map(column).collect(),
+            rows: rows.into_iter().map(row).collect(),
+            sent: sent.into_iter().map(change).collect(),
+            sql: sql.map(|AsSentLine { text, params }| AsSent {
+                text,
+                params: params
+                    .into_iter()
+                    .map(|(value, columns)| (value.into(), columns))
+                    .collect(),
+            }),
+            placeholders,
+            statements: statements.into_iter().map(statement).collect(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "NotApproved", rename_all = "snake_case")]
+enum NotApprovedDef {
+    Unknown,
+    NotNow,
+    Expired,
+    Revoked,
+    Queue,
+    Unverified,
+    NotShown,
+}
+
+/// What came of an answer, as the service says it: never that it is not
+/// known, which only the desktop can find.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AnswerLine {
+    Approved,
+    Rejected,
+    NotTaken(#[serde(with = "NotApprovedDef")] NotApproved),
+}
+
+impl From<AnswerLine> for Answered {
+    fn from(line: AnswerLine) -> Self {
+        match line {
+            AnswerLine::Approved => Self::Approved,
+            AnswerLine::Rejected => Self::Rejected,
+            AnswerLine::NotTaken(why) => Self::NotTaken(why),
         }
     }
 }

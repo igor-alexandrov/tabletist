@@ -9,10 +9,11 @@
 //! that does not keep up loses its queue and is told everything anew. A
 //! window that closes takes its queue with it, and nothing else.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tabletist_access::proposals::ProposalId;
 use tabletist_access::{Call, Service, SessionInfo};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -20,9 +21,9 @@ use tokio::time::Instant;
 
 use crate::approvals::lowering::Lowering;
 use crate::backend::service::{Tell, read_log};
-use crate::backend::{AgentsEvent, AppGateway};
-use crate::control::{Code, Told};
-use crate::link::carried::{CallLine, CardLine, SessionLine};
+use crate::backend::{AgentsEvent, AppGateway, NotApproved};
+use crate::control::{Code, ReviewCode, Told};
+use crate::link::carried::{AnswerLine, CallLine, CardLine, ReviewLine, SessionLine};
 use crate::link::{
     self, BUILD, Change, MAX_TO_DESKTOP, MAX_TO_SERVICE, PROTOCOL, Past, ToDesktop, ToService,
 };
@@ -48,8 +49,13 @@ const QUEUE: usize = 256;
 /// How many calls that ended are kept for the next snapshot.
 const CALLS: usize = 256;
 
-/// The most pages of the log one desktop has read at once.
+/// The most pages of the log one desktop has read at once, and the most
+/// answers of any kind that wait for it.
 const PAGES: usize = 16;
+
+/// How many reviews of one desktop are known to have been sent to it. More
+/// than there can be proposals pending.
+const REVIEWS: usize = 256;
 
 /// What a desktop asks that the service does in its turn, by its number.
 pub(super) enum Said {
@@ -87,6 +93,27 @@ struct Queue {
     /// To be told everything: at first, and once it fell behind.
     anew: bool,
     wake: Arc<Notify>,
+    /// The reviews this desktop was sent, the last [`REVIEWS`]: only these
+    /// can be answered, and only by it.
+    reviewed: VecDeque<Reviewed>,
+    /// The proposals whose approval by it is being looked at.
+    answering: HashSet<ProposalId>,
+}
+
+/// A review as it was sent: the plan it is of, and what it showed.
+#[derive(PartialEq)]
+struct Reviewed {
+    id: ProposalId,
+    digest: String,
+    seal: String,
+}
+
+/// Why no window can be opened from here, where none can.
+pub(super) fn cannot_open() -> Option<ReviewCode> {
+    if !cfg!(unix) {
+        return Some(ReviewCode::NotSupported);
+    }
+    super::commands::no_display().then_some(ReviewCode::NoDisplay)
 }
 
 impl Hub {
@@ -139,6 +166,8 @@ impl Hub {
             pages: VecDeque::new(),
             anew: true,
             wake: Arc::clone(&wake),
+            reviewed: VecDeque::new(),
+            answering: HashSet::new(),
         };
         self.held().links.insert(id, queue);
         wake
@@ -189,6 +218,54 @@ impl Hub {
             queue.pages.push_back(page);
             queue.wake.notify_one();
         }
+    }
+
+    /// Whether the desktop `id` takes its answers as they come.
+    fn keeps_up(&self, id: u64) -> bool {
+        let held = self.held();
+        held.links
+            .get(&id)
+            .is_some_and(|queue| queue.pages.len() < PAGES)
+    }
+
+    /// Notes that the desktop `id` is sent this review, whatever it was
+    /// sent of the proposal before.
+    fn reviews(&self, id: u64, review: Reviewed) {
+        if let Some(queue) = self.held().links.get_mut(&id) {
+            queue.reviewed.retain(|sent| sent.id != review.id);
+            queue.reviewed.push_back(review);
+            if queue.reviewed.len() > REVIEWS {
+                queue.reviewed.pop_front();
+            }
+        }
+    }
+
+    /// Whether the desktop `id` was sent exactly this review.
+    fn was_sent(&self, id: u64, review: &Reviewed) -> bool {
+        let held = self.held();
+        held.links
+            .get(&id)
+            .is_some_and(|queue| queue.reviewed.contains(review))
+    }
+
+    /// Begins to answer an approval of the desktop `id`; `false` where one
+    /// of the same proposal is not answered yet.
+    fn answers(&self, id: u64, proposal: &ProposalId) -> bool {
+        let mut held = self.held();
+        held.links
+            .get_mut(&id)
+            .is_some_and(|queue| queue.answering.insert(proposal.clone()))
+    }
+
+    fn answered(&self, id: u64, proposal: ProposalId, answer: AnswerLine) {
+        if let Some(queue) = self.held().links.get_mut(&id) {
+            queue.answering.remove(&proposal);
+        }
+        let frame = ToDesktop::Answered {
+            id: proposal,
+            answer,
+        };
+        self.page(id, frame);
     }
 
     fn stop_session(&self, id: &str) {
@@ -259,6 +336,7 @@ impl Tell for Hub {
             | AgentsEvent::Service(_)
             | AgentsEvent::Snapshot { .. }
             | AgentsEvent::Quiet(_)
+            | AgentsEvent::LinkOver
             | AgentsEvent::ServiceSaid(_) => {}
         }
     }
@@ -277,6 +355,7 @@ pub(super) struct Desktops {
     pub heard: mpsc::Receiver<(u64, Said)>,
     says: mpsc::Sender<(u64, Said)>,
     log: std::path::PathBuf,
+    gateway: AppGateway,
     places: Arc<Semaphore>,
     showing: Option<Showing>,
     /// The last that came up, and when.
@@ -288,13 +367,14 @@ pub(super) struct Desktops {
 }
 
 impl Desktops {
-    pub fn new(log: std::path::PathBuf) -> Self {
+    pub fn new(log: std::path::PathBuf, gateway: AppGateway) -> Self {
         let (says, heard) = mpsc::channel(64);
         Self {
             hub: Hub::default(),
             heard,
             says,
             log,
+            gateway,
             places: Arc::new(Semaphore::new(MOST)),
             showing: None,
             shown: None,
@@ -351,6 +431,7 @@ impl Desktops {
             hub: self.hub.clone(),
             says: self.says.clone(),
             log: self.log.clone(),
+            gateway: self.gateway.clone(),
         };
         // Those that ended in the meantime.
         while self.attended.try_join_next().is_some() {}
@@ -465,7 +546,7 @@ impl Program {
         // With it goes this side's copy of the child's end.
         drop(command);
         started.map_err(|error| {
-            log::error!("a desktop could not be started: {error}");
+            log::error!("a desktop could not be started: {:?}", error.kind());
             Code::DesktopUnavailable
         })
     }
@@ -492,6 +573,69 @@ struct Link {
     hub: Hub,
     says: mpsc::Sender<(u64, Said)>,
     log: std::path::PathBuf,
+    gateway: AppGateway,
+}
+
+impl Link {
+    /// Sends the review of `proposal`, and notes what was sent.
+    fn review(&self, proposal: ProposalId) {
+        let review = self.gateway.proposals().review_of(&proposal);
+        let sent = review.and_then(|review| {
+            let digest = review.card.digest.clone();
+            let line = ReviewLine::from(review);
+            let seal = link::seal(&line)?;
+            Some((Box::new(line), digest, seal))
+        });
+        let (review, seal) = match sent {
+            Some((line, digest, seal)) => {
+                let review = Reviewed {
+                    id: proposal.clone(),
+                    digest,
+                    seal: seal.clone(),
+                };
+                self.hub.reviews(self.id, review);
+                (Some(line), seal)
+            }
+            None => (None, String::new()),
+        };
+        let id = proposal;
+        self.hub
+            .page(self.id, ToDesktop::Review { id, review, seal });
+    }
+
+    /// Approves `review`, which this desktop was sent, on a task of its own:
+    /// what a whole frame asked for goes on where the window closes. The
+    /// check it passes first, the one step that takes a proposal, and the
+    /// admissions of its write are the service's.
+    fn approve(&self, review: Reviewed) {
+        if !self.hub.answers(self.id, &review.id) {
+            let answer = AnswerLine::NotTaken(NotApproved::NotNow);
+            let id = review.id;
+            self.hub.page(self.id, ToDesktop::Answered { id, answer });
+            return;
+        }
+        let link = self.clone();
+        tokio::spawn(async move {
+            let approved = link
+                .gateway
+                .approve_checked(&review.id, &review.digest)
+                .await;
+            let answer = match approved {
+                Ok(()) => AnswerLine::Approved,
+                Err(why) => AnswerLine::NotTaken(why),
+            };
+            link.hub.answered(link.id, review.id, answer);
+        });
+    }
+
+    fn reject(&self, review: Reviewed) {
+        let answer = match self.gateway.proposals().reject(&review.id, &review.digest) {
+            Ok(()) => AnswerLine::Rejected,
+            Err(why) => AnswerLine::NotTaken(why),
+        };
+        let id = review.id;
+        self.hub.page(self.id, ToDesktop::Answered { id, answer });
+    }
 }
 
 /// Serves a desktop from its start to the end of its link, then waits for
@@ -541,7 +685,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             | ToService::StopService {}
             | ToService::ReadLog { .. }
             | ToService::Lower { .. }
-            | ToService::LookAgain {} => None,
+            | ToService::LookAgain {}
+            | ToService::Review { .. }
+            | ToService::Approve { .. }
+            | ToService::Reject { .. } => None,
         }
     };
     if !matches!(
@@ -598,6 +745,33 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                         link.hub.page(link.id, frame);
                         drop(page);
                     });
+                    continue;
+                }
+                ToService::Review { .. } | ToService::Approve { .. } | ToService::Reject { .. }
+                    if !link.hub.keeps_up(link.id) =>
+                {
+                    return;
+                }
+                ToService::Review { id } => {
+                    link.review(id);
+                    continue;
+                }
+                // An answer to a review this desktop was not sent, or that
+                // showed something else, is no window's of this service.
+                ToService::Approve { id, digest, seal } => {
+                    let review = Reviewed { id, digest, seal };
+                    if !link.hub.was_sent(link.id, &review) {
+                        return;
+                    }
+                    link.approve(review);
+                    continue;
+                }
+                ToService::Reject { id, digest, seal } => {
+                    let review = Reviewed { id, digest, seal };
+                    if !link.hub.was_sent(link.id, &review) {
+                        return;
+                    }
+                    link.reject(review);
                     continue;
                 }
                 ToService::StopService {} => Said::StopService,

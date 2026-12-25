@@ -81,8 +81,10 @@ impl Why {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewCode {
-    /// This version of the service has no way to a desktop.
+    /// On this system the service opens no window of its own.
     NotSupported,
+    /// The service was started where there is no display.
+    NoDisplay,
 }
 
 /// The service, as it says it is.

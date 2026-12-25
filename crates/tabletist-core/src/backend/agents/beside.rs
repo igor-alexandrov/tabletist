@@ -5,22 +5,27 @@
 //! which of them the service has the answer to.
 //!
 //! What comes over a link is shown and no more. Nothing here gives programs
-//! anything on its word.
+//! anything on its word. A review is shown where it reads back as the
+//! service sealed it, and the person's answer names that seal; an approval
+//! whose answer never came is told as not known, and is not sent again.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tabletist_access::proposals::ProposalId;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
+use super::super::NotApproved;
 use super::super::lock;
-use super::{AgentsCommand, AgentsEvent, Tell};
+use super::{AgentsCommand, AgentsEvent, Answered, Tell};
 use crate::approvals::lowering::Lowering;
 use crate::control::{self, Ask, Code, Told, Untold};
-use crate::link::carried::{CardLine, FilterLine, SessionLine};
+use crate::link::carried::{CardLine, FilterLine, ReviewLine, SessionLine};
 use crate::link::{self, Change, Inherited, MAX_TO_DESKTOP, MAX_TO_SERVICE, ToDesktop, ToService};
-use crate::proposals::review::Card;
+use crate::proposals::review::{Card, Review};
 use crate::service::Asked;
 use crate::supervision::{State, Status, Supervision};
 
@@ -69,7 +74,16 @@ enum Role {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Beside(Arc<Mutex<Role>>);
+pub(super) struct Beside(Arc<Mutex<Role>>, Arc<Mutex<Reviews>>);
+
+/// What the link carried of proposals, for as long as it lasts.
+#[derive(Default)]
+struct Reviews {
+    /// The seal of each review shown, with its plan's digest.
+    shown: HashMap<ProposalId, (String, String)>,
+    /// The approvals sent and not answered.
+    approving: HashSet<ProposalId>,
+}
 
 impl Beside {
     fn set(&self, role: Role) {
@@ -79,9 +93,44 @@ impl Beside {
         }
     }
 
-    fn say(&self, frame: ToService) {
-        if let Role::Attached(says) = &*lock(&self.0) {
-            let _ = says.send(frame);
+    /// Whether `frame` is on its way.
+    fn say(&self, frame: ToService) -> bool {
+        match &*lock(&self.0) {
+            Role::Attached(says) => says.send(frame).is_ok(),
+            Role::Embedded | Role::Beside(_) | Role::Gone => false,
+        }
+    }
+
+    /// Sends the person's answer to a review that was shown here; tells at
+    /// once where it cannot be.
+    fn answer(&self, id: ProposalId, digest: String, approves: bool, outbox: &impl Tell) {
+        let seal = lock(&self.1)
+            .shown
+            .get(&id)
+            .filter(|(shown, _)| *shown == digest)
+            .map(|(_, seal)| seal.clone());
+        // Rejecting needs a review as well: the service takes no answer to
+        // one it did not send.
+        let Some(seal) = seal else {
+            let answer = Answered::NotTaken(NotApproved::NotShown);
+            outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
+            return;
+        };
+        let proposal = id.clone();
+        // Noted before it is sent: a link that ends in between finds it.
+        if approves {
+            lock(&self.1).approving.insert(id.clone());
+        }
+        let sent = self.say(match approves {
+            true => ToService::Approve { id, digest, seal },
+            false => ToService::Reject { id, digest, seal },
+        });
+        if !sent && (!approves || lock(&self.1).approving.remove(&proposal)) {
+            let answer = Answered::NotTaken(NotApproved::NotNow);
+            outbox.tell(AgentsEvent::ProposalAnswered {
+                id: proposal,
+                answer,
+            });
         }
     }
 
@@ -113,13 +162,14 @@ impl Beside {
         self.set(Role::Attached(says));
         let (role, outbox) = (self.clone(), outbox.clone());
         tokio::spawn(async move {
-            let last = attached(stream, said, &outbox).await;
+            let last = attached(stream, said, &role.1, &outbox).await;
             // What was shown was the service's, and is known no more.
-            outbox.tell(AgentsEvent::Snapshot {
-                sessions: Vec::new(),
-                proposals: Vec::new(),
-                calls: Vec::new(),
-            });
+            let reviews = std::mem::take(&mut *lock(&role.1));
+            for id in reviews.approving {
+                let answer = Answered::Unknown;
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
+            }
+            outbox.tell(AgentsEvent::LinkOver);
             if last != Some(State::Stopping) && is_there(&dir).await {
                 outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::LinkLost));
                 role.watch(dir, &outbox);
@@ -213,16 +263,19 @@ impl Beside {
                 });
                 None
             }
-            // No link carries a review or an answer to one: what a service
-            // holds is told as no longer there.
+            // Only a link carries a review or an answer to one.
             AgentsCommand::ReviewProposal(id) => {
-                outbox.tell(AgentsEvent::ProposalReview { id, review: None });
+                if !self.say(ToService::Review { id: id.clone() }) {
+                    outbox.tell(AgentsEvent::ProposalReview { id, review: None });
+                }
                 None
             }
-            AgentsCommand::ApproveProposal { id, .. }
-            | AgentsCommand::RejectProposal { id, .. } => {
-                let answer = super::Answered::NotTaken(super::super::NotApproved::Unknown);
-                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
+            AgentsCommand::ApproveProposal { id, digest } => {
+                self.answer(id, digest, true, outbox);
+                None
+            }
+            AgentsCommand::RejectProposal { id, digest } => {
+                self.answer(id, digest, false, outbox);
                 None
             }
             // The log's file, read as ever; and what is this window's own.
@@ -240,9 +293,16 @@ impl Beside {
                 self.set(Role::Embedded);
                 outbox.tell(AgentsEvent::Service(Supervision::Embedded));
             }
-            ServiceCommand::LookAgain => self.say(ToService::LookAgain {}),
-            ServiceCommand::Lower(lowerings) => self.say(ToService::Lower { lowerings }),
-            ServiceCommand::Shown => self.say(ToService::Shown {}),
+            // Said to nobody where there is no link.
+            ServiceCommand::LookAgain => {
+                self.say(ToService::LookAgain {});
+            }
+            ServiceCommand::Lower(lowerings) => {
+                self.say(ToService::Lower { lowerings });
+            }
+            ServiceCommand::Shown => {
+                self.say(ToService::Shown {});
+            }
             ServiceCommand::Start { dir } => {
                 let embedded = matches!(*lock(&self.0), Role::Embedded);
                 self.set(Role::Gone);
@@ -339,13 +399,14 @@ async fn is_there(dir: &Path) -> bool {
 async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     mut said: mpsc::UnboundedReceiver<ToService>,
+    reviews: &Mutex<Reviews>,
     outbox: &impl Tell,
 ) -> Option<State> {
     let (mut from, mut to) = tokio::io::split(stream);
     let mut heard = Heard::default();
     let hears = async {
         while let Some(frame) = link::read::<ToDesktop>(&mut from, MAX_TO_DESKTOP).await {
-            if !heard.take(frame, outbox) {
+            if !heard.take(frame, reviews, outbox) {
                 return;
             }
         }
@@ -377,7 +438,7 @@ struct Heard {
 impl Heard {
     /// Tells what `frame` says. `false` where it has no place here, which
     /// ends the link.
-    fn take(&mut self, frame: ToDesktop, outbox: &impl Tell) -> bool {
+    fn take(&mut self, frame: ToDesktop, reviews: &Mutex<Reviews>, outbox: &impl Tell) -> bool {
         match frame {
             // Said once, before the window was.
             ToDesktop::Welcome { .. } => false,
@@ -443,6 +504,23 @@ impl Heard {
                 });
                 true
             }
+            ToDesktop::Review { id, review, seal } => {
+                let whole = review.map(|line| read_back(*line, &id, &seal));
+                if let Some(Some(review)) = &whole {
+                    let digest = review.card.digest.clone();
+                    lock(reviews).shown.insert(id.clone(), (digest, seal));
+                }
+                // One that reads back as another is none to approve.
+                let review = whole.flatten().map(Box::new);
+                outbox.tell(AgentsEvent::ProposalReview { id, review });
+                true
+            }
+            ToDesktop::Answered { id, answer } => {
+                lock(reviews).approving.remove(&id);
+                let answer = answer.into();
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
+                true
+            }
         }
     }
 
@@ -450,6 +528,14 @@ impl Heard {
         self.state = Some(status.state);
         outbox.tell(AgentsEvent::Service(Supervision::Attached(status)));
     }
+}
+
+/// The review `line` holds, where what the window will show says what the
+/// service sent, of the proposal that was asked for.
+fn read_back(line: ReviewLine, id: &ProposalId, seal: &str) -> Option<Review> {
+    let review = Review::from(line);
+    let again = link::seal(&ReviewLine::from(review.clone()))?;
+    (again == seal && review.card.id == *id).then_some(review)
 }
 
 fn opened(lines: Vec<SessionLine>) -> Vec<tabletist_access::SessionInfo> {

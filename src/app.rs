@@ -6089,6 +6089,7 @@ impl App {
                     proposals,
                     calls,
                 } => self.snapshot_told(sessions, proposals, calls),
+                AgentsEvent::LinkOver => self.link_over(),
                 AgentsEvent::Service(now) => self.supervised(now),
                 AgentsEvent::ServiceSaid(said) => self.service_said(said),
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),

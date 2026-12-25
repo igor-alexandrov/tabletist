@@ -397,7 +397,10 @@ fn text_of(owned: &Owned) -> String {
         match service.review_why {
             None if service.review_available => "a window can be opened",
             None => "no window can be opened",
-            Some(ReviewCode::NotSupported) => "not possible from the service in this version",
+            Some(ReviewCode::NotSupported) => "not possible with the service on this system",
+            Some(ReviewCode::NoDisplay) =>
+                "not possible: the service was started with no display, so start it again from \
+                 a desktop session",
         }
     ));
     if service.withdrawal_unsaved {

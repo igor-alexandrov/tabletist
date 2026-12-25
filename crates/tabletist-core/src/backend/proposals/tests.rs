@@ -25,13 +25,13 @@ use crate::secrets::Keyring;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-fn bookshop(dir: &Path) -> PathBuf {
+pub(crate) fn bookshop(dir: &Path) -> PathBuf {
     let path = dir.join("shop.sqlite3");
     tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
     path
 }
 
-fn grant(limits: Limits) -> Proposals {
+pub(crate) fn grant(limits: Limits) -> Proposals {
     Proposals {
         tables: vec![AllowedTable {
             table: TableName {
@@ -45,7 +45,7 @@ fn grant(limits: Limits) -> Proposals {
 }
 
 /// The Bookshop as programs are served it, proposals granted on `orders`.
-fn served(path: &Path) -> Agentable {
+pub(crate) fn served(path: &Path) -> Agentable {
     let saved = SavedConnection {
         id: ConnectionId("shop".into()),
         name: "Shop".into(),
@@ -69,7 +69,7 @@ fn served(path: &Path) -> Agentable {
 
 /// A gateway serving `served`, programmatic access on (as the service's
 /// start turns it on).
-fn gateway(served: &Agentable) -> AppGateway {
+pub(crate) fn gateway(served: &Agentable) -> AppGateway {
     let gateway = AppGateway::new(Keyring::memory());
     gateway.set_policy(vec![served.clone()], HostKeys::default());
     gateway.set_serving(true);
@@ -85,7 +85,7 @@ fn program() -> By {
     }
 }
 
-fn phones_off() -> Request {
+pub(crate) fn phones_off() -> Request {
     let update = |id: i64, phone: Scalar| Change::Update {
         key: vec![("id".into(), Scalar::Int(id))],
         set: vec![("phone".into(), phone)],
@@ -97,7 +97,10 @@ fn phones_off() -> Request {
     }
 }
 
-async fn propose(gateway: &AppGateway, request: &Request) -> Result<ProposalStatus, Refused> {
+pub(crate) async fn propose(
+    gateway: &AppGateway,
+    request: &Request,
+) -> Result<ProposalStatus, Refused> {
     propose_as(gateway, &Proposal::Changes(request.clone())).await
 }
 
@@ -114,16 +117,16 @@ async fn propose_as(gateway: &AppGateway, proposal: &Proposal) -> Result<Proposa
         .await
 }
 
-fn id_of(told: &ProposalStatus) -> ProposalId {
+pub(crate) fn id_of(told: &ProposalStatus) -> ProposalId {
     ProposalId::parse(&told.proposal).unwrap()
 }
 
-fn digest_of(gateway: &AppGateway, id: &ProposalId) -> String {
+pub(crate) fn digest_of(gateway: &AppGateway, id: &ProposalId) -> String {
     gateway.proposals().review(id).unwrap().1
 }
 
 /// The status, once it is finished.
-async fn finished(gateway: &AppGateway, id: &ProposalId) -> Status {
+pub(crate) async fn finished(gateway: &AppGateway, id: &ProposalId) -> Status {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let status = gateway.proposals().status_now(id).unwrap();
@@ -138,7 +141,7 @@ async fn finished(gateway: &AppGateway, id: &ProposalId) -> Status {
     }
 }
 
-fn phones(path: &Path) -> Vec<Option<String>> {
+pub(crate) fn phones(path: &Path) -> Vec<Option<String>> {
     let connection = rusqlite::Connection::open(path).unwrap();
     let mut statement = connection
         .prepare("SELECT phone FROM orders ORDER BY id")

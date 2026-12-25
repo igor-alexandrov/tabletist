@@ -48,6 +48,8 @@ pub(crate) mod service {
     pub(crate) use super::agents::listen::{Bound, Endpoint, Files, Place, bind};
     pub(crate) use super::agents::serving::Serving;
     pub(crate) use super::agents::{Tell, read_log, tell_proposals};
+    #[cfg(test)]
+    pub(crate) use super::proposals::tests as proposing;
 }
 #[cfg(any(unix, windows))]
 pub use agents::beside::{Beginning, NotOpened, ServiceCommand, ServiceSaid};

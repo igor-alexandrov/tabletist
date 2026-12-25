@@ -6936,6 +6936,8 @@ pub struct ProposalsShown {
     pub status: Option<tabletist_access::proposals::Status>,
     /// What came of the person's last answer here, where it was not taken.
     pub not_taken: Option<crate::backend::NotApproved>,
+    /// An approval of the open proposal is on its way.
+    pub sending: bool,
 }
 
 impl ProposalsShown {

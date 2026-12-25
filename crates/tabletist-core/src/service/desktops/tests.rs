@@ -51,6 +51,11 @@ struct Linked {
 /// A link of `hub` whose pipe holds `room` bytes, with nobody at its other
 /// end yet.
 fn linked(hub: &Hub, id: u64, room: usize, time: Duration) -> Linked {
+    let gateway = AppGateway::new(crate::secrets::Keyring::memory());
+    linked_to(gateway, hub, id, room, time)
+}
+
+fn linked_to(gateway: AppGateway, hub: &Hub, id: u64, room: usize, time: Duration) -> Linked {
     let (ours, stream) = tokio::io::duplex(room);
     let (says, said) = mpsc::channel(64);
     let link = Link {
@@ -58,6 +63,7 @@ fn linked(hub: &Hub, id: u64, room: usize, time: Duration) -> Linked {
         hub: hub.clone(),
         says,
         log: "no log".into(),
+        gateway,
     };
     Linked {
         stream,
@@ -164,7 +170,10 @@ async fn a_window_that_does_not_read_holds_nobody_up() {
                     assert!(heard.insert(call.0.logged.unwrap()), "told twice");
                 }
             }
-            ToDesktop::Welcome { .. } | ToDesktop::LogPage { .. } => panic!(),
+            ToDesktop::Welcome { .. }
+            | ToDesktop::LogPage { .. }
+            | ToDesktop::Review { .. }
+            | ToDesktop::Answered { .. } => panic!(),
         }
     }
     assert!(snapshots >= 2, "{snapshots}");
@@ -272,4 +281,335 @@ fn the_same_state_is_said_once() {
     assert_eq!(hub.held().seq, 1);
     hub.status(status(State::Stopping));
     assert_eq!(hub.held().seq, 2);
+}
+
+/// Answers to proposals over a link, on a Bookshop of each test's own.
+mod answers {
+    use tabletist_access::proposals::Status as Step;
+    use tabletist_db::HostKeys;
+    use tabletist_db::proposal::{HookAction, Hooks, Step as At};
+
+    use super::*;
+    use crate::backend::service::proposing::{
+        bookshop, finished, gateway, id_of, phones, phones_off, propose, served,
+    };
+    use crate::backend::service::{Keeper, gate};
+
+    struct Shop {
+        _dir: tempfile::TempDir,
+        path: std::path::PathBuf,
+        gateway: AppGateway,
+        hub: Hub,
+        id: ProposalId,
+        before: Vec<Option<String>>,
+    }
+
+    impl Shop {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = bookshop(dir.path());
+            let gateway = gateway(&served(&path));
+            let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+            let hub = Hub::default();
+            hub.status(status(State::Serving));
+            Self {
+                before: phones(&path),
+                _dir: dir,
+                path,
+                gateway,
+                hub,
+                id,
+            }
+        }
+
+        async fn window(&self, id: u64) -> Linked {
+            let mut window = linked_to(self.gateway.clone(), &self.hub, id, 1 << 20, SHOW);
+            window.greet().await;
+            assert!(matches!(
+                window.hear().await,
+                Some(ToDesktop::Snapshot { .. })
+            ));
+            window
+        }
+
+        fn untouched(&self) {
+            assert_eq!(phones(&self.path), self.before);
+        }
+
+        fn is(&self, status: Step) {
+            assert_eq!(self.gateway.proposals().status_now(&self.id), Some(status));
+        }
+    }
+
+    impl Linked {
+        /// The review of `id`: its plan's digest and its seal.
+        async fn reviews(&mut self, id: &ProposalId) -> (String, String) {
+            self.say(ToService::Review { id: id.clone() }).await;
+            match self.hear().await {
+                Some(ToDesktop::Review {
+                    id: of,
+                    review: Some(line),
+                    seal,
+                }) if of == *id => {
+                    let review = crate::proposals::review::Review::from(*line);
+                    (review.card.digest, seal)
+                }
+                _ => panic!("no review"),
+            }
+        }
+
+        async fn approves(&mut self, id: &ProposalId, (digest, seal): &(String, String)) {
+            self.say(ToService::Approve {
+                id: id.clone(),
+                digest: digest.clone(),
+                seal: seal.clone(),
+            })
+            .await;
+        }
+
+        async fn answer(&mut self) -> Option<Result<bool, NotApproved>> {
+            match self.hear().await? {
+                ToDesktop::Answered { answer, .. } => Some(match answer {
+                    AnswerLine::Approved => Ok(true),
+                    AnswerLine::Rejected => Ok(false),
+                    AnswerLine::NotTaken(why) => Err(why),
+                }),
+                _ => panic!("an answer comes next"),
+            }
+        }
+    }
+
+    /// No review, another's review, another digest, another seal: each ends
+    /// the link, and nothing is approved or rejected.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_a_review_sent_on_this_link_is_answered() {
+        let shop = Shop::new().await;
+        let mut other = shop.window(1).await;
+        let shown = other.reviews(&shop.id).await;
+        let wrong = "sha256:0".to_owned();
+        let cases = [
+            (false, shown.clone()),
+            (true, (wrong.clone(), shown.1.clone())),
+            (true, (shown.0.clone(), wrong)),
+        ];
+        for (at, (reviews, (digest, seal))) in cases.into_iter().enumerate() {
+            for approves in [true, false] {
+                let mut window = shop.window(10 + at as u64).await;
+                if reviews {
+                    window.reviews(&shop.id).await;
+                }
+                let (id, digest, seal) = (shop.id.clone(), digest.clone(), seal.clone());
+                window
+                    .say(match approves {
+                        true => ToService::Approve { id, digest, seal },
+                        false => ToService::Reject { id, digest, seal },
+                    })
+                    .await;
+                assert!(window.hear().await.is_none(), "case {at}");
+                window.served.await.unwrap();
+            }
+        }
+        shop.is(Step::Pending);
+        shop.untouched();
+        // The one it was sent to can.
+        other.approves(&shop.id, &shown).await;
+        assert_eq!(other.answer().await, Some(Ok(true)));
+        assert_eq!(finished(&shop.gateway, &shop.id).await, Step::Committed);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_windows_that_approve_write_once_and_one_is_told_so() {
+        let shop = Shop::new().await;
+        let mut windows = [shop.window(1).await, shop.window(2).await];
+        let mut shown = Vec::new();
+        for window in &mut windows {
+            shown.push(window.reviews(&shop.id).await);
+        }
+        assert_eq!(shown[0], shown[1]);
+        for window in &mut windows {
+            window.approves(&shop.id, &shown[0]).await;
+        }
+        let mut answers = Vec::new();
+        for window in &mut windows {
+            answers.push(window.answer().await.unwrap());
+        }
+        assert_eq!(answers.iter().filter(|answer| answer.is_ok()).count(), 1);
+        assert_eq!(finished(&shop.gateway, &shop.id).await, Step::Committed);
+        // Again, by the one that did: not taken, and nothing written anew.
+        let after = phones(&shop.path);
+        windows[0].approves(&shop.id, &shown[0]).await;
+        assert!(windows[0].answer().await.unwrap().is_err());
+        assert_eq!(phones(&shop.path), after);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rejection_writes_nothing_and_cannot_be_approved_after() {
+        let shop = Shop::new().await;
+        let mut window = shop.window(1).await;
+        let shown = window.reviews(&shop.id).await;
+        window
+            .say(ToService::Reject {
+                id: shop.id.clone(),
+                digest: shown.0.clone(),
+                seal: shown.1.clone(),
+            })
+            .await;
+        assert_eq!(window.answer().await, Some(Ok(false)));
+        window.approves(&shop.id, &shown).await;
+        assert!(window.answer().await.unwrap().is_err());
+        shop.is(Step::Rejected);
+        shop.untouched();
+    }
+
+    /// Checks, at each call that comes, whether the person's approval still
+    /// stands: `passes`, once `at` lets it.
+    fn checked(gateway: &AppGateway, answers: Vec<bool>) -> tokio::task::JoinHandle<Keeper> {
+        let (gate, mut keeper) = gate();
+        gateway.set_gate(gate);
+        tokio::spawn(async move {
+            for passes in answers {
+                keeper.wanted().await;
+                let turn = keeper.begin();
+                keeper.answer(turn, passes);
+            }
+            keeper
+        })
+    }
+
+    /// The service asks anew before it approves, and once more before it
+    /// opens the session that writes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_approval_needs_a_check_of_its_own_before_it_and_before_the_write() {
+        let shop = Shop::new().await;
+        let keeper = checked(&shop.gateway, vec![false]);
+        let mut window = shop.window(1).await;
+        let shown = window.reviews(&shop.id).await;
+        window.approves(&shop.id, &shown).await;
+        assert_eq!(
+            window.answer().await,
+            Some(Err(NotApproved::Unverified)),
+            "nothing is approved on what was known"
+        );
+        shop.is(Step::Pending);
+        let mut keeper = keeper.await.unwrap();
+        // Approved, and what the person lets programs do gone by its turn.
+        tokio::spawn(async move {
+            for passes in [true, false] {
+                keeper.wanted().await;
+                let turn = keeper.begin();
+                keeper.answer(turn, passes);
+            }
+        });
+        window.approves(&shop.id, &shown).await;
+        assert_eq!(window.answer().await, Some(Ok(true)));
+        assert_eq!(finished(&shop.gateway, &shop.id).await, Step::Failed);
+        shop.untouched();
+    }
+
+    /// While the check runs a second approval of the same is not a second
+    /// try; and a policy that check finds changed revokes it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_duplicate_waits_for_nothing_and_a_revocation_found_is_said() {
+        let shop = Shop::new().await;
+        let (gate, mut keeper) = gate();
+        shop.gateway.set_gate(gate);
+        let mut window = shop.window(1).await;
+        let shown = window.reviews(&shop.id).await;
+        window.approves(&shop.id, &shown).await;
+        keeper.wanted().await;
+        window.approves(&shop.id, &shown).await;
+        assert_eq!(window.answer().await, Some(Err(NotApproved::NotNow)));
+        let turn = keeper.begin();
+        shop.gateway.set_policy(Vec::new(), HostKeys::default());
+        keeper.answer(turn, false);
+        assert_eq!(window.answer().await, Some(Err(NotApproved::Revoked)));
+        shop.untouched();
+    }
+
+    /// Half an approval is none; a whole one goes on without its window.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_cut_inside_the_frame_approves_nothing_and_after_it_goes_on() {
+        use tokio::io::AsyncWriteExt;
+        let shop = Shop::new().await;
+        let mut window = shop.window(1).await;
+        let shown = window.reviews(&shop.id).await;
+        let mut frame = Vec::new();
+        let approve = ToService::Approve {
+            id: shop.id.clone(),
+            digest: shown.0.clone(),
+            seal: shown.1.clone(),
+        };
+        link::write(&mut frame, &approve, MAX_TO_SERVICE)
+            .await
+            .unwrap();
+        window
+            .stream
+            .write_all(&frame[..frame.len() - 1])
+            .await
+            .unwrap();
+        drop(window.stream);
+        window.served.await.unwrap();
+        shop.is(Step::Pending);
+        shop.untouched();
+        // The whole of it, and gone before the check has answered.
+        let (gate, mut keeper) = gate();
+        shop.gateway.set_gate(gate);
+        let mut window = shop.window(2).await;
+        let shown = window.reviews(&shop.id).await;
+        window.approves(&shop.id, &shown).await;
+        keeper.wanted().await;
+        drop(window.stream);
+        window.served.await.unwrap();
+        tokio::spawn(async move {
+            loop {
+                let turn = keeper.begin();
+                keeper.answer(turn, true);
+                keeper.wanted().await;
+            }
+        });
+        let ended = finished(&shop.gateway, &shop.id).await;
+        assert_eq!(ended, Step::Committed);
+        assert_ne!(phones(&shop.path), shop.before);
+    }
+
+    /// What the service does as it stops: before the commit is admitted it
+    /// ends the write, and after that nothing does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_before_the_commit_ends_the_write_and_during_it_does_not() {
+        for (at, ends) in [
+            (At::Changed, Step::Revoked),
+            (At::Committing, Step::Committed),
+        ] {
+            let shop = Shop::new().await;
+            let stopping = shop.gateway.clone();
+            shop.gateway.proposals().set_hooks(Hooks::new(move |step| {
+                if step == at {
+                    stopping.set_policy(Vec::new(), HostKeys::default());
+                    stopping.set_serving(false);
+                }
+                Box::pin(async { HookAction::Go })
+            }));
+            let mut window = shop.window(1).await;
+            let shown = window.reviews(&shop.id).await;
+            window.approves(&shop.id, &shown).await;
+            assert_eq!(window.answer().await, Some(Ok(true)));
+            assert_eq!(finished(&shop.gateway, &shop.id).await, ends, "{at:?}");
+            assert_eq!(phones(&shop.path) == shop.before, ends == Step::Revoked);
+        }
+    }
+
+    /// The review cannot be had once it is over, nor by a wrong id.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_is_not_pending_has_no_review() {
+        let shop = Shop::new().await;
+        let mut window = shop.window(1).await;
+        shop.gateway.set_policy(Vec::new(), HostKeys::default());
+        for id in [shop.id.clone(), ProposalId::new()] {
+            window.say(ToService::Review { id }).await;
+            assert!(matches!(
+                window.hear().await,
+                Some(ToDesktop::Review { review: None, .. })
+            ));
+        }
+    }
 }

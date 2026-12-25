@@ -430,6 +430,23 @@ impl App {
         }
     }
 
+    /// The link to the service ended. What waits there cannot be answered
+    /// here any more; what was being saved may have been.
+    pub(crate) fn link_over(&mut self) {
+        use tabletist_access::proposals::Status;
+        self.quiet_sessions(Vec::new());
+        let mut cards = std::mem::take(&mut self.agents.proposals);
+        cards.retain(|card| card.status != Status::Pending);
+        for card in &mut cards {
+            if matches!(card.status, Status::Executing | Status::Committing) {
+                card.status = Status::Uncertain;
+                card.outcome = None;
+            }
+        }
+        self.proposals_told(cards);
+        self.agents.reviews.clear();
+    }
+
     fn quiet_sessions(&mut self, open: Vec<tabletist_access::SessionInfo>) {
         self.agents.told = open.iter().map(|session| session.id.clone()).collect();
         self.agents.sessions = open;
@@ -454,14 +471,15 @@ impl App {
         }
     }
 
-    /// Whether proposals can be answered here. Where the service holds
-    /// them they cannot yet, and the person is told what they can do.
+    /// Whether proposals can be answered here: where this window serves
+    /// programs, or is attached to the service that does. Elsewhere the
+    /// person is told what they can do.
     pub(crate) fn reviews_here(&mut self) -> bool {
-        if self.supervision.embedded() {
+        if self.supervision.embedded() || self.supervision.attached() {
             return true;
         }
         self.say_service(msgid(
-            "The background service holds these changes, and they cannot be reviewed there in this version. Stop the service and serve from this window to review what programs propose.",
+            "The background service holds these changes. Open an attached window to review them.",
         ));
         false
     }

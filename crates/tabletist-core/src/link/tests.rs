@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use tabletist_access::proposals::{DatabaseCode, Outcome, ProposalId, Status as Step};
 use tabletist_access::{Call, Entry, Logged, Page, SessionInfo, Transport};
 
-use super::carried::{CallLine, CardLine, PageLine, SessionLine};
+use super::carried::{CallLine, CardLine, PageLine, ReviewLine, SessionLine};
 use super::*;
 use crate::proposals::Operation;
 use crate::proposals::review::{Card, Claimed};
@@ -175,4 +175,113 @@ async fn a_frame_that_is_none_ends_the_link() {
     let long = ToService::StopSession { id: "x".repeat(99) };
     assert!(write(&mut sent, &long, 50).await.is_err());
     assert!(sent.is_empty());
+}
+
+/// A review comes out as it went in, to the bit: what the person approves
+/// is what the service holds.
+#[test]
+fn a_review_comes_out_as_it_went_in() {
+    use crate::proposals::review::{
+        AsSent, Column, Placeholders, Review, Row, Sent, Statement, Step as Kind, Target,
+    };
+    use tabletist_db::Value;
+    let values = vec![
+        Value::Null,
+        Value::Bool(true),
+        Value::Int(i64::MIN),
+        Value::Int(9_007_199_254_740_993),
+        Value::Float(0.1 + 0.2),
+        Value::Float(-0.0),
+        Value::Float(f64::NEG_INFINITY),
+        Value::Float(f64::MIN_POSITIVE / 4.0),
+        Value::Text("\u{0}\"é\n".into()),
+        Value::Text("".into()),
+        Value::Bytes((0..=255).collect()),
+        Value::Bytes([].into()),
+    ];
+    let named = |value: &Value| vec![("a".to_owned(), value.clone())];
+    let table = tabletist_db::ObjectRef::new("main", "books");
+    let mut whole = Review {
+        card: Card {
+            id: ProposalId::new(),
+            digest: "d".into(),
+            connection: "shop".into(),
+            connection_name: "Bookshop".into(),
+            environment: None,
+            table: table.clone(),
+            operations: vec![(Operation::Update, 1)],
+            rows: 1,
+            status: Step::Pending,
+            outcome: None,
+            rows_written: None,
+            created: UNIX_EPOCH,
+            expires: UNIX_EPOCH,
+            by: None,
+        },
+        reason: "why".into(),
+        target: Target {
+            engine: "SQLite".into(),
+            database: Some("shop".into()),
+            role: None,
+            table,
+        },
+        columns: vec![Column {
+            name: "a".into(),
+            key: true,
+            changed: false,
+        }],
+        rows: vec![Row {
+            operation: Operation::Update,
+            before: Some(values.clone()),
+            after: None,
+        }],
+        sent: vec![
+            Sent::Update {
+                key: named(&values[2]),
+                set: named(&values[4]),
+            },
+            Sent::Delete {
+                key: named(&values[10]),
+            },
+            Sent::Insert {
+                values: named(&values[0]),
+            },
+        ],
+        sql: Some(AsSent {
+            text: "UPDATE books SET a = ?".into(),
+            params: vec![(values[5].clone(), vec!["a".into()])],
+        }),
+        placeholders: Placeholders::Numbered,
+        statements: [
+            Kind::Begin,
+            Kind::Lock,
+            Kind::Check,
+            Kind::Reread,
+            Kind::Absent,
+            Kind::Write,
+            Kind::ReadBack,
+        ]
+        .map(|step| Statement {
+            step,
+            text: "x".into(),
+            params: values.clone(),
+        })
+        .into(),
+    };
+    let line = ReviewLine::from(whole.clone());
+    let came = Review::from(back(&line));
+    assert_eq!(came, whole);
+    let sealed = seal(&line).unwrap();
+    assert_eq!(seal(&ReviewLine::from(came)), Some(sealed.clone()));
+    // `==` takes the two zeros for one, and no NaN for itself: the seal
+    // takes each for what it is.
+    whole.rows[0].before = Some(vec![Value::Float(0.0)]);
+    let zero = seal(&ReviewLine::from(whole.clone())).unwrap();
+    whole.rows[0].before = Some(vec![Value::Float(-0.0)]);
+    let other = ReviewLine::from(whole.clone());
+    assert_ne!(seal(&other).unwrap(), zero);
+    whole.rows[0].before = Some(vec![Value::Float(f64::NAN)]);
+    let nan = ReviewLine::from(whole);
+    assert_eq!(seal(&back(&nan)), seal(&nan));
+    assert_ne!(seal(&nan).unwrap(), sealed);
 }

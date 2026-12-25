@@ -19,7 +19,7 @@ use super::policy::{Look, Policy, Reader};
 use crate::approvals::lowering::Lowering;
 use crate::backend::AppGateway;
 use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
-use crate::control::{self, Ask, Code, Question, ReviewCode, State, Status, Told, Why};
+use crate::control::{self, Ask, Code, Question, State, Status, Told, Why};
 use crate::ownership::Owner;
 use crate::paths::AppDirs;
 use crate::secrets::Keyring;
@@ -158,7 +158,7 @@ impl Service {
         gateway.set_gate(gate);
         let runtime = waits()
             .map_err(|error| Ended::Failed(format!("waiting for the keyring failed: {error}")))?;
-        let desktops = Desktops::new(dirs.agents_log_file());
+        let desktops = Desktops::new(dirs.agents_log_file(), gateway.clone());
         let mut service = Self {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             started_at: std::time::SystemTime::now()
@@ -562,6 +562,11 @@ impl Service {
             Ok(_) => (State::Serving, None),
             Err(why) => (State::Paused, Some(*why)),
         };
+        let desktops = self.desktops.hub.attached();
+        let review_why = match desktops {
+            0 => super::desktops::cannot_open(),
+            _ => None,
+        };
         Status {
             instance: self.instance.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -573,9 +578,9 @@ impl Service {
             calls,
             proposals_pending,
             proposals_executing,
-            desktops: count(self.desktops.hub.attached()),
-            review_available: false,
-            review_why: Some(ReviewCode::NotSupported),
+            desktops: count(desktops),
+            review_available: review_why.is_none() && !self.stopping,
+            review_why,
             withdrawal_unsaved: self.unsaved,
         }
     }
