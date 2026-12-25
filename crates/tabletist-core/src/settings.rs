@@ -991,6 +991,11 @@ pub struct Settings {
     /// macOS the Dock's bounce, on Windows the taskbar button's flash. The
     /// Agents entry says who is here either way.
     pub mcp_notify: bool,
+    /// Whether the log of calls may keep the values of a published run
+    /// whose caller asked for its reference: encrypted, for the person to
+    /// run it again. Off until the owner of the desktop turns it on, and
+    /// off again closes those kept before.
+    pub mcp_keep_published_values: bool,
     /// How tall the grids' rows are.
     pub row_height: RowHeight,
     /// Odd rows shaded in the grids. `None` until the user sets it: the
@@ -1076,6 +1081,7 @@ pub enum Key {
     McpEnabled,
     McpLogDays,
     McpNotify,
+    McpKeepPublishedValues,
     Look,
     Theme,
     /// `appearance.interface_size`, which older versions wrote: read
@@ -1103,7 +1109,7 @@ impl Key {
     /// In the order the file has them: a table's keys together.
     /// An old key comes before the one that took its place: the new one
     /// is read over it.
-    pub const ALL: [Key; 52] = [
+    pub const ALL: [Key; 53] = [
         Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
@@ -1137,6 +1143,7 @@ impl Key {
         Self::McpEnabled,
         Self::McpLogDays,
         Self::McpNotify,
+        Self::McpKeepPublishedValues,
         Self::Look,
         Self::Theme,
         Self::OldInterfaceSize,
@@ -1194,6 +1201,7 @@ impl Key {
             Self::McpEnabled => ("mcp", "enabled"),
             Self::McpLogDays => ("mcp", "log_days"),
             Self::McpNotify => ("mcp", "notify"),
+            Self::McpKeepPublishedValues => ("mcp", "keep_published_values"),
             Self::Look => ("appearance", "look"),
             Self::Theme => ("appearance", "theme"),
             Self::OldInterfaceSize => ("appearance", "interface_size"),
@@ -2982,6 +2990,7 @@ impl Settings {
             Key::McpEnabled => self.mcp_enabled.to_string(),
             Key::McpLogDays => self.mcp_log_days.to_string(),
             Key::McpNotify => self.mcp_notify.to_string(),
+            Key::McpKeepPublishedValues => self.mcp_keep_published_values.to_string(),
             Key::Look => toml_string(self.look?.name()),
             Key::Theme => toml_string(self.theme.text()?),
             // Read, never written: the scale is.
@@ -3398,6 +3407,7 @@ impl Settings {
             Key::McpEnabled => flag.map(|flag| self.mcp_enabled = flag),
             Key::McpLogDays => number.map(|number| self.mcp_log_days = number),
             Key::McpNotify => flag.map(|flag| self.mcp_notify = flag),
+            Key::McpKeepPublishedValues => flag.map(|flag| self.mcp_keep_published_values = flag),
             // An empty name names nothing: the line is ignored.
             Key::Theme => text
                 .filter(|text| !text.is_empty())
@@ -3630,6 +3640,9 @@ impl Settings {
             Key::McpEnabled => self.mcp_enabled = other.mcp_enabled,
             Key::McpLogDays => self.mcp_log_days = other.mcp_log_days,
             Key::McpNotify => self.mcp_notify = other.mcp_notify,
+            Key::McpKeepPublishedValues => {
+                self.mcp_keep_published_values = other.mcp_keep_published_values;
+            }
             Key::Look => self.look = other.look,
             Key::Theme => self.theme = other.theme.clone(),
             Key::OldInterfaceSize | Key::UiScale => self.ui_scale = other.ui_scale,
@@ -3728,6 +3741,7 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_log_days: 30,
             mcp_notify: true,
+            mcp_keep_published_values: false,
             look: None,
             row_height: RowHeight::Regular,
             zebra: None,
@@ -4202,6 +4216,7 @@ mod tests {
             mcp_enabled: true,
             mcp_log_days: 7,
             mcp_notify: false,
+            mcp_keep_published_values: true,
             row_height: RowHeight::Roomy,
             zebra: Some(false),
             column_types: false,
@@ -4286,6 +4301,7 @@ keep = 0  # 0 keeps none
 enabled = true
 log_days = 7
 notify = false
+keep_published_values = true
 
 [appearance]
 look = \"omarchy\"  # classic | omarchy
@@ -4429,23 +4445,24 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
                 (Key::McpEnabled, 49),
                 (Key::McpLogDays, 50),
                 (Key::McpNotify, 51),
-                (Key::Look, 54),
-                (Key::Theme, 55),
-                (Key::UiScale, 56),
-                (Key::Font, 57),
-                (Key::FontSize, 58),
-                (Key::RowHeight, 61),
-                (Key::Zebra, 62),
-                (Key::ColumnTypes, 63),
-                (Key::TableList, 64),
-                (Key::EnvBar, 67),
-                (Key::UpdatesCheck, 70),
-                (Key::UpdatesSkip, 71),
-                (Key::ConnectionsGroupBy, 74),
-                (Key::AiEnabled, 77),
-                (Key::AiModel, 78),
-                (Key::AiApiKey, 79),
-                (Key::AiApiKeyCommand, 80),
+                (Key::McpKeepPublishedValues, 52),
+                (Key::Look, 55),
+                (Key::Theme, 56),
+                (Key::UiScale, 57),
+                (Key::Font, 58),
+                (Key::FontSize, 59),
+                (Key::RowHeight, 62),
+                (Key::Zebra, 63),
+                (Key::ColumnTypes, 64),
+                (Key::TableList, 65),
+                (Key::EnvBar, 68),
+                (Key::UpdatesCheck, 71),
+                (Key::UpdatesSkip, 72),
+                (Key::ConnectionsGroupBy, 75),
+                (Key::AiEnabled, 78),
+                (Key::AiModel, 79),
+                (Key::AiApiKey, 80),
+                (Key::AiApiKeyCommand, 81),
             ]
         );
     }
@@ -4458,6 +4475,32 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
         after
             .write_into(text, &before.changed_keys(&after))
             .expect("fits")
+    }
+
+    #[test]
+    fn published_values_are_kept_only_once_the_owner_says_so() {
+        // Off in a new profile, and in a file from before the key.
+        assert!(!Settings::default().mcp_keep_published_values);
+        let older = "[mcp]\nenabled = true\nlog_days = 90\n";
+        assert!(
+            !Settings::from_toml(older)
+                .settings
+                .mcp_keep_published_values
+        );
+        let on = written(older, |settings| settings.mcp_keep_published_values = true);
+        assert!(on.contains("keep_published_values = true\n"), "{on}");
+        let read = Settings::from_toml(&on);
+        assert!(read.settings.mcp_keep_published_values);
+        assert!(read.settings.mcp_enabled);
+        // Off is the default: the line goes.
+        let off = written(&on, |settings| settings.mcp_keep_published_values = false);
+        assert_eq!(off, older);
+        // Nothing but `true` turns it on.
+        for odd in ["\"yes\"", "1", "\"true\""] {
+            let read = Settings::from_toml(&format!("[mcp]\nkeep_published_values = {odd}\n"));
+            assert!(!read.settings.mcp_keep_published_values, "{odd}");
+            assert_eq!(read.invalid.len(), 1, "{odd}");
+        }
     }
 
     #[test]

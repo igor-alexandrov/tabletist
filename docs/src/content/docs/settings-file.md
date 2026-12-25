@@ -122,6 +122,7 @@ api_key = "keyring"
 | `mcp.enabled` | `true` lets the command line and agents reach the connections you open to them: **Allow programmatic access**. The `mcp` name is from before the command line, and stays | `false` |
 | `mcp.log_days` | 1 to 3650 days. How long the log of calls keeps a call | `30` |
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
+| `mcp.keep_published_values` | `true` lets the log of calls keep the values of a published query's run whose caller gave `--reference`: encrypted with a key in the system's keyring, for as long as the log keeps the call. Without it they are never kept, and turned off again it closes those kept before | `false` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
 | `ai.enabled` | `true` or `false`: whether the AI assistant is offered. **Settings › AI assistant** sets up and tests a key either way | `true` |
