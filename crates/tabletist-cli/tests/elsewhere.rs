@@ -53,7 +53,7 @@ fn standalone_mode_is_refused_here() {
             error["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("Linux and macOS only"),
+                .contains("Linux, macOS and Windows only"),
             "{error}"
         );
     }

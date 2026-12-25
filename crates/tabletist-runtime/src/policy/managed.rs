@@ -1515,4 +1515,40 @@ redis_prefixes = []
         assert_eq!(with.ceiling(&shop, None), plain.ceiling(&shop, None));
         assert_eq!(with.sources(&shop, None), plain.sources(&shop, None));
     }
+
+    /// A `*` is the one special character, so a Windows path is matched as
+    /// it is written, its case and its `\` too.
+    #[test]
+    fn a_pattern_may_be_a_windows_path() {
+        let shop = r"C:\ProgramData\Tabletist\Standalone\snapshots\shop.sqlite3";
+        assert!(glob(shop, shop));
+        assert!(glob(
+            r"C:\ProgramData\Tabletist\Standalone\snapshots\*",
+            shop
+        ));
+        assert!(glob(r"*\snapshots\*.sqlite3", shop));
+        for other in [
+            r"c:\programdata\tabletist\standalone\snapshots\*",
+            "C:/ProgramData/Tabletist/Standalone/snapshots/*",
+            r"D:\*",
+        ] {
+            assert!(!glob(other, shop), "{other}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_is_made_absolute_as_it_is_written() {
+        for (written, absolute_) in [
+            (r"C:\srv\shop.db", r"C:\srv\shop.db"),
+            (r"C:\srv\.\x\..\shop.db", r"C:\srv\shop.db"),
+            (r"C:\..\shop.db", r"C:\shop.db"),
+        ] {
+            assert_eq!(
+                absolute(Path::new(written), None).unwrap().as_os_str(),
+                absolute_,
+                "{written}"
+            );
+        }
+    }
 }

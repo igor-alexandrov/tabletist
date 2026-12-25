@@ -32,7 +32,7 @@ const MAX_KIND_CHARS: usize = 64;
 pub const VERSION: u32 = 1;
 
 /// Where profiles are, and what a relative path in one is under.
-pub use super::place::ROOT;
+pub use super::place::root;
 
 /// The bounds on a whole profile: whatever it holds, so much and no more
 /// is kept in memory and checked.
@@ -72,7 +72,10 @@ pub fn valid_key(name: &str) -> bool {
 pub struct Profile {
     pub name: String,
     pub description: Option<String>,
+    #[cfg(not(windows))]
     pub allowed_uids: Vec<u32>,
+    #[cfg(windows)]
+    pub allowed_sids: Vec<super::sid::Sid>,
     pub audit: Audit,
     /// By key, in order: those that are Off too, which the effective policy
     /// leaves out.
@@ -212,7 +215,7 @@ struct File {
     version: u32,
     description: Option<String>,
     allowed_uids: Option<Vec<u32>>,
-    /// Windows' users. Known here only to say that they are.
+    /// Windows' users. Each system knows the other's key only to say so.
     allowed_sids: Option<Vec<String>>,
     #[serde(default)]
     audit: AuditTable,
@@ -353,25 +356,10 @@ pub fn read(name: &str, text: &str) -> Result<Profile, Invalid> {
     {
         return Err(whole("description is longer than it may be"));
     }
-    if file.allowed_sids.is_some() {
-        return Err(whole(
-            "allowed_sids names users of Windows: on this system allowed_uids names them",
-        ));
-    }
-    let allowed_uids = file
-        .allowed_uids
-        .ok_or_else(|| whole("allowed_uids is missing: it names the users who may use it"))?;
-    if allowed_uids.is_empty() || allowed_uids.len() > bound::UIDS {
-        return Err(whole(format!(
-            "allowed_uids holds 1 to {} user ids",
-            bound::UIDS
-        )));
-    }
-    if allowed_uids.contains(&0) {
-        return Err(whole(
-            "allowed_uids names root (0): the command line runs as the workload's own user",
-        ));
-    }
+    #[cfg(not(windows))]
+    let allowed_uids = allowed_uids(&file)?;
+    #[cfg(windows)]
+    let allowed_sids = allowed_sids(&file)?;
     let days = file.audit.days.unwrap_or(DEFAULT_AUDIT_DAYS);
     if !(MIN_LOG_DAYS..=MAX_LOG_DAYS).contains(&days) {
         return Err(whole(format!(
@@ -394,13 +382,57 @@ pub fn read(name: &str, text: &str) -> Result<Profile, Invalid> {
     Ok(Profile {
         name: name.to_owned(),
         description: file.description,
+        #[cfg(not(windows))]
         allowed_uids,
+        #[cfg(windows)]
+        allowed_sids,
         audit: Audit {
             days,
             required: file.audit.required.unwrap_or(true),
         },
         connections,
     })
+}
+
+/// The users a profile names, on a system that knows them by number.
+#[cfg(not(windows))]
+fn allowed_uids(file: &File) -> Result<Vec<u32>, Invalid> {
+    if file.allowed_sids.is_some() {
+        return Err(whole(
+            "allowed_sids names users of Windows: on this system allowed_uids names them",
+        ));
+    }
+    let allowed_uids = file
+        .allowed_uids
+        .clone()
+        .ok_or_else(|| whole("allowed_uids is missing: it names the users who may use it"))?;
+    if allowed_uids.is_empty() || allowed_uids.len() > bound::UIDS {
+        return Err(whole(format!(
+            "allowed_uids holds 1 to {} user ids",
+            bound::UIDS
+        )));
+    }
+    if allowed_uids.contains(&0) {
+        return Err(whole(
+            "allowed_uids names root (0): the command line runs as the workload's own user",
+        ));
+    }
+    Ok(allowed_uids)
+}
+
+/// The users a profile names on Windows.
+#[cfg(windows)]
+fn allowed_sids(file: &File) -> Result<Vec<super::sid::Sid>, Invalid> {
+    if file.allowed_uids.is_some() {
+        return Err(whole(
+            "allowed_uids names users of Linux and macOS: on Windows allowed_sids names them",
+        ));
+    }
+    let written = file
+        .allowed_sids
+        .as_ref()
+        .ok_or_else(|| whole("allowed_sids is missing: it names the users who may use it"))?;
+    super::sid::allowed(written).map_err(whole)
 }
 
 /// The keys only a server takes, and the one only SQLite takes.
@@ -434,11 +466,12 @@ fn connection(
         "redis" => return Err("Redis is never served to programs".into()),
         _ => return Err("engine is none of sqlite, postgres and mysql".into()),
     };
-    let root = Path::new(ROOT);
+    let root = Path::new(root());
     let path_of = |key: &str, written: &str| {
         super::trust::reference(root, written).map_err(|_| {
             format!(
-                "{key} is not a plain path: no `.`, `..` or empty part, under {ROOT} if relative"
+                "{key} is not a plain path: no `.`, `..` or empty part, under {} if relative",
+                root.display()
             )
         })
     };
@@ -461,7 +494,7 @@ fn connection(
             let path = table
                 .path
                 .ok_or("path is missing: the SQLite file, absolute")?;
-            if !path.starts_with('/') {
+            if !super::trust::absolute(&path) {
                 return Err("path is not absolute".into());
             }
             Target::Sqlite {

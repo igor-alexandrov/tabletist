@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use rustix::fs::{FileType, Mode, OFlags};
 use rustix::io::Errno;
 
-use super::{FILES, ROOT, Unavailable, folder, unavailable};
+use super::{FILES, Unavailable, folder, root, unavailable};
 use crate::standalone::trust::Trust;
 
 /// The user's folder, opened as a path.
@@ -34,7 +34,7 @@ pub(super) fn user_folder(
     profile: &str,
     uid: u32,
 ) -> Result<(Folder, PathBuf), Unavailable> {
-    let above = PathBuf::from(format!("{ROOT}/{profile}"));
+    let above = PathBuf::from(root()).join(profile);
     let logical = folder(profile, uid);
     let parent = trust.folder_at(&above).map_err(|why| {
         Unavailable(format!(
