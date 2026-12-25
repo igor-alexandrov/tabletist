@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-25 14:01-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3298,6 +3298,56 @@ msgstr ""
 msgid "Copied the request"
 msgstr "Запрос скопирован"
 
+#: src/app/beside.rs
+msgid "Answer the proposed changes first: they end with this window's serving."
+msgstr ""
+"Сначала ответьте на предложенные изменения: они пропадут, когда это окно "
+"перестанет обслуживать программы."
+
+#: src/app/beside.rs
+msgid "The background service could not open a window."
+msgstr "Фоновая служба не смогла открыть окно."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}"
+msgstr "Фоновая служба не запустилась: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"The background service has as many windows open as it keeps. Close one first."
+msgstr ""
+"У фоновой службы открыто предельное число окон. Сначала закройте одно из них."
+
+#: src/app/beside.rs
+msgid ""
+"The background service holds these changes, and they cannot be reviewed "
+"there in this version. Stop the service and serve from this window to review "
+"what programs propose."
+msgstr ""
+"Эти изменения хранит фоновая служба, и в этой версии их нельзя проверить. "
+"Остановите службу и обслуживайте программы из этого окна, чтобы проверять их "
+"предложения."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not stopped: {why}"
+msgstr "Фоновая служба не остановлена: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"The background service was started where there is no display, and cannot "
+"open a window."
+msgstr "Фоновая служба запущена там, где нет экрана, и не может открыть окно."
+
+#: src/app/beside.rs
+msgid ""
+"This window lost its link to the background service, which still runs. Open "
+"an attached window to follow it."
+msgstr ""
+"Это окно потеряло связь с фоновой службой, которая ещё работает. Откройте "
+"подключённое окно, чтобы следить за ней."
+
 #: src/app/commands.rs
 #, rust-format
 msgid "Export result of Query {n}…"
@@ -4162,6 +4212,10 @@ msgstr "Разрешить агентам…"
 msgid "Also:"
 msgstr "Также:"
 
+#: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Background service"
+msgstr "Фоновая служба"
+
 #: src/ui/agents.rs
 msgid "Calls on"
 msgstr "Вызовы для"
@@ -4271,7 +4325,7 @@ msgstr "Открыть в редакторе SQL"
 msgid "Params"
 msgstr "Параметры"
 
-#: src/ui/agents.rs src/ui/settings/cli_test.rs
+#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr "Программный доступ выключен"
 
@@ -12780,7 +12834,8 @@ msgstr ""
 msgid "Run these in a terminal, or let a coding agent run them:"
 msgstr "Выполните их в терминале или поручите агенту для программирования:"
 
-#: src/ui/settings/agents.rs src/ui/sql_results.rs
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+#: src/ui/sql_results.rs
 msgid "Running"
 msgstr "Работает"
 
@@ -12952,6 +13007,106 @@ msgstr "задаётся в settings.toml"
 #: src/ui/settings/assistant_terminal.rs
 msgid "test the key to list its models"
 msgstr "проверьте ключ, чтобы получить список его моделей"
+
+#: src/ui/settings/background.rs
+msgid "Calls under way are ending"
+msgstr "Текущие вызовы завершаются"
+
+#: src/ui/settings/background.rs
+msgid "Not running"
+msgstr "Не запущена"
+
+#: src/ui/settings/background.rs
+msgid "Nothing is served until it can be"
+msgstr "Пока это невозможно, программы не обслуживаются"
+
+#: src/ui/settings/background.rs
+msgid "Nothing serves programs now"
+msgstr "Сейчас программы никто не обслуживает"
+
+#: src/ui/settings/background.rs
+msgid "Open attached window"
+msgstr "Открыть подключённое окно"
+
+#: src/ui/settings/background.rs
+msgid "Paused"
+msgstr "Приостановлена"
+
+#: src/ui/settings/background.rs
+msgid "Programs are served also with every window closed"
+msgstr "Программы обслуживаются и тогда, когда все окна закрыты"
+
+#: src/ui/settings/background.rs
+msgid "Programs are served while this window is open"
+msgstr "Программы обслуживаются, пока открыто это окно"
+
+#: src/ui/settings/background.rs
+msgid "Serve from this window"
+msgstr "Обслуживать из этого окна"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+"Часть доступа отозвана, но сохранить это не удалось. Доступ закрыт, попытка "
+"повторится"
+
+#: src/ui/settings/background.rs
+msgid "Start service"
+msgstr "Запустить службу"
+
+#: src/ui/settings/background.rs
+msgid "Starting"
+msgstr "Запускается"
+
+#: src/ui/settings/background.rs
+msgid "Stop service"
+msgstr "Остановить службу"
+
+#: src/ui/settings/background.rs
+msgid "Stopped"
+msgstr "Остановлена"
+
+#: src/ui/settings/background.rs
+msgid "Stopping"
+msgstr "Останавливается"
+
+#: src/ui/settings/background.rs
+msgid "The background service is starting"
+msgstr "Фоновая служба запускается"
+
+#: src/ui/settings/background.rs
+msgid "The service cannot listen, or cannot write the log of calls"
+msgstr "Служба не может принимать подключения или писать журнал вызовов"
+
+#: src/ui/settings/background.rs
+msgid "The service does not say how it is. It may be of another version"
+msgstr "Служба не сообщает о своём состоянии. Возможно, это другая версия"
+
+#: src/ui/settings/background.rs
+msgid "The settings or the connections could not be read"
+msgstr "Не удалось прочитать настройки или подключения"
+
+#: src/ui/settings/background.rs
+msgid "This window is not attached: it does not show the service's agents"
+msgstr "Это окно не подключено к службе и не показывает её агентов"
+
+#: src/ui/settings/background.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+"Не удалось сверить права программ со связкой ключей. Разблокируйте её и "
+"проверьте программный доступ"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+"Политика администратора отключает программный доступ, или её не удалось "
+"прочитать"
 
 #: src/ui/settings/changed_sheet.rs
 #, rust-format
@@ -14235,13 +14390,25 @@ msgid "Reset option"
 msgstr "Сбросить настройку"
 
 #: src/ui/settings/terminal.rs
+msgid "Serve from this window or attach one"
+msgstr "Обслуживать из этого окна или открыть подключённое"
+
+#: src/ui/settings/terminal.rs
 msgid "Set for each connection"
 msgstr "Задаётся для каждого подключения"
+
+#: src/ui/settings/terminal.rs
+msgid "Start or stop the service"
+msgstr "Запустить или остановить службу"
 
 #: src/ui/settings/terminal.rs
 #, rust-format
 msgid "System ({zone})"
 msgstr "Системный ({zone})"
+
+#: src/ui/settings/terminal.rs
+msgid "This window"
+msgstr "Это окно"
 
 #: src/ui/settings/terminal.rs
 msgid "Toggle"
@@ -14270,6 +14437,10 @@ msgstr "всегда с заливкой"
 #: src/ui/settings/terminal.rs
 msgid "anywhere"
 msgstr "везде"
+
+#: src/ui/settings/terminal.rs
+msgid "attached"
+msgstr "подключено"
 
 #: src/ui/settings/terminal.rs
 msgid "caps results you browse · show all and exports get every row"
@@ -14503,6 +14674,14 @@ msgid "sent with offset"
 msgstr "отправляется со смещением"
 
 #: src/ui/settings/terminal.rs
+msgid "serve or attach"
+msgstr "обслуживать или подключить"
+
+#: src/ui/settings/terminal.rs
+msgid "serves programs itself"
+msgstr "само обслуживает программы"
+
+#: src/ui/settings/terminal.rs
 msgid "show agents tab"
 msgstr "показать вкладку агентов"
 
@@ -14521,6 +14700,10 @@ msgstr "показывается в строке состояния"
 #: src/ui/settings/terminal.rs
 msgid "shows it"
 msgstr "показывает его"
+
+#: src/ui/settings/terminal.rs
+msgid "start or stop"
+msgstr "запустить или остановить"
 
 #: src/ui/settings/terminal.rs
 msgid "system monospace"
@@ -14569,6 +14752,10 @@ msgstr "переключает"
 #: src/ui/settings/terminal.rs
 msgid "type a key"
 msgstr "ввести ключ"
+
+#: src/ui/settings/terminal.rs
+msgid "unattached"
+msgstr "не подключено"
 
 #: src/ui/settings/terminal.rs
 msgid "unbind"
