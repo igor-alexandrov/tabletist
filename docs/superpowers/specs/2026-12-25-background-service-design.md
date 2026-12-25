@@ -673,9 +673,9 @@ what it writes within the moment of a save is still lost.
   identity check. A new `tabletist` finds the control greeting of another
   version, opens unattached, and offers to restart the service.
 - **Windows** locks a running executable. The installer already closes
-  programs that hold its files; that a windowless service is closed too is
-  *to prove*. The installer must not be left half done: if the service does
-  not stop, the installation stops with a message.
+  programs that hold its files, which a windowless service is not asked to.
+  The installer must not be left half done: while a service runs it changes
+  nothing and says so.
 - **Older command, new service**: the data protocol is unchanged.
   **New command, older desktop**: status sees a held lock and a data
   greeting, so `embedded`. **Older desktop, new service**: gets
@@ -692,15 +692,24 @@ what it writes within the moment of a save is still lost.
   would interrupt, says how many proposals end with it, and shows where it is
   stopped. It never stops it. A service of another control protocol cannot be
   stopped from there and holds nothing up, as with a package manager.
-- **The setup program** asks the installed `tabletist.com service status`
-  before it touches a file. Where a service runs it asks the person, runs
-  `service stop`, and installs nothing where that fails. A windowless program
-  does not close when Windows' restart manager asks it to. The uninstaller
-  does the same. A silent run, as winget's, has nobody to ask: it stops a
-  service that holds no proposal, and installs nothing over one that does.
+- **The setup program** and the uninstaller ask the installed
+  `tabletist.com service status`, by its path and with no shell between,
+  before they touch a file. Where a service runs, or something holds the
+  folder and does not answer, they say what to run and try again when the
+  person does. They never stop it: a proposal may arrive between a question
+  and a stop. A silent run, as winget's, changes nothing and ends with an
+  error. A version before the service refuses the question and is updated as
+  ever. The packaging job runs both against a stand-in that says it runs.
 - **A replaced program.** Linux opens windows from `/proc/self/exe`, tested
   with a service whose file was replaced. Elsewhere on Unix the path is used
   while the same file is there: device, inode, size and time.
+- **macOS review.** The desktop and proposal process tests run on Linux and
+  macOS, in the job of each: who has the link's descriptor in the window
+  and in a program it starts, a forged parent, and approvals written once.
+  Another test starts password commands while windows start, and fails where
+  one of them has a copy of a link. It was tried on Linux with a pair left
+  inheritable for a moment, as macOS makes it: it fails without the lock and
+  passes with it.
 
 ## 11. Fail-closed cases
 
