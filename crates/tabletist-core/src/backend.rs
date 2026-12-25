@@ -450,7 +450,7 @@ pub enum StateFile {
     Settings(String),
     /// [`Self::Settings`] and [`Self::Connections`] where another Tabletist
     /// may write them too: what changed from `base`, which is what the app
-    /// last knew the file to hold ([`over`]).
+    /// last knew the file to hold (`over`).
     SettingsOver {
         base: String,
         text: String,
