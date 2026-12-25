@@ -25,16 +25,20 @@ top="/Library/Application Support/Tabletist"
 root="$top/Standalone"
 cli=/usr/local/bin/tabletist-cli
 user=tabletistsmoke
+# Another ordinary user, whom the profile does not name.
+other=tabletistother
 for there in "$top" "$cli" /usr/local/bin/tabletist; do
   if [ -e "$there" ] || [ -L "$there" ]; then
     echo "smoke-macos.sh: $there is there already" >&2
     exit 2
   fi
 done
-if id "$user" >/dev/null 2>&1; then
-  echo "smoke-macos.sh: there is a user $user already" >&2
-  exit 2
-fi
+for name in "$user" "$other"; do
+  if id "$name" >/dev/null 2>&1; then
+    echo "smoke-macos.sh: there is a user $name already" >&2
+    exit 2
+  fi
+done
 
 failures=0
 fail() {
@@ -46,6 +50,7 @@ cleanup() {
   sudo -n rm -rf "$top" "$work"
   sudo -n rm -f "$cli"
   sudo -n dscl . -delete "/Users/$user" 2>/dev/null || true
+  sudo -n dscl . -delete "/Users/$other" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -65,18 +70,29 @@ install_it() {
 install_it
 [ ! -e /usr/local/bin/tabletist ] || fail "something was installed as tabletist"
 
-echo "== 2. the workload's user: in staff, not in admin, no password, no home"
-uid=751
-while dscl . -list /Users UniqueID | awk '{print $2}' | grep -x "$uid" >/dev/null; do
-  uid=$((uid + 1))
-done
-sudo -n dscl . -create "/Users/$user"
-sudo -n dscl . -create "/Users/$user" UniqueID "$uid"
-sudo -n dscl . -create "/Users/$user" PrimaryGroupID 20
-sudo -n dscl . -create "/Users/$user" UserShell /usr/bin/false
-sudo -n dscl . -create "/Users/$user" NFSHomeDirectory /var/empty
-sudo -n dscl . -create "/Users/$user" Password '*'
-sudo -n dscl . -create "/Users/$user" IsHidden 1
+echo "== 2. the workload's user and another: in staff, not in admin, no password, no home"
+# `make_user NAME`: made with the first free id from 751, which is left in
+# `made`.
+make_user() {
+  made=751
+  while dscl . -list /Users UniqueID | awk '{print $2}' | grep -x "$made" >/dev/null; do
+    made=$((made + 1))
+  done
+  sudo -n dscl . -create "/Users/$1"
+  sudo -n dscl . -create "/Users/$1" UniqueID "$made"
+  sudo -n dscl . -create "/Users/$1" PrimaryGroupID 20
+  sudo -n dscl . -create "/Users/$1" UserShell /usr/bin/false
+  sudo -n dscl . -create "/Users/$1" NFSHomeDirectory /var/empty
+  sudo -n dscl . -create "/Users/$1" Password '*'
+  sudo -n dscl . -create "/Users/$1" IsHidden 1
+  if sudo -n -H -u "$1" -- id -G | tr ' ' '\n' | grep -x 80 >/dev/null; then
+    echo "smoke-macos.sh: $1 is an administrator" >&2
+    exit 1
+  fi
+}
+make_user "$user"
+uid="$made"
+make_user "$other"
 
 echo "== 3. the trusted root, a snapshot, a profile and its audit folder"
 sudo -n install -d -m 0755 -o root -g wheel "$top" "$root" "$root/profiles" \
@@ -154,7 +170,12 @@ answers
 expect 5 table_hidden ci query shop "SELECT * FROM customers" --format json
 expect 5 operations_only ci query reports "SELECT 1" --format json
 expect 2 not_in_standalone ci mcp
-expect 3 profile_not_allowed "$cli" --profile ci connections --format json
+expect 3 profile_not_allowed sudo -n -H -u "$other" -- "$cli" --profile ci connections --format json
+# A member of admin could replace the folders above the profile: refused on
+# the way to it, before whom it names is read. The runner's user is one.
+if id -G | tr ' ' '\n' | grep -x 80 >/dev/null; then
+  expect 3 profile_untrusted "$cli" --profile ci connections --format json
+fi
 
 echo "== 5. revocation, at the next command"
 profile 65000
