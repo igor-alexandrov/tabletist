@@ -116,6 +116,11 @@ pub fn exit_code(code: &str) -> u8 {
         | "profile_invalid"
         | "profile_not_allowed"
         | "administrator_forbids"
+        | "already_running"
+        | "desktop_serving"
+        | "incompatible"
+        | "inaccessible"
+        | "unavailable"
         | "audit_unavailable" => exit::UNAVAILABLE,
         "unknown_connection"
         | "unknown_schema"
@@ -126,7 +131,8 @@ pub fn exit_code(code: &str) -> u8 {
         | "unknown_continuation" => exit::UNKNOWN,
         "query_changed" | "operations_only" | "key_not_allowed" | "keys_only" => exit::REFUSED,
         "query_failed" | "denied_by_server" | "reply_too_large" => exit::QUERY_FAILED,
-        "timeout" => exit::TIMEOUT,
+        "timeout" | "start_timeout" | "stop_timeout" => exit::TIMEOUT,
+        "interrupted" => exit::INTERRUPTED,
         "cancelled" | "server_stopped" => exit::CANCELLED,
         "connection_unavailable" | "busy" | "operations_paused" | "key_changed" => exit::CONNECTION,
         // The check's own codes (`not_read_only`, `table_hidden`,

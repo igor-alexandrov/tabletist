@@ -6971,6 +6971,7 @@ dependencies = [
  "rfd",
  "ring",
  "rusqlite",
+ "rustix 1.1.5",
  "secret-service",
  "security-framework",
  "serde",

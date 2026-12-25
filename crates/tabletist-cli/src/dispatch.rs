@@ -1,7 +1,7 @@
 //! What a command asks, as both programs read it from its arguments: the
 //! request, its format and its pins, with a statement or values read from
-//! a file or stdin first. `mcp`, `help`, `doctor` and `completions` are
-//! each program's own, and are handed back.
+//! a file or stdin first. `mcp`, `help`, `doctor`, `completions`, `serve`
+//! and `service` are each program's own, and are handed back.
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -43,7 +43,12 @@ fn common_of(sub: &Sub) -> Option<&Common> {
         | Sub::Keys { common, .. }
         | Sub::Inspect { common, .. }
         | Sub::Ttl { common, .. } => Some(common),
-        Sub::Mcp { .. } | Sub::Doctor { .. } | Sub::Completions { .. } | Sub::Help { .. } => None,
+        Sub::Mcp { .. }
+        | Sub::Doctor { .. }
+        | Sub::Serve { .. }
+        | Sub::Service { .. }
+        | Sub::Completions { .. }
+        | Sub::Help { .. } => None,
     }
 }
 
@@ -52,7 +57,8 @@ fn common_of(sub: &Sub) -> Option<&Common> {
 /// what is said before anything is read.
 pub fn format_of(sub: &Sub) -> Format {
     let given = match sub {
-        Sub::Doctor { format, .. } => format.map(Into::into),
+        Sub::Doctor { format, .. } | Sub::Serve { format, .. } => format.map(Into::into),
+        Sub::Service { command } => command.given().0.map(Into::into),
         sub => common_of(sub).and_then(given_format),
     };
     given.unwrap_or_else(|| Format::default_for(std::io::stdout().is_terminal()))
@@ -68,7 +74,10 @@ fn given_format(common: &Common) -> Option<Format> {
 /// standalone mode.
 pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
     match sub {
-        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } => endpoint.as_deref(),
+        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } | Sub::Serve { endpoint, .. } => {
+            endpoint.as_deref()
+        }
+        Sub::Service { command } => command.given().1,
         sub => common_of(sub).and_then(|common| common.endpoint.as_deref()),
     }
 }
@@ -93,6 +102,8 @@ pub fn tracking_of(sub: &Sub) -> Option<&TrackingArgs> {
         | Sub::Ttl { .. }
         | Sub::Mcp { .. }
         | Sub::Doctor { .. }
+        | Sub::Serve { .. }
+        | Sub::Service { .. }
         | Sub::Completions { .. }
         | Sub::Help { .. } => return None,
     };
@@ -171,6 +182,8 @@ pub fn build(sub: Sub) -> Built {
         sub @ (Sub::Mcp { .. }
         | Sub::Help { .. }
         | Sub::Doctor { .. }
+        | Sub::Serve { .. }
+        | Sub::Service { .. }
         | Sub::Completions { .. }) => return Built::Own(sub),
         Sub::Search {
             connection,

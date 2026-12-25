@@ -133,6 +133,15 @@ fn command(sub: Sub) -> std::process::ExitCode {
             clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
             std::process::ExitCode::SUCCESS
         }
+        #[cfg(any(unix, windows))]
+        sub @ (Sub::Serve { .. } | Sub::Service { .. }) => crate::service::main(sub, || {
+            let dirs = AppDirs::discover();
+            crate::service::Setup {
+                endpoint: dirs.agents_dir(),
+                dirs,
+                keyring: crate::secrets::Keyring::native(),
+            }
+        }),
         // `build` asks every other command.
         other => crate::cli::failed(
             tabletist_cli::dispatch::format_of(&other),

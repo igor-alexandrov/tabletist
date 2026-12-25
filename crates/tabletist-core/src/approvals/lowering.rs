@@ -20,6 +20,8 @@ use crate::proposals::Proposals;
 pub enum Lowering {
     /// The service off.
     Server,
+    /// The values given to published queries no longer kept in the log.
+    KeepValues,
     /// A connection's Ask switch off.
     Ask { connection: String },
     /// A connection's level no higher than this.
@@ -67,6 +69,7 @@ impl Lowering {
         for edit in edits {
             match edit {
                 Edit::Server(false) => lowerings.push(Self::Server),
+                Edit::KeepValues(false) => lowerings.push(Self::KeepValues),
                 Edit::Ask {
                     connection,
                     target: None,
@@ -141,6 +144,7 @@ impl Lowering {
                     }
                 }
                 Edit::Server(true)
+                | Edit::KeepValues(true)
                 | Edit::Ask {
                     target: Some(_), ..
                 }
@@ -230,6 +234,7 @@ impl Record {
                 return;
             }
             Lowering::Server => Edit::Server(false),
+            Lowering::KeepValues => Edit::KeepValues(false),
             Lowering::Ask { connection } => Edit::Ask {
                 connection: connection.clone(),
                 target: None,
@@ -280,6 +285,7 @@ impl Record {
     /// whatever made it.
     pub fn gives_no_more_than(&self, other: &Self) -> bool {
         (other.server || !self.server)
+            && (other.keep_values || !self.keep_values)
             && self
                 .ask
                 .iter()
