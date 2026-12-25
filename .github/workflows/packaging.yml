@@ -6,16 +6,53 @@ name: Packaging
 # GUI's build dependencies, and runs it as a non-root user in a clean
 # container; renders the Homebrew formula and the winget manifests for the
 # latest release and checks them. No signing here.
+# CI covers ordinary source and test edits, including standalone mode.
+# Keep the PR and main path lists in sync. Use workflow_dispatch for a
+# packaging check on a change outside these paths.
 on:
   pull_request:
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/**, crates/tabletist-db/**, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths:
+      - packaging/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - crates/*/Cargo.toml
+      - crates/*/build.rs
+      - src/main.rs
+      - src/console.rs
+      - src/macos.rs
+      - crates/tabletist-appkit/src/**
+      - crates/tabletist-cli/src/main.rs
+      - .github/workflows/packaging.yml
+      - .github/workflows/release.yml
   push:
     branches: [main]
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, crates/tabletist-cli/**, crates/tabletist-runtime/**, crates/tabletist-access/**, crates/tabletist-db/**, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths:
+      - packaging/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - crates/*/Cargo.toml
+      - crates/*/build.rs
+      - src/main.rs
+      - src/console.rs
+      - src/macos.rs
+      - crates/tabletist-appkit/src/**
+      - crates/tabletist-cli/src/main.rs
+      - .github/workflows/packaging.yml
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# Supersede older runs of the same PR or branch. A manual check runs
+# independently of pushes to the same branch.
+concurrency:
+  group: packaging-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
