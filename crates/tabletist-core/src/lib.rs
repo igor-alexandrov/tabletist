@@ -41,6 +41,7 @@ pub mod known_hosts;
 pub mod labels;
 pub mod managed;
 pub mod model;
+pub mod ownership;
 pub mod password_command;
 pub mod paths;
 pub mod plan_view;
