@@ -559,9 +559,9 @@ fn nothing_is_installed_from_an_archive_whose_checksum_differs() {
     use std::process::Command;
 
     let check = if cfg!(target_os = "macos") {
-        "| shasum -a 256 --check"
+        "shasum -a 256 --check"
     } else {
-        "| sha256sum --check"
+        "sha256sum --check"
     };
     for (page, text) in INSTALLS {
         let steps: Vec<&str> = text
@@ -577,7 +577,12 @@ fn nothing_is_installed_from_an_archive_whose_checksum_differs() {
             .and_then(|rest| rest.split_whitespace().next())
             .unwrap();
         let name = format!("tabletist-cli-vX.Y.Z-{target}");
-        for (case, installs) in [("right", true), ("wrong", false), ("unlisted", false)] {
+        for (case, installs) in [
+            ("right", true),
+            ("wrong", false),
+            ("unlisted", false),
+            ("near miss", false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let at = |name: &str| dir.path().join(name);
             let run = |program: &str, words: &[&str]| {
@@ -616,6 +621,13 @@ fn nothing_is_installed_from_an_archive_whose_checksum_differs() {
             match case {
                 "right" => listed.push_str(&sums(&archive)),
                 "wrong" => listed.push_str(&format!("{}  {archive}\n", "0".repeat(64))),
+                // Listed, there and right, under a name that is this one's
+                // where a dot stands for any character.
+                "near miss" => {
+                    let near = archive.replace('.', "-");
+                    std::fs::write(at(&near), "a third").unwrap();
+                    listed.push_str(&sums(&near));
+                }
                 _ => {}
             }
             std::fs::write(at("checksums.txt"), listed).unwrap();
