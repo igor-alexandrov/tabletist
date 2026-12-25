@@ -374,6 +374,28 @@ results for the rest, or the report says that they do not exist yet.
   standalone mode's systems, so they are unchanged.
 - No desktop string changed, so the translations did not either.
 
+## Review of the pull request
+
+What the review of #506 found, each checked against the code first:
+
+- `exacl` looked up whom each ACL entry names, so `doctor` could ask a
+  directory server. `calcifer-macos-acl` 0.1.0 took its place: the list is
+  read from the open descriptor and no name is looked up (design §3, §8).
+  `tests/graph.rs` keeps `exacl` out.
+- The workload's audit folder on Windows must have a protected DACL.
+- `euid` is compiled for Linux and macOS alone, as `rustix` is. Checked by
+  compiling the runtime for FreeBSD, which failed before.
+- The `macos` job of `release.yml` ran the packed program with the signing
+  keychain open. `cli-macos-check` runs both programs now, with no secret,
+  and `sign` waits for it. The unsigned programs are kept 15 days, so that
+  the signing can be tried again without a build.
+- The install blocks of the guide and of README-CLI went on after a wrong
+  checksum. `tests/skill.rs` runs them with one.
+- `render.sh` escapes its base URL, and `packaging/winget/nested.py` looks
+  for the exact file an installer names.
+- `smoke-macos.sh` asks as a second ordinary user: the runner's own is an
+  administrator, refused earlier and for another reason.
+
 ## Shared files, for the other pairs
 
 | File | Change here | Risk |
