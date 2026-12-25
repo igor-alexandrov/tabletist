@@ -42,7 +42,8 @@ Windows, is refused: it could change the files it is held to.
 
 ## Install
 
-Check the archive against the release's `checksums.txt` first. The app's
+Each block checks the archive against the release's `checksums.txt` and goes
+on only where the two agree, so paste it whole. The app's
 updater never touches `tabletist-cli`, and it has none of its own: install a
 new release over the old one the same way. Profiles, policy, secrets and
 audit logs stay where they are, on an upgrade and when you uninstall.
@@ -52,11 +53,11 @@ audit logs stay where they are, on an upgrade and when you uninstall.
 ```sh
 TAG=vX.Y.Z                           # the release's tag
 TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
-sha256sum --check --ignore-missing checksums.txt
-tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
-sudo install -m 0755 -o root -g root \
-  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
-tabletist-cli --version
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | sha256sum --check &&
+  tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
+  sudo install -m 0755 -o root -g root \
+    "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/ &&
+  tabletist-cli --version
 ```
 
 To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
@@ -66,12 +67,12 @@ To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
 ```sh
 TAG=vX.Y.Z                           # the release's tag
 TARGET=aarch64-apple-darwin          # Apple Silicon; Intel: x86_64-apple-darwin
-grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check
-tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
-sudo mkdir -p /usr/local/bin
-sudo install -m 0755 -o root -g wheel \
-  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
-tabletist-cli --version
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check &&
+  tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz" &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 0755 -o root -g wheel \
+    "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/ &&
+  tabletist-cli --version
 ```
 
 The first start of a copy a browser downloaded asks Apple whether it is
@@ -84,16 +85,19 @@ To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
 In Windows PowerShell, as an administrator:
 
 ```powershell
-$tag = 'vX.Y.Z'                          # the release's tag
-$target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
-$name = "tabletist-cli-$tag-$target"
-$sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
-if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
-Expand-Archive "$name.zip" -DestinationPath .
-$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
-New-Item -ItemType Directory -Force $folder | Out-Null
-Copy-Item "$name\*" $folder -Force
-& "$folder\tabletist-cli.exe" --version
+& {
+    $ErrorActionPreference = 'Stop'
+    $tag = 'vX.Y.Z'                          # the release's tag
+    $target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
+    $name = "tabletist-cli-$tag-$target"
+    $sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
+    if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
+    Expand-Archive "$name.zip" -DestinationPath .
+    $folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    Copy-Item "$name\*" $folder -Force
+    & "$folder\tabletist-cli.exe" --version
+}
 ```
 
 It has a folder of its own under Program Files, where users cannot replace
@@ -101,6 +105,7 @@ it, apart from the app's. To run it as `tabletist-cli`, add that folder to
 the computer's PATH once:
 
 ```powershell
+$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
 $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', "$path;$folder", 'Machine')
 ```
