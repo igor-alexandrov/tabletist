@@ -76,7 +76,8 @@ not skip.
 
 Goal: every trusted file is checked natively on both processors.
 
-1. Manifests: `rustix` for macOS too; `libc` and `exacl` for macOS, each
+1. Manifests: `rustix` for macOS too; `libc` and `exacl` for macOS (now
+   `calcifer-macos-acl`, see "Review of the pull request"), each
    with the comment AGENTS.md asks for. `Cargo.lock` is edited by hand for
    the new entries alone and checked with `--locked`.
 2. `standalone/trust/macos.rs`: the walk, volume rules, `F_GETPATH`
@@ -113,7 +114,7 @@ the CI job has run.
 - Besides its groups, the walk asks at every folder whether the process may
   write it (`faccessat` with `AT_EACCESS`): the kernel lists sixteen groups
   at most, and this counts them all.
-- An audit file's own ACL is not read, since only a path could read it. The
+- An audit file's own ACL is not read (design §3). The
   workload may add an entry to its own log and let someone in; nobody else
   can, and nothing made there starts with one.
 - `tests/standalone_native.rs` runs as the runner's user and starts each
@@ -394,6 +395,7 @@ Accepted in review on 2026-12-25: the required Windows policy (§6),
 `allowed_sids` (§7), and refusing macOS aliases (§2). `exacl` by path (§3)
 is accepted on conditions: administrators' write access to system folders is
 handled by name, and no ACL is read by path where the workload may write.
+The review of the pull request replaced `exacl`: no ACL is read by path now.
 The Windows library (§8) waits for the source review of batch 3, step 1.
 
 Open: **when may the branch be pushed for CI?** Batches 2 and 3 have no native

@@ -1,8 +1,10 @@
 //! The audit log's folder and files on macOS. The workload's own folder is
-//! reached by the trusted walk, so its access control list can be read by
-//! its path; it must let nobody in, so nothing made in it starts with an
+//! reached by the trusted walk, and its access control list, read from its
+//! descriptor, must let nobody in, so nothing made in it starts with an
 //! entry. Below it the workload may change what a path names: its files are
-//! looked at from the folder's descriptor, and no list is read by path.
+//! looked at from the folder's descriptor. Their lists are not read: that
+//! takes a descriptor of the file, and closing one takes away the locks
+//! SQLite holds on it in this process.
 
 use std::ffi::OsStr;
 use std::os::fd::OwnedFd;
@@ -55,7 +57,7 @@ pub(super) fn user_folder(
             "it is on a volume that does not keep owners",
         ));
     }
-    let acl = entries(&trust.real(&logical)).map_err(unread)?;
+    let acl = entries(&opened).map_err(unread)?;
     match problem(&object(&stat, &acl), Role::AuditFolder(uid), trust.owner()) {
         None => Ok((opened, logical)),
         Some(Problem::Owner) => Err(unavailable(&logical, "it is not this user's")),

@@ -65,6 +65,31 @@ pub mod macos {
         pub rights: u32,
     }
 
+    /// The kinds of entry a file's list has, and the flag of one that is
+    /// only for what will be made, as `sys/kauth.h` numbers them.
+    pub const ALLOW: u32 = 1;
+    pub const DENY: u32 = 2;
+    pub const ONLY_INHERIT: u32 = 1 << 8;
+
+    impl Entry {
+        /// An entry from the numbers the system keeps, every right kept: one
+        /// without a name here is refused by [`problem`] where it is
+        /// allowed. `None` for a kind that neither allows nor denies, since
+        /// what it does is not known.
+        pub fn read(kind: u32, flags: u32, rights: u32) -> Option<Self> {
+            let allow = match kind {
+                ALLOW => true,
+                DENY => false,
+                _ => return None,
+            };
+            Some(Self {
+                allow,
+                only_inherit: flags & ONLY_INHERIT != 0,
+                rights,
+            })
+        }
+    }
+
     /// What a backend read of one file or folder.
     #[derive(Debug, Clone, Copy)]
     pub struct Object<'a> {

@@ -5,7 +5,7 @@ use super::{Problem, macos, windows};
 use crate::standalone::sid::{ADMINISTRATORS, SYSTEM, Sid};
 
 mod on_macos {
-    use super::macos::{ADMIN, Entry, Object, Role, problem, right};
+    use super::macos::{ADMIN, ALLOW, DENY, Entry, ONLY_INHERIT, Object, Role, problem, right};
     use super::*;
 
     const WRITING: [u32; 8] = [
@@ -103,6 +103,40 @@ mod on_macos {
         assert!(judged(0, 0, 0o755, &[deny, allow(right::WRITE)], Role::Held).is_some());
         // Where nobody else may even read, what will be made counts too.
         assert!(judged(0, 0, 0o600, &[later], Role::Secret).is_some());
+    }
+
+    /// An entry is read from the system's numbers alone, whoever it is for.
+    #[test]
+    fn an_entry_is_read_from_its_numbers() {
+        // Inherited (0x10), and for files and folders made there (0x60).
+        for flags in [0, 0x10, 0x60] {
+            assert_eq!(
+                Entry::read(ALLOW, flags, right::WRITE),
+                Some(allow(right::WRITE))
+            );
+        }
+        assert_eq!(
+            Entry::read(DENY, ONLY_INHERIT, right::DELETE),
+            Some(Entry {
+                allow: false,
+                only_inherit: true,
+                rights: right::DELETE,
+            })
+        );
+        // An audit entry, an alarm, and kinds nobody has named.
+        for kind in [0, 3, 4, 15] {
+            assert_eq!(Entry::read(kind, 0, right::READ), None, "{kind}");
+        }
+        // A right nobody has named is kept, and so refused: among them the
+        // generic ones (1 << 21 to 1 << 24), which stand for others.
+        for bit in 21..32 {
+            let entry = Entry::read(ALLOW, 0, right::READ | 1 << bit).unwrap();
+            assert_eq!(
+                judged(0, 0, 0o755, &[entry], Role::Held),
+                Some(Problem::Writable),
+                "{bit}"
+            );
+        }
     }
 
     #[test]

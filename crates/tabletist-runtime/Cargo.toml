@@ -40,9 +40,13 @@ rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # A file's access control list, which may let someone write what its mode
-# bits do not. rustix reads none and std neither; this one does, with the
-# `unsafe` on its side.
-exacl = { version = "0.13", default-features = false }
+# bits do not. rustix reads none and std neither; this one does, from an open
+# descriptor and as the system's own numbers, with the `unsafe` on its side.
+# It looks up no name: exacl asks the directory service who each entry is
+# for, which `doctor` must not. One project's own crate, so this version
+# alone, whose source was reviewed: the review is in docs/superpowers/plans/
+# 2026-12-25-standalone-cross-platform.md.
+calcifer-macos-acl = "=0.1.0"
 # macOS's own numbers that rustix does not name: how a folder is opened for
 # searching alone, and a volume's flags. Constants only, no call.
 libc = "0.2"
