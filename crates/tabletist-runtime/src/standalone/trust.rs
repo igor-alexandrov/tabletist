@@ -2,7 +2,7 @@
 //! certificates and password files they name, the SQLite snapshots they
 //! serve, and the administrator's policy. What a trusted file is and why
 //! one is refused are the same on every system, and are here. How each
-//! system is asked is a backend of its own: [`linux`] in this version.
+//! system is asked is a backend of its own: `linux` alone in this version.
 //!
 //! Since only an administrator can write anything on the way, a process
 //! that is not one cannot change a file, or put another in its place,
