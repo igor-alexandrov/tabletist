@@ -28,7 +28,9 @@ if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
 
 # Runs a program that must succeed.
 function Invoke-Program {
-    $program, $words = $args
+    $program = $args[0]
+    # A list, of one too: @words would pass a single word letter by letter.
+    $words = @($args | Select-Object -Skip 1)
     & $program @words
     if ($LASTEXITCODE -ne 0) { throw "$program $words exited $LASTEXITCODE" }
 }
