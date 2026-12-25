@@ -12,6 +12,7 @@
 //! `AUTH`, no `SELECT` of its own): this module signs in itself, through
 //! the same check, so the handshake's words are on the list too.
 
+pub mod bytes;
 pub mod scope;
 
 use std::collections::BTreeSet;
