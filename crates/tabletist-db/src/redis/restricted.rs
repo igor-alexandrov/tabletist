@@ -604,7 +604,10 @@ impl Opening {
     /// it is neither a cluster nor a sentinel.
     async fn sign_in(&self, mut link: Link, database: u32) -> Result<Link> {
         let password = self.secrets.password.as_deref().unwrap_or_default();
-        let user = self.spec.user.trim();
+        // The name exactly as the connection has it, which is what an
+        // approval's target is bound to: trimmed, it would be another
+        // user's than the one that was approved.
+        let user = self.spec.user.as_str();
         let mut hello: Vec<&[u8]> = vec![b"HELLO", b"3"];
         // A user without a password is asked for by name all the same: left
         // out, the server would sign in its `default` one, whose rights are

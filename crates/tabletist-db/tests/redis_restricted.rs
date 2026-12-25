@@ -602,3 +602,38 @@ async fn only_a_programs_reads_reach_the_server() {
     // All but SELECT, which database 0 needs none of.
     assert_eq!(sent.len(), PROGRAM_READS.len() - 1, "{sent:?}");
 }
+
+/// The approval names the user as the connection has it, so that is who
+/// signs in: a name with spaces around it is not trimmed into another
+/// user, nor a blank one into the default.
+#[tokio::test]
+async fn a_user_is_never_trimmed_into_another() {
+    let Some(server) = TestServer::start(&[]) else {
+        return;
+    };
+    least_user(&server, "~*");
+    let with = async |user: &str, password: &str| {
+        let mut spec = spec(&server, 0);
+        spec.user = user.into();
+        Reader::connect(
+            &spec,
+            &secrets(password),
+            &HostKeys::default(),
+            scope(&[b"app:"]),
+            soon(),
+        )
+        .await
+        .err()
+    };
+    assert_eq!(with("reader", PASSWORD).await, None);
+    // The default user takes any password here: a blank name that became
+    // it would sign in.
+    assert_eq!(with("", "").await, None);
+    for user in [" reader", "reader ", "\treader\n", " ", "\n", " default "] {
+        assert_eq!(
+            with(user, PASSWORD).await,
+            Some(ReadError::SignIn),
+            "{user:?}"
+        );
+    }
+}

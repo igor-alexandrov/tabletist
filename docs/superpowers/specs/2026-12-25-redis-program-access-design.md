@@ -216,6 +216,11 @@ TLS settings. Changing any of them ends the grant until it is approved
 again. The browsing settings are not part of it. A certificate file is
 bound by its path, not its contents, as for SQL.
 
+The reader signs in as the user the target names, character for character.
+A name with spaces around it, or of spaces alone, is refused, and never
+becomes another user or the server's `default`. (The window's connection
+trims the name, so such a connection opens there and serves no program.)
+
 `target()` keeps refusing Redis with `TargetError::Redis`, because Ask, the
 library, publications and descriptions all call it. The new `keys_target()`
 answers for Redis alone, and only this grant's code calls it.
