@@ -75,6 +75,12 @@ pub trait SecretStore: Send {
         self.read(account)
     }
     fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError>;
+    /// Writes without asking the person for anything, as
+    /// [`Self::read_quietly`] reads: over an entry that is there and
+    /// unlocked, or not at all.
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.write(account, secret)
+    }
     fn delete(&mut self, account: &str) -> Result<(), SecretError>;
 }
 
@@ -128,6 +134,25 @@ impl NativeStore {
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(error) => Err(quiet_error(&error).unwrap_or_else(|| native_error(error))),
         }
+    }
+
+    /// A write that the keychain is told to ask nothing for, as
+    /// [`Self::read_asking_nothing`] reads.
+    #[cfg(target_os = "macos")]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        let entry = self.entry(account)?;
+        let _quiet =
+            SecKeychain::disable_user_interaction().map_err(|_| SecretError::Unavailable)?;
+        entry
+            .set_password(secret)
+            .map_err(|error| quiet_error(&error).unwrap_or_else(|| native_error(error)))
+    }
+
+    /// Elsewhere the write asks nothing as it is, or was looked into first.
+    #[cfg(not(target_os = "macos"))]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.write(account, secret)
     }
 
     /// Elsewhere the read asks nothing as it is, or was looked into first.
@@ -186,6 +211,18 @@ impl SecretStore for NativeStore {
         self.entry(account)?
             .set_password(secret)
             .map_err(native_error)
+    }
+
+    /// On Linux an entry that is locked, or not found, is not written: the
+    /// Secret Service would ask to unlock its collection.
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        #[cfg(target_os = "linux")]
+        match linux_item(account)? {
+            Item::Unlocked => {}
+            Item::Locked => return Err(SecretError::Locked),
+            Item::Missing => return Err(SecretError::Unavailable),
+        }
+        self.write_asking_nothing(account, secret)
     }
 
     fn delete(&mut self, account: &str) -> Result<(), SecretError> {
@@ -337,6 +374,13 @@ impl Keyring {
     pub fn write(&self, account: &str, secret: SecretString) -> Pending<()> {
         let account = account.to_owned();
         self.run(move |store| store.write(&account, &secret.0))
+    }
+
+    /// [`SecretStore::write_quietly`]: a write nobody at the screen asked
+    /// for.
+    pub fn write_quietly(&self, account: &str, secret: SecretString) -> Pending<()> {
+        let account = account.to_owned();
+        self.run(move |store| store.write_quietly(&account, &secret.0))
     }
 
     pub fn delete(&self, account: &str) -> Pending<()> {

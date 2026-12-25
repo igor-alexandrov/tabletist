@@ -705,6 +705,7 @@ fn the_record_on_disk_with_its_anchor_in_a_memory_keyring() {
         .unwrap();
     let mut anchor = store::KeyringAnchor {
         keyring: crate::secrets::Keyring::memory(),
+        asking: store::Asking::Person,
         account: crate::secrets::approvals_account(dir.path()),
         runtime: runtime.handle().clone(),
     };
@@ -889,4 +890,89 @@ fn the_ask_switch_holds_the_target_it_was_turned_on_for() {
     };
     assert!(off.lowers());
     assert!(record.lowered(&[off]).ask.is_empty());
+}
+
+/// A keyring locked until someone unlocks it, which counts how often it
+/// asked them to.
+struct Asks {
+    locked: bool,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    kept: crate::secrets::MemoryStore,
+}
+
+impl Asks {
+    fn ask(&self) -> Result<(), SecretError> {
+        if self.locked {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Err(SecretError::Locked);
+        }
+        Ok(())
+    }
+
+    fn quiet(&self) -> Result<(), SecretError> {
+        match self.locked {
+            true => Err(SecretError::Locked),
+            false => Ok(()),
+        }
+    }
+}
+
+impl crate::secrets::SecretStore for Asks {
+    fn read(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        self.ask()?;
+        self.kept.read(account)
+    }
+
+    fn read_quietly(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        self.quiet()?;
+        self.kept.read(account)
+    }
+
+    fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.ask()?;
+        self.kept.write(account, secret)
+    }
+
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.quiet()?;
+        self.kept.write(account, secret)
+    }
+
+    fn delete(&mut self, account: &str) -> Result<(), SecretError> {
+        self.kept.delete(account)
+    }
+}
+
+#[test]
+fn a_locked_keyring_is_asked_for_the_person_and_never_for_nobody() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let asked = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let anchor = |asking| store::KeyringAnchor {
+        keyring: crate::secrets::Keyring::start(Asks {
+            locked: true,
+            asked: asked.clone(),
+            kept: crate::secrets::MemoryStore::default(),
+        }),
+        asking,
+        account: crate::secrets::approvals_account(dir.path()),
+        runtime: runtime.handle().clone(),
+    };
+    let mut file = store::DiskRecord {
+        path: dir.path().join("approvals.json"),
+    };
+    let mut quiet = anchor(store::Asking::Nobody);
+    assert_eq!(store::load(&mut quiet, &mut file).why, Some(Why::NoKeyring));
+    assert!(AnchorStore::write(&mut quiet, "x").is_err());
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    let mut person = anchor(store::Asking::Person);
+    assert_eq!(
+        store::load(&mut person, &mut file).why,
+        Some(Why::NoKeyring)
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
