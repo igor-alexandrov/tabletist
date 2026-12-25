@@ -159,6 +159,16 @@ The Linux binaries are built on Ubuntu 24.04 and need glibc 2.39 or newer
 (Ubuntu 24.04, Debian 13, Fedora 40 or later). On an older system,
 [build from source](/build-from-source/).
 
+### The command line alone, for servers
+
+`tabletist-cli-v<version>-x86_64-unknown-linux-gnu.tar.gz`, and the
+`aarch64` one, hold `tabletist-cli`: the read-only command line without
+the app, for a server or CI runner with no desktop, which reads what an
+administrator provisions in a profile. It needs no GUI library, has no
+updater, and is installed beside the app or alone: see the
+[standalone command line](/standalone-command-line/#install).
+The app's updater never takes it for the app's archive.
+
 ## Next
 
 [Open Tabletist and make your first connection](/getting-started/).

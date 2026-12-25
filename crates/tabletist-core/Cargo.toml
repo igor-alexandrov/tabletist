@@ -52,6 +52,13 @@ tabletist-db = { path = "../tabletist-db" }
 # connections through. The backend runs it, and is its gateway to the
 # databases (src/backend/agents.rs).
 tabletist-access = { path = "../tabletist-access" }
+# What restricted access runs on without the desktop, shared with the
+# standalone command line: the read session's cancels, the publication
+# checks and the administrator's policy. No interface of its own.
+tabletist-runtime = { path = "../tabletist-runtime" }
+# The command line's commands, front end and formats, shared with the
+# standalone tabletist-cli; core asks the running app for it.
+tabletist-cli = { path = "../tabletist-cli" }
 # The deprecated MCP adapter over that service. Only the listener names it
 # (src/backend/agents/listen.rs, which `tests/interface.rs` holds to).
 tabletist-mcp = { path = "../tabletist-mcp" }

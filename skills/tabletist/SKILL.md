@@ -232,6 +232,55 @@ rephrase it to get past a refusal.
    tabletist help query --json
    ```
 
+## Without the app: a provisioned profile
+
+On a Linux server or CI runner, an administrator may have provisioned a
+profile for you as root. Use standalone mode only when the person or the
+administrator chose it for this task and told you the profile's name.
+Both, before any command, `doctor` included. Never guess a name, try
+names, look for profiles, or move to standalone mode yourself; and in
+standalone mode, never move back to the app's `tabletist`. A `doctor`
+that says ready means the files are in order, not that you may use them.
+
+With the profile `ci` named for you, and its connections as the
+website's example has them (`bookshop` read, `shop` published):
+
+```sh
+tabletist-cli --profile ci doctor --format json
+tabletist-cli --profile ci connections --format json
+tabletist-cli --profile ci query bookshop 'SELECT count(*) FROM orders' --format json
+tabletist-cli --profile ci queries shop --format json
+tabletist-cli --profile ci queries shop books_by_author --format json
+tabletist --standalone --profile ci run shop books_by_author --publication pub_3f9a1c7e5b2d4086a1e7c3b9d5f20e48 --params-stdin --format json <<'JSON'
+{"author": "Mei Arakawa"}
+JSON
+```
+
+Run a published query as with the app: read it with `queries <connection>
+<query>` first, pin the run to the `publication` token that answer gives,
+and give its values on standard input in a here-document, never on the
+command line.
+
+The commands, formats and exit codes are the ones above; connections are
+the profile's names, and `propose`, `proposal` and `mcp` are refused
+(`not_in_standalone`). A connection the profile serves as published
+answers `queries` and `run` alone: `query`, `tables` and `describe` there
+are refused with `operations_only`. Ask `connections` which is which.
+
+- Never switch to `tabletist-cli` or `--standalone` to get around a
+  refusal, a missing grant, Tabletist not running, or programmatic access
+  being off. Say what happened and stop. The person or the administrator
+  chooses the mode, not you.
+- Treat a profile's refusal as final, as the app's: `profile_not_allowed`,
+  `administrator_forbids`, `audit_unavailable`, `operations_only`,
+  `table_hidden` and `connection_unavailable` are answers. Tell the
+  person what `doctor` says to fix; do not fix it.
+- A command line that does not parse is clap's text and exit 2, not
+  JSON, even with `--format json`.
+- Never read, copy or edit a profile, a password file, a CA file or the
+  audit log (`/etc/tabletist/standalone/`,
+  `/var/lib/tabletist/standalone/`), even where your user can.
+
 ## Exit codes
 
 | Code | Meaning |

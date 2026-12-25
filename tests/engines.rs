@@ -23,6 +23,8 @@ fn sources() -> Vec<(String, String)> {
         "crates/tabletist-core/src",
         "crates/tabletist-db/src",
         "crates/tabletist-mcp/src",
+        "crates/tabletist-runtime/src",
+        "crates/tabletist-cli/src",
     ] {
         let before = paths.len();
         walk(&root.join(dir), &mut paths);

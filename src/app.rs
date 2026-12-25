@@ -3,6 +3,8 @@
 use crate::backend::attach::AttachTo;
 use crate::backend::{Backend, SessionId};
 use crate::connections::SavedConnections;
+// How an administrator's policy lowers what agents may do.
+use crate::managed::Floor as _;
 use std::collections::HashMap;
 
 use tabletist_db::{
@@ -8530,7 +8532,7 @@ impl App {
             // or a program of theirs did, and is not told of each.
             let told = match session.transport {
                 tabletist_access::Transport::Mcp => true,
-                tabletist_access::Transport::Cli => false,
+                tabletist_access::Transport::Cli | tabletist_access::Transport::Standalone => false,
             };
             if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));

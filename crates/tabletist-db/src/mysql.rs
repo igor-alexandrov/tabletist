@@ -1074,11 +1074,13 @@ impl Conn {
         secrets: &Secrets,
         via: Option<u16>,
         access: Access,
+        ca: Option<&crate::tls::CaCertificates>,
     ) -> Result<Self> {
         if spec.user.trim().is_empty() {
             return Err(Error::InvalidSpec("enter a user name".into()));
         }
-        if let Some(path) = &spec.ca_file
+        if ca.is_none()
+            && let Some(path) = &spec.ca_file
             && !path.is_file()
         {
             return Err(Error::Tls(format!("could not read {}", path.display())));
@@ -1100,7 +1102,7 @@ impl Conn {
             ));
         }
         let builder = builder(spec, secrets, via);
-        let with_tls: Opts = with_tls(builder.clone(), spec, via)?.into();
+        let with_tls: Opts = with_tls(builder.clone(), spec, via, ca)?.into();
         let target = Target::of(spec);
         let (mut conn, opts) =
             match tokio::time::timeout(CONNECT_TIMEOUT, sign_in(with_tls.clone(), &target)).await {
@@ -3193,13 +3195,26 @@ pub(crate) fn with_tls(
     builder: OptsBuilder,
     spec: &ConnectSpec,
     via: Option<u16>,
+    ca: Option<&crate::tls::CaCertificates>,
 ) -> Result<OptsBuilder> {
-    let ssl = ssl_opts(spec.tls, spec.ca_file.as_deref())?.map(|ssl| match via {
+    let ssl = match ca {
+        Some(ca) => Some(pinned_ssl_opts(ca)),
+        None => ssl_opts(spec.tls, spec.ca_file.as_deref())?,
+    };
+    let ssl = ssl.map(|ssl| match via {
         Some(_) => ssl.with_danger_tls_hostname_override(Some(spec.host.clone())),
         None => ssl,
     });
     let encrypted = ssl.is_some();
     Ok(builder.ssl_opts(ssl).enable_cleartext_plugin(encrypted))
+}
+
+/// `verify-full` against `ca` alone: its certificates as DER, as the
+/// system's are given, and mysql_async's bundled list off. No path is read.
+pub(crate) fn pinned_ssl_opts(ca: &crate::tls::CaCertificates) -> SslOpts {
+    SslOpts::default()
+        .with_root_certs(ca.der().map(|der| der.to_vec().into()).collect())
+        .with_disable_built_in_roots(true)
 }
 
 /// `mysql_async` TLS options for our mode (`None` means no TLS).
@@ -3928,7 +3943,7 @@ mod tests {
         let (mut spec, secrets) =
             ConnectSpec::from_url("mysql://me@127.0.0.1:1/app?ssl-mode=REQUIRED").unwrap();
         spec.ca_file = Some(ca);
-        match Conn::connect(&spec, &secrets, None, Access::ReadOnly).await {
+        match Conn::connect(&spec, &secrets, None, Access::ReadOnly, None).await {
             Err(Error::Tls(message)) => assert!(message.contains("verify-full"), "{message}"),
             other => panic!("{:?}", other.map(|_| ())),
         }
@@ -4077,7 +4092,9 @@ mod tests {
     pub(super) async fn session_as(url: &str, access: Access) -> Conn {
         let (mut spec, secrets) = ConnectSpec::from_url(url).unwrap();
         spec.tls = TlsMode::Disable;
-        Conn::connect(&spec, &secrets, None, access).await.unwrap()
+        Conn::connect(&spec, &secrets, None, access, None)
+            .await
+            .unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4340,7 +4357,7 @@ mod tests {
                 });
             }
         });
-        let conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly)
+        let conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly, None)
             .await
             .unwrap();
         (conn, came)
@@ -4606,9 +4623,15 @@ mod tests {
         spec.tls = TlsMode::Disable;
         // A tunnel that lets every sign-in on.
         let (tunnel, _) = refusing(&url, TOO_MANY_USER_CONNECTIONS, Arc::default()).await;
-        let session = Conn::connect(&spec, &secrets, Some(tunnel.tcp_port()), Access::ReadOnly)
-            .await
-            .unwrap();
+        let session = Conn::connect(
+            &spec,
+            &secrets,
+            Some(tunnel.tcp_port()),
+            Access::ReadOnly,
+            None,
+        )
+        .await
+        .unwrap();
         spare_id(&session).await;
         let kept: Vec<(Spare, Target)> = all_spares()
             .into_iter()
@@ -4868,16 +4891,21 @@ mod tests {
         // A CA file, so the options are built without the system's
         // certificates, which a machine may not have.
         spec.ca_file = Some("/ca.pem".into());
-        let opts: Opts = with_tls(builder(&spec, &secrets, Some(40002)), &spec, Some(40002))
-            .unwrap()
-            .into();
+        let opts: Opts = with_tls(
+            builder(&spec, &secrets, Some(40002)),
+            &spec,
+            Some(40002),
+            None,
+        )
+        .unwrap()
+        .into();
         assert_eq!(opts.ip_or_hostname(), "127.0.0.1");
         assert_eq!(opts.tcp_port(), 40002);
         assert_eq!(
             opts.ssl_opts().and_then(|ssl| ssl.tls_hostname_override()),
             Some("db.example.com")
         );
-        let direct: Opts = with_tls(builder(&spec, &secrets, None), &spec, None)
+        let direct: Opts = with_tls(builder(&spec, &secrets, None), &spec, None, None)
             .unwrap()
             .into();
         assert_eq!(direct.ip_or_hostname(), "db.example.com");
@@ -4904,7 +4932,7 @@ mod tests {
         ] {
             spec.tls = mode;
             for via in [None, Some(40002)] {
-                let opts: Opts = with_tls(builder(&spec, &secrets, via), &spec, via)
+                let opts: Opts = with_tls(builder(&spec, &secrets, via), &spec, via, None)
                     .unwrap()
                     .into();
                 assert_eq!(
@@ -5069,7 +5097,9 @@ mod tests {
                 }
             }
         });
-        let conn = Conn::connect(&spec, &secrets, None, access).await.unwrap();
+        let conn = Conn::connect(&spec, &secrets, None, access, None)
+            .await
+            .unwrap();
         (conn, asked)
     }
 

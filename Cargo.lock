@@ -6868,6 +6868,7 @@ dependencies = [
  "serde_json",
  "skrifa 0.44.0",
  "tabletist-access",
+ "tabletist-cli",
  "tabletist-core",
  "tabletist-db",
  "tabletist-menubar",
@@ -6903,6 +6904,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabletist-cli"
+version = "2026.12.1"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "serde_json",
+ "tabletist-access",
+ "tabletist-db",
+ "tabletist-runtime",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "unicode-width",
+]
+
+[[package]]
 name = "tabletist-core"
 version = "2026.12.1"
 dependencies = [
@@ -6931,8 +6948,10 @@ dependencies = [
  "skrifa 0.44.0",
  "tabletist-access",
  "tabletist-appkit",
+ "tabletist-cli",
  "tabletist-db",
  "tabletist-mcp",
+ "tabletist-runtime",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -7008,6 +7027,23 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+]
+
+[[package]]
+name = "tabletist-runtime"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tabletist-access",
+ "tabletist-db",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
 ]
 
 [[package]]

@@ -625,20 +625,23 @@ impl Conn {
         Ok(sent)
     }
 
-    /// Connects to the spec's server, or through a tunnel's local port `via`.
+    /// Connects to the spec's server, or through a tunnel's local port `via`;
+    /// with `ca`, `verify-full` against those roots alone.
     pub async fn connect(
         spec: &ConnectSpec,
         secrets: &Secrets,
         via: Option<u16>,
         access: Access,
+        ca: Option<&crate::tls::CaCertificates>,
     ) -> Result<Self> {
         if spec.user.trim().is_empty() {
             return Err(Error::InvalidSpec("enter a user name".into()));
         }
-        let tls = MakeRustlsConnect::new(crate::tls::client_config(
-            spec.tls,
-            spec.ca_file.as_deref(),
-        )?);
+        let tls = MakeRustlsConnect::new(match ca {
+            // `verify-full` against the caller's roots alone.
+            Some(ca) => ca.verify_full()?,
+            None => crate::tls::client_config(spec.tls, spec.ca_file.as_deref())?,
+        });
         let config = config(spec, secrets, via);
         Self::open(config, tls, database_name(spec), access).await
     }
@@ -1970,7 +1973,7 @@ mod tests {
             ConnectSpec::from_url(&format!("postgres://me@127.0.0.1:{main_port}/app_pool"))
                 .unwrap();
         spec.tls = crate::TlsMode::Prefer;
-        let mut conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly)
+        let mut conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly, None)
             .await
             .unwrap();
         spec.port = port;
@@ -2065,7 +2068,7 @@ mod tests {
     pub(super) async fn session(url: &str) -> Conn {
         let (mut spec, secrets) = ConnectSpec::from_url(url).unwrap();
         spec.tls = crate::TlsMode::Disable;
-        Conn::connect(&spec, &secrets, None, Access::ReadOnly)
+        Conn::connect(&spec, &secrets, None, Access::ReadOnly, None)
             .await
             .unwrap()
     }
@@ -2210,7 +2213,9 @@ mod tests {
                 }
             }
         });
-        let conn = Conn::connect(&spec, &secrets, None, access).await.unwrap();
+        let conn = Conn::connect(&spec, &secrets, None, access, None)
+            .await
+            .unwrap();
         (conn, Trips(trips))
     }
 
@@ -3647,7 +3652,7 @@ mod tests {
         let (mut spec, secrets) =
             ConnectSpec::from_url(&format!("postgres://me@127.0.0.1:{port}/app")).unwrap();
         spec.tls = crate::TlsMode::Prefer;
-        let conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly)
+        let conn = Conn::connect(&spec, &secrets, None, Access::ReadOnly, None)
             .await
             .unwrap();
         assert!(!conn.encrypted);

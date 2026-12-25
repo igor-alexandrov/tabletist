@@ -44,58 +44,9 @@ pub enum PasswordMode {
     Command,
 }
 
-/// What agents may do on a connection, through the MCP server. In the
-/// order of what it lets them do, the least first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentAccess {
-    /// Agents do not see the connection at all.
-    #[default]
-    Off,
-    /// Programs may list, inspect and run the queries the person published
-    /// on it, and nothing else: no statement of their own, no schema.
-    /// Command lines of protocol revision 3 only; MCP never sees it.
-    Published,
-    /// Agents may read it, in read-only transactions, and run its
-    /// published queries.
-    Read,
-}
-
-impl AgentAccess {
-    /// The word a file keeps it as.
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Published => "published",
-            Self::Read => "read",
-        }
-    }
-
-    /// Whether this lets programs do more than `other`. The ordering is
-    /// kept here, beside [`crate::approvals`] and [`crate::managed`]:
-    /// elsewhere a level is matched, never compared
-    /// (`tests/agent_access.rs`).
-    pub fn above(self, other: Self) -> bool {
-        self > other
-    }
-
-    /// Whether agents get the connection's SQL, schemas and discovery:
-    /// Read only, never Published.
-    pub fn reads(self) -> bool {
-        match self {
-            Self::Read => true,
-            Self::Off | Self::Published => false,
-        }
-    }
-
-    /// Whether programs may run its published queries: Published and Read.
-    pub fn offers(self) -> bool {
-        match self {
-            Self::Published | Self::Read => true,
-            Self::Off => false,
-        }
-    }
-}
+// What agents may do on a connection, and its ordering: shared with the
+// standalone command line.
+pub use tabletist_runtime::access::AgentAccess;
 
 /// A connection's settings for agents. A connection that was never given
 /// any is Off, with the limits every connection starts with.
@@ -120,12 +71,7 @@ pub struct Agents {
     pub proposals: Option<crate::proposals::Proposals>,
 }
 
-/// The most rows an agent's answer may be given: half of what the SQL
-/// editor may keep.
-pub const MAX_AGENT_ROWS: u32 = 5_000;
-
-/// The longest an agent's statement may be given to run.
-pub const MAX_AGENT_TIMEOUT_SECS: u32 = 60;
+pub use tabletist_runtime::access::{MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS};
 
 impl Default for Agents {
     fn default() -> Self {

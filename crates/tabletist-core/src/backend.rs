@@ -14,6 +14,9 @@ use tabletist_db::{
     StopFlag, Structure, TableOrigin, WriteOutcome,
 };
 use tokio::sync::mpsc as tokio_mpsc;
+// How a statement is cancelled again and again until it ends: shared with
+// the standalone gateway.
+use tabletist_runtime::session::{CANCEL_AGAIN, longer, send_cancel};
 
 use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
@@ -4492,19 +4495,6 @@ fn broken_by(result: &Result<ScriptOutcome, Error>) -> Option<Error> {
     result.as_ref().ok()?.broken.clone()
 }
 
-/// How long to wait after the first cancel before sending another. Each
-/// wait after that is twice as long, up to `CANCEL_AGAIN_MAX`.
-const CANCEL_AGAIN: Duration = Duration::from_millis(500);
-const CANCEL_AGAIN_MAX: Duration = Duration::from_secs(5);
-
-/// One cancel of a session, whatever comes of it.
-fn send_cancel(cancel: &CancelHandle) -> impl Future<Output = ()> + Send + 'static + use<> {
-    let cancel = cancel.clone();
-    async move {
-        let _ = cancel.cancel().await;
-    }
-}
-
 /// The longest a cheap read runs on after its Cancel before it takes one.
 const MAX_GRACE: Duration = Duration::from_secs(2);
 
@@ -4650,11 +4640,6 @@ async fn keep_sending<C>(
         tokio::time::sleep(pause).await;
         pause = longer(pause);
     }
-}
-
-/// The wait that follows a wait of `pause` between two cancels.
-fn longer(pause: Duration) -> Duration {
-    (pause * 2).min(CANCEL_AGAIN_MAX)
 }
 
 /// A running script's timeout. The script is never dropped: once the time

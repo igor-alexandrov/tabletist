@@ -1,0 +1,12 @@
+# refused: verify-full
+version = 1
+allowed_uids = [1000]
+
+[connections.db]
+access = "read"
+engine = "postgres"
+host = "db.example.com"
+database = "d"
+user = "u"
+tls = "verify-ca"
+ca_file = "/etc/ca.pem"

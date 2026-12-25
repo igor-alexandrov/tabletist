@@ -232,25 +232,9 @@ pub fn same_key(given: &str, key: &str) -> bool {
             == 0
 }
 
-/// The name of a session's project: the last part of the directory the
-/// agent started in, without control characters, at most 64 characters.
-pub fn project(cwd: &str) -> Option<String> {
-    let last = std::path::Path::new(cwd).file_name()?.to_string_lossy();
-    // Nothing that moves the cursor, turns the line around or cannot be
-    // seen, as an agent's own name (`tabletist_access`'s `label`).
-    let unseen = |c: char| {
-        c.is_control()
-            || matches!(
-                c,
-                '\u{200B}'..='\u{200F}'
-                    | '\u{2028}'..='\u{202E}'
-                    | '\u{2060}'..='\u{2069}'
-                    | '\u{FEFF}'
-            )
-    };
-    let name: String = last.chars().filter(|c| !unseen(*c)).take(64).collect();
-    (!name.is_empty()).then_some(name)
-}
+/// The name of a session's project: shared with the standalone command
+/// line, which labels its audit entries the same way.
+pub use tabletist_access::project;
 
 /// Reads one line of at most `max` bytes, a byte at a time: nothing past
 /// its end is taken from `from`, which then carries the session. `None` at

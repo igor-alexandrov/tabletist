@@ -509,6 +509,13 @@ async fn columns_that_changed_pause_the_query() {
     let said = refused(ask(&shop, &run_of(&monthly, "2026-12-01"), 3).await);
     assert_eq!(said.code, code::OPERATIONS_PAUSED);
     assert!(said.message.contains("columns changed"));
+    // The app's words, which send a person to publish it again in the app;
+    // standalone mode says its own (tabletist-cli's `standalone_words`).
+    assert_eq!(
+        said.message,
+        "The result's columns changed since monthly_revenue was published: it is paused until \
+         it is published again in Tabletist."
+    );
 }
 
 #[tokio::test]
@@ -550,6 +557,11 @@ async fn what_is_hidden_or_masked_holds_for_a_publication_too() {
     shop.guard_offered(SHOP, sources);
     let said = refused(ask(&shop, &run, 3).await);
     assert_eq!(said.code, code::OPERATIONS_PAUSED, "{}", said.message);
+    assert!(
+        said.message.ends_with("published again."),
+        "{}",
+        said.message
+    );
 }
 
 #[tokio::test]

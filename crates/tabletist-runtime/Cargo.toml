@@ -1,0 +1,49 @@
+[package]
+name = "tabletist-runtime"
+version = "0.1.0"
+description = "What runs Tabletist's restricted access without the desktop: the read session, the publication checks and the administrator's policy"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The publication a check reads (`Approved`, its contract's types).
+tabletist-access = { path = "../tabletist-access" }
+# The connection a read session cancels, the statement checks, the specs a
+# policy rule matches.
+tabletist-db = { path = "../tabletist-db" }
+# The read session's timers and the cancels it sends as tasks. The
+# features tabletist-access builds already.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+# `CancellationToken`: a call's stop and a revocation.
+tokio-util = "0.7"
+# The administrator's policy is TOML, read into its own types. The version
+# and the features tabletist-core builds: nothing new.
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
+# Why the policy could not be read, to the logger of whoever runs it.
+log = "0.4"
+# A publication's token: SHA-256 of what it binds. The version and features
+# tabletist-core builds.
+sha2 = { version = "0.11", default-features = false }
+# The canonical form of what a publication's token binds.
+serde_json = "1"
+
+# The standalone command line's trusted files are walked with descriptors:
+# each folder opened without following a link, its owner and mode read from
+# the open descriptor. Linux only in this phase; the version in the tree.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[features]
+# The trust walk under a folder and owner a test chooses
+# (`Trust::under`): only the dev-dependencies turn it on, never a release.
+testing = []
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+# A folder of its own for each test's files.
+tempfile = "3"

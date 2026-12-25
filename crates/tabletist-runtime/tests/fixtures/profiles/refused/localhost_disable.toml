@@ -1,0 +1,11 @@
+# refused: 127.0.0.1 or ::1
+version = 1
+allowed_uids = [1000]
+
+[connections.db]
+access = "read"
+engine = "postgres"
+host = "localhost"
+database = "d"
+user = "u"
+tls = "disable"

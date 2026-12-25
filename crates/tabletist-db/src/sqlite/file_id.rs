@@ -97,6 +97,12 @@ impl OpenedFile {
         FileId::of(&self.path).is_some_and(|now| now == self.id) && moved(connection) == Some(false)
     }
 
+    /// The device and inode of the file, on Unix.
+    #[cfg(unix)]
+    pub(crate) fn device_and_inode(&self) -> (u64, u64) {
+        (self.id.device, self.id.inode)
+    }
+
     /// Whether `other` is the same file at the same path.
     pub(crate) fn same(&self, other: &Self) -> bool {
         self == other

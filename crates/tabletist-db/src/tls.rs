@@ -115,23 +115,9 @@ fn roots(ca_file: Option<&Path>) -> Result<Arc<rustls::RootCertStore>> {
             let bytes = std::fs::read(path).map_err(|error| {
                 Error::Tls(format!("could not read {}: {error}", path.display()))
             })?;
-            for certificate in CertificateDer::pem_slice_iter(&bytes) {
-                let certificate = certificate.map_err(tls_error)?;
+            let certificates = certificates_of(&bytes, &path.display().to_string())?;
+            for certificate in certificates {
                 roots.add(certificate).map_err(tls_error)?;
-            }
-            if roots.is_empty() && !bytes.is_empty() {
-                roots.add(CertificateDer::from(bytes)).map_err(|_| {
-                    Error::Tls(format!(
-                        "{} holds no PEM or DER certificate",
-                        path.display()
-                    ))
-                })?;
-            }
-            if roots.is_empty() {
-                return Err(Error::Tls(format!(
-                    "{} holds no certificates",
-                    path.display()
-                )));
             }
         }
         None => {
@@ -139,6 +125,68 @@ fn roots(ca_file: Option<&Path>) -> Result<Arc<rustls::RootCertStore>> {
         }
     }
     Ok(Arc::new(roots))
+}
+
+/// The certificates `bytes` hold, PEM or one DER certificate, each one a
+/// root rustls takes; `named` says where they came from in an error.
+fn certificates_of(bytes: &[u8], named: &str) -> Result<Vec<CertificateDer<'static>>> {
+    let mut check = rustls::RootCertStore::empty();
+    let mut certificates = Vec::new();
+    for certificate in CertificateDer::pem_slice_iter(bytes) {
+        let certificate = certificate.map_err(tls_error)?;
+        check.add(certificate.clone()).map_err(tls_error)?;
+        certificates.push(certificate);
+    }
+    if certificates.is_empty() && !bytes.is_empty() {
+        let certificate = CertificateDer::from(bytes.to_vec());
+        check
+            .add(certificate.clone())
+            .map_err(|_| Error::Tls(format!("{named} holds no PEM or DER certificate")))?;
+        certificates.push(certificate);
+    }
+    if certificates.is_empty() {
+        return Err(Error::Tls(format!("{named} holds no certificates")));
+    }
+    Ok(certificates)
+}
+
+/// The certificates of a CA the caller has read and checked itself, to be
+/// the only roots a `verify-full` connection trusts: no driver reads a
+/// path again, and neither the system's certificates nor a driver's own
+/// bundled list is trusted beside them ([`crate::Connection::connect_pinned`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct CaCertificates(Vec<CertificateDer<'static>>);
+
+impl CaCertificates {
+    /// The certificates in `bytes`, PEM or one DER certificate; an error
+    /// where they hold none rustls can trust as a root.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        certificates_of(bytes, "the CA file").map(Self)
+    }
+
+    /// Each certificate, DER.
+    pub(crate) fn der(&self) -> impl Iterator<Item = &[u8]> {
+        self.0.iter().map(|certificate| certificate.as_ref())
+    }
+
+    /// rustls's configuration for `verify-full` against these roots alone.
+    pub(crate) fn verify_full(&self) -> Result<rustls::ClientConfig> {
+        let mut roots = rustls::RootCertStore::empty();
+        for certificate in &self.0 {
+            roots.add(certificate.clone()).map_err(tls_error)?;
+        }
+        Ok(rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(tls_error)?
+            .with_root_certificates(Arc::new(roots))
+            .with_no_client_auth())
+    }
+}
+
+impl std::fmt::Debug for CaCertificates {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CaCertificates({} certificates)", self.0.len())
+    }
 }
 
 /// Why a check against the system's certificates cannot be made.
@@ -376,6 +424,31 @@ mod tests {
         std::fs::write(&ca, include_bytes!("../tests/tls/ca.der")).unwrap();
         assert!(client_config(TlsMode::VerifyCa, Some(&ca)).is_ok());
         assert!(client_config(TlsMode::VerifyFull, Some(&ca)).is_ok());
+    }
+
+    #[test]
+    fn pinned_certificates_are_read_from_bytes_and_trusted_alone() {
+        let pem = include_bytes!("../tests/tls/ca.pem");
+        let der = include_bytes!("../tests/tls/ca.der");
+        let from_pem = CaCertificates::from_bytes(pem).unwrap();
+        let from_der = CaCertificates::from_bytes(der).unwrap();
+        assert_eq!(from_pem, from_der, "the same CA, either way");
+        assert_eq!(from_pem.der().count(), 1);
+        assert!(from_pem.verify_full().is_ok());
+        assert_eq!(format!("{from_pem:?}"), "CaCertificates(1 certificates)");
+        for bad in [
+            &b""[..],
+            b"not a certificate",
+            b"-----BEGIN CERTIFICATE-----\nAA==\n",
+        ] {
+            assert!(CaCertificates::from_bytes(bad).is_err(), "{bad:?}");
+        }
+        // mysql_async is given those certificates and nothing of its own.
+        let ssl = crate::mysql::pinned_ssl_opts(&from_pem);
+        assert_eq!(ssl.root_certs().len(), 1);
+        assert!(ssl.disable_built_in_roots());
+        assert!(!ssl.accept_invalid_certs());
+        assert!(!ssl.skip_domain_validation());
     }
 
     #[test]

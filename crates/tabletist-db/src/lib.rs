@@ -44,6 +44,7 @@ pub mod ssh_config;
 pub mod stepping;
 mod stream;
 mod tls;
+pub use tls::CaCertificates;
 mod value;
 mod write;
 
@@ -128,6 +129,7 @@ impl Inner {
         secrets: &Secrets,
         via: Option<u16>,
         access: Access,
+        ca: Option<&tls::CaCertificates>,
     ) -> Result<Self> {
         match spec.driver {
             Driver::Sqlite => {
@@ -138,10 +140,10 @@ impl Inner {
                 Ok(Self::Sqlite(sqlite::Conn::open(path, access).await?))
             }
             Driver::Postgres => Ok(Self::Postgres(Box::new(
-                pg::Conn::connect(spec, secrets, via, access).await?,
+                pg::Conn::connect(spec, secrets, via, access, ca).await?,
             ))),
             Driver::MySql => Ok(Self::MySql(Box::new(
-                mysql::Conn::connect(spec, secrets, via, access).await?,
+                mysql::Conn::connect(spec, secrets, via, access, ca).await?,
             ))),
             Driver::BigQuery => Ok(Self::BigQuery(Box::new(
                 bigquery::Conn::connect(spec, access).await?,
@@ -193,14 +195,14 @@ impl Connection {
         };
         let Some(ssh) = ssh else {
             return Ok(Self {
-                inner: Inner::connect(spec, secrets, None, access).await?,
+                inner: Inner::connect(spec, secrets, None, access, None).await?,
                 access,
                 tunnel: None,
                 _tunnels: Vec::new(),
             });
         };
         let tunnel = ssh::Tunnel::open(ssh, &spec.host, spec.port, secrets, host_keys).await?;
-        match Inner::connect(spec, secrets, Some(tunnel.port), access).await {
+        match Inner::connect(spec, secrets, Some(tunnel.port), access, None).await {
             Ok(inner) => Ok(Self {
                 inner,
                 access,
@@ -209,6 +211,38 @@ impl Connection {
             }),
             Err(error) => Err(tunnel.forward_error().unwrap_or(error)),
         }
+    }
+
+    /// A read-only connection to a PostgreSQL or MySQL server that checks
+    /// its chain and its name against `ca` alone (`verify-full`): the
+    /// caller read and checked those certificates, so no path is read again
+    /// and neither the system's roots nor a driver's bundled ones count.
+    /// The spec must say `verify-full`, name no CA file and no SSH tunnel.
+    pub async fn connect_pinned(
+        spec: &ConnectSpec,
+        secrets: &Secrets,
+        ca: &CaCertificates,
+    ) -> Result<Self> {
+        match spec.driver {
+            Driver::Postgres | Driver::MySql => {}
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => {
+                return Err(Error::InvalidSpec(
+                    "only PostgreSQL and MySQL take pinned certificates".into(),
+                ));
+            }
+        }
+        if spec.tls != TlsMode::VerifyFull || spec.ca_file.is_some() || spec.ssh.is_some() {
+            return Err(Error::InvalidSpec(
+                "pinned certificates need verify-full, no CA file and no SSH tunnel".into(),
+            ));
+        }
+        let access = Access::ReadOnly;
+        Ok(Self {
+            inner: Inner::connect(spec, secrets, None, access, Some(ca)).await?,
+            access,
+            tunnel: None,
+            _tunnels: Vec::new(),
+        })
     }
 
     /// The access the session was opened with.
@@ -993,6 +1027,26 @@ impl Connection {
             Inner::BigQuery(conn) => conn.write(changes, stop).await,
             Inner::Redis(conn) => conn.write(changes, stop).await,
             Inner::Files(conn) => conn.write(changes, stop).await,
+        }
+    }
+
+    /// The device and inode of the SQLite file this session has open: the
+    /// file its path named before the open and after the first reads, and
+    /// that SQLite says has not moved. None for a server, or where it
+    /// cannot be told. The standalone command line compares it with the
+    /// file its trusted walk found.
+    #[cfg(unix)]
+    pub fn opened_file(&self) -> Option<(u64, u64)> {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn
+                .identity
+                .as_ref()
+                .map(sqlite::file_id::OpenedFile::device_and_inode),
+            Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::Files(_) => None,
         }
     }
 

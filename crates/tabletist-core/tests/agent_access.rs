@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 
 /// Where a level may be compared.
-const ORDERING_KEPT: [&str; 4] = [
+const ORDERING_KEPT: [&str; 6] = [
+    "crates/tabletist-runtime/src/access.rs",
+    "crates/tabletist-runtime/src/policy/managed.rs",
     "crates/tabletist-core/src/connections.rs",
     "crates/tabletist-core/src/approvals.rs",
     "crates/tabletist-core/src/approvals/",
@@ -194,6 +196,7 @@ fn no_level_is_compared_outside_the_ordering_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     sources(&root.join("crates/tabletist-core/src"), &mut files);
+    sources(&root.join("crates/tabletist-runtime/src"), &mut files);
     sources(&root.join("src"), &mut files);
     // The app's and core's sources, every one: a scan of nothing finds
     // nothing.
