@@ -182,9 +182,10 @@ approves: Space presses the control you moved the keyboard to. **Reject**
 is beside them.
 
 **Show the changes programs proposed**:look[ (Cmd+Option+Shift+P on macOS, Ctrl+Alt+Shift+P on Windows and Linux, `:proposals` or `p` in the Agents tab in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+P])]{mac win linux}:look[ (`:proposals`, or `p` in the Agents tab)]{omarchy}
-opens the list. In a review, Space presses the box, **Approve and save**
-or **Reject**, whichever has the keyboard, and Esc closes the
-confirmation of what programs may propose.
+opens the list. In the Omarchy look the Agents tab names the key at its
+foot while a change waits, also with no agent connected. In a review, Space
+presses the box, **Approve and save** or **Reject**, whichever has the
+keyboard, and Esc closes the confirmation of what programs may propose.
 
 ## What approving does
 

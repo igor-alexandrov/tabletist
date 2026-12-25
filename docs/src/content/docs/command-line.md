@@ -743,9 +743,10 @@ start it again after an update.
   It lists the service under what a restart would interrupt, with how many
   proposals would be discarded: stop it in **Settings › Agents**. The new
   version does not start it for you.
-- The Windows setup program and its uninstaller ask, and then stop the
-  service. Run silently, as winget does, they stop it only when no proposed
-  change waits. Where it does not stop, nothing is installed or removed.
+- The Windows setup program and its uninstaller do not stop the service.
+  They ask you to run `tabletist service stop`, and go on once you have.
+  Run silently, as winget does, they change nothing and end with an error
+  while it runs.
 - A package manager replaces the program and leaves the service running. On
   Linux it still opens attached windows, of its own version. On macOS it
   opens none until you start it again.
