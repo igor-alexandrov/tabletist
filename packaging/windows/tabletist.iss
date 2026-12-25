@@ -101,65 +101,67 @@ Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait
 
 [Code]
 { The background service (`tabletist service`) runs this program's file and
-  has no window, so Windows cannot ask it to close. The copy that is
-  installed is asked instead, before any file is touched. }
+  has no window, so Windows cannot ask it to close. Setup and Uninstall do
+  not stop it either: what programs proposed would be lost, and one more may
+  arrive between a question and a stop. The person stops it. }
 
 const
-  ServiceRuns = 'Tabletist''s background service is running. It has to stop first, and changes that programs proposed and nobody has approved are discarded.';
-  ServiceStays = 'Tabletist''s background service is still running. Run "tabletist service stop" in a terminal, then try again.';
+  ServiceRuns = 'Tabletist''s background service is running, or something holds its folder and does not answer. Nothing was changed. Run "tabletist service stop" in a terminal, which discards the changes that programs proposed and nobody has approved. Then try again.';
 
-function AskService(const What: String; var Said: AnsiString): Integer;
+{ Whether the installed copy says that a service may run. It is started by
+  its path, with no shell between. A version before the service refuses the
+  question as a wrong argument (2), and a copy that does not start or
+  crashes can be repaired: neither holds an update up. One that ran and
+  could not tell does. An open window is closed by Setup as ever. }
+function ServiceMayRun(): Boolean;
 var
-  Console, Answer: String;
+  Console: String;
   Code: Integer;
+  Output: TExecOutput;
+  Said: String;
+  Started: Boolean;
 begin
-  Result := -1;
-  Said := '';
+  Result := False;
   Console := ExpandConstant('{app}\tabletist.com');
-  Answer := ExpandConstant('{tmp}\tabletist-service.json');
   if not FileExists(Console) then
     Exit;
-  if Exec(ExpandConstant('{cmd}'), '/D /C ""' + Console + '" service ' + What +
-    ' --format json > "' + Answer + '" 2>nul"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-  begin
-    Result := Code;
-    LoadStringFromFile(Answer, Said);
+  try
+    Started := ExecAndCaptureOutput(Console, 'service status --format json', '',
+      SW_SHOWNORMAL, ewWaitUntilTerminated, Code, Output);
+  except
+    { It ran, or may have, and was not heard. }
+    Log(GetExceptionMessage);
+    Result := True;
+    Exit;
   end;
+  if not Started or (Code = 2) or (Code < 0) or (Code > 255) then
+    Exit;
+  Said := StringJoin('', Output.StdOut);
+  Result := Output.Error or (Code <> 0) or
+    ((Pos('"state":"stopped"', Said) = 0) and (Pos('"state":"embedded"', Said) = 0));
 end;
 
-{ Why Setup or Uninstall may not go on; empty where it may. A version before
-  the service refuses the question, and nothing runs then. With nobody to
-  ask (a silent run) it is stopped only where no proposal waits. }
-function StopService(): String;
-var
-  Said: AnsiString;
-  Unasked: Integer;
+{ Asked again for as long as the person tries again. A silent run has nobody
+  to ask, and refuses. }
+function ServiceRefuses(): Boolean;
 begin
-  Result := '';
-  if AskService('status', Said) <> 0 then
-    Exit;
-  if Pos('"state":"background"', String(Said)) = 0 then
-    Exit;
-  Unasked := IDCANCEL;
-  if Pos('"proposals_pending":0,', String(Said)) > 0 then
-    Unasked := IDOK;
-  if SuppressibleMsgBox(ServiceRuns, mbConfirmation, MB_OKCANCEL, Unasked) <> IDOK then
-    Result := ServiceStays
-  else if AskService('stop', Said) <> 0 then
-    Result := ServiceStays;
+  Result := ServiceMayRun();
+  while Result do
+  begin
+    if SuppressibleMsgBox(ServiceRuns, mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Exit;
+    Result := ServiceMayRun();
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := StopService();
+  Result := '';
+  if ServiceRefuses() then
+    Result := ServiceRuns;
 end;
 
 function InitializeUninstall(): Boolean;
-var
-  Why: String;
 begin
-  Why := StopService();
-  Result := Why = '';
-  if not Result then
-    SuppressibleMsgBox(Why, mbError, MB_OK, IDOK);
+  Result := not ServiceRefuses();
 end;

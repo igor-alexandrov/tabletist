@@ -315,6 +315,43 @@ jobs:
           # Installed over itself: Setup asks that copy for its service.
           $again = Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($again.ExitCode -ne 0) { throw "installing over itself exited $($again.ExitCode)" }
+          # With a service running neither Setup nor the uninstaller goes on
+          # by itself, or stops it. A program that only says so stands in: a
+          # real one needs access that a person approved.
+          $real = "$env:RUNNER_TEMP\tabletist-real.com"
+          Copy-Item "$app\tabletist.com" $real
+          $source = "$env:RUNNER_TEMP\service.cs"
+          Set-Content $source @'
+          class Service {
+              static int Main(string[] words) {
+                  string said = string.Join(" ", words);
+                  System.IO.File.AppendAllText(
+                      System.Environment.GetEnvironmentVariable("RUNNER_TEMP") + "\\asked.txt", said + "\n");
+                  if (said != "service status --format json") return 9;
+                  System.Console.WriteLine("{\"schema_version\":1,\"service\":{},\"state\":\"STATE\"}");
+                  return 0;
+              }
+          }
+          '@
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          foreach ($state in 'background', 'inaccessible', 'incompatible') {
+            (Get-Content $source -Raw).Replace('STATE', $state) | Set-Content "$env:RUNNER_TEMP\$state.cs"
+            & $csc /nologo "/out:$env:RUNNER_TEMP\$state.exe" "$env:RUNNER_TEMP\$state.cs"
+            if ($LASTEXITCODE -ne 0) { throw "the stand-in for $state did not build" }
+            Copy-Item "$env:RUNNER_TEMP\$state.exe" "$app\tabletist.com" -Force
+            $sum = (Get-FileHash "$app\tabletist.com").Hash
+            $refused = Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+            # Preparing to Install said that it cannot go on.
+            if ($refused.ExitCode -ne 7) { throw "Setup with a service that is $state exited $($refused.ExitCode)" }
+            if ((Get-FileHash "$app\tabletist.com").Hash -ne $sum) { throw "Setup replaced a program that is $state" }
+          }
+          $refused = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          Start-Sleep -Seconds 5
+          if (-not (Test-Path "$app\tabletist.exe")) { throw "uninstalled while a service runs" }
+          foreach ($asked in Get-Content "$env:RUNNER_TEMP\asked.txt") {
+            if ($asked -ne 'service status --format json') { throw "Setup ran the program with $asked" }
+          }
+          Copy-Item $real "$app\tabletist.com" -Force
           # The step ends with the last native command's exit code: that 5
           # was the one asked for.
           $global:LASTEXITCODE = 0
