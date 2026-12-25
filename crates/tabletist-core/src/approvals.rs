@@ -29,6 +29,7 @@ use crate::env::Environment;
 use crate::proposals::{NotProposable, Off, Proposals};
 
 pub mod keys;
+pub mod lowering;
 pub mod standing;
 pub mod store;
 
