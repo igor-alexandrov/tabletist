@@ -208,7 +208,7 @@ fn capitalized(text: &str) -> String {
 }
 
 /// The effective user id of this process.
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
