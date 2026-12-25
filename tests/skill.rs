@@ -500,14 +500,43 @@ fn the_places_are_said_for_every_system() {
     ] {
         assert!(flat(SKILL).contains(folder), "the skill: {folder}");
     }
-    // The program's help names this system's root.
+    // The program's help names this system's root, and no other's.
     let help = tabletist_cli::standalone::after_help();
+    assert!(names_the_root_of(std::env::consts::OS, &help), "{help}");
+}
+
+/// Whether `help` names the standalone root of `os` and no other system's.
+fn names_the_root_of(os: &str, help: &str) -> bool {
     let roots = [
-        "/etc/tabletist/standalone",
-        "/Library/Application Support/Tabletist/Standalone",
-        "\\ProgramData\\Tabletist\\Standalone",
+        ("macos", "/Library/Application Support/Tabletist/Standalone"),
+        ("windows", ":\\ProgramData\\Tabletist\\Standalone"),
+        // Linux's, and what a system without standalone mode says.
+        ("linux", "/etc/tabletist/standalone"),
     ];
-    assert!(roots.iter().any(|root| help.contains(root)), "{help}");
+    let own = match os {
+        "macos" | "windows" => os,
+        _ => "linux",
+    };
+    roots
+        .iter()
+        .all(|(system, root)| help.contains(root) == (*system == own))
+}
+
+#[test]
+fn help_that_names_another_systems_root_is_told() {
+    let linux = "provisioned under /etc/tabletist/standalone, and";
+    let macos = "provisioned under /Library/Application Support/Tabletist/Standalone, and";
+    let windows = "provisioned under D:\\ProgramData\\Tabletist\\Standalone, and";
+    for (os, own) in [("linux", linux), ("macos", macos), ("windows", windows)] {
+        for help in [linux, macos, windows] {
+            assert_eq!(names_the_root_of(os, help), help == own, "{os}: {help}");
+        }
+        assert!(!names_the_root_of(os, "no root"), "{os}");
+        assert!(!names_the_root_of(
+            os,
+            &format!("{linux} {macos} {windows}")
+        ));
+    }
 }
 
 /// The website's example profile serves `shop` published: its queries
