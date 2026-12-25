@@ -493,6 +493,24 @@ impl Connection {
         }
     }
 
+    /// What a name written without its schema resolves against in this
+    /// session, as a JSON list, for whoever runs a statement again and
+    /// needs it to mean the same: PostgreSQL's schemas of the
+    /// `search_path` that exist, MySQL's current database, and the names a
+    /// SQLite or a Files session has its databases by, in their order. An
+    /// empty list where no such name resolves (BigQuery). `None` for an
+    /// engine without SQL.
+    pub async fn schema_context(&self) -> Result<Option<String>> {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn.schema_context().await,
+            Inner::Postgres(conn) => conn.schema_context().await,
+            Inner::MySql(conn) => conn.schema_context().await,
+            Inner::BigQuery(conn) => conn.schema_context().await,
+            Inner::Redis(conn) => conn.schema_context().await,
+            Inner::Files(conn) => conn.schema_context().await,
+        }
+    }
+
     /// Databases the session can switch to. Empty when switching does not
     /// apply (SQLite, and MySQL where databases are listed as schemas).
     pub async fn list_databases(&self) -> Result<Vec<String>> {

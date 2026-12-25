@@ -563,6 +563,11 @@ impl Adapter for Conn {
         Ok(None)
     }
 
+    /// No default dataset is ever sent: a name says its own.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        Ok(Some("[]".to_owned()))
+    }
+
     /// Projects are not listed (that is the Resource Manager's, not
     /// BigQuery's), and there is no switching to one: a session's project
     /// is fixed.

@@ -1912,6 +1912,54 @@ async fn postgres_sends_its_moments_with_their_offsets_and_names_no_zone() {
     assert_eq!(within(connection.session_zone()).await.unwrap(), None);
 }
 
+/// A role given another `search_path` on the server has another context,
+/// though nothing of its connection changed.
+#[tokio::test]
+async fn the_schema_context_follows_the_role_s_search_path() {
+    const ROLE: &str = "tabletist_schema_context";
+    let Some(first) = connect().await else {
+        return;
+    };
+    let context = within(first.schema_context()).await.unwrap().unwrap();
+    let names: Vec<String> = serde_json::from_str(&context).unwrap();
+    assert!(names.contains(&"public".to_owned()), "{names:?}");
+    let mut config: tokio_postgres::Config = url().unwrap().parse().unwrap();
+    config.ssl_mode(tokio_postgres::config::SslMode::Disable);
+    let (admin, task) = config.connect(tokio_postgres::NoTls).await.unwrap();
+    let task = tokio::spawn(task);
+    admin
+        .batch_execute(&format!(
+            "DROP ROLE IF EXISTS {ROLE}; CREATE ROLE {ROLE} LOGIN PASSWORD 'context'"
+        ))
+        .await
+        .unwrap();
+    let (mut spec, mut secrets) = spec().unwrap();
+    spec.user = ROLE.into();
+    secrets.password = Some("context".into());
+    let mut contexts = Vec::new();
+    for path in ["public", "pg_catalog, public", "nowhere"] {
+        admin
+            .batch_execute(&format!("ALTER ROLE {ROLE} SET search_path = {path}"))
+            .await
+            .unwrap();
+        let session =
+            Connection::connect_with(&spec, &secrets, &HostKeys::default(), Access::ReadOnly)
+                .await
+                .unwrap();
+        contexts.push(within(session.schema_context()).await.unwrap().unwrap());
+    }
+    admin
+        .batch_execute(&format!("DROP ROLE {ROLE}"))
+        .await
+        .unwrap();
+    drop(admin);
+    let _ = task.await;
+    assert_eq!(
+        contexts,
+        [r#"["public"]"#, r#"["pg_catalog","public"]"#, "[]"]
+    );
+}
+
 #[tokio::test]
 async fn the_server_version_has_no_distribution_suffix() {
     let Some(connection) = connect().await else {

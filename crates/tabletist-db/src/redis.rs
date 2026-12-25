@@ -1078,6 +1078,11 @@ impl Adapter for Conn {
         Ok(None)
     }
 
+    /// None: Redis has no names to resolve.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     async fn list_databases(&self) -> Result<Vec<String>> {
         Ok(Vec::new())
     }

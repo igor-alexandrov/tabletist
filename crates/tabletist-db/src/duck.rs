@@ -2007,6 +2007,12 @@ impl Adapter for Conn {
         Ok(Some("UTC".into()))
     }
 
+    /// A name is one of `main`'s, or is written with one of the others.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        let names = self.list_schemas().await?;
+        Ok(Some(serde_json::json!(names).to_string()))
+    }
+
     /// None: a connection's files are one database.
     async fn list_databases(&self) -> Result<Vec<String>> {
         Ok(Vec::new())
