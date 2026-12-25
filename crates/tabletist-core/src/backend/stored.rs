@@ -79,12 +79,24 @@ pub enum StoredCommand {
         files: Vec<(PathBuf, super::StateFile)>,
     },
     /// Read the connections at `connections` and the record as they are on
-    /// disk now, both of one moment, and ask the person nothing.
+    /// disk now, both of one moment, with the text of `settings`, and ask
+    /// the person nothing.
     ReadShared {
         asked: u64,
         state: PathBuf,
         path: PathBuf,
         connections: PathBuf,
+        settings: PathBuf,
+    },
+    /// Take away `lowerings`, which the person did in a window that does
+    /// not serve programs itself, from the record at `path` as it is now.
+    /// Whoever serves does the same: said to them alone, it would last only
+    /// where they are who they say. Asks nobody anything.
+    Lower {
+        asked: u64,
+        state: PathBuf,
+        path: PathBuf,
+        lowerings: Vec<crate::approvals::lowering::Lowering>,
     },
 }
 
@@ -111,6 +123,13 @@ pub enum StoredEvent {
     Shared {
         asked: u64,
         connections: Option<Vec<crate::connections::SavedConnection>>,
+        settings: Option<String>,
+        loaded: Box<Loaded>,
+    },
+    /// The record after something was taken away, and where that is kept.
+    Lowered {
+        asked: u64,
+        kept: store::Kept,
         loaded: Box<Loaded>,
     },
     Validated {
@@ -144,12 +163,13 @@ pub fn handle(
     let mut anchor = KeyringAnchor {
         keyring: keyring.clone(),
         asking: match &command {
-            StoredCommand::ReadShared { .. } => store::Asking::Nobody,
+            StoredCommand::ReadShared { .. } | StoredCommand::Lower { .. } => store::Asking::Nobody,
             _ => store::Asking::Person,
         },
         account: match &command {
             StoredCommand::ReadApprovals { state, .. }
             | StoredCommand::ReadShared { state, .. }
+            | StoredCommand::Lower { state, .. }
             | StoredCommand::Approve { state, .. } => crate::secrets::approvals_account(state),
             StoredCommand::ReadLibrary { .. }
             | StoredCommand::ChangeLibrary { .. }
@@ -163,8 +183,14 @@ pub fn handle(
     let saves = saves.clone();
     tokio::task::spawn_blocking(move || {
         let _running = running;
-        if let StoredCommand::ReadShared { connections, .. } = &command {
+        if let StoredCommand::ReadShared {
+            connections,
+            settings,
+            ..
+        } = &command
+        {
             saves.landed(connections);
+            saves.landed(settings);
         }
         let event = answer_saving(command, &mut anchor, &mut |path, file| {
             saves.save_now(path, file, &outbox);
@@ -194,6 +220,7 @@ fn answer_saving(
             asked,
             path,
             connections,
+            settings,
             ..
         } => {
             let read = || {
@@ -215,7 +242,22 @@ fn answer_saving(
             StoredEvent::Shared {
                 asked,
                 connections: before,
+                settings: std::fs::read_to_string(&settings).ok(),
                 loaded: Box::new(loaded),
+            }
+        }
+        StoredCommand::Lower {
+            asked,
+            path,
+            lowerings,
+            ..
+        } => {
+            let mut file = DiskRecord { path };
+            let kept = store::lower(anchor, &mut file, &lowerings).kept;
+            StoredEvent::Lowered {
+                asked,
+                kept,
+                loaded: Box::new(store::load(anchor, &mut file)),
             }
         }
         StoredCommand::ReadLibrary { asked, path } => StoredEvent::Library {
