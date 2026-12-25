@@ -197,12 +197,17 @@ impl Container {
                 return;
             }
             let stopped = !self.running();
+            // MySQL's 2061: the server is up but set up no TLS, so the
+            // root account's caching_sha2_password is refused for good.
+            let untls = String::from_utf8_lossy(&probe.stderr).contains("ERROR 2061");
             assert!(
-                !stopped && Instant::now() < deadline,
+                !stopped && !untls && Instant::now() < deadline,
                 "{} did not start ({}):\n{}",
                 self.name,
                 if stopped {
                     "it stopped"
+                } else if untls {
+                    "it is up without TLS"
                 } else {
                     "not ready in 120 s"
                 },
@@ -702,28 +707,34 @@ fn mysql_like(image: &str, client: &str, env: &[&str], root_password: &str) {
         skipped(image, &why);
         return;
     }
+    // The test CA under /etc/mysql, which a host's AppArmor profile for
+    // mysqld lets it read: rootless Podman leaves the server unconfined
+    // by its own profile, so on an Ubuntu host with MySQL installed the
+    // host's /usr/sbin/mysqld profile attaches to the container's mysqld
+    // by its path, and refuses /certs (errno 13). OpenSSL's default
+    // verify paths, which the server loads too, are pointed there for the
+    // same reason: the image's own (/etc/pki on Oracle Linux) are refused
+    // by that profile, and SSL_CTX_set_default_verify_paths then fails.
+    const TLS: &str = "/etc/mysql/tabletist-tls";
     let certs = test_ca();
-    let mount = format!("{}:/certs:ro", certs.path().display());
+    let ssl = [
+        format!("--ssl-ca={TLS}/ca.pem"),
+        format!("--ssl-cert={TLS}/server.crt"),
+        format!("--ssl-key={TLS}/server.key"),
+    ];
     let server = Container::start(
         image,
         3306,
         env,
         &[
             "-v".into(),
-            mount,
-            // The data directory in memory, not the image's anonymous
-            // volume on the host's disk: the server is disposable, and its
-            // first start (InnoDB's redo, undo and system files, written
-            // and synced twice by the entrypoint's two starts) then waits
-            // on no disk the build and the other tests share.
-            "--tmpfs".into(),
-            "/var/lib/mysql:rw,size=1g".into(),
+            format!("{}:{TLS}:ro", certs.path().display()),
+            "-e".into(),
+            format!("SSL_CERT_FILE={TLS}/ca.pem"),
+            "-e".into(),
+            format!("SSL_CERT_DIR={TLS}"),
         ],
-        &[
-            "--ssl-ca=/certs/ca.pem",
-            "--ssl-cert=/certs/server.crt",
-            "--ssl-key=/certs/server.key",
-        ],
+        &ssl.iter().map(String::as_str).collect::<Vec<_>>(),
     );
     let password = format!("-p{root_password}");
     let admin = [client, "-h", "127.0.0.1", "-uroot", password.as_str()];
