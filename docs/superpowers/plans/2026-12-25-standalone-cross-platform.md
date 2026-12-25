@@ -56,6 +56,22 @@ Commits: (a) the move; (b) `FileId` and `Workload`; (c) ACL rules; (d)
 Gate: the Linux transcript is byte for byte the same; the jail ran and did
 not skip.
 
+### Batch 1 as built
+
+- The rules are `standalone/acl.rs` and `standalone/sid.rs`, beside `trust`
+  rather than under it, since they compile on every system today and the
+  walk does not.
+- No `FileId`: a pair of `u64` holds either system's identity, and
+  `opened_file()` already returns one. No `Workload` enum either: a uid here
+  and a `Sid` on Windows, one type on each system. The Linux signatures, and
+  so the Linux tests, are unchanged.
+- The audit log's file operations moved to `audit/linux.rs` in the same way.
+- Linux refuses `allowed_sids` by name, where it was an unknown field. The
+  check of the SIDs themselves is written and tested, and waits for batch 3.
+- The macOS rule has a role for a system folder that administrators may
+  write, and the Windows rule one for each audit object, both from the review
+  of batch 0.
+
 ## Batch 2: macOS
 
 Goal: every trusted file is checked natively on both processors.
@@ -64,7 +80,9 @@ Goal: every trusted file is checked natively on both processors.
    with the comment AGENTS.md asks for. `Cargo.lock` is edited by hand for
    the new entries alone and checked with `--locked`.
 2. `standalone/trust/macos.rs`: the walk, volume rules, `F_GETPATH`
-   spelling and ACL reading (§2, §3).
+   spelling and ACL reading (§2, §3). The native job first records the owner,
+   group, mode and ACL of `/Library` and `/Library/Application Support`. A
+   workload in the `admin` group is refused.
 3. The roots of the matrix; `audit.rs` for macOS (§9); standalone reading of
    the existing macOS `managed.toml` path, absent meaning none. Core's
    `managed_file()` is not touched.
@@ -197,14 +215,14 @@ No wire change (revision 4), no audit schema change, no new flag. Profile
 schema: one optional key, `allowed_sids`. No order is needed
 between the branches; whichever merges second rebases the profile files.
 
-## Decisions for the reviewer
+## Decisions
 
-1. The policy is required on Windows (§6).
-2. `allowed_sids` is an additive key in schema version 1 (§7).
-3. `win-authorization-sys`, a very young crate, for one call (§8).
-4. `exacl` by path rather than an ACL read by descriptor (§3, §8).
-5. System aliases on macOS are refused with the right spelling, not
-   followed (§2).
-6. **When may the branch be pushed for CI?** Batches 2 and 3 have no native
-   evidence before that. The best point is a draft pull request at the end
-   of batch 2, since what macOS shows about the test harness helps batch 3.
+Accepted in review on 2026-12-25: the required Windows policy (§6),
+`allowed_sids` (§7), and refusing macOS aliases (§2). `exacl` by path (§3)
+is accepted on conditions: administrators' write access to system folders is
+handled by name, and no ACL is read by path where the workload may write.
+The Windows library (§8) waits for the source review of batch 3, step 1.
+
+Open: **when may the branch be pushed for CI?** Batches 2 and 3 have no native
+evidence before that. The best point is a draft pull request at the end
+of batch 2, since what macOS shows about the test harness helps batch 3.

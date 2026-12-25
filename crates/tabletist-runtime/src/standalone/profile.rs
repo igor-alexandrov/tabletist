@@ -212,6 +212,8 @@ struct File {
     version: u32,
     description: Option<String>,
     allowed_uids: Option<Vec<u32>>,
+    /// Windows' users. Known here only to say that they are.
+    allowed_sids: Option<Vec<String>>,
     #[serde(default)]
     audit: AuditTable,
     #[serde(default)]
@@ -350,6 +352,11 @@ pub fn read(name: &str, text: &str) -> Result<Profile, Invalid> {
         && description.chars().count() > bound::TEXT_CHARS
     {
         return Err(whole("description is longer than it may be"));
+    }
+    if file.allowed_sids.is_some() {
+        return Err(whole(
+            "allowed_sids names users of Windows: on this system allowed_uids names them",
+        ));
     }
     let allowed_uids = file
         .allowed_uids
