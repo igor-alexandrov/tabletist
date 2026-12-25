@@ -83,13 +83,20 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   the updater. Its `tests/graph.rs` holds the resolved dependency graph
   to that, and `packaging/cli/check.sh` holds the release binary's
   packages and libraries.
-- `crates/tabletist-runtime` is what standalone mode runs on, Linux only:
-  the trusted root and its descriptor walk, the profile, the
+- `crates/tabletist-runtime` is what standalone mode runs on, on Linux,
+  macOS and Windows: the trusted root and the walk to it, the profile, the
   administrator's policy read strictly, the gateway over `tabletist-db`,
-  the audit log and `doctor`. The root (`/etc/tabletist/standalone`), its
-  owner (uid 0) and the audit place are compiled in: no flag, variable or
-  feature of a release moves them, and the tests that need them run in a
-  user namespace (`crates/tabletist-cli/tests/standalone/jail.rs`).
+  the audit log and `doctor`. The root and the audit place
+  (`standalone/place.rs`) and who may own them are compiled in: no flag,
+  variable or feature of a release moves them. What a trusted file is, is
+  common (`standalone/trust.rs`); how a system is asked is a backend
+  (`trust/{linux,macos,windows}.rs`, `audit/` likewise); who may write a
+  file on macOS and Windows is pure rules over plain values
+  (`standalone/acl.rs`), tested on every system. Those tests show that a
+  rule is right, never that a system was read right: a native test does
+  that. On Windows the policy is standalone mode's own and must be there,
+  since the Windows app reads none. The design is
+  `docs/superpowers/specs/2026-12-25-standalone-cross-platform-design.md`.
 - Standalone mode is chosen by the program (`tabletist-cli`) or the flag
   (`tabletist --standalone`) with a `--profile`, never by what is running
   or what failed. A desktop command never falls back to it, it never
@@ -151,6 +158,13 @@ verify-full, rootless Podman with `postgres:17`, `mysql:8.4` and
 `TABLETIST_STANDALONE_REQUIRED=1 cargo test --locked -p tabletist -p tabletist-cli --test standalone`.
 Both packages must match `crates/tabletist-cli/tests/fixtures/standalone-transcript.txt`;
 `TABLETIST_BLESS=1` writes it again after a deliberate change.
+Those run on Linux, in a user namespace
+(`crates/tabletist-cli/tests/standalone/jail.rs`). On macOS and Windows
+`standalone_native.rs`, beside each `standalone.rs`, lays out the real root
+and runs the programs as an ordinary user it makes. Elsewhere it says
+"SKIPPED": run it only through `packaging/ci/standalone-macos.sh` or
+`standalone-windows.ps1`, which refuse any machine but a disposable CI
+runner (the `standalone-macos` and `standalone-windows` jobs).
 The release archive of `tabletist-cli` is checked by
 `packaging/cli/check.sh` and installed and run as a non-root user in a
 clean `debian:stable-slim` by `packaging/cli/smoke.sh` (the `cli` job of
