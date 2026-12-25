@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, FromArgMatches, Parser};
 
 use crate::commands::Sub;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::dispatch::Built;
 use crate::front::{Failed, Format};
 
@@ -59,8 +59,9 @@ pub fn after_help() -> String {
         .collect();
     format!(
         "Each command reads one profile your administrator provisioned under \
-         /etc/tabletist/standalone, and needs no running Tabletist and never asks one. \
+         {}, and needs no running Tabletist and never asks one. \
          mcp, propose, proposal, keys, inspect and ttl are refused. Exit codes: {}.",
+        tabletist_runtime::standalone::place::ROOT,
         codes.join(", ")
     )
 }
@@ -125,7 +126,7 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
             ),
         );
     };
-    linux::serve(format, name, sub)
+    serving::serve(format, name, sub)
 }
 
 /// What a command that needs the app says in standalone mode; `None` for
@@ -192,10 +193,10 @@ fn parse(arguments: &[std::ffi::OsString]) -> Cli {
     std::process::exit(i32::from(crate::front::exit::USAGE));
 }
 
-/// Elsewhere than Linux, standalone mode is refused before anything is
-/// read.
-#[cfg(not(target_os = "linux"))]
-mod linux {
+/// Elsewhere than Linux and macOS, standalone mode is refused before
+/// anything is read.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod serving {
     use super::*;
 
     pub fn serve(format: Format, _name: String, _sub: Sub) -> ExitCode {
@@ -204,8 +205,8 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod serving {
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
