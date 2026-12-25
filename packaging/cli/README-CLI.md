@@ -2,16 +2,22 @@
 
 `tabletist-cli` is Tabletist's read-only command line without the app: no
 window, display, session bus, keyring or background service. An
-administrator provisions a profile as root. A program, CI job or agent
-running as an ordinary Linux user then reads what that profile serves,
+administrator provisions a profile. A program, CI job or agent running as
+an ordinary user of the computer then reads what that profile serves,
 with the same commands and answers as `tabletist`. Every call goes into an
 audit log.
 
-Linux only: x86_64 and aarch64, glibc 2.39 or newer (built on Ubuntu
-24.04; Debian 13 and Fedora 40 or later have it, `ldd --version` says
-yours), with the C library, libm, libgcc_s and libstdc++. It does not
-start on an older glibc or on musl. It reads PostgreSQL, MySQL, MariaDB
-and SQLite snapshots. It writes nothing: no proposals, no MCP.
+It reads PostgreSQL, MySQL, MariaDB and SQLite snapshots. It writes
+nothing: no proposals, no MCP. It runs on:
+
+- Linux, x86_64 and aarch64, with glibc 2.39 or newer (built on Ubuntu
+  24.04; Debian 13 and Fedora 40 or later have it, `ldd --version` says
+  yours), libm, libgcc_s and libstdc++. It does not start on an older
+  glibc or on musl.
+- macOS 11 or later, on Apple Silicon and Intel. The program is signed and
+  notarized.
+- Windows, x64 and ARM64. The program is not signed, so SmartScreen may
+  warn about a copy downloaded with a browser.
 
 The full guide is
 https://tabletist.com/standalone-command-line/. Read its trust model
@@ -19,35 +25,92 @@ before you provision anything.
 
 ## What it protects, and what it does not
 
-A profile is root's: the workload cannot widen a grant, add a query, change
-SQL, point a profile at another database or lower a limit. Nothing it can
-write (its working folder, `$HOME`, an environment variable, a flag) is
-read as configuration.
+A profile is the administrator's: the workload cannot widen a grant, add a
+query, change SQL, point a profile at another database or lower a limit.
+Nothing it can write (its working folder, `$HOME`, an environment variable,
+a flag) is read as configuration.
 
 It does not keep a credential from the user that runs it. That user reads
 the password file to connect, so it could read the file and connect
 without Tabletist. Give the profile a database role that may only read
 what it should (SELECT on chosen views, read-only transactions, a
 statement timeout at the role, no superuser, ideally a read-only replica).
-Run each workload as its own Linux user, and isolate one you do not trust
-with that credential (a container, systemd sandboxing).
+Run each workload as its own user, and isolate one you do not trust with
+that credential (on Linux a container or systemd sandboxing). A
+process of root, or an elevated one on Windows, is refused: it could change
+the files it is held to.
 
 ## Install
+
+Check the archive against the release's `checksums.txt` first. The app's
+updater never touches `tabletist-cli`, and it has none of its own: install a
+new release over the old one the same way. Profiles, policy, secrets and
+audit logs stay where they are, on an upgrade and when you uninstall.
+
+### Linux
 
 ```sh
 TAG=vX.Y.Z                           # the release's tag
 TARGET=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu
+sha256sum --check --ignore-missing checksums.txt
 tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
 sudo install -m 0755 -o root -g root \
   "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
 tabletist-cli --version
 ```
 
-Check the archive against the release's `checksums.txt` first
-(`sha256sum --check --ignore-missing checksums.txt`).
+To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
 
-It has no updater: install a new release the same way. Profiles, secrets
-and audit logs stay where they are.
+### macOS
+
+```sh
+TAG=vX.Y.Z                           # the release's tag
+TARGET=aarch64-apple-darwin          # Apple Silicon; Intel: x86_64-apple-darwin
+grep " tabletist-cli-$TAG-$TARGET.tar.gz$" checksums.txt | shasum -a 256 --check
+tar xzf "tabletist-cli-$TAG-$TARGET.tar.gz"
+sudo mkdir -p /usr/local/bin
+sudo install -m 0755 -o root -g wheel \
+  "tabletist-cli-$TAG-$TARGET/tabletist-cli" /usr/local/bin/
+tabletist-cli --version
+```
+
+The first start of a copy a browser downloaded asks Apple whether it is
+notarized, so it takes a network then.
+
+To uninstall: `sudo rm /usr/local/bin/tabletist-cli`.
+
+### Windows
+
+In Windows PowerShell, as an administrator:
+
+```powershell
+$tag = 'vX.Y.Z'                          # the release's tag
+$target = 'x86_64-pc-windows-msvc'       # or aarch64-pc-windows-msvc
+$name = "tabletist-cli-$tag-$target"
+$sum = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash
+if (-not (Select-String -Path checksums.txt -SimpleMatch "$sum  $name.zip")) { throw 'the checksum differs' }
+Expand-Archive "$name.zip" -DestinationPath .
+$folder = Join-Path $env:ProgramFiles 'Tabletist CLI'
+New-Item -ItemType Directory -Force $folder | Out-Null
+Copy-Item "$name\*" $folder -Force
+& "$folder\tabletist-cli.exe" --version
+```
+
+It has a folder of its own under Program Files, where users cannot replace
+it, apart from the app's. To run it as `tabletist-cli`, add that folder to
+the computer's PATH once:
+
+```powershell
+$path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+[Environment]::SetEnvironmentVariable('Path', "$path;$folder", 'Machine')
+```
+
+Otherwise write its path in quotes, as it has a space: in PowerShell
+`& "$env:ProgramFiles\Tabletist CLI\tabletist-cli.exe" --profile ci doctor`,
+in `cmd` the same without the `&` and with `%ProgramFiles%`.
+
+To uninstall, remove `C:\Program Files\Tabletist CLI` and that entry of the
+PATH.
 
 ## Use
 
@@ -59,14 +122,21 @@ tabletist-cli --profile ci run shop books_by_author --param author='Mei Arakawa'
 
 `doctor` checks the profile, the policy, each served connection's files
 and the audit folder on this computer alone: it opens no database and
-reads no password. A password file or snapshot must be root's and
-readable by the workload: `root`, the workload's group, `0640`. One that
-is `root:root 0600` is root's alone, and the workload cannot read it.
+reads no password. It names each file it refuses and why.
 
-There is always a `--profile`, and it is only a name: profiles live in
-`/etc/tabletist/standalone/profiles/<name>.toml`, root's alone. A refusal
-is final. It never falls back to the app, and the app never falls back to
-it.
+There is always a `--profile`, and it is only a name. Profiles are files
+that only an administrator can write:
+
+| System | Profiles |
+|---|---|
+| Linux | `/etc/tabletist/standalone/profiles/<name>.toml` |
+| macOS | `/Library/Application Support/Tabletist/Standalone/profiles/<name>.toml` |
+| Windows | `C:\ProgramData\Tabletist\Standalone\profiles\<name>.toml` |
+
+A password file or snapshot must be the administrator's too, and readable by
+the workload; on Linux `root`, the workload's group, `0640`. One that is
+`root:root 0600` is root's alone, and the workload cannot read it. A refusal
+is final. It never falls back to the app, and the app never falls back to it.
 
 ## Beside the app
 
