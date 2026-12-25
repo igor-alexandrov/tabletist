@@ -447,23 +447,18 @@ impl Place {
 
     /// The processes that run the service of this place, found by its
     /// folder among their arguments, which no other place's have.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn services(&self) -> Vec<u32> {
         let folder = self.endpoint().to_string_lossy().into_owned();
-        std::fs::read_dir("/proc")
-            .unwrap()
-            .filter_map(|entry| {
-                let id: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
-                let line = std::fs::read(format!("/proc/{id}/cmdline")).ok()?;
-                let mut words = line.split(|byte| *byte == 0);
-                let ours = words.clone().any(|word| word == folder.as_bytes())
-                    && words.any(|word| word == b"serve");
-                ours.then_some(id)
-            })
-            .collect()
+        let mut found = crate::processes::all();
+        found.retain(|id| {
+            let words = crate::processes::arguments(*id);
+            words.contains(&folder) && words.iter().any(|word| word == "serve")
+        });
+        found
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn services(&self) -> Vec<u32> {
         Vec::new()
     }

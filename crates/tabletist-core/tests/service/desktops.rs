@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value as Json, json};
 
 use crate::place::{LONG, Place, SHOP, Said, WAIT};
+use crate::processes::{arguments, descriptors, runs};
 
 /// A desktop of `place`, by its process.
 pub struct Desktop<'a> {
@@ -32,11 +33,6 @@ pub fn found(place: &Place) -> Vec<u32> {
         .collect();
     found.sort_unstable();
     found
-}
-
-pub fn runs(id: u32) -> bool {
-    // One that ended and is not waited for yet runs nothing.
-    std::fs::read_to_string(format!("/proc/{id}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
 }
 
 fn open(place: &Place) -> Said {
@@ -350,8 +346,9 @@ fn a_service_ended_in_a_terminal_leaves_its_windows_open() {
         .unwrap();
     place.until("served", |status| status["service"]["state"] == "serving");
     let window = opened(&place);
-    let group = format!("-{}", service.id());
-    let _ = Command::new("kill").args(["-INT", "--", &group]).status();
+    let group = i32::try_from(service.id()).unwrap();
+    let group = rustix::process::Pid::from_raw(group).unwrap();
+    rustix::process::kill_process_group(group, rustix::process::Signal::INT).unwrap();
     assert_eq!(place.finished(service).code, 0);
     window.until("told that it is gone", |line| line["service"] == "gone");
     assert!(runs(window.id));
@@ -359,6 +356,9 @@ fn a_service_ended_in_a_terminal_leaves_its_windows_open() {
 
 /// A package manager puts a new version in the service's place: it goes on,
 /// its windows are of the version that runs, and it stops when it is told to.
+/// (macOS cannot start a program by its image: such a service opens none,
+/// which `service::desktops` tests.)
+#[cfg(target_os = "linux")]
 #[test]
 fn a_service_whose_program_was_replaced_opens_windows_of_its_own_version() {
     let place = Place::new();
@@ -427,6 +427,7 @@ fn a_window_that_never_shows_is_ended_and_said() {
     start.wait().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_service_with_no_display_opens_no_window() {
     let place = Place::new();
@@ -450,30 +451,27 @@ fn nothing_else_has_the_link() {
     let place = Place::new();
     place.start_on_a_display().json();
     let window = opened(&place);
-    let folder = format!("/proc/{}/fd", window.id);
-    let stdin = std::fs::read_link(format!("{folder}/0")).unwrap();
-    assert_eq!(stdin.to_str(), Some("/dev/null"));
-    let mut sockets = 0;
-    for entry in std::fs::read_dir(&folder).unwrap() {
-        let path = entry.unwrap().path();
-        let is =
-            std::fs::read_link(&path).is_ok_and(|to| to.to_string_lossy().starts_with("socket:"));
-        if is {
-            sockets += 1;
-            assert!(std::fs::File::open(&path).is_err());
-        }
+    let files = descriptors(window.id);
+    let stdin = files.iter().find(|file| file.number == "0");
+    assert_eq!(stdin.unwrap().name, "/dev/null");
+    let sockets: Vec<_> = files.iter().filter(|file| file.socket).collect();
+    assert!(!sockets.is_empty(), "{files:?}");
+    #[cfg(target_os = "linux")]
+    for socket in sockets {
+        let path = format!("/proc/{}/fd/{}", window.id, socket.number);
+        assert!(std::fs::File::open(path).is_err());
     }
-    assert!(sockets > 0);
+    // Nor has a program it runs.
     window.has(json!({ "do": "child" }));
     let child = window.until("ran a program", |line| line.get("child").is_some());
-    let child = child["child"].as_str().unwrap();
-    assert!(child.contains("/dev/null"), "{child}");
-    assert!(!child.contains("socket:"), "{child}");
-    // Nor has the service's own end anything another program can open.
-    let line = std::fs::read(format!("/proc/{}/cmdline", window.id)).unwrap();
-    let line = String::from_utf8_lossy(&line).into_owned();
-    assert_eq!(line.split('\0').nth(1), Some(tabletist_core::link::FLAG));
-    assert_eq!(line.matches('\0').count(), 2, "{line:?}");
+    let child = u32::try_from(child["child"].as_u64().unwrap()).unwrap();
+    let files = descriptors(child);
+    let stdin = files.iter().find(|file| file.number == "0");
+    assert_eq!(stdin.unwrap().name, "/dev/null");
+    assert!(!files.iter().any(|file| file.socket), "{files:?}");
+    // Its one argument says nothing of the link.
+    let words = arguments(window.id);
+    assert_eq!(words[1..], [tabletist_core::link::FLAG]);
 }
 
 /// Runs a desktop with `stdin` as whoever pretends to be its service.

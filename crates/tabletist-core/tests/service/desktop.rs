@@ -40,6 +40,7 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
         backend.send(service(ServiceCommand::Shown));
     }
     let mut next = 0;
+    let mut programs: Vec<std::process::Child> = Vec::new();
     loop {
         for event in backend.poll() {
             if let Event::Agents(event) = event {
@@ -53,7 +54,13 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
             let asked: Json = serde_json::from_str(&text).expect("a command");
             let dir = dirs.agents_dir();
             match asked["do"].as_str().unwrap_or_default() {
-                "quit" => return ExitCode::SUCCESS,
+                "quit" => {
+                    for mut program in programs {
+                        let _ = program.kill();
+                        let _ = program.wait();
+                    }
+                    return ExitCode::SUCCESS;
+                }
                 "stop_session" => backend.send(Command::Agents(AgentsCommand::StopSession(
                     asked["id"].as_str().unwrap_or_default().to_owned(),
                 ))),
@@ -77,14 +84,16 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                 "lower" => backend.send(service(ServiceCommand::Lower(vec![Lowering::Server]))),
                 "stop_service" => backend.send(service(ServiceCommand::Stop { dir })),
                 "start_service" => backend.send(service(ServiceCommand::Start { dir })),
-                // What a password command or a tunnel has: its descriptors.
+                // What a password command or a tunnel has, for the test to
+                // look at: it ends once this desktop does.
                 "child" => {
-                    let output = std::process::Command::new("ls")
-                        .args(["-l", "/proc/self/fd"])
-                        .output()
-                        .expect("ls");
-                    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-                    writeln!(said, "{}", json!({ "child": text })).expect("the test's folder");
+                    let child = std::process::Command::new("sleep")
+                        .arg("20")
+                        .spawn()
+                        .expect("sleep");
+                    let id = child.id();
+                    programs.push(child);
+                    writeln!(said, "{}", json!({ "child": id })).expect("the test's folder");
                 }
                 other => panic!("no such command: {other}"),
             }

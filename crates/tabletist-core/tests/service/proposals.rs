@@ -77,6 +77,7 @@ fn what_was_proposed_with_no_window_is_approved_in_one_and_written_once() {
     assert_eq!(place.proposal(&id)["status"], "committed");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_service_with_no_display_says_that_nobody_can_review() {
     let place = Place::proposing();
