@@ -324,6 +324,63 @@ fn a_proposal_that_arrives_while_the_editor_types_leaves_it_the_keyboard() {
     }
 }
 
+/// A program that proposed something has left again by the time the person
+/// comes: the tab opens on nobody connected. The terminal look has no
+/// switch between the views to say where the proposal is, so its keys do.
+#[test]
+fn the_terminal_names_the_key_of_the_proposals_that_wait_for_nobody_connected() {
+    let (mut harness, tab) = super::agents_tests::connected(Look::omarchy());
+    harness.app.settings.mcp_enabled = true;
+    super::agents_tests::allow(&mut harness, tab, crate::connections::AgentAccess::Read);
+    let id = ProposalId::new();
+    let waits = card(&harness, tab, &id, Status::Pending);
+    told(&mut harness, vec![waits]);
+    harness.app.apply(Action::ShowAgents(tab));
+    harness.settle();
+    assert_eq!(
+        harness.app.agents_here(tab),
+        Some(crate::model::AgentsHere::NoneConnected)
+    );
+    // Each key with its word, as the line paints a hint.
+    let key = |command| crate::ui::keys::written(&harness.ctx, &Look::omarchy(), command);
+    // The tab's own key, not the prompt's words.
+    let own = harness.app.keymap.key_in(
+        crate::keymap::Layout::of(&Look::omarchy()),
+        crate::keymap::Command::ShowProposals,
+        crate::keymap::Scope::Agents,
+    );
+    let proposals = format!("{} proposals", &*own);
+    let copy = format!("{} copy", &*key(crate::keymap::Command::CopyAgentCommand));
+    let first = harness.painted_rect(&proposals).expect("its key hint");
+    let next = harness.painted_rect(&copy).expect("the next hint");
+    assert!(first.right() < next.left(), "what waits comes first");
+    // Nor is it left out of the log.
+    let view = AgentsView::Log;
+    harness.app.apply(Action::ShowAgentsView { tab, view });
+    harness.settle();
+    assert!(harness.painted_rect(&proposals).is_some());
+    // The key it names opens them, and is named no more.
+    super::tests::type_key(&mut harness, Key::P, "p");
+    harness.settle();
+    let tree = harness.settle();
+    assert!(
+        labels(&tree)
+            .iter()
+            .any(|said| said.contains("Update 2 rows")),
+        "{:?}",
+        labels(&tree)
+    );
+    assert!(harness.painted_rect(&proposals).is_none());
+    // With none waiting there is nothing to go to.
+    let view = AgentsView::Activity;
+    harness.app.apply(Action::ShowAgentsView { tab, view });
+    let gone = card(&harness, tab, &id, Status::Expired);
+    told(&mut harness, vec![gone]);
+    harness.settle();
+    assert!(harness.painted_rect(&proposals).is_none());
+    assert!(harness.painted_rect(&copy).is_some());
+}
+
 #[test]
 fn the_review_shows_where_who_why_the_rows_and_what_will_run() {
     for look in looks() {

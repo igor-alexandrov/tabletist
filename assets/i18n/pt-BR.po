@@ -16972,6 +16972,11 @@ msgstr "não é um comando: {command}"
 msgid "nothing pending"
 msgstr "nada pendente"
 
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
+msgstr "propostas"
+
 #: src/ui/workspace.rs
 msgctxt "key hint"
 msgid "replay"

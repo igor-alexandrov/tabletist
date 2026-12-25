@@ -17162,6 +17162,11 @@ msgstr "не команда: {command}"
 msgid "nothing pending"
 msgstr "ничего не ожидает"
 
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
+msgstr "предложения"
+
 #: src/ui/workspace.rs
 msgctxt "key hint"
 msgid "replay"

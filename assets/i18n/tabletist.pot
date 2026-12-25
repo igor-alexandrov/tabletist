@@ -16345,6 +16345,11 @@ msgctxt "key hint"
 msgid "replay"
 msgstr ""
 
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
+msgstr ""
+
 #. Translators: the terminal status line's mode
 #. while the Explain menu is open, in capitals as
 #. vim's modes are.
