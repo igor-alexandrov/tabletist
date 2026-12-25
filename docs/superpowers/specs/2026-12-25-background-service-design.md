@@ -426,10 +426,30 @@ meets: a level no higher than, limits no more than, guards that hide at
 least. Where two lists of tables cannot be put together, the connection is
 off.
 
-What the files take away is not served from the first look on. It is written
-once two looks 300 ms apart agree, because an editor that empties a file and
-then writes it must not cost the person their approvals. A start that is
-refused writes it as well.
+**Seen once is enough.** What a file that reads takes away is kept before the
+look that saw it ends, with no wait for the file to stay so, and before the
+call that caused the look is answered. Putting the file back, at once or after
+a restart, gives nothing back. A start that is refused keeps it as well. A
+file that does not read, is empty or is not there says nothing: the service
+pauses, and no approval is lost. The settings and the connections each say
+their part whatever became of the other. The price: an editor that writes a
+file in place, and is caught when half of it happens to read, costs the
+approvals of what was missing, which the person then gives again.
+
+**One step under the lock.** `store::follow` holds `approvals.lock` while it
+reads the record on disk, reads the files, and keeps what they take away. The
+keyring is asked last, so a keyring that is locked or never answers delays
+nothing. What is taken away is worked out against the later of the record on
+disk and the last one that verified; it can only deny, so an unverified
+record can do no harm there. The order with an explicit approval is then
+always known:
+
+- one written before the look is in the record the files are compared with;
+- one written after it has to have been made over the denial or the new
+  record, else it fails with `Moved`. Made over it, it stands.
+
+What could be kept nowhere is held in memory with the record it was taken
+from, and leaves alone whatever the person approved anew since.
 
 `store::lower` runs under `approvals.lock` and takes **no base from its
 caller**. It reads and verifies the record as it is on disk at that moment,

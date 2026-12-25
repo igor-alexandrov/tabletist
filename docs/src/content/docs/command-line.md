@@ -649,12 +649,14 @@ never stops an open Tabletist. In this version a proposed change cannot be
 reviewed while the service runs: stop it, open Tabletist and propose
 again.
 
-What you take away in `connections.toml`, `settings.toml` or the
-administrator's policy holds from the next call on, and ends the calls it
-forbids within a few seconds. The service takes it off
-[the approval record](/agents/#the-approval-record) as well, so putting the
-line back does not give it back: approve it again in Tabletist. What you
-approve in Tabletist is served without a restart.
+What you take away in `connections.toml` or `settings.toml` holds from the
+next call on, and ends the calls it forbids within a few seconds. The
+service takes it off [the approval record](/agents/#the-approval-record) as
+soon as it sees it, so putting the line back, however soon, does not give
+it back: approve it again in Tabletist. A file that is empty or does not
+read takes nothing away: the service pauses until it reads. What the
+administrator's policy forbids is refused for as long as the policy says
+so. What you approve in Tabletist is served without a restart.
 
 For each call, and every two seconds while one runs, the service checks
 your approvals against the system keyring. Where it cannot, or where access

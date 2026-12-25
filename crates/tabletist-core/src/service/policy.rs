@@ -12,8 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tabletist_db::HostKeys;
 
-use crate::approvals::lowering::Lowering;
-use crate::approvals::store::{self, Asking, DiskRecord, Kept, KeyringAnchor, Loaded};
+use crate::approvals::lowering::{Gives, Lowering};
+use crate::approvals::store::{self, Asking, DiskRecord, Kept, KeyringAnchor, Loaded, Unkept};
+use crate::approvals::{Edit, Record};
 use crate::backend::{Agentable, NotesById, Offering};
 use crate::connections::{SavedConnection, SavedConnections};
 use crate::control::Why;
@@ -24,13 +25,7 @@ use crate::secrets::Keyring;
 use crate::settings::Settings;
 
 #[cfg(test)]
-mod tests;
-
-/// How long the files have to go on taking something away before it is
-/// taken off the record. It is not served from the first look on; an
-/// editor that empties a file and then writes it must not cost the person
-/// their approvals.
-pub(super) const SETTLES: Duration = Duration::from_millis(300);
+pub(super) mod tests;
 
 /// How often what could only be kept beside the record is tried again.
 const AGAIN: Duration = Duration::from_secs(30);
@@ -50,9 +45,6 @@ pub(super) struct Policy {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Look {
     pub policy: Result<Box<Policy>, Why>,
-    /// Something is about to be taken off the record: look again once it
-    /// has settled.
-    pub settling: bool,
     /// Something was taken away and is kept nowhere but here.
     pub unsaved: bool,
 }
@@ -66,11 +58,10 @@ pub(super) struct Reader {
     anchor: KeyringAnchor,
     /// The files as they were when the last look began.
     prints: Vec<Print>,
-    /// What the files take away and when that was first seen, until it is
-    /// written.
-    settling: Option<(Vec<Lowering>, Instant)>,
+    /// The last record that verified, for when the keyring does not answer.
+    known: Option<Record>,
     /// Taken away, and kept nowhere on disk.
-    unsaved: Vec<Lowering>,
+    unkept: Option<Unkept>,
     /// When something was last kept beside the record and not in it.
     beside: Option<Instant>,
 }
@@ -79,6 +70,39 @@ pub(super) struct Reader {
 struct Read {
     settings: Option<Settings>,
     connections: Option<Vec<SavedConnection>>,
+    /// Whether the settings are a file that says something: none, or one
+    /// with nothing in it, leaves programs' access off and does not say
+    /// that the person switched it off.
+    said: bool,
+}
+
+impl Read {
+    /// What the files take from `record`. Each file that reads says its own
+    /// part, whatever became of the other.
+    fn lowerings(
+        &self,
+        record: &Record,
+        managed: &Managed,
+        home: Option<&Path>,
+    ) -> Result<Vec<Lowering>, Gives> {
+        let off = self.said && self.settings.as_ref().is_some_and(|read| !read.mcp_enabled);
+        let edits = match &self.connections {
+            Some(connections) => {
+                let files = Files {
+                    enabled: !off,
+                    connections,
+                    managed,
+                    home,
+                    // They take nothing off the record.
+                    descriptions: None,
+                };
+                files.compare(record).1
+            }
+            None if off && record.server => vec![Edit::Server(false)],
+            None => Vec::new(),
+        };
+        Lowering::of(record, &edits)
+    }
 }
 
 impl Reader {
@@ -95,8 +119,8 @@ impl Reader {
             dirs,
             anchor,
             prints: Vec::new(),
-            settling: None,
-            unsaved: Vec::new(),
+            known: None,
+            unkept: None,
             beside: None,
         }
     }
@@ -128,129 +152,69 @@ impl Reader {
         Self::printed(&self.dirs) != self.prints
     }
 
-    /// Reads everything. Blocks, on the keyring too, which is asked
-    /// quietly.
+    /// Reads everything, and takes what the files lower off the record
+    /// before anything is served, however short it was there to be read
+    /// ([`store::follow`]). Blocks, on the keyring too, which is asked
+    /// quietly, after what was taken away is kept.
     pub fn look(&mut self) -> Look {
         self.prints = Self::printed(&self.dirs);
-        let managed = Managed::load(self.dirs.managed.as_deref());
-        let read = self.read();
-        let descriptions = crate::descriptions::load(&self.dirs.descriptions_file()).ok();
-        let mut loaded = self.load();
-        let mut settling = false;
-        let home = self.dirs.home.clone();
-        // Only files that read say what they take away.
-        if let (Some(settings), Some(connections)) = (&read.settings, &read.connections) {
-            let files = Files {
-                enabled: settings.mcp_enabled,
-                connections,
-                managed: &managed,
-                home: home.as_deref(),
-                descriptions: descriptions.as_ref(),
-            };
-            settling = self.lower(&files, &mut loaded);
-        }
-        let policy = self.policy(&managed, read, descriptions.as_ref(), &loaded);
-        Look {
-            policy,
-            settling,
-            unsaved: !self.unsaved.is_empty(),
-        }
-    }
-
-    fn load(&mut self) -> Loaded {
-        let mut file = self.record();
-        store::load(&mut self.anchor, &mut file)
-    }
-
-    fn record(&self) -> DiskRecord {
-        DiskRecord {
-            path: self.dirs.approvals_file(),
-        }
-    }
-
-    /// Reads the settings and the connections. A file that is not there
-    /// says what it says to the window: no settings are the default ones,
-    /// and no connections file is one that was lost.
-    fn read(&self) -> Read {
-        let settings = match std::fs::read_to_string(self.dirs.settings_file()) {
-            Ok(text) => {
-                let loaded = Settings::from_toml(&text);
-                // A line that did not read may be the switch's own: off is
-                // believed only of a file that reads whole.
-                (loaded.settings.mcp_enabled || loaded.invalid.is_empty())
-                    .then_some(loaded.settings)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Settings::default()),
-            Err(_) => None,
-        };
-        let connections = std::fs::read_to_string(self.dirs.connections_file())
-            .ok()
-            .and_then(|text| SavedConnections::parse(&text));
-        Read {
-            settings,
-            connections,
-        }
-    }
-
-    /// Takes what `files` lower off the record in `loaded`, and says
-    /// whether that waits for the files to settle. What is served meanwhile
-    /// is the least of the files and the record in any case.
-    fn lower(&mut self, files: &Files<'_>, loaded: &mut Loaded) -> bool {
-        let edits = match &loaded.record {
-            Some(record) => files.compare(record).1,
-            None => Vec::new(),
-        };
-        let taken = match &loaded.record {
-            Some(record) if !edits.is_empty() => match Lowering::of(record, &edits) {
-                Ok(taken) => taken,
-                Err(_) => {
-                    // The files cannot give anything; if this says they do,
-                    // nothing here is to be believed.
-                    log::error!("what the files take away could not be told from a grant");
-                    loaded.record = None;
-                    return false;
-                }
-            },
-            _ => Vec::new(),
-        };
-        let mut lowerings = self.unsaved.clone();
-        let mut settling = false;
-        if taken.is_empty() {
-            self.settling = None;
-        } else {
-            let since = match self.settling.take() {
-                Some((seen, since)) if seen == taken => since,
-                _ => Instant::now(),
-            };
-            match since.elapsed() >= SETTLES {
-                true => lowerings.extend(taken),
-                false => {
-                    settling = true;
-                    self.settling = Some((taken, since));
-                }
-            }
-        }
         let again = match self.beside {
             Some(at) => at.elapsed() >= AGAIN,
             // Left by an earlier run: tried once now.
-            None => self.dirs.approvals_denied_file().exists(),
+            None => true,
         };
-        if lowerings.is_empty() && !again {
-            return settling;
+        let dirs = &self.dirs;
+        let mut file = DiskRecord {
+            path: dirs.approvals_file(),
+        };
+        let mut found = None;
+        let mut gives = false;
+        let followed = store::follow(
+            &mut self.anchor,
+            &mut file,
+            self.known.as_ref(),
+            self.unkept.take(),
+            again,
+            &mut |record| {
+                let managed = Managed::load(dirs.managed.as_deref());
+                let read = read(dirs);
+                let taken = record
+                    .map(|record| read.lowerings(record, &managed, dirs.home.as_deref()))
+                    .unwrap_or(Ok(Vec::new()));
+                found = Some((managed, read));
+                taken.unwrap_or_else(|Gives| {
+                    gives = true;
+                    Vec::new()
+                })
+            },
+        );
+        self.unkept = followed.unkept;
+        match followed.kept {
+            Some(Kept::Denied) => self.beside = Some(Instant::now()),
+            Some(_) => self.beside = None,
+            None => {}
         }
-        let mut file = self.record();
-        let lowered = store::lower(&mut self.anchor, &mut file, &lowerings);
-        self.beside = None;
-        match lowered.kept {
-            Kept::Nowhere => self.unsaved = lowerings,
-            Kept::Recorded | Kept::Unanchored | Kept::Withheld => self.unsaved = Vec::new(),
-            Kept::Denied => {
-                self.unsaved = Vec::new();
-                self.beside = Some(Instant::now());
+        let mut loaded = followed.loaded;
+        if gives {
+            // The files cannot give anything; where this says they do,
+            // nothing here is to be believed.
+            log::error!("what the files take away could not be told from a grant");
+            loaded.record = None;
+        }
+        if loaded.record.is_some() {
+            self.known.clone_from(&loaded.record);
+        }
+        let policy = match found {
+            Some((managed, read)) => {
+                let descriptions = crate::descriptions::load(&self.dirs.descriptions_file()).ok();
+                self.policy(&managed, read, descriptions.as_ref(), &loaded)
             }
+            None => Err(Why::FilesUnreadable),
+        };
+        Look {
+            policy,
+            unsaved: self.unkept.is_some(),
         }
-        *loaded = self.load();
-        settling
     }
 
     /// What is served, or the first reason nothing is.
@@ -269,7 +233,7 @@ impl Reader {
             return Err(Why::AccessOff);
         }
         let connections = read.connections.ok_or(Why::FilesUnreadable)?;
-        if !self.unsaved.is_empty() {
+        if self.unkept.is_some() {
             return Err(Why::WithdrawalUnsaved);
         }
         let approvals = Approvals::verified(loaded);
@@ -295,6 +259,34 @@ impl Reader {
             host_keys: crate::known_hosts::load(&self.dirs.known_hosts_file()).unwrap_or_default(),
             log_days: managed.log_days(settings.mcp_log_days),
         }))
+    }
+}
+
+/// Reads the settings and the connections. A file that is not there says
+/// what it says to the window: no settings are the default ones, and no
+/// connections file is one that was lost.
+fn read(dirs: &AppDirs) -> Read {
+    let mut said = false;
+    let settings = match std::fs::read_to_string(dirs.settings_file()) {
+        // An editor empties a file before it writes it.
+        Ok(text) if text.trim().is_empty() => None,
+        Ok(text) => {
+            said = true;
+            let loaded = Settings::from_toml(&text);
+            // A line that did not read may be the switch's own: off is
+            // believed only of a file that reads whole.
+            (loaded.settings.mcp_enabled || loaded.invalid.is_empty()).then_some(loaded.settings)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Settings::default()),
+        Err(_) => None,
+    };
+    let connections = std::fs::read_to_string(dirs.connections_file())
+        .ok()
+        .and_then(|text| SavedConnections::parse(&text));
+    Read {
+        settings,
+        connections,
+        said,
     }
 }
 

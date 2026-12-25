@@ -179,6 +179,49 @@ fn union<T: PartialEq>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
     a
 }
 
+impl Lowering {
+    /// Whether what this takes from is in `now` what it was in `was`. An
+    /// approval made since then changed it, and is what the person said
+    /// last: this has nothing to say about that.
+    pub(super) fn is_about(&self, was: &Record, now: &Record) -> bool {
+        match self {
+            Self::Server => was.server == now.server,
+            Self::Ask { connection } => was.ask.get(connection) == now.ask.get(connection),
+            Self::Level { connection, .. }
+            | Self::Guard { connection, .. }
+            | Self::Limits { connection, .. }
+            | Self::Forget { connection } => {
+                was.connections.get(connection) == now.connections.get(connection)
+            }
+            Self::Unpublish { query } => {
+                let of = |record: &Record| {
+                    let found = record.operations.iter().find(|made| made.query == *query);
+                    found.map(|made| made.publication.clone())
+                };
+                of(was) == of(now)
+            }
+            Self::Unshare {
+                connection,
+                subject,
+                audience,
+            } => {
+                let of = |record: &Record| {
+                    let found = record.descriptions.iter().find(|shared| {
+                        shared.connection == *connection
+                            && shared.subject == *subject
+                            && shared.audience == *audience
+                    });
+                    found.cloned()
+                };
+                of(was) == of(now)
+            }
+            Self::Unpropose { connection } | Self::NarrowPropose { connection, .. } => {
+                was.proposals.get(connection) == now.proposals.get(connection)
+            }
+        }
+    }
+}
+
 impl Record {
     /// This record with `lowerings` taken away. What names something the
     /// record does not hold changes nothing. Where a connection's guards

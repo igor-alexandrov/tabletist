@@ -522,22 +522,7 @@ pub fn lower(
     lowerings: &[Lowering],
 ) -> Lowered {
     let lock = file.lock();
-    let done = crate::util::locked(&lock, || {
-        let lowered = lower_locked(anchor, file, lowerings);
-        if lowered.kept != Kept::Nowhere {
-            return lowered;
-        }
-        match file.withhold() {
-            Ok(()) => Lowered {
-                record: None,
-                kept: Kept::Withheld,
-            },
-            Err(error) => {
-                log::error!("what was taken away could not be kept anywhere: {error}");
-                lowered
-            }
-        }
-    });
+    let done = crate::util::locked(&lock, || lower_or_withhold(anchor, file, lowerings));
     done.unwrap_or_else(|error| {
         log::warn!("could not take the approvals lock: {error}");
         Lowered {
@@ -545,6 +530,154 @@ pub fn lower(
             kept: Kept::Nowhere,
         }
     })
+}
+
+/// What was taken away and kept nowhere, with the record it was taken
+/// from: all that says whether the person approved the same thing since.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unkept {
+    lowerings: Vec<Lowering>,
+    from: Record,
+}
+
+/// [`lower_locked`], and where that could keep nothing, the record put
+/// aside.
+fn lower_or_withhold(
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    lowerings: &[Lowering],
+) -> Lowered {
+    let lowered = lower_locked(anchor, file, lowerings);
+    if lowered.kept != Kept::Nowhere {
+        return lowered;
+    }
+    match file.withhold() {
+        Ok(()) => Lowered {
+            record: None,
+            kept: Kept::Withheld,
+        },
+        Err(error) => {
+            log::error!("what was taken away could not be kept anywhere: {error}");
+            lowered
+        }
+    }
+}
+
+/// What [`follow`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Followed {
+    /// The record, with everything taken away, and `None` in it where it
+    /// did not verify or something could not be kept.
+    pub loaded: Loaded,
+    /// Where what was taken away is kept; `None` where nothing was tried.
+    pub kept: Option<Kept>,
+    pub unkept: Option<Unkept>,
+}
+
+/// Looks at the files and takes what they lower off the record, as one step
+/// under the approvals lock. `observe` reads the files, and says what they
+/// take from the record it is given: an approval is written either before
+/// the files are read, and is in that record, or after what they took away
+/// is kept, and then has to be made over it ([`Failure::Moved`]). So an
+/// observation never lands on an approval made after it.
+///
+/// The record given to `observe` is the one on disk, before the keyring is
+/// asked anything: what is taken away is kept beside it even where the
+/// keyring is locked or never answers. Unverified as it is, it can only make
+/// this take more away or less, never give; and it is passed over for
+/// `known`, the last one that verified, where it is not a later one. It has
+/// what was denied before taken off already.
+///
+/// `again` tries once more to write what an earlier call kept beside.
+pub fn follow(
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+    known: Option<&Record>,
+    unkept: Option<Unkept>,
+    again: bool,
+    observe: &mut dyn FnMut(Option<&Record>) -> Vec<Lowering>,
+) -> Followed {
+    let lock = file.lock();
+    let mut observed = false;
+    let mut left = unkept.clone();
+    let done = crate::util::locked(&lock, || {
+        observed = true;
+        let base = newest(file, known);
+        let mut lowerings = match (left.take(), &base) {
+            (Some(unkept), Some(base)) => {
+                let Unkept { lowerings, from } = unkept;
+                let still = lowerings
+                    .into_iter()
+                    .filter(|each| each.is_about(&from, base));
+                still.collect()
+            }
+            // Nothing says what is approved now: kept for later.
+            (Some(unkept), None) => {
+                left = Some(unkept);
+                Vec::new()
+            }
+            (None, _) => Vec::new(),
+        };
+        for each in observe(base.as_ref()) {
+            if !lowerings.contains(&each) {
+                lowerings.push(each);
+            }
+        }
+        let beside = again && !matches!(file.read_denied(), Ok(None));
+        let kept = (beside || !lowerings.is_empty())
+            .then(|| lower_or_withhold(anchor, file, &lowerings).kept);
+        let mut loaded = load_locked(anchor, file);
+        if kept == Some(Kept::Nowhere) {
+            loaded.record = None;
+            if let Some(from) = base {
+                left = Some(Unkept { lowerings, from });
+            }
+        }
+        Followed {
+            loaded,
+            kept,
+            unkept: left.take(),
+        }
+    });
+    done.unwrap_or_else(|error| {
+        log::warn!("could not take the approvals lock: {error}");
+        // Looked at all the same, for what it takes away: nothing is
+        // served meanwhile, and it is kept once the lock can be had.
+        let lowerings = match observed {
+            true => Vec::new(),
+            false => observe(known),
+        };
+        Followed {
+            loaded: unverified(Why::Unreadable, None, None),
+            kept: Some(Kept::Nowhere),
+            unkept: match (unkept, known) {
+                (Some(mut unkept), _) => {
+                    unkept.lowerings.extend(lowerings);
+                    Some(unkept)
+                }
+                (None, Some(from)) if !lowerings.is_empty() => Some(Unkept {
+                    lowerings,
+                    from: from.clone(),
+                }),
+                (None, _) => None,
+            },
+        }
+    })
+}
+
+/// The later of the record on disk and `known`, with what is denied beside
+/// it taken off.
+fn newest(file: &mut dyn RecordFile, known: Option<&Record>) -> Option<Record> {
+    let denied = file.read_denied().ok().flatten();
+    let denied = denied.and_then(|bytes| lowering::read_denied(&bytes));
+    let disk = file.read().ok().flatten();
+    let disk = disk.and_then(|bytes| Record::read(&bytes).ok());
+    let newest = match (disk, known) {
+        (Some(disk), Some(known)) if disk.generation <= known.generation => known.clone(),
+        (Some(disk), _) => disk,
+        (None, known) => known?.clone(),
+    };
+    Some(newest.lowered_by(&denied.unwrap_or_default()))
 }
 
 fn lower_locked(

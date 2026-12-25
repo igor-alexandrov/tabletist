@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::policy::{Look, Policy, Reader, SETTLES};
+use super::policy::{Look, Policy, Reader};
 use crate::backend::AppGateway;
 use crate::backend::service::{Keeper, Serving, gate};
 use crate::control::{self, Ask, Code, Question, ReviewCode, State, Status, Told, Why};
@@ -121,8 +121,6 @@ struct Service {
     /// Sessions of a server that stopped, ending.
     ending: tokio::task::JoinSet<()>,
     looked: Instant,
-    /// When to look again at something about to be taken off the record.
-    settles: Option<Instant>,
     unsaved: bool,
     stopping: bool,
     control: Option<control::Listening>,
@@ -166,22 +164,13 @@ impl Service {
             serving: Err(Why::ApprovalsUnverified),
             ending: tokio::task::JoinSet::new(),
             looked: Instant::now(),
-            settles: None,
             unsaved: false,
             stopping: false,
             control: None,
         };
-        let mut look = service.look().await;
-        // What the files take away is written before anything is decided,
-        // also where that is a refusal to start: files put back later do
-        // not bring it back. Files that keep changing are not waited for.
-        for _ in 0..5 {
-            if !look.as_ref().is_some_and(|look| look.settling) {
-                break;
-            }
-            tokio::time::sleep(SETTLES).await;
-            look = service.look().await;
-        }
+        // What the files take away is off the record after this, also where
+        // it refuses to start: files put back later do not bring it back.
+        let look = service.look().await;
         match &look {
             Some(Look { policy: Ok(_), .. }) => {}
             Some(Look {
@@ -224,13 +213,6 @@ impl Service {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let settles = self.settles;
-            let settled = async {
-                match settles {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            };
             // Whichever is ready, by chance: calls that never stop coming do
             // not keep a stop waiting.
             tokio::select! {
@@ -239,7 +221,6 @@ impl Service {
                     break;
                 }
                 () = self.keeper.wanted() => self.check().await,
-                () = settled => self.check().await,
                 _ = tick.tick() => self.tick().await,
                 Some(question) = questions.recv() => {
                     if self.answer(question).await {
@@ -355,7 +336,6 @@ impl Service {
             self.pause(Why::ApprovalsUnverified);
             return;
         };
-        self.settles = look.settling.then(|| Instant::now() + SETTLES);
         self.unsaved = look.unsaved;
         let policy = match look.policy {
             Ok(policy) => policy,

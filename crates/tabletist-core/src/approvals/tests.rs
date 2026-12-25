@@ -1221,3 +1221,50 @@ fn a_locked_keyring_is_asked_for_the_person_and_never_for_nobody() {
     );
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
+
+/// What nothing could keep is tried again, but not on what the person
+/// approved in the meantime; the rest of it still holds.
+#[test]
+fn what_was_kept_nowhere_is_not_taken_from_a_later_approval() {
+    use store::Kept;
+    for approved_since in [false, true] {
+        let (_dir, mut anchor, mut file) = place();
+        assert!(approve(&mut anchor, &mut file, &grant_and_publish()).lasted);
+        let known = store::load(&mut anchor, &mut file).record.unwrap();
+        file.fail_denied = true;
+        file.fail_withhold = true;
+        anchor.absent = true;
+        let mut off = |record: Option<&Record>| {
+            assert!(record.is_some());
+            shop_off()
+        };
+        let first = store::follow(&mut anchor, &mut file, Some(&known), None, false, &mut off);
+        assert_eq!(first.kept, Some(Kept::Nowhere));
+        assert_eq!(first.loaded.record, None);
+        assert!(first.unkept.is_some());
+        file.fail_denied = false;
+        anchor.absent = false;
+        if approved_since {
+            // The same connection, for less rows: another grant of it.
+            let mut again = granted(Level::Published);
+            again.limits.rows -= 1;
+            let edit = Edit::Grant {
+                connection: SHOP.into(),
+                granted: Box::new(again),
+            };
+            assert!(approve(&mut anchor, &mut file, &[edit]).lasted);
+        }
+        let mut nothing = |_: Option<&Record>| Vec::new();
+        let then = store::follow(
+            &mut anchor,
+            &mut file,
+            Some(&known),
+            first.unkept,
+            false,
+            &mut nothing,
+        );
+        assert_eq!(then.unkept, None);
+        let level = then.loaded.record.unwrap().connections[SHOP].level;
+        assert_eq!(level == Level::Off, !approved_since);
+    }
+}

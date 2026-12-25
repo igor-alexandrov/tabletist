@@ -39,8 +39,6 @@ fn a_connection_switched_off_outside_ends_its_call_and_stays_off() {
     assert_eq!(said.stdout, "");
     assert!(begun.elapsed() < Duration::from_secs(5), "{begun:?}");
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
-    // Long enough for the record to have it.
-    std::thread::sleep(Duration::from_millis(1_500));
     // Put back by the file alone, it is held until a person approves it.
     place.save(&place.connections());
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
@@ -192,14 +190,12 @@ fn a_window_that_read_before_a_lowering_cannot_write_over_it() {
     let edits = place.edits(&place.connections());
     let loaded = place.as_desktop(|anchor, file| store::load(anchor, file));
     place.start().json();
+    let before = std::fs::read(place.dirs.approvals_file()).unwrap();
     without_shop(&place);
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
-    let before = std::fs::read(place.dirs.approvals_file()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while std::fs::read(place.dirs.approvals_file()).unwrap() == before {
-        assert!(Instant::now() < deadline, "the record was not lowered");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Written by the time the read is refused.
+    let after = std::fs::read(place.dirs.approvals_file()).unwrap();
+    assert_ne!(after, before);
     let approved = place.as_desktop(|anchor, file| {
         store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 2)
     });
@@ -214,9 +210,54 @@ fn an_approval_is_served_without_a_restart() {
     place.start().json();
     without_shop(&place);
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
-    std::thread::sleep(Duration::from_millis(1_500));
     place.save(&place.connections());
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
     place.approve();
     assert_eq!(place.query(SHOP, "SELECT 1").code, 0);
+}
+
+/// Off, one refused read, and the file put back at once: nothing waits for
+/// the change to last, and a restart does not lose it.
+#[test]
+fn one_refused_read_is_enough_for_a_lowering_to_stay() {
+    for whole in [false, true] {
+        let place = Place::new();
+        place.start().json();
+        assert_eq!(place.query(SHOP, "SELECT 1").code, 0);
+        match whole {
+            true => place.set_access(false),
+            false => without_shop(&place),
+        }
+        assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+        place.set_access(true);
+        place.save(&place.connections());
+        assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+        place.stop().json();
+        let again = place.start();
+        match whole {
+            true => assert_eq!(again.refusal(), "approvals_unverified"),
+            false => assert_eq!(again.json()["result"], "started"),
+        }
+        assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+        assert_eq!(place.prompts(), 0);
+    }
+}
+
+/// The same with the keyring locked, or not answering, when it is seen.
+#[test]
+fn a_lowering_seen_without_the_keyring_stays() {
+    for state in ["locked", "stuck"] {
+        let place = Place::new();
+        place.start().json();
+        assert_eq!(place.query(SHOP, "SELECT 1").code, 0);
+        place.keyring(state, true);
+        without_shop(&place);
+        assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+        place.save(&place.connections());
+        place.stop().json();
+        place.keyring(state, false);
+        assert_eq!(place.start().json()["result"], "started");
+        assert_ne!(place.query(SHOP, "SELECT 1").code, 0, "{state}");
+        assert_eq!(place.prompts(), 0);
+    }
 }
