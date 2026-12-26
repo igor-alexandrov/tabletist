@@ -34,8 +34,12 @@ use crate::supervision::{State, Status, Supervision};
 pub enum ServiceCommand {
     /// Start one, in `dir`: this window serves programs no more.
     Start { dir: PathBuf },
-    /// Stop the one there is.
-    Stop { dir: PathBuf },
+    /// Stop the run `instance`, which the window shows; with none, the one
+    /// there is.
+    Stop {
+        dir: PathBuf,
+        instance: Option<String>,
+    },
     /// Have it open a window that is attached to it.
     Open { dir: PathBuf },
     /// This window serves programs from now on. The app starts it.
@@ -320,13 +324,13 @@ impl Beside {
                     }
                 });
             }
-            ServiceCommand::Stop { dir } => {
+            ServiceCommand::Stop { dir, instance } => {
                 if matches!(*lock(&self.0), Role::Attached(_)) {
                     self.say(ToService::StopService {});
                     return;
                 }
                 tokio::spawn(async move {
-                    match crate::service::stop(&dir).await {
+                    match crate::service::stop(&dir, instance.as_deref()).await {
                         Asked::Done => {
                             role.set(Role::Gone);
                             outbox.tell(AgentsEvent::Service(Supervision::Gone));
@@ -340,7 +344,10 @@ impl Beside {
             ServiceCommand::Open { dir } => {
                 tokio::spawn(async move {
                     let code = match control::ask(&dir, Ask::ShowDesktop {}).await {
-                        Ok(Told::Shown) => return,
+                        Ok(Told::Shown) => {
+                            outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::Opened));
+                            return;
+                        }
                         Ok(Told::Refused { code }) => Some(code),
                         Ok(Told::Status(_) | Told::Stopping { .. }) | Err(_) => None,
                     };
@@ -352,6 +359,7 @@ impl Beside {
                                 Code::DesktopUnavailable
                                 | Code::NotShown
                                 | Code::Unreadable
+                                | Code::OtherInstance
                                 | Code::NotProven
                                 | Code::Stopping,
                             )
@@ -370,6 +378,8 @@ pub enum ServiceSaid {
     /// Why it did not start, in the service's words.
     NotStarted(String),
     NotStopped(String),
+    /// The window that was asked for is up.
+    Opened,
     NotOpened(NotOpened),
     /// It is there, and this window's link to it is not.
     LinkLost,

@@ -67,9 +67,9 @@ pub fn may_run(dir: &Path) -> bool {
 }
 
 impl Ask {
-    fn time(self) -> Duration {
+    fn time(&self) -> Duration {
         match self {
-            Self::Status {} | Self::Stop {} => TIME,
+            Self::Status {} | Self::Stop { .. } => TIME,
             Self::ShowDesktop {} => TIME + SHOWING,
         }
     }
@@ -107,13 +107,15 @@ pub struct Asked {
 
 /// Everything that can be asked. Each is written as a struct of no fields:
 /// serde takes any field beside the name of a variant that has none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
     /// How the service is. Changes nothing.
     Status {},
-    /// End the service, in order.
-    Stop {},
+    /// End the service, in order, where it is the run of this id
+    /// ([`Status::instance`]): another that took its place since is not the
+    /// one that was meant.
+    Stop { instance: String },
     /// Bring a desktop up. It takes no argument: a caller chooses nothing
     /// of what is shown.
     ShowDesktop {},
@@ -147,6 +149,8 @@ pub enum Told {
 pub enum Code {
     /// It is no question this service knows, or could not be read.
     Unreadable,
+    /// It was asked of another run of the service than this one.
+    OtherInstance,
     /// The caller did not prove it holds the key.
     NotProven,
     /// It cannot open a desktop on this system.
@@ -219,7 +223,8 @@ pub async fn ask(dir: &Path, ask: Ask) -> Result<Told, Untold> {
 
 /// [`ask`], speaking `protocol`.
 async fn ask_as(dir: &Path, ask: Ask, protocol: u32) -> Result<Told, Untold> {
-    tokio::time::timeout(ask.time(), asking(dir, ask, protocol))
+    let time = ask.time();
+    tokio::time::timeout(time, asking(dir, ask, protocol))
         .await
         .unwrap_or(Err(Untold::NoAnswer))
 }
@@ -369,10 +374,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let told = match heard {
         Err(_) | Ok(None) => return,
         Ok(Some(Err(refused))) => refused,
-        Ok(Some(Ok(ask))) => match tokio::time::timeout(ask.time(), told(ask, questions)).await {
-            Ok(told) => told,
-            Err(_) => return,
-        },
+        Ok(Some(Ok(ask))) => {
+            let time = ask.time();
+            match tokio::time::timeout(time, told(ask, questions)).await {
+                Ok(told) => told,
+                Err(_) => return,
+            }
+        }
     };
     let said = async {
         let _ = stream.write_all(&endpoint::line_of(&told)).await;

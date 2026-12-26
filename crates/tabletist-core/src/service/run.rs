@@ -278,11 +278,15 @@ impl Service {
                 self.desktops.show(question.answer);
                 return false;
             }
-            Ask::Stop {} if self.stopping => {
+            Ask::Stop { instance } if instance != self.instance => {
+                let code = Code::OtherInstance;
+                (Told::Refused { code }, false)
+            }
+            Ask::Stop { .. } if self.stopping => {
                 let code = Code::Stopping;
                 (Told::Refused { code }, false)
             }
-            Ask::Stop {} => (self.begin_stop(), true),
+            Ask::Stop { .. } => (self.begin_stop(), true),
         };
         // Whoever asked may be gone.
         let _ = question.answer.send(told);

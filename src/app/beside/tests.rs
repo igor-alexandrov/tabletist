@@ -595,3 +595,44 @@ fn what_could_be_kept_nowhere_is_not_served_in_the_services_place() {
     frame(&mut app);
     assert!(!standing::granted(&record(&app, &anchor), &id));
 }
+
+/// A second click while the window comes up asks for no second window; once
+/// it is up, or did not come up, another can be asked for.
+#[test]
+fn one_window_is_asked_for_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = attached(dir.path(), &MemoryAnchor::default());
+    let beside = Supervision::Beside(Some(status(State::Serving)));
+    tell(&mut app, AgentsEvent::Service(beside));
+    let opens = |app: &App| {
+        let sent = app.backend.sent.iter();
+        sent.filter(|command| {
+            matches!(
+                command,
+                Command::Agents(AgentsCommand::Service(ServiceCommand::Open { .. }))
+            )
+        })
+        .count()
+    };
+    let answers = [
+        ServiceSaid::Opened,
+        ServiceSaid::NotOpened(crate::backend::NotOpened::Failed),
+    ];
+    for (at, answer) in answers.into_iter().enumerate() {
+        for _ in 0..3 {
+            app.apply(Action::Service(ServiceAct::Open));
+        }
+        assert_eq!(opens(&app), at + 1);
+        tell(&mut app, AgentsEvent::ServiceSaid(answer));
+    }
+    // It holds nothing else up, and a stop is for the run that is shown.
+    app.apply(Action::Service(ServiceAct::Open));
+    app.apply(Action::Service(ServiceAct::Stop));
+    assert!(matches!(
+        app.backend.sent.last(),
+        Some(Command::Agents(AgentsCommand::Service(ServiceCommand::Stop {
+            instance: Some(instance),
+            ..
+        }))) if instance == "one"
+    ));
+}

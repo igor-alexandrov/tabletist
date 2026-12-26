@@ -67,6 +67,9 @@ pub(super) struct Counts {
 pub(super) enum Stopped {
     Ended(Counts),
     NotRunning,
+    /// Another run of the service than the one that was meant is there. It
+    /// was not asked.
+    Replaced,
     Conflict(Found),
     TimedOut,
 }
@@ -239,12 +242,14 @@ async fn end(child: &mut Child) {
 }
 
 /// Asks the service in `dir` to stop, and waits until it let the directory
-/// go. Ends nothing itself.
-pub(super) async fn stop(dir: &Path) -> std::io::Result<Stopped> {
-    stop_within(dir, TIME).await
+/// go. Ends nothing itself. `meant`: the run whoever asks was shown; with
+/// none it is the one found now. Another that takes its place on the way is
+/// not stopped: the question names the run, and the service refuses it.
+pub(super) async fn stop(dir: &Path, meant: Option<&str>) -> std::io::Result<Stopped> {
+    stop_within(dir, meant, TIME).await
 }
 
-async fn stop_within(dir: &Path, time: Duration) -> std::io::Result<Stopped> {
+async fn stop_within(dir: &Path, meant: Option<&str>, time: Duration) -> std::io::Result<Stopped> {
     let deadline = Instant::now() + time;
     let mut counts = None;
     let mut stopping: Option<String> = None;
@@ -252,14 +257,20 @@ async fn stop_within(dir: &Path, time: Duration) -> std::io::Result<Stopped> {
         match (find(dir).await?, &stopping) {
             // Another one, started since: ours is over.
             (Found::Background(status), Some(ours)) if status.instance != *ours => break,
+            (Found::Background(status), None)
+                if meant.is_some_and(|meant| status.instance != meant) =>
+            {
+                return Ok(Stopped::Replaced);
+            }
             (Found::Background(status), _) => {
+                let instance = status.instance.clone();
                 if status.state != State::Stopping
                     && let Ok(Told::Stopping {
                         sessions,
                         discarded,
                         executing,
                         ..
-                    }) = control::ask(dir, Ask::Stop {}).await
+                    }) = control::ask(dir, Ask::Stop { instance }).await
                 {
                     counts = Some(Counts {
                         sessions,
@@ -299,3 +310,6 @@ async fn stop_within(dir: &Path, time: Duration) -> std::io::Result<Stopped> {
         executing: 0,
     })))
 }
+
+#[cfg(test)]
+mod tests;

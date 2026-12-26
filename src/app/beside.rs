@@ -54,6 +54,8 @@ pub(crate) struct Waits {
     tried: bool,
     /// What waits is being sent now.
     settling: bool,
+    /// A window was asked of the service, and it has not answered.
+    opening: bool,
 }
 
 /// How long until what could be kept nowhere is tried again.
@@ -377,9 +379,17 @@ impl App {
                 }
                 self.ask_service(ServiceCommand::Start { dir });
             }
-            ServiceAct::Stop => self.ask_service(ServiceCommand::Stop { dir }),
+            // The one this window shows, and no other that came since.
+            ServiceAct::Stop => {
+                let status = self.supervision.status();
+                let instance = status.map(|status| status.instance.clone());
+                self.ask_service(ServiceCommand::Stop { dir, instance });
+            }
+            // One at a time: nothing else waits for it.
             ServiceAct::Open => {
-                self.ask_service(ServiceCommand::Open { dir });
+                if !std::mem::replace(&mut self.beside.opening, true) {
+                    self.ask_service(ServiceCommand::Open { dir });
+                }
                 return;
             }
             ServiceAct::ServeHere => self.ask_service(ServiceCommand::ServeHere),
@@ -422,6 +432,7 @@ impl App {
                 // taken away here.
                 lowering: std::mem::take(&mut self.beside.lowering),
                 lowers: self.beside.lowers.take(),
+                opening: self.beside.opening,
                 ..Waits::default()
             };
             self.serve_agents();
@@ -447,17 +458,24 @@ impl App {
                 let said = gettext(locale, "The background service was not stopped: {why}");
                 said.replace("{why}", &why)
             }
-            ServiceSaid::NotOpened(why) => match why {
-                NotOpened::NoDisplay => msgid(
-                    "The background service was started where there is no display, and cannot open a window.",
-                ),
-                NotOpened::TooMany => msgid(
-                    "The background service has as many windows open as it keeps. Close one first.",
-                ),
-                NotOpened::Failed => msgid("The background service could not open a window."),
+            ServiceSaid::Opened => {
+                self.beside.opening = false;
+                return;
             }
-            .say(locale)
-            .into_owned(),
+            ServiceSaid::NotOpened(why) => {
+                self.beside.opening = false;
+                match why {
+                    NotOpened::NoDisplay => msgid(
+                        "The background service was started where there is no display, and cannot open a window.",
+                    ),
+                    NotOpened::TooMany => msgid(
+                        "The background service has as many windows open as it keeps. Close one first.",
+                    ),
+                    NotOpened::Failed => msgid("The background service could not open a window."),
+                }
+                .say(locale)
+                .into_owned()
+            }
             ServiceSaid::LinkLost => gettext(
                 locale,
                 "This window lost its link to the background service, which still runs. Open an attached window to follow it.",

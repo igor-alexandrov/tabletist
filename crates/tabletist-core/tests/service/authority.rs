@@ -197,7 +197,13 @@ mod said {
         );
         // The other endpoint's key is no key here.
         let other = self::key(&place, "mcp.key");
-        assert_eq!(say(&json!({ "op": "stop" }), &other)["code"], "not_proven");
+        assert_eq!(
+            say(&json!({ "op": "stop", "instance": "one" }), &other)["code"],
+            "not_proven"
+        );
+        // A stop that was meant for another run of the service ends nothing.
+        let stop = json!({ "op": "stop", "instance": "another" });
+        assert_eq!(say(&stop, &key)["code"], "other_instance");
         assert_eq!(kept(&place), before);
         assert_eq!(place.proposal(&id)["status"], "pending");
         assert_eq!(place.title(), "Emma");
