@@ -16,15 +16,19 @@ On Linux, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the two folders.
 An administrator's policy, `managed.toml`, is in a third place of its own:
 [The administrator's policy](/administrator-policy/).
 
-The [standalone command line](/standalone-command-line/), on
-Linux, reads none of these folders. Its places are fixed, and no
-variable moves them:
+The [standalone command line](/standalone-command-line/) reads none of
+these folders. Its places are fixed, and no variable moves them. On Linux:
 
 | Place | Holds |
 | --- | --- |
 | `/etc/tabletist/standalone/profiles/<name>.toml` | The profiles an administrator provisions, root's |
 | `/etc/tabletist/standalone/secrets/`, `/etc/tabletist/standalone/ca/` | The password and CA files a profile names, root's |
 | `/var/lib/tabletist/standalone/audit/<profile>/<uid>/audit.sqlite3` | The audit log of each profile and user, the user's own, `0600` |
+
+On macOS they are all in
+`/Library/Application Support/Tabletist/Standalone`, and on Windows in
+`C:\ProgramData\Tabletist\Standalone`, with a policy of its own there: see
+[the places on each system](/standalone-command-line/#provision-a-profile).
 
 | File | Folder | Holds |
 | --- | --- | --- |
@@ -79,7 +83,7 @@ Passwords are kept in the system keyring, never in these files.
 | `mcp` | Connects an agent to the running Tabletist, over its stdin and stdout. An agent starts it. When Tabletist is not running, or agents are off in it, it says so to the agent and ends |
 | `connections`, `capabilities`, `schemas`, `tables`, `describe`, `query` | Read the connections you open to agents, through the running Tabletist, with an agent's rights: see [Command line](/command-line/) |
 | `completions` | Writes a completion script for bash, zsh, fish or PowerShell |
-| `--standalone --profile <name>` | Runs a read command from a provisioned profile, without the app, on Linux: see [Standalone command line](/standalone-command-line/). Without `--standalone`, a command always asks the running app |
+| `--standalone --profile <name>` | Runs a read command from a provisioned profile, without the app: see [Standalone command line](/standalone-command-line/). Without `--standalone`, a command always asks the running app |
 
 `--help` also lists `--demo-shot`, which saves a picture of the demo's
 window to a file, and `--demo-size`, which sets that window's size. The

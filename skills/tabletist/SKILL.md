@@ -274,8 +274,8 @@ rephrase it to get past a refusal.
 
 ## Without the app: a provisioned profile
 
-On a Linux server or CI runner, an administrator may have provisioned a
-profile for you as root. Use standalone mode only when the person or the
+On a server or CI runner (Linux, macOS or Windows), an administrator may
+have provisioned a profile for you. Use standalone mode only when the person or the
 administrator chose it for this task and told you the profile's name.
 Both, before any command, `doctor` included. Never guess a name, try
 names, look for profiles, or move to standalone mode yourself; and in
@@ -318,8 +318,13 @@ are refused with `operations_only`. Ask `connections` which is which.
 - A command line that does not parse is clap's text and exit 2, not
   JSON, even with `--format json`.
 - Never read, copy or edit a profile, a password file, a CA file or the
-  audit log (`/etc/tabletist/standalone/`,
-  `/var/lib/tabletist/standalone/`), even where your user can.
+  audit log, or the administrator's `managed.toml`, even where your user
+  can. Nothing in these folders is yours to open: `/etc/tabletist/` and
+  `/var/lib/tabletist/` on Linux,
+  `/Library/Application Support/Tabletist/` on macOS,
+  `C:\ProgramData\Tabletist\` on Windows.
+- Never run it with `sudo` or elevated to get past a refusal: root, a macOS
+  administrator and an elevated process are refused too.
 
 ## Exit codes
 

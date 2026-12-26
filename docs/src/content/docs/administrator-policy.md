@@ -11,7 +11,7 @@ write, and no variable moves it:
 | --- | --- |
 | Linux | `/etc/tabletist/managed.toml` |
 | macOS | `/Library/Application Support/Tabletist/managed.toml` |
-| Windows | Not read yet |
+| Windows | The app reads none yet. The [standalone command line](/standalone-command-line/#the-administrators-policy) reads its own, `C:\ProgramData\Tabletist\Standalone\managed.toml` |
 
 The file is a floor under your own settings. Each of its limits is
 combined with yours, and the stricter one is in force. Nothing in
@@ -118,17 +118,22 @@ The file is read when Tabletist starts. The connection editor and
 Settings show your own settings, not the administrator's limits.
 
 The [standalone command line](/standalone-command-line/)
-reads the Linux file too, at each command, and matches its rules against
-the profile's connections as the app matches them against yours. It
-reads it more strictly still: the file and every folder on its way must
+reads the Linux or macOS file too, at each command, and matches its rules
+against the profile's connections as the app matches them against yours.
+It reads it more strictly still: the file and every folder on its way must
 be root's, with no link and nothing writable by another user, and a file
 that is not, or cannot be read, or does not parse, forbids every
 connection (`administrator_forbids`) rather than making them read-only.
 `log_days_min` raises the audit log's retention there.
+
+On Windows it reads a file of its own, in the same format, in the
+standalone folder. That one must be there, if only with `version = 1`, and
+it limits standalone mode alone: **the Windows app enforces no
+administrator's policy**.
 
 Tabletist reads the file strictly. A key it does not know, a value a key
 cannot have, or a version other than 1 makes the whole file unreadable,
 and then, until it is mended, agents are off and every connection is
 read-only. Tabletist says so under the top of the window, with the line,
 and never repeats a value written on it. A file that is not there is no
-policy.
+policy, except for the standalone command line on Windows.

@@ -54,6 +54,8 @@ pub struct StandaloneGateway {
 
 impl StandaloneGateway {
     pub fn new(trust: Trust, effective: Effective) -> Self {
+        #[cfg(windows)]
+        let trust = trust.read_by(&effective.readers);
         Self {
             trust,
             effective: Arc::new(effective),
@@ -85,11 +87,15 @@ impl StandaloneGateway {
         stop: &CancellationToken,
     ) -> Result<StandaloneSession, Failure> {
         let opening = tokio::time::timeout(CONNECT_TIME, opened(&self.trust, served));
-        let connection = tokio::select! {
+        let Opened {
+            connection,
+            #[cfg(windows)]
+            pins,
+        } = tokio::select! {
             biased;
             () = stop.cancelled() => return Err(Error::Cancelled.into()),
             opened = opening => match opened {
-                Ok(Ok(connection)) => connection,
+                Ok(Ok(opened)) => opened,
                 Ok(Err(why)) => return Err(self.unavailable(served, why)),
                 Err(_) => return Err(self.unavailable(served, "it took too long to open".into())),
             },
@@ -104,6 +110,8 @@ impl StandaloneGateway {
             database,
             stop: stop.clone(),
             revoked: CancellationToken::new(),
+            #[cfg(windows)]
+            _pins: pins,
         })
     }
 
@@ -181,8 +189,15 @@ impl Gateway for StandaloneGateway {
 /// not WAL (2).
 const ROLLBACK_JOURNAL: u8 = 1;
 
+/// A connection, with what must be held as long as it.
+struct Opened {
+    connection: Connection,
+    #[cfg(windows)]
+    pins: Option<super::trust::Pins>,
+}
+
 /// Opens what `served` names, read-only, from trusted files alone.
-async fn opened(trust: &Trust, served: &Served) -> Result<Connection, String> {
+async fn opened(trust: &Trust, served: &Served) -> Result<Opened, String> {
     let spec = spec_of(&served.provisioned);
     match &served.provisioned.target {
         Target::Sqlite { path } => {
@@ -200,7 +215,11 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Connection, String> {
             .await
             .map_err(|error| opened_not(&error))?;
             same_snapshot(connection.opened_file(), &found, path)?;
-            Ok(connection)
+            Ok(Opened {
+                connection,
+                #[cfg(windows)]
+                pins: Some(found.pins),
+            })
         }
         Target::Server {
             password_file, tls, ..
@@ -246,7 +265,11 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Connection, String> {
                     .await
                 }
             };
-            connected.map_err(|error| opened_not(&error))
+            Ok(Opened {
+                connection: connected.map_err(|error| opened_not(&error))?,
+                #[cfg(windows)]
+                pins: None,
+            })
         }
     }
 }
@@ -321,6 +344,10 @@ pub struct StandaloneSession {
     /// policy until it exits (design §9).
     revoked: CancellationToken,
     cancel: CancelHandle,
+    /// A SQLite snapshot and its folders, held so that nobody renames,
+    /// removes or writes them. After the connection: dropped last.
+    #[cfg(windows)]
+    _pins: Option<super::trust::Pins>,
 }
 
 impl StandaloneSession {

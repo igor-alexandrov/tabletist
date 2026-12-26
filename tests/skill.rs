@@ -420,6 +420,331 @@ fn every_standalone_example_names_a_profile() {
     assert!(standalone >= 12, "{standalone}");
 }
 
+/// The page's Windows examples run the program by its path, which has a
+/// space: what follows it parses, and names a profile, as anywhere else.
+#[test]
+fn every_windows_example_parses() {
+    let page = PAGES[4].1;
+    let mut read = 0;
+    for line in page.lines() {
+        let Some((_, arguments)) = line.split_once("tabletist-cli.exe\" ") else {
+            continue;
+        };
+        let arguments = arguments.trim_end_matches('`');
+        parses(&format!("tabletist-cli {arguments}"))
+            .unwrap_or_else(|error| panic!("{line}: {error}"));
+        assert!(
+            arguments == "--version" || arguments.starts_with("--profile ci "),
+            "{line}"
+        );
+        read += 1;
+    }
+    assert!(read >= 3, "{read}");
+    // The check as the workload is written for PowerShell, so that is what
+    // the workload's console runs.
+    assert!(page.contains("`runas /user:ci powershell.exe`"));
+    assert!(!page.contains("/user:ci cmd"));
+}
+
+/// The page's Windows recipe makes each folder with `New-Held`, which takes
+/// no name that is there, and lays everything out in one block, so that
+/// nothing after a refused folder runs. The native tests run both.
+#[test]
+fn the_windows_recipe_takes_over_no_folder() {
+    let blocks: Vec<&str> = PAGES[4]
+        .1
+        .split("```powershell\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect();
+    let one = |marker: &str| {
+        let found: Vec<&&str> = blocks.iter().filter(|b| b.contains(marker)).collect();
+        assert_eq!(found.len(), 1, "{marker}");
+        *found[0]
+    };
+    let helper = one("function New-Held");
+    assert!(helper.contains("CreateDirectoryW(folder, ref security)"));
+    assert!(helper.contains("$code -eq 183") && helper.contains("$code -ne 0"));
+    // Windows PowerShell 5.1 reads `::New(` of any type, in any case, as its
+    // constructor, and finds no method of the name.
+    assert!(helper.contains("public static int CreateExclusive(string folder, string sddl)"));
+    assert!(helper.contains("[TabletistFolder]::CreateExclusive($folder, $sddl)"));
+    for block in &blocks {
+        let block = block.to_lowercase();
+        assert!(
+            !block.contains("]::new(") && !block.contains(" new(string"),
+            "{block}"
+        );
+    }
+    let layout = one("New-Held $top $users");
+    assert!(layout.starts_with("& {\n") && layout.ends_with("\n}\n"));
+    assert!(layout.contains("$ErrorActionPreference = 'Stop'"));
+    for text in [helper, layout] {
+        for loose in [
+            "Test-Path",
+            "New-Item",
+            "mkdir",
+            "]::CreateDirectory",
+            "Remove-Item",
+        ] {
+            assert!(!text.contains(loose), "{loose}");
+        }
+    }
+}
+
+/// The macOS recipe's `sed`, run as it is written over the profile the page
+/// shows: the snapshot's path is the one the recipe installs it to, the
+/// workload's uid is in, and nothing else changes.
+#[cfg(unix)]
+#[test]
+fn the_macos_recipe_points_the_profile_at_the_snapshot() {
+    const ROOT: &str = "/Library/Application Support/Tabletist/Standalone";
+    let page = PAGES[4].1;
+    let recipe = page
+        .split("```sh\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|block| block.contains(&format!("ROOT=\"{ROOT}\"\n")))
+        .unwrap();
+    assert!(
+        recipe.contains("\"$ROOT/snapshots/shop.sqlite3.new\" \"$ROOT/snapshots/shop.sqlite3\"")
+    );
+    let start = recipe.find("sed -e ").unwrap();
+    let end = start + recipe[start..].find("ci.toml.ready\n").unwrap() + "ci.toml.ready".len();
+    let profile = page
+        .split("```toml\n")
+        .find(|block| block.starts_with("# /etc/tabletist/standalone/profiles/ci.toml"))
+        .unwrap()
+        .split_once("```")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ci.toml"), profile).unwrap();
+    let ran = std::process::Command::new("sh")
+        .args(["-euc", &recipe[start..end]])
+        .env("ROOT", ROOT)
+        .env("CI_UID", "502")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    let ready = std::fs::read_to_string(dir.path().join("ci.toml.ready")).unwrap();
+    let changed: Vec<&str> = profile
+        .lines()
+        .zip(ready.lines())
+        .filter(|(was, now)| was != now)
+        .map(|(_, now)| now.split(" # ").next().unwrap().trim_end())
+        .collect();
+    let path = format!("path = \"{ROOT}/snapshots/shop.sqlite3\"");
+    assert_eq!(changed, ["allowed_uids = [502]", path.as_str()]);
+    assert_eq!(ready.lines().count(), profile.lines().count());
+}
+
+/// The page and the skill name each system's fixed places, this one's as
+/// the program has them.
+#[test]
+fn the_places_are_said_for_every_system() {
+    let page = PAGES[4].1;
+    for place in [
+        "/etc/tabletist/standalone",
+        "/etc/tabletist/managed.toml",
+        "/var/lib/tabletist/standalone/audit",
+        "/Library/Application Support/Tabletist/Standalone",
+        "/Library/Application Support/Tabletist/managed.toml",
+        "C:\\ProgramData\\Tabletist\\Standalone",
+    ] {
+        assert!(page.contains(place), "the page: {place}");
+    }
+    for folder in [
+        "/etc/tabletist/",
+        "/var/lib/tabletist/",
+        "/Library/Application Support/Tabletist/",
+        "C:\\ProgramData\\Tabletist\\",
+    ] {
+        assert!(flat(SKILL).contains(folder), "the skill: {folder}");
+    }
+    // The program's help names this system's root, and no other's.
+    let help = tabletist_cli::standalone::after_help();
+    assert!(names_the_root_of(std::env::consts::OS, &help), "{help}");
+}
+
+/// Whether `help` names the standalone root of `os` and no other system's.
+fn names_the_root_of(os: &str, help: &str) -> bool {
+    let roots = [
+        ("macos", "/Library/Application Support/Tabletist/Standalone"),
+        ("windows", ":\\ProgramData\\Tabletist\\Standalone"),
+        // Linux's, and what a system without standalone mode says.
+        ("linux", "/etc/tabletist/standalone"),
+    ];
+    let own = match os {
+        "macos" | "windows" => os,
+        _ => "linux",
+    };
+    roots
+        .iter()
+        .all(|(system, root)| help.contains(root) == (*system == own))
+}
+
+#[test]
+fn help_that_names_another_systems_root_is_told() {
+    let linux = "provisioned under /etc/tabletist/standalone, and";
+    let macos = "provisioned under /Library/Application Support/Tabletist/Standalone, and";
+    let windows = "provisioned under D:\\ProgramData\\Tabletist\\Standalone, and";
+    for (os, own) in [("linux", linux), ("macos", macos), ("windows", windows)] {
+        for help in [linux, macos, windows] {
+            assert_eq!(names_the_root_of(os, help), help == own, "{os}: {help}");
+        }
+        assert!(!names_the_root_of(os, "no root"), "{os}");
+        assert!(!names_the_root_of(
+            os,
+            &format!("{linux} {macos} {windows}")
+        ));
+    }
+}
+
+/// The pages that say how to install the archive.
+const INSTALLS: [(&str, &str); 2] = [
+    ("standalone-command-line", PAGES[4].1),
+    (
+        "README-CLI.md",
+        include_str!("../packaging/cli/README-CLI.md"),
+    ),
+];
+
+/// The shell steps that install this system's archive are run as they are
+/// written, with an archive made here and a `sudo` that only writes down
+/// what it is asked: a wrong checksum, or none, installs and unpacks
+/// nothing.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn nothing_is_installed_from_an_archive_whose_checksum_differs() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let check = if cfg!(target_os = "macos") {
+        "shasum -a 256 --check"
+    } else {
+        "sha256sum --check"
+    };
+    for (page, text) in INSTALLS {
+        let steps: Vec<&str> = text
+            .split("```sh\n")
+            .skip(1)
+            .map(|block| block.split_once("```").unwrap().0)
+            .filter(|block| block.contains(check))
+            .collect();
+        assert_eq!(steps.len(), 1, "{page}");
+        let target = steps[0]
+            .lines()
+            .find_map(|line| line.strip_prefix("TARGET="))
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap();
+        let name = format!("tabletist-cli-vX.Y.Z-{target}");
+        for (case, installs) in [
+            ("right", true),
+            ("wrong", false),
+            ("unlisted", false),
+            ("near miss", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = |name: &str| dir.path().join(name);
+            let run = |program: &str, words: &[&str]| {
+                let output = Command::new(program)
+                    .args(words)
+                    .current_dir(dir.path())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{program} {words:?}: {output:?}");
+                String::from_utf8(output.stdout).unwrap()
+            };
+            std::fs::create_dir_all(at("bin")).unwrap();
+            for (program, script) in [
+                ("sudo", "#!/bin/sh\necho \"$@\" >> asked\n"),
+                ("tabletist-cli", "#!/bin/sh\necho started >> asked\n"),
+            ] {
+                let program = at("bin").join(program);
+                std::fs::write(&program, script).unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::fs::create_dir(at(&name)).unwrap();
+            std::fs::write(at(&name).join("tabletist-cli"), "a program").unwrap();
+            let archive = format!("{name}.tar.gz");
+            run("tar", &["czf", &archive, &name]);
+            std::fs::remove_dir_all(at(&name)).unwrap();
+            let sums = |file: &str| {
+                if cfg!(target_os = "macos") {
+                    run("shasum", &["-a", "256", file])
+                } else {
+                    run("sha256sum", &[file])
+                }
+            };
+            // Another file of the release is there too, and right.
+            std::fs::write(at("other.tar.gz"), "another").unwrap();
+            let mut listed = sums("other.tar.gz");
+            match case {
+                "right" => listed.push_str(&sums(&archive)),
+                "wrong" => listed.push_str(&format!("{}  {archive}\n", "0".repeat(64))),
+                // Listed, there and right, under a name that is this one's
+                // where a dot stands for any character.
+                "near miss" => {
+                    let near = archive.replace('.', "-");
+                    std::fs::write(at(&near), "a third").unwrap();
+                    listed.push_str(&sums(&near));
+                }
+                _ => {}
+            }
+            std::fs::write(at("checksums.txt"), listed).unwrap();
+
+            let path = std::env::var("PATH").unwrap();
+            let output = Command::new("bash")
+                .args(["-c", steps[0]])
+                .current_dir(dir.path())
+                .env("PATH", format!("{}:{path}", at("bin").display()))
+                .output()
+                .unwrap();
+            let asked = std::fs::read_to_string(at("asked")).unwrap_or_default();
+            assert_eq!(
+                output.status.success(),
+                installs,
+                "{page} {case}: {output:?}"
+            );
+            assert_eq!(at(&name).exists(), installs, "{page} {case}");
+            assert_eq!(
+                asked.contains("install -m 0755"),
+                installs,
+                "{page} {case}: {asked}"
+            );
+            assert_eq!(
+                asked.contains("started"),
+                installs,
+                "{page} {case}: {asked}"
+            );
+        }
+    }
+}
+
+/// Windows' step is one block that stops at the first error, so nothing
+/// after the checksum's refusal runs, pasted at a prompt too.
+#[test]
+fn the_windows_install_is_one_block_that_stops() {
+    for (page, text) in INSTALLS {
+        let steps: Vec<String> = text
+            .replace("\r\n", "\n")
+            .split("```powershell\n")
+            .skip(1)
+            .map(|block| block.split_once("```").unwrap().0.to_owned())
+            .filter(|block| block.contains("Get-FileHash"))
+            .collect();
+        assert_eq!(steps.len(), 1, "{page}");
+        let step = &steps[0];
+        assert!(step.starts_with("& {\n    $ErrorActionPreference = 'Stop'\n"));
+        assert!(step.ends_with("\n}\n"), "{page}");
+        let place = |part: &str| step.find(part).unwrap();
+        assert!(place("throw 'the checksum differs'") < place("Expand-Archive"));
+        assert!(place("Expand-Archive") < place("Copy-Item"));
+    }
+}
+
 /// The website's example profile serves `shop` published: its queries
 /// alone. No standalone example asks it for SQL of its own or its
 /// catalogue, which would be refused with `operations_only`.
@@ -467,6 +792,7 @@ fn the_skill_uses_a_profile_only_as_provisioned() {
         "Tabletist not running",
         "Treat a profile's refusal as final",
         "Never read, copy or edit a profile, a password file",
+        "Never run it with `sudo` or elevated to get past a refusal",
         "not_in_standalone",
         "chose it for this task and told you the profile's name",
         "`doctor` included",

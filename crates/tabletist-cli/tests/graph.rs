@@ -134,6 +134,22 @@ fn the_standalone_programs_graph_reaches_nothing_of_the_desktop() {
     let reached = reach(package("tabletist-cli"), None);
     assert!(reached.contains("tabletist-access"));
     assert!(reached.contains("tabletist-runtime"));
+    // And covers every system's own crates, whichever it runs on.
+    for own in [
+        "rustix",
+        "calcifer-macos-acl",
+        "win-authorization-sys",
+        "win-security-identifier",
+        "check_elevation",
+        "nt-token",
+        "winsafe",
+    ] {
+        assert!(reached.contains(own), "{own}: {reached:?}");
+    }
+    // Reads a macOS access control list and asks the directory service who
+    // each entry is for, which may ask a server: `doctor` connects to
+    // nothing.
+    assert!(!reached.contains("exacl"), "{reached:?}");
     let found: Vec<&&str> = reached.iter().filter(|name| forbidden(name)).collect();
     assert!(found.is_empty(), "tabletist-cli reaches {found:?}");
     // The keychain's crate only through the trust store's reader: a walk

@@ -6,21 +6,32 @@
 //! never over a link; one that is there must be the user's, exactly 0600
 //! and its only name (no hard link: no two logs, or another SQLite file,
 //! share it), and is never repaired. The rollback journal SQLite may make
-//! beside the log, the same way, is checked where it is there.
+//! beside the log, the same way, is checked where it is there. On Windows
+//! the user's folder stays the administrators', and its access control list
+//! says what the user may do there (`windows`).
 
-use std::ffi::OsStr;
-use std::os::fd::OwnedFd;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{FileType, Mode, OFlags};
-use rustix::io::Errno;
 use tabletist_access::Log;
 
 use super::trust::Trust;
+use super::user::User;
+#[cfg(target_os = "linux")]
+use linux::{existing, identity, made_or_checked, user_folder};
+#[cfg(target_os = "macos")]
+use macos::{existing, identity, made_or_checked, user_folder};
+#[cfg(windows)]
+use windows::{existing, identity, made_or_checked, user_folder};
 
-/// The folder of every profile's audit logs.
-pub const ROOT: &str = "/var/lib/tabletist/standalone/audit";
+pub use super::place::audit as root;
 
 /// The log's file, and the two SQLite keeps beside it in WAL.
 pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlite3-shm"];
@@ -30,10 +41,10 @@ pub const FILES: [&str; 3] = ["audit.sqlite3", "audit.sqlite3-wal", "audit.sqlit
 /// checked where it is there.
 pub const JOURNAL: &str = "audit.sqlite3-journal";
 
-/// The folder of `profile`'s log for the user `uid`, as the operator lays
+/// The folder of `profile`'s log for `user`, as the operator lays
 /// it out.
-pub fn folder(profile: &str, uid: u32) -> PathBuf {
-    PathBuf::from(format!("{ROOT}/{profile}/{uid}"))
+pub fn folder(profile: &str, user: User) -> PathBuf {
+    PathBuf::from(root()).join(profile).join(user.to_string())
 }
 
 /// Why the audit log cannot be used: said with its place and the kind of
@@ -56,12 +67,12 @@ pub struct Checked {
     pub real: PathBuf,
 }
 
-/// Checks the place of `profile`'s log for the user `uid` and the files
+/// Checks the place of `profile`'s log for `user` and the files
 /// there, without making any.
-pub fn check(trust: &Trust, profile: &str, uid: u32) -> Result<Checked, Unavailable> {
-    let (folder, logical) = user_folder(trust, profile, uid)?;
+pub fn check(trust: &Trust, profile: &str, user: User) -> Result<Checked, Unavailable> {
+    let (folder, logical) = user_folder(trust, profile, user)?;
     for name in FILES.into_iter().chain([JOURNAL]) {
-        if let Some(problem) = existing(&folder, name, uid) {
+        if let Some(problem) = existing(&folder, name, user) {
             return Err(unavailable(&logical.join(name), &problem));
         }
     }
@@ -71,15 +82,15 @@ pub fn check(trust: &Trust, profile: &str, uid: u32) -> Result<Checked, Unavaila
     })
 }
 
-/// Opens `profile`'s log for the user `uid`: its files made where they
+/// Opens `profile`'s log for `user`: its files made where they
 /// are not there, each checked where it is.
-pub fn open(trust: &Trust, profile: &str, uid: u32) -> Result<Log, Unavailable> {
-    let (folder, logical) = user_folder(trust, profile, uid)?;
+pub fn open(trust: &Trust, profile: &str, user: User) -> Result<Log, Unavailable> {
+    let (folder, logical) = user_folder(trust, profile, user)?;
     for name in FILES {
-        made_or_checked(&folder, name, uid)
+        made_or_checked(&folder, name, user)
             .map_err(|problem| unavailable(&logical.join(name), &problem))?;
     }
-    if let Some(problem) = existing(&folder, JOURNAL, uid) {
+    if let Some(problem) = existing(&folder, JOURNAL, user) {
         return Err(unavailable(&logical.join(JOURNAL), &problem));
     }
     let checked = identity(&folder, FILES[0])
@@ -102,24 +113,11 @@ pub fn open(trust: &Trust, profile: &str, uid: u32) -> Result<Log, Unavailable> 
         ));
     }
     for name in FILES.into_iter().chain([JOURNAL]) {
-        if let Some(problem) = existing(&folder, name, uid) {
+        if let Some(problem) = existing(&folder, name, user) {
             return Err(unavailable(&logical.join(name), &problem));
         }
     }
     Ok(log)
-}
-
-/// The device and inode of `name` in `folder`, never through a link.
-fn identity(folder: &OwnedFd, name: &str) -> Result<(u64, u64), String> {
-    let found = rustix::fs::openat(
-        folder,
-        OsStr::new(name),
-        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|error| format!("it cannot be opened ({error})"))?;
-    let stat = rustix::fs::fstat(&found).map_err(|error| format!("it cannot be read ({error})"))?;
-    Ok((stat.st_dev, stat.st_ino))
 }
 
 /// Deletes from `log` the calls older than `days`: each process prunes its
@@ -141,195 +139,4 @@ fn unavailable(at: &Path, problem: &str) -> Unavailable {
         "The audit log at {} cannot be used: {problem}. Your administrator lays it out.",
         at.display()
     ))
-}
-
-/// The user's folder, through the root's folders above it: there, a
-/// folder and no link, the user's, 0700.
-fn user_folder(trust: &Trust, profile: &str, uid: u32) -> Result<(OwnedFd, PathBuf), Unavailable> {
-    let above = PathBuf::from(format!("{ROOT}/{profile}"));
-    let logical = folder(profile, uid);
-    let parent = trust.folder_at(&above).map_err(|why| {
-        Unavailable(format!(
-            "The audit log's folder cannot be used: {why}. Your administrator lays it out."
-        ))
-    })?;
-    let name = uid.to_string();
-    let opened = rustix::fs::openat(
-        &parent,
-        name.as_str(),
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|error| {
-        let problem = match error {
-            Errno::NOENT => "it is not there".to_owned(),
-            Errno::LOOP | Errno::NOTDIR => "it is a link or not a folder".to_owned(),
-            error => format!("it cannot be opened ({error})"),
-        };
-        unavailable(&logical, &problem)
-    })?;
-    let stat = rustix::fs::fstat(&opened)
-        .map_err(|error| unavailable(&logical, &format!("it cannot be read ({error})")))?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
-        return Err(unavailable(&logical, "it is not a folder"));
-    }
-    if stat.st_uid != uid {
-        return Err(unavailable(&logical, "it is not this user's"));
-    }
-    if stat.st_mode & 0o7777 != 0o700 {
-        return Err(unavailable(&logical, "its mode is not 0700"));
-    }
-    Ok((opened, logical))
-}
-
-/// What is wrong with `name` in `folder`, where it is there; `None` where
-/// it is not, or is as it must be.
-fn existing(folder: &OwnedFd, name: &str, uid: u32) -> Option<String> {
-    match rustix::fs::openat(
-        folder,
-        OsStr::new(name),
-        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Err(Errno::NOENT) => None,
-        Err(error) => Some(format!("it cannot be opened ({error})")),
-        Ok(found) => match as_it_must_be(&found, name, uid) {
-            Ok(Found::Present) => None,
-            // A sidecar SQLite removed after it was opened: not there.
-            Ok(Found::Gone) => None,
-            Err(problem) => Some(problem),
-        },
-    }
-}
-
-/// Makes `name` in `folder`, 0600 and never over a link, or checks the one
-/// that is there.
-fn made_or_checked(folder: &OwnedFd, name: &str, uid: u32) -> Result<(), String> {
-    // Three times at most: another process may make it between the tries,
-    // and SQLite may take it away again between a look and its check.
-    for _ in 0..3 {
-        match rustix::fs::openat(
-            folder,
-            OsStr::new(name),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        ) {
-            Ok(made) => {
-                // A umask can only have taken bits away; set them as they
-                // must be, on the file this process made.
-                rustix::fs::fchmod(&made, Mode::from_raw_mode(0o600))
-                    .map_err(|error| format!("it could not be made 0600 ({error})"))?;
-                return Ok(());
-            }
-            Err(Errno::EXIST) => match rustix::fs::openat(
-                folder,
-                OsStr::new(name),
-                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Ok(found) => match as_it_must_be(&found, name, uid)? {
-                    Found::Present => return Ok(()),
-                    // SQLite took the sidecar away after it was found.
-                    Found::Gone => {}
-                },
-                // SQLite took it away as the last process closed it.
-                Err(Errno::NOENT) => {}
-                Err(error) => return Err(format!("it cannot be opened ({error})")),
-            },
-            Err(error) => return Err(format!("it could not be made ({error})")),
-        }
-    }
-    Err("it came and went while it was made".into())
-}
-
-/// What one look at a file of the log found, where nothing was wrong.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Found {
-    /// There, as it must be.
-    Present,
-    /// A sidecar with no name left: SQLite removed it after it was opened,
-    /// as it removes a `-wal` file when its last process closes it.
-    Gone,
-}
-
-/// Whether `found`, the file `name`, is as a log's file must be, from one
-/// `fstat`. Only a sidecar may be gone: the log itself with no name left
-/// is a problem.
-fn as_it_must_be(found: &OwnedFd, name: &str, uid: u32) -> Result<Found, String> {
-    let stat = rustix::fs::fstat(found).map_err(|error| format!("it cannot be read ({error})"))?;
-    if stat.st_nlink == 0 {
-        if name == FILES[0] {
-            return Err("it was removed while it was checked".into());
-        }
-        return Ok(Found::Gone);
-    }
-    match FileType::from_raw_mode(stat.st_mode) {
-        FileType::RegularFile => {}
-        FileType::Symlink => return Err("it is a link".into()),
-        _ => return Err("it is not a regular file".into()),
-    }
-    if stat.st_uid != uid {
-        return Err("it is not this user's".into());
-    }
-    if stat.st_mode & 0o7777 != 0o600 {
-        return Err("its mode is not 0600".into());
-    }
-    if stat.st_nlink != 1 {
-        return Err("it has another name (a hard link)".into());
-    }
-    Ok(Found::Present)
-}
-
-#[cfg(test)]
-mod sidecars {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn opened(dir: &std::path::Path, name: &str) -> OwnedFd {
-        let folder =
-            rustix::fs::open(dir, OFlags::PATH | OFlags::DIRECTORY, Mode::empty()).unwrap();
-        rustix::fs::openat(
-            &folder,
-            OsStr::new(name),
-            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .unwrap()
-    }
-
-    /// A sidecar SQLite removed between the look and its check has no
-    /// name left: one `fstat` says it is gone, not a hard link. The log
-    /// itself gone is a problem. One with a second name still is too.
-    #[test]
-    fn a_sidecar_removed_after_its_look_is_gone_and_the_log_is_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let uid = rustix::process::geteuid().as_raw();
-        let make = |name: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, "").unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            path
-        };
-        let wal = make(FILES[1]);
-        let found = opened(dir.path(), FILES[1]);
-        assert_eq!(as_it_must_be(&found, FILES[1], uid), Ok(Found::Present));
-        std::fs::remove_file(&wal).unwrap();
-        assert_eq!(as_it_must_be(&found, FILES[1], uid), Ok(Found::Gone));
-
-        let log = make(FILES[0]);
-        let found = opened(dir.path(), FILES[0]);
-        std::fs::remove_file(&log).unwrap();
-        assert_eq!(
-            as_it_must_be(&found, FILES[0], uid),
-            Err("it was removed while it was checked".into())
-        );
-
-        let shm = make(FILES[2]);
-        std::fs::hard_link(&shm, dir.path().join("elsewhere")).unwrap();
-        let found = opened(dir.path(), FILES[2]);
-        assert_eq!(
-            as_it_must_be(&found, FILES[2], uid),
-            Err("it has another name (a hard link)".into())
-        );
-    }
 }

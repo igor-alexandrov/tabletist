@@ -83,13 +83,20 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   the updater. Its `tests/graph.rs` holds the resolved dependency graph
   to that, and `packaging/cli/check.sh` holds the release binary's
   packages and libraries.
-- `crates/tabletist-runtime` is what standalone mode runs on, Linux only:
-  the trusted root and its descriptor walk, the profile, the
+- `crates/tabletist-runtime` is what standalone mode runs on, on Linux,
+  macOS and Windows: the trusted root and the walk to it, the profile, the
   administrator's policy read strictly, the gateway over `tabletist-db`,
-  the audit log and `doctor`. The root (`/etc/tabletist/standalone`), its
-  owner (uid 0) and the audit place are compiled in: no flag, variable or
-  feature of a release moves them, and the tests that need them run in a
-  user namespace (`crates/tabletist-cli/tests/standalone/jail.rs`).
+  the audit log and `doctor`. The root and the audit place
+  (`standalone/place.rs`) and who may own them are compiled in: no flag,
+  variable or feature of a release moves them. What a trusted file is, is
+  common (`standalone/trust.rs`); how a system is asked is a backend
+  (`trust/{linux,macos,windows}.rs`, `audit/` likewise); who may write a
+  file on macOS and Windows is pure rules over plain values
+  (`standalone/acl.rs`), tested on every system. Those tests show that a
+  rule is right, never that a system was read right: a native test does
+  that. On Windows the policy is standalone mode's own and must be there,
+  since the Windows app reads none. The design is
+  `docs/superpowers/specs/2026-12-25-standalone-cross-platform-design.md`.
 - Standalone mode is chosen by the program (`tabletist-cli`) or the flag
   (`tabletist --standalone`) with a `--profile`, never by what is running
   or what failed. A desktop command never falls back to it, it never
@@ -151,10 +158,19 @@ verify-full, rootless Podman with `postgres:17`, `mysql:8.4` and
 `TABLETIST_STANDALONE_REQUIRED=1 cargo test --locked -p tabletist -p tabletist-cli --test standalone`.
 Both packages must match `crates/tabletist-cli/tests/fixtures/standalone-transcript.txt`;
 `TABLETIST_BLESS=1` writes it again after a deliberate change.
+Those run on Linux, in a user namespace
+(`crates/tabletist-cli/tests/standalone/jail.rs`). On macOS and Windows
+`standalone_native.rs`, beside each `standalone.rs`, lays out the real root
+and runs the programs as an ordinary user it makes. Elsewhere it says
+"SKIPPED": run it only through `packaging/ci/standalone-macos.sh` or
+`standalone-windows.ps1`, which refuse any machine but a disposable CI
+runner (the `standalone-macos` and `standalone-windows` jobs).
 The release archive of `tabletist-cli` is checked by
 `packaging/cli/check.sh` and installed and run as a non-root user in a
 clean `debian:stable-slim` by `packaging/cli/smoke.sh` (the `cli` job of
-`packaging.yml`; its header has the `podman run` line).
+`packaging.yml`; its header has the `podman run` line). On macOS and
+Windows `smoke-macos.sh` and `smoke-windows.ps1` do the same on the runner
+itself, and refuse any machine but a disposable one.
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
 (CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
@@ -394,8 +410,9 @@ other way round.
    and `-setup.exe`, each with `tabletist.com`, the console program the
    `console` feature builds, beside the windowed `tabletist.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), with the standalone command line's
-   `tabletist-cli-v<version>-<target>.tar.gz` for Linux x86_64 and aarch64
-   (built alone by the `cli` job, no portable marker, never an asset the
+   `tabletist-cli-v<version>-<target>.tar.gz` for Linux and macOS (x86_64
+   and aarch64 each) and `.zip` for Windows (x64, arm64), built alone by
+   `cli` and `cli-macos-build` (no portable marker, never an asset the
    updater asks for: it takes its own by exact name), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
    builds the rpm in Fedora COPR. A tag with a `-` (`v2027.1.1-rc1`) is a
@@ -427,7 +444,9 @@ Required for a tag, the Apple secrets, which sign and notarize the macOS app:
 - `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`: notarize and staple.
 
 `packaging/macos/signing-plan.sh` fails a tag without all six, before
-anything is signed: the pages tell people a release opens without Gatekeeper
+anything is signed: the same job signs and notarizes the two macOS
+`tabletist-cli` programs (`packaging/cli/sign-macos.sh`), and
+the pages tell people a release opens without Gatekeeper
 asking. A dry run without them builds an ad-hoc signed app, and a dry run
 with them checks the notarized DMG as a release does. The certificate is a
 Developer ID Application one; when it expires, export the new one and
@@ -482,6 +501,11 @@ pins komac the same way. The winget ProductCode is the installer's AppId
 plus `_is1`; never change either. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums, and
 `packaging/winget/render.sh` the winget manifests.
+
+`tabletist-cli` has a Homebrew formula
+(`packaging/homebrew/tabletist-cli-formula.rb.in`) and winget manifests
+(`packaging/winget/cli/`, `render.sh` and `check.sh` with `cli`) that
+`packaging.yml` renders and checks and no job submits anywhere.
 
 `packaging.yml` also builds the Fedora rpm from the commit in a `fedora`
 container (its `%check` runs the tests), installs it, runs it and checks

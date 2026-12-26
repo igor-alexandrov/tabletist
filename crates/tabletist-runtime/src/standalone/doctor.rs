@@ -12,7 +12,16 @@ use tabletist_access::Level;
 use super::effective::Served;
 use super::profile::{Target, Tls};
 use super::trust::{Kind, Trust};
+use super::user::User;
 use crate::policy::managed::Managed;
+
+/// How a folder or a snapshot that only an administrator can change is
+/// said.
+const HELD: &str = if cfg!(windows) {
+    "administrator-held"
+} else {
+    "root-held"
+};
 
 /// One check, as the report says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,8 +64,8 @@ pub struct Examined {
     pub actions: Vec<String>,
 }
 
-/// Checks the profile `name` for the user `euid` through `trust`.
-pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
+/// Checks the profile `name` for `user` through `trust`.
+pub fn examine(trust: &Trust, name: &str, user: User) -> Examined {
     let mut checks = Vec::new();
     let mut actions = Vec::new();
     let unavailable = |checks: Vec<Check>, actions: Vec<String>| Examined {
@@ -65,18 +74,19 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         connections_served: 0,
         actions,
     };
-    let root = Path::new(super::profile::ROOT);
+    let root = Path::new(super::place::root());
     match trust.folder_at(root) {
         Ok(_) => checks.push(Check::new(
             "root",
             true,
-            format!("{} is root-held", root.display()),
+            format!("{} is {HELD}", root.display()),
         )),
         Err(why) => {
             checks.push(Check::new("root", false, why.to_string()));
-            actions.push(
-                "Ask your administrator to lay out /etc/tabletist/standalone, root-held.".into(),
-            );
+            actions.push(format!(
+                "Ask your administrator to lay out {}, {HELD}.",
+                root.display()
+            ));
             return unavailable(checks, actions);
         }
     }
@@ -92,13 +102,20 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
             return unavailable(checks, actions);
         }
     };
-    if euid == 0 || !provisioned.allowed_uids.contains(&euid) {
+    if !super::user::admitted(&provisioned, user) {
         checks.push(Check::new(
             "profile",
             false,
             format!("{name} is trusted and read, and is not for this user (profile_not_allowed)"),
         ));
-        actions.push("Run it as a user the profile names, never as root.".into());
+        actions.push(format!(
+            "Run it as a user the profile names, never {}.",
+            if cfg!(windows) {
+                "as an administrator, elevated or not"
+            } else {
+                "as root"
+            }
+        ));
         return unavailable(checks, actions);
     }
     checks.push(Check::new(
@@ -106,6 +123,8 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         true,
         format!("{name} is trusted, read, and for this user"),
     ));
+    #[cfg(windows)]
+    let trust = &trust.clone().read_by(&provisioned.allowed_sids);
     let managed = super::read_policy(trust);
     let administrator = match &managed {
         Managed::None => Check::new("administrator", true, "no policy"),
@@ -129,7 +148,7 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         actions.push("Ask your administrator: their policy forbids it here.".into());
         return unavailable(checks, actions);
     }
-    let effective = match super::served(trust, &provisioned, &managed, euid) {
+    let effective = match super::served(trust, &provisioned, &managed, user) {
         Ok(effective) => effective,
         Err(refused) => {
             checks.push(Check::new(
@@ -148,7 +167,7 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
             format!("{} in force", served.operations.len()),
         ));
     }
-    let audit = super::audit::check(trust, name, euid);
+    let audit = super::audit::check(trust, name, user);
     let audit_ok = audit.is_ok();
     let required = effective.audit_required;
     checks.push(Check::new(
@@ -156,9 +175,14 @@ pub fn examine(trust: &Trust, name: &str, euid: u32) -> Examined {
         audit_ok,
         match audit {
             Ok(checked) => format!(
-                "{} is this user's and 0700, its files' owners and modes as they must be \
-                 (the log itself is opened by the first call, not here){}",
+                "{} {} as they must be (the log itself is opened by the first call, not \
+                 here){}",
                 checked.folder.display(),
+                if cfg!(windows) {
+                    "is for this user alone, its files' owners and access control lists"
+                } else {
+                    "is this user's and 0700, its files' owners and modes"
+                },
                 if required {
                     "; required"
                 } else {
@@ -221,7 +245,7 @@ fn connection(trust: &Trust, served: &Served) -> Check {
             if let Err(why) = super::gateway::snapshot(trust, path) {
                 problems.push(why);
             }
-            "sqlite, a root-held snapshot".to_owned()
+            format!("sqlite, a {HELD} snapshot")
         }
         Target::Server {
             engine,
