@@ -36,8 +36,32 @@ pub(crate) async fn connect(dir: &Path, names: &endpoint::Names) -> std::io::Res
             "not a pipe of Tabletist's",
         ));
     }
-    // Busy while the server makes its next instance: tried again.
+    // Busy while the server makes its next instance, or has no place for
+    // another: `connect_in_turn`, and `greet`, try again.
     tokio::net::windows::named_pipe::ClientOptions::new().open(name)
+}
+
+/// [`connect`], again for as long as the endpoint is busy: what is busy is
+/// there. The caller sets how long that may be.
+#[cfg(any(unix, windows))]
+pub(crate) async fn connect_in_turn(
+    dir: &Path,
+    names: &endpoint::Names,
+) -> std::io::Result<Stream> {
+    in_turn(|| connect(dir, names), busy).await
+}
+
+#[cfg(any(unix, windows))]
+async fn in_turn<T, Opening: Future<Output = std::io::Result<T>>>(
+    mut open: impl FnMut() -> Opening,
+    busy: impl Fn(&std::io::Error) -> bool,
+) -> std::io::Result<T> {
+    loop {
+        match open().await {
+            Err(error) if busy(&error) => tokio::time::sleep(Duration::from_millis(20)).await,
+            opened => return opened,
+        }
+    }
 }
 
 /// Why the app could not be reached, or would not take the connection.
@@ -301,6 +325,34 @@ mod tests {
         assert_eq!(busy(&busy_pipe), cfg!(windows));
         let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
         assert!(!busy(&gone));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_endpoint_is_tried_until_it_has_a_place_and_no_other() {
+        use std::io::{Error, ErrorKind};
+        let taken = |error: &Error| error.kind() == ErrorKind::ResourceBusy;
+        let left = std::cell::Cell::new(3);
+        let open = || async {
+            match left.replace(left.get() - 1) {
+                0 => Ok("in"),
+                _ => Err(Error::from(ErrorKind::ResourceBusy)),
+            }
+        };
+        assert_eq!(in_turn(open, taken).await.unwrap(), "in");
+        // One that is not there is not waited for.
+        let tries = std::cell::Cell::new(0);
+        let gone = || async {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(Error::from(ErrorKind::NotFound))
+        };
+        let error = in_turn(gone, taken).await.unwrap_err();
+        assert_eq!((error.kind(), tries.get()), (ErrorKind::NotFound, 1));
+        // Nor is one that stays busy, for longer than the caller has.
+        let full = || async { Err::<(), _>(Error::from(ErrorKind::ResourceBusy)) };
+        let time = Duration::from_secs(5);
+        let waited = tokio::time::timeout(time, in_turn(full, taken)).await;
+        assert!(waited.is_err());
     }
 
     #[cfg(any(unix, windows))]
