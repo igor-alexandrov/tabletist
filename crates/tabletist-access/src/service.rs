@@ -636,17 +636,11 @@ impl<G: Gateway> Service<G> {
             },
             request => {
                 let (response, told) = self.cli_call(live, request, revision, cancelled).await;
-                // Before what the log has of it is said: a session that was
-                // stopped is told only that.
+                // Looked at once, for the answer and for what the log has of
+                // it: a stop between two looks would tell of the call beside
+                // the refusal.
                 let stopped = live.stop.why() == Some(Why::Stopped);
-                let response = stopped_or(live, response);
-                match told {
-                    Some(call) if !stopped => wire::Response::Tracked {
-                        call,
-                        response: Box::new(response),
-                    },
-                    _ => response,
-                }
+                said(stopped, response, told)
             }
         }
     }
@@ -1139,13 +1133,12 @@ impl<G: Gateway> Service<G> {
 }
 
 /// What a command line is answered once its call has ended: that the
-/// person stopped it, where they did while it was being written to the
+/// person `stopped` it, where they did while it was being written to the
 /// log, whatever it had come to. A session that was stopped is given
-/// nothing more.
-fn stopped_or(live: &Live, response: wire::Response) -> wire::Response {
-    let stopped = live.stop.why() == Some(Why::Stopped);
-    match response {
-        wire::Response::Refused { .. } => response,
+/// nothing more, and is not told what the log has of its call.
+fn said(stopped: bool, response: wire::Response, told: Option<wire::CallTold>) -> wire::Response {
+    match (response, told) {
+        (response @ wire::Response::Refused { .. }, _) if stopped => response,
         _ if stopped => {
             let refused = Refused::stopped();
             wire::Response::Refused {
@@ -1153,7 +1146,11 @@ fn stopped_or(live: &Live, response: wire::Response) -> wire::Response {
                 message: refused.message,
             }
         }
-        _ => response,
+        (response, Some(call)) => wire::Response::Tracked {
+            call,
+            response: Box::new(response),
+        },
+        (response, None) => response,
     }
 }
 
@@ -1205,6 +1202,47 @@ mod tests {
         let mut over = vec![b'x'; super::MAX_MESSAGE_BYTES + 1];
         over.push(b'\n');
         assert!(super::read_line(&mut over.as_slice()).await.is_err());
+    }
+
+    /// A stopped session is told that, or how its call was refused, and
+    /// never what the log has of the call.
+    #[test]
+    fn a_stopped_session_is_told_nothing_of_its_call() {
+        use crate::wire::{CallTold, Response};
+        let status = Response::Status {
+            version: "1".into(),
+            connections: 1,
+            proposals: None,
+        };
+        let refused = Response::Refused {
+            code: "table_hidden".into(),
+            message: "The table is hidden.".into(),
+        };
+        let told = CallTold {
+            reference: Some(crate::Reference::new()),
+            investigation: None,
+            recorded: true,
+            replayable: true,
+        };
+        let stopped = crate::Refused::stopped();
+        for told in [Some(told), None] {
+            let Response::Refused { code, .. } = super::said(true, status.clone(), told.clone())
+            else {
+                panic!("a stopped session is answered");
+            };
+            assert_eq!(code, stopped.code);
+            assert_eq!(super::said(true, refused.clone(), told.clone()), refused);
+            for response in [&status, &refused] {
+                let expected = match told.clone() {
+                    Some(call) => Response::Tracked {
+                        call,
+                        response: Box::new(response.clone()),
+                    },
+                    None => response.clone(),
+                };
+                assert_eq!(super::said(false, response.clone(), told.clone()), expected);
+            }
+        }
     }
 
     #[test]

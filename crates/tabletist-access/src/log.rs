@@ -956,47 +956,8 @@ impl Log {
         if !self.tracks {
             return Ok(Groups::default());
         }
-        self.blocking(move |db| {
-            let on = match connection {
-                Some(_) => "connection_id = ?1",
-                None => "?1 IS NULL AND connection_id IS NOT NULL",
-            };
-            let mut statement = db.prepare(&format!(
-                "SELECT connection_id, investigation, count(*), min(at_ms), max(at_ms), \
-                 max(id) AS last FROM calls WHERE {on} AND investigation IS NOT NULL \
-                 GROUP BY connection_id, investigation ORDER BY last DESC LIMIT ?2"
-            ))?;
-            let found = statement
-                .query_map(params![connection, i64::from(limit) + 1], |row| {
-                    let calls: i64 = row.get(2)?;
-                    let group = Group {
-                        connection_id: row.get(0)?,
-                        connection: None,
-                        investigation: row.get(1)?,
-                        calls: u64::try_from(calls).unwrap_or_default(),
-                        first_ms: row.get(3)?,
-                        last_ms: row.get(4)?,
-                        agents: Vec::new(),
-                        projects: Vec::new(),
-                    };
-                    Ok((group, row.get::<_, i64>(5)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let more = found.len() > limit as usize;
-            let mut groups = Vec::new();
-            for (mut group, last) in found.into_iter().take(limit as usize) {
-                group.connection = db.query_row(
-                    "SELECT connection FROM calls WHERE id = ?1",
-                    [last],
-                    |row| row.get(0),
-                )?;
-                group.agents = named_in(db, "agent", &group)?;
-                group.projects = named_in(db, "project", &group)?;
-                groups.push(group);
-            }
-            Ok(Groups { groups, more })
-        })
-        .await
+        self.blocking(move |db| Ok(groups_in(db, connection.as_deref(), limit, || ())?))
+            .await
     }
 
     /// Deletes every entry of a call that arrived before `at_ms`, gives
@@ -1040,6 +1001,62 @@ const BY_REFERENCE: &str = "SELECT id, at_ms, session, agent, project, transport
     connection, tool, sql, params, request, result, code, message, ran_as, rows, matched, \
     columns, bytes, masked, took_ms, reference, investigation, replay, seal \
     FROM calls WHERE reference = ?1";
+
+/// The groups of [`Log::investigations`], all as the file was at one
+/// moment: another process, which forgets old calls, may delete one
+/// between the list and what is read of each group. `listed` is called
+/// there.
+fn groups_in(
+    db: &Connection,
+    connection: Option<&str>,
+    limit: u32,
+    listed: impl FnOnce(),
+) -> Result<Groups, rusqlite::Error> {
+    // Deferred: it only reads, from the first read on as the file was
+    // then. With the app's rollback journal a writer waits for its end,
+    // within its own `LOCK_WAIT`, as it does for any one read; in WAL
+    // none does. Nothing is written, so it is dropped and not committed.
+    let db = db.unchecked_transaction()?;
+    let on = match connection {
+        Some(_) => "connection_id = ?1",
+        None => "?1 IS NULL AND connection_id IS NOT NULL",
+    };
+    let found = db
+        .prepare(&format!(
+            "SELECT connection_id, investigation, count(*), min(at_ms), max(at_ms), \
+             max(id) AS last FROM calls WHERE {on} AND investigation IS NOT NULL \
+             GROUP BY connection_id, investigation ORDER BY last DESC LIMIT ?2"
+        ))?
+        .query_map(params![connection, i64::from(limit) + 1], |row| {
+            let calls: i64 = row.get(2)?;
+            let group = Group {
+                connection_id: row.get(0)?,
+                connection: None,
+                investigation: row.get(1)?,
+                calls: u64::try_from(calls).unwrap_or_default(),
+                first_ms: row.get(3)?,
+                last_ms: row.get(4)?,
+                agents: Vec::new(),
+                projects: Vec::new(),
+            };
+            Ok((group, row.get::<_, i64>(5)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    listed();
+    let more = found.len() > limit as usize;
+    let mut groups = Vec::new();
+    for (mut group, last) in found.into_iter().take(limit as usize) {
+        group.connection = db.query_row(
+            "SELECT connection FROM calls WHERE id = ?1",
+            [last],
+            |row| row.get(0),
+        )?;
+        group.agents = named_in(&db, "agent", &group)?;
+        group.projects = named_in(&db, "project", &group)?;
+        groups.push(group);
+    }
+    Ok(Groups { groups, more })
+}
 
 /// The values of `column` (`agent` or `project`) among a group's calls, by
 /// name.
@@ -1218,6 +1235,62 @@ mod tests {
         let opened = Log::open(path).unwrap();
         assert_eq!(opened.kept_aside, None);
         opened.log
+    }
+
+    /// Calls another process forgets while the investigations are read are
+    /// in what is read, whole: with the app's journal, where the delete is
+    /// held off, and in WAL, where it is done beside the read.
+    #[tokio::test]
+    async fn investigations_are_read_as_the_file_was_at_one_moment() {
+        for wal in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agents.db");
+            let log = open(&path);
+            for at in [1, 2] {
+                log.record(Entry {
+                    connection_id: Some("shop".into()),
+                    connection: Some("Bookshop · dev".into()),
+                    project: Some("bookshop".into()),
+                    tracking: Tracking {
+                        investigation: Some("price-check".into()),
+                        ..Tracking::default()
+                    },
+                    ..entry(at, "run_query")
+                })
+                .await
+                .unwrap();
+            }
+            let other = Connection::open(&path).unwrap();
+            other.busy_timeout(Duration::ZERO).unwrap();
+            if wal {
+                let mode: String = other
+                    .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(mode, "wal");
+            }
+            let forget = |other: &Connection| other.execute("DELETE FROM calls", []);
+            let (read, other) = log
+                .blocking(move |db| {
+                    let read = groups_in(db, None, 10, || {
+                        assert_eq!(forget(&other).is_ok(), wal);
+                    })?;
+                    Ok((read, other))
+                })
+                .await
+                .unwrap();
+            let [group] = &read.groups[..] else {
+                panic!("{read:?}");
+            };
+            assert_eq!(group.calls, 2);
+            assert_eq!(group.connection.as_deref(), Some("Bookshop · dev"));
+            assert_eq!(group.agents, ["Claude Code"]);
+            assert_eq!(group.projects, ["bookshop"]);
+            // The read is over: nothing holds the delete off, and the next
+            // read finds them gone.
+            forget(&other).unwrap();
+            let after = log.investigations(None, 10).await.unwrap();
+            assert_eq!(after, Groups::default());
+        }
     }
 
     #[tokio::test]
