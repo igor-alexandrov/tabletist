@@ -327,8 +327,8 @@ which they can read and [replay](/agents/#replay-a-call).
 
 - A reference is not a key. It opens nothing, no command reads a call
   back by it, and each command has its own.
-- A label is 1 to 64 letters, digits, `.`, `_` and `-`, a letter or a
-  digit first. It gives no access and joins no two connections: the same
+- A label is 1 to 64 characters: ASCII letters and digits, `.`, `_` and
+  `-`, a letter or a digit first. It gives no access and joins no two connections: the same
   label on another connection is another investigation. It is kept in the
   log as you wrote it, so put no customer's name or data in it.
 - A call that could not be written to the log is still answered, with
@@ -336,10 +336,12 @@ which they can read and [replay](/agents/#replay-a-call).
   the log keeps the call.
 - The options are for `query`, `run`, `schemas`, `tables`, `describe`,
   `search` and the list of `queries`. A Tabletist older than them
-  refuses the command, `app_too_old`, and nothing runs.
+  refuses the command, `app_too_old`, and nothing runs. Run without them,
+  the call cannot be found by a reference or a label.
 - The values of a published query's run are not kept, so it can be found
-  but not replayed (`"replayable": false`), unless the person turned on
-  [Keep published queries' values](/agents/#values-of-published-queries).
+  but not replayed (`"replayable": false`), unless its command had
+  `--reference` and the person turned on [Keep published queries'
+  values](/agents/#values-of-published-queries).
 
 ### Stop a query
 
@@ -745,6 +747,8 @@ tabletist describe "Bookshop · dev" orders --compact
 {"columns":["id","title","price"],"compact":1,"kinds":["numeric","text","numeric"],"rows":[[1,"The Salt Road",18.5],[2,"A Field Guide to Fog",24.0]],"truncated":false,"types":["INTEGER","TEXT","NUMERIC(10, 2)"]}
 ```
 
+The answer of `query` and `run`:
+
 | Field | What it is |
 | --- | --- |
 | `compact` | The version of this form, `1`. It changes only when a field goes or changes its meaning |
@@ -752,11 +756,18 @@ tabletist describe "Bookshop · dev" orders --compact
 | `masked` | The places of the masked columns in those lists, from 0. Left out where none is masked |
 | `rows`, `truncated`, `truncated_by`, `query`, `call` | As in the full form, each value the same |
 
-`row_count` and `took_ms` are left out: the rows can be counted. `tables`
-says the schema once, and a description leaves out a column's `nullable`
-and an index's `unique` where they are false. The other commands write
-their usual JSON, on one line, with `compact`. It needs nothing of the
-running app, so it works with an older one.
+`row_count` and `took_ms` are left out: the rows can be counted.
+
+Only `query` and `run` have those lists. The other commands write their
+usual JSON on one line, with `compact` beside it, and two leave out what is
+said already:
+
+- `tables` says `schema` once, beside `tables`: each table is an object
+  without it.
+- `describe` has an object for each column and index, as in the full form,
+  without a column's `nullable` or an index's `unique` where it is false.
+
+It needs nothing of the running app, so it works with an older one.
 
 ### JSON Lines
 
@@ -844,6 +855,8 @@ Tabletist's limits.
 - `--investigation <label> --reference` on `query` or `run` lets the person
   find the call in Tabletist, and replay it where `call.replayable` is true:
   tell them the answer's `call.reference`. No names or data in a label.
+  Refused `app_too_old`, nothing ran: say so, and ask before you run it
+  without them.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.

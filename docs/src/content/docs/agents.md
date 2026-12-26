@@ -443,12 +443,17 @@ the ones the database has now, so they can differ from the agent's.
 Tabletist never kept the agent's. A replay is a call too, and is in the
 log as `replay`.
 
-These can be replayed: a `query`, and a [published
-query's](/saved-queries/) run whose values [were
-kept](#values-of-published-queries), where the call ended **ok** and its
-caller asked for a reference or gave a label. Nothing else can: not a
-proposal, not a request to the assistant. Where a call cannot be replayed,
-Tabletist says why:
+Two kinds of call can be replayed, where the call ended **ok**:
+
+- a `query` whose caller asked for a reference (`--reference`) or gave a
+  label (`--investigation`): either is enough;
+- a [published query's](/saved-queries/) run whose caller asked for a
+  reference, while you let [its values be
+  kept](#values-of-published-queries). A label alone is not enough, and
+  neither is a reference where you did not turn that on.
+
+Nothing else can: not a proposal, not a request to the assistant. Where a
+call cannot be replayed, Tabletist says why:
 
 - programmatic access is off, or programs may not read the connection any
   more;
@@ -460,6 +465,9 @@ Tabletist says why:
 - the record is not the one Tabletist wrote. Each call that can be
   replayed is sealed with a key from the system's keyring, so a row
   written or changed by another program is never run.
+
+**Check again**, or opening the call once more, looks again at whether it
+can run, and clears the rows of the last run.
 
 **Cancel**, or closing the tab, stops the run at the database.
 :look[In the Omarchy look :key[Ctrl+Enter] runs it and :key[Ctrl+C] cancels.]{omarchy all}

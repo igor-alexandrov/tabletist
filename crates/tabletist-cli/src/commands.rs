@@ -266,7 +266,7 @@ impl From<KindArg> for tabletist_access::search::Kind {
 pub struct TrackingArgs {
     /// Keep the call under this label in Tabletist's activity log, with the investigation's other calls.
     ///
-    /// 1 to 64 letters, digits, `.`, `_` and `-`, a letter or a digit
+    /// 1 to 64 ASCII letters, digits, `.`, `_` and `-`, a letter or a digit
     /// first. Each command is a call of its own; give the same label to
     /// those that belong together. It opens nothing, and no command reads
     /// it back.

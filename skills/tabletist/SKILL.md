@@ -224,10 +224,16 @@ rephrase it to get past a refusal.
    PostgreSQL's placeholders are `$1`, `$2`; the other engines' are `?`.
    `capabilities` says which.
 
-   `--compact` writes the same answer smaller: `columns`, `types` and
-   `kinds` as lists in the columns' order, and the places of the masked
-   ones, from 0, in `masked`. Use it for `query`, `run`, `tables` and
-   `describe` when the answer is for you alone.
+   `--compact` writes the same answer smaller, for an answer that is for
+   you alone. What it leaves out depends on the command:
+
+   - `query` and `run`: `columns`, `types` and `kinds` are lists in the
+     columns' order, and `masked` has the places of the masked ones, from
+     0. No `masked` means that none is.
+   - `tables`: `schema` once, beside `tables`, and not on each table.
+   - `describe`: an object for each column and index, as without it. A
+     column with no `nullable` is not nullable, and an index with no
+     `unique` is not unique.
 
 6. When the person may want to check what you found, or the work takes
    several commands, make the calls easy to find. Give the commands of one
@@ -245,14 +251,17 @@ rephrase it to get past a refusal.
    replay it. The rows they get can differ from yours, since the data and
    what you may read can change.
 
-   - A label is 1 to 64 letters, digits, `.`, `_` and `-`. Name the task,
-     never a customer, a person or anything the database returned.
+   - A label is 1 to 64 characters: ASCII letters and digits, `.`, `_` and
+     `-`, a letter or a digit first. Name the task, never a customer, a
+     person or anything the database returned.
    - A reference opens nothing and no command takes one. Never look for
      another call's, and never make one up: where `call.recorded` is false
      or `reference` is null, say the call cannot be found, and where
      `call.replayable` is false, that it can be read but not replayed.
-   - Refused `app_too_old`, tell the person their Tabletist is older, and
-     run the command without the two options.
+   - Refused `app_too_old`, nothing ran: the person's Tabletist is older
+     than the two options. Tell them, and ask whether to run the command
+     without them, since they could not find that call afterwards. Never
+     do it unasked.
    - Without the app (`--profile`) both are refused, `not_in_standalone`.
 
 7. To change rows, see [Proposing a change](#proposing-a-change).
@@ -359,6 +368,8 @@ Tabletist's limits.
 - `--investigation <label> --reference` on `query` or `run` lets the person
   find the call in Tabletist, and replay it where `call.replayable` is true:
   tell them the answer's `call.reference`. No names or data in a label.
+  Refused `app_too_old`, nothing ran: say so, and ask before you run it
+  without them.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.

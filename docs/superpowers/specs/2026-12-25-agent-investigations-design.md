@@ -181,6 +181,10 @@ looks like an agent's call. Being in the log therefore proves nothing.
   apart from it. It is read quietly, and made when a tracked call first
   needs it, only where the keyring says plainly that there is none. It is
   never `mcp.key`, which command lines can read.
+  A call waits a few seconds for it at most. That ends the wait and not the
+  keyring's work, so a key may be written after its call went unsealed. The
+  keyring does its jobs in order and writes only where it still holds
+  nothing, so the next call finds that key and makes no other.
 - **One key per use.** What the keyring holds signs nothing itself. Three
   keys are derived from it, by HMAC over a name each: the seal's, the
   target pin's and the bindings'.
@@ -350,6 +354,9 @@ so no value goes into it. Open in SQL editor, the manual way, is as it was.
 Once keeping published values is no longer in force, an open replay of a
 published run lets go of its values and of what they answered, a late
 answer to a check or a run among them.
+
+Another check, by Check again or by opening the call once more, lets go of
+what the last run came to before it is answered.
 The replay tab itself cannot be edited, so no edited text ever carries the
 reference.
 
