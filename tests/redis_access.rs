@@ -8,10 +8,12 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(any(unix, windows))]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
@@ -94,6 +96,66 @@ fn saved(name: &str, spec: ConnectSpec) -> SavedConnection {
     }
 }
 
+/// The command a [`Relay`] holds back, and whom it tells.
+type Held = Arc<Mutex<Option<(&'static str, SyncSender<()>)>>>;
+
+/// Stands between the app and a server, and can hold one request back: the
+/// test then knows that the call is under way, and that it has no answer.
+struct Relay {
+    port: u16,
+    held: Held,
+}
+
+impl Relay {
+    fn to(server: &TestServer) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (held, to) = (Held::default(), server.port);
+        let hold = held.clone();
+        std::thread::spawn(move || {
+            for app in listener.incoming() {
+                let app = app.unwrap();
+                let server = TcpStream::connect(("127.0.0.1", to)).unwrap();
+                let (from, back) = (server.try_clone().unwrap(), app.try_clone().unwrap());
+                let hold = hold.clone();
+                std::thread::spawn(move || pass(app, server, Some(&hold)));
+                std::thread::spawn(move || pass(from, back, None));
+            }
+        });
+        Self { port, held }
+    }
+
+    /// The next `command` never reaches the server, and what this gives is
+    /// told when it comes. Once that is dropped, nothing is held.
+    fn hold(&self, command: &'static str) -> Receiver<()> {
+        let (tell, told) = sync_channel(1);
+        *self.held.lock().unwrap() = Some((command, tell));
+        told
+    }
+}
+
+/// Passes on what comes, until either end is closed, and closes the other.
+fn pass(mut from: TcpStream, mut to: TcpStream, held: Option<&Held>) {
+    let mut part = [0; 16 * 1024];
+    while let Ok(read @ 1..) = from.read(&mut part) {
+        // The driver writes a command at once and waits for its answer.
+        let said = String::from_utf8_lossy(&part[..read]);
+        let tell = held.and_then(|held| {
+            held.lock()
+                .unwrap()
+                .take_if(|(command, _)| said.contains(&format!("\r\n{command}\r\n")))
+        });
+        if tell.is_some_and(|(_, tell)| tell.send(()).is_ok()) {
+            continue;
+        }
+        if to.write_all(&part[..read]).is_err() {
+            break;
+        }
+    }
+    let _ = from.shutdown(Shutdown::Both);
+    let _ = to.shutdown(Shutdown::Both);
+}
+
 /// The app, and where it listens.
 struct App {
     backend: Backend,
@@ -105,11 +167,16 @@ impl App {
     /// Serves the Bookshop's file for SQL, and `database` of `server` with
     /// what `allowed` says.
     fn start(server: &TestServer, database: u32, allowed: Json) -> Self {
+        Self::start_on(server.port, database, allowed)
+    }
+
+    /// [`start`](Self::start), with the server reached on `port`.
+    fn start_on(port: u16, database: u32, allowed: Json) -> Self {
         // Set once for the whole program.
         if log::set_logger(&Caught).is_ok() {
             log::set_max_level(log::LevelFilter::Trace);
         }
-        let mut spec = ConnectSpec::redis("127.0.0.1", server.port);
+        let mut spec = ConnectSpec::redis("127.0.0.1", port);
         spec.user = "reader".into();
         spec.redis.get_or_insert_default().database = database;
         let mut app = Self {
@@ -283,7 +350,7 @@ fn key(op: &str, key: &str) -> Json {
 
 /// Every command `server` is sent from now on, by whom.
 fn monitor(server: &TestServer) -> impl Iterator<Item = String> + use<> {
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     stream.write_all(&encode(&[b"MONITOR"])).unwrap();
     let mut lines = BufReader::new(stream).lines().map(Result::unwrap);
@@ -654,32 +721,34 @@ fn a_call_under_way_ends_with_its_grant_its_time_or_its_caller() {
         return;
     };
     let allowed = grant("values", json!(["session:"]));
-    let mut app = App::start(&server, 0, allowed.clone());
+    let relay = Relay::to(&server);
+    let mut app = App::start_on(relay.port, 0, allowed);
     let inspect = ["inspect", CACHE, "session:1", "--format", "json"];
     assert!(app.run(&inspect).status.success());
 
-    // The grant narrowed while the server holds the answer back.
-    server.send(&["CLIENT", "PAUSE", "3000", "ALL"]).unwrap();
-    let begun = Instant::now();
+    // The grant narrowed while the call waits for an answer, which never
+    // comes: only the grant ends it so.
+    let under_way = relay.hold("TYPE");
     let call = app
         .command(&inspect)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(700));
+    under_way.recv_timeout(WAIT).unwrap();
     app.grant(Some(grant("names", json!(["session:"]))));
     let output = call.wait_with_output().unwrap();
-    assert!(begun.elapsed() < Duration::from_millis(2800));
     assert_eq!(output.status.code(), Some(9), "{output:?}");
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains(MARKER));
 
     // Its own time.
+    let unanswered = relay.hold("PTTL");
     assert_eq!(
         app.refused(&["ttl", CACHE, "session:1", "--timeout", "0.2"]),
         (7, "timeout".to_owned())
     );
+    drop(unanswered);
     // The next call is answered, by names alone now.
     let shown = app.json(&["inspect", CACHE, "session:1"]);
     assert_eq!(shown["preview_omitted"], "not_allowed");
@@ -687,14 +756,14 @@ fn a_call_under_way_ends_with_its_grant_its_time_or_its_caller() {
     // Its caller is gone: the call is recorded as cancelled.
     #[cfg(unix)]
     {
-        server.send(&["CLIENT", "PAUSE", "1500", "ALL"]).unwrap();
+        let under_way = relay.hold("TYPE");
         let mut call = app
             .command(&inspect)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(500));
+        under_way.recv_timeout(WAIT).unwrap();
         call.kill().unwrap();
         call.wait().unwrap();
         let deadline = Instant::now() + WAIT;
