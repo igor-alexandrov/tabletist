@@ -413,3 +413,215 @@ fn connections_and_record_are_read_as_one_write_left_them() {
         assert!(read.iter().all(|(files, record)| files == record));
     });
 }
+
+fn plain(base: &str, text: &str) -> crate::backend::StateFile {
+    crate::backend::StateFile::Settings {
+        base: base.into(),
+        text: text.into(),
+    }
+}
+
+fn over(base: &str, text: &str) -> crate::backend::StateFile {
+    crate::backend::StateFile::SettingsOver {
+        base: base.into(),
+        text: text.into(),
+    }
+}
+
+/// What the file is once everything sent is done.
+fn left(backend: &mut Backend, path: &std::path::Path) -> String {
+    backend.flush(Duration::from_secs(20));
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// The approval waits for the record while the person goes on: what they
+/// saved after it is written after its files, and what they saved before it
+/// before them. Its files are written also where the record had moved.
+#[test]
+fn an_approvals_files_keep_their_place_among_the_saves() {
+    const ROWS: &str = "[data]\npage_size = 777\n";
+    let both = format!("{ROWS}\n[mcp]\nlog_days = 9\n");
+    let last = format!("{both}enabled = false\n");
+    for (as_plain, moved) in [(true, false), (false, false), (true, true), (false, true)] {
+        let of = if as_plain { plain } else { over };
+        let dir = tempfile::tempdir().unwrap();
+        let (path, settings) = (
+            dir.path().join("approvals.json"),
+            dir.path().join("settings.toml"),
+        );
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(Command::Stored(StoredCommand::ReadApprovals {
+            asked: 1,
+            state: dir.path().to_path_buf(),
+            path: path.clone(),
+        }));
+        let StoredEvent::Approvals { loaded, .. } = answer(&mut backend) else {
+            panic!("no record")
+        };
+        let approve = |asked, files| {
+            Command::Stored(StoredCommand::Approve {
+                asked,
+                state: dir.path().to_path_buf(),
+                path: path.clone(),
+                base: Box::new(loaded.base.clone()),
+                expected: loaded.seen.clone(),
+                edits: vec![Edit::Server(true)],
+                now_ms: 6,
+                draft: None,
+                files,
+            })
+        };
+        if moved {
+            backend.send(approve(2, Vec::new()));
+            answer(&mut backend);
+        }
+        let save = |file| Command::Save {
+            path: settings.clone(),
+            file,
+        };
+        use crate::approvals::store::RecordFile;
+        let record = DiskRecord { path: path.clone() }.lock();
+        crate::util::locked(&record, || {
+            backend.send(save(of("", ROWS)));
+            backend.send(approve(3, vec![(settings.clone(), of(ROWS, &both))]));
+            backend.send(save(of(&both, &last)));
+            // Long enough for a writer that does not wait.
+            std::thread::sleep(Duration::from_millis(150));
+            let now = std::fs::read_to_string(&settings).unwrap_or_default();
+            assert!(!now.contains("log_days"), "before the approval: {now}");
+        })
+        .unwrap();
+        assert_eq!(left(&mut backend, &settings), last);
+        let StoredEvent::Approved { approved, .. } = answer(&mut backend) else {
+            panic!("no approval")
+        };
+        assert_eq!(approved.lasted, !moved);
+    }
+}
+
+/// Two approvals may come to the record in either order, each holding a
+/// place in the same file: neither waits for the other for ever, and the
+/// newest is what stays.
+#[test]
+fn approvals_that_overtake_each_other_leave_the_newest_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, settings) = (
+        dir.path().join("approvals.json"),
+        dir.path().join("settings.toml"),
+    );
+    let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+    backend.send(Command::Stored(StoredCommand::ReadApprovals {
+        asked: 1,
+        state: dir.path().to_path_buf(),
+        path: path.clone(),
+    }));
+    let StoredEvent::Approvals { loaded, .. } = answer(&mut backend) else {
+        panic!("no record")
+    };
+    for round in 0..20 {
+        let text = |n: usize| format!("# {round} {n}\n");
+        for n in 1..5 {
+            backend.send(Command::Stored(StoredCommand::Approve {
+                asked: 1,
+                state: dir.path().to_path_buf(),
+                path: path.clone(),
+                base: Box::new(loaded.base.clone()),
+                expected: loaded.seen.clone(),
+                edits: vec![Edit::Server(true)],
+                now_ms: 6,
+                draft: None,
+                files: vec![(settings.clone(), plain(&text(n - 1), &text(n)))],
+            }));
+        }
+        assert_eq!(left(&mut backend, &settings), text(4));
+    }
+}
+
+/// A save that failed is not lost to the next: that one is made from what
+/// the first was to leave, and would find nothing of it to write.
+#[test]
+fn what_a_failed_save_changed_is_written_by_the_next() {
+    use crate::backend::StateFile;
+    use crate::backend::over::tests::shop;
+    use crate::connections::SavedConnections;
+    const DISK: &str = "[mcp]\nenabled = false\n";
+    let rows = format!("{DISK}\n[data]\npage_size = 777\n");
+    let both = format!("{rows}\n[editor.run]\nlimit = 55\n");
+    let read = rows.replace("777", "500");
+    let own = format!("{read}\n[editor.run]\nlimit = 55\n");
+    let usual = crate::settings::Settings::default().page_size;
+    let listed = |ids: &[&str]| SavedConnections {
+        connections: ids.iter().map(|id| shop(id)).collect(),
+        last_used: Default::default(),
+    };
+    let connections = |base: &[&str], now: &[&str]| StateFile::ConnectionsOver {
+        base: listed(base).connections,
+        connections: listed(now),
+    };
+    let cases = [
+        // Beside a service both times, and before one came.
+        (over(DISK, &rows), over(&rows, &both), 777),
+        (plain(DISK, &rows), over(&rows, &both), 777),
+        // The app read the file again after, as another left it, and that is
+        // gone from the file since: nothing of either comes back.
+        (over(DISK, &rows), over(&read, &own), usual),
+    ];
+    let fails = |backend: &mut Backend| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            for event in backend.poll() {
+                if let Event::Saved { result, .. } = event {
+                    assert!(result.is_err());
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("nothing was saved");
+    };
+    for (first, then, rows) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        let path = config.join("settings.toml");
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        // A file where its folder should be.
+        std::fs::write(&config, "").unwrap();
+        backend.send(Command::Save {
+            path: path.clone(),
+            file: first,
+        });
+        fails(&mut backend);
+        std::fs::remove_file(&config).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        let theirs = format!("{DISK}log_days = 9\n");
+        std::fs::write(&path, &theirs).unwrap();
+        backend.send(Command::Save {
+            path: path.clone(),
+            file: then,
+        });
+        let now = crate::settings::Settings::from_toml(&left(&mut backend, &path)).settings;
+        assert_eq!((now.sql_limit, now.mcp_log_days), (55, 9));
+        assert_eq!(now.page_size, rows);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let path = config.join("connections.toml");
+    let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+    std::fs::write(&config, "").unwrap();
+    backend.send(Command::Save {
+        path: path.clone(),
+        file: connections(&["a"], &["a", "b"]),
+    });
+    fails(&mut backend);
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir(&config).unwrap();
+    listed(&["a", "x"]).save(&path).unwrap();
+    backend.send(Command::Save {
+        path: path.clone(),
+        file: connections(&["a", "b"], &["a", "b", "c"]),
+    });
+    let now = SavedConnections::parse(&left(&mut backend, &path)).unwrap();
+    let mut now: Vec<_> = now.iter().map(|each| each.id.0.as_str()).collect();
+    now.sort_unstable();
+    assert_eq!(now, ["a", "b", "c", "x"]);
+}

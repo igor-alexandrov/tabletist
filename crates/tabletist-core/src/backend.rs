@@ -525,6 +525,22 @@ impl StateFile {
         }
     }
 
+    /// Whether this was made from what `failed` was to leave in the file:
+    /// what that one changed is then in this one, and not in its base.
+    fn follows(&self, failed: &Self) -> bool {
+        match (self, failed) {
+            (
+                Self::Settings { base, .. } | Self::SettingsOver { base, .. },
+                Self::Settings { text, .. } | Self::SettingsOver { text, .. },
+            ) => base == text,
+            (
+                Self::Connections { base, .. } | Self::ConnectionsOver { base, .. },
+                Self::Connections { connections, .. } | Self::ConnectionsOver { connections, .. },
+            ) => *base == connections.connections,
+            _ => false,
+        }
+    }
+
     /// Writes it to `path`. Something of it that gave way to another's
     /// change is an error, with the rest written.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -1825,11 +1841,55 @@ struct Ready {
     outcome: Result<(Driver, bool, Access, SessionHandle), Error>,
 }
 
-/// State files being written. A file is here while its writer runs, with
-/// the newest content that writer has not taken yet.
+/// What waits to be written to one file, the oldest first.
+#[derive(Default)]
+struct Lane {
+    /// Something is being written to it now.
+    writing: bool,
+    waiting: std::collections::VecDeque<Waiting>,
+}
+
+struct Waiting {
+    file: StateFile,
+    /// The approval it is written with, and not before. What is saved after
+    /// it waits behind it.
+    held: Option<u64>,
+}
+
+impl Lane {
+    /// Puts `file` behind all that waits, in the place of a save that is the
+    /// last of it.
+    fn save(&mut self, file: StateFile) {
+        let last = self.waiting.pop_back_if(|last| last.held.is_none());
+        let file = file.instead_of(last.map(|last| last.file));
+        self.waiting.push_back(Waiting { file, held: None });
+    }
+
+    /// Whether a writer is to be started, which the caller then does.
+    fn starts(&mut self) -> bool {
+        let starts = !self.writing && self.waiting.front().is_some_and(|next| next.held.is_none());
+        self.writing |= starts;
+        starts
+    }
+
+    /// The first `count` of those that wait, as one.
+    fn take(&mut self, count: usize) -> Option<StateFile> {
+        self.waiting
+            .drain(..count)
+            .fold(None, |earlier, next| Some(next.file.instead_of(earlier)))
+    }
+}
+
+/// State files being written, in the order they were saved in. A file has a
+/// lane while something waits for it or is being written to it.
 #[derive(Clone, Default)]
 struct Saves {
-    pending: Arc<Mutex<HashMap<PathBuf, Option<StateFile>>>>,
+    lanes: Arc<Mutex<HashMap<PathBuf, Lane>>>,
+    /// What could not be written, by its file: the next save of it that was
+    /// made from this one writes the changes of both.
+    owed: Arc<Mutex<HashMap<PathBuf, StateFile>>>,
+    /// Counts the approvals whose files were held.
+    held: Arc<std::sync::atomic::AtomicU64>,
     /// The library, description and approval commands still running
     /// (`stored::handle`): a flush waits for them too, so quitting right
     /// after a save or an approval keeps it.
@@ -1848,67 +1908,100 @@ type Written = Arc<Mutex<Option<String>>>;
 impl Saves {
     /// Queues `file` for `path`, starting a writer unless one runs.
     fn save(&self, path: PathBuf, file: StateFile, outbox: &Outbox) {
-        use std::collections::hash_map::Entry;
-        match lock(&self.pending).entry(path.clone()) {
-            // The running writer picks it up after its current write.
-            Entry::Occupied(mut next) => {
-                let earlier = next.get_mut().take();
-                *next.get_mut() = Some(file.instead_of(earlier));
-            }
-            Entry::Vacant(slot) => {
-                slot.insert(Some(file));
-                let saves = self.clone();
-                let outbox = outbox.clone();
-                tokio::task::spawn_blocking(move || saves.write(&path, &outbox));
-            }
+        let mut lanes = lock(&self.lanes);
+        let lane = lanes.entry(path.clone()).or_default();
+        lane.save(file);
+        if lane.starts() {
+            self.start(path, outbox);
         }
     }
 
-    /// Writes the newest content for `path` until none is left.
-    fn write(&self, path: &std::path::Path, outbox: &Outbox) {
-        loop {
-            let file = {
-                let mut pending = lock(&self.pending);
-                match pending.get_mut(path).and_then(Option::take) {
-                    Some(file) => file,
-                    None => {
-                        pending.remove(path);
-                        break;
-                    }
-                }
-            };
-            let result = match &file {
-                // Known to the settings file's reader for the app's own.
-                StateFile::Settings { text, .. } => {
-                    let mut written = lock(&self.settings_written);
-                    let result = file.save(path);
-                    // After a write that failed nothing on the disk is
-                    // known to be the app's: the text there may be an
-                    // older write of its own, but the app has moved on
-                    // from it, and someone putting it back must be heard.
-                    *written = result.is_ok().then(|| text.clone());
-                    result
-                }
-                StateFile::SettingsOver { .. } | StateFile::ConnectionsOver { .. } => {
-                    self.write_over(&file, path, outbox)
-                }
-                _ => file.save(path),
-            }
-            .map_err(|error| error.to_string());
-            if let Err(error) = &result {
-                log::error!("could not save {}: {error}", path.display());
-            }
-            outbox.emit(Event::Saved {
-                path: path.to_path_buf(),
-                result,
-            });
+    /// Runs the writer of a lane that [`Lane::starts`].
+    fn start(&self, path: PathBuf, outbox: &Outbox) {
+        let saves = self.clone();
+        let outbox = outbox.clone();
+        tokio::task::spawn_blocking(move || saves.write(&path, &outbox));
+    }
+
+    /// Writes what waits for `path` until nothing is left, or what is next
+    /// is held for an approval.
+    fn write(&self, path: &Path, outbox: &Outbox) {
+        while let Some(file) = self.next(path) {
+            self.write_one(path, file, outbox);
         }
         self.idle.notify_waiters();
     }
 
+    /// The saves that are next for `path`; with none its writer is done.
+    fn next(&self, path: &Path) -> Option<StateFile> {
+        let mut lanes = lock(&self.lanes);
+        let lane = lanes.get_mut(path)?;
+        let free = lane.waiting.iter().take_while(|next| next.held.is_none());
+        let count = free.count();
+        let file = lane.take(count);
+        if file.is_none() {
+            lane.writing = false;
+            if lane.waiting.is_empty() {
+                lanes.remove(path);
+            }
+        }
+        file
+    }
+
+    fn write_one(&self, path: &Path, file: StateFile, outbox: &Outbox) {
+        let owed = lock(&self.owed).remove(path);
+        let file = match owed {
+            Some(failed) if file.follows(&failed) => file.instead_of(Some(failed)),
+            // The app read the file since, and holds that change no more.
+            _ => file,
+        };
+        let (written, result) = match &file {
+            // Known to the settings file's reader for the app's own.
+            StateFile::Settings { text, .. } => {
+                let mut written = lock(&self.settings_written);
+                let result = file.save(path);
+                // After a write that failed nothing on the disk is
+                // known to be the app's: the text there may be an
+                // older write of its own, but the app has moved on
+                // from it, and someone putting it back must be heard.
+                *written = result.is_ok().then(|| text.clone());
+                (result.is_ok(), result)
+            }
+            StateFile::SettingsOver { .. } | StateFile::ConnectionsOver { .. } => {
+                match self.write_over(&file, path, outbox) {
+                    // Written, whatever gave way.
+                    Ok(None) => (true, Ok(())),
+                    Ok(Some(said)) => (true, Err(std::io::Error::other(said))),
+                    Err(error) => (false, Err(error)),
+                }
+            }
+            _ => {
+                let result = file.save(path);
+                (result.is_ok(), result)
+            }
+        };
+        if !written {
+            lock(&self.owed).insert(path.to_path_buf(), file);
+        }
+        let result = result.map_err(|error| error.to_string());
+        if let Err(error) = &result {
+            log::error!("could not save {}: {error}", path.display());
+        }
+        outbox.emit(Event::Saved {
+            path: path.to_path_buf(),
+            result,
+        });
+    }
+
     /// Writes a file over what another may have made of it, and tells the
-    /// app what it holds where that is not what it asked for.
-    fn write_over(&self, file: &StateFile, path: &Path, outbox: &Outbox) -> std::io::Result<()> {
+    /// app what it holds where that is not what it asked for. What it says
+    /// where something gave way; an error is of a file that is not written.
+    fn write_over(
+        &self,
+        file: &StateFile,
+        path: &Path,
+        outbox: &Outbox,
+    ) -> std::io::Result<Option<&'static str>> {
         let mut settings =
             matches!(file, StateFile::SettingsOver { .. }).then(|| lock(&self.settings_written));
         let result = file.write_over(path);
@@ -1923,7 +2016,7 @@ impl Saves {
         }
         drop(settings);
         let Some((written, gave_way)) = result? else {
-            return Ok(());
+            return Ok(None);
         };
         match written {
             over::Written::AsAsked => {}
@@ -1937,33 +2030,33 @@ impl Saves {
                 )));
             }
         }
-        gave_way.map_or(Ok(()), |said| Err(std::io::Error::other(said)))
+        Ok(gave_way)
     }
 
-    /// Writes `file` to `path` here, and comes back once it is there or
-    /// failed, which is said as for any save. Blocks.
-    fn save_now(&self, path: PathBuf, file: StateFile, outbox: &Outbox) {
-        use std::collections::hash_map::Entry;
-        let runs = match lock(&self.pending).entry(path.clone()) {
-            Entry::Occupied(mut next) => {
-                let earlier = next.get_mut().take();
-                *next.get_mut() = Some(file.instead_of(earlier));
-                true
-            }
-            Entry::Vacant(slot) => {
-                slot.insert(Some(file));
-                false
-            }
-        };
-        if !runs {
-            self.write(&path, outbox);
+    /// Gives the files of an approval their places now, as it is asked for:
+    /// what was saved before it is written before them, and what is saved
+    /// after it after them, however long the approval takes.
+    fn hold(&self, files: &[(PathBuf, StateFile)], outbox: &Outbox) -> HeldFiles {
+        let approval = self.held.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut lanes = lock(&self.lanes);
+        for (path, file) in files {
+            let lane = lanes.entry(path.clone()).or_default();
+            lane.waiting.push_back(Waiting {
+                file: file.clone(),
+                held: Some(approval),
+            });
         }
-        self.landed(&path);
+        drop(lanes);
+        HeldFiles {
+            saves: self.clone(),
+            outbox: outbox.clone(),
+            approval,
+        }
     }
 
     /// Waits until nothing is on its way to `path`. Blocks.
     fn landed(&self, path: &Path) {
-        while lock(&self.pending).contains_key(path) {
+        while lock(&self.lanes).contains_key(path) {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -1981,12 +2074,81 @@ impl Saves {
             // Registered before the check, so a writer finishing in between
             // still wakes it.
             let idle = self.idle.notified();
-            if lock(&self.pending).is_empty()
+            if lock(&self.lanes).is_empty()
                 && self.stored.load(std::sync::atomic::Ordering::SeqCst) == 0
             {
                 return;
             }
             idle.await;
+        }
+    }
+}
+
+/// The places of an approval's files among the saves. One that is not
+/// written with the approval is a save like the others once this is gone.
+struct HeldFiles {
+    saves: Saves,
+    outbox: Outbox,
+    approval: u64,
+}
+
+impl HeldFiles {
+    /// Writes the approval's file for `path` here, over all that was saved
+    /// before it, and comes back once it is there or failed, which is said
+    /// as for any save. Blocks, and is done under the record's lock: so a
+    /// file held for another approval, which may wait for that lock, is
+    /// written with it and not waited for.
+    fn write(&self, path: &Path) {
+        let saves = &self.saves;
+        let file = loop {
+            let mut lanes = lock(&saves.lanes);
+            let Some(lane) = lanes.get_mut(path) else {
+                return;
+            };
+            if !lane.writing {
+                let ours = |next: &Waiting| next.held == Some(self.approval);
+                let Some(at) = lane.waiting.iter().position(ours) else {
+                    // Written with a later approval that came first.
+                    return;
+                };
+                lane.writing = true;
+                break lane.take(at + 1);
+            }
+            drop(lanes);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        if let Some(file) = file {
+            saves.write_one(path, file, &self.outbox);
+        }
+        let mut lanes = lock(&saves.lanes);
+        if let Some(lane) = lanes.get_mut(path) {
+            lane.writing = false;
+            if lane.starts() {
+                saves.start(path.to_path_buf(), &self.outbox);
+            } else if lane.waiting.is_empty() {
+                lanes.remove(path);
+            }
+        }
+        drop(lanes);
+        saves.idle.notify_waiters();
+    }
+}
+
+impl Drop for HeldFiles {
+    fn drop(&mut self) {
+        let mut free = Vec::new();
+        for (path, lane) in lock(&self.saves.lanes).iter_mut() {
+            for next in &mut lane.waiting {
+                if next.held == Some(self.approval) {
+                    next.held = None;
+                }
+            }
+            if lane.starts() {
+                free.push(path.clone());
+            }
+        }
+        for path in free {
+            self.saves.write(&path, &self.outbox);
         }
     }
 }
