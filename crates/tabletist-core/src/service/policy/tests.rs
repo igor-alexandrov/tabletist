@@ -13,12 +13,17 @@ use crate::secrets::{SecretError, SecretStore, approvals_account};
 pub(in crate::service) struct Ring {
     entries: Arc<Mutex<std::collections::HashMap<String, String>>>,
     pub locked: Arc<AtomicBool>,
+    /// It does not answer while this is set.
+    pub stuck: Arc<AtomicBool>,
     pub asked: Arc<AtomicUsize>,
 }
 
 impl Ring {
     fn answers(&self) -> Result<(), SecretError> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        while self.stuck.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         match self.locked.load(Ordering::SeqCst) {
             true => Err(SecretError::Locked),
             false => Ok(()),

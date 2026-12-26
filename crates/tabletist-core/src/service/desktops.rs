@@ -85,6 +85,8 @@ struct Held {
     server: Option<Service<AppGateway>>,
     /// By number: the first is the oldest, and tells the person.
     links: BTreeMap<u64, Queue>,
+    #[cfg(test)]
+    files_told: usize,
 }
 
 struct Queue {
@@ -147,7 +149,18 @@ impl Hub {
     }
 
     pub fn files_changed(&self) {
-        self.held().say(Change::Files {});
+        let mut held = self.held();
+        #[cfg(test)]
+        {
+            held.files_told += 1;
+        }
+        held.say(Change::Files {});
+    }
+
+    /// How often that was said.
+    #[cfg(test)]
+    pub fn files_told(&self) -> usize {
+        self.held().files_told
     }
 
     /// How many desktops are attached.

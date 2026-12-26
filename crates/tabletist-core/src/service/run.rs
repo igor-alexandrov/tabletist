@@ -4,7 +4,7 @@
 //! never crosses a policy, nor a policy another.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -141,6 +141,9 @@ struct Service {
     /// What a person took away in a desktop, for the next look to take off
     /// the record. The look that has them takes them, once.
     lowered: Arc<Mutex<Vec<Lowering>>>,
+    /// A look found a file changed, and the desktops were not told so. Set
+    /// by the look itself: one that took too long is heard of all the same.
+    files_changed: Arc<AtomicBool>,
 }
 
 impl Service {
@@ -195,6 +198,7 @@ impl Service {
             control: None,
             desktops,
             lowered: Arc::default(),
+            files_changed: Arc::default(),
         };
         // What the files take away is off the record after this, also where
         // it refuses to start: files put back later do not bring it back.
@@ -206,6 +210,8 @@ impl Service {
             }) => return Err(Ended::Refused(*why)),
             None => return Err(Ended::Refused(Why::ApprovalsUnverified)),
         }
+        // The first look finds every file new, and nobody is there to hear.
+        service.files_changed.store(false, Ordering::SeqCst);
         service.open_log().await.map_err(Ended::Failed)?;
         let (questions, heard) = mpsc::channel(8);
         // Before programs can reach it: whoever finds them served finds out
@@ -417,11 +423,10 @@ impl Service {
         let turn = self.keeper.begin();
         let look = self.look().await;
         self.consent(look.as_ref()).await;
-        let changed = look.as_ref().is_some_and(|look| look.changed);
         self.apply(look);
         self.keeper.answer(turn, self.serving.is_ok());
         self.desktops.hub.status(self.status());
-        if changed {
+        if self.files_changed.swap(false, Ordering::SeqCst) {
             self.desktops.hub.files_changed();
         }
     }
@@ -535,11 +540,14 @@ impl Service {
 
     async fn look(&mut self) -> Option<Look> {
         let lowered = Arc::clone(&self.lowered);
+        let changed = Arc::clone(&self.files_changed);
         self.read(move |reader| {
             let mut waiting = lowered.lock().unwrap_or_else(PoisonError::into_inner);
             let lowered = std::mem::take(&mut *waiting);
             drop(waiting);
-            reader.look(&lowered)
+            let look = reader.look(&lowered);
+            changed.fetch_or(look.changed, Ordering::SeqCst);
+            look
         })
         .await
     }
