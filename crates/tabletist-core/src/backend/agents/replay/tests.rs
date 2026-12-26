@@ -1,12 +1,15 @@
+use std::future::Future;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::Pin;
 
 use serde_json::json;
 use tabletist_access::contract::{ParamType, Parameter};
+use tabletist_access::tracked::{Consent, Sealed, Sealer};
 use tabletist_access::wire::{self, TrackedAsked, Values};
 use tabletist_access::{Approved, Asked, Cell, Level, Origin, Tracking, Transport};
 use tabletist_db::agent::Tables;
 use tabletist_db::{ConnectSpec, Dialect, HostKeys};
+use tokio::sync::Notify;
 
 use super::*;
 use crate::backend::{Offering, Operation, agentable, offering};
@@ -14,7 +17,7 @@ use crate::connections::{
     AgentAccess, Agents as AgentSettings, ConnectionId, PasswordMode, SavedConnection,
 };
 use crate::env::Environment;
-use crate::secrets::Keyring;
+use crate::secrets::{Keyring, SecretError, SecretStore};
 
 const NAME: &str = "Bookshop · dev";
 
@@ -23,7 +26,8 @@ const NAME: &str = "Bookshop · dev";
 struct World {
     dir: tempfile::TempDir,
     saved: SavedConnection,
-    keep: Arc<AtomicBool>,
+    keep: Consent,
+    keyring: Keyring,
     replays: Replays,
     service: Service<AppGateway>,
 }
@@ -42,8 +46,8 @@ impl World {
             days: 30,
         };
         let gateway = AppGateway::new(keyring.clone());
-        let keep = Arc::new(AtomicBool::new(true));
-        let seal = || CallSeal::new(keyring.clone(), dir.path(), Arc::clone(&keep));
+        let keep = Consent::new(true);
+        let seal = || CallSeal::new(keyring.clone(), dir.path(), keep.clone());
         let service = Service::with_sealer(
             gateway.clone(),
             Log::open(&kept.log).unwrap().log,
@@ -68,6 +72,7 @@ impl World {
             dir,
             saved,
             keep,
+            keyring,
             service,
         };
         world.serve(&world.saved);
@@ -592,10 +597,177 @@ async fn a_publication_replaced_or_withdrawn_is_refused() {
     }
     // The owner stopped letting values be kept.
     world.publish(&world.saved, std::slice::from_ref(&first));
-    world.keep.store(false, Ordering::SeqCst);
+    world.keep.set(false);
     world
         .refused(&reference, Unavailable::ValuesNotAllowed)
         .await;
+}
+
+/// A keyring that says when it is asked for the key, and answers when it is
+/// let go on.
+struct Slow {
+    key: String,
+    asked: Arc<Notify>,
+    go_on: std::sync::mpsc::Receiver<()>,
+}
+
+impl SecretStore for Slow {
+    fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+        self.asked.notify_one();
+        self.go_on.recv().unwrap();
+        Ok(Some(self.key.clone()))
+    }
+    fn write(&mut self, _: &str, _: &str) -> Result<(), SecretError> {
+        panic!("it has a key");
+    }
+    fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+        panic!("nothing is deleted");
+    }
+}
+
+/// Tabletist's own seal, which says when it has sealed a call.
+struct Telling {
+    seal: CallSeal,
+    sealed: Arc<Notify>,
+}
+
+impl Sealer for Telling {
+    fn seal<'a>(
+        &'a self,
+        call: tabletist_access::tracked::Answered<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<Sealed, Withheld>> + Send + 'a>> {
+        Box::pin(async move {
+            let made = self.seal.seal(call).await;
+            assert!(made.is_ok(), "sealed while the owner allows it");
+            self.sealed.notify_one();
+            made
+        })
+    }
+}
+
+impl World {
+    /// The call of `reference` is found, says why it cannot be replayed, and
+    /// holds nothing of its values, though the owner allows it by now.
+    async fn withheld(&self, reference: &Reference) {
+        assert!(self.keep.given());
+        let log = Log::open_to_read(&self.replays.kept.log).unwrap().unwrap();
+        let entry = log.by_reference(reference).await.unwrap().unwrap().entry;
+        assert_eq!(entry.result, "ok");
+        assert_eq!((&entry.sql, &entry.params), (&None, &None));
+        assert_eq!(
+            entry.tracking.replay.as_deref(),
+            Some(r#"{"v":1,"withheld":"not_allowed"}"#)
+        );
+        assert_eq!(entry.tracking.seal, None);
+        self.refused(reference, Unavailable::ValuesNotAllowed).await;
+    }
+}
+
+/// A run whose values the owner allowed as it was asked, and not any more
+/// once the keyring answered: allowing it again is not for that run.
+#[tokio::test]
+async fn consent_taken_back_while_the_keyring_is_asked_keeps_no_values() {
+    let asked = Arc::new(Notify::new());
+    let (go_on, waits) = std::sync::mpsc::channel();
+    let keyring = Keyring::start(Slow {
+        key: "0a".repeat(32),
+        asked: Arc::clone(&asked),
+        go_on: waits,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bookshop.db");
+    tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
+    let world = World::over(dir, saved(&path), keyring);
+    let approved = approved("a1");
+    world.publish(&world.saved, std::slice::from_ref(&approved));
+    let request = tracked_run(&approved);
+    let (answer, ()) = tokio::join!(world.ask(request.clone()), async {
+        asked.notified().await;
+        world.keep.set(false);
+        world.keep.set(true);
+        go_on.send(()).unwrap();
+    });
+    let Response::Tracked { call, response } = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(matches!(*response, Response::Ran { .. }), "{response:?}");
+    assert!(call.recorded && !call.replayable);
+    // The replays' own seal asks the keyring for itself.
+    go_on.send(()).unwrap();
+    world.withheld(&call.reference.unwrap()).await;
+    // The next run is under the consent as it is now.
+    let (_, next) = world.tracked(run_of(&approved, "Dune")).await;
+    assert!(world.run(&next).await.is_ok());
+}
+
+/// The same for a run that is sealed and waits for the log, also where its
+/// command is gone by then. What the log had before stays as it was.
+#[tokio::test]
+async fn consent_taken_back_while_a_sealed_call_waits_for_the_log_keeps_no_values() {
+    for gone in [false, true] {
+        let world = World::new();
+        let approved = approved("a1");
+        world.publish(&world.saved, std::slice::from_ref(&approved));
+        let (_, before) = world.tracked(run_of(&approved, "Dune")).await;
+        let sealed = Arc::new(Notify::new());
+        let service = Service::with_sealer(
+            world.replays.gateway.clone(),
+            Log::open(&world.replays.kept.log).unwrap().log,
+            "0.0.0-test",
+            Arc::new(Telling {
+                seal: CallSeal::new(world.keyring.clone(), world.dir.path(), world.keep.clone()),
+                sealed: Arc::clone(&sealed),
+            }),
+        );
+        let reader = rusqlite::Connection::open(&world.replays.kept.log).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM calls;")
+            .unwrap();
+        let origin = Origin {
+            transport: Transport::Cli,
+            project: None,
+        };
+        let (request, cancelled) = (tracked_run(&approved), CancellationToken::new());
+        let mut asking =
+            Box::pin(service.serve_request(origin, wire::REVISION, &request, &cancelled));
+        tokio::select! {
+            biased;
+            answer = &mut asking => panic!("answered before it is in the log: {answer:?}"),
+            () = sealed.notified() => {}
+        }
+        world.keep.set(false);
+        world.keep.set(true);
+        let asking = (!gone).then_some(asking);
+        reader.execute_batch("COMMIT").unwrap();
+        if let Some(asking) = asking {
+            let Response::Tracked { call, .. } = asking.await else {
+                panic!("not tracked")
+            };
+            assert!(call.recorded && !call.replayable);
+        }
+        let entry = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let calls = world.logged().await;
+                if calls.len() == 2 {
+                    break calls.into_iter().next().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let entry = entry.await.expect("the call is written all the same");
+        let reference = Reference::parse(entry.tracking.reference.as_deref().unwrap()).unwrap();
+        assert_ne!(reference, before);
+        world.withheld(&reference).await;
+        assert!(world.run(&before).await.is_ok(), "{gone}");
+    }
+}
+
+fn tracked_run(approved: &Approved) -> Request {
+    Request::Tracked(TrackedAsked {
+        investigation: None,
+        reference: true,
+        request: Box::new(run_of(approved, "Dune")),
+    })
 }
 
 /// What the tab is given of a published run: its name and its values.

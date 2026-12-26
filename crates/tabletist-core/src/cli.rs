@@ -728,7 +728,7 @@ mod tests {
             let seal = crate::backend::CallSeal::new(
                 app.keyring.clone(),
                 app.dir.path(),
-                std::sync::Arc::default(),
+                tabletist_access::tracked::Consent::default(),
             );
             let opened = app.runtime.block_on(seal.open(&entry)).ok().unwrap();
             assert_eq!((opened.asked, opened.values), (asked, None));
@@ -851,7 +851,7 @@ mod tests {
                 let seal = crate::backend::CallSeal::new(
                     app.keyring.clone(),
                     app.dir.path(),
-                    std::sync::Arc::new(keep.into()),
+                    tabletist_access::tracked::Consent::new(keep),
                 );
                 app.runtime.block_on(seal.open(&entry))
             };

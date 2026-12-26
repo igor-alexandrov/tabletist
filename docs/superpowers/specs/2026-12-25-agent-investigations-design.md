@@ -225,6 +225,18 @@ setting again: turned off, it also closes what was kept before, which goes
 with its row at the end of retention. A run whose values are not kept has a
 reference, is found by it, and says why it cannot be replayed.
 
+The setting counts its changes. A run takes a permit, the count as it is
+before the keyring is asked, and the permit ends with the next change:
+turned off and on again, it is not given back. The permit goes with the
+entry into the log's queue, so it counts also where the command is gone and
+only the writer goes on. The writer looks at it once it has the file locked
+against readers too, when only the disk is still to be waited for, and again
+right after the commit. Where it ended, the row is written, or written over,
+as `not_allowed`, with no seal, before anybody is told of the call. Changing
+the setting waits for neither the keyring nor the disk. A crash between that
+commit and the second look, or a disk that then refuses the second write,
+leaves the values, encrypted, as if they had been kept before the change.
+
 This is no boundary against a program with the person's full rights, which
 may be able to ask the keyring too. The approvals record says the same of
 itself. What limits the harm is §9: a replay reads only what programs may

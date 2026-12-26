@@ -17,7 +17,8 @@ use crate::log::{Entry, Log};
 use crate::refusal::Refused;
 use crate::stop::{Stop, Why};
 use crate::tracked::{
-    self, Answered, HeldTo, Moved, Pins, Reference, Replay, Replayed, Sealer, Tracking, Withheld,
+    self, Answered, HeldTo, Moved, Permit, Pins, Reference, Replay, Replayed, Sealer, Tracking,
+    Withheld,
 };
 use crate::wire;
 
@@ -961,10 +962,16 @@ impl<G: Gateway> Service<G> {
     /// Gives a tracked call's `entry` its reference and its label, and,
     /// where it answered, what a replay of it needs, or why that is not
     /// kept. Nothing where the log's file cannot keep them: the call is
-    /// written all the same.
-    async fn track(&self, entry: &mut Entry, asked: &wire::TrackedAsked, pins: Option<Pins>) {
+    /// written all the same. What it says is what a published run's values
+    /// are kept by, for the log to look at as it commits them.
+    async fn track(
+        &self,
+        entry: &mut Entry,
+        asked: &wire::TrackedAsked,
+        pins: Option<Pins>,
+    ) -> Option<Permit> {
         if !self.inner.log.tracks() {
-            return;
+            return None;
         }
         entry.tracking = Tracking {
             // A call that names no connection its caller may use is no
@@ -980,9 +987,7 @@ impl<G: Gateway> Service<G> {
             replay: None,
             seal: None,
         };
-        let Some(pins) = pins.filter(|_| entry.result == "ok") else {
-            return;
-        };
+        let pins = pins.filter(|_| entry.result == "ok")?;
         // Written cut, as an object, where they were more than the log
         // keeps.
         let cut = entry
@@ -1001,8 +1006,12 @@ impl<G: Gateway> Service<G> {
             Ok(sealed) => {
                 entry.tracking.replay = Some(sealed.replay);
                 entry.tracking.seal = Some(sealed.seal);
+                sealed.permit
             }
-            Err(why) => entry.tracking.replay = Some(tracked::withheld(why)),
+            Err(why) => {
+                entry.tracking.replay = Some(tracked::withheld(why));
+                None
+            }
         }
     }
 
@@ -1091,9 +1100,10 @@ impl<G: Gateway> Service<G> {
             tracking: Tracking::default(),
         };
         let mut told = None;
+        let mut permit = None;
         let mut logged = true;
         if let Some(asked) = named.tracked {
-            self.track(&mut entry, asked, note.pins).await;
+            permit = self.track(&mut entry, asked, note.pins).await;
             told = Some(wire::CallTold {
                 reference: entry
                     .tracking
@@ -1109,8 +1119,13 @@ impl<G: Gateway> Service<G> {
                 replayable: entry.tracking.seal.is_some(),
             });
         }
-        match self.inner.log.record(entry).await {
-            Ok(id) => call.logged = Some(id),
+        match self.inner.log.record_by(entry, permit).await {
+            Ok(placed) => {
+                call.logged = Some(placed.id);
+                if let Some(told) = &mut told {
+                    told.replayable &= !placed.withheld;
+                }
+            }
             // The call was answered all the same: a full disk must not
             // turn every read into an error.
             Err(error) => {

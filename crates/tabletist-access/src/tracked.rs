@@ -10,6 +10,8 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -251,12 +253,69 @@ pub fn withheld(why: Withheld) -> String {
     serde_json::json!({ "v": 1, "withheld": why }).to_string()
 }
 
+/// The owner's word on whether a published run's values may be kept, as it
+/// is now. A clone is the same word. Saying it and reading it wait for
+/// nothing.
+///
+/// It counts its changes, from off: an odd count is on.
+#[derive(Debug, Clone, Default)]
+pub struct Consent(Arc<AtomicU64>);
+
+impl Consent {
+    pub fn new(given: bool) -> Self {
+        Self(Arc::new(AtomicU64::new(u64::from(given))))
+    }
+
+    /// Gives it or takes it back. The same word again changes nothing.
+    pub fn set(&self, given: bool) {
+        let _ = self
+            .0
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                (on(count) != given).then(|| count + 1)
+            });
+    }
+
+    pub fn given(&self) -> bool {
+        on(self.0.load(Ordering::SeqCst))
+    }
+
+    /// What one call keeps its values by, where it is given now.
+    pub fn permit(&self) -> Option<Permit> {
+        let at = self.0.load(Ordering::SeqCst);
+        on(at).then(|| Permit {
+            consent: self.clone(),
+            at,
+        })
+    }
+}
+
+fn on(count: u64) -> bool {
+    count % 2 == 1
+}
+
+/// The consent one call's values are kept by. Taken back once it is gone
+/// for good, whether or not the owner gives it again.
+#[derive(Debug, Clone)]
+pub struct Permit {
+    consent: Consent,
+    at: u64,
+}
+
+impl Permit {
+    pub fn holds(&self) -> bool {
+        self.consent.0.load(Ordering::SeqCst) == self.at
+    }
+}
+
 /// What a [`Sealer`] made of a call: what a replay needs, and the seal
 /// over it and the call's entry.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Sealed {
     pub replay: String,
     pub seal: String,
+    /// What `replay` holds a published run's values by: the log keeps
+    /// neither of the two unless it holds until they are committed.
+    pub permit: Option<Permit>,
 }
 
 /// A call the service has just answered, as its entry will be written.
@@ -351,6 +410,22 @@ mod tests {
         }
         let shown = format!("{:?}", Investigation::parse("renewal-check"));
         assert!(!shown.contains("renewal"), "{shown}");
+    }
+
+    #[test]
+    fn a_permit_ends_with_the_consent_it_was_given_by() {
+        let consent = Consent::default();
+        assert!(!consent.given() && consent.permit().is_none());
+        consent.set(true);
+        let permit = consent.permit().unwrap();
+        // The same word again is no change.
+        consent.clone().set(true);
+        assert!(consent.given() && permit.holds());
+        consent.set(false);
+        assert!(!consent.given() && !permit.holds());
+        consent.set(true);
+        assert!(!permit.holds(), "given again, and not to this call");
+        assert!(consent.permit().unwrap().holds());
     }
 
     #[test]

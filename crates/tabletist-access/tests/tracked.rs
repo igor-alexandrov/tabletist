@@ -43,6 +43,7 @@ impl Sealer for Noting {
         Box::pin(std::future::ready(Ok(Sealed {
             replay: r#"{"v":1}"#.into(),
             seal: "5ea1".into(),
+            permit: None,
         })))
     }
 }

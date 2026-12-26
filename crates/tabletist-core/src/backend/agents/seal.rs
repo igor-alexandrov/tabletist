@@ -18,7 +18,6 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hmac::{KeyInit, Mac};
@@ -26,7 +25,7 @@ use ring::aead;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tabletist_access::tracked::{Answered, Pins, Sealed, Sealer, Tracking, Withheld};
+use tabletist_access::tracked::{Answered, Consent, Pins, Sealed, Sealer, Tracking, Withheld};
 use tabletist_access::wire::{Given, Values};
 use tabletist_access::{Asked, Entry};
 
@@ -50,7 +49,7 @@ pub struct CallSeal {
     account: String,
     /// Whether the owner lets a published run's values be kept, as the
     /// setting says now.
-    keep_values: Arc<AtomicBool>,
+    keep_values: Consent,
     /// The keys, once the keyring gave theirs.
     keys: tokio::sync::Mutex<Option<Arc<Keys>>>,
 }
@@ -118,7 +117,7 @@ struct NotKept {
 
 impl CallSeal {
     /// The seal of the log in the state directory `state`.
-    pub fn new(keyring: Keyring, state: &Path, keep_values: Arc<AtomicBool>) -> Self {
+    pub fn new(keyring: Keyring, state: &Path, keep_values: Consent) -> Self {
         Self {
             keyring,
             account: calls_account(state),
@@ -162,14 +161,22 @@ impl CallSeal {
         tokio::time::timeout(KEY_TIME, reading).await.ok()?
     }
 
-    /// Seals `entry`, a call just answered with `pins`.
+    /// Seals `entry`, a call just answered with `pins`. A published run's
+    /// values go by the owner's consent as it is before the keyring is
+    /// waited for: taken back meanwhile, nothing of them is made. What is
+    /// made goes with its permit, which the log looks at as it commits.
     async fn sealed(&self, entry: &Entry, pins: &Pins) -> Result<Sealed, Withheld> {
         let target = pins.target.as_deref().ok_or(Withheld::Target)?;
         let schema = pins.schema.clone().ok_or(Withheld::Schema)?;
-        if pins.values.is_some() && !self.keep_values.load(Ordering::SeqCst) {
+        let permit = match &pins.values {
+            None => None,
+            Some(_) => Some(self.keep_values.permit().ok_or(Withheld::NotAllowed)?),
+        };
+        let keys = self.keys(true).await;
+        if permit.as_ref().is_some_and(|permit| !permit.holds()) {
             return Err(Withheld::NotAllowed);
         }
-        let keys = self.keys(true).await.ok_or(Withheld::NoKey)?;
+        let keys = keys.ok_or(Withheld::NoKey)?;
         let mut kept = Kept {
             v: VERSION,
             target: keys.pin(target),
@@ -191,6 +198,7 @@ impl CallSeal {
         Ok(Sealed {
             seal: hex(&tag(&keys.seal, &seal)),
             replay,
+            permit,
         })
     }
 
@@ -226,7 +234,7 @@ impl CallSeal {
         }
         let values = match kept.bindings.take() {
             None => None,
-            Some(_) if !self.keep_values.load(Ordering::SeqCst) => {
+            Some(_) if !self.keep_values.given() => {
                 return Err(NotOpened::NotAllowed);
             }
             Some(bindings) => {
@@ -472,6 +480,8 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use serde_json::json;
 
     use super::*;
@@ -480,11 +490,7 @@ mod tests {
     const STATE: &str = "/home/ada/.local/state/tabletist";
 
     fn seal(keyring: &Keyring, keep: bool) -> CallSeal {
-        CallSeal::new(
-            keyring.clone(),
-            Path::new(STATE),
-            Arc::new(AtomicBool::new(keep)),
-        )
+        CallSeal::new(keyring.clone(), Path::new(STATE), Consent::new(keep))
     }
 
     /// A query's call, or a published run's, before it is sealed.
@@ -876,13 +882,13 @@ mod tests {
 
     #[tokio::test]
     async fn turning_the_setting_off_closes_what_was_kept() {
-        let keep = Arc::new(AtomicBool::new(true));
-        let seal = CallSeal::new(Keyring::memory(), Path::new(STATE), Arc::clone(&keep));
+        let keep = Consent::new(true);
+        let seal = CallSeal::new(Keyring::memory(), Path::new(STATE), keep.clone());
         let (run, query) = (sealed(&seal, true).await, sealed(&seal, false).await);
-        keep.store(false, Ordering::SeqCst);
+        keep.set(false);
         assert_eq!(seal.open(&run).await.err(), Some(NotOpened::NotAllowed));
         assert!(seal.open(&query).await.is_ok());
-        keep.store(true, Ordering::SeqCst);
+        keep.set(true);
         assert!(seal.open(&run).await.is_ok());
     }
 

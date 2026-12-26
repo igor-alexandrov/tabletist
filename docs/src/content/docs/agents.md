@@ -375,8 +375,9 @@ values** lets the log keep them, for a run whose caller asked for a
 reference: encrypted, with a key in the system's keyring, for as long as
 the log keeps the call. It is off until you turn it on. The values show in
 a replay's tab, and never in the call's details, an export or a request to
-the assistant. Turned off, no more are kept, the ones kept before cannot be
-opened, and an open replay lets go of those it showed.
+the assistant. Turned off, no more are kept, not even those of a run on its
+way to the log, the ones kept before cannot be opened, and an open replay
+lets go of those it showed.
 
 Turned on in `settings.toml` by hand or by another program, it is held
 like any other [change that lets programs do more](#the-approval-record),

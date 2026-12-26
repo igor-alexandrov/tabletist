@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -579,8 +579,8 @@ pub(super) struct Agents {
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
     /// Whether a published run's values may be kept, which the log's seal
-    /// reads each time.
-    keep_values: Arc<AtomicBool>,
+    /// reads each time, and the log as it commits them.
+    keep_values: tabletist_access::tracked::Consent,
     keyring: Keyring,
     /// The cancel of each replay that runs, by its `asked`.
     replaying: Arc<Mutex<HashMap<u64, CancellationToken>>>,
@@ -593,7 +593,7 @@ impl Agents {
         Self {
             gateway: AppGateway::new(keyring.clone()),
             keyring,
-            keep_values: Arc::default(),
+            keep_values: Default::default(),
             running: Arc::default(),
             turn: Arc::default(),
             starting: Arc::default(),
@@ -608,7 +608,7 @@ impl Agents {
             seal: seal::CallSeal::new(
                 self.keyring.clone(),
                 kept.log.parent().unwrap_or(&kept.log),
-                Arc::clone(&self.keep_values),
+                self.keep_values.clone(),
             ),
             kept,
             gateway: self.gateway.clone(),
@@ -665,8 +665,7 @@ impl Agents {
                     .store(days, std::sync::atomic::Ordering::SeqCst);
             }
             AgentsCommand::KeepValues(keep) => {
-                self.keep_values
-                    .store(keep, std::sync::atomic::Ordering::SeqCst);
+                self.keep_values.set(keep);
             }
             AgentsCommand::ReadLog {
                 log,
@@ -786,7 +785,7 @@ impl Agents {
                 let sealer = Arc::new(seal::CallSeal::new(
                     self.keyring.clone(),
                     log.parent().unwrap_or(&log),
-                    Arc::clone(&self.keep_values),
+                    self.keep_values.clone(),
                 ));
                 let running = Arc::clone(&self.running);
                 let current = Arc::clone(&self.turn);
