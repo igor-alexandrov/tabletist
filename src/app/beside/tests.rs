@@ -503,3 +503,95 @@ fn a_frame_saves_each_file_once() {
     frame(&mut app);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
 }
+
+/// Answers what waits for the keyring as a disk that takes nothing does:
+/// the record is as it was.
+fn kept_nowhere(app: &mut App, anchor: &MemoryAnchor) -> usize {
+    let mut failed = 0;
+    for command in std::mem::take(&mut app.backend.sent) {
+        let Command::Stored(StoredCommand::Lower { asked, path, .. }) = command else {
+            app.backend.sent.push(command);
+            continue;
+        };
+        failed += 1;
+        let loaded = store::load(&mut anchor.clone(), &mut DiskRecord { path });
+        app.apply_event(Event::Stored(crate::backend::StoredEvent::Lowered {
+            asked,
+            kept: store::Kept::Nowhere,
+            loaded: Box::new(loaded),
+        }));
+    }
+    failed
+}
+
+/// What was taken away and could be kept nowhere stays taken away here,
+/// whatever is read, until it is written; it is not tried at every frame.
+#[test]
+fn what_could_be_kept_nowhere_stays_taken_away_and_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    let id = shop(&mut app);
+    app.backend.anchor = None;
+    app.set_agent_access(&id, AgentAccess::Off);
+    frame(&mut app);
+    assert_eq!(kept_nowhere(&mut app, &anchor), 1);
+    assert!(app.notice.take().is_some());
+    assert!(standing::granted(&record(&app, &anchor), &id));
+    assert!(!standing::granted(&app.approvals.record, &id));
+    // Not at once, and the window wakes up for it.
+    frame(&mut app);
+    assert_eq!(kept_nowhere(&mut app, &anchor), 0);
+    assert!(app.retries_in().is_some());
+    // Another reading of the same record gives nothing back.
+    let changed = AgentsEvent::ServiceSaid(ServiceSaid::FilesChanged);
+    tell(&mut app, changed);
+    frame(&mut app);
+    let answered = app.backend.answer_stored(&mut anchor.clone());
+    assert_eq!(answered.len(), 1);
+    for event in answered {
+        app.apply_event(event);
+    }
+    assert!(!standing::granted(&app.approvals.record, &id));
+    // What is given now goes after it, and so lasts.
+    app.set_agent_access(&id, AgentAccess::Read);
+    frame(&mut app);
+    let asks = |app: &App| {
+        let sent = app.backend.sent.iter();
+        sent.filter(|command| matches!(command, Command::Stored(StoredCommand::Approve { .. })))
+            .count()
+    };
+    assert_eq!(asks(&app), 0);
+    app.backend.anchor = Some(anchor.clone());
+    app.retry_now();
+    for _ in 0..4 {
+        frame(&mut app);
+    }
+    assert!(standing::granted(&record(&app, &anchor), &id));
+    assert_eq!(app.retries_in(), None);
+}
+
+/// Nor does it come back where the service goes and this window serves.
+#[test]
+fn what_could_be_kept_nowhere_is_not_served_in_the_services_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    let id = shop(&mut app);
+    app.backend.anchor = None;
+    app.set_agent_access(&id, AgentAccess::Off);
+    frame(&mut app);
+    kept_nowhere(&mut app, &anchor);
+    // The files say Read again, by another's hand: the record alone would
+    // give it.
+    let mut saved = app.connections.get(&id).unwrap().clone();
+    saved.agents.access = AgentAccess::Read;
+    app.connections.upsert(saved);
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    app.backend.anchor = Some(anchor.clone());
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    assert!(!standing::granted(&app.approvals.record, &id));
+    app.retry_now();
+    frame(&mut app);
+    assert!(!standing::granted(&record(&app, &anchor), &id));
+}

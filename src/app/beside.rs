@@ -14,6 +14,7 @@
 //! without asking the person anything ([`App::read_shared`]).
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::approvals::lowering::Lowering;
@@ -39,7 +40,9 @@ pub(crate) struct Waits {
     /// What the person took away here, to be written; and the write under
     /// way. What they give waits for it, and lands after it.
     lowering: Vec<Lowering>,
-    lowers: Option<u64>,
+    lowers: Option<(u64, Vec<Lowering>)>,
+    /// When what could be kept nowhere is written again.
+    retry: Option<Instant>,
     /// The files are to be read again, once nothing is being written.
     reread: bool,
     /// The read under way, and whether a file was saved since.
@@ -51,6 +54,23 @@ pub(crate) struct Waits {
     tried: bool,
     /// What waits is being sent now.
     settling: bool,
+}
+
+/// How long until what could be kept nowhere is tried again.
+const RETRY: Duration = Duration::from_secs(5);
+
+impl Waits {
+    /// What the person took away here and is not known to be written: off
+    /// every record this window reads until then.
+    pub(super) fn unwritten(&self) -> Vec<Lowering> {
+        let sent = self.lowers.iter().flat_map(|(_, sent)| sent);
+        sent.chain(&self.lowering).cloned().collect()
+    }
+
+    /// Whether something is taken away that is not written yet.
+    fn takes(&self) -> bool {
+        self.lowers.is_some() || !self.lowering.is_empty()
+    }
 }
 
 /// Whether two records approve the same, whenever each was written.
@@ -89,8 +109,9 @@ impl App {
 
     /// Whether an approval waits for [`Self::settle`] now.
     pub(crate) fn approvals_wait(&self) -> bool {
-        self.supervision.served_elsewhere()
-            && (!self.beside.settling || self.beside.lowers.is_some())
+        // What is given goes after what was taken away, wherever that was
+        // done: else it would be taken away with it.
+        self.beside.takes() || (self.supervision.served_elsewhere() && !self.beside.settling)
     }
 
     /// The files that go with the approval being sent.
@@ -115,30 +136,33 @@ impl App {
         let elsewhere = self.supervision.served_elsewhere();
         if elsewhere && acted && !lowered.is_empty() {
             self.beside.lowering.extend(lowered.iter().cloned());
+            self.beside.retry = None;
             if self.supervision.attached() {
                 self.ask_service(ServiceCommand::Lower(lowered));
             }
         }
-        if elsewhere
-            && !self.beside.lowering.is_empty()
+        // Also with the service gone: what it was to take away is owed
+        // still.
+        if !self.beside.lowering.is_empty()
             && self.beside.lowers.is_none()
+            && self.beside.retry.is_none_or(|at| at <= Instant::now())
             && !self.approvals.asking_now()
         {
             let asked = self.next_id();
-            self.beside.lowers = Some(asked);
+            let lowerings = std::mem::take(&mut self.beside.lowering);
+            self.beside.lowers = Some((asked, lowerings.clone()));
             self.backend.send(Command::Stored(StoredCommand::Lower {
                 asked,
                 state: self.dirs.state.clone(),
                 path: self.dirs.approvals_file(),
-                lowerings: std::mem::take(&mut self.beside.lowering),
+                lowerings,
             }));
             self.take_answered();
         }
         self.beside.settling = true;
         self.send_queued();
         self.beside.settling = false;
-        let held = self.approvals.grants_wait()
-            || (self.beside.lowers.is_some() && self.approvals.gives());
+        let held = self.approvals.grants_wait() || (self.beside.takes() && self.approvals.gives());
         if !(elsewhere && held) {
             for (path, file) in self.take_waiting_files() {
                 self.backend.send(Command::Save { path, file });
@@ -162,6 +186,19 @@ impl App {
                 }));
             self.take_answered();
         }
+    }
+
+    /// How long until something kept nowhere is to be tried again: the
+    /// window draws a frame then.
+    pub(crate) fn retries_in(&self) -> Option<Duration> {
+        let at = self.beside.retry?;
+        (!self.beside.lowering.is_empty() && self.beside.lowers.is_none())
+            .then(|| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// At the quit it is tried once more, whenever it was last.
+    pub(crate) fn retry_now(&mut self) {
+        self.beside.retry = None;
     }
 
     /// At quit nothing waits any more: what is not written with an
@@ -215,6 +252,7 @@ impl App {
             .as_ref()
             .is_some_and(|(_, base)| loaded.record.as_ref().is_some_and(|now| same(base, now)));
         self.approvals.take_shared(loaded);
+        self.approvals.record = self.approvals.record.lowered_by(&self.beside.unwritten());
         self.check_agents();
         // Read from the files, not done here.
         self.beside.lowered.clear();
@@ -232,14 +270,18 @@ impl App {
     /// What the person took away here is written, or is kept beside the
     /// record until it can be. What they gave since goes now.
     pub(crate) fn lowered_here(&mut self, asked: u64, kept: Kept, loaded: Loaded) {
-        if self.beside.lowers != Some(asked) {
+        let Some((_, sent)) = self.beside.lowers.take_if(|(id, _)| *id == asked) else {
             return;
-        }
-        self.beside.lowers = None;
+        };
+        self.beside.retry = None;
         if let Some((_, since)) = &mut self.beside.reading {
             *since = true;
         }
         if kept == Kept::Nowhere {
+            // The record gives it still: it stays taken away here, and is
+            // written before anything that is given.
+            self.beside.lowering.splice(0..0, sent);
+            self.beside.retry = Some(Instant::now() + RETRY);
             self.say_service(msgid(
                 "Could not save the change to programmatic access. What was taken away is off; what was given is not, until it is saved.",
             ));
@@ -265,6 +307,10 @@ impl App {
         self.check_agents();
         self.beside.lowered = lowered;
         self.served_changed(before);
+        // A read that was under way beside it may have come first.
+        if self.approvals.asking_now() {
+            self.read_approvals();
+        }
     }
 
     /// An approval found the record changed. Beside a service that is most
@@ -372,6 +418,10 @@ impl App {
             // As at a start: nothing is served on what was read before.
             self.beside = Waits {
                 files: std::mem::take(&mut self.beside.files),
+                // What the person took away and is not written is no less
+                // taken away here.
+                lowering: std::mem::take(&mut self.beside.lowering),
+                lowers: self.beside.lowers.take(),
                 ..Waits::default()
             };
             self.serve_agents();
