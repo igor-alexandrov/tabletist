@@ -474,3 +474,101 @@ fn a_change_of_any_file_is_seen_and_a_look_makes_it_known() {
         assert!(!kept.reader.changed(), "{}", file.display());
     }
 }
+
+/// The Bookshop's cache beside the shop, asking for what `keys` says.
+fn with_cache(kept: &Kept, keys: &str) -> SavedConnection {
+    let mut cache = crate::fixtures::bookshop_cache();
+    cache.id = ConnectionId("cache".into());
+    cache.agents.keys = serde_json::from_str(keys).unwrap();
+    let mut all = SavedConnections::default();
+    all.upsert(kept.saved.clone());
+    all.upsert(cache.clone());
+    all.save(&kept.dirs.connections_file()).unwrap();
+    cache
+}
+
+/// A Redis connection's keys are served as the person confirmed them, with
+/// no window. What the file or the administrator takes away holds from the
+/// next look on, and what the file took does not come back with it.
+#[test]
+fn keys_are_served_as_confirmed_and_only_ever_fewer() {
+    use crate::approvals::keys::KeysGrant;
+    const WIDE: &str = r#"{"access":"values","prefixes":["cart:","session:"],
+        "limits":{"keys":100,"elements":50,"bytes":1024,"steps":100,"timeout_secs":10}}"#;
+    const LESS: &str = r#"{"access":"names","prefixes":["cart:"],
+        "limits":{"keys":100,"elements":50,"bytes":1024,"steps":100,"timeout_secs":10}}"#;
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    let keys = |kept: &mut Kept| {
+        let policy = kept.reader.look(&[]).policy.unwrap();
+        // The shop beside it is served as ever.
+        assert_eq!(policy.readable.len(), 1);
+        let mut served = policy.redis.into_iter();
+        let allowed = served.next().map(|served| served.allowed);
+        assert!(served.next().is_none());
+        allowed
+    };
+    let cache = with_cache(&kept, WIDE);
+    let wide = cache.agents.keys.clone();
+    assert_eq!(keys(&mut kept), None, "asked by the file alone");
+    let grant = Edit::GrantKeys {
+        connection: cache.id.0.clone(),
+        grant: Box::new(KeysGrant {
+            target: crate::connections::target::keys_target(&cache).unwrap(),
+            keys: wide.clone().unwrap(),
+            approved_ms: 1,
+        }),
+    };
+    let confirms = |kept: &Kept| {
+        let loaded = kept.window_reads();
+        let edits = std::slice::from_ref(&grant);
+        let approved = kept.window(|anchor, file| {
+            store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), edits, 2)
+        });
+        assert!(approved.lasted, "{:?}", approved.failure);
+    };
+    confirms(&kept);
+    assert_eq!(keys(&mut kept), wide);
+
+    // The administrator's rule holds while it is there.
+    let managed = kept.dirs.managed.clone().unwrap();
+    std::fs::write(
+        &managed,
+        "version = 1\n[agents]\nunmatched = \"as_set\"\n[[rules]]\nname = \"Cache\"\nmatch = { driver = \"redis\" }\nredis_access_max = \"off\"\n",
+    )
+    .unwrap();
+    assert_eq!(keys(&mut kept), None);
+    std::fs::remove_file(&managed).unwrap();
+    assert_eq!(keys(&mut kept), wide);
+
+    // The file asks less, and then what it did.
+    let less = with_cache(&kept, LESS).agents.keys;
+    assert_eq!(keys(&mut kept), less);
+    with_cache(&kept, WIDE);
+    assert_eq!(keys(&mut kept), less);
+    kept.restart();
+    assert_eq!(keys(&mut kept), less);
+
+    // Taken away as the keyring is locked: kept beside the record, and
+    // still away once it answers and the file is put back.
+    confirms(&kept);
+    assert_eq!(keys(&mut kept), wide);
+    kept.ring.locked.store(true, Ordering::SeqCst);
+    with_cache(&kept, "null");
+    assert!(kept.reader.look(&[]).policy.is_err());
+    with_cache(&kept, WIDE);
+    kept.ring.locked.store(false, Ordering::SeqCst);
+    kept.restart();
+    assert_eq!(keys(&mut kept), None);
+
+    // It reaches another server than was confirmed.
+    confirms(&kept);
+    assert_eq!(keys(&mut kept), wide);
+    let mut moved = cache.clone();
+    moved.spec = tabletist_db::ConnectSpec::redis("localhost", 6380);
+    let mut all = SavedConnections::default();
+    all.upsert(kept.saved.clone());
+    all.upsert(moved);
+    all.save(&kept.dirs.connections_file()).unwrap();
+    assert_eq!(keys(&mut kept), None);
+}

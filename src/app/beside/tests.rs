@@ -194,6 +194,95 @@ fn what_is_taken_away_lasts_whoever_the_service_is() {
     assert!(lowered(&app).is_empty());
 }
 
+/// A Redis connection's keys: confirmed in a window, they are written to the
+/// record; what its file then no longer asks is said to the service, off
+/// the record at once, and not given again by another window.
+#[test]
+fn keys_are_confirmed_here_and_taken_away_for_every_window() {
+    use crate::approvals::keys::KeysAllowed;
+    let asks = |access: &str| -> Option<KeysAllowed> {
+        let allowed = serde_json::json!({
+            "access": access, "prefixes": ["session:"],
+            "limits": {
+                "keys": 100, "elements": 50, "bytes": 1024, "steps": 100, "timeout_secs": 10,
+            },
+        });
+        Some(serde_json::from_value(allowed).unwrap())
+    };
+    let served = |app: &App| {
+        let redis = app.programs().redis;
+        redis.first().map(|served| served.allowed.clone())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    app.apply(Action::SetOption(OptionValue::AgentsOn(true)));
+    let mut cache = crate::fixtures::bookshop_cache();
+    cache.agents.keys = asks("values");
+    let id = cache.id.clone();
+    app.connections.upsert(cache.clone());
+    app.save_connections();
+    frame(&mut app);
+    assert_eq!(served(&app), None);
+    app.apply(Action::ConfirmKeys(id.clone()));
+    let Some(crate::model::Dialog::ConfirmKeys(confirm)) = &app.dialog else {
+        panic!("no confirmation: {:?}", app.approvals.authority());
+    };
+    let token = confirm.token;
+    app.apply(Action::GrantKeys {
+        id: id.clone(),
+        token,
+    });
+    frame(&mut app);
+    assert_eq!(served(&app), asks("values"));
+    assert_eq!(
+        Some(record(&app, &anchor).keys[&id.0].keys.clone()),
+        asks("values")
+    );
+    let mut other = attached(dir.path(), &anchor);
+    frame(&mut other);
+    assert_eq!(served(&other), asks("values"));
+
+    app.backend.sent.clear();
+    cache.agents.keys = asks("names");
+    app.connections.upsert(cache.clone());
+    app.save_connections();
+    frame(&mut app);
+    let narrowed = Lowering::NarrowKeys {
+        connection: id.0.clone(),
+        within: asks("names").unwrap(),
+    };
+    assert_eq!(lowered(&app), [narrowed]);
+    let kept = record(&app, &anchor);
+    assert_eq!(Some(kept.keys[&id.0].keys.clone()), asks("names"));
+    // The other saves something else before it hears of it.
+    other.set_agent_access(&id, AgentAccess::Off);
+    let mut shop = crate::testing::fixture_connection();
+    shop.name = "Shop".into();
+    other.connections.upsert(shop);
+    other.save_connections();
+    frame(&mut other);
+    assert_eq!(on_disk(&other).get(&id).unwrap().agents.keys, asks("names"));
+    tell(
+        &mut other,
+        AgentsEvent::ServiceSaid(ServiceSaid::FilesChanged),
+    );
+    frame(&mut other);
+    assert_eq!(served(&other), asks("names"));
+
+    app.backend.sent.clear();
+    cache.agents.keys = None;
+    app.connections.upsert(cache);
+    app.save_connections();
+    frame(&mut app);
+    let withdrawn = Lowering::WithdrawKeys {
+        connection: id.0.clone(),
+    };
+    assert_eq!(lowered(&app), [withdrawn]);
+    assert!(record(&app, &anchor).keys.is_empty());
+    assert_eq!(served(&app), None);
+}
+
 /// Two windows of one service on the same files.
 #[test]
 fn what_one_window_gives_or_takes_the_other_reads() {

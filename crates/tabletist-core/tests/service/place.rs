@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 use tabletist_access::contract::{ParamType, Parameter};
+use tabletist_core::approvals::keys::KeysGrant;
 use tabletist_core::approvals::store::{self, Asking, DiskRecord, KeyringAnchor};
 use tabletist_core::approvals::{
     Column, Edit, Granted, Guards, Level, Limits, ProposeGrant, ToPublish,
 };
+use tabletist_core::connections::target::keys_target;
 use tabletist_core::connections::{
     AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection, SavedConnections,
 };
@@ -258,6 +260,17 @@ impl Place {
         };
         let mut edits = vec![Edit::Server(true)];
         for saved in connections {
+            if let Some(keys) = &saved.agents.keys {
+                edits.push(Edit::GrantKeys {
+                    connection: saved.id.0.clone(),
+                    grant: Box::new(KeysGrant {
+                        target: keys_target(saved).unwrap(),
+                        keys: keys.clone(),
+                        approved_ms: 1,
+                    }),
+                });
+                continue;
+            }
             let now = files.now(saved);
             let guards = Guards::of(&now.sources).unwrap();
             let target = now.target.unwrap();
