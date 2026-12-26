@@ -20,24 +20,18 @@ build() {
         jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable)
                | [.target.name, .executable] | @tsv' |
         while IFS=$'\t' read -r name path; do
-            # Keep symbols for backtraces. Only the copies sent to runners
-            # lose debug sections, including source line numbers.
-            strip --strip-debug -o "$bin/$name" "$path"
+            ln -s "$path" "$bin/$name"
         done
     for name in tabletist_core tabletist_db "${targets[@]}"; do
         test -x "$bin/$name" || { echo "Missing test binary: $name" >&2; exit 1; }
     done
     # A mistyped filter passes libtest with zero tests. Check the ignored
-    # agent test is present before sending this binary to the SSH runner.
+    # agent test is present before running the suites.
     "$bin/tabletist_db" --ignored --list | grep -Fx "$agent_test: test"
-    # Preserve executable bits and compress repeated copies of bundled DuckDB
-    # across binaries with a 256 MiB window.
-    tar -cf - -C "$RUNNER_TEMP" integration | zstd -T2 --long=28 -o "$RUNNER_TEMP/integration.tar.zst"
 }
 
 case "$1" in
     build) build ;;
-    unpack) zstd -dc --long=28 "$RUNNER_TEMP/integration.tar.zst" | tar -xf - -C "$RUNNER_TEMP" ;;
     postgres|mysql|mariadb)
         (cd crates/tabletist-core && "$bin/tabletist_core")
         cd crates/tabletist-db

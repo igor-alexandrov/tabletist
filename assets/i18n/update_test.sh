@@ -4,7 +4,7 @@
 # repository whose files are named with a newline, a non-ASCII letter, and a
 # deleted one last in the list. It also checks the markers for a message
 # drawn later, `msgid("…")` and `pmsgid("context", "…")`. Needs what update.sh needs, GNU gettext 1.0
-# or later. CI runs it in the translations job.
+# or later. CI runs it in the quality job.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/update.sh"
