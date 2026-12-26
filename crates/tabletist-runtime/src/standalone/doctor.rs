@@ -110,7 +110,11 @@ pub fn examine(trust: &Trust, name: &str, user: User) -> Examined {
         ));
         actions.push(format!(
             "Run it as a user the profile names, never {}.",
-            if cfg!(windows) { "elevated" } else { "as root" }
+            if cfg!(windows) {
+                "as an administrator, elevated or not"
+            } else {
+                "as root"
+            }
         ));
         return unavailable(checks, actions);
     }

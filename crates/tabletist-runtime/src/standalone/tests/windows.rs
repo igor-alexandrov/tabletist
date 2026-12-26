@@ -29,11 +29,10 @@ fn sid(text: &str) -> Sid {
     Sid::parse(text).unwrap()
 }
 
-/// This process's user, taken for one that is not elevated: a CI runner's
-/// is.
+/// This process's user, taken for no administrator's: a CI runner's is.
 fn me() -> User {
     User {
-        elevated: false,
+        administrator: false,
         ..user::current().unwrap()
     }
 }
@@ -552,23 +551,23 @@ fn a_snapshot_not_at_rest_or_others_may_write_is_refused() {
 }
 
 #[test]
-fn a_profile_is_for_the_users_it_names_and_never_an_elevated_one() {
+fn a_profile_is_for_the_users_it_names_and_never_an_administrator() {
     let tree = shop_tree();
     assert_eq!(load(&tree, me()).unwrap().served.len(), 1);
-    let elevated = User {
-        elevated: true,
+    let administrator = User {
+        administrator: true,
         ..me()
     };
     let other = User {
         sid: sid(WORKLOAD),
-        elevated: false,
+        administrator: false,
     };
-    for user in [elevated, other] {
+    for user in [administrator, other] {
         let refused = load(&tree, user).unwrap_err();
         assert_eq!(refused.code, code::PROFILE_NOT_ALLOWED, "{user:?}");
         let examined = doctor::examine(&tree.trust(), "bookshop", user);
         assert_eq!(examined.verdict, doctor::Verdict::Unavailable);
-        assert!(examined.actions[0].contains("never elevated"));
+        assert!(examined.actions[0].contains("never as an administrator, elevated or not"));
     }
     for (text, says) in [
         (
@@ -690,7 +689,7 @@ fn the_workload_may_not_hold_more_than_its_folder_needs() {
     let tree = shop_tree();
     let workload = User {
         sid: sid(USERS),
-        elevated: false,
+        administrator: false,
     };
     let folder = tree.real(audit::folder("bookshop", workload).to_str().unwrap());
     std::fs::create_dir_all(&folder).unwrap();
@@ -708,7 +707,7 @@ fn the_workload_may_not_hold_more_than_its_folder_needs() {
     }
 }
 
-/// The token's user and elevation are what Windows says, and the drive is
+/// The token's user and rights are what Windows says, and the drive is
 /// Windows' own.
 #[test]
 fn the_user_and_the_place_are_the_systems() {
@@ -724,11 +723,12 @@ fn the_user_and_the_place_are_the_systems() {
     let current = user::current().unwrap();
     assert!(said.contains(&format!("\"{}\"", current.sid)), "{said}");
     assert_ne!(current.sid, SYSTEM);
-    // An administrator's elevated process has the high mandatory label.
+    // Administrators is among the groups of an administrator's process,
+    // for denying alone where the process is not elevated.
     let said = whoami("/groups");
     assert_eq!(
-        said.contains("\"S-1-16-12288\""),
-        current.elevated,
+        said.contains("\"S-1-5-32-544\""),
+        current.administrator,
         "{said}"
     );
     let drive = std::env::var("SystemDrive").unwrap().to_uppercase();

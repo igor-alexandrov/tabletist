@@ -221,6 +221,27 @@ token. Two functions are used.
 `TOKEN_ELEVATION` into one on the stack of its own type and size, and closes
 the handle on every path. It uses `windows-sys` 0.52, in the lock already.
 
+**`nt-token` 0.5.0, that version alone: taken later (batch 13)** for the
+elevation type, which tells an administrator's filtered token from a standard
+user's. Two functions are used, both in `src/lib.rs`.
+
+- `OwnedToken::from_current_process` opens the process's own token and owns
+  the handle; `Drop` closes it once.
+- `Token::elevation_type` (287) reads a `TOKEN_ELEVATION_TYPE` into one on the
+  stack, of its own type and size, and passes on a failure.
+- Its functions that return SIDs, `groups()` and `user()` among them, stay
+  refused: they cast a `Vec<u8>` to structures of a stricter alignment. So
+  the token's groups are not read, though deny-only Administrators among them
+  would say the same more directly. No crate was found that reads them
+  soundly.
+- It has no build script. It brings `windows` 0.61 beside the 0.62 of the
+  desktop, nine crates in all, of which `windows` is named by us for
+  `TOKEN_QUERY`.
+- **What it does not see:** a process someone has deliberately stripped of its
+  rights (`runas /trustlevel`) where the account has one token alone: the
+  built-in Administrator, or any administrator with UAC turned off. Its type
+  is `Default` and it is not elevated.
+
 **`winsafe` 0.0.29: taken without its `advapi` feature**, for the drive and
 the volume alone. `src/kernel/funcs.rs`: `GetDriveType` (353),
 `GetSystemDirectory` (782) and `GetVolumeInformation` (1003) give Windows
@@ -258,7 +279,7 @@ and byte order agree. The native job reads what Windows itself wrote.
   Windows. Where it does not say, the root is on a drive no path can name,
   and everything is refused.
 - `standalone/user.rs` is who runs the process: a uid, or a SID and whether
-  the token is elevated.
+  the token is an administrator's.
 - A trusted file with a second name is refused on Windows (`HardLink`), as
   the design says; elsewhere that stays the audit log's rule alone.
 - The last folder of every path is held whole, not only a snapshot's: a CA or

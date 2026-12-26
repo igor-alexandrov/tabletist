@@ -21,7 +21,7 @@ use crate::policy::managed::Managed;
 /// Why nothing of a profile is served to this process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The user is root (on Windows, elevated), or not one the profile names.
+    /// The user is root (on Windows, an administrator), or not one the profile names.
     NotAllowed,
     /// The administrator's policy could not be read, or turns programs off.
     AdministratorForbids(String),

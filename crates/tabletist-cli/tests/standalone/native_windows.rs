@@ -39,7 +39,12 @@ const USERS: &str = "S-1-5-32-545";
 /// The user the programs run as, and a folder of the tests' own that user
 /// may write.
 struct Runner {
+    user: String,
     sid: String,
+    /// An administrator, whose processes are not elevated when another
+    /// starts them.
+    administrator: String,
+    administrator_sid: String,
     dir: PathBuf,
 }
 
@@ -55,11 +60,13 @@ fn runner() -> Result<&'static Runner, &'static str> {
             if !marked.is_file() {
                 return Err(format!("{} is not there", marked.display()));
             }
-            // For PowerShell alone, and only that they are there.
-            var("TABLETIST_NATIVE_WORKLOAD")?;
+            // For PowerShell alone, and only that it is there.
             var("TABLETIST_NATIVE_PASSWORD").map(drop)?;
             Ok(Runner {
+                user: var("TABLETIST_NATIVE_WORKLOAD")?,
                 sid: var("TABLETIST_NATIVE_SID")?,
+                administrator: var("TABLETIST_NATIVE_ADMINISTRATOR")?,
+                administrator_sid: var("TABLETIST_NATIVE_ADMINISTRATOR_SID")?,
                 dir: var("TABLETIST_NATIVE_DIR")?.into(),
             })
         })
@@ -294,6 +301,11 @@ impl World {
 
     /// What each of `jobs` said, all run at once as the user.
     fn run_all(&self, jobs: &[Job]) -> Vec<Output> {
+        self.run_all_as(&self.runner.user, jobs)
+    }
+
+    /// The same as `user`, one of the script's two.
+    fn run_all_as(&self, user: &str, jobs: &[Job]) -> Vec<Output> {
         let dir = tempfile::Builder::new()
             .prefix("jobs")
             .tempdir_in(&self.runner.dir)
@@ -318,7 +330,7 @@ impl World {
         // what it runs, may write on the same output.
         powershell(
             "$password = ConvertTo-SecureString $env:TABLETIST_NATIVE_PASSWORD -AsPlainText -Force\n\
-             $user = \"$env:COMPUTERNAME\\$env:TABLETIST_NATIVE_WORKLOAD\"\n\
+             $user = \"$env:COMPUTERNAME\\$env:AGENT_USER\"\n\
              $credential = New-Object System.Management.Automation.PSCredential($user, $password)\n\
              $agent = Start-Process -FilePath $env:AGENT -WorkingDirectory $env:AGENT_DIR `\n\
                -ArgumentList 'native::agent --exact --ignored --nocapture' `\n\
@@ -328,6 +340,7 @@ impl World {
              if ($agent.ExitCode -ne 0) { throw \"the agent ended with $($agent.ExitCode)\" }",
             &[
                 ("AGENT", agent.to_str().unwrap()),
+                ("AGENT_USER", user),
                 ("AGENT_DIR", dir.path().to_str().unwrap()),
             ],
         );
@@ -853,6 +866,46 @@ fn an_elevated_process_is_refused() {
         .unwrap();
     let found = refused(&output);
     assert!(is(&found, (Some(3), "profile_not_allowed")), "{output:?}");
+    assert!(world.served(), "and the ordinary user it names is served");
+}
+
+/// An administrator's process that is not elevated, which UAC starts for
+/// them, could take the rights of one that is: the profile names its user,
+/// and it is refused.
+#[test]
+fn an_administrator_who_is_not_elevated_is_refused() {
+    let world = world!();
+    let own = &world.runner.administrator_sid;
+    world.profile(
+        "bookshop",
+        &world
+            .bookshop("")
+            .replace("allowed_sids = [", &format!("allowed_sids = [\"{own}\", ")),
+    );
+    let ask = |words: &[&str]| world.job(PROGRAM.leading(), &args("bookshop", words));
+    let found = world.run_all_as(
+        &world.runner.administrator,
+        &[
+            Job::new("whoami.exe", &["/groups", "/fo", "csv", "/nh"]),
+            ask(&["connections", "--format", "json"]),
+            ask(&["query", "shop", "SELECT 1 AS one", "--format", "json"]),
+            ask(&["doctor", "--format", "json"]),
+        ],
+    );
+    // The token is the filtered one: in Administrators, at the medium level.
+    let groups = String::from_utf8_lossy(&found[0].stdout);
+    for sid in [ADMINISTRATORS, "S-1-16-8192"] {
+        assert!(groups.contains(&format!("\"{sid}\"")), "{sid}: {groups}");
+    }
+    for output in &found[1..3] {
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let why = refused(output);
+        assert!(is(&why, (Some(3), "profile_not_allowed")), "{output:?}");
+    }
+    assert!(!found[3].status.success(), "{:?}", found[3]);
+    let said = [&found[3].stdout[..], &found[3].stderr[..]].concat();
+    let said = String::from_utf8_lossy(&said);
+    assert!(said.contains("profile_not_allowed"), "{said}");
     assert!(world.served(), "and the ordinary user it names is served");
 }
 

@@ -1,9 +1,9 @@
 # Standalone mode as it is installed on Windows: the real root under
-# ProgramData, the administrators', and an ordinary user, for
+# ProgramData, the administrators', an ordinary user and an administrator, for
 # tests/standalone_native.rs of both programs.
 #
-# For a machine that is thrown away after the job, and no other: it makes a
-# user and writes under ProgramData. It stops where Tabletist's folder is
+# For a machine that is thrown away after the job, and no other: it makes two
+# users and writes under ProgramData. It stops where Tabletist's folder is
 # there already, since that one is someone's. For Windows PowerShell 5.1,
 # whose commands for local users the newer one takes in second hand.
 $ErrorActionPreference = 'Stop'
@@ -21,9 +21,12 @@ if ($env:OS -ne 'Windows_NT') { Stop-Here 'only for Windows' }
 
 $top = 'C:\ProgramData\Tabletist'
 $user = 'tabletistci'
+$administrator = 'tabletistadmin'
 if (Test-Path -LiteralPath $top) { Stop-Here "$top is there already" }
-if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
-    Stop-Here "there is a user $user already"
+foreach ($name in $user, $administrator) {
+    if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
+        Stop-Here "there is a user $name already"
+    }
 }
 
 # Runs a program that must succeed.
@@ -88,7 +91,7 @@ public static class Reparse {
 '@
 
 $dir = Join-Path $env:SystemDrive "\tabletist-native-$([guid]::NewGuid().ToString('N'))"
-$made = $false
+$made = @()
 $code = 1
 try {
     Write-Host '--- A junction made of an empty folder, and of one that is not'
@@ -108,7 +111,7 @@ try {
     Write-Host "::add-mask::$password"
     $secret = ConvertTo-SecureString $password -AsPlainText -Force
     $null = New-LocalUser -Name $user -Password $secret -Description 'Tabletist CI'
-    $made = $true
+    $made += $user
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
     $sid = (Get-LocalUser -Name $user).SID.Value
     if (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.SID.Value -eq $sid }) {
@@ -116,9 +119,22 @@ try {
     }
     Write-Host "the user is $sid"
 
-    # The user runs copies of the programs there and writes what they said.
+    # An administrator with the same password. UAC, which a runner has on
+    # though it asks nothing, gives what another starts for them the token
+    # that is not elevated: the test looks at that token.
+    $null = New-LocalUser -Name $administrator -Password $secret -Description 'Tabletist CI'
+    $made += $administrator
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $administrator
+    Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $administrator
+    $administratorSid = (Get-LocalUser -Name $administrator).SID.Value
+    Write-Host "the administrator is $administratorSid"
+    Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' |
+        Format-List EnableLUA, ConsentPromptBehaviorAdmin
+
+    # Both run copies of the programs there and write what they said.
     Invoke-Program icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' `
-        '*S-1-5-32-544:(OI)(CI)F' "*${sid}:(OI)(CI)M" /Q
+        '*S-1-5-32-544:(OI)(CI)F' "*${sid}:(OI)(CI)M" `
+        "*${administratorSid}:(OI)(CI)M" /Q
 
     $null = New-Item -ItemType Directory -Path $top
     $null = New-Item -ItemType File -Path "$top\.disposable-ci-runner"
@@ -130,6 +146,8 @@ try {
     $env:TABLETIST_NATIVE_WORKLOAD = $user
     $env:TABLETIST_NATIVE_PASSWORD = $password
     $env:TABLETIST_NATIVE_SID = $sid
+    $env:TABLETIST_NATIVE_ADMINISTRATOR = $administrator
+    $env:TABLETIST_NATIVE_ADMINISTRATOR_SID = $administratorSid
     $env:TABLETIST_NATIVE_DIR = $dir
     $env:TABLETIST_STANDALONE_REQUIRED = '1'
     cargo test --locked -p tabletist -p tabletist-cli --test standalone_native --no-fail-fast
@@ -138,6 +156,6 @@ try {
     Remove-Item Env:TABLETIST_NATIVE_PASSWORD -ErrorAction SilentlyContinue
     # Only what this script made: both were looked for before.
     Remove-Item -LiteralPath $top, $dir -Recurse -Force -ErrorAction SilentlyContinue
-    if ($made) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
+    foreach ($name in $made) { Remove-LocalUser -Name $name -ErrorAction SilentlyContinue }
 }
 exit $code
