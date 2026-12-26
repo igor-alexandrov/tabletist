@@ -12,6 +12,8 @@
 
 use std::path::Path;
 
+use tabletist_db::Driver;
+
 use crate::connections::{SavedConnection, SavedConnections};
 use crate::settings::Settings;
 
@@ -245,6 +247,20 @@ fn connection(
             (None, _) | (_, None) => None,
         };
     }
+    let (mut keys, gives) = stands(&base.keys, &mine.keys, &disk.keys);
+    if part(gives) {
+        keys = match (&mine.keys, &disk.keys) {
+            (Some(mine), Some(disk)) => mine.meet(disk),
+            (None, _) | (_, None) => None,
+        };
+    }
+    // Made another type by one of them: it has no keys to read.
+    match now.spec.driver {
+        Driver::Redis => {}
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            keys = None
+        }
+    }
     now.agents = crate::connections::Agents {
         access,
         rows,
@@ -252,6 +268,7 @@ fn connection(
         tables,
         masked,
         proposals,
+        keys,
     };
     (now, gave_way)
 }

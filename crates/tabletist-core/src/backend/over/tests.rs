@@ -335,6 +335,55 @@ fn proposals_both_narrowed_are_what_both_allow() {
     }
 }
 
+/// One window takes a prefix of a Redis connection's keys away and another
+/// their values: neither comes back with the other's change.
+#[test]
+fn keys_both_narrowed_are_what_both_allow() {
+    use tabletist_runtime::keys::KeysAllowed;
+    let of = |access: &str, prefixes: &[&str], keys: u32| -> Option<KeysAllowed> {
+        let limits = serde_json::json!({
+            "keys": keys, "elements": 50, "bytes": 1024, "steps": 100, "timeout_secs": 10,
+        });
+        let allowed = serde_json::json!({
+            "access": access, "prefixes": prefixes, "limits": limits,
+        });
+        Some(serde_json::from_value(allowed).unwrap())
+    };
+    let cache = with(&shop("cache"), |cache| {
+        cache.spec = tabletist_db::ConnectSpec::redis("127.0.0.1", 6379);
+        cache.agents = Agents::default();
+    });
+    let with_keys =
+        |keys: &Option<KeysAllowed>| [with(&cache, |cache| cache.agents.keys.clone_from(keys))];
+    let wide = of("values", &["cart:", "session:"], 100);
+    let no_cart = of("values", &["session:"], 100);
+    let no_session = of("values", &["cart:"], 100);
+    let names = of("names", &["cart:", "session:"], 10);
+    let both = of("names", &["session:"], 10);
+    for (mine, disk, now, gave_way) in [
+        (&no_cart, &names, &both, true),
+        (&names, &no_cart, &both, true),
+        // Nothing in common, or one of them took it all away.
+        (&no_cart, &no_session, &None, true),
+        (&None, &names, &None, true),
+        (&names, &None, &None, true),
+        // One of them alone, whichever way.
+        (&no_cart, &wide, &no_cart, false),
+        (&wide, &names, &names, false),
+    ] {
+        let merged = connections(&with_keys(&wide), &with_keys(mine), &with_keys(disk));
+        assert_eq!(&merged.now[0].agents.keys, now, "{mine:?} {disk:?}");
+        assert_eq!(merged.gave_way, gave_way);
+    }
+    // Made a Redis connection here, and renamed as what it was by another:
+    // what stands is no Redis connection, and has no keys.
+    let was = [shop("cache")];
+    let renamed = [with(&was[0], |shop| shop.name = "Renamed".into())];
+    let merged = connections(&was, &with_keys(&wide), &renamed);
+    assert_eq!(merged.now[0].spec.driver, Driver::Sqlite);
+    assert_eq!(merged.now[0].agents.keys, None);
+}
+
 #[test]
 fn read_only_here_stays_beside_another_change_of_the_connection() {
     let shop = shop("a");
