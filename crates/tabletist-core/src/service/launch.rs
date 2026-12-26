@@ -65,7 +65,9 @@ pub(super) struct Counts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Stopped {
-    Ended(Counts),
+    /// With what ended with it, where it said so: it can go before its
+    /// answer came, or have been stopping already.
+    Ended(Option<Counts>),
     NotRunning,
     /// Another run of the service than the one that was meant is there. It
     /// was not asked.
@@ -304,11 +306,7 @@ async fn stop_within(dir: &Path, meant: Option<&str>, time: Duration) -> std::io
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
-    Ok(Stopped::Ended(counts.unwrap_or(Counts {
-        sessions: 0,
-        discarded: 0,
-        executing: 0,
-    })))
+    Ok(Stopped::Ended(counts))
 }
 
 #[cfg(test)]

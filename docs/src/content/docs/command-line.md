@@ -720,8 +720,11 @@ an unlocked keyring. Asking for its status changes nothing.
 `status` opens no database, and starts, changes and stops nothing. With
 `--format json` each command writes one object with `schema_version`, and
 `start` and `stop` say what they did in `result`: `started`,
-`already_running`, `stopped` or `not_running`, each with exit code 0. A
-refusal goes to standard error:
+`already_running`, `stopped` or `not_running`, each with exit code 0.
+`stopped` comes with how many `sessions`, `discarded` proposals and
+`executing` writes ended with the service. They are `null` where the service
+was gone before it said so: nothing is known of them then, and the log of
+calls says how each write ended. A refusal goes to standard error:
 
 | Code | Exit | What to do |
 | --- | --- | --- |

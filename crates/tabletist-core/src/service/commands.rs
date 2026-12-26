@@ -409,12 +409,14 @@ fn text_of(owned: &Owned) -> String {
     lines.join("\n")
 }
 
-/// How a stop went: what ended with it, or nothing where there was no
-/// service.
-fn ended(stopped: Stopped) -> Result<Option<Counts>, Failed> {
+/// How a stop went, as JSON and in words.
+fn ended(stopped: Stopped) -> Result<(serde_json::Value, String), Failed> {
     match stopped {
-        Stopped::Ended(counts) => Ok(Some(counts)),
-        Stopped::NotRunning => Ok(None),
+        Stopped::Ended(counts) => Ok(with_it(counts)),
+        Stopped::NotRunning => Ok((
+            json!({ "result": "not_running" }),
+            "The background service is not running.".to_owned(),
+        )),
         Stopped::Replaced => Err(Failed::new(
             "replaced",
             "Another run of the service took its place since. That one was not stopped.",
@@ -428,6 +430,34 @@ fn ended(stopped: Stopped) -> Result<Option<Counts>, Failed> {
     }
 }
 
+/// What ended with the service. Where it did not say, that is said, and no
+/// count is made up.
+fn with_it(counts: Option<Counts>) -> (serde_json::Value, String) {
+    let body = json!({
+        "result": "stopped",
+        "sessions": counts.map(|counts| counts.sessions),
+        "discarded": counts.map(|counts| counts.discarded),
+        "executing": counts.map(|counts| counts.executing),
+    });
+    let mut text = "The background service is stopped.".to_owned();
+    let Some(counts) = counts else {
+        let unknown = "It did not say what ended with it: proposals that waited are discarded, \
+                       and the log of calls says how writes ended.";
+        return (body, format!("{text} {unknown}"));
+    };
+    if counts.discarded > 0 {
+        text = format!("{text} Proposals discarded: {}.", counts.discarded);
+    }
+    if counts.executing > 0 {
+        text = format!(
+            "{text} Writes under way when it stopped: {}. The log of calls \
+             says how each ended.",
+            counts.executing
+        );
+    }
+    (body, text)
+}
+
 /// `tabletist service stop`.
 fn stop_command(format: Format, dir: &Path) -> ExitCode {
     let stopped = match on_runtime(format, launch::stop(dir, None)) {
@@ -435,36 +465,47 @@ fn stop_command(format: Format, dir: &Path) -> ExitCode {
         Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
     };
-    let Counts {
-        sessions,
-        discarded,
-        executing,
-    } = match ended(stopped) {
-        Ok(Some(counts)) => counts,
-        Ok(None) => {
-            return said(
-                format,
-                json!({ "result": "not_running" }),
-                "The background service is not running.",
-            );
-        }
-        Err(why) => return failed(format, &why),
-    };
-    let mut text = "The background service is stopped.".to_owned();
-    if discarded > 0 {
-        text = format!("{text} Proposals discarded: {discarded}.");
+    match ended(stopped) {
+        Ok((body, text)) => said(format, body, &text),
+        Err(why) => failed(format, &why),
     }
-    if executing > 0 {
-        text = format!(
-            "{text} Writes under way when it stopped: {executing}. The log of calls \
-             says how each ended."
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stop_says_what_ended_with_it_and_says_where_it_does_not_know() {
+        let (body, text) = ended(Stopped::Ended(Some(Counts {
+            sessions: 2,
+            discarded: 1,
+            executing: 3,
+        })))
+        .ok()
+        .unwrap();
+        let counts = json!({
+            "result": "stopped", "sessions": 2, "discarded": 1, "executing": 3,
+        });
+        assert_eq!(body, counts);
+        assert!(text.contains("Proposals discarded: 1."), "{text}");
+        assert!(text.contains("when it stopped: 3."), "{text}");
+        let none = Counts {
+            sessions: 0,
+            discarded: 0,
+            executing: 0,
+        };
+        let (body, text) = ended(Stopped::Ended(Some(none))).ok().unwrap();
+        assert_eq!(
+            (&body["sessions"], &body["discarded"]),
+            (&json!(0), &json!(0))
         );
+        assert_eq!(text, "The background service is stopped.");
+        let (body, text) = ended(Stopped::Ended(None)).ok().unwrap();
+        let unknown = json!({
+            "result": "stopped", "sessions": null, "discarded": null, "executing": null,
+        });
+        assert_eq!(body, unknown);
+        assert!(text.contains("did not say what ended with it"), "{text}");
     }
-    let body = json!({
-        "result": "stopped",
-        "sessions": sessions,
-        "discarded": discarded,
-        "executing": executing,
-    });
-    said(format, body, &text)
 }

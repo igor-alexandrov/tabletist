@@ -73,7 +73,7 @@ async fn a_stop_ends_the_run_it_found_or_was_shown() {
         let asked = play(dir.path(), &["one"]);
         let stopped = stop(dir.path(), meant).await.unwrap();
         assert!(
-            matches!(stopped, Stopped::Ended(Counts { sessions: 2, .. })),
+            matches!(stopped, Stopped::Ended(Some(Counts { sessions: 2, .. }))),
             "{stopped:?}"
         );
         assert_eq!(*asked.lock().unwrap(), ["one"]);
@@ -87,7 +87,8 @@ async fn a_stop_does_not_end_the_run_that_came_after() {
     let dir = tempfile::tempdir().unwrap();
     let asked = play(dir.path(), &["one", "two"]);
     let stopped = stop(dir.path(), None).await.unwrap();
-    assert!(matches!(stopped, Stopped::Ended(_)), "{stopped:?}");
+    // What the one found left is not known from the one that is there.
+    assert_eq!(stopped, Stopped::Ended(None));
     assert_eq!(*asked.lock().unwrap(), ["one"]);
     assert!(matches!(
         find(dir.path()).await.unwrap(),
@@ -103,4 +104,27 @@ async fn a_stop_of_a_run_that_is_gone_asks_nobody() {
     let stopped = stop(dir.path(), Some("one")).await.unwrap();
     assert_eq!(stopped, Stopped::Replaced);
     assert!(asked.lock().unwrap().is_empty());
+}
+
+/// It stops, and its answer is lost on the way: what ended with it is not
+/// known, which is not nothing.
+#[tokio::test]
+async fn a_stop_that_was_not_answered_says_no_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Owner::take(dir.path()).unwrap());
+    let (questions, mut heard) = tokio::sync::mpsc::channel::<Question>(8);
+    let listening = control::listen(owner, questions).unwrap();
+    tokio::spawn(async move {
+        while let Some(question) = heard.recv().await {
+            match question.ask {
+                Ask::Status {} => {
+                    let _ = question.answer.send(Told::Status(status("one")));
+                }
+                Ask::Stop { .. } | Ask::ShowDesktop {} => break,
+            }
+        }
+        drop(listening);
+    });
+    let stopped = stop(dir.path(), None).await.unwrap();
+    assert_eq!(stopped, Stopped::Ended(None));
 }
