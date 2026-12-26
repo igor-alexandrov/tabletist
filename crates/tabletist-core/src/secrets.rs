@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use crate::connections::ConnectionId;
 
+#[cfg(target_os = "linux")]
+mod quiet;
+
 /// The keyring service all of Tabletist's entries live under.
 pub const SERVICE: &str = "dev.tabletist.Tabletist";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -149,16 +152,27 @@ impl NativeStore {
             .map_err(|error| quiet_error(&error).unwrap_or_else(|| native_error(error)))
     }
 
-    /// Elsewhere the write asks nothing as it is, or was looked into first.
-    #[cfg(not(target_os = "macos"))]
+    /// Windows asks nothing of a write.
+    #[cfg(windows)]
     fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
         self.write(account, secret)
     }
 
-    /// Elsewhere the read asks nothing as it is, or was looked into first.
-    #[cfg(not(target_os = "macos"))]
+    /// Windows asks nothing of a read.
+    #[cfg(windows)]
     fn read_asking_nothing(&mut self, account: &str) -> Result<Option<String>, SecretError> {
         self.read(account)
+    }
+
+    /// Through `secrets/quiet.rs`, which has no way to ask.
+    #[cfg(target_os = "linux")]
+    fn read_asking_nothing(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        quiet::read(&quiet::Service::connect()?, account)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        quiet::write(&quiet::Service::connect()?, account, secret)
     }
 
     fn entry(&mut self, account: &str) -> Result<keyring_core::Entry, SecretError> {
@@ -188,22 +202,13 @@ impl SecretStore for NativeStore {
         }
     }
 
-    /// On Linux the Secret Service asks the person to unlock a collection
-    /// whose item a read finds locked: so the item is looked for first,
-    /// which asks nothing, and read only when it was found unlocked. One
-    /// that was not found is not read either: should the search look for
-    /// it otherwise than the keyring crate keeps it, the cost is a
-    /// password not found, never a prompt. Windows asks nothing of a read.
-    /// On macOS the keychain is told to ask nothing while it reads: a
+    /// On Linux the item is searched for and read directly
+    /// (`secrets/quiet.rs`), never through the keyring crate, which asks the
+    /// person to unlock an item it finds locked. Windows asks nothing of a
+    /// read. On macOS the keychain is told to ask nothing while it reads: a
     /// locked one, and an item that would ask whether Tabletist may read
     /// it, answer that they would have to, and are not read.
     fn read_quietly(&mut self, account: &str) -> Result<Option<String>, SecretError> {
-        #[cfg(target_os = "linux")]
-        match linux_item(account)? {
-            Item::Unlocked => {}
-            Item::Locked => return Err(SecretError::Locked),
-            Item::Missing => return Ok(None),
-        }
         self.read_asking_nothing(account)
     }
 
@@ -213,15 +218,9 @@ impl SecretStore for NativeStore {
             .map_err(native_error)
     }
 
-    /// On Linux an entry that is locked, or not found, is not written: the
-    /// Secret Service would ask to unlock its collection.
+    /// On Linux an entry that is locked, or not found, is not written:
+    /// making one could ask to unlock its collection.
     fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
-        #[cfg(target_os = "linux")]
-        match linux_item(account)? {
-            Item::Unlocked => {}
-            Item::Locked => return Err(SecretError::Locked),
-            Item::Missing => return Err(SecretError::Unavailable),
-        }
         self.write_asking_nothing(account, secret)
     }
 
@@ -249,44 +248,6 @@ fn quiet_error(error: &keyring_core::Error) -> Option<SecretError> {
         .downcast_ref::<security_framework::base::Error>()
         .filter(|inner| inner.code() == INTERACTION_NOT_ALLOWED)
         .map(|_| SecretError::Locked)
-}
-
-/// How the Secret Service holds an account's item.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Item {
-    /// Every item the search found is unlocked: a read asks nothing.
-    Unlocked,
-    /// One at least is locked: a read would ask to unlock it.
-    Locked,
-    /// None was found.
-    Missing,
-}
-
-/// How the Secret Service holds the account's item. Searching asks the
-/// person nothing, and sends no secret.
-#[cfg(target_os = "linux")]
-fn linux_item(account: &str) -> Result<Item, SecretError> {
-    use secret_service::EncryptionType;
-    use secret_service::blocking::SecretService;
-    let service =
-        SecretService::connect(EncryptionType::Plain).map_err(|_| SecretError::Unavailable)?;
-    // The attributes `zbus-secret-service-keyring-store` gives an entry it
-    // makes without a target (its `Specifier::search_attributes`).
-    let found = service
-        .search_items(HashMap::from([("service", SERVICE), ("username", account)]))
-        .map_err(|_| SecretError::Unavailable)?;
-    Ok(item(found.locked.len(), found.unlocked.len()))
-}
-
-/// What a search's locked and unlocked counts say of an item.
-#[cfg(target_os = "linux")]
-fn item(locked: usize, unlocked: usize) -> Item {
-    match (locked, unlocked) {
-        (0, 0) => Item::Missing,
-        (0, _) => Item::Unlocked,
-        _ => Item::Locked,
-    }
 }
 
 type Job = Box<dyn FnOnce(&mut dyn SecretStore) + Send>;
@@ -392,19 +353,6 @@ impl Keyring {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_quiet_read_reads_only_an_item_it_found_unlocked() {
-        assert_eq!(item(0, 1), Item::Unlocked);
-        assert_eq!(item(0, 2), Item::Unlocked);
-        // A read would ask to unlock the locked one, whatever else it found.
-        assert_eq!(item(1, 0), Item::Locked);
-        assert_eq!(item(1, 1), Item::Locked);
-        // Not found, perhaps by a search that looked otherwise than the
-        // keyring crate keeps it: not read, so asked nothing.
-        assert_eq!(item(0, 0), Item::Missing);
-    }
 
     #[tokio::test]
     async fn a_quiet_read_of_a_store_that_never_asks_is_a_read() {
