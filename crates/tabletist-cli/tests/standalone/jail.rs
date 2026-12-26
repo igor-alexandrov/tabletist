@@ -33,6 +33,11 @@ pub const UID: u32 = 1000;
 /// writes, may hold it.
 pub const SENTINEL: &str = "zz-sentinel-secret-7f3a";
 
+/// The most stack, in KiB, a program's main thread is given here. Windows
+/// gives it 1 MiB where Linux gives 8, and its frames are not Linux's: a
+/// command that needs near that much fails here first.
+pub const MAIN_STACK_KIB: u32 = 768;
+
 /// Why the namespace cannot be had here, where it cannot.
 pub fn unavailable() -> Option<&'static str> {
     static WHY: OnceLock<Option<String>> = OnceLock::new();
@@ -206,6 +211,7 @@ for name in bin lib lib64 sbin; do
   if [ -d "/$name" ] && [ ! -L "/$name" ]; then mount --rbind "/$name" "$JAIL/$name"; fi
 done
 mount --bind "$PROG" "$JAIL/prog"
+ulimit -s "$STACK"
 exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
 "#;
         let mut command = Command::new("unshare");
@@ -216,6 +222,7 @@ exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
             .args(arguments)
             .env("JAIL", self.root())
             .env("PROG", program.binary())
+            .env("STACK", MAIN_STACK_KIB.to_string())
             .env("OWNED", self.owned.join("\n"))
             .stdin(Stdio::null());
         command

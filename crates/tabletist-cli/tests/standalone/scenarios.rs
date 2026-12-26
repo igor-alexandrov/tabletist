@@ -1296,3 +1296,47 @@ fn an_entry_that_cannot_be_written_withholds_the_answer_where_the_audit_is_requi
     // Only the first call is in the log.
     assert_eq!(jail.logged("bookshop").len(), 1);
 }
+
+/// Every command that opens a server's session fits the main thread's
+/// stack ([`MAIN_STACK_KIB`]), up to the connection that is refused:
+/// nothing listens there. On Windows the program once died of it.
+#[test]
+fn a_servers_session_is_opened_on_a_small_main_stack() {
+    jailed!();
+    let mut jail = Jail::new();
+    jail.profile(
+        "servers",
+        &format!(
+            "version = 1\nallowed_uids = [{UID}]\n{}",
+            ["postgres", "mysql"]
+                .map(|engine| format!(
+                    "[connections.{engine}]\nengine = \"{engine}\"\nhost = \"127.0.0.1\"\n\
+                 port = 9\ndatabase = \"bookshop\"\nuser = \"reader\"\ntls = \"disable\"\n\
+                 access = \"read\"\n\
+                 [[connections.{engine}.queries]]\nname = \"one\"\nrevision = 1\n\
+                 title = \"One\"\nsql = \"SELECT 1 AS n\"\n\
+                 columns = [{{ name = \"n\", kind = \"integer\" }}]\n"
+                ))
+                .concat()
+        ),
+    );
+    jail.audit("servers");
+    for engine in ["postgres", "mysql"] {
+        for ask in [
+            &["query", engine, "SELECT 1"][..],
+            &["schemas", engine],
+            &["tables", engine],
+            &["describe", engine, "books"],
+            &["search", engine, "books"],
+            &["run", engine, "one"],
+        ] {
+            let ask = [ask, &["--format", "json"]].concat();
+            let output = jail.run(PROGRAM, &args("servers", &ask));
+            assert_eq!(
+                refused(&output),
+                (Some(9), "connection_unavailable".into()),
+                "{ask:?}: {output:?}"
+            );
+        }
+    }
+}
