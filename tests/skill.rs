@@ -461,6 +461,17 @@ fn the_windows_recipe_takes_over_no_folder() {
     let helper = one("function New-Held");
     assert!(helper.contains("CreateDirectoryW(folder, ref security)"));
     assert!(helper.contains("$code -eq 183") && helper.contains("$code -ne 0"));
+    // Windows PowerShell 5.1 reads `::New(` of any type, in any case, as its
+    // constructor, and finds no method of the name.
+    assert!(helper.contains("public static int CreateExclusive(string folder, string sddl)"));
+    assert!(helper.contains("[TabletistFolder]::CreateExclusive($folder, $sddl)"));
+    for block in &blocks {
+        let block = block.to_lowercase();
+        assert!(
+            !block.contains("]::new(") && !block.contains(" new(string"),
+            "{block}"
+        );
+    }
     let layout = one("New-Held $top $users");
     assert!(layout.starts_with("& {\n") && layout.ends_with("\n}\n"));
     assert!(layout.contains("$ErrorActionPreference = 'Stop'"));

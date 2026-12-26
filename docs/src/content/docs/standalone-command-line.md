@@ -339,7 +339,7 @@ public static class TabletistFolder {
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool CreateDirectoryW(string folder, ref SecurityAttributes security);
     // Makes the folder, which must not be there: 0, or Windows' error.
-    public static int New(string folder, string sddl) {
+    public static int CreateExclusive(string folder, string sddl) {
         var descriptor = new RawSecurityDescriptor(sddl);
         var bytes = new byte[descriptor.BinaryLength];
         descriptor.GetBinaryForm(bytes, 0);
@@ -358,7 +358,7 @@ public static class TabletistFolder {
 
 # Makes a folder that is not there, or stops.
 function New-Held([string] $folder, [string] $sddl) {
-    $code = [TabletistFolder]::New($folder, $sddl)
+    $code = [TabletistFolder]::CreateExclusive($folder, $sddl)
     if ($code -eq 183) { throw "$folder is there already: it was not changed, and nothing was put in it" }
     if ($code -ne 0) { throw "$folder was not made: Windows error $code" }
 }
