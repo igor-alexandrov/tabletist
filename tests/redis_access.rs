@@ -12,8 +12,10 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
@@ -101,32 +103,44 @@ type Held = Arc<Mutex<Option<(&'static str, SyncSender<()>)>>>;
 
 /// Stands between the app and a server, and can hold one request back: the
 /// test then knows that the call is under way, and that it has no answer.
+/// Dropped, it closes what it passes on and has ended every thread it began.
 struct Relay {
     port: u16,
     held: Held,
+    over: Arc<AtomicBool>,
+    accepting: Option<JoinHandle<()>>,
 }
 
 impl Relay {
-    fn to(server: &TestServer) -> Self {
+    /// To the server on `port` of this machine.
+    fn to(port: u16) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (held, to) = (Held::default(), server.port);
-        let hold = held.clone();
-        std::thread::spawn(move || {
+        let own = listener.local_addr().unwrap().port();
+        let (held, over) = (Held::default(), Arc::new(AtomicBool::new(false)));
+        let (hold, ended) = (held.clone(), over.clone());
+        let accepting = std::thread::spawn(move || {
+            let mut passing = Vec::new();
             for app in listener.incoming() {
-                let app = app.unwrap();
-                let server = TcpStream::connect(("127.0.0.1", to)).unwrap();
-                let (from, back) = (server.try_clone().unwrap(), app.try_clone().unwrap());
-                let hold = hold.clone();
-                std::thread::spawn(move || pass(app, server, Some(&hold)));
-                std::thread::spawn(move || pass(from, back, None));
+                if ended.load(Ordering::SeqCst) {
+                    break;
+                }
+                let begun = app.and_then(|app| Passing::begin(app, port, hold.clone()));
+                passing.extend(begun.ok());
+            }
+            for each in passing {
+                each.end();
             }
         });
-        Self { port, held }
+        Self {
+            port: own,
+            held,
+            over,
+            accepting: Some(accepting),
+        }
     }
 
     /// The next `command` never reaches the server, and what this gives is
-    /// told when it comes. Once that is dropped, nothing is held.
+    /// told when all of it came. Once that is dropped, nothing is held.
     fn hold(&self, command: &'static str) -> Receiver<()> {
         let (tell, told) = sync_channel(1);
         *self.held.lock().unwrap() = Some((command, tell));
@@ -134,26 +148,100 @@ impl Relay {
     }
 }
 
-/// Passes on what comes, until either end is closed, and closes the other.
-fn pass(mut from: TcpStream, mut to: TcpStream, held: Option<&Held>) {
-    let mut part = [0; 16 * 1024];
-    while let Ok(read @ 1..) = from.read(&mut part) {
-        // The driver writes a command at once and waits for its answer.
-        let said = String::from_utf8_lossy(&part[..read]);
-        let tell = held.and_then(|held| {
-            held.lock()
-                .unwrap()
-                .take_if(|(command, _)| said.contains(&format!("\r\n{command}\r\n")))
-        });
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        // Wakes the listener, which then sees that it is over.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        let ended = self.accepting.take().map(JoinHandle::join);
+        if !std::thread::panicking() {
+            ended.unwrap().unwrap();
+        }
+    }
+}
+
+/// One connection of a [`Relay`]: a thread for each way.
+struct Passing {
+    ends: [TcpStream; 2],
+    threads: [JoinHandle<()>; 2],
+}
+
+impl Passing {
+    fn begin(app: TcpStream, port: u16, held: Held) -> std::io::Result<Self> {
+        let server = TcpStream::connect(("127.0.0.1", port))?;
+        let ends = [app.try_clone()?, server.try_clone()?];
+        let asked = [app.try_clone()?, server.try_clone()?];
+        let answered = [server, app];
+        Ok(Self {
+            ends,
+            threads: [
+                std::thread::spawn(move || {
+                    let [from, to] = &asked;
+                    let _ = pass_requests(&mut BufReader::new(from), &mut &*to, &held);
+                    close(&asked);
+                }),
+                std::thread::spawn(move || {
+                    let [from, to] = &answered;
+                    let _ = std::io::copy(&mut &*from, &mut &*to);
+                    close(&answered);
+                }),
+            ],
+        })
+    }
+
+    fn end(self) {
+        close(&self.ends);
+        for thread in self.threads {
+            thread.join().unwrap();
+        }
+    }
+}
+
+/// Closes both ends, whoever else holds or reads them.
+fn close(ends: &[TcpStream; 2]) {
+    for end in ends {
+        let _ = end.shutdown(Shutdown::Both);
+    }
+}
+
+/// Passes on whole requests until `from` ends, without the one that is held.
+fn pass_requests(from: &mut impl BufRead, to: &mut impl Write, held: &Held) -> std::io::Result<()> {
+    loop {
+        let words = request(from)?;
+        let tell = held
+            .lock()
+            .unwrap()
+            .take_if(|(command, _)| words[0] == command.as_bytes());
         if tell.is_some_and(|(_, tell)| tell.send(()).is_ok()) {
             continue;
         }
-        if to.write_all(&part[..read]).is_err() {
-            break;
-        }
+        let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+        to.write_all(&encode(&words))?;
     }
-    let _ = from.shutdown(Shutdown::Both);
-    let _ = to.shutdown(Shutdown::Both);
+}
+
+/// The next request, however it comes in parts: an array of bulk strings,
+/// as [`encode`] writes one. Anything else is an error, and so is the end.
+fn request(from: &mut impl BufRead) -> std::io::Result<Vec<Vec<u8>>> {
+    let words = header(from, '*')?;
+    (0..words.max(1))
+        .map(|_| {
+            let mut word = vec![0; header(from, '$')?];
+            from.read_exact(&mut word)?;
+            from.read_exact(&mut [0; 2])?;
+            Ok(word)
+        })
+        .collect()
+}
+
+/// The number on a line that begins with `kind`.
+fn header(from: &mut impl BufRead, kind: char) -> std::io::Result<usize> {
+    let mut line = String::new();
+    from.read_line(&mut line)?;
+    line.strip_prefix(kind)
+        .and_then(|line| line.strip_suffix("\r\n"))
+        .and_then(|number| number.parse().ok())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 /// The app, and where it listens.
@@ -715,13 +803,77 @@ fn every_key_comes_through_pages_some_of_them_empty() {
     );
 }
 
+/// The relay the next test stands on, wherever a request is cut in two.
+#[test]
+fn a_relay_holds_a_whole_request_back_and_leaves_no_thread() {
+    /// Gives a byte a read.
+    struct Dribble<'a>(&'a [u8]);
+
+    impl Read for Dribble<'_> {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            let most = into.len().min(1);
+            Read::read(&mut self.0, &mut into[..most])
+        }
+    }
+
+    let ping = encode(&[b"PING"]);
+    let held_back = encode(&[b"TYPE", b"session:1"]);
+    // The name of the command as a value, in the very bytes of a request.
+    let value = encode(&[b"ECHO", b"\r\nTYPE\r\n"]);
+
+    // Every read a byte.
+    let all = [&value[..], &held_back, &ping, &held_back].concat();
+    let (tell, told) = sync_channel(1);
+    let held: Held = Arc::new(Mutex::new(Some(("TYPE", tell))));
+    let mut passed = Vec::new();
+    let ended = pass_requests(&mut BufReader::new(Dribble(&all)), &mut passed, &held);
+    assert!(ended.is_err(), "it ends with what it reads");
+    told.try_recv().unwrap();
+    // One is held, and the next one is not.
+    assert_eq!(passed, [&value[..], &ping, &held_back].concat());
+
+    // Over sockets, cut at every byte. The first part comes in one write
+    // with a request that goes through, so the relay has begun to read it.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = Relay::to(listener.local_addr().unwrap().port());
+    let mut app = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    for end in [&app, &server] {
+        end.set_read_timeout(Some(WAIT)).unwrap();
+    }
+    let mut server = BufReader::new(server);
+    for at in 1..held_back.len() {
+        let told = relay.hold("TYPE");
+        app.write_all(&[&ping, &held_back[..at]].concat()).unwrap();
+        assert_eq!(request(&mut server).unwrap(), [b"PING"], "{at}");
+        assert!(told.try_recv().is_err(), "not all of it came: {at}");
+        app.write_all(&held_back[at..]).unwrap();
+        told.recv_timeout(WAIT).unwrap();
+    }
+    // Nobody waits for it any more: it goes through, and so do answers.
+    drop(relay.hold("TYPE"));
+    app.write_all(&held_back).unwrap();
+    assert_eq!(request(&mut server).unwrap()[0], b"TYPE");
+    server.get_mut().write_all(b"+none\r\n").unwrap();
+    let mut answer = [0; 7];
+    app.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"+none\r\n");
+
+    // Dropped with a connection still open: that is closed, and every
+    // thread that held on to this is gone.
+    let held = relay.held.clone();
+    drop(relay);
+    assert_eq!(app.read(&mut answer).unwrap(), 0);
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
 #[test]
 fn a_call_under_way_ends_with_its_grant_its_time_or_its_caller() {
     let Some(server) = server(&[&[b"SET", b"session:1", b"PRIVATE-7f3a"]]) else {
         return;
     };
     let allowed = grant("values", json!(["session:"]));
-    let relay = Relay::to(&server);
+    let relay = Relay::to(server.port);
     let mut app = App::start_on(relay.port, 0, allowed);
     let inspect = ["inspect", CACHE, "session:1", "--format", "json"];
     assert!(app.run(&inspect).status.success());
