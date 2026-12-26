@@ -990,6 +990,44 @@ fn neither_mode_falls_back_to_the_other() {
 /// The website's page, whose helper is run here as it is written.
 const GUIDE: &str = include_str!("../../../../docs/src/content/docs/standalone-command-line.md");
 
+/// The guide's lines that make the profile ready, run as they are written:
+/// a snapshot in the root is on the drive Windows is on, however its path is
+/// quoted, the user is in, and the file is UTF-8 with no mark before it.
+#[test]
+fn the_guides_profile_is_on_the_systems_drive() {
+    let start = GUIDE.find("    $text = (Get-Content ci.toml").unwrap();
+    let end = start + GUIDE[start..].find("    Publish-Held").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+    let given = "\u{feff}allowed_sids = [\"S-1-5-21-1\"]\r\n\
+                 title = \"Каталог é\"\r\n\
+                 a = 'C:\\ProgramData\\Tabletist\\Standalone\\snapshots\\ci\\a.sqlite3'\r\n\
+                 b = \"C:\\\\ProgramData\\\\Tabletist\\\\Standalone\\\\snapshots\\\\ci\\\\b.sqlite3\"\r\n\
+                 c = 'E:\\elsewhere\\c.sqlite3'\r\n";
+    std::fs::write(dir.path().join("ci.toml"), given).unwrap();
+    powershell(
+        "Set-Location -LiteralPath $env:AT\n\
+         $sid = 'S-1-5-21-2'\n\
+         $drive = $env:DRIVE\n\
+         $root = $env:AT\n\
+         . ([scriptblock]::Create($env:STEP))",
+        &[
+            ("AT", dir.path().to_str().unwrap()),
+            ("DRIVE", "D:"),
+            ("STEP", &GUIDE[start..end]),
+        ],
+    );
+    let ready = std::fs::read(dir.path().join("profiles\\ci.toml.new")).unwrap();
+    assert_eq!(
+        String::from_utf8(ready).unwrap().replace('\r', ""),
+        "allowed_sids = [\"S-1-5-21-2\"]\n\
+         title = \"Каталог é\"\n\
+         a = 'D:\\ProgramData\\Tabletist\\Standalone\\snapshots\\ci\\a.sqlite3'\n\
+         b = \"D:\\\\ProgramData\\\\Tabletist\\\\Standalone\\\\snapshots\\\\ci\\\\b.sqlite3\"\n\
+         c = 'E:\\elsewhere\\c.sqlite3'\n"
+    );
+}
+
 /// What the guide's `New-Held` says of a folder it is asked to make: `made`,
 /// or why it stopped.
 fn new_held(at: &str, sddl: &str) -> String {
