@@ -18,7 +18,8 @@ env:
 
 # A cold cache compiles DuckDB's C++ from source (libduckdb-sys, bundled):
 # over 20 minutes on a runner before a test starts, so the limits below
-# leave room for it. The cache is saved only by a job that passes.
+# leave room for it. Only successful jobs on main save caches.
+# Pull requests can restore them without writing a copy for each PR.
 # Build the database and core tests together so their dependency features
 # agree and Cargo compiles bundled DuckDB only once across integration jobs.
 jobs:
@@ -35,12 +36,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev desktop-file-utils
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
+      - run: ruby .github/test-cache-policy.rb
       - run: cargo fmt --all --check
       # The Linux launcher entry the packages install.
       - run: desktop-file-validate packaging/linux/dev.tabletist.Tabletist.desktop
@@ -87,6 +91,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev redis-server
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
@@ -150,6 +156,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
@@ -203,6 +211,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
