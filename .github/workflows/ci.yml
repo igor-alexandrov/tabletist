@@ -48,6 +48,7 @@ jobs:
       - run: cargo fmt --all --check
       # The Linux launcher entry the packages install.
       - run: desktop-file-validate packaging/linux/dev.tabletist.Tabletist.desktop
+      - run: ruby .github/test-packaging-triggers.rb
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo doc --locked --workspace --no-deps
         env:
