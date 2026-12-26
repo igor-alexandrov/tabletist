@@ -282,3 +282,70 @@ fn a_change_of_what_another_deleted_is_said_to_be_lost() {
     let merged = connections(&base, &[], &[renamed]);
     assert_eq!((ids(&merged).len(), merged.gave_way), (0, false));
 }
+
+/// One window takes a table away and another an operation: neither comes
+/// back with the other's change.
+#[test]
+fn proposals_both_narrowed_are_what_both_allow() {
+    use crate::proposals::{AllowedTable, Operation, Proposals};
+    let allowed = |table: &str, operations: &[Operation]| AllowedTable {
+        table: table.parse().unwrap(),
+        operations: operations.to_vec(),
+    };
+    let of = |tables: Vec<AllowedTable>| {
+        Some(Proposals {
+            tables,
+            limits: Default::default(),
+        })
+    };
+    let all = [Operation::Insert, Operation::Update];
+    let (books, orders) = ("main.books", "main.orders");
+    let wide = of(vec![allowed(books, &all), allowed(orders, &all)]);
+    let no_orders = of(vec![allowed(books, &all)]);
+    let no_books = of(vec![allowed(orders, &all)]);
+    let no_insert = of(vec![
+        allowed(books, &[Operation::Update]),
+        allowed(orders, &[Operation::Update]),
+    ]);
+    let both = of(vec![allowed(books, &[Operation::Update])]);
+    let mut few = no_insert.clone();
+    few.as_mut().unwrap().limits.rows = 1;
+    let mut both_few = both.clone();
+    both_few.as_mut().unwrap().limits.rows = 1;
+    let shop = shop("a");
+    let with = |proposals: &Option<Proposals>| {
+        [with(&shop, |shop| {
+            shop.agents.proposals.clone_from(proposals)
+        })]
+    };
+    for (mine, disk, now, gave_way) in [
+        (&no_orders, &no_insert, &both, true),
+        (&no_insert, &no_orders, &both, true),
+        (&no_orders, &few, &both_few, true),
+        (&no_orders, &no_books, &None, true),
+        (&None, &no_insert, &None, true),
+        (&no_insert, &None, &None, true),
+        // One of them alone, whichever way.
+        (&no_orders, &wide, &no_orders, false),
+        (&wide, &no_insert, &no_insert, false),
+    ] {
+        let merged = connections(&with(&wide), &with(mine), &with(disk));
+        assert_eq!(&merged.now[0].agents.proposals, now, "{mine:?} {disk:?}");
+        assert_eq!(merged.gave_way, gave_way);
+    }
+}
+
+#[test]
+fn read_only_here_stays_beside_another_change_of_the_connection() {
+    let shop = shop("a");
+    let writes = [with(&shop, |shop| shop.read_only = Some(false))];
+    let reads = [with(&shop, |shop| shop.read_only = Some(true))];
+    let renamed = |one: &SavedConnection| [with(one, |shop| shop.name = "Renamed".into())];
+    let merged = connections(&writes, &reads, &renamed(&writes[0]));
+    let now = &merged.now[0];
+    assert_eq!((now.name.as_str(), now.read_only), ("Renamed", Some(true)));
+    assert!(merged.gave_way);
+    // Not the other way: what lets more be written gives way.
+    let merged = connections(&reads, &writes, &renamed(&reads[0]));
+    assert_eq!(merged.now[0].read_only, Some(true));
+}
