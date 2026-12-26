@@ -406,6 +406,55 @@ async fn each_type_previews_within_its_bounds() {
 }
 
 #[tokio::test]
+async fn a_range_that_just_fits_is_whole_and_one_element_more_is_not() {
+    let Some(server) = TestServer::start(&[]) else {
+        return;
+    };
+    let mut commands: Vec<Vec<Vec<u8>>> = Vec::new();
+    // `SOME` is ten elements.
+    for (name, count) in [("fits", 10), ("over", 11)] {
+        for n in 0..count {
+            let n = n.to_string();
+            let n = n.as_bytes();
+            let key = |kind: &str| format!("app:{kind}:{name}").into_bytes();
+            commands.push(args(&[b"RPUSH", &key("list"), n]));
+            commands.push(args(&[b"ZADD", &key("zset"), n, n]));
+            commands.push(args(&[b"XADD", &key("stream"), b"*", b"n", n]));
+        }
+    }
+    // What is past the preview does not cost it, however large.
+    let huge = vec![b'x'; 5_000_000];
+    commands.push(args(&[b"RPUSH", b"app:list:over", &huge]));
+    commands.push(args(&[b"ZADD", b"app:zset:over", b"99", &huge]));
+    commands.push(args(&[b"XADD", b"app:stream:over", b"*", b"n", &huge]));
+    for reply in server.send_all(None, &commands).unwrap() {
+        reply.unwrap();
+    }
+    least_user(&server, "~app:*");
+    let scope = scope(&[b"app:"]);
+    let mut reader = open(&server, 0, scope.clone()).await.unwrap();
+    for kind in ["list", "zset", "stream"] {
+        for (name, length, whole) in [("fits", 10, true), ("over", 12, false)] {
+            let name = format!("app:{kind}:{name}");
+            let key = admitted(&scope, name.as_bytes());
+            let (_, told, _, preview) = found(reader.inspect(&key, SOME).await.unwrap());
+            let preview = preview.unwrap();
+            let shown = match &preview.content {
+                Content::Items(items) => items.len(),
+                Content::Scored(scored) => scored.len(),
+                Content::Entries(entries) => entries.len(),
+                Content::Text(_) | Content::Pairs(_) => panic!("{name}"),
+            };
+            assert_eq!(
+                (told, shown, preview.whole),
+                (Some(length), 10, whole),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn one_huge_element_leaves_what_is_known_of_its_key() {
     let Some(server) = TestServer::start(&[]) else {
         return;

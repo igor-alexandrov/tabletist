@@ -417,27 +417,6 @@ async fn a_value_that_grew_since_it_was_measured_is_not_whole() {
         ),
         // Known to be longer: not measured twice.
         (vec!["+string\r\n", ":9\r\n", "$5\r\nabcde\r\n"], 9, false),
-        // As many items as were asked for are the first of more.
-        (
-            vec![
-                "+list\r\n",
-                ":2\r\n",
-                "*2\r\n$1\r\na\r\n$1\r\nb\r\n",
-                ":3\r\n",
-            ],
-            2,
-            false,
-        ),
-        (
-            vec![
-                "+list\r\n",
-                ":2\r\n",
-                "*2\r\n$1\r\na\r\n$1\r\nb\r\n",
-                ":2\r\n",
-            ],
-            2,
-            true,
-        ),
         // Fewer than were asked for are all there are.
         (vec!["+list\r\n", ":1\r\n", "*1\r\n$1\r\na\r\n"], 1, true),
         // The server has more of the set to go through.
@@ -468,6 +447,90 @@ async fn a_value_that_grew_since_it_was_measured_is_not_whole() {
         if let Content::Text(text) = preview.content {
             assert!(text.bytes.len() <= 4, "{script:?}");
             assert_eq!(text.length, length, "{script:?}");
+        }
+    }
+}
+
+/// A list, a sorted set and a stream are asked for one element more than is
+/// given, and only that reply says whether there is more. The length is not
+/// read again: a value that grew and shrank would have the same one.
+#[tokio::test]
+async fn one_element_more_says_whether_a_range_is_whole() {
+    let bounds = Some(Bounds {
+        elements: 2,
+        bytes: 100,
+    });
+    let list = |name: &str| format!("$1\r\n{name}\r\n");
+    let scored = |name: &str| format!("*2\r\n$1\r\n{name}\r\n,1\r\n");
+    let entry = |name: &str| format!("*2\r\n$3\r\n1-1\r\n*2\r\n$1\r\nf\r\n$1\r\n{name}\r\n");
+    type Element<'a> = &'a dyn Fn(&str) -> String;
+    let kinds: [(&str, Element, [&str; 2]); 3] = [
+        ("list", &list, ["LRANGE 0 2", "LRANGE 0 1"]),
+        (
+            "zset",
+            &scored,
+            ["ZRANGE 0 2 WITHSCORES", "ZRANGE 0 1 WITHSCORES"],
+        ),
+        (
+            "stream",
+            &entry,
+            ["XRANGE - + COUNT 3", "XRANGE - + COUNT 2"],
+        ),
+    ];
+    for (kind, element, [one_more, no_more]) in kinds {
+        // The length that was measured, what the range gave, how it was
+        // asked for, and whether the preview is whole.
+        for (length, given, asked, whole) in [
+            (2, &["a", "b"][..], one_more, true),
+            (1, &["a"], one_more, true),
+            // It grew for the time of the range alone.
+            (2, &["a", "b", "Z"], one_more, false),
+            // It grew within what is given, or shrank: not what was measured.
+            (1, &["a", "b"], one_more, false),
+            (2, &["a"], one_more, false),
+            // Known to be longer: no more is read than is given.
+            (3, &["a", "b"], no_more, false),
+        ] {
+            let case = format!("{kind} {length} {given:?}");
+            let range: String = given.iter().map(|name| element(name)).collect();
+            let (mut reader, server) = reader().await;
+            let sent = answer(
+                server,
+                replies(&[
+                    &format!("+{kind}\r\n"),
+                    &format!(":{length}\r\n"),
+                    &format!("*{}\r\n{range}", given.len()),
+                    ":-1\r\n",
+                ]),
+            );
+            let Ok(Inspected::Found {
+                length: told,
+                preview: Ok(preview),
+                ..
+            }) = reader.inspect(&key(), bounds).await
+            else {
+                panic!("{case}");
+            };
+            assert_eq!((told, preview.whole), (Some(length), whole), "{case}");
+            let shown: Vec<Vec<u8>> = match preview.content {
+                Content::Items(items) => items.into_iter().map(|item| item.bytes).collect(),
+                Content::Scored(scored) => scored.into_iter().map(|(cut, _)| cut.bytes).collect(),
+                Content::Entries(entries) => entries
+                    .into_iter()
+                    .map(|(_, mut fields)| fields.remove(0).1.bytes)
+                    .collect(),
+                Content::Text(_) | Content::Pairs(_) => panic!("{case}"),
+            };
+            let expected: Vec<&[u8]> = given.iter().take(2).map(|name| name.as_bytes()).collect();
+            assert_eq!(shown, expected, "{case}");
+            // The words that were sent, without their lengths and the key.
+            let sent = String::from_utf8(sent.await.unwrap()).unwrap();
+            let words: Vec<&str> = sent
+                .split("\r\n")
+                .filter(|word| !word.starts_with(['*', '$']) && *word != "app:1")
+                .collect();
+            let words = words.join(" ");
+            assert!(words.contains(&format!("{asked} PTTL")), "{case}: {words}");
         }
     }
 }

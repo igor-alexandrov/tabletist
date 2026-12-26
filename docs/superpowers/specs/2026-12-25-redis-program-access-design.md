@@ -320,13 +320,19 @@ the same, parts from before and after. The help says so.
 
 | Type | Length | Preview, for `n` elements and `b` bytes |
 |---|---|---|
-| string | `STRLEN` | `GETRANGE 0 b-1`: exact |
-| list | `LLEN` | `LRANGE 0 n-1`: the first items |
-| sorted set | `ZCARD` | `ZRANGE 0 n-1 WITHSCORES`: the lowest scores |
-| stream | `XLEN` | `XRANGE - + COUNT n`: the oldest entries |
+| string | `STRLEN` | `GETRANGE 0 b`: one byte more than is given |
+| list | `LLEN` | `LRANGE 0 n`: the first items |
+| sorted set | `ZCARD` | `ZRANGE 0 n WITHSCORES`: the lowest scores |
+| stream | `XLEN` | `XRANGE - + COUNT n+1`: the oldest entries |
 | hash | `HLEN` | `HSCAN 0 COUNT n`: some fields, cut to `n` |
 | set | `SCARD` | `SSCAN 0 COUNT n`: some members, cut to `n` |
 | RedisJSON, other modules | none | none: `unsupported_type` |
+
+A list, a sorted set and a stream are asked for one element more than `n`,
+which is never given: that same reply then says whether there is more. A
+second length could not, since the value may grow for the time of the range
+and shrink again. Where the length read before is over `n` already, the
+preview is not whole whatever comes, and only `n` are asked for.
 
 Only strings have a read whose size the server bounds. For the rest, `n`
 bounds the elements asked for, and the reply limit (§7) bounds the bytes.

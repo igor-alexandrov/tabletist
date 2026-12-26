@@ -854,9 +854,10 @@ Where the code departs from the tasks above, the code holds:
 - A call refused before it reads closes the session where its grant is
   over, as one that read does.
 - A length read before the value never makes a preview whole by itself. A
-  string is asked for one byte more than is given; a list, a sorted set, a
-  stream, a set or a hash that gave as many as were asked for is measured
-  again; and a set or a hash is whole only where its scan ended.
+  string is asked for one byte more than is given; a list, a sorted set and
+  a stream for one element more, unless they are known to be longer; and a
+  set or a hash is whole only where its scan ended. The length is not read
+  again: a value can grow and shrink between two that are equal.
 - `capabilities` writes a prefix whole in a table.
 - The limits are labels with numbers (`Keys a page: 1`), which need no
   plural, and the confirmation's labels are announced.

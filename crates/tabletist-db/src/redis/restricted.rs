@@ -559,8 +559,10 @@ impl Reader {
     /// The first part of `key`'s value, or some of it for a type without an
     /// order; `None` for a type without a bounded read.
     ///
-    /// `length` was read before it, and the value may have grown since: it
-    /// alone never makes a preview whole.
+    /// `length` was read before it, and the value may have changed since: it
+    /// alone never makes a preview whole. The reply the preview is made of
+    /// has to show that nothing follows; a length read afterwards could not,
+    /// since the value may have grown and shrunk again.
     async fn preview(
         &mut self,
         key: &[u8],
@@ -572,7 +574,12 @@ impl Reader {
         let elements = bounds.elements.clamp(1, MAX_ELEMENTS);
         let bytes = bounds.bytes.clamp(1, MAX_BYTES);
         let count = elements.to_string();
-        let last = (elements - 1).to_string();
+        // Where all of it may fit, one more than is given is asked for, whose
+        // absence says there is no more. Known to be longer, it is not whole
+        // whatever comes, and an element that is not given is not read.
+        let asked = elements + u32::from(length <= u64::from(elements));
+        let ranged = asked.to_string();
+        let last = (asked - 1).to_string();
         let mut room = Room::of(elements, bytes);
         // Whether the server gave all it had of it, where it says so.
         let mut ended = true;
@@ -638,7 +645,7 @@ impl Reader {
             }
             KeyType::Stream => {
                 let found = self
-                    .send(&[b"XRANGE", key, b"-", b"+", b"COUNT", count.as_bytes()])
+                    .send(&[b"XRANGE", key, b"-", b"+", b"COUNT", ranged.as_bytes()])
                     .await?;
                 let mut entries = Vec::new();
                 for entry in list(found)? {
@@ -661,12 +668,8 @@ impl Reader {
             Content::Entries(entries) => entries.len(),
             Content::Text(_) => 0,
         };
-        let mut whole = room.whole && ended && shown as u64 == length;
-        // As many as were asked for may be the first of more, where it grew
-        // since it was measured.
-        if whole && shown >= elements as usize {
-            whole = self.length(key, kind).await? == Some(length);
-        }
+        // An element over what is given took the room's `whole` away.
+        let whole = room.whole && ended && shown as u64 == length;
         Ok(Some(Preview { content, whole }))
     }
 }
