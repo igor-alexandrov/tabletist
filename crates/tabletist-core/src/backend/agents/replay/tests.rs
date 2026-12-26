@@ -597,7 +597,7 @@ async fn a_publication_replaced_or_withdrawn_is_refused() {
     }
     // The owner stopped letting values be kept.
     world.publish(&world.saved, std::slice::from_ref(&first));
-    world.keep.set(false);
+    world.keep.set(false).await;
     world
         .refused(&reference, Unavailable::ValuesNotAllowed)
         .await;
@@ -649,7 +649,7 @@ impl World {
     /// The call of `reference` is found, says why it cannot be replayed, and
     /// holds nothing of its values, though the owner allows it by now.
     async fn withheld(&self, reference: &Reference) {
-        assert!(self.keep.given());
+        assert!(self.keep.given().await);
         let log = Log::open_to_read(&self.replays.kept.log).unwrap().unwrap();
         let entry = log.by_reference(reference).await.unwrap().unwrap().entry;
         assert_eq!(entry.result, "ok");
@@ -683,8 +683,8 @@ async fn consent_taken_back_while_the_keyring_is_asked_keeps_no_values() {
     let request = tracked_run(&approved);
     let (answer, ()) = tokio::join!(world.ask(request.clone()), async {
         asked.notified().await;
-        world.keep.set(false);
-        world.keep.set(true);
+        world.keep.set(false).await;
+        world.keep.set(true).await;
         go_on.send(()).unwrap();
     });
     let Response::Tracked { call, response } = answer else {
@@ -735,8 +735,8 @@ async fn consent_taken_back_while_a_sealed_call_waits_for_the_log_keeps_no_value
             answer = &mut asking => panic!("answered before it is in the log: {answer:?}"),
             () = sealed.notified() => {}
         }
-        world.keep.set(false);
-        world.keep.set(true);
+        world.keep.set(false).await;
+        world.keep.set(true).await;
         let asking = (!gone).then_some(asking);
         reader.execute_batch("COMMIT").unwrap();
         if let Some(asking) = asking {

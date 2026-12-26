@@ -164,16 +164,22 @@ impl CallSeal {
     /// Seals `entry`, a call just answered with `pins`. A published run's
     /// values go by the owner's consent as it is before the keyring is
     /// waited for: taken back meanwhile, nothing of them is made. What is
-    /// made goes with its permit, which the log looks at as it commits.
+    /// made goes with its permit, which the log holds as it commits.
     async fn sealed(&self, entry: &Entry, pins: &Pins) -> Result<Sealed, Withheld> {
         let target = pins.target.as_deref().ok_or(Withheld::Target)?;
         let schema = pins.schema.clone().ok_or(Withheld::Schema)?;
         let permit = match &pins.values {
             None => None,
-            Some(_) => Some(self.keep_values.permit().ok_or(Withheld::NotAllowed)?),
+            Some(_) => {
+                let permit = self.keep_values.permit().await;
+                Some(permit.ok_or(Withheld::NotAllowed)?)
+            }
         };
         let keys = self.keys(true).await;
-        if permit.as_ref().is_some_and(|permit| !permit.holds()) {
+        if permit
+            .as_ref()
+            .is_some_and(|permit| permit.hold().is_none())
+        {
             return Err(Withheld::NotAllowed);
         }
         let keys = keys.ok_or(Withheld::NoKey)?;
@@ -234,7 +240,7 @@ impl CallSeal {
         }
         let values = match kept.bindings.take() {
             None => None,
-            Some(_) if !self.keep_values.given() => {
+            Some(_) if !self.keep_values.given().await => {
                 return Err(NotOpened::NotAllowed);
             }
             Some(bindings) => {
@@ -885,10 +891,10 @@ mod tests {
         let keep = Consent::new(true);
         let seal = CallSeal::new(Keyring::memory(), Path::new(STATE), keep.clone());
         let (run, query) = (sealed(&seal, true).await, sealed(&seal, false).await);
-        keep.set(false);
+        keep.set(false).await;
         assert_eq!(seal.open(&run).await.err(), Some(NotOpened::NotAllowed));
         assert!(seal.open(&query).await.is_ok());
-        keep.set(true);
+        keep.set(true).await;
         assert!(seal.open(&run).await.is_ok());
     }
 

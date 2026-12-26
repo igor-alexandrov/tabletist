@@ -11,9 +11,9 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
+use tokio::sync::{RwLock, RwLockReadGuard};
 
 use crate::log::Entry;
 use crate::operations::Asked;
@@ -254,34 +254,36 @@ pub fn withheld(why: Withheld) -> String {
 }
 
 /// The owner's word on whether a published run's values may be kept, as it
-/// is now. A clone is the same word. Saying it and reading it wait for
-/// nothing.
+/// is now. A clone is the same word.
 ///
-/// It counts its changes, from off: an odd count is on.
+/// It counts its changes, from off: an odd count is on. The lock orders a
+/// change against the log's commits: a commit of values holds the word as it
+/// is ([`Permit::hold`]), and a change waits for the commits under way and
+/// for nothing else.
 #[derive(Debug, Clone, Default)]
-pub struct Consent(Arc<AtomicU64>);
+pub struct Consent(Arc<RwLock<u64>>);
 
 impl Consent {
     pub fn new(given: bool) -> Self {
-        Self(Arc::new(AtomicU64::new(u64::from(given))))
+        Self(Arc::new(RwLock::new(u64::from(given))))
     }
 
-    /// Gives it or takes it back. The same word again changes nothing.
-    pub fn set(&self, given: bool) {
-        let _ = self
-            .0
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
-                (on(count) != given).then(|| count + 1)
-            });
+    /// Gives it or takes it back. The same word again changes nothing. Once
+    /// this is done, nothing is committed by a consent from before it.
+    pub async fn set(&self, given: bool) {
+        let mut count = self.0.write().await;
+        if on(*count) != given {
+            *count += 1;
+        }
     }
 
-    pub fn given(&self) -> bool {
-        on(self.0.load(Ordering::SeqCst))
+    pub async fn given(&self) -> bool {
+        on(*self.0.read().await)
     }
 
     /// What one call keeps its values by, where it is given now.
-    pub fn permit(&self) -> Option<Permit> {
-        let at = self.0.load(Ordering::SeqCst);
+    pub async fn permit(&self) -> Option<Permit> {
+        let at = *self.0.read().await;
         on(at).then(|| Permit {
             consent: self.clone(),
             at,
@@ -302,8 +304,13 @@ pub struct Permit {
 }
 
 impl Permit {
-    pub fn holds(&self) -> bool {
-        self.consent.0.load(Ordering::SeqCst) == self.at
+    /// Keeps the consent from changing until this is dropped, where the
+    /// permit stands. `None` where it ended, and also where a change is on
+    /// its way: it never waits. To be held only for as long as a commit
+    /// takes.
+    pub fn hold(&self) -> Option<RwLockReadGuard<'_, u64>> {
+        let count = self.consent.0.try_read().ok()?;
+        (*count == self.at).then_some(count)
     }
 }
 
@@ -412,20 +419,20 @@ mod tests {
         assert!(!shown.contains("renewal"), "{shown}");
     }
 
-    #[test]
-    fn a_permit_ends_with_the_consent_it_was_given_by() {
+    #[tokio::test]
+    async fn a_permit_ends_with_the_consent_it_was_given_by() {
         let consent = Consent::default();
-        assert!(!consent.given() && consent.permit().is_none());
-        consent.set(true);
-        let permit = consent.permit().unwrap();
+        assert!(!consent.given().await && consent.permit().await.is_none());
+        consent.set(true).await;
+        let permit = consent.permit().await.unwrap();
         // The same word again is no change.
-        consent.clone().set(true);
-        assert!(consent.given() && permit.holds());
-        consent.set(false);
-        assert!(!consent.given() && !permit.holds());
-        consent.set(true);
-        assert!(!permit.holds(), "given again, and not to this call");
-        assert!(consent.permit().unwrap().holds());
+        consent.clone().set(true).await;
+        assert!(consent.given().await && permit.hold().is_some());
+        consent.set(false).await;
+        assert!(!consent.given().await && permit.hold().is_none());
+        consent.set(true).await;
+        assert!(permit.hold().is_none(), "given again, and not to this call");
+        assert!(consent.permit().await.unwrap().hold().is_some());
     }
 
     #[test]

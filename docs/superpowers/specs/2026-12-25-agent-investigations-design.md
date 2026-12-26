@@ -229,13 +229,15 @@ The setting counts its changes. A run takes a permit, the count as it is
 before the keyring is asked, and the permit ends with the next change:
 turned off and on again, it is not given back. The permit goes with the
 entry into the log's queue, so it counts also where the command is gone and
-only the writer goes on. The writer looks at it once it has the file locked
-against readers too, when only the disk is still to be waited for, and again
-right after the commit. Where it ended, the row is written, or written over,
-as `not_allowed`, with no seal, before anybody is told of the call. Changing
-the setting waits for neither the keyring nor the disk. A crash between that
-commit and the second look, or a disk that then refuses the second write,
-leaves the values, encrypted, as if they had been kept before the change.
+only the writer goes on. Once the writer has the file locked against readers
+too, it looks at the permit and holds the setting as it is until the row is
+committed. Where the permit ended, or a change waits, it waits for nothing
+and writes the row as `not_allowed`, with no seal: values that may not be
+kept are never written, not for a moment. A change of the setting is made by
+the backend, in the order of its commands. It waits for a commit under way,
+and for neither the keyring nor another's lock on the file, and the window
+never waits for it. What was committed before it was kept while that was
+allowed.
 
 This is no boundary against a program with the person's full rights, which
 may be able to ask the keyring too. The approvals record says the same of

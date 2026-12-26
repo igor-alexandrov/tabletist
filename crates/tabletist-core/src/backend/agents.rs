@@ -579,7 +579,7 @@ pub(super) struct Agents {
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
     /// Whether a published run's values may be kept, which the log's seal
-    /// reads each time, and the log as it commits them.
+    /// reads each time, and the log holds as it commits them.
     keep_values: tabletist_access::tracked::Consent,
     keyring: Keyring,
     /// The cancel of each replay that runs, by its `asked`.
@@ -616,6 +616,16 @@ impl Agents {
         }
     }
 
+    /// What `command` has to wait for, before it and any after it is handled.
+    /// Whether values may be kept changes here: a commit of some that is
+    /// under way ends first, and none after it is by the consent from before.
+    pub async fn before(&self, command: &AgentsCommand) {
+        if let AgentsCommand::KeepValues(keep) = command {
+            self.keep_values.set(*keep).await;
+        }
+    }
+
+    /// Handles `command`, once [`Agents::before`] is done.
     pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
@@ -664,9 +674,8 @@ impl Agents {
                 self.log_days
                     .store(days, std::sync::atomic::Ordering::SeqCst);
             }
-            AgentsCommand::KeepValues(keep) => {
-                self.keep_values.set(keep);
-            }
+            // Done by [`Agents::before`].
+            AgentsCommand::KeepValues(_) => {}
             AgentsCommand::ReadLog {
                 log,
                 filter,
@@ -2574,6 +2583,23 @@ mod tests {
                 pair("dddd4444-w", "Shop · dev (bbbb2222)"),
             ]
         );
+    }
+
+    /// The backend goes on to its next command only once the consent is taken
+    /// back, which a commit under way ends before.
+    #[tokio::test]
+    async fn taking_the_consent_back_waits_for_a_commit_and_holds_the_next_command() {
+        let agents = Agents::new(Keyring::memory());
+        agents.before(&AgentsCommand::KeepValues(true)).await;
+        let permit = agents.keep_values.permit().await.unwrap();
+        let commit = permit.hold().unwrap();
+        let command = AgentsCommand::KeepValues(false);
+        let mut before = Box::pin(agents.before(&command));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(before.as_mut().poll(&mut context).is_pending());
+        drop(commit);
+        assert!(before.as_mut().poll(&mut context).is_ready());
+        assert!(permit.hold().is_none() && !agents.keep_values.given().await);
     }
 
     #[tokio::test]

@@ -325,20 +325,6 @@ struct ToWrite {
     permit: Option<Permit>,
 }
 
-impl ToWrite {
-    /// Whether its values may not be kept any more.
-    fn is_withdrawn(&self) -> bool {
-        self.permit.as_ref().is_some_and(|permit| !permit.holds())
-    }
-
-    /// Takes the values out of it: the call stays, with why it cannot be
-    /// replayed.
-    fn withhold(&mut self) {
-        self.entry.tracking.replay = Some(tracked::withheld(Withheld::NotAllowed));
-        self.entry.tracking.seal = None;
-    }
-}
-
 /// An entry the log has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
@@ -421,58 +407,40 @@ fn insert_all(connection: &Connection, entries: &mut [ToWrite]) -> Vec<Result<Pl
         .collect()
 }
 
-/// Writes `entries` in one transaction. A published run's values are in the
-/// file afterwards only where their permit held until they were committed.
+/// Writes `entries` in one transaction. A published run's values are written
+/// only by a permit that stands, and that is held until they are committed:
+/// a change of the consent comes before the look at it, or after the commit.
 ///
-/// They are looked at once the file is locked against readers too, so that
-/// after the look nothing but the disk is waited for. Whoever takes the
-/// consent back never waits for the disk: a permit that ended while it wrote
-/// is found right after, and the values are taken out of the row again before
-/// anybody is told of it. `committing` is called before the commit.
+/// The permits are held once the file is locked against readers too, so that
+/// a change waits for the disk and never for another's lock on the file.
+/// `committing` is called before the commit.
 fn insert_together(
     connection: &Connection,
     entries: &mut [ToWrite],
     committing: impl FnOnce(),
 ) -> Result<Vec<Placed>, rusqlite::Error> {
+    // Before the transaction, to be let go after it, however it ends.
+    let mut held = Vec::new();
     let lock = match entries.iter().any(|one| one.permit.is_some()) {
         true => TransactionBehavior::Exclusive,
         false => TransactionBehavior::Immediate,
     };
     let transaction = Transaction::new_unchecked(connection, lock)?;
     let mut places = Vec::with_capacity(entries.len());
-    for one in &mut *entries {
-        let withheld = one.is_withdrawn();
+    for ToWrite { entry, permit } in entries {
+        let holds = permit.as_ref().map(Permit::hold);
+        let withheld = matches!(holds, Some(None));
         if withheld {
-            one.withhold();
+            entry.tracking.replay = Some(tracked::withheld(Withheld::NotAllowed));
+            entry.tracking.seal = None;
         }
-        let id = insert(&transaction, &one.entry)?;
+        held.extend(holds.flatten());
+        let id = insert(&transaction, entry)?;
         places.push(Placed { id, withheld });
     }
     committing();
     transaction.commit()?;
-    for (one, place) in entries.iter_mut().zip(&mut places) {
-        if place.withheld || !one.is_withdrawn() {
-            continue;
-        }
-        one.withhold();
-        match take_out(connection, place.id, &one.entry.tracking) {
-            Ok(()) => place.withheld = true,
-            // The row is as it was committed, and is told of as it is.
-            Err(error) => log::error!("a call's values could not be taken out of the log: {error}"),
-        }
-    }
     Ok(places)
-}
-
-/// Writes `tracking`, without a run's values, over what the row at `id` has
-/// for a replay, and zeroes in the file what it held.
-fn take_out(connection: &Connection, id: i64, tracking: &Tracking) -> Result<(), rusqlite::Error> {
-    connection.execute_batch("PRAGMA secure_delete = ON")?;
-    connection.execute(
-        "UPDATE calls SET replay = ?1, seal = ?2 WHERE id = ?3",
-        params![tracking.replay, tracking.seal, id],
-    )?;
-    Ok(())
 }
 
 /// Writes `entry`, and says its place. A tracked call's columns are named
@@ -836,9 +804,10 @@ impl Log {
     }
 
     /// [`Log::record`] of an entry whose [`Tracking`] holds a published
-    /// run's values, kept by `permit`: where that ends before they are
-    /// committed, the call is written without them. It is so also where
-    /// nobody waits for this any more: the entry is written all the same.
+    /// run's values, kept by `permit`: where that has ended by the time they
+    /// would be written, the call is written without them. It is so also
+    /// where nobody waits for this any more: the entry is written all the
+    /// same.
     pub async fn record_by(
         &self,
         entry: Entry,
@@ -2085,6 +2054,39 @@ mod tests {
             .collect()
     }
 
+    /// Has the file keep every `replay` a row is given, and refuse to change
+    /// one: what `given` reads is all that was ever written.
+    fn watch(path: &Path) {
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE given (replay TEXT);
+                 CREATE TRIGGER note AFTER INSERT ON calls
+                   BEGIN INSERT INTO given VALUES (NEW.replay); END;
+                 CREATE TRIGGER fixed BEFORE UPDATE ON calls
+                   BEGIN SELECT RAISE(ABORT, 'changed'); END;",
+            )
+            .unwrap();
+    }
+
+    fn given(path: &Path) -> Vec<String> {
+        let db = Connection::open(path).unwrap();
+        let mut rows = db
+            .prepare("SELECT replay FROM given ORDER BY rowid")
+            .unwrap();
+        rows.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// Asks `future` once, and says whether it is done.
+    fn done(future: std::pin::Pin<&mut impl Future<Output = ()>>) -> bool {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        future.poll(&mut context).is_ready()
+    }
+
+    const KEPT: &str = r#"{"v":1}"#;
     const WITHHELD: &str = r#"{"v":1,"withheld":"not_allowed"}"#;
 
     /// Consent taken back while an entry waits for the file leaves its values
@@ -2096,9 +2098,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("agents.sqlite3");
             let log = open(&path);
+            watch(&path);
             let consent = crate::tracked::Consent::new(true);
             let before = tracked(1, "shop", "a").1;
-            let placed = log.record_by(before, consent.permit()).await.unwrap();
+            let placed = log.record_by(before, consent.permit().await).await.unwrap();
             assert!(!placed.withheld);
 
             // A reader, which a write may begin beside and not commit beside.
@@ -2107,11 +2110,12 @@ mod tests {
                 .execute_batch("BEGIN; SELECT count(*) FROM calls;")
                 .unwrap();
             let (reference, waiting) = tracked(2, "shop", "a");
-            let mut recording = Box::pin(log.record_by(waiting, consent.permit()));
+            let mut recording = Box::pin(log.record_by(waiting, consent.permit().await));
             let early = tokio::time::timeout(Duration::from_millis(50), &mut recording).await;
             assert!(early.is_err(), "written beside a reader");
-            consent.set(false);
-            consent.set(again);
+            // Neither waits for the file.
+            consent.set(false).await;
+            consent.set(again).await;
             let recording = (!gone).then_some(recording);
             reader.execute_batch("COMMIT").unwrap();
             if let Some(recording) = recording {
@@ -2121,57 +2125,130 @@ mod tests {
             // Written after it, a query's values are not the consent's.
             log.record(tracked(3, "shop", "a").1).await.unwrap();
 
-            let sealed = |at| (at, r#"{"v":1}"#.to_owned(), Some("5ea1".to_owned()));
+            let sealed = |at| (at, KEPT.to_owned(), Some("5ea1".to_owned()));
             assert_eq!(
                 kept(&path),
                 [sealed(1), (2, WITHHELD.to_owned(), None), sealed(3)],
                 "{again} {gone}"
             );
+            // Nor were they there for a moment.
+            assert_eq!(given(&path), [KEPT, WITHHELD, KEPT]);
             // It is found all the same.
             let found = log.by_reference(&reference).await.unwrap().unwrap();
             assert_eq!(found.entry.result, "ok");
         }
     }
 
-    /// Taken back after the last look before the commit, and given again:
-    /// the values are taken out of the row, and of the file.
+    /// A change that comes while values are committed waits for the commit,
+    /// and is done after it: they were kept while it was allowed. The next
+    /// entry of the same consent is not.
     #[tokio::test]
-    async fn consent_taken_back_during_the_commit_takes_the_values_out() {
-        const VALUES: &str = "the-values-of-one-run";
+    async fn consent_is_not_taken_back_during_a_commit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agents.sqlite3");
         let log = open(&path);
         let consent = crate::tracked::Consent::new(true);
-        let mut entries: Vec<ToWrite> = [Some(consent.permit().unwrap()), None]
-            .into_iter()
-            .zip(1..)
-            .map(|(permit, at)| {
-                let mut entry = tracked(at, "shop", "a").1;
-                if permit.is_some() {
-                    entry.tracking.replay = Some(VALUES.into());
-                }
-                ToWrite { entry, permit }
-            })
-            .collect();
-        let places = insert_together(&log.connection.lock().unwrap(), &mut entries, || {
-            consent.set(false);
-            consent.set(true);
+        let permit = consent.permit().await;
+        let write = |at| ToWrite {
+            entry: tracked(at, "shop", "a").1,
+            permit: permit.clone(),
+        };
+        let mut taking = Box::pin(consent.set(false));
+        let places = insert_together(&log.connection.lock().unwrap(), &mut [write(1)], || {
+            assert!(!done(taking.as_mut()), "changed before the commit");
         })
         .unwrap();
-        let withheld: Vec<bool> = places.iter().map(|place| place.withheld).collect();
-        assert_eq!(withheld, [true, false]);
+        assert!(!places[0].withheld);
+        assert!(done(taking.as_mut()), "it waits for the commit alone");
+        let places = insert_all(&log.connection.lock().unwrap(), &mut [write(2)]);
+        assert!(places[0].as_ref().unwrap().withheld);
         assert_eq!(
             kept(&path),
             [
-                (1, WITHHELD.to_owned(), None),
-                (2, r#"{"v":1}"#.to_owned(), Some("5ea1".to_owned())),
+                (1, KEPT.to_owned(), Some("5ea1".to_owned())),
+                (2, WITHHELD.to_owned(), None),
             ]
         );
-        let file = std::fs::read(&path).unwrap();
-        let held = file
-            .windows(VALUES.len())
-            .any(|bytes| bytes == VALUES.as_bytes());
-        assert!(!held, "the file still has them");
+    }
+
+    /// A change that waits is not overtaken: the writer does not wait for it
+    /// and keeps nothing.
+    #[tokio::test]
+    async fn a_change_on_its_way_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let log = open(&path);
+        watch(&path);
+        let consent = crate::tracked::Consent::new(true);
+        let permit = consent.permit().await.unwrap();
+        let another = permit.hold().unwrap();
+        let mut taking = Box::pin(consent.set(false));
+        assert!(!done(taking.as_mut()));
+        let entry = tracked(1, "shop", "a").1;
+        let written = log.record_by(entry, Some(permit.clone())).await.unwrap();
+        assert!(written.withheld);
+        assert_eq!(given(&path), [WITHHELD]);
+        drop(another);
+        assert!(done(taking.as_mut()));
+    }
+
+    /// Each entry is held to its own consent, written with the others or, an
+    /// entry among them being refused, alone. A write that fails lets go of
+    /// what it held.
+    #[tokio::test]
+    async fn each_entry_is_held_to_its_own_consent_together_and_alone() {
+        for refused in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agents.sqlite3");
+            let log = open(&path);
+            watch(&path);
+            log.connection
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER refused BEFORE INSERT ON calls WHEN NEW.tool = 'refused' \
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+                )
+                .unwrap();
+            let (stands, ended) = (
+                crate::tracked::Consent::new(true),
+                crate::tracked::Consent::new(true),
+            );
+            let permits = [
+                stands.permit().await,
+                ended.permit().await,
+                None,
+                stands.permit().await,
+            ];
+            ended.set(false).await;
+            ended.set(true).await;
+            let mut entries: Vec<ToWrite> = permits
+                .into_iter()
+                .zip(1..)
+                .map(|(permit, at)| ToWrite {
+                    entry: tracked(at, "shop", "a").1,
+                    permit,
+                })
+                .collect();
+            if refused {
+                entries[3].entry.tool = "refused".into();
+            }
+            let before = changes(&path);
+            let places = insert_all(&log.connection.lock().unwrap(), &mut entries);
+            let withheld: Vec<Option<bool>> = places
+                .iter()
+                .map(|place| place.as_ref().ok().map(|place| place.withheld))
+                .collect();
+            let last = (!refused).then_some(false);
+            assert_eq!(withheld, [Some(false), Some(true), Some(false), last]);
+            assert_eq!(changes(&path) - before, if refused { 3 } else { 1 });
+            let mut expected = vec![KEPT, WITHHELD, KEPT];
+            expected.extend((!refused).then_some(KEPT));
+            assert_eq!(given(&path), expected);
+            for consent in [stands, ended] {
+                assert!(done(Box::pin(consent.set(false)).as_mut()), "still held");
+            }
+        }
     }
 
     /// The log's file as a Tabletist without references makes it, with one

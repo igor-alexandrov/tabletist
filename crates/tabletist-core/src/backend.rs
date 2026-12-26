@@ -2688,7 +2688,12 @@ impl Worker {
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
-                    Some(command) => self.handle(command),
+                    Some(command) => {
+                        if let Command::Agents(command) = &command {
+                            self.agents.before(command).await;
+                        }
+                        self.handle(command);
+                    }
                     None => break,
                 },
                 Some(done) = ready.recv() => self.adopt(done),
