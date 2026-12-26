@@ -129,12 +129,23 @@ fn the_terminal_looks_rows_do_the_same() {
     harness.set_look(Look::omarchy());
     harness.app.apply(Action::ShowAgentSettings);
     supervised(&mut harness, Supervision::Gone);
-    for _ in 0..8 {
+    let rows = crate::model::SettingsPane::Agents.rows();
+    let window = crate::model::SettingsRow::ServiceWindow;
+    for _ in 0..rows.iter().position(|row| *row == window).unwrap() {
         super::tests::type_key(&mut harness, egui::Key::J, "j");
     }
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
     assert!(matches!(asked(&harness), Some(ServiceCommand::ServeHere)));
+    // Each is drawn as the row it is: a click puts the cursor on it.
+    supervised(&mut harness, Supervision::Embedded);
+    let serving = Supervision::Beside(Some(status(State::Serving, None)));
+    supervised(&mut harness, serving);
+    harness.click("Background service");
+    harness.settle();
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(matches!(asked(&harness), Some(ServiceCommand::Stop { .. })));
 }
 
 #[test]

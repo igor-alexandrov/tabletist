@@ -1053,8 +1053,8 @@ fn agent_rows(
     );
 
     heading(ui, msgid("Background service"), 12.0, skin);
-    text(ui, 7, 4, actions);
-    text(ui, 8, 5, actions);
+    text(ui, 8, 4, actions);
+    text(ui, 9, 5, actions);
     let detail = look.label(&skin.say(server.background.detail));
     let detail = Text::one(look, role, &detail, skin.palette.dim)
         .wrap(room)
