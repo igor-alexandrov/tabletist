@@ -462,6 +462,8 @@ struct Inner<G> {
     changed: Arc<watch::Sender<()>>,
     /// Each call, as it ends.
     calls: broadcast::Sender<Call>,
+    /// How many replays are running: calls of no session.
+    replaying: AtomicUsize,
 }
 
 impl<G: Gateway> Service<G> {
@@ -493,6 +495,7 @@ impl<G: Gateway> Service<G> {
                 stop: Stop::new(),
                 changed: Arc::new(watch::Sender::new(())),
                 calls: broadcast::Sender::new(CALLS_HELD),
+                replaying: AtomicUsize::new(0),
             }),
         }
     }
@@ -703,6 +706,7 @@ impl<G: Gateway> Service<G> {
             project: None,
         };
         let live = self.live(origin, OnceLock::from(APP_AGENT.to_owned()));
+        let (_running, _) = Running::count(&self.inner.replaying);
         let named = Named {
             operation: REPLAY,
             connection: replay.request.connection(),
@@ -747,12 +751,15 @@ impl<G: Gateway> Service<G> {
         self.sessions().iter().map(|live| live.info()).collect()
     }
 
-    /// How many calls are running now, whichever session's.
+    /// How many calls are running now, whichever session's, and replays,
+    /// which are no session's.
     pub fn calls_running(&self) -> usize {
-        self.sessions()
+        let sessions: usize = self
+            .sessions()
             .iter()
             .map(|live| live.running.load(Ordering::SeqCst))
-            .sum()
+            .sum();
+        sessions + self.inner.replaying.load(Ordering::SeqCst)
     }
 
     /// Stops one session: each of its calls answers `server_stopped`, and
