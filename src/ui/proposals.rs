@@ -1337,7 +1337,7 @@ fn not_taken_words(why: crate::backend::NotApproved, style: &Style<'_>) -> Strin
             "Too many writes are under way. Approve it again in a moment.",
         )),
         crate::backend::NotApproved::Unverified => style.t(msgid(
-            "The background service could not check what programs may do. Unlock the keyring, then approve it again.",
+            "The background service is paused, or could not check what programs may do, so nothing was approved. Settings › Agents says why. Approve it again once the service runs.",
         )),
         crate::backend::NotApproved::NotShown => style.t(msgid(
             "This window could not show the proposal whole, so it cannot be answered here.",

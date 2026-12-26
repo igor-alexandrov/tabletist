@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 16:13-0500\n"
+"POT-Creation-Date: 2026-12-25 19:42-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10944,8 +10944,9 @@ msgstr ""
 
 #: src/ui/proposals.rs
 msgid ""
-"The background service could not check what programs may do. Unlock the "
-"keyring, then approve it again."
+"The background service is paused, or could not check what programs may do, "
+"so nothing was approved. Settings › Agents says why. Approve it again once "
+"the service runs."
 msgstr ""
 
 #: src/ui/proposals.rs
