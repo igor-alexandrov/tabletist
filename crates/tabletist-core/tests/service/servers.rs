@@ -46,33 +46,40 @@ impl Server {
     }
 
     fn run(&self, script: &str) -> Vec<Vec<Value>> {
+        self.tries(script).unwrap_or_else(|why| panic!("{why}"))
+    }
+
+    /// The rows of the last statement that has any, or why it did not run.
+    fn tries(&self, script: &str) -> Result<Vec<Vec<Value>>, String> {
         let dialect = match self.postgres {
             true => tabletist_db::Dialect::Postgres,
             false => tabletist_db::Dialect::MySql,
         };
         let statements = tabletist_db::sql::statements(dialect, script);
-        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
         runtime.block_on(async {
             let keys = HostKeys::default();
             let person =
                 Connection::connect_with(&self.spec, &self.secrets, &keys, Access::Writable)
                     .await
-                    .unwrap();
+                    .map_err(|error| error.to_string())?;
             let stop = tabletist_db::StopFlag::new();
             let outcome = person
                 .run_script(&statements, 100, ScriptMode::Write, &stop)
                 .await
-                .unwrap();
+                .map_err(|error| error.to_string())?;
             let _ = person.close().await;
             let mut rows = Vec::new();
             for result in outcome.results {
                 match result.outcome {
                     tabletist_db::StatementOutcome::Rows { rows: read, .. } => rows = read,
-                    tabletist_db::StatementOutcome::Error { error, .. } => panic!("{error}"),
+                    tabletist_db::StatementOutcome::Error { error, .. } => {
+                        return Err(error.to_string());
+                    }
                     _ => {}
                 }
             }
-            rows
+            Ok(rows)
         })
     }
 
@@ -121,11 +128,36 @@ impl Server {
     }
 }
 
-/// The table goes with the test, whatever becomes of it.
+/// The table goes with the test, whatever becomes of it. Said where it does
+/// not, and no more: a test that failed is dropping this, and a panic in
+/// that ends every other test with it.
 impl Drop for Server {
     fn drop(&mut self) {
-        self.run(&format!("DROP TABLE IF EXISTS {}", self.table));
+        if let Err(why) = self.tries(&format!("DROP TABLE IF EXISTS {}", self.table)) {
+            eprintln!("{} is left on the server: {why}", self.table);
+        }
     }
+}
+
+/// A server that is not there fails its own test, and the cleaning up after
+/// it is no second panic.
+#[test]
+fn a_server_that_is_gone_fails_one_test_and_not_the_rest() {
+    // Bound and let go: nobody listens there.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let (mut spec, secrets) =
+        ConnectSpec::from_url(&format!("postgres://nobody@127.0.0.1:{port}/none")).unwrap();
+    spec.tls = tabletist_db::TlsMode::Disable;
+    let server = Server {
+        spec,
+        secrets,
+        postgres: true,
+        table: "public.none".into(),
+    };
+    let failed = std::thread::spawn(move || writes_once(&server)).join();
+    assert!(failed.is_err());
 }
 
 fn answered(window: &Desktop, place: &Place, id: &str, what: &str) -> Json {

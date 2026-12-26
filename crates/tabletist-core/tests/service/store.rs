@@ -48,11 +48,15 @@ impl FileStore {
         &self,
         change: impl FnOnce(&mut BTreeMap<String, String>),
     ) -> Result<(), SecretError> {
-        let mut entries = self.entries()?;
-        change(&mut entries);
-        let text = serde_json::to_vec(&entries).map_err(|_| SecretError::Unavailable)?;
-        tabletist_core::util::write_atomic(&self.root.join("keyring.json"), &text)
-            .map_err(|_| SecretError::Unavailable)
+        // Another process of the test may change it as well.
+        let changed = tabletist_core::util::locked(&self.root.join("keyring.lock"), || {
+            let mut entries = self.entries()?;
+            change(&mut entries);
+            let text = serde_json::to_vec(&entries).map_err(|_| SecretError::Unavailable)?;
+            tabletist_core::util::write_atomic(&self.root.join("keyring.json"), &text)
+                .map_err(|_| SecretError::Unavailable)
+        });
+        changed.map_err(|_| SecretError::Unavailable)?
     }
 
     /// A read or a write that may ask the person.
@@ -109,5 +113,27 @@ impl SecretStore for FileStore {
         self.change(|entries| {
             entries.remove(account);
         })
+    }
+}
+
+/// Each store reads all, changes one entry and writes all, as each process
+/// of a test does: none undoes another's.
+#[test]
+fn stores_that_write_at_once_keep_each_others_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let accounts: Vec<String> = (0..8).map(|n| format!("account{n}")).collect();
+    std::thread::scope(|scope| {
+        for account in &accounts {
+            let mut store = FileStore::new(root.path());
+            scope.spawn(move || {
+                for n in 0..20 {
+                    store.write_quietly(account, &n.to_string()).unwrap();
+                }
+            });
+        }
+    });
+    let mut store = FileStore::new(root.path());
+    for account in &accounts {
+        assert_eq!(store.read_quietly(account), Ok(Some("19".into())));
     }
 }
