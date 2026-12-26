@@ -3801,8 +3801,7 @@ msgstr ""
 "A Consulta {n} tem mais de 1 MB: não será mantida quando o Tabletist for "
 "encerrado."
 
-#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
-#: src/ui/settings/terminal.rs
+#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Background service"
 msgstr "Serviço em segundo plano"
 
@@ -4362,6 +4361,11 @@ msgstr "Permitir agentes…"
 #: src/ui/agents.rs
 msgid "Also:"
 msgstr "Também:"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Background service: {state}. {detail}."
+msgstr "Serviço em segundo plano: {state}. {detail}."
 
 #: src/ui/agents.rs
 msgid "Calls"

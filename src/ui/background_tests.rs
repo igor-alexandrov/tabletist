@@ -162,6 +162,14 @@ fn the_agents_tab_says_that_it_shows_nothing_of_the_service() {
         supervised(&mut harness, Supervision::Gone);
         assert!(says(&mut harness));
         assert!(harness.has("Serve from this window"));
+        // One sentence of the catalog's, its parts put in.
+        harness.app.locale = crate::i18n::Locale::Russian;
+        let labels = labels(&harness.settle());
+        let said = labels
+            .iter()
+            .find(|label| label.starts_with("Фоновая служба: "));
+        let said = said.unwrap_or_else(|| panic!("{labels:#?}"));
+        assert!(!said.contains('{') && said.ends_with('.'), "{said}");
     }
 }
 

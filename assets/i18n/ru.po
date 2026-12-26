@@ -3806,8 +3806,7 @@ msgstr "Значения вызова не перенесены: подстав�
 msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
 msgstr "Запрос {n} больше 1 МБ: он не сохранится при выходе из Tabletist."
 
-#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
-#: src/ui/settings/terminal.rs
+#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Background service"
 msgstr "Фоновая служба"
 
@@ -4371,6 +4370,11 @@ msgstr "Разрешить агентам…"
 #: src/ui/agents.rs
 msgid "Also:"
 msgstr "Также:"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Background service: {state}. {detail}."
+msgstr "Фоновая служба: {state}. {detail}."
 
 #: src/ui/agents.rs
 msgid "Calls"
