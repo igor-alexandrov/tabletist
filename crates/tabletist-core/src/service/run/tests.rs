@@ -147,3 +147,35 @@ fn asking_the_endpoint_of_programs_how_it_is_looks_at_nothing() {
         drop(service);
     });
 }
+
+/// A look that took too long saw a file changed, and the next one finds it
+/// as that one did: the windows are told all the same, once.
+#[test]
+fn a_change_seen_by_a_look_that_took_too_long_is_told() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        // What the start itself wrote.
+        service.check().await;
+        let hub = service.desktops.hub.clone();
+        let told = hub.files_told();
+        kept.ring.stuck.store(true, Ordering::SeqCst);
+        kept.connections(AgentAccess::Published);
+        service.check().await;
+        assert_eq!(status(&mut service).await.state, State::Paused);
+        assert_eq!(hub.files_told(), told, "nothing is known of it yet");
+        kept.ring.stuck.store(false, Ordering::SeqCst);
+        while !service.late.as_ref().is_none_or(JoinHandle::is_finished) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        service.check().await;
+        assert_eq!(status(&mut service).await.state, State::Serving);
+        assert_eq!(hub.files_told(), told + 1);
+        // Its own write, if it made one, is the last there is to tell.
+        service.check().await;
+        let told = hub.files_told();
+        service.check().await;
+        assert_eq!(hub.files_told(), told);
+    });
+}
