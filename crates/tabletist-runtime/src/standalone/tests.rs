@@ -1501,31 +1501,55 @@ fn each_server_engine_is_named_as_itself() {
 /// a server connection, a SQLite one and each one's queries, so a change to
 /// what is hashed, or to how serde_json orders an object's keys (its
 /// `preserve_order` feature, which any crate of a build can turn on), fails
-/// here and not as a refused pin in one program alone.
+/// here and not as a refused pin in one program alone. A token binds where
+/// the password file is, which is under each system's own root: Linux's and
+/// macOS' are both pinned, whichever of the two this is.
 #[test]
 fn a_publications_token_is_pinned() {
-    let read = parsed(&sqlite_profile(1000)).unwrap();
-    let tokens: Vec<String> = read
-        .connections
-        .iter()
-        .flat_map(|connection| {
-            connection.queries.iter().map(move |query| {
-                format!(
-                    "{} {} {}",
-                    connection.key,
-                    query.name,
-                    super::token::of("bookshop", connection, Some("d"), query)
-                )
+    let tokens = |root: &str| -> Vec<String> {
+        let mut read = parsed(&sqlite_profile(1000)).unwrap();
+        for connection in &mut read.connections {
+            if let profile::Target::Server { password_file, .. } = &mut connection.target {
+                assert_eq!(
+                    password_file.as_deref(),
+                    Some(Path::new(&at_root("secrets/reports")))
+                );
+                *password_file = Some(format!("{root}/secrets/reports").into());
+            }
+        }
+        read.connections
+            .iter()
+            .flat_map(|connection| {
+                connection.queries.iter().map(move |query| {
+                    format!(
+                        "{} {} {}",
+                        connection.key,
+                        query.name,
+                        super::token::of("bookshop", connection, Some("d"), query)
+                    )
+                })
             })
-        })
-        .collect();
-    assert_eq!(
-        tokens,
-        [
-            "reports orders_count pub_34bb14313945343d2f0e8e289a5e2bd9",
-            "shop books_by_author pub_ab7e11234bd3e4830c9767a85e795192",
-        ]
-    );
+            .collect()
+    };
+    for (root, reports) in [
+        (
+            "/etc/tabletist/standalone",
+            "pub_34bb14313945343d2f0e8e289a5e2bd9",
+        ),
+        (
+            "/Library/Application Support/Tabletist/Standalone",
+            "pub_f7de69ac45e7b1760cc849f2904453b1",
+        ),
+    ] {
+        assert_eq!(
+            tokens(root),
+            [
+                format!("reports orders_count {reports}"),
+                "shop books_by_author pub_ab7e11234bd3e4830c9767a85e795192".to_owned(),
+            ],
+            "{root}"
+        );
+    }
 }
 
 /// A log file with a second name is refused, so no two logs, nor a log and
