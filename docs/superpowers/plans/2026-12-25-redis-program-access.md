@@ -862,7 +862,7 @@ Where the code departs from the tasks above, the code holds:
   plural, and the confirmation's labels are announced.
 - A key whose name is longer than a reply may be hides no other: a scan
   reads past it, counts it where it was asked for, and has a limit of 32 MiB
-  a reply at which it fails rather than pass over a name (spec, section 7).
+  a reply, headers included, at which it fails rather than pass over a name (spec, section 7).
 
 ## Batch 5: evidence
 

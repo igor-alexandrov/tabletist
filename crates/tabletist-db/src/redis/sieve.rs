@@ -18,7 +18,7 @@ use super::scope::{Matcher, Pattern};
 pub(super) const NAME_LIMIT: usize = 16 * 1024;
 
 /// The most bytes of one reply that are taken from the socket, read past
-/// or not.
+/// or not, its headers among them.
 pub(super) const WIRE_LIMIT: usize = 32 * 1024 * 1024;
 
 /// The longest header that is followed: a letter, 20 digits and the end of

@@ -370,21 +370,26 @@ through a sieve between the socket and the decoder (`sieve.rs`):
   that depends on neither the name nor the pattern. Only a name that both
   admit is counted in `long_names`. What was read past of other names is
   told nowhere.
-- 32 MiB of one reply at most are taken from the socket. A name that says it
-  is longer than what is left is not begun. Past that, the reply is too
-  large, as above.
-- A page begins no step after 32 MiB were read past, a failed step's
-  included: it ends with `stopped: "work"` and goes on in the next one. So
-  one call reads past less than 96 MiB.
+- 32 MiB of one reply at most are taken from the socket, headers and the
+  names that are given among them. A name that says it is longer than what
+  is left is not begun. Past that, the reply is too large, as above.
+- A page begins no further step once it read past 32 MiB of names, a failed
+  step's included. Where there is more to scan it then ends, with
+  `stopped: "work"` unless it is full, and has a continuation. The step that
+  gets there is finished, and asked again where it was too large, so one
+  call may read past more than 32 MiB, though less than 96 MiB.
 - The call's time and its cancellation hold while a name is read past, and
   close the connection as for any reply.
 - A name that does not end where its length said ends the connection. As
   many nulls as names that were read past are expected; another number of
   them, or any other shape, is no answer.
 
-A key whose name alone is longer than 32 MiB therefore still ends a listing
-of its prefix, with `reply_too_large`, and so does a link too slow to read
-past a name within the call's time, with `timeout`.
+A key whose name alone is 32 MiB or longer therefore still ends a listing
+that comes to it, with `reply_too_large`; so does a link too slow to read
+past a name within the call's time, with `timeout`. Only a pattern whose
+literal beginning is not a beginning of that name keeps Redis from sending
+it. A pattern that differs from it later does not, and another name as long
+may be in the way of any.
 
 The reply limit bounds what Tabletist downloads, not what Redis builds
 before it sends. A person who grants `values` on huge collections accepts

@@ -47,8 +47,13 @@ pub const MAX_BYTES: u32 = 512 * 1024;
 /// The longest name of a key that is given or asked for.
 pub const MAX_KEY_BYTES: usize = NAME_LIMIT;
 
-/// The most bytes of one reply to a scan, those that are read past among
-/// them. One listing reads past no more than that before it is continued.
+/// The most bytes of one reply to a scan as it comes from the socket: its
+/// headers, the names that are given and those that are read past. A name
+/// of just as many bytes is therefore too long already.
+///
+/// A page of a listing begins no further step once the names it read past
+/// come to as much. The step that gets there is finished, and asked again
+/// where its reply was too large, so a page may read past more than that.
 pub const MAX_SCAN_BYTES: usize = WIRE_LIMIT;
 
 /// The longest name of a type that is given: a module's has 9 characters.

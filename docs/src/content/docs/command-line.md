@@ -408,10 +408,21 @@ and a listing keeps the one it began with. Keys come in no order. One
 that is there all along is listed at least once; one written or deleted
 meanwhile may be missed, and one may come on two pages.
 
-A very long name does not stop a listing: it is read past, up to 32 MB of
-names at a time, and the page then ends with `work`. A key whose name alone
-is longer than that ends the listing with `reply_too_large`. A pattern that
-begins differently from that key's name lists the others.
+A very long name is left out and the listing goes on past it, within
+limits. Tabletist takes at most 32 MiB of one reply from Redis, and all of
+the reply counts, not the names alone. A reply over that is asked for once
+more in the smallest step Redis offers. If it is still too large, the call
+fails with `reply_too_large`, so a key whose name is 32 MiB or longer
+cannot be read past. Once a page has read past 32 MiB of names, it begins
+no further step. If there is more to look through, it then ends with a
+`continuation`, and with `work` unless it is full. The step under way is
+finished first, so a page can read more than 32 MiB in all.
+
+To list around such a key, give a pattern whose text before its first `*`,
+`?` or `[` is not how that key's name begins. With the prefix `session:`
+granted and a name too long that begins with `session:a`, `session:b*`
+leaves it out, and `session:*b` does not. Another name as long can still be
+in the way.
 
 ### One key
 
