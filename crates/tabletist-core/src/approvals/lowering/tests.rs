@@ -107,6 +107,7 @@ fn lowerings() -> Vec<Lowering> {
     let shop = || SHOP.to_owned();
     vec![
         Lowering::Server,
+        Lowering::KeepValues,
         Lowering::Ask { connection: shop() },
         Lowering::Level {
             connection: shop(),
@@ -275,6 +276,11 @@ fn only_what_narrows_is_a_lowering() {
         "a first grant"
     );
     assert_eq!(Lowering::of(&record, &[Edit::Server(true)]), Err(Gives));
+    assert_eq!(Lowering::of(&record, &[Edit::KeepValues(true)]), Err(Gives));
+    assert_eq!(
+        Lowering::of(&record, &[Edit::KeepValues(false)]),
+        Ok(vec![Lowering::KeepValues])
+    );
 }
 
 /// A grant of keys is never a lowering, not even one of fewer keys: only
@@ -356,7 +362,8 @@ fn a_record_that_gives_more_is_told_from_one_that_does_not() {
         .insert(SHOP.into(), granted(Level::Published));
     record.server = false;
     assert!(record.gives_no_more_than(&record));
-    let more: [&dyn Fn(&mut Record); 6] = [
+    let more: [&dyn Fn(&mut Record); 7] = [
+        &|record| record.keep_values = true,
         &|record| record.server = true,
         &|record| record.connections.get_mut(SHOP).unwrap().level = Level::Read,
         &|record| record.connections.get_mut(SHOP).unwrap().limits.rows += 1,

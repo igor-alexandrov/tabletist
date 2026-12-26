@@ -287,6 +287,60 @@ fn access_seen_off_does_not_come_back_with_the_file() {
     assert_eq!(kept.served(), Ok(0));
 }
 
+const KEEPS: &str = "[mcp]\nenabled = true\nkeep_published_values = true\n";
+
+impl Kept {
+    /// Whether values may be kept, as a look finds.
+    fn keeps(&mut self) -> bool {
+        self.reader.look(&[]).policy.unwrap().keep_values
+    }
+
+    /// The person lets values be kept, on screen.
+    fn window_keeps(&self) {
+        let loaded = self.window_reads();
+        self.window(|anchor, file| {
+            let edits = [Edit::KeepValues(true)];
+            store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 2)
+        });
+    }
+}
+
+/// Published values are kept only while the file asks for it and the person
+/// has approved it, and the file alone takes that back for good.
+#[test]
+fn values_are_kept_by_the_file_and_the_record_together() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    kept.settings(KEEPS);
+    assert!(!kept.keeps(), "asked by the file alone");
+    kept.window_keeps();
+    assert!(kept.keeps());
+    // A line that does not read may be this one's: nothing is taken away,
+    // and nothing kept meanwhile.
+    kept.settings("[mcp]\nenabled = true\nkeep_published_values = tru\n");
+    let unread = kept.reader.look(&[]).policy;
+    assert!(unread.is_err() || !unread.unwrap().keep_values);
+    kept.settings(KEEPS);
+    assert!(kept.keeps());
+    // Switched off, with the connections' file there or not: approved anew,
+    // or never again.
+    for connections_read in [true, false] {
+        if !connections_read {
+            std::fs::write(kept.dirs.connections_file(), "").unwrap();
+        }
+        kept.settings(ON);
+        let _ = kept.served();
+        kept.connections(AgentAccess::Read);
+        kept.settings(KEEPS);
+        assert!(!kept.keeps());
+        kept.restart();
+        assert!(!kept.keeps());
+        assert_eq!(kept.served(), Ok(1));
+        kept.window_keeps();
+        assert!(kept.keeps());
+    }
+}
+
 /// The keyring is locked by the time the files take something away: it is
 /// kept beside the record, and holds once the keyring is back, with the
 /// files put back before and a restart or not.

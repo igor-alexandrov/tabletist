@@ -461,6 +461,7 @@ fn a_service_with_no_window_derives_the_same_from_the_same_files() {
             &standing,
         );
         assert_eq!(headless.server_on(), app.agents_on(), "{name}");
+        assert_eq!(headless.keeps_values(), app.keeps_values(), "{name}");
         assert_eq!(headless.programs(), app.programs(), "{name}");
         assert_eq!(standing.held, app.agents_held, "{name}");
         compared += 1;
