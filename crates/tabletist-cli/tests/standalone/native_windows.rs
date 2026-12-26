@@ -314,7 +314,9 @@ impl World {
             serde_json::to_vec(&written).unwrap(),
         )
         .unwrap();
-        let said = powershell(
+        // Its exit code is PowerShell's to judge: the test harness in it, and
+        // what it runs, may write on the same output.
+        powershell(
             "$password = ConvertTo-SecureString $env:TABLETIST_NATIVE_PASSWORD -AsPlainText -Force\n\
              $user = \"$env:COMPUTERNAME\\$env:TABLETIST_NATIVE_WORKLOAD\"\n\
              $credential = New-Object System.Management.Automation.PSCredential($user, $password)\n\
@@ -323,14 +325,12 @@ impl World {
                -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru\n\
              $null = $agent.Handle\n\
              if (-not $agent.WaitForExit(120000)) { $agent.Kill(); throw 'the agent did not end' }\n\
-             \"agent $($agent.ExitCode)\"",
+             if ($agent.ExitCode -ne 0) { throw \"the agent ended with $($agent.ExitCode)\" }",
             &[
                 ("AGENT", agent.to_str().unwrap()),
                 ("AGENT_DIR", dir.path().to_str().unwrap()),
             ],
         );
-        let said = String::from_utf8_lossy(&said.stdout).into_owned();
-        assert_eq!(said.trim(), "agent 0");
         (0..jobs.len())
             .map(|at| {
                 let read = |name: &str| std::fs::read(dir.path().join(format!("{name}.{at}")));
@@ -430,6 +430,20 @@ const UNAVAILABLE: (Option<i32>, &str) = (Some(9), "connection_unavailable");
 /// `found` is the refusal `wanted`.
 fn is(found: &(Option<i32>, String), wanted: (Option<i32>, &str)) -> bool {
     (found.0, found.1.as_str()) == wanted
+}
+
+/// A command the user's process cannot start ends that process with an error
+/// of its own, and the test with it: its output is not read, its code is.
+#[test]
+fn an_agent_that_fails_fails_its_test() {
+    let world = world!();
+    let nowhere = world.runner.dir.join("no such program.exe");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        world.run_job(Job::new(&nowhere, &[]))
+    }))
+    .unwrap_err();
+    let why = failed.downcast_ref::<String>().unwrap();
+    assert!(why.contains("the agent ended with 101"), "{why}");
 }
 
 /// The answers are Linux's, but for the publications' tokens: a token
