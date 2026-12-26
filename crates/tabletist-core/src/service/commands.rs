@@ -430,6 +430,11 @@ fn ended(stopped: Stopped) -> Result<(serde_json::Value, String), Failed> {
     }
 }
 
+/// What to do about a write that was under way: its end is in the log only
+/// where the log could still be written.
+const READ_THE_ROWS: &str = "A write under way may have been saved, and the log of calls may \
+                             not say. Read the rows before the change is proposed again.";
+
 /// What ended with the service. Where it did not say, that is said, and no
 /// count is made up.
 fn with_it(counts: Option<Counts>) -> (serde_json::Value, String) {
@@ -441,18 +446,15 @@ fn with_it(counts: Option<Counts>) -> (serde_json::Value, String) {
     });
     let mut text = "The background service is stopped.".to_owned();
     let Some(counts) = counts else {
-        let unknown = "It did not say what ended with it: proposals that waited are discarded. \
-                       A write under way may have been saved, and the log of calls may not say. \
-                       Read the rows before the change is proposed again.";
-        return (body, format!("{text} {unknown}"));
+        let unknown = "It did not say what ended with it: proposals that waited are discarded.";
+        return (body, format!("{text} {unknown} {READ_THE_ROWS}"));
     };
     if counts.discarded > 0 {
         text = format!("{text} Proposals discarded: {}.", counts.discarded);
     }
     if counts.executing > 0 {
         text = format!(
-            "{text} Writes under way when it stopped: {}. The log of calls \
-             says how each ended.",
+            "{text} Writes under way when it stopped: {}. {READ_THE_ROWS}",
             counts.executing
         );
     }
@@ -510,21 +512,24 @@ mod tests {
         assert!(text.contains("did not say what ended with it"), "{text}");
     }
 
-    /// A service that was gone before it answered may have left an approval
-    /// in the log and nothing after it: the log is not said to settle it.
+    /// The log's own writes may fail, or be cut off with the service: with
+    /// counts or without, it is not said to settle how a write ended.
     #[test]
-    fn a_stop_that_heard_nothing_sends_the_person_to_the_rows() {
-        let (_, text) = ended(Stopped::Ended(None)).ok().unwrap();
-        assert!(!text.contains("says how writes ended"), "{text}");
-        assert!(
-            text.contains(
-                "A write under way may have been saved, and the log of calls may not say."
-            ),
-            "{text}"
-        );
-        assert!(
-            text.ends_with("Read the rows before the change is proposed again."),
-            "{text}"
-        );
+    fn a_stop_with_writes_under_way_sends_the_person_to_the_rows() {
+        let counts = |executing| Counts {
+            sessions: 0,
+            discarded: 0,
+            executing,
+        };
+        for told in [None, Some(counts(3))] {
+            let (_, text) = ended(Stopped::Ended(told)).ok().unwrap();
+            assert!(!text.contains("log of calls says"), "{text}");
+            assert!(text.ends_with(READ_THE_ROWS), "{text}");
+        }
+        assert!(READ_THE_ROWS.contains("may have been saved"));
+        assert!(READ_THE_ROWS.contains("Read the rows before"));
+        // Nothing was being written: there is nothing to read.
+        let (_, text) = ended(Stopped::Ended(Some(counts(0)))).ok().unwrap();
+        assert!(!text.contains(READ_THE_ROWS), "{text}");
     }
 }
