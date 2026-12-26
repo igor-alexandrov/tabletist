@@ -833,7 +833,7 @@ Windows jobs in each terminal) is listed one by one in the final report.
 |---|---|---|
 | 4.3 cross-platform standalone | `tabletist-cli/src/{commands,standalone,help}.rs`, help fixtures, `Cargo.lock`, `ci.yml`, packaging | 4.2 adds subcommands and one refusal arm. It takes no part in trust or provisioning. If 4.3 brings a library that can do O1's work safely, use it |
 | 4.5 investigations | `AgentsCommand`, `AgentsEvent`, `Answer::Cli`, `tabletist-access/src/{service,log}.rs`, `src/app.rs`, Agents tab, Log view | 4.2 changes no table and no wire type. **Replay runs in the gateway**, so an attached desktop sends `ReplayCheck` and `Replay` over the link, with a reference and nothing else. The seal's key is made quietly or by a desktop. Both as section 9 has it |
-| 5.1 Redis | access enums, gateway operations, the next wire revision | 4.2 uses no revision and matches exhaustively, so new members fail to compile where the link must learn them |
+| 5.1 Redis | access enums, gateway operations, the next wire revision | 4.2 uses no revision. The service serves the Redis connections of the one derivation (`programs::Inputs`), through the same gate as every call, and a grant of keys is taken away as any other: `Lowering::WithdrawKeys` and `NarrowKeys`, never a grant. The link has no word for keys: what a window takes away goes as a lowering, and a confirmation is written to the record, as other approvals are |
 
 4.2 is integrated last, onto the other three.
 

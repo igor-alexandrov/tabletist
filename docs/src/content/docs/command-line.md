@@ -370,7 +370,8 @@ whether values may be read, and its limits. The commands for SQL are
 refused there, `keys_only`. There is no command to write, to send Redis a
 command of your own, or to run a script.
 
-These commands ask the app. The
+These commands ask the app, or its
+[background service](#the-background-service). The
 [standalone command line](/standalone-command-line/), MCP and an older
 command line do not see a Redis connection.
 
@@ -809,7 +810,7 @@ tabletist service stop
 
 It serves what you approved in Tabletist, and nothing more: the same
 connections, access levels, hidden tables, masked columns, limits,
-published queries and log. It approves nothing, and never asks you
+published queries, [Redis keys](#redis-keys) and log. It approves nothing, and never asks you
 anything: not a database password, and not to unlock the keyring. Turn on
 **Allow programmatic access** and open your connections in Tabletist
 first, then quit it. One of the two serves at a time.
