@@ -201,8 +201,22 @@ pub struct Loaded {
 /// Reads the record and its anchor. A write that was under way and
 /// reached the file is finished here; one that did not is not taken.
 pub fn load(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loaded {
+    load_after(&mut || {}, anchor, file)
+}
+
+/// [`load`], with `first` done under the record's lock before it is read: a
+/// file that is written with the record, read there, is of the same moment.
+/// Not done where the lock cannot be had.
+pub fn load_after(
+    first: &mut dyn FnMut(),
+    anchor: &mut dyn AnchorStore,
+    file: &mut dyn RecordFile,
+) -> Loaded {
     let lock = file.lock();
-    let done = crate::util::locked(&lock, || load_locked(anchor, file));
+    let done = crate::util::locked(&lock, || {
+        first();
+        load_locked(anchor, file)
+    });
     done.unwrap_or_else(|error| {
         log::warn!("could not take the approvals lock: {error}");
         unverified(Why::Unreadable, None, None)

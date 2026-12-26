@@ -346,3 +346,70 @@ fn a_flush_sent_after_a_library_save_waits_for_it() {
             .any(|event| matches!(event, Event::Stored(StoredEvent::LibraryChanged { .. })))
     );
 }
+
+/// Another window writes connections and record together, over and over: a
+/// read has both of one write.
+#[test]
+fn connections_and_record_are_read_as_one_write_left_them() {
+    use crate::approvals::store::MemoryAnchor;
+    use crate::connections::SavedConnections;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, file) = (
+        dir.path().join("approvals.json"),
+        dir.path().join("connections.toml"),
+    );
+    let anchor = MemoryAnchor::default();
+    let write = |on: bool| {
+        let mut anchor = anchor.clone();
+        let mut record = store::DiskRecord { path: path.clone() };
+        let loaded = store::load(&mut anchor, &mut record);
+        let connections = SavedConnections {
+            connections: vec![crate::backend::over::tests::shop(&on.to_string())],
+            last_used: Default::default(),
+        };
+        let approved = store::approve_after(
+            &mut || connections.save(&file).unwrap(),
+            &mut anchor,
+            &mut record,
+            &loaded.base,
+            loaded.seen.as_ref(),
+            &[Edit::Server(on)],
+            1,
+        );
+        assert!(approved.lasted, "{:?}", approved.failure);
+    };
+    write(true);
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut on = true;
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                on = !on;
+                write(on);
+            }
+        });
+        let read = || {
+            let command = StoredCommand::ReadShared {
+                asked: 1,
+                state: dir.path().to_path_buf(),
+                path: path.clone(),
+                connections: file.clone(),
+                settings: dir.path().join("settings.toml"),
+            };
+            match super::answer(command, &mut anchor.clone()) {
+                StoredEvent::Shared {
+                    connections,
+                    loaded,
+                    ..
+                } => (
+                    connections.unwrap()[0].name.clone(),
+                    loaded.record.unwrap().server.to_string(),
+                ),
+                other => panic!("{other:?}"),
+            }
+        };
+        let read: Vec<_> = (0..300).map(|_| read()).collect();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(read.iter().all(|(files, record)| files == record));
+    });
+}
