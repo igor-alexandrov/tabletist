@@ -128,9 +128,9 @@ impl Hub {
     /// The server from now on, or none. What the one before said late is
     /// heard no more.
     pub fn serves(&self, server: Option<Service<AppGateway>>) {
-        let open = server.as_ref().map(Service::open_sessions);
-        self.held().server = server;
-        self.tell(AgentsEvent::Sessions(open.unwrap_or_default()));
+        let mut held = self.held();
+        held.server = server;
+        held.sessions_changed();
     }
 
     /// How the service is now, said where it differs from the last time in
@@ -300,6 +300,14 @@ impl Hub {
 }
 
 impl Held {
+    /// The sessions the server has, read while nobody else can say others.
+    fn sessions_changed(&mut self) {
+        let open = self.server.as_ref().map(Service::open_sessions);
+        self.sessions = open.unwrap_or_default();
+        let sessions = self.sessions.iter().cloned().map(SessionLine).collect();
+        self.say(Change::Sessions { sessions });
+    }
+
     fn say(&mut self, change: Change) {
         self.seq += 1;
         let change = Arc::new(change);
@@ -322,13 +330,10 @@ impl Tell for Hub {
     fn tell(&self, event: AgentsEvent) {
         let mut held = self.held();
         match event {
+            // As they are now, and not as they were when this was sent: it
+            // may be from before the server was taken, or of the one before.
             AgentsEvent::Sessions(open) if held.server.is_none() && !open.is_empty() => {}
-            AgentsEvent::Sessions(open) => {
-                held.sessions.clone_from(&open);
-                held.say(Change::Sessions {
-                    sessions: open.into_iter().map(SessionLine).collect(),
-                });
-            }
+            AgentsEvent::Sessions(_) => held.sessions_changed(),
             AgentsEvent::Called(call) => {
                 let by = held.links.keys().next().copied();
                 held.say(Change::Called {
