@@ -131,21 +131,27 @@ impl CallSeal {
     /// that it has none; what it has that is no key is left alone. `None`
     /// where the keyring refuses, is locked or does not answer: it is read
     /// quietly, since nobody at the screen asked.
+    ///
+    /// [`KEY_TIME`] ends the wait and not the keyring's work: a key asked
+    /// to be written may be written after the call it was for went
+    /// unsealed. Nothing is kept here of that. The keyring does its jobs in
+    /// order, so the next call's read comes after the write and finds that
+    /// key, and no second one is made.
     async fn keys(&self, make: bool) -> Option<Arc<Keys>> {
         let reading = async {
             let mut kept = self.keys.lock().await;
             if let Some(keys) = &*kept {
                 return Some(Arc::clone(keys));
             }
-            let read = async || self.keyring.read_quietly(&self.account).wait().await;
-            let secret = match read().await.ok()? {
+            let read = self.keyring.read_quietly(&self.account).wait();
+            let secret = match read.await.ok()? {
                 Some(secret) => secret,
                 None if make => {
                     let made = SecretString(crate::endpoint::new_key());
-                    self.keyring.write(&self.account, made).wait().await.ok()?;
-                    // As the keyring has it: what another start wrote in
-                    // the meantime is the key.
-                    read().await.ok()??
+                    // As the keyring has it: what came to be there in the
+                    // meantime is the key, and is not written over.
+                    let held = self.keyring.read_quietly_or_write(&self.account, made);
+                    held.wait().await.ok()??
                 }
                 None => return None,
             };
@@ -693,6 +699,79 @@ mod tests {
             Some(NotOpened::NoKey)
         );
         assert_eq!(empty.read(&account).wait().await.unwrap(), None);
+    }
+
+    /// A keyring that takes until it is let go on to write.
+    struct Late {
+        held: Option<String>,
+        go_on: std::sync::mpsc::Receiver<()>,
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl SecretStore for Late {
+        fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+            Ok(self.held.clone())
+        }
+        fn write(&mut self, _: &str, secret: &str) -> Result<(), SecretError> {
+            self.go_on.recv().unwrap();
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            self.held = Some(secret.to_owned());
+            Ok(())
+        }
+        fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+            panic!("nothing is deleted");
+        }
+    }
+
+    /// The call does not wait for a write that takes long, and the next one
+    /// seals with the key that write left, though it asked before it was
+    /// done.
+    #[tokio::test]
+    async fn a_key_written_late_is_the_next_calls_key() {
+        let (go_on, waits) = std::sync::mpsc::channel();
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let keyring = Keyring::start(Late {
+            held: None,
+            go_on: waits,
+            writes: Arc::clone(&writes),
+        });
+        let late = seal(&keyring, false);
+        let (entry, pins) = call(false);
+        let bounded = tokio::time::timeout(KEY_TIME * 3, late.sealed(&entry, &pins));
+        let unsealed = bounded.await.expect("the call waits for the keyring");
+        assert_eq!(unsealed.err(), Some(Withheld::NoKey));
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        let (next, ()) = tokio::join!(sealed(&late, false), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            go_on.send(()).unwrap();
+        });
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        // The key is the keyring's: another start opens the call with it.
+        assert!(seal(&keyring, false).open(&next).await.is_ok());
+    }
+
+    /// A keyring that is given a key by another between two of our jobs.
+    struct Raced(Option<String>);
+
+    impl SecretStore for Raced {
+        fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+            let held = self.0.clone();
+            self.0.get_or_insert("0a".repeat(32));
+            Ok(held)
+        }
+        fn write(&mut self, _: &str, _: &str) -> Result<(), SecretError> {
+            panic!("the other's key is written over");
+        }
+        fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+            panic!("nothing is deleted");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_that_came_first_is_not_written_over() {
+        let keyring = Keyring::start(Raced(None));
+        let entry = sealed(&seal(&keyring, false), false).await;
+        assert!(seal(&keyring, false).open(&entry).await.is_ok());
     }
 
     #[tokio::test]
