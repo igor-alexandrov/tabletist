@@ -265,6 +265,15 @@ fn no_cli_package_installs_the_apps_commands() {
         .collect();
     assert_eq!(installed, ["\"tabletist-cli\""]);
     assert!(formula.starts_with("class TabletistCli < Formula"));
+    // What `brew style`, which the packaging job runs, asks of both.
+    assert!(formula.contains("  livecheck do\n    url :stable\n"));
+    let said = formula
+        .lines()
+        .find_map(|line| line.strip_prefix("  desc \""))
+        .unwrap()
+        .trim_end_matches('"');
+    assert!(!said.to_lowercase().contains("command line"), "{said}");
+    assert!(said.len() <= 80, "{said}");
 
     let manifest = include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.installer.yaml.in");
     let values = |key: &str| -> Vec<&str> {
