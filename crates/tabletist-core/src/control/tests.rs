@@ -5,7 +5,7 @@ use super::*;
 struct Played {
     dir: tempfile::TempDir,
     asked: Arc<std::sync::Mutex<Vec<Ask>>>,
-    _listening: Listening,
+    listening: Listening,
 }
 
 fn status() -> Status {
@@ -43,7 +43,7 @@ fn play() -> Played {
     Played {
         dir,
         asked,
-        _listening: listening,
+        listening,
     }
 }
 
@@ -55,7 +55,9 @@ impl Played {
     /// Says `line` in place of the caller's second one, its proof made with
     /// `key` where it has `PROOF` in it, and reads the answer.
     async fn say(&self, line_of: &str, key: Option<&str>) -> serde_json::Value {
-        let mut stream = reach::connect(self.dir.path(), &NAMES).await.unwrap();
+        let mut stream = reach::connect_in_turn(self.dir.path(), &NAMES)
+            .await
+            .unwrap();
         let hello = Hello {
             version: "0".into(),
             protocol: PROTOCOL,
@@ -170,18 +172,45 @@ async fn a_line_too_long_is_refused_and_the_next_question_answered() {
 async fn silent_connections_do_not_keep_a_question_out_for_long() {
     let service = play();
     let mut silent = Vec::new();
-    for _ in 0..MAX_CONNECTIONS {
-        silent.push(reach::connect(service.dir.path(), &NAMES).await.unwrap());
+    let places = Arc::clone(&service.listening.places);
+    for taken in 1..=MAX_CONNECTIONS {
+        // The clock stands still, and what the system does takes real time:
+        // a sleep here would let the first ones' time pass.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let waits = async || {
+            assert!(std::time::Instant::now() < deadline, "place {taken}");
+            std::thread::sleep(Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        };
+        silent.push(loop {
+            match reach::connect(service.dir.path(), &NAMES).await {
+                Ok(stream) => break stream,
+                // Windows, until the service has its next instance made.
+                Err(error) if cfg!(windows) && error.raw_os_error() == Some(231) => waits().await,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        while places.available_permits() > MAX_CONNECTIONS - taken {
+            waits().await;
+        }
     }
-    // The caller's own time is the same: the second try finds a place.
-    let mut told = Err(Untold::NoAnswer);
+    assert_eq!(places.available_permits(), 0, "every place is taken");
+    // The caller's own time is the same: the second try finds a place. More
+    // ask than Windows has an instance for: none is told that nothing runs.
+    let mut answered = 0;
     for _ in 0..3 {
-        told = ask(service.dir.path(), Ask::Status {}).await;
-        if told.is_ok() {
+        let one = || ask(service.dir.path(), Ask::Status {});
+        for told in <[_; 3]>::from(tokio::join!(one(), one(), one())) {
+            match told {
+                Ok(Told::Status(_)) => answered += 1,
+                other => assert_eq!(other, Err(Untold::NoAnswer)),
+            }
+        }
+        if answered > 0 {
             break;
         }
     }
-    assert!(told.is_ok(), "{told:?}");
+    assert!(answered > 0);
     drop(silent);
 }
 
@@ -228,7 +257,7 @@ async fn files_left_behind_answer_nothing_and_stay() {
         assert!(left.exists());
     }
     // One that ended in order leaves none.
-    drop(service._listening);
+    drop(service.listening);
     assert!(!at.join(NAMES.key).exists());
     assert!(!at.join(NAMES.socket).exists());
     assert!(!at.join(NAMES.pipe).exists());

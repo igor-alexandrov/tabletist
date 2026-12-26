@@ -230,7 +230,8 @@ async fn ask_as(dir: &Path, ask: Ask, protocol: u32) -> Result<Told, Untold> {
 }
 
 async fn asking(dir: &Path, ask: Ask, protocol: u32) -> Result<Told, Untold> {
-    let mut stream = reach::connect(dir, &NAMES)
+    // One whose places are all taken is there: waited for within the time.
+    let mut stream = reach::connect_in_turn(dir, &NAMES)
         .await
         .map_err(|_| Untold::NotRunning)?;
     let version = env!("CARGO_PKG_VERSION");
