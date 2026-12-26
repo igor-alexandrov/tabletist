@@ -316,7 +316,8 @@ impl App {
         // Without a keyring what this session kept is in memory, and stays.
         if !(state.session_only && !first) {
             let read = loaded.record.unwrap_or(loaded.base);
-            state.record = read.lowered(&state.withdrawn);
+            let unwritten = self.beside.unwritten();
+            state.record = read.lowered(&state.withdrawn).lowered_by(&unwritten);
         }
         let verified = self.approvals.why.is_none() && !self.approvals.session_only;
         self.mirror_record(verified);
@@ -501,6 +502,7 @@ impl App {
     /// `budget`. What the person kept just before quitting then lasts.
     pub(crate) fn flush_at_exit(&mut self, budget: std::time::Duration) {
         let deadline = std::time::Instant::now() + budget;
+        self.retry_now();
         loop {
             self.settle();
             self.backend

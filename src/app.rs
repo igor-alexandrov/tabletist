@@ -10687,6 +10687,9 @@ impl App {
         if let Some(wait) = self.tick_updates() {
             ctx.request_repaint_after(wait);
         }
+        if let Some(wait) = self.retries_in() {
+            ctx.request_repaint_after(wait);
+        }
         // A window that is hidden as the person stops typing too.
         if let Some(wait) = self.tick_scripts(std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
