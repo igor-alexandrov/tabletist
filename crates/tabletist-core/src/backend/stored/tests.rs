@@ -117,7 +117,10 @@ fn files_are_written_before_the_approval_that_they_ask_for() {
         draft: None,
         files: vec![(
             settings.clone(),
-            crate::backend::StateFile::Settings(text.into()),
+            crate::backend::StateFile::Settings {
+                base: String::new(),
+                text: text.into(),
+            },
         )],
     };
     let seen = store::load(

@@ -58,20 +58,26 @@ fn tell(app: &mut App, event: AgentsEvent) {
 }
 
 /// A frame's end, as the window has it; and what a real backend would have
-/// saved by the next.
+/// saved by the next, each save once.
 fn frame(app: &mut App) {
+    let before = app.backend.sent.len();
     app.settle();
-    for command in std::mem::take(&mut app.backend.sent) {
-        if let Command::Save { path, file } = &command {
+    save_since(app, before);
+}
+
+/// Writes the files that were sent after the first `before` commands. The
+/// ones an action sent itself, with no service, were written with it.
+fn save_since(app: &App, before: usize) {
+    for command in &app.backend.sent[before..] {
+        if let Command::Save { path, file } = command {
             match file {
-                StateFile::Settings(_)
+                StateFile::Settings { .. }
                 | StateFile::SettingsOver { .. }
-                | StateFile::Connections(_)
+                | StateFile::Connections { .. }
                 | StateFile::ConnectionsOver { .. } => file.save(path).unwrap(),
                 _ => {}
             }
         }
-        app.backend.sent.push(command);
     }
 }
 
@@ -482,4 +488,18 @@ fn a_grant_waits_for_what_was_taken_away_before_it() {
         frame(&mut app);
     }
     assert!(standing::granted(&record(&app, &anchor), &id));
+}
+
+/// Each frame saves what it sent, and nothing a frame before it did.
+#[test]
+fn a_frame_saves_each_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = attached(dir.path(), &MemoryAnchor::default());
+    app.change_settings(|settings| settings.page_size = 777);
+    frame(&mut app);
+    let file = app.dirs.settings_file();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("777"));
+    std::fs::write(&file, "").unwrap();
+    frame(&mut app);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
 }

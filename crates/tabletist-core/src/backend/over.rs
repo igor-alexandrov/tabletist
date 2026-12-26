@@ -151,13 +151,23 @@ fn connections(
     let mut gave_way = false;
     let mut now = Vec::new();
     // In the window's order where only it changed the order, else the
-    // file's; what only one of them has comes after.
+    // file's; what only one of them has comes after. The order is that of
+    // the connections all three have: one added or deleted changes none.
     let ids =
         |all: &[SavedConnection]| -> Vec<_> { all.iter().map(|each| each.id.clone()).collect() };
-    let (first, second) = match ids(disk) == ids(base) {
+    let order = |all: &[SavedConnection]| -> Vec<_> {
+        all.iter()
+            .filter(|each| [base, mine, disk].iter().all(|all| of(all, each).is_some()))
+            .map(|each| each.id.clone())
+            .collect()
+    };
+    let (was, wants, holds) = (order(base), order(mine), order(disk));
+    let moved = wants != was;
+    let (first, second) = match ids(disk) == ids(base) || (moved && holds == was) {
         true => (mine, disk),
         false => (disk, mine),
     };
+    gave_way |= moved && holds != was && holds != wants;
     let added = second.iter().filter(|each| of(first, each).is_none());
     for each in first.iter().chain(added) {
         match (of(base, each), of(mine, each), of(disk, each)) {
@@ -168,7 +178,8 @@ fn connections(
             }
             // Deleted by one of them: it stays deleted, whatever the other
             // changed.
-            (Some(_), Some(_), None) | (Some(_), None, Some(_)) => {}
+            (Some(base), Some(mine), None) => gave_way |= mine != base,
+            (Some(_), None, Some(_)) => {}
             (None, Some(mine), Some(disk)) => {
                 gave_way |= mine != disk;
                 now.push(disk);
@@ -238,4 +249,4 @@ fn connection(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
