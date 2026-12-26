@@ -188,7 +188,9 @@ mod said {
                 "{message}"
             );
         }
-        // A service started with no display opens no window.
+        // A service started with no display opens no window. Elsewhere there
+        // is always one, and it would open.
+        #[cfg(target_os = "linux")]
         assert_eq!(
             say(&json!({ "op": "show_desktop" }), &key)["code"],
             "no_display"

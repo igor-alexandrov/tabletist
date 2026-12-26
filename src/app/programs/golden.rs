@@ -37,12 +37,19 @@ fn proposals(operations: Vec<Operation>) -> Proposals {
     }
 }
 
+/// Where a connection's database would be, as this system writes the whole
+/// of a path: an administrator's rule is compared with that.
+fn file(name: &str) -> String {
+    let path = std::path::absolute(format!("/srv/{name}.db")).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
 fn sqlite(name: &str, access: AgentAccess) -> SavedConnection {
     let mut saved = crate::testing::fixture_connection();
     saved.id = id(name);
     saved.name = name.into();
     saved.read_only = Some(false);
-    saved.spec = tabletist_db::ConnectSpec::sqlite(format!("/srv/{name}.db"));
+    saved.spec = tabletist_db::ConnectSpec::sqlite(file(name));
     saved.agents.access = access;
     saved
 }
@@ -323,7 +330,7 @@ const CASES: &[(&str, Change)] = &[
     }),
     ("another target", |app| {
         edit(app, "shop", |shop| {
-            shop.spec = tabletist_db::ConnectSpec::sqlite("/srv/elsewhere.db");
+            shop.spec = tabletist_db::ConnectSpec::sqlite(file("elsewhere"));
         });
     }),
     ("nothing hidden or masked", |app| {
@@ -374,15 +381,17 @@ const CASES: &[(&str, Change)] = &[
         app.managed = managed("version = 1\n[agents]\nallowed = false\n");
     }),
     ("the administrator's ceilings", |app| {
-        app.managed = managed(
+        // Between single quotes, where TOML takes a `\` as it is.
+        let (shop, stock) = (file("shop"), file("stock"));
+        app.managed = managed(&format!(
             "version = 1\n[[rules]]\nname = \"Shop\"\n\
-             match = { driver = \"sqlite\", path = \"/srv/shop.db\" }\n\
+             match = {{ driver = \"sqlite\", path = '{shop}' }}\n\
              access_max = \"published\"\nrows_max = 20\ntimeout_max_secs = 2\n\
              hidden = [\"staff\"]\nmasked = [\"orders.phone\"]\n\
              [[rules]]\nname = \"Stock\"\n\
-             match = { driver = \"sqlite\", path = \"/srv/stock.db\" }\n\
+             match = {{ driver = \"sqlite\", path = '{stock}' }}\n\
              read_only = true\nproposals = false\nrows_max = 7\n",
-        );
+        ));
     }),
     ("the administrator's policy does not read", |app| {
         app.managed = Managed::parse(
