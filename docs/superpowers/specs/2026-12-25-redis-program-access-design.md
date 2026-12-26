@@ -445,11 +445,14 @@ change of grant, target or policy, and turning access off, ends it.
   session of its own. It gives nothing a new listing would not.
 - `--continue` takes no pattern: the first call's holds.
 
-**What a listing promises**, as `SCAN` does: a key that is there from the
-first page to the last is listed at least once. One made or removed
-meanwhile may be missed, or listed after it is gone. A name can come twice
-in different pages, never twice in one. No order, no total, no count of
-names left out.
+**What a listing promises**, as `SCAN` does, once it was followed to
+`complete: true`: a key that is there from the first page to the last is
+listed at least once, if the grant and the pattern allow its name and the
+name is 1,024 bytes or less. A longer name is never listed, only counted in
+`long_names`. A key made or removed meanwhile may be missed, or listed
+after it is gone. A name can come twice in different pages, never twice in
+one. No order, no total, and nothing of names outside the grant or the
+pattern.
 
 ## 9. Grant changes and cancellation
 

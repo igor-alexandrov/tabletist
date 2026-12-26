@@ -404,9 +404,12 @@ was found in that much of it.
 
 `--pattern` takes `*`, `?`, `[a-z]`, `[^a]` and `\` before a character
 that is meant as it is. It narrows your prefixes and never adds to them,
-and a listing keeps the one it began with. Keys come in no order. One
-that is there all along is listed at least once; one written or deleted
-meanwhile may be missed, and one may come on two pages.
+and a listing keeps the one it began with. Keys come in no order. A key
+is listed at least once if your prefixes and the pattern allow it, its
+name is 1,024 bytes or less, it is there all along, and you follow the
+listing until `complete` is `true`. A longer name is never listed, only
+counted in `long_names`. A key written or deleted meanwhile may be missed,
+and one may come on two pages.
 
 A very long name is left out and the listing goes on past it, within
 limits. Tabletist takes at most 32 MiB of one reply from Redis, and all of
