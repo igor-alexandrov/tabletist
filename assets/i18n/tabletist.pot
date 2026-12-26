@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 19:42-0500\n"
+"POT-Creation-Date: 2026-12-26 00:43-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3597,8 +3597,7 @@ msgstr ""
 msgid "{version} available"
 msgstr ""
 
-#: src/app/updates.rs src/ui/agents.rs src/ui/settings/agents.rs
-#: src/ui/settings/terminal.rs
+#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Background service"
 msgstr ""
 
@@ -4016,6 +4015,11 @@ msgstr ""
 
 #: src/ui/agents.rs src/ui/settings/updates.rs
 msgid "Copied the command"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "Background service: {state}. {detail}."
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs

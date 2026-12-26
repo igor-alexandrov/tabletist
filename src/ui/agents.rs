@@ -130,11 +130,12 @@ fn unattached(
                 .inner_margin(Margin::symmetric(16, 8)),
         )
         .show(ui, |ui| {
-            let words = format!(
-                "{}: {}. {}.",
-                gettext(locale, "Background service"),
-                said.state.say(locale),
-                said.detail.say(locale)
+            let words = crate::i18n::fill(
+                &gettext(locale, "Background service: {state}. {detail}."),
+                &[
+                    ("{state}", &said.state.say(locale)),
+                    ("{detail}", &said.detail.say(locale)),
+                ],
             );
             ui.horizontal_wrapped(|ui| {
                 widgets::label(ui, widgets::body(look), &words, palette.warning, look);
