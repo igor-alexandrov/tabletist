@@ -472,14 +472,19 @@ would still grant what was taken away. So a lowering is written to
 
 1. Every load, the desktop's too, takes the denials off the verified record.
 2. They are removed only once an anchored record holds them all, or when the
-   person approves a record that was read with them. An approval made
+   person approves a record that was read with them. Where they cannot be
+   removed and still deny what was approved, the approval did not last, and
+   the person is told so. An approval made
    without having read them fails with `Moved`.
 3. A file of denials that does not read, or is of a newer version, approves
    nothing until the person approves again.
 4. Where the disk takes no new bytes either, the record itself is moved into
    their place, which is the case of 3.
 5. Where even that fails, `Kept::Nowhere` says so: the service serves
-   nothing, says so in status, and tries again while it lives.
+   nothing, says so in status, and tries again while it lives. A window
+   that took something away keeps it off what it shows and serves, tries
+   again every 5 seconds and at the quit, and sends nothing that was given
+   before it.
 
 Without the file, which is every installation until a service lowers
 something, all of this is as before. The file can only deny, so it needs no
@@ -503,7 +508,7 @@ nothing to do with `wire::REVISION`, which stays 4.
 
 ```rust
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Ask { Status, Stop, ShowDesktop }
+enum Ask { Status, Stop { instance }, ShowDesktop }
 
 struct Status {
     instance: String,          // random for each start, no credential
@@ -521,7 +526,11 @@ struct Status {
 enum Told { Status(Status), Stopping { instance, sessions, discarded, executing }, Shown, Refused { code: ControlCode } }
 ```
 
-The codes: `unreadable`, `not_proven`, `stopping`, and of `ShowDesktop`
+A stop names the run it is for, as the status before it said, and any other
+run refuses it with `other_instance`: a service that took the place of the one
+that was meant is never ended by a question that came late.
+
+The codes: `unreadable`, `not_proven`, `stopping`, `other_instance`, and of `ShowDesktop`
 `desktop_unavailable`, `no_display`, `too_many` and `not_shown`. Its answer
 may take 13 seconds more than the others; at most four wait for one window,
 so that status and stop always find a connection free.
