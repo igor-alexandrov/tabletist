@@ -362,6 +362,23 @@ impl Keyring {
         })
     }
 
+    /// [`Self::read_quietly_or_write`], with the write as quiet as the
+    /// read: where one could ask the person, nothing is written.
+    pub fn read_or_write_quietly(
+        &self,
+        account: &str,
+        secret: SecretString,
+    ) -> Pending<Option<String>> {
+        let account = account.to_owned();
+        self.run(move |store| {
+            if let Some(held) = store.read_quietly(&account)? {
+                return Ok(Some(held));
+            }
+            store.write_quietly(&account, &secret.0)?;
+            store.read_quietly(&account)
+        })
+    }
+
     pub fn write(&self, account: &str, secret: SecretString) -> Pending<()> {
         let account = account.to_owned();
         self.run(move |store| store.write(&account, &secret.0))

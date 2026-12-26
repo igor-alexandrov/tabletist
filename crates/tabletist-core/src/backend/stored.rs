@@ -180,6 +180,14 @@ pub fn handle(
         },
         runtime: tokio::runtime::Handle::current(),
     };
+    // What a person was just asked for: a service has the key of the log's
+    // seal from here, and asks for none itself.
+    let keyed = match &command {
+        StoredCommand::ReadApprovals { state, .. } | StoredCommand::Approve { state, .. } => {
+            Some((keyring.clone(), state.clone()))
+        }
+        _ => None,
+    };
     let saves = saves.clone();
     // Their places too: a save sent next is written after them.
     let held = match &command {
@@ -203,8 +211,25 @@ pub fn handle(
                 held.write(&path);
             }
         });
+        if let Some((keyring, state)) = keyed
+            && gives_programs(&event)
+        {
+            super::agents::seal::make_key(&keyring, &state);
+        }
         outbox.emit(super::Event::Stored(event));
     });
+}
+
+/// Whether the record, verified or written just now, lets programs in: only
+/// then has the log calls to seal.
+fn gives_programs(event: &StoredEvent) -> bool {
+    match event {
+        StoredEvent::Approvals { loaded, .. } => {
+            loaded.seen.is_some() && loaded.record.as_ref().is_some_and(|record| record.server)
+        }
+        StoredEvent::Approved { approved, .. } => approved.lasted && approved.in_force.server,
+        _ => false,
+    }
 }
 
 /// Does `command`, the anchor kept in `anchor`. Blocking.

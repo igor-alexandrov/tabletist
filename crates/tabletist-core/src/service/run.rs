@@ -167,7 +167,7 @@ impl Service {
         let log_file = dirs.agents_log_file();
         // Named by the log's folder, as a window's seal is.
         let state = log_file.parent().unwrap_or(&log_file);
-        let sealer = CallSeal::new(keyring.clone(), state, keep_values.clone());
+        let sealer = CallSeal::new(keyring.clone(), state, keep_values.clone()).alone();
         let (gate, keeper) = gate();
         gateway.set_gate(gate);
         let runtime = waits()
