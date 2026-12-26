@@ -692,9 +692,9 @@ tabletist --standalone --profile ci connections
 
 The commands, their options, their formats and their exit codes are the
 [command line's](/command-line/), with four differences:
-connections are the profile's keys, `propose`, `proposal` and `mcp` are
-refused with `not_in_standalone`, so are `--investigation` and
-`--reference`, and each error and note starts with the
+connections are the profile's keys, `propose`, `proposal`, `mcp`, `keys`,
+`inspect` and `ttl` are refused with `not_in_standalone`, so are
+`--investigation` and `--reference`, and each error and note starts with the
 program's own name (`tabletist-cli:`). A refusal is final: a program
 should stop and say so, not try another way in.
 
@@ -826,7 +826,7 @@ be secret, is said without them.
 | Code | Exit | What it means |
 | --- | --- | --- |
 | `invalid_arguments` | 2 | No `--profile`, a name that is not a profile's, or options that do not go together |
-| `not_in_standalone` | 2 | `propose`, `proposal`, `mcp`, `--investigation` or `--reference`: they need the app and a person |
+| `not_in_standalone` | 2 | `propose`, `proposal`, `mcp`, `keys`, `inspect`, `ttl`, `--investigation` or `--reference`: they need the app |
 | `not_supported` | 2 | A system other than Linux, macOS and Windows |
 | `unknown_profile` | 3 | No profile of that name |
 | `profile_untrusted` | 3 | The profile, or a folder on its way, is a link, not an administrator's, writable by another user, on a volume that cannot say so, or spelled otherwise than the system does. On macOS also: this user is a member of `admin`, or may write a folder on the way |
