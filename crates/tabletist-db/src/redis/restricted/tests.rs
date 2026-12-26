@@ -94,7 +94,7 @@ async fn no_other_command_is_written() {
     );
     for literal in [b"".as_slice(), b"ap", b"other:"] {
         assert_eq!(
-            reader.scan(literal, 0, 10).await,
+            reader.scan(literal, None, 0, 10).await,
             Err(ReadError::OutOfScope)
         );
     }
@@ -126,7 +126,7 @@ async fn a_header_that_promises_more_than_comes_reserves_nothing_for_it() {
             let _ = server.read(&mut [0; 512]).await;
         });
         assert_eq!(
-            reader.scan(b"app:", 0, 10).await,
+            reader.scan(b"app:", None, 0, 10).await,
             Err(ReadError::Timeout),
             "{header:?}"
         );
@@ -233,11 +233,14 @@ async fn a_scan_gives_only_names_it_was_asked_for_and_never_guesses_its_end() {
             "*0\r\n",
         ]),
     );
-    let (next, keys) = reader.scan(b"app:", 0, 10).await.unwrap();
+    let Step { next, keys, .. } = reader.scan(b"app:", None, 0, 10).await.unwrap();
     let names: Vec<&[u8]> = keys.iter().map(ScopedKey::bytes).collect();
     assert_eq!((next, names), (17, vec![b"app:1".as_slice(), b"app:"]));
     for _ in 0..3 {
-        assert_eq!(reader.scan(b"app:", 17, 10).await, Err(ReadError::Server));
+        assert_eq!(
+            reader.scan(b"app:", None, 17, 10).await,
+            Err(ReadError::Server)
+        );
     }
 }
 
@@ -248,9 +251,98 @@ async fn a_name_past_what_was_asked_for_is_left_out_though_it_is_authorized() {
         server,
         replies(&["*2\r\n$1\r\n0\r\n*2\r\n$5\r\napp:2\r\n$6\r\napp:12\r\n"]),
     );
-    let (_, keys) = reader.scan(b"app:1", 0, 10).await.unwrap();
+    let Step { keys, .. } = reader.scan(b"app:1", None, 0, 10).await.unwrap();
     let names: Vec<&[u8]> = keys.iter().map(ScopedKey::bytes).collect();
     assert_eq!(names, [b"app:12"]);
+}
+
+/// A step's reply that begins with these headers, then a name of
+/// `REPLY_LIMIT` twice over.
+fn long_name(before: &str, start: &str) -> Vec<u8> {
+    let length = 2 * REPLY_LIMIT;
+    let mut reply = format!("{before}${length}\r\n{start}").into_bytes();
+    reply.resize(reply.len() + length - start.len(), b'k');
+    reply
+}
+
+#[tokio::test]
+async fn names_too_long_are_read_past_and_only_authorized_ones_are_counted() {
+    let pattern = Pattern::parse(b"app:*").unwrap();
+    // A server that ignores MATCH: one of them is under no prefix.
+    let mut said = long_name("*2\r\n$2\r\n17\r\n*4\r\n$5\r\napp:1\r\n", "secret:");
+    said.extend(long_name("\r\n", "app:"));
+    said.extend(b"\r\n$5\r\napp:2\r\n");
+    let (mut reader, server) = reader().await;
+    let _sent = answer(server, vec![said, b":-1\r\n".to_vec()]);
+    let step = reader.scan(b"app:", Some(&pattern), 0, 10).await.unwrap();
+    let names: Vec<&[u8]> = step.keys.iter().map(ScopedKey::bytes).collect();
+    assert_eq!(names, [b"app:1", b"app:2"]);
+    assert_eq!((step.next, step.long), (17, 1));
+    assert_eq!(step.passed, 4 * REPLY_LIMIT);
+    // The next reply is read as itself.
+    assert_eq!(reader.ttl(&key()).await, Ok(Ttl::Persistent));
+}
+
+#[tokio::test]
+async fn a_reply_with_a_long_name_that_is_not_right_gives_nothing() {
+    let begins = "*2\r\n$1\r\n0\r\n*2\r\n";
+    for (end, error) in [
+        // It does not end where it said.
+        ("kk$5\r\napp:1\r\n", ReadError::Lost),
+        // A null of the server's own is no name that was read past.
+        ("\r\n_\r\n", ReadError::Server),
+        ("\r\n$-1\r\n", ReadError::Server),
+        ("\r\n:1\r\n", ReadError::Server),
+        // Another that cannot be read to its end.
+        ("\r\n$536870912\r\n", ReadError::Lost),
+    ] {
+        let mut said = long_name(begins, "app:");
+        said.extend(end.as_bytes());
+        let (mut reader, server) = reader().await;
+        let _sent = answer(server, vec![said]);
+        // Too large is asked again, on a connection a test has none of.
+        assert_eq!(
+            reader.scan(b"app:", None, 0, 10).await,
+            Err(error),
+            "{end:?}"
+        );
+    }
+    let (mut reader, server) = reader().await;
+    let _sent = answer(server, replies(&["*2\r\n$1\r\n0\r\n*1\r\n$536870912\r\n"]));
+    assert_eq!(
+        reader.scan(b"app:", None, 0, 1).await,
+        Err(ReadError::ReplyTooLarge)
+    );
+    assert!(!reader.usable());
+}
+
+#[tokio::test]
+async fn a_scan_that_ends_within_a_long_name_closes_its_connection() {
+    for dropped in [true, false] {
+        let (mut reader, mut server) = reader().await;
+        let mut part = vec![0; 512];
+        let begun = long_name("*2\r\n$1\r\n0\r\n*1\r\n", "app:");
+        let begun = &begun[..REPLY_LIMIT];
+        if dropped {
+            tokio::select! {
+                _ = reader.scan(b"app:", None, 0, 10) => panic!("it did not end"),
+                () = async {
+                    assert!(server.read(&mut part).await.unwrap() > 0);
+                    server.write_all(begun).await.unwrap();
+                } => {}
+            }
+        } else {
+            reader.by(Instant::now() + Duration::from_millis(200));
+            let (read, ()) = tokio::join!(reader.scan(b"app:", None, 0, 10), async {
+                assert!(server.read(&mut part).await.unwrap() > 0);
+                let _ = server.write_all(begun).await;
+            });
+            assert_eq!(read, Err(ReadError::Timeout));
+        }
+        let end = tokio::time::timeout(Duration::from_secs(5), server.read(&mut part)).await;
+        assert_eq!(end.unwrap().unwrap(), 0);
+        assert!(!reader.usable());
+    }
 }
 
 #[tokio::test]

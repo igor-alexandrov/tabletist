@@ -400,13 +400,18 @@ was found in that much of it.
 | `complete` | Whether the listing is done |
 | `stopped` | Why the page ended: `page` (full), `work` or `time` |
 | `continuation` | What gives the next page. It works once, for 5 minutes, and ends when what programs may read changes |
-| `long_names` | How many keys were left out because their names are over 1,024 bytes |
+| `long_names` | How many keys were left out because their names are over 1,024 bytes. Only names your prefixes and the pattern allow are counted |
 
 `--pattern` takes `*`, `?`, `[a-z]`, `[^a]` and `\` before a character
 that is meant as it is. It narrows your prefixes and never adds to them,
 and a listing keeps the one it began with. Keys come in no order. One
 that is there all along is listed at least once; one written or deleted
 meanwhile may be missed, and one may come on two pages.
+
+A very long name does not stop a listing: it is read past, up to 32 MB of
+names at a time, and the page then ends with `work`. A key whose name alone
+is longer than that ends the listing with `reply_too_large`. A pattern that
+begins differently from that key's name lists the others.
 
 ### One key
 

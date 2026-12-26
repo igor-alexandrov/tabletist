@@ -9,7 +9,8 @@
 //! - A key goes to the server only as a [`ScopedKey`], checked again
 //!   against the scope in force. `SCAN` obeys no key pattern of the user's
 //!   rights, so every name it gives is checked before it leaves this file.
-//! - A reply is bounded before it is decoded (`capped.rs`).
+//! - A reply is bounded before it is decoded (`capped.rs`). A name of a
+//!   scan that is too long is read past and never kept (`sieve.rs`).
 //! - A command in flight owns its connection. One that is dropped, runs
 //!   out of time or loses its server takes the connection with it, so no
 //!   late reply is ever read as another's.
@@ -24,7 +25,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
 
 use super::capped::{Budget, Capped};
-use super::scope::{Scope, ScopedKey, escape};
+use super::scope::{Pattern, Scope, ScopedKey, escape};
+use super::sieve::{NAME_LIMIT, Passed, Sieve, Tally, WIRE_LIMIT};
 use super::{CONNECT_TIMEOUT, KeyType, code, command, reply, tcp, tls_config};
 use crate::{ConnectSpec, Driver, HostKeys, Secrets, ssh};
 
@@ -42,8 +44,31 @@ pub const MAX_COUNT: u32 = 1000;
 pub const MAX_ELEMENTS: u32 = 1000;
 pub const MAX_BYTES: u32 = 512 * 1024;
 
+/// The longest name of a key that is given or asked for.
+pub const MAX_KEY_BYTES: usize = NAME_LIMIT;
+
+/// The most bytes of one reply to a scan, those that are read past among
+/// them. One listing reads past no more than that before it is continued.
+pub const MAX_SCAN_BYTES: usize = WIRE_LIMIT;
+
 /// The longest name of a type that is given: a module's has 9 characters.
 const MAX_TYPE_NAME: usize = 64;
+
+/// One step of a scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// Where the next one begins: 0 at the end.
+    pub next: u64,
+    /// The names that are authorized. There may be none, and more after
+    /// them; and one may come twice.
+    pub keys: Vec<ScopedKey>,
+    /// How many more there were that were asked for, each longer than
+    /// [`MAX_KEY_BYTES`]. No name that is not authorized is counted.
+    pub long: u64,
+    /// The bytes that were read past, whosever they were: a measure of the
+    /// work, never told.
+    pub passed: usize,
+}
 
 /// How long a key has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,14 +231,19 @@ impl Link {
         })
     }
 
-    /// Sends one command, checked, and takes its reply. An `Err` that is
-    /// not the server's own answer leaves the link of no use.
-    async fn send(&mut self, args: &[&[u8]]) -> Result<std::result::Result<Value, ReadError>> {
+    /// Sends one command, checked, and takes its reply, through `sieve`
+    /// where there is one. An `Err` that is not the server's own answer
+    /// leaves the link of no use.
+    async fn send(
+        &mut self,
+        args: &[&[u8]],
+        sieve: Option<Sieve>,
+    ) -> Result<std::result::Result<Value, ReadError>> {
         let (cmd, _) = command(args)
             .ok()
             .filter(|(_, name)| PROGRAM_READS.contains(name))
             .ok_or(ReadError::Refused)?;
-        self.budget.begin();
+        self.budget.begin(sieve);
         let answered = self.conn.send_packed_command(&cmd).await;
         self.budget.end();
         let answered = answered.map_err(super::error).and_then(reply);
@@ -334,8 +364,12 @@ impl Reader {
     /// Sends one command. The link is this call's own until the reply is
     /// in: dropped before that, or past the deadline, it is closed.
     async fn send(&mut self, args: &[&[u8]]) -> Result<Value> {
+        self.send_through(args, None).await
+    }
+
+    async fn send_through(&mut self, args: &[&[u8]], sieve: Option<Sieve>) -> Result<Value> {
         let mut link = self.link.take().ok_or(ReadError::Lost)?;
-        match tokio::time::timeout_at(self.deadline, link.send(args)).await {
+        match tokio::time::timeout_at(self.deadline, link.send(args, sieve)).await {
             Err(_) => Err(ReadError::Timeout),
             Ok(Err(ReadError::Refused)) => {
                 self.link = Some(link);
@@ -359,51 +393,79 @@ impl Reader {
     }
 
     /// One step of a scan from `cursor` (0 to begin) for names that begin
-    /// with `literal`, itself in the scope: the next cursor, 0 at the end,
-    /// and the names that are authorized. There may be none, and more after
-    /// them; and one may come twice. A step whose reply is too large is
-    /// asked once more for as little as the server gives.
+    /// with `literal`, itself in the scope. `pattern` is never sent, and
+    /// decides only which of the names that are too long are counted.
+    ///
+    /// A step whose reply is too large is asked once more for as little as
+    /// the server gives. One that is too large even so is an error: a
+    /// cursor past names that were not read is never given.
     pub async fn scan(
         &mut self,
         literal: &[u8],
+        pattern: Option<&Pattern>,
         cursor: u64,
         count: u32,
-    ) -> Result<(u64, Vec<ScopedKey>)> {
+    ) -> Result<Step> {
         if !self.scope.prefixes().admits(literal) {
             return Err(ReadError::OutOfScope);
         }
-        let mut pattern = escape(literal);
-        pattern.push(b'*');
-        let cursor = cursor.to_string();
         let count = count.clamp(1, MAX_COUNT);
-        let mut answered = self.scan_step(&cursor, &pattern, count).await;
+        let (mut answered, mut passed) = self.scan_step(cursor, literal, pattern, count).await;
+        let mut before = 0;
         if matches!(answered, Err(ReadError::ReplyTooLarge)) && count > 1 {
             self.reopen().await?;
-            answered = self.scan_step(&cursor, &pattern, 1).await;
+            // Its names come again: only the work of it counts.
+            before = passed.bytes;
+            (answered, passed) = self.scan_step(cursor, literal, pattern, 1).await;
         }
         let (next, names) = cursor_and(answered?)?;
         let mut keys = Vec::new();
+        let mut nulls = 0;
         for name in list(names)? {
+            if matches!(name, Value::Nil) {
+                nulls += 1;
+                continue;
+            }
             let name = bulk(name)?;
             // The server's own matching is not relied on.
             if name.starts_with(literal) {
                 keys.extend(self.scope.admit(name));
             }
         }
-        Ok((next, keys))
+        // Each stands for a name that was read past, or is the server's own.
+        if nulls != passed.names {
+            return Err(ReadError::Server);
+        }
+        Ok(Step {
+            next,
+            keys,
+            long: passed.asked,
+            passed: before + passed.bytes,
+        })
     }
 
-    async fn scan_step(&mut self, cursor: &str, pattern: &[u8], count: u32) -> Result<Value> {
-        let count = count.to_string();
-        self.send(&[
+    async fn scan_step(
+        &mut self,
+        cursor: u64,
+        literal: &[u8],
+        pattern: Option<&Pattern>,
+        count: u32,
+    ) -> (Result<Value>, Passed) {
+        let mut matched = escape(literal);
+        matched.push(b'*');
+        let (cursor, count) = (cursor.to_string(), count.to_string());
+        let tally = Tally::default();
+        let sieve = Sieve::new(literal, pattern, tally.clone());
+        let args: [&[u8]; 6] = [
             b"SCAN",
             cursor.as_bytes(),
             b"MATCH",
-            pattern,
+            &matched,
             b"COUNT",
             count.as_bytes(),
-        ])
-        .await
+        ];
+        let answered = self.send_through(&args, Some(sieve)).await;
+        (answered, tally.get())
     }
 
     /// How long `key` has.
@@ -647,11 +709,14 @@ impl Opening {
             let user = if user.is_empty() { "default" } else { user };
             hello.extend([b"AUTH".as_slice(), user.as_bytes(), password.as_bytes()]);
         }
-        let said = link.send(&hello).await?.map_err(|error| match error {
-            // No `HELLO`, or no RESP3.
-            ReadError::Server => ReadError::NotSupported,
-            error => error,
-        })?;
+        let said = link
+            .send(&hello, None)
+            .await?
+            .map_err(|error| match error {
+                // No `HELLO`, or no RESP3.
+                ReadError::Server => ReadError::NotSupported,
+                error => error,
+            })?;
         let Value::Map(said) = said else {
             return Err(ReadError::NotSupported);
         };
@@ -664,7 +729,7 @@ impl Opening {
         }
         if database != 0 {
             let database = database.to_string();
-            link.send(&[b"SELECT", database.as_bytes()]).await??;
+            link.send(&[b"SELECT", database.as_bytes()], None).await??;
         }
         Ok(link)
     }

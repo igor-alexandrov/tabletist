@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tabletist_db::redis::KeyType;
 use tabletist_db::redis::bytes::KeyBytes;
 use tabletist_db::redis::restricted::{
-    Bounds, Content, Cut, Inspected, Omitted, ReadError, Reader, Ttl,
+    Bounds, Content, Cut, Inspected, MAX_SCAN_BYTES, Omitted, ReadError, Reader, Step, Ttl,
 };
 use tabletist_db::redis::scope::{Pattern, Prefix, Prefixes, Scope, ScopedKey, scan_literal};
 use tokio::time::Instant;
@@ -27,8 +27,9 @@ use crate::wire::{InspectKeyAsked, KeyTtlAsked, KeysAsked, Response};
 /// The longest name a listing gives: a longer one is counted.
 pub const MAX_NAME_BYTES: usize = 1024;
 
-/// The longest key that is asked for by its name.
-pub const MAX_KEY_BYTES: usize = 16 * 1024;
+/// The longest key that is asked for by its name. The driver gives none
+/// that is longer.
+pub const MAX_KEY_BYTES: usize = tabletist_db::redis::restricted::MAX_KEY_BYTES;
 
 /// How many keys one step of a scan looks at.
 const STEP: u32 = 100;
@@ -115,9 +116,10 @@ pub trait KeyReader: Send {
     fn scan(
         &mut self,
         literal: &[u8],
+        pattern: Option<&Pattern>,
         cursor: u64,
         count: u32,
-    ) -> impl Future<Output = Result<(u64, Vec<ScopedKey>), ReadError>> + Send;
+    ) -> impl Future<Output = Result<Step, ReadError>> + Send;
 
     fn ttl(&mut self, key: &ScopedKey) -> impl Future<Output = Result<Ttl, ReadError>> + Send;
 
@@ -132,10 +134,11 @@ impl KeyReader for Reader {
     async fn scan(
         &mut self,
         literal: &[u8],
+        pattern: Option<&Pattern>,
         cursor: u64,
         count: u32,
-    ) -> Result<(u64, Vec<ScopedKey>), ReadError> {
-        Reader::scan(self, literal, cursor, count).await
+    ) -> Result<Step, ReadError> {
+        Reader::scan(self, literal, pattern, cursor, count).await
     }
 
     async fn ttl(&mut self, key: &ScopedKey) -> Result<Ttl, ReadError> {
@@ -241,6 +244,8 @@ pub async fn page<R: KeyReader>(
     let mut given: HashSet<Vec<u8>> = HashSet::new();
     let mut room = MAX_ANSWER_BYTES - AROUND;
     let mut steps = 0;
+    // The bytes of names too long to read that were read past.
+    let mut passed = 0;
     loop {
         while let Some(key) = listing.carried.pop_front() {
             if given.contains(key.bytes()) {
@@ -263,7 +268,7 @@ pub async fn page<R: KeyReader>(
         };
         page.stopped = if page.keys.len() >= bounds.keys as usize {
             Some(Stopped::Page)
-        } else if steps >= bounds.steps.max(1) {
+        } else if steps >= bounds.steps.max(1) || passed >= MAX_SCAN_BYTES {
             Some(Stopped::Work)
         } else if steps > 0 && Instant::now() >= bounds.until {
             Some(Stopped::Time)
@@ -273,9 +278,13 @@ pub async fn page<R: KeyReader>(
         if page.stopped.is_some() {
             return Ok(page);
         }
-        let (next, names) = reader.scan(&literal, listing.cursor, STEP).await?;
+        let step = reader
+            .scan(&literal, listing.pattern.as_ref(), listing.cursor, STEP)
+            .await?;
         steps += 1;
-        for key in names {
+        passed += step.passed;
+        page.long_names += step.long;
+        for key in step.keys {
             let name = key.bytes();
             let asked = scope.prefixes().admits(name)
                 && name.starts_with(&literal)
@@ -291,7 +300,7 @@ pub async fn page<R: KeyReader>(
                 false => listing.carried.push_back(key),
             }
         }
-        match next {
+        match step.next {
             0 => listing.next_prefix(),
             next => listing.cursor = next,
         }
@@ -861,7 +870,7 @@ pub fn failed(error: ReadError, name: &str) -> Refused {
         ),
         ReadError::ReplyTooLarge => Refused::new(
             code::REPLY_TOO_LARGE,
-            "The Redis server's reply is larger than Tabletist reads for a program, 1 MB.",
+            "The Redis server's reply is larger than Tabletist reads for a program.",
         ),
         ReadError::Timeout => {
             Refused::new(code::TIMEOUT, "The Redis server did not answer in time.")

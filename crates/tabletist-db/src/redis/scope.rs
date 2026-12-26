@@ -373,6 +373,118 @@ impl Pattern {
         }
         self.0[part..].iter().all(|part| *part == Part::Run)
     }
+
+    /// The same for a name that comes in parts, none of which is kept.
+    pub(super) fn matcher(&self) -> Matcher {
+        let mut runs = Places::default();
+        let mut takes = vec![Places::default(); 256];
+        for (at, part) in self.0.iter().enumerate() {
+            match part {
+                Part::Run => runs.add(at),
+                Part::Byte(byte) => takes[usize::from(*byte)].add(at),
+                Part::Any => takes.iter_mut().for_each(|places| places.add(at)),
+                Part::Class { not, ranges } => {
+                    for (byte, places) in (0..=u8::MAX).zip(&mut takes) {
+                        let within = ranges
+                            .iter()
+                            .any(|(from, to)| (*from..=*to).contains(&byte));
+                        if within != *not {
+                            places.add(at);
+                        }
+                    }
+                }
+            }
+        }
+        let mut matcher = Matcher {
+            takes,
+            runs,
+            end: self.0.len(),
+            ends_in_run: self.0.last() == Some(&Part::Run),
+            at: Places::default(),
+        };
+        matcher.restart();
+        matcher
+    }
+}
+
+/// Places in a pattern, its end among them: a bit for each.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Places([u64; MAX_PATTERN_BYTES / 64 + 1]);
+
+impl Places {
+    fn add(&mut self, at: usize) {
+        self.0[at / 64] |= 1 << (at % 64);
+    }
+
+    fn has(&self, at: usize) -> bool {
+        self.0[at / 64] & (1 << (at % 64)) != 0
+    }
+
+    fn and(mut self, other: &Self) -> Self {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine &= theirs;
+        }
+        self
+    }
+
+    fn or(mut self, other: &Self) -> Self {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine |= theirs;
+        }
+        self
+    }
+
+    /// Each one, a place further.
+    fn next(mut self) -> Self {
+        let mut carried = 0;
+        for bits in &mut self.0 {
+            (*bits, carried) = (*bits << 1 | carried, *bits >> 63);
+        }
+        self
+    }
+}
+
+/// A [`Pattern`] on a name that comes in parts: every place of the pattern
+/// the name so far may be at. Its work for a byte is the same whatever the
+/// pattern and the name are.
+pub(super) struct Matcher {
+    /// By byte, the places that take it and go on.
+    takes: Vec<Places>,
+    /// The places of `*`, which take any byte and stay.
+    runs: Places,
+    end: usize,
+    ends_in_run: bool,
+    at: Places,
+}
+
+impl Matcher {
+    /// For another name, from its first byte.
+    pub fn restart(&mut self) {
+        let mut first = Places::default();
+        first.add(0);
+        self.at = self.past_runs(first);
+    }
+
+    /// `*` may be of nothing. No two come together (`Pattern::parse`).
+    fn past_runs(&self, at: Places) -> Places {
+        at.or(&at.and(&self.runs).next())
+    }
+
+    pub fn feed(&mut self, part: &[u8]) {
+        for byte in part {
+            // Nothing more changes it: it is no match, or at a last `*`.
+            if self.at == Places::default() || (self.ends_in_run && self.matches()) {
+                return;
+            }
+            let went = self.at.and(&self.takes[usize::from(*byte)]).next();
+            self.at = self.past_runs(went.or(&self.at.and(&self.runs)));
+        }
+    }
+
+    /// Whether the name, if that is all of it, matches.
+    pub fn matches(&self) -> bool {
+        self.at.has(self.end)
+    }
 }
 
 /// What `SCAN` is asked of `prefix` for `pattern`: the longer literal of
@@ -460,6 +572,56 @@ mod tests {
                 .all(|p| Pattern::parse(p.as_bytes()).is_none())
         );
     }
+    #[test]
+    fn a_name_in_parts_matches_as_a_whole_one() {
+        // Every pattern of up to four of these, on every name of up to four.
+        let parts = ["a", "b", "?", "*", "[a]", "[^a]", "\\*"];
+        let mut patterns = vec![String::new()];
+        let mut names = vec![Vec::new()];
+        for at in 0..1 + 7 + 49 + 343 {
+            patterns.extend(
+                parts
+                    .iter()
+                    .map(|part| format!("{}{part}", patterns[at]))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for at in 0..1 + 3 + 9 + 27 {
+            for byte in *b"ab*" {
+                names.push([names[at].as_slice(), &[byte]].concat());
+            }
+        }
+        for text in &patterns {
+            let pattern = Pattern::parse(text.as_bytes()).unwrap();
+            let mut matcher = pattern.matcher();
+            for name in &names {
+                matcher.restart();
+                let (one, two) = name.split_at(name.len() / 2);
+                matcher.feed(one);
+                matcher.feed(two);
+                assert_eq!(matcher.matches(), pattern.matches(name), "{text} {name:?}");
+            }
+        }
+        // As long as a pattern may be, over the edges of its bits.
+        for (text, name) in [
+            ("?".repeat(MAX_PATTERN_BYTES), "x".repeat(MAX_PATTERN_BYTES)),
+            ("a*".repeat(256), "ab".repeat(300)),
+            (
+                format!("{}*z", "ab".repeat(255)),
+                format!("{}cz", "ab".repeat(400)),
+            ),
+        ] {
+            let pattern = Pattern::parse(text.as_bytes()).unwrap();
+            for cut in 0..2 {
+                let name = &name.as_bytes()[cut..];
+                let mut matcher = pattern.matcher();
+                name.chunks(7).for_each(|part| matcher.feed(part));
+                assert_eq!(matcher.matches(), pattern.matches(name), "{cut}");
+                assert_eq!(matcher.matches(), cut == 0);
+            }
+        }
+    }
+
     #[test]
     fn a_pattern_never_widens_what_is_scanned() {
         let p = Prefix::new(b"session:".to_vec()).unwrap();

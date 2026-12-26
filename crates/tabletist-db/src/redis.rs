@@ -16,6 +16,7 @@ pub mod bytes;
 mod capped;
 pub mod restricted;
 pub mod scope;
+mod sieve;
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};

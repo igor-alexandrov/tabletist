@@ -10,7 +10,8 @@ use std::time::Duration;
 use tabletist_db::fixtures::redis_server::{TestServer, encode};
 use tabletist_db::redis::KeyType;
 use tabletist_db::redis::restricted::{
-    Bounds, Content, Inspected, Omitted, PROGRAM_READS, Preview, ReadError, Reader, Ttl,
+    Bounds, Content, Inspected, MAX_KEY_BYTES, MAX_SCAN_BYTES, Omitted, PROGRAM_READS, Preview,
+    ReadError, Reader, Ttl,
 };
 use tabletist_db::redis::scope::{Pattern, Prefix, Prefixes, Scope, ScopedKey, scan_literal};
 use tabletist_db::{ConnectSpec, HostKeys, Secrets};
@@ -83,8 +84,9 @@ async fn names(reader: &mut Reader, literal: &[u8]) -> Vec<Vec<u8>> {
     let mut found = std::collections::BTreeSet::new();
     let mut cursor = 0;
     for _ in 0..10_000 {
-        let (next, keys) = reader.scan(literal, cursor, 10).await.unwrap();
-        found.extend(keys.iter().map(|key| key.bytes().to_vec()));
+        let step = reader.scan(literal, None, cursor, 10).await.unwrap();
+        let next = step.next;
+        found.extend(step.keys.iter().map(|key| key.bytes().to_vec()));
         if next == 0 {
             return found.into_iter().collect();
         }
@@ -200,7 +202,7 @@ async fn names_outside_the_scope_never_leave_the_reader() {
         [b"app:1".as_slice(), b"app:12"]
     );
     assert_eq!(
-        reader.scan(b"", 0, 10).await,
+        reader.scan(b"", None, 0, 10).await,
         Err(ReadError::OutOfScope),
         "not the whole database"
     );
@@ -457,10 +459,118 @@ async fn a_step_of_names_too_large_is_asked_for_in_smaller_ones() {
     server.send_all(None, &commands).unwrap();
     least_user(&server, "~app:*");
     let mut reader = open(&server, 0, scope(&[b"app:"])).await.unwrap();
-    let (next, some) = reader.scan(b"app:", 0, 1000).await.unwrap();
-    assert!(next != 0 && !some.is_empty() && some.len() < 1000);
+    let step = reader.scan(b"app:", None, 0, 1000).await.unwrap();
+    assert!(step.next != 0 && !step.keys.is_empty() && step.keys.len() < 1000);
+    assert_eq!((step.long, step.passed), (0, 0));
     assert!(reader.usable());
     assert_eq!(names(&mut reader, b"app:").await.len(), 1500);
+}
+
+/// A name of so many bytes.
+fn long(start: &str, bytes: usize, end: &str) -> Vec<u8> {
+    let mut name = start.as_bytes().to_vec();
+    name.resize(bytes - end.len(), b'k');
+    name.extend(end.as_bytes());
+    name
+}
+
+/// Every name under `app:`, `count` at a time, and how many were too long
+/// of those `pattern` asks for.
+async fn listed(reader: &mut Reader, pattern: Option<&str>, count: u32) -> (Vec<Vec<u8>>, u64) {
+    let pattern = pattern.map(|text| Pattern::parse(text.as_bytes()).unwrap());
+    let (mut found, mut too_long, mut cursor) = (Vec::new(), 0, 0);
+    loop {
+        let step = reader
+            .scan(b"app:", pattern.as_ref(), cursor, count)
+            .await
+            .unwrap();
+        found.extend(step.keys.iter().map(|key| key.bytes().to_vec()));
+        too_long += step.long;
+        cursor = step.next;
+        if cursor == 0 {
+            found.sort();
+            return (found, too_long);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_name_longer_than_a_reply_hides_no_other() {
+    let Some(server) = TestServer::start(&[]) else {
+        return;
+    };
+    const MIB: usize = 1024 * 1024;
+    let mut expected: Vec<Vec<u8>> = (0..300)
+        .map(|at| format!("app:{at:04}").into_bytes())
+        .collect();
+    // The longest that is given.
+    expected.push(long("app:most", MAX_KEY_BYTES, ""));
+    let mut names = expected.clone();
+    names.extend([
+        long("app:over", MAX_KEY_BYTES + 1, ""),
+        long("app:big", 2 * MIB, ":a"),
+        long("app:big", MIB + 1, ":b"),
+        // Not authorized: in no name and no number.
+        long("secret:PRIVATE", 2 * MIB, ":a"),
+        long("App:", 2 * MIB, ":a"),
+    ]);
+    let commands: Vec<_> = names
+        .iter()
+        .map(|name| args(&[b"SET", name, b"x"]))
+        .collect();
+    for reply in server.send_all(None, &commands).unwrap() {
+        reply.unwrap();
+    }
+    least_user(&server, "~app:*");
+    let mut reader = open(&server, 0, scope(&[b"app:"])).await.unwrap();
+    for count in [1, 100] {
+        for (pattern, too_long) in [
+            (None, 3),
+            (Some("app:big*"), 2),
+            (Some("app:*:a"), 1),
+            (Some("app:*:c"), 0),
+        ] {
+            let (found, counted) = listed(&mut reader, pattern, count).await;
+            assert!(found == expected, "{pattern:?} {count}");
+            assert_eq!(counted, too_long, "{pattern:?} {count}");
+        }
+        assert!(reader.usable());
+    }
+}
+
+#[tokio::test]
+async fn a_scan_has_a_hard_limit_and_passes_over_nothing_at_it() {
+    let Some(server) = TestServer::start(&[]) else {
+        return;
+    };
+    // Together more than one reply may have, each alone not.
+    let mut commands = Vec::new();
+    for at in 0..5 {
+        commands.push(args(&[
+            b"SET",
+            &long(&format!("app:{at}"), MAX_SCAN_BYTES / 4, ""),
+            b"x",
+        ]));
+        commands.push(args(&[b"SET", format!("app:{at}").as_bytes(), b"x"]));
+    }
+    for reply in server.send_all(None, &commands).unwrap() {
+        reply.unwrap();
+    }
+    least_user(&server, "~app:*");
+    let mut reader = open(&server, 0, scope(&[b"app:"])).await.unwrap();
+    let (found, too_long) = listed(&mut reader, None, 1000).await;
+    assert_eq!((found.len(), too_long), (5, 5));
+    assert!(reader.usable());
+    // One that is alone: an error, and never a cursor past it.
+    let name = long("app:", MAX_SCAN_BYTES, "");
+    server
+        .send_all(None, &[args(&[b"FLUSHALL"]), args(&[b"SET", &name, b"x"])])
+        .unwrap();
+    assert_eq!(
+        reader.scan(b"app:", None, 0, 100).await,
+        Err(ReadError::ReplyTooLarge)
+    );
+    assert!(!reader.usable());
 }
 
 #[tokio::test]
@@ -479,7 +589,10 @@ async fn what_the_server_refuses_is_said_in_fixed_words() {
     assert!(!format!("{error} {error:?} {reader:?} {key:?}").contains("PRIVATE"));
     assert!(reader.usable(), "a refusal is an answer");
     server.send(&["ACL", "SETUSER", "reader", "-scan"]).unwrap();
-    assert_eq!(reader.scan(b"app:", 0, 10).await, Err(ReadError::Denied));
+    assert_eq!(
+        reader.scan(b"app:", None, 0, 10).await,
+        Err(ReadError::Denied)
+    );
     // Signing in.
     let connect = async |spec: &ConnectSpec, password: &str| {
         let keys = HostKeys::default();

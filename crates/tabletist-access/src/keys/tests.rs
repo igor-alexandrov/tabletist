@@ -22,6 +22,9 @@ struct Keyspace {
     /// The step that fails, by its place.
     fails_at: Option<usize>,
     takes: Duration,
+    /// What each step says it read past: names that were asked for, and
+    /// bytes.
+    past: (u64, usize),
 }
 
 impl Keyspace {
@@ -33,6 +36,7 @@ impl Keyspace {
             careless: false,
             fails_at: None,
             takes: Duration::ZERO,
+            past: (0, 0),
         }
     }
 }
@@ -41,9 +45,10 @@ impl KeyReader for Keyspace {
     async fn scan(
         &mut self,
         literal: &[u8],
+        _: Option<&Pattern>,
         cursor: u64,
         _: u32,
-    ) -> Result<(u64, Vec<ScopedKey>), ReadError> {
+    ) -> Result<Step, ReadError> {
         tokio::time::sleep(self.takes).await;
         let at = self.asked.len();
         self.asked.push((literal.to_vec(), cursor));
@@ -67,7 +72,12 @@ impl KeyReader for Keyspace {
             .filter_map(|name| any.admit(name.clone()))
             .collect();
         let next = if to == self.names.len() { 0 } else { to as u64 };
-        Ok((next, found))
+        Ok(Step {
+            next,
+            keys: found,
+            long: self.past.0,
+            passed: self.past.1,
+        })
     }
 
     async fn ttl(&mut self, _: &ScopedKey) -> Result<Ttl, ReadError> {
@@ -248,6 +258,19 @@ async fn a_long_name_is_counted_and_a_page_fits_an_answer() {
     for page in &pages {
         assert!(serde_json::to_vec(page).unwrap().len() < MAX_ANSWER_BYTES);
     }
+}
+
+#[tokio::test]
+async fn a_page_reads_past_so_much_and_the_next_one_goes_on() {
+    let mut server = Keyspace::of(numbered("session:", 60), 10);
+    // Two steps' are under the limit, three are not.
+    server.past = (2, MAX_SCAN_BYTES / 3 + 1);
+    let pages = all(&mut server, &scope(&["session:"]), bounds(100, 100)).await;
+    let told: Vec<_> = pages
+        .iter()
+        .map(|page| (page.keys.len(), page.stopped, page.long_names))
+        .collect();
+    assert_eq!(told, [(30, Some(Stopped::Work), 6), (30, None, 6)]);
 }
 
 #[tokio::test]

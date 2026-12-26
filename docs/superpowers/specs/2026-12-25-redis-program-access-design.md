@@ -290,8 +290,8 @@ pub struct Reader { /* socket task, budget, scope, tunnel */ }
 
 impl Reader {
     pub async fn connect(spec, secrets, host_keys, scope: Scope) -> Result<Self>;
-    pub async fn scan(&mut self, literal: &[u8], cursor: u64, count: u32)
-        -> Result<(u64, Vec<ScopedKey>)>;
+    pub async fn scan(&mut self, literal: &[u8], pattern: Option<&Pattern>,
+        cursor: u64, count: u32) -> Result<Step>;
     pub async fn ttl(&mut self, key: &ScopedKey) -> Result<Ttl>;
     pub async fn inspect(&mut self, key: &ScopedKey, preview: Option<Bounds>)
         -> Result<Inspected>;
@@ -339,7 +339,7 @@ is never read. Its answer is the type and the expiry.
 decoder. `Capped<S>` wraps the socket (or the TLS stream) and gives the
 `redis` crate no more than the bytes left of the current command's budget:
 
-- 1 MiB for a reply. Reading past it fails the stream, the crate ends the
+- 1 MiB for a reply, as the decoder is given it. Reading past it fails the stream, the crate ends the
   connection, and the call sees `ReplyTooLarge`. Nothing past the limit is
   kept, and nothing of the reply is decoded into an answer.
 - The budget is set again before each command, and only with none in
@@ -356,7 +356,35 @@ After `ReplyTooLarge` the connection is thrown away. An inspection opens a
 new one for `PTTL` within the same call's time and answers with metadata
 and `preview_omitted: "too_large"`. A scan step is asked once more, from
 the same cursor, with `COUNT 1`; where that is too large too, the call is
-refused `reply_too_large`.
+refused `reply_too_large`. The cursor after such a step is never used: it
+would pass over names nobody read.
+
+**A name too long to read.** A key's name can be 512 MB too, and one longer
+than a reply may be must not hide the others. So a `SCAN`'s reply goes
+through a sieve between the socket and the decoder (`sieve.rs`):
+
+- A name over 16 KiB, which no request can ask for by name either, is read
+  past as it comes. None of it is kept, and the decoder is given a null in
+  its place. The cursor and every other name arrive as they were sent.
+- The literal and the caller's pattern are matched on the way, in memory
+  that depends on neither the name nor the pattern. Only a name that both
+  admit is counted in `long_names`. What was read past of other names is
+  told nowhere.
+- 32 MiB of one reply at most are taken from the socket. A name that says it
+  is longer than what is left is not begun. Past that, the reply is too
+  large, as above.
+- A page begins no step after 32 MiB were read past, a failed step's
+  included: it ends with `stopped: "work"` and goes on in the next one. So
+  one call reads past less than 96 MiB.
+- The call's time and its cancellation hold while a name is read past, and
+  close the connection as for any reply.
+- A name that does not end where its length said ends the connection. As
+  many nulls as names that were read past are expected; another number of
+  them, or any other shape, is no answer.
+
+A key whose name alone is longer than 32 MiB therefore still ends a listing
+of its prefix, with `reply_too_large`, and so does a link too slow to read
+past a name within the call's time, with `timeout`.
 
 The reply limit bounds what Tabletist downloads, not what Redis builds
 before it sends. A person who grants `values` on huge collections accepts
@@ -367,7 +395,8 @@ An answer's preview is bounded again in bytes of content (`bytes`) and in
 JSON as written (`MAX_ANSWER_BYTES`, 256 kB). An element cut says its full
 length. A page of names is bounded by `keys` and by the same JSON size;
 what does not fit is carried (§8). A name longer than 1024 bytes is not
-given: the page counts it in `long_names`, authorized names only.
+given: the page counts it in `long_names`, authorized names of the pattern
+only.
 
 Each connection runs one program call at a time. The call's time covers the
 wait for its turn, connecting and reading. A program may ask for less than

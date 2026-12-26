@@ -544,6 +544,11 @@ fn every_key_comes_through_pages_some_of_them_empty() {
         values.extend([format!("session:{at}").into_bytes(), b"x".to_vec()]);
     }
     commands.push(values);
+    // Longer than a reply may be: one that is counted, and one of another's.
+    for start in ["session:", "other:PRIVATE-7f3a"] {
+        let name = [start.as_bytes(), &[b'k'; 2 * 1024 * 1024]].concat();
+        commands.push(args(&[b"SET", &name, b"x"]));
+    }
     let Some(server) = server(&[]) else {
         return;
     };
@@ -555,6 +560,7 @@ fn every_key_comes_through_pages_some_of_them_empty() {
     let mut app = App::start(&server, 0, allowed);
     let mut names = Vec::new();
     let mut empty = 0;
+    let mut too_long = 0;
     let mut token: Option<String> = None;
     let mut turns = 0;
     loop {
@@ -575,6 +581,7 @@ fn every_key_comes_through_pages_some_of_them_empty() {
             assert_eq!(page["stopped"], "work");
             empty += 1;
         }
+        too_long += page["long_names"].as_u64().unwrap();
         names.extend(
             keys.iter()
                 .map(|key| key["key"].as_str().unwrap().to_owned()),
@@ -596,7 +603,7 @@ fn every_key_comes_through_pages_some_of_them_empty() {
     names.sort();
     let before = names.len();
     names.dedup();
-    assert_eq!((before, names.len()), (40, 40));
+    assert_eq!((before, names.len(), too_long), (40, 40, 1));
     assert!(empty > 0, "no page was empty in {turns}");
 
     // The other formats give the keys, and how to go on beside them.
