@@ -461,9 +461,6 @@ impl View<'_> {
             let notice = states::Notice { icon, title, text };
             states::empty(ui, rect, &notice, Vec::new(), look, palette);
         };
-        // Why it cannot be run now is said before what a run came to: a
-        // run that was refused so says the same.
-        let unavailable = self.replay.unavailable();
         match &self.replay.run {
             ReplayRun::Running { started, .. } => {
                 let text = self.say(msgid("Running as programs may read…"));
@@ -502,18 +499,18 @@ impl View<'_> {
                 };
                 notice(ui, Icon::SquareTerminal, &title, &text);
             }
-            ReplayRun::NotRun => match unavailable {
+            ReplayRun::NotRun if self.replay.checking.is_some() => notice(
+                ui,
+                Icon::SquareTerminal,
+                &self.say(msgid("Checking the call…")),
+                "",
+            ),
+            ReplayRun::NotRun => match self.replay.unavailable() {
                 Some(why) => notice(
                     ui,
                     Icon::SquareTerminal,
                     &self.say(msgid("This call cannot be replayed")),
                     &self.say(sentence(why)),
-                ),
-                None if self.replay.checked.is_none() => notice(
-                    ui,
-                    Icon::SquareTerminal,
-                    &self.say(msgid("Checking the call…")),
-                    "",
                 ),
                 None => notice(
                     ui,
@@ -549,13 +546,9 @@ impl View<'_> {
             }
             None => {}
         }
-        // Why it cannot be run again, where a check since said so.
         let mut below = vec![(look.label(&said.join(" · ")), palette.secondary)];
         if !logged {
             below.push((self.say(NOT_LOGGED), palette.warning));
-        }
-        if let Some(why) = self.replay.unavailable() {
-            below.push((self.say(sentence(why)), palette.warning));
         }
         let mut top = rect.top() + 8.0;
         for (text, color) in below {

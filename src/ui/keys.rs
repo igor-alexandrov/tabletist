@@ -3121,8 +3121,14 @@ fn replay_chords(
                     "pgdn" => (page, 0),
                     "home" => (isize::MIN, 0),
                     "end" => (isize::MAX, 0),
-                    // A letter is the letters' to read.
-                    _ => continue,
+                    _ => match to_end(keys) {
+                        Some(Key::ArrowUp) => (isize::MIN, 0),
+                        Some(Key::ArrowDown) => (isize::MAX, 0),
+                        Some(Key::ArrowLeft) => (0, isize::MIN),
+                        Some(Key::ArrowRight) => (0, isize::MAX),
+                        // A letter is the letters' to read.
+                        _ => continue,
+                    },
                 };
                 let count = presses(input, layout, keys).count;
                 actions.extend((0..count).map(|_| Action::MoveReplayCell {

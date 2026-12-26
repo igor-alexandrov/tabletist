@@ -198,6 +198,40 @@ fn another_database_leaves_a_replay_where_it_was() {
     assert!(!cancelled);
 }
 
+/// A published run's check that answers once its values may not be kept,
+/// the first of its tab and a later one: rejected as it is taken, and not
+/// only by what forgets after each event.
+#[test]
+fn a_late_check_gives_no_published_values() {
+    for again in [false, true] {
+        let (mut harness, tab, id) = opened(Look::macos());
+        let call = crate::ui::replay_tests::published(&harness, tab);
+        crate::ui::replay_tests::keeps(&mut harness, true);
+        if again {
+            harness.app.check_replay(tab, id);
+            let call = Some(call.clone());
+            crate::ui::replay_tests::checked(&mut harness, tab, call, None);
+            assert!(replay(&harness, tab).call().is_some());
+        } else {
+            // As a tab that no check has answered yet.
+            let fresh = harness.app.replay_mut(tab, id).unwrap();
+            (fresh.checked, fresh.published) = (None, false);
+        }
+        harness.app.check_replay(tab, id);
+        let asked = replay(&harness, tab).checking.unwrap();
+        crate::ui::replay_tests::keeps(&mut harness, false);
+        let late = Checked {
+            call: Some(Box::new(call)),
+            unavailable: None,
+        };
+        harness.app.replay_checked(asked, late);
+        let replay = replay(&harness, tab);
+        assert!(replay.call().is_none(), "{again}");
+        assert_eq!(replay.unavailable(), Some(Unavailable::ValuesNotAllowed));
+        assert!(replay.published && !replay.runs(), "{again}");
+    }
+}
+
 /// Every script the app had written, as its file has it.
 fn scripts_written(harness: &Harness) -> String {
     let folder = tempfile::tempdir().unwrap();

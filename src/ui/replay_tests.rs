@@ -100,14 +100,14 @@ pub(crate) fn query(harness: &Harness, tab: ConnTabId) -> Replayable {
 }
 
 /// The owner lets the values of published queries be kept, or not.
-fn keeps(harness: &mut Harness, keep: bool) {
+pub(crate) fn keeps(harness: &mut Harness, keep: bool) {
     harness.app.approvals.loaded = true;
     harness.app.settings.mcp_keep_published_values = keep;
     harness.app.approvals.record.keep_values = keep;
     assert_eq!(harness.app.keeps_values(), keep);
 }
 
-fn published(harness: &Harness, tab: ConnTabId) -> Replayable {
+pub(crate) fn published(harness: &Harness, tab: ConnTabId) -> Replayable {
     Replayable {
         what: What::Run {
             name: "books-by-title".into(),
@@ -730,6 +730,86 @@ fn an_answer_shows_masks_and_every_digit() {
         press_run(&mut harness, &look);
         ended(&mut harness, tab, Ok(Answer(rows())), false);
         assert!(harness.has(&not_logged), "{name}");
+    }
+}
+
+/// The arrows with the command key go to the ends of the answer, as they do
+/// in a result's rows.
+#[test]
+fn an_arrow_with_the_command_key_goes_to_the_end_of_the_answer() {
+    for look in [
+        Look::macos(),
+        Look::macos().with_keys(crate::keymap::Layout::Windows),
+    ] {
+        let (mut harness, tab, _) = opened(look);
+        press_run(&mut harness, &look);
+        ended(&mut harness, tab, Ok(Answer(rows())), true);
+        let second = harness.painted_rect("second").unwrap().center();
+        super::tests::click_at(&mut harness, second);
+        for (arrow, at) in [
+            (Key::ArrowRight, (1, 4)),
+            (Key::ArrowDown, (2, 4)),
+            (Key::ArrowLeft, (2, 0)),
+            (Key::ArrowUp, (0, 0)),
+        ] {
+            harness.press(arrow, Modifiers::COMMAND);
+            let cell = replay(&harness, tab).selection.unwrap();
+            assert_eq!((cell.row, cell.col), at, "{}: {arrow:?}", look.name);
+        }
+    }
+}
+
+/// What a run came to is of the check before it: another look, by Check
+/// again or by opening the call once more, lets it go before it answers.
+#[test]
+fn another_check_lets_go_of_what_the_last_run_came_to() {
+    for look in every_look() {
+        let name = look.name;
+        let refused = look.label(
+            &super::replay::sentence(Unavailable::NoLongerAllowed)
+                .say(crate::i18n::Locale::default()),
+        );
+        for reopened in [false, true] {
+            for allowed in [true, false] {
+                // Rows, and then a refusal.
+                for answered in [true, false] {
+                    let (mut harness, tab, id) = opened(look);
+                    press_run(&mut harness, &look);
+                    if answered {
+                        ended(&mut harness, tab, Ok(Answer(rows())), true);
+                        let at = harness.painted_rect(ROW).unwrap().center();
+                        super::tests::click_at(&mut harness, at);
+                        assert!(replay(&harness, tab).selection.is_some());
+                    } else {
+                        let lost = NotReplayed::Unavailable(Unavailable::NoLongerAllowed);
+                        ended(&mut harness, tab, Err(lost), true);
+                        assert!(harness.has(&refused), "{name}");
+                    }
+                    harness.app.apply(if reopened {
+                        Action::ReplayAgentsLogCall { tab, id: 9 }
+                    } else {
+                        Action::CheckReplay { tab, id }
+                    });
+                    harness.settle();
+                    let gone = |harness: &Harness| {
+                        let replay = replay(harness, tab);
+                        assert_eq!(replay.id, id);
+                        assert!(matches!(replay.run, ReplayRun::NotRun), "{name}");
+                        assert!(replay.selection.is_none(), "{name}");
+                        assert!(harness.painted_rect(ROW).is_none(), "{name}");
+                    };
+                    gone(&harness);
+                    let checking = look.label("Checking the call…");
+                    assert!(harness.has(&checking), "{name}");
+                    let call = query(&harness, tab);
+                    let against = (!allowed).then_some(Unavailable::NoLongerAllowed);
+                    checked(&mut harness, tab, Some(call), against);
+                    gone(&harness);
+                    assert_eq!(harness.has(&refused), !allowed, "{name}");
+                    assert_eq!(replay(&harness, tab).runs(), allowed, "{name}");
+                }
+            }
+        }
     }
 }
 

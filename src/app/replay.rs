@@ -47,7 +47,8 @@ impl App {
     }
 
     /// Asks the backend whether the call of the replay `id` can be run
-    /// now. It opens no database.
+    /// now. It opens no database. What the last run came to is let go: it
+    /// was allowed, or refused, as things stood before this look.
     pub(super) fn check_replay(&mut self, tab: ConnTabId, id: TabId) {
         let (asked, kept) = (self.next_id(), self.replays_kept());
         let Some(replay) = self.replay_mut(tab, id) else {
@@ -57,6 +58,8 @@ impl App {
             return;
         }
         replay.checking = Some(asked);
+        replay.run = ReplayRun::NotRun;
+        replay.selection = None;
         let reference = replay.reference.clone();
         self.backend
             .send(Command::Agents(AgentsCommand::ReplayCheck {
@@ -138,18 +141,27 @@ impl App {
         }
     }
 
-    /// What a check found, for the tab that waits for it.
+    /// What a check found, for the tab that waits for it. A published
+    /// run's values are not taken from one that answers after the owner
+    /// stopped letting them be kept.
     pub(super) fn replay_checked(&mut self, asked: u64, mut checked: Checked) {
         checked.unavailable = checked
             .unavailable
             .map(|why| self.why_not(why, checked.call.as_deref()));
+        let published = checked
+            .call
+            .as_deref()
+            .is_some_and(|call| matches!(call.what, What::Run { .. }));
+        if published && !self.keeps_values() {
+            checked.call = None;
+            checked
+                .unavailable
+                .get_or_insert(Unavailable::ValuesNotAllowed);
+        }
         for replay in self.replays_mut() {
             if replay.checking == Some(asked) {
                 replay.checking = None;
-                replay.published |= checked
-                    .call
-                    .as_deref()
-                    .is_some_and(|call| matches!(call.what, What::Run { .. }));
+                replay.published |= published;
                 replay.checked = Some(checked);
                 return;
             }
