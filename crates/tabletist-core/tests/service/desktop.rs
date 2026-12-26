@@ -82,7 +82,10 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                     digest: asked["digest"].as_str().unwrap_or_default().to_owned(),
                 })),
                 "lower" => backend.send(service(ServiceCommand::Lower(vec![Lowering::Server]))),
-                "stop_service" => backend.send(service(ServiceCommand::Stop { dir })),
+                "stop_service" => backend.send(service(ServiceCommand::Stop {
+                    dir,
+                    instance: None,
+                })),
                 "start_service" => backend.send(service(ServiceCommand::Start { dir })),
                 // What a password command or a tunnel has, for the test to
                 // look at: it ends once this desktop does.

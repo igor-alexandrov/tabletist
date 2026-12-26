@@ -101,7 +101,9 @@ async fn nothing_but_the_three_questions_is_taken() {
         r#"{"proof":"PROOF","ask":{"op":"look_again"}}"#,
         r#"{"proof":"PROOF","ask":{"op":"status","verbose":true}}"#,
         r#"{"proof":"PROOF","ask":{"op":"show_desktop","proposal":"prop_1"}}"#,
-        r#"{"proof":"PROOF","ask":{"op":"stop"},"force":true}"#,
+        r#"{"proof":"PROOF","ask":{"op":"stop","instance":"one"},"force":true}"#,
+        // Which run it is to end is said, or it ends none.
+        r#"{"proof":"PROOF","ask":{"op":"stop"}}"#,
         r#"{"proof":"PROOF"}"#,
         r#"{"proof":"PROOF","ask":"status"}"#,
     ] {
@@ -117,13 +119,13 @@ async fn nothing_but_the_three_questions_is_taken() {
 #[tokio::test]
 async fn a_caller_without_the_key_is_told_nothing() {
     let service = play();
-    let stop = r#"{"proof":"PROOF","ask":{"op":"stop"}}"#;
+    let stop = r#"{"proof":"PROOF","ask":{"op":"stop","instance":"one"}}"#;
     let not_proven = serde_json::json!({ "told": "refused", "code": "not_proven" });
     assert_eq!(service.say(stop, Some("another")).await, not_proven);
     // Without it, whether the question reads is not said either.
     for said in [
-        r#"{"proof":"","ask":{"op":"stop"}}"#,
-        r#"{"ask":{"op":"stop"}}"#,
+        r#"{"proof":"","ask":{"op":"stop","instance":"one"}}"#,
+        r#"{"ask":{"op":"stop","instance":"one"}}"#,
         r#"{"proof":"","ask":{"op":"approve"}}"#,
         "stop",
     ] {
@@ -187,7 +189,14 @@ async fn silent_connections_do_not_keep_a_question_out_for_long() {
 async fn another_protocol_is_told_before_anything_is_asked() {
     let service = play();
     assert_eq!(
-        ask_as(service.dir.path(), Ask::Stop {}, PROTOCOL + 1).await,
+        ask_as(
+            service.dir.path(),
+            Ask::Stop {
+                instance: "one".into()
+            },
+            PROTOCOL + 1
+        )
+        .await,
         Err(Untold::Incompatible {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL,

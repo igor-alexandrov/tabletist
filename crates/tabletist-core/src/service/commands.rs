@@ -288,9 +288,9 @@ pub async fn start(dir: &Path) -> Asked {
     }
 }
 
-/// Stops the service in `dir` for a window.
-pub async fn stop(dir: &Path) -> Asked {
-    match launch::stop(dir).await.map(ended) {
+/// Stops the service in `dir` for a window, which showed the run `instance`.
+pub async fn stop(dir: &Path, instance: Option<&str>) -> Asked {
+    match launch::stop(dir, instance).await.map(ended) {
         Ok(Ok(_)) => Asked::Done,
         Ok(Err(failed)) => Asked::Not(failed.message),
         Err(error) => Asked::Not(untold(&error).message),
@@ -415,6 +415,10 @@ fn ended(stopped: Stopped) -> Result<Option<Counts>, Failed> {
     match stopped {
         Stopped::Ended(counts) => Ok(Some(counts)),
         Stopped::NotRunning => Ok(None),
+        Stopped::Replaced => Err(Failed::new(
+            "replaced",
+            "Another run of the service took its place since. That one was not stopped.",
+        )),
         Stopped::Conflict(found) => Err(in_the_way(&found)),
         Stopped::TimedOut => Err(Failed::new(
             "stop_timeout",
@@ -426,7 +430,7 @@ fn ended(stopped: Stopped) -> Result<Option<Counts>, Failed> {
 
 /// `tabletist service stop`.
 fn stop_command(format: Format, dir: &Path) -> ExitCode {
-    let stopped = match on_runtime(format, launch::stop(dir)) {
+    let stopped = match on_runtime(format, launch::stop(dir, None)) {
         Ok(Ok(stopped)) => stopped,
         Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,

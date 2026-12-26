@@ -179,3 +179,23 @@ fn a_change_seen_by_a_look_that_took_too_long_is_told() {
         assert_eq!(hub.files_told(), told);
     });
 }
+
+/// A stop names the run it is for: one that was meant for the service
+/// before this one ends nothing here.
+#[test]
+fn a_stop_that_was_meant_for_another_run_stops_nothing() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        let own = service.instance.clone();
+        for (instance, stops) in [("another".to_owned(), false), (own, true)] {
+            let (answer, told) = tokio::sync::oneshot::channel();
+            let ask = Ask::Stop { instance };
+            assert_eq!(service.answer(Question { ask, answer }).await, stops);
+            let told = told.await.unwrap();
+            assert_eq!(matches!(told, Told::Stopping { .. }), stops, "{told:?}");
+            assert_eq!(service.serving.is_ok(), !stops);
+        }
+    });
+}
