@@ -141,6 +141,7 @@ fn the_standalone_programs_graph_reaches_nothing_of_the_desktop() {
         "win-authorization-sys",
         "win-security-identifier",
         "check_elevation",
+        "nt-token",
         "winsafe",
     ] {
         assert!(reached.contains(own), "{own}: {reached:?}");

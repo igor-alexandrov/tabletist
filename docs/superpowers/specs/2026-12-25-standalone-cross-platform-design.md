@@ -63,7 +63,7 @@ been run on macOS or Windows.
 | Audit | `/var/lib/tabletist/standalone/audit/<profile>/<uid>` | `<root>/audit/<profile>/<uid>` | `<root>\audit\<profile>\<SID>` |
 | Trusted writers | uid 0 | uid 0 | SYSTEM, Administrators, TrustedInstaller |
 | Workload identity | effective uid, `allowed_uids` | effective uid, `allowed_uids` | token user SID, `allowed_sids` |
-| Refused workload | uid 0 | uid 0 | an elevated token |
+| Refused workload | uid 0 | uid 0 | an administrator's token, elevated or filtered |
 | Beyond mode bits | none | ACLs, `noowners` volumes, volume kind | owner, DACL, reparse points, share modes |
 | Program | `tabletist-cli` | `tabletist-cli` | `tabletist-cli.exe` |
 | Archive | `.tar.gz` | `.tar.gz` per target | `.zip` per target |
@@ -159,7 +159,7 @@ bit is let by, and only for group 80: others' write bit, any other group and
 any writing ACL entry are still refused. Members of `admin` are the
 computer's administrators, so this trusts nobody new, but one of them could
 rename our folder without `sudo`. So **a workload whose groups include 80 is
-refused**, as an elevated one is on Windows. Every folder from `Tabletist`
+refused**, as an administrator's is on Windows. Every folder from `Tabletist`
 down is root's alone.
 
 **The audit folder's files.** The workload can change what is in its own
@@ -326,9 +326,14 @@ The schema stays version 1. The key is additive, every existing profile
 reads as before, and a 4.1 program given an `allowed_sids` profile refuses
 an unknown key.
 
-An elevated token is refused as uid 0 is on Linux: an administrator could
-change the files being judged. A member of Administrators running without
-elevation is an ordinary workload.
+An administrator's token is refused as uid 0 is on Linux: they could change
+the files being judged. That holds where the process is not elevated, since
+Microsoft does not take UAC for a security boundary: a process with the
+filtered token can come by the full one. So every token is refused that is
+elevated, or whose elevation type is not `Default`, a type we do not know
+included. `Full` and `Limited` are for accounts with two tokens, which are
+administrators and the few others UAC splits (Backup Operators, for one). A
+standard user's is `Default`.
 
 ### 8. Libraries
 
@@ -346,6 +351,7 @@ out an unsafe adapter of our own, so each native call comes from a library:
 | Windows owner and DACL | `win-authorization-sys` 0.1: `get_security_info(BorrowedHandle, ObjectType::FILE, OWNER \| DACL)`, then `as_bytes()` | type-checked; source read |
 | Windows user | `win-security-identifier` 0.2: `StackSid::get_current_user_sid`, then `as_bytes()` | type-checked; source read |
 | Windows elevation | `check_elevation` 0.3: `is_elevated` | type-checked; source read |
+| Windows elevation type | `nt-token` 0.5.0, that version alone: `OwnedToken::from_current_process(TOKEN_QUERY)`, then `elevation_type()` | type-checked; source read |
 | Windows system drive, volume | `winsafe` 0.0.29, feature `kernel` alone: `GetSystemDirectory`, `GetDriveType`, `GetVolumeInformation` | source read |
 
 `win-authorization-sys` returns an owned copy of the self-relative security

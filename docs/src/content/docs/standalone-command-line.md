@@ -47,8 +47,9 @@ not trust with that role (on Linux, a container or systemd sandboxing).
 :::
 
 It does not protect against root, a Windows administrator, or anything
-else that can write the profile's files. So root, a macOS
-administrator and an elevated Windows process are refused as workloads. The SQL of a published query is not secret from the
+else that can write the profile's files. So root and an
+administrator of macOS or Windows are refused as workloads, on Windows even
+where the process is not elevated. The SQL of a published query is not secret from the
 workload: it is in the profile, which the workload reads. The audit log
 belongs to the workload's user, which can edit it (see
 [The audit log](#the-audit-log)). A command already running keeps the
@@ -185,7 +186,7 @@ places are fixed. No flag, variable or project file moves them:
 | Profiles | `profiles/<name>.toml` in the root | The same | `profiles\<name>.toml` in the root |
 | Policy | `/etc/tabletist/managed.toml`, optional | `/Library/Application Support/Tabletist/managed.toml`, optional | `managed.toml` in the root, **required** |
 | Audit log | `/var/lib/tabletist/standalone/audit/<profile>/<uid>` | `audit/<profile>/<uid>` in the root | `audit\<profile>\<SID>` in the root |
-| The workload | `allowed_uids`, never root | `allowed_uids`, never root or a member of `admin` | `allowed_sids`, never elevated |
+| The workload | `allowed_uids`, never root | `allowed_uids`, never root or a member of `admin` | `allowed_sids`, never an administrator, elevated or not |
 
 A file or folder that is not held as below is refused, never repaired, and
 `doctor` says which and why.
@@ -477,8 +478,10 @@ What each file and folder must be:
 `allowed_sids` takes the SIDs of users, 1 to 64 of them: local and domain
 (`S-1-5-21-…`), Entra (`S-1-12-1-…`), service (`S-1-5-80-…`) and application
 pool (`S-1-5-82-…`) accounts. `whoami /user` says a user's own. A group's
-SID admits nobody, and a name is not accepted. An elevated process is
-refused, even one of a user in the list.
+SID admits nobody, and a name is not accepted. An administrator is refused,
+even one in the list and even where the process is not elevated: UAC does not
+keep such a process from the administrator's rights. So is any other account
+Windows gives a second, elevated token, such as a member of Backup Operators.
 
 ### The password file
 
@@ -705,8 +708,8 @@ inside is found by the first call, as `audit_unavailable`.
 
 ### In CI
 
-Run the job as the workload's user, never as root or elevated (both are
-refused), and check the profile first:
+Run the job as the workload's user, never as root or an administrator (both
+are refused), and check the profile first:
 
 ```sh
 tabletist-cli --profile ci doctor --format json
@@ -813,7 +816,7 @@ be secret, is said without them.
 | `unknown_profile` | 3 | No profile of that name |
 | `profile_untrusted` | 3 | The profile, or a folder on its way, is a link, not an administrator's, writable by another user, on a volume that cannot say so, or spelled otherwise than the system does. On macOS also: this user is a member of `admin`, or may write a folder on the way |
 | `profile_invalid` | 3 | The profile does not parse or breaks a bound; the error names the key |
-| `profile_not_allowed` | 3 | This user is not in `allowed_uids` or `allowed_sids`, or is root or elevated |
+| `profile_not_allowed` | 3 | This user is not in `allowed_uids` or `allowed_sids`, or is root or, on Windows, an administrator, elevated or not |
 | `administrator_forbids` | 3 | The administrator's policy forbids it, or cannot be read |
 | `audit_unavailable` | 3 | The audit log is required and cannot be opened or written |
 | `unknown_connection` | 4 | No connection of that name served to this user |

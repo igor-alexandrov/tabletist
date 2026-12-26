@@ -173,7 +173,7 @@ pub fn served(
             format!(
                 "The profile {name} is not for {}. Your administrator names its users.",
                 if cfg!(windows) {
-                    "this user, or this process is elevated"
+                    "this user, or this user is an administrator, elevated or not"
                 } else {
                     "this user"
                 }

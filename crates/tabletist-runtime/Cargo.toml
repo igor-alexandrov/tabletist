@@ -64,6 +64,13 @@ win-security-identifier = "0.2"
 # Whether the process is elevated, from its token too: the crate above does
 # not say. Reviewed in the same place.
 check_elevation = "0.3"
+# Whether the user has a second token with more rights, as an administrator
+# under UAC has: the token's elevation type, which the crates above do not
+# say. That call alone, whose source was reviewed in the same place; others
+# of this crate are not sound. So this version alone.
+nt-token = "=0.5.0"
+# The crate above's own, for the name of the right to ask a token.
+windows = { version = "0.61", features = ["Win32_Security"] }
 # The system's drive, and what kind of volume a drive is. Without its
 # `advapi` feature, whose reading of a token is not sound. Reviewed in the
 # same place.
