@@ -201,6 +201,11 @@ fn connection(
         ..of.clone()
     };
     let (mut now, mut gave_way) = stands(&rest(base), &rest(mine), &rest(disk));
+    // Made read-only here, as another changed something else of it: nothing
+    // may be proposed on it either.
+    if gave_way && mine.read_only != base.read_only && mine.read_only == Some(true) {
+        now.read_only = Some(true);
+    }
     let (base, mine, disk) = (&base.agents, &mine.agents, &disk.agents);
     let mut part = |gives: bool| {
         gave_way |= gives;
@@ -234,8 +239,11 @@ fn connection(
         }
     }
     let (mut proposals, gives) = stands(&base.proposals, &mine.proposals, &disk.proposals);
-    if part(gives) && mine.proposals.is_none() {
-        proposals = None;
+    if part(gives) {
+        proposals = match (&mine.proposals, &disk.proposals) {
+            (Some(mine), Some(disk)) => mine.narrowed_to(disk),
+            (None, _) | (_, None) => None,
+        };
     }
     now.agents = crate::connections::Agents {
         access,
