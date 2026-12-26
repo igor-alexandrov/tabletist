@@ -254,18 +254,16 @@ fn no_unsigned_macos_program_is_published() {
     }
 }
 
-/// No package of the standalone command line installs a command the desktop
-/// app installs: `tabletist`, `tabletist.exe` or `tabletist.com`.
-#[test]
-fn no_cli_package_installs_the_apps_commands() {
-    let formula = include_str!("../packaging/homebrew/tabletist-cli-formula.rb.in");
+/// The formula installs `tabletist-cli` and nothing else, and meets what
+/// `brew style`, which the packaging job runs, asks of its text.
+fn formula_installs_the_cli_alone(checkout: &str) {
+    let formula = checkout.replace("\r\n", "\n");
     let installed: Vec<&str> = formula
         .lines()
         .filter_map(|line| line.trim().strip_prefix("bin.install "))
         .collect();
     assert_eq!(installed, ["\"tabletist-cli\""]);
     assert!(formula.starts_with("class TabletistCli < Formula"));
-    // What `brew style`, which the packaging job runs, asks of both.
     assert!(formula.contains("  livecheck do\n    url :stable\n"));
     let said = formula
         .lines()
@@ -274,6 +272,18 @@ fn no_cli_package_installs_the_apps_commands() {
         .trim_end_matches('"');
     assert!(!said.to_lowercase().contains("command line"), "{said}");
     assert!(said.len() <= 80, "{said}");
+}
+
+/// No package of the standalone command line installs a command the desktop
+/// app installs: `tabletist`, `tabletist.exe` or `tabletist.com`.
+#[test]
+fn no_cli_package_installs_the_apps_commands() {
+    // As this checkout has it, and with both line ends Git may give it.
+    let formula = include_str!("../packaging/homebrew/tabletist-cli-formula.rb.in");
+    let lf = formula.replace("\r\n", "\n");
+    for checkout in [formula, &lf, &lf.replace('\n', "\r\n")] {
+        formula_installs_the_cli_alone(checkout);
+    }
 
     let manifest = include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.installer.yaml.in");
     let values = |key: &str| -> Vec<&str> {
