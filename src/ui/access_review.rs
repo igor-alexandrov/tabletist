@@ -8,6 +8,7 @@
 use egui::{Id, Key, Modifiers};
 
 use crate::agents_shown::Raised;
+use crate::app::redis_keys::KeysHeld;
 use crate::connections::{AgentAccess, ConnectionId, SavedConnection};
 use crate::i18n::gettext;
 use crate::model::Action;
@@ -146,6 +147,9 @@ pub fn target_words(
         }
         (None, None) => {}
     }
+    if let Some(redis) = &target.redis {
+        parts.extend(redis_words(locale, redis));
+    }
     if let Some(key) = &target.bigquery_key {
         parts.push(key.clone());
     }
@@ -181,6 +185,40 @@ pub fn target_words(
         );
     }
     parts.join(" · ")
+}
+
+/// The database and the TLS of a Redis connection, in words: each part
+/// that tells one target from another.
+fn redis_words(
+    locale: crate::i18n::Locale,
+    redis: &crate::connections::target::RedisTarget,
+) -> Vec<String> {
+    let crate::connections::target::RedisTarget {
+        database,
+        tls,
+        ca,
+        cert,
+        key,
+        verify_host,
+    } = redis;
+    let mut parts =
+        vec![gettext(locale, "database {index}").replace("{index}", &database.to_string())];
+    parts.push(match (tls, verify_host) {
+        (false, _) => gettext(locale, "no TLS").into_owned(),
+        (true, true) => gettext(locale, "TLS").into_owned(),
+        (true, false) => gettext(locale, "TLS, the host name not checked").into_owned(),
+    });
+    let files = [
+        (ca, gettext(locale, "CA file {path}")),
+        (cert, gettext(locale, "client certificate {path}")),
+        (key, gettext(locale, "client key {path}")),
+    ];
+    for (path, words) in files {
+        if let Some(path) = path {
+            parts.push(words.replace("{path}", path));
+        }
+    }
+    parts
 }
 
 /// The SSH route in words: user, host and port, how it signs in (a key
@@ -329,6 +367,98 @@ fn proposals_rows(
     }
 }
 
+/// The Redis connections whose files ask for keys programs do not get:
+/// what is asked, why it is not in force, and Review…, which opens the
+/// confirmation that alone keeps it. Where the administrator lets none of
+/// it through there is nothing to review.
+fn keys_rows(
+    ui: &mut egui::Ui,
+    held: &[KeysHeld],
+    keep_all: bool,
+    skin: Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    use crate::format::review_text;
+    use crate::ui::keys_confirm::{level_words, limits_line, loose_line, prefixes_line, why_words};
+    let Skin {
+        look,
+        palette,
+        locale,
+    } = skin;
+    let small = widgets::secondary(look);
+    for each in held {
+        let name = review_text(&each.name, &[]);
+        ui.horizontal(|ui| {
+            let room = (ui.available_width() - KEEP_ROOM).max(80.0);
+            let title = crate::i18n::fill(
+                &gettext(locale, "{name} · Redis keys"),
+                &[("{name}", &name)],
+            );
+            Text::one(look, widgets::body(look), &title, palette.text)
+                .wrap(room)
+                .layout(ui.ctx())
+                .label(ui);
+            if !each.now.held {
+                return;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let review = gettext(locale, "Review…");
+                let response = widgets::button(ui, &review, look).on_hover_text(gettext(
+                    locale,
+                    "Programs may read these keys only once you confirm them here.",
+                ));
+                // Named with its connection, for a screen reader.
+                let named = crate::i18n::fill(
+                    &gettext(locale, "Review the keys of {name}…"),
+                    &[("{name}", &name)],
+                );
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
+                if response.clicked() {
+                    actions.push(Action::ConfirmKeys(each.id.clone()));
+                }
+            });
+        });
+        let asked = each.asked.as_ref().unwrap_or(&each.file);
+        let mut lines = vec![
+            review_text(&target_words(locale, &each.target), &[]),
+            level_words(asked.access).say(locale).into_owned(),
+            crate::i18n::fill(
+                &gettext(locale, "Prefixes: {prefixes}"),
+                &[("{prefixes}", &prefixes_line(asked))],
+            ),
+            limits_line(locale, asked),
+        ];
+        lines.extend(loose_line(locale, &asked.prefixes, &each.separator));
+        match &each.now.allowed {
+            Ok(_) => lines.push(
+                gettext(locale, "Programs read less than this until you confirm it.").into_owned(),
+            ),
+            Err(why) => lines.push(
+                why_words(*why, each.asked.is_none())
+                    .say(locale)
+                    .into_owned(),
+            ),
+        }
+        if keep_all {
+            lines.push(
+                gettext(
+                    locale,
+                    "Needs its own confirmation: Keep all does not keep it.",
+                )
+                .into_owned(),
+            );
+        }
+        for line in lines {
+            Text::one(look, small, &line, palette.secondary)
+                .wrap(ui.available_width())
+                .layout(ui.ctx())
+                .label(ui);
+        }
+        ui.add_space(10.0);
+    }
+}
+
 /// What a row's Keep button takes of its width, with its gap.
 const KEEP_ROOM: f32 = 96.0;
 
@@ -339,7 +469,7 @@ pub fn show(
     held: &[Raised],
     saved: &[SavedConnection],
     record: &crate::approvals::Record,
-    proposals: &[ConnectionId],
+    (proposals, keys): (&[ConnectionId], &[KeysHeld]),
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -363,7 +493,7 @@ pub fn show(
         widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
         ui.add_space(8.0);
         let width = ui.available_width();
-        let nothing = held.is_empty() && proposals.is_empty();
+        let nothing = held.is_empty() && proposals.is_empty() && keys.is_empty();
         let lead = if nothing {
             gettext(locale, "Nothing is waiting for your approval.")
         } else if log_alone {
@@ -471,6 +601,7 @@ pub fn show(
                     ui.add_space(10.0);
                 }
                 proposals_rows(ui, proposals, !held.is_empty(), saved, skin, &mut actions);
+                keys_rows(ui, keys, !held.is_empty(), skin, &mut actions);
             });
         ui.add_space(12.0);
         let (later, off, all) = (
@@ -479,7 +610,7 @@ pub fn show(
             gettext(locale, "Keep all"),
         );
         // Turn off and Keep all act on what is held alone: where only
-        // proposals wait, each kept by its own Review…, Later is all there
+        // proposals or keys wait, each kept by its own Review…, Later is all there
         // is to say here.
         let buttons = if held.is_empty() {
             vec![ButtonSpec::new(&later).primary()]

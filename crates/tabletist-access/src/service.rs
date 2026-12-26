@@ -209,6 +209,9 @@ pub struct Note {
     /// not be is refused before it runs, and `moved` says why.
     pub held: Option<HeldTo>,
     pub moved: Option<Moved>,
+    /// The Redis grant the answer was read under: the answer is given only
+    /// while it holds. Not kept in the log.
+    pub redis: Option<crate::keys::RedisListed>,
 }
 
 impl Note {
@@ -601,6 +604,11 @@ impl<G: Gateway> Service<G> {
         revision: u32,
         cancelled: &CancellationToken,
     ) -> wire::Response {
+        // An older session is told of no Redis connection, nor how many.
+        let redis = match revision >= wire::KEYS_REVISION {
+            true => self.inner.gateway.redis().len(),
+            false => 0,
+        };
         match request {
             // Asks no database and reads nothing of one: not a call, and not
             // in the log.
@@ -629,11 +637,13 @@ impl<G: Gateway> Service<G> {
                             .filter(|offered| offered.level == crate::Level::Published)
                             .count(),
                         false => 0,
-                    },
+                    }
+                    + redis,
                 proposals: match revision >= wire::PROPOSALS_REVISION {
                     true => Some(self.inner.gateway.proposable()),
                     false => None,
                 },
+                redis: (redis > 0).then_some(redis),
             },
             request => {
                 let (response, told) = self.cli_call(live, request, revision, cancelled).await;
@@ -786,6 +796,15 @@ impl<G: Gateway> Service<G> {
         }
     }
 
+    /// [`Self::published_named`], for a Redis connection whose keys a
+    /// session of revision 5 may read.
+    fn redis_named(&self, live: &Live, connection: Option<&str>) {
+        let named = connection.and_then(|name| crate::keys::named(&self.inner.gateway, name));
+        if let Some(listed) = named {
+            live.called(SystemTime::now(), Some(&listed.id));
+        }
+    }
+
     /// Counts a call of `live`'s in, and notes the connection it names.
     async fn begin<'a>(&self, live: &'a Live, connection: Option<&str>) -> Begun<'a> {
         let arrived = SystemTime::now();
@@ -913,6 +932,9 @@ impl<G: Gateway> Service<G> {
         if revision >= wire::OPERATIONS_REVISION {
             self.published_named(live, request.connection());
         }
+        if revision >= wire::KEYS_REVISION {
+            self.redis_named(live, request.connection());
+        }
         // Who a proposal is by: the session, and what its client called
         // itself, which is a label, not an identity.
         let by = crate::proposals::By::Program {
@@ -921,6 +943,7 @@ impl<G: Gateway> Service<G> {
             project: live.origin.project.clone(),
             transport: live.origin.transport.as_str().to_owned(),
         };
+        let mut under = None;
         let called = self
             .call_as(
                 live,
@@ -933,7 +956,7 @@ impl<G: Gateway> Service<G> {
                 cancelled,
                 size,
                 async |gateway, stop| {
-                    let (answer, note) = crate::requests::run_by(
+                    let (answer, mut note) = crate::requests::run_by(
                         gateway,
                         &stop,
                         request,
@@ -942,10 +965,21 @@ impl<G: Gateway> Service<G> {
                         tracked.is_some(),
                     )
                     .await;
+                    under = note.redis.take();
                     Ok::<_, std::convert::Infallible>(Done { answer, note })
                 },
             )
             .await;
+        // The call is in the log by now, and that may have waited for the
+        // disk: what was granted when it was read may have been taken back
+        // meanwhile. The log has the read, which was made; the caller gets
+        // none of it.
+        let withdrawn =
+            under.and_then(|listed| crate::keys::withdrawn(&self.inner.gateway, &listed));
+        let called = match (called, withdrawn) {
+            (Ok((Ok(_), recorded)), Some(refused)) => Ok((Err(refused), recorded)),
+            (called, _) => called,
+        };
         match called {
             Ok((Ok(response), recorded)) => (response, recorded.told),
             Ok((Err(refused), recorded)) => {
@@ -1228,6 +1262,7 @@ mod tests {
             version: "1".into(),
             connections: 1,
             proposals: None,
+            redis: None,
         };
         let refused = Response::Refused {
             code: "table_hidden".into(),

@@ -301,6 +301,10 @@ fn every_example_in_the_skill_parses() {
         "query",
         "propose",
         "proposal",
+        "capabilities",
+        "keys",
+        "inspect",
+        "ttl",
     ] {
         assert!(
             commands
@@ -336,7 +340,7 @@ fn the_agent_instructions_name_commands_that_parse() {
         }
         found += 1;
     }
-    assert_eq!(found, 10);
+    assert_eq!(found, 12);
 }
 
 #[test]
@@ -563,6 +567,30 @@ fn the_skill_proposes_only_what_was_asked_and_never_resends() {
             "{}",
             status.key()
         );
+    }
+}
+
+/// Redis keys are taught as the spec has it: what may be read first, an
+/// empty page is not the end, and a refusal is no reason to look around.
+#[test]
+fn the_skill_reads_redis_keys_to_the_end_and_never_around_a_refusal() {
+    let at = SKILL.find("## Reading Redis keys").unwrap();
+    let section = &SKILL[at..];
+    let section = &section[..section[3..].find("\n## ").unwrap() + 3];
+    let (may, list) = (
+        section.find("tabletist capabilities").unwrap(),
+        section.find("tabletist keys").unwrap(),
+    );
+    assert!(may < list, "what may be read comes first");
+    for taught in [
+        "Go on with the `continuation` while `complete` is `false`.",
+        "never say there are no keys before `complete` is `true`",
+        "`unknown_continuation` (exit 4) means start the listing again",
+        "says nothing of whether it exists",
+        "Do not try names near it, a wider pattern or another connection",
+        "`queries` lists the person's published queries",
+    ] {
+        assert!(flat(section).contains(&flat(taught)), "{taught}");
     }
 }
 

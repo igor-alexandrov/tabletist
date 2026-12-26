@@ -130,11 +130,14 @@ fn a_record_reads_back_as_it_was_written() {
     let text = String::from_utf8(bytes).unwrap();
     let extra = text.replacen("\"server\"", "\"trust\": true, \"server\"", 1);
     assert_eq!(Record::read(extra.as_bytes()), Err(Unreadable::NotRead));
-    let newer = text.replacen("\"version\": 1", "\"version\": 3", 1);
-    assert_eq!(Record::read(newer.as_bytes()), Err(Unreadable::Newer(3)));
-    // The version of proposals, with none: not what it says.
-    let proposals = text.replacen("\"version\": 1", "\"version\": 2", 1);
-    assert_eq!(Record::read(proposals.as_bytes()), Err(Unreadable::Invalid));
+    let newer = text.replacen("\"version\": 1", "\"version\": 4", 1);
+    assert_eq!(Record::read(newer.as_bytes()), Err(Unreadable::Newer(4)));
+    // The versions of proposals and of Redis keys, with neither: not what
+    // it says.
+    for later in ["\"version\": 2", "\"version\": 3"] {
+        let said = text.replacen("\"version\": 1", later, 1);
+        assert_eq!(Record::read(said.as_bytes()), Err(Unreadable::Invalid));
+    }
     let bad_name = text.replace("monthly_revenue", "Monthly Revenue");
     assert_eq!(Record::read(bad_name.as_bytes()), Err(Unreadable::Invalid));
     let bad_token = text.replace(&publication.publication, "pub_guessable");

@@ -13,8 +13,9 @@
 use std::time::Duration;
 
 use super::App;
+use super::redis_keys::KeysAsked;
 use crate::approvals::{Level, Publication};
-use crate::backend::{Agentable, Offering, Operation};
+use crate::backend::{Agentable, Offering, Operation, RedisServed};
 use crate::connections::{ConnectionId, SavedConnection};
 use crate::queries::desk::dialect_key;
 
@@ -30,6 +31,9 @@ pub(crate) struct Programs {
     /// The person's descriptions shared with programs, of each Read
     /// connection: none of any other.
     pub notes: crate::backend::NotesById,
+    /// The Redis connections programs may read keys of: a grant of its
+    /// own, which no level above gives or takes.
+    pub redis: Vec<RedisServed>,
 }
 
 /// One connection as programs get it.
@@ -79,7 +83,36 @@ impl App {
             readable,
             offered,
             notes,
+            redis: self.redis_served(),
         }
+    }
+
+    /// The Redis connections whose keys programs may read now: the least
+    /// of what the file asks, the administrator lets through and the
+    /// verified record grants, on the target it was confirmed for.
+    fn redis_served(&self) -> Vec<RedisServed> {
+        let saved = &self.connections.connections;
+        let mut served = Vec::new();
+        for (saved, name) in saved.iter().zip(crate::backend::agent_names(saved)) {
+            let Some(KeysAsked { target, now, .. }) = self.keys_asked(saved) else {
+                continue;
+            };
+            let Ok(allowed) = now.allowed else {
+                continue;
+            };
+            served.push(RedisServed {
+                id: saved.id.clone(),
+                name,
+                environment: saved.environment.named(crate::env::Platform::Native),
+                spec: saved.spec.clone(),
+                password: saved.password,
+                ssh_secret: saved.ssh_secret,
+                password_command: saved.password_command.clone(),
+                target,
+                allowed,
+            });
+        }
+        served
     }
 
     /// The connections of `shown` that offer published queries, with the

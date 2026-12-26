@@ -160,7 +160,7 @@ What each engine can do:
 | BigQuery | `?` | No | Nothing while anything is | A query job, with no transaction |
 
 A BigQuery query is a job like any other, billed for the bytes it scans.
-Redis connections are never open to agents, and are not listed.
+A Redis connection takes no query: see [Redis keys](#redis-keys).
 
 ## Schemas and tables
 
@@ -339,6 +339,8 @@ which they can read and [replay](/agents/#replay-a-call).
   they are refused, `invalid_arguments`. A Tabletist older than them
   refuses the command, `app_too_old`, and nothing runs. Run without them,
   the call cannot be found by a reference or a label.
+- The commands for [Redis keys](#redis-keys) do not have them. The log
+  keeps no key, so such a call could not be run again.
 - The values of a published query's run are not kept, so it can be found
   but not replayed (`"replayable": false`), unless its command had
   `--reference` and the person turned on [Keep published queries'
@@ -349,6 +351,122 @@ which they can read and [replay](/agents/#replay-a-call).
 Ctrl+C stops the command, and Tabletist has the database stop the
 statement. So does a command that ends any other way, closed or killed:
 nothing it started goes on running.
+
+## Redis keys
+
+```sh
+tabletist keys "Bookshop cache · dev"
+tabletist ttl "Bookshop cache · dev" session:123
+tabletist inspect "Bookshop cache · dev" cart:9
+```
+
+Where you let programs read some of a Redis connection's keys, by the
+[prefixes you chose](/connections/#let-programs-read-keys), three
+commands read them and nothing else does. `tabletist connections` lists
+such a connection, and `capabilities` says its database, its prefixes,
+whether values may be read, and its limits. The commands for SQL are
+refused there, `keys_only`. There is no command to write, to send Redis a
+command of your own, or to run a script.
+
+These commands ask the app. The
+[standalone command line](/standalone-command-line/), MCP and an older
+command line do not see a Redis connection.
+
+### List keys
+
+```sh
+tabletist keys "Bookshop cache · dev" --pattern 'session:*' --limit 50 --format json
+```
+
+```json
+{"keys":[{"key":"session:123","encoding":"utf8"},{"key":"c2Vzc2lvbjr/MQ==","encoding":"base64"}],"complete":false,"stopped":"page","continuation":"scan_5f0c9a417be24d3f8a1c6e90b7d2f354","long_names":0}
+```
+
+A page ends when it is full, or after the work or half the time one call
+may take. While `complete` is `false`, ask for the next page with its
+`continuation`:
+
+```sh
+tabletist keys "Bookshop cache · dev" --continue scan_5f0c9a417be24d3f8a1c6e90b7d2f354 --format json
+```
+
+**A page can hold no key and still not be the last.** Redis looks through
+the whole database for the names, so an empty page says only that none
+was found in that much of it.
+
+| Field | What it is |
+| --- | --- |
+| `keys` | Each key's name, and its `encoding`: `base64` for a name that is not UTF-8, else `utf8` |
+| `complete` | Whether the listing is done |
+| `stopped` | Why the page ended: `page` (full), `work` or `time` |
+| `continuation` | What gives the next page. It works once, for 5 minutes, and ends when what programs may read changes |
+| `long_names` | How many keys were left out because their names are over 1,024 bytes. Only names your prefixes and the pattern allow are counted |
+
+`--pattern` takes `*`, `?`, `[a-z]`, `[^a]` and `\` before a character
+that is meant as it is. It narrows your prefixes and never adds to them,
+and a listing keeps the one it began with. Keys come in no order. A key
+is listed at least once if your prefixes and the pattern allow it, its
+name is 1,024 bytes or less, it is there all along, and you follow the
+listing until `complete` is `true`. A longer name is never listed, only
+counted in `long_names`. A key written or deleted meanwhile may be missed,
+and one may come on two pages.
+
+A very long name is left out and the listing goes on past it, within
+limits. Tabletist takes at most 32 MiB of one reply from Redis, and all of
+the reply counts, not the names alone. A reply over that is asked for once
+more in the smallest step Redis offers. If it is still too large, the call
+fails with `reply_too_large`, so a key whose name is 32 MiB or longer
+cannot be read past. Once a page has read past 32 MiB of names, it begins
+no further step. If there is more to look through, it then ends with a
+`continuation`, and with `work` unless it is full. The step under way is
+finished first, so a page can read more than 32 MiB in all.
+
+To list around such a key, give a pattern whose text before its first `*`,
+`?` or `[` is not how that key's name begins. With the prefix `session:`
+granted and a name too long that begins with `session:a`, `session:b*`
+leaves it out, and `session:*b` does not. Another name as long can still be
+in the way.
+
+### One key
+
+`ttl` says when a key expires, and `inspect` its type and its length
+too:
+
+```json
+{"key":"cart:9","encoding":"utf8","state":"expiring","ttl_ms":512340,"type":"hash","length":412,"length_unit":"fields","preview":{"fields":[{"field":{"value":"sku","encoding":"utf8"},"value":{"value":"b-17","encoding":"utf8"}}]},"preview_complete":false,"preview_omitted":null}
+```
+
+- `state` is `expiring`, with the milliseconds left in `ttl_ms`,
+  `persistent`, or `missing`. A key that is not there is an answer, exit
+  0. Redis answers alike for a key that expired, was deleted or never
+  was, so nothing more can be said.
+- `preview` is a part of the value, where you let programs read values:
+  the start of a `string`, a list's first `items`, a sorted set's
+  `scored` members from the lowest score, a stream's oldest `entries`, or
+  some of a hash's `fields` or a set's `members`, in no order.
+  `preview_complete` says whether it is all of it. A part that was cut
+  has its whole length in `cut_of`. There is no way to ask for the rest.
+- `preview_omitted` says why there is none: `not_allowed` (names only),
+  `too_large`, or `unsupported_type`, a module's.
+- A name or a value that is not UTF-8 is written in base64, with
+  `encoding` `base64`. Give such a name back with `--base64`:
+  `tabletist inspect "Bookshop cache · dev" c2Vzc2lvbjr/MQ== --base64`.
+
+A key given on the command line can be seen by other programs in the
+process list and is kept in the shell's history. Where a key's name is
+itself a secret, as a session's id can be, that is a place it leaks from.
+
+### When a key is not read
+
+| Code | Exit | What it means |
+| --- | --- | --- |
+| `key_not_allowed` | 5 | The key begins with no prefix programs may read. It is said the same whether the key is there or not |
+| `keys_only` | 5 | The connection is Redis, and the command was for SQL |
+| `unknown_continuation` | 4 | The continuation was used, ran out, or ended with a change of what programs may read. List again from the start |
+| `denied_by_server` | 6 | The connection's Redis user has no right to the command: see [the rights it needs](/connections/#the-rights-the-redis-user-needs) |
+| `reply_too_large` | 6 | Redis answered with more than is read at once |
+| `key_changed` | 9 | The key was replaced while it was read. Try again |
+| `app_too_old` | 3 | The Tabletist running is older than this command |
 
 ## Published queries
 
@@ -858,6 +976,10 @@ Tabletist's limits.
   tell them the answer's `call.reference`. No names or data in a label.
   Refused `app_too_old`, nothing ran: say so, and ask before you run it
   without them.
+- `tabletist keys <connection> --format json` lists the keys of a Redis
+  connection, a page at a time. While `complete` is false, go on with
+  `tabletist keys <connection> --continue <token> --format json`, an empty
+  page too. `inspect` and `ttl` read one key.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.

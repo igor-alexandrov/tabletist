@@ -10,10 +10,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tabletist_access::keys::{
+    self, Encoding, KeysAnswer, KeysAsk, KeysLimits, KeysPage, KeysWhat, NamedKey, RedisListed,
+    Stopped,
+};
 use tabletist_access::{
-    Approved, Entry, Failure, Gateway, Level, Listed, Log, Offered, Schemas, Session,
+    Approved, Entry, Failure, Gateway, Level, Listed, Log, Offered, Refused, Schemas, Session,
 };
 use tabletist_db::agent::{Answer, ColumnName, Hidden, Limits, Read, Source, Sources, Tables};
+use tabletist_db::redis::KeyType;
+use tabletist_db::redis::restricted::{Content, Cut, Inspected, Omitted, Preview, ReadError, Ttl};
+use tabletist_db::redis::scope::{Prefix, Prefixes, ScopedKey};
 use tabletist_db::{
     Access, ColumnEntry, ConnectSpec, Connection, Dialect, Error, HostKeys, ObjectInfo, ObjectRef,
     Secrets, StopFlag, Structure,
@@ -66,6 +73,22 @@ struct Inner {
     columns_listed: AtomicUsize,
     reads_ended: AtomicUsize,
     contexts_read: AtomicUsize,
+    /// A Redis server that is not there: see [`Shop::cache`].
+    cache: Mutex<Cache>,
+}
+
+/// The Redis connections programs are granted, and one keyspace for all of
+/// them, each key a string.
+#[derive(Default)]
+struct Cache {
+    granted: Vec<RedisListed>,
+    keys: std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+    /// How many calls reached it.
+    reads: usize,
+    /// What the next call fails with.
+    fails: Option<ReadError>,
+    /// Whether the grant changes once the next call has read.
+    changes: bool,
 }
 
 #[derive(Clone)]
@@ -97,6 +120,7 @@ impl Shop {
                 columns_listed: AtomicUsize::new(0),
                 reads_ended: AtomicUsize::new(0),
                 contexts_read: AtomicUsize::new(0),
+                cache: Mutex::default(),
             }),
         };
         shop.list("Bookshop · dev", &path, LIMITS);
@@ -281,6 +305,55 @@ impl Shop {
         self.inner.database_times_out.store(false, Ordering::SeqCst);
     }
 
+    /// Grants programs the Redis connection `name` under `prefixes`, over
+    /// `keys`.
+    pub fn cache(&self, name: &str, values: bool, prefixes: &[&[u8]], keys: &[(&[u8], &[u8])]) {
+        let prefixes = prefixes
+            .iter()
+            .map(|prefix| Prefix::new(prefix.to_vec()).unwrap())
+            .collect();
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.granted.push(RedisListed {
+            id: format!("id:{name}"),
+            name: name.to_owned(),
+            environment: Some("dev".into()),
+            database: 2,
+            values,
+            prefixes: Prefixes::new(prefixes).unwrap(),
+            limits: KeysLimits {
+                keys: 100,
+                elements: 50,
+                bytes: 16_384,
+                steps: 100,
+                timeout: Duration::from_secs(10),
+            },
+            epoch: 1,
+        });
+        for (key, value) in keys {
+            cache.keys.insert(key.to_vec(), value.to_vec());
+        }
+    }
+
+    /// Takes every Redis grant away.
+    pub fn uncache(&self) {
+        self.inner.cache.lock().unwrap().granted.clear();
+    }
+
+    /// Has the next read of keys fail.
+    pub fn cache_fails(&self, error: ReadError) {
+        self.inner.cache.lock().unwrap().fails = Some(error);
+    }
+
+    /// Has the grant change once the next read of keys is done.
+    pub fn cache_changes(&self) {
+        self.inner.cache.lock().unwrap().changes = true;
+    }
+
+    /// How many reads of keys reached the gateway.
+    pub fn cache_reads(&self) -> usize {
+        self.inner.cache.lock().unwrap().reads
+    }
+
     /// How many times a session listed a schema's columns.
     pub fn columns_listed(&self) -> usize {
         self.inner.columns_listed.load(Ordering::SeqCst)
@@ -338,6 +411,78 @@ impl Gateway for Shop {
                 operations: operations.clone(),
             })
             .collect()
+    }
+
+    fn redis(&self) -> Vec<RedisListed> {
+        self.inner.cache.lock().unwrap().granted.clone()
+    }
+
+    fn serves_redis(&self, listed: &RedisListed) -> bool {
+        self.inner.cache.lock().unwrap().granted.contains(listed)
+    }
+
+    async fn read_keys(
+        &self,
+        listed: &RedisListed,
+        ask: &KeysAsk,
+        _: &CancellationToken,
+    ) -> Result<KeysAnswer, Refused> {
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.reads += 1;
+        if let Some(error) = cache.fails.take() {
+            return Err(keys::failed(error, &listed.name));
+        }
+        if std::mem::take(&mut cache.changes) {
+            for granted in &mut cache.granted {
+                granted.epoch += 1;
+            }
+        }
+        let value = |key: &ScopedKey| cache.keys.get(key.bytes()).cloned();
+        Ok(match &ask.what {
+            KeysWhat::List { pattern, keys } => {
+                let given: Vec<NamedKey> = cache
+                    .keys
+                    .keys()
+                    .filter(|key| listed.prefixes.admits(key))
+                    .filter(|key| pattern.as_ref().is_none_or(|pattern| pattern.matches(key)))
+                    .take(*keys as usize)
+                    .map(|key| NamedKey {
+                        key: String::from_utf8_lossy(key).into_owned(),
+                        encoding: Encoding::Utf8,
+                    })
+                    .collect();
+                KeysAnswer::Page(KeysPage {
+                    keys: given,
+                    complete: false,
+                    stopped: Some(Stopped::Page),
+                    continuation: Some("scan_of_the_shop".into()),
+                    long_names: 0,
+                })
+            }
+            KeysWhat::Continue { .. } => return Err(keys::unknown_continuation()),
+            KeysWhat::Ttl(key) => KeysAnswer::Ttl(match value(key) {
+                Some(_) => Ttl::Left(5_000),
+                None => Ttl::Missing,
+            }),
+            KeysWhat::Inspect(key) => KeysAnswer::Inspected(match value(key) {
+                None => Inspected::Missing,
+                Some(bytes) => Inspected::Found {
+                    kind: KeyType::String,
+                    length: Some(bytes.len() as u64),
+                    ttl: Ttl::Persistent,
+                    preview: match listed.values {
+                        false => Err(Omitted::NotAllowed),
+                        true => Ok(Preview {
+                            content: Content::Text(Cut {
+                                length: bytes.len() as u64,
+                                bytes,
+                            }),
+                            whole: true,
+                        }),
+                    },
+                },
+            }),
+        })
     }
 
     async fn open_operation(

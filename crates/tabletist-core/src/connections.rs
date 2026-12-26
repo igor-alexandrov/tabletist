@@ -69,6 +69,12 @@ pub struct Agents {
     /// only where the approval record grants it too
     /// ([`crate::approvals::proposable`]).
     pub proposals: Option<crate::proposals::Proposals>,
+    /// What programs are asked to be let read of a Redis connection's
+    /// keys, beside `access`, which stays Off there. `None`, as every
+    /// connection starts, is nothing, and always is on any other driver.
+    /// The files only ask: nothing is given that the approval record does
+    /// not grant too ([`crate::approvals::keys::keys_in_force`]).
+    pub keys: Option<tabletist_runtime::keys::KeysAllowed>,
 }
 
 pub use tabletist_runtime::access::{MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS};
@@ -82,6 +88,7 @@ impl Default for Agents {
             tables: tabletist_db::agent::Tables::All,
             masked: Vec::new(),
             proposals: None,
+            keys: None,
         }
     }
 }
@@ -632,6 +639,7 @@ impl SavedConnections {
         // A new connection, which starts Off for agents as every new one
         // does: the person lets agents in on each connection by itself.
         copy.agents.access = AgentAccess::Off;
+        copy.agents.keys = None;
         let new_id = copy.id.clone();
         self.connections.insert(index + 1, copy);
         Some(new_id)
@@ -1133,12 +1141,14 @@ mod tests {
             access: AgentAccess::Read,
             rows: 1_000,
             timeout_secs: 30,
+            keys: Some(Default::default()),
             ..Agents::default()
         };
         store.upsert(original.clone());
         let copy = store.duplicate(&original.id).unwrap();
         let copied = store.get(&copy).unwrap().agents.clone();
         assert_eq!(copied.access, AgentAccess::Off);
+        assert_eq!(copied.keys, None);
         assert_eq!((copied.rows, copied.timeout_secs), (1_000, 30));
         assert_eq!(store.get(&original.id).unwrap().agents, original.agents);
     }

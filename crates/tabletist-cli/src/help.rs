@@ -95,6 +95,31 @@ Examples:
   tabletist propose \"Bookshop · dev\" --sql-stdin --reason \"Drop early phones\" --params '[5, 12]' < change.sql
   tabletist proposal prop_0123456789abcdef0123456789abcdef --format json";
 
+pub const KEYS_EXAMPLES: &str = "A page can hold no key and still not be the last: go on \
+while there is a continuation. Each continuation gives one page, within 5 minutes, and keeps \
+the pattern the listing began with. Keys come in no order, a key that is written meanwhile \
+may be left out, and one may come on two pages. `tabletist capabilities` lists the prefixes \
+you may read under; a pattern only narrows them.
+
+Examples:
+  tabletist keys \"Bookshop cache · dev\"
+  tabletist keys \"Bookshop cache · dev\" --pattern 'session:*' --limit 50 --format json
+  tabletist keys \"Bookshop cache · dev\" --continue scan_0123456789abcdef0123456789abcdef --format json";
+
+pub const INSPECT_EXAMPLES: &str = "It shows a Redis key; `tabletist queries` shows a \
+published query. A key that is not there is an answer, not a failure: its state is missing.
+
+Examples:
+  tabletist inspect \"Bookshop cache · dev\" cart:9
+  tabletist inspect \"Bookshop cache · dev\" /wA6MQ== --base64 --format json";
+
+pub const TTL_EXAMPLES: &str = "The state is expiring, with the milliseconds left in ttl_ms, \
+persistent, or missing.
+
+Examples:
+  tabletist ttl \"Bookshop cache · dev\" session:123
+  tabletist ttl \"Bookshop cache · dev\" session:123 --format json";
+
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \
 settings and asks the running Tabletist how many connections you may use. Exit codes: 0 \
 ready, 3 Tabletist unavailable (not running, or programmatic access off), 4 no connection \
@@ -145,7 +170,16 @@ pub fn refused_because(command: &str) -> Option<&'static str> {
     match command {
         "mcp" => Some("MCP is served by the Tabletist app"),
         "propose" | "proposal" => Some("proposals are approved by a person in the app"),
+        "keys" | "inspect" | "ttl" => Some("the Tabletist app alone serves Redis connections"),
         _ => None,
+    }
+}
+
+/// What a profile serves, as a refusal of `command` says it.
+pub fn profile_serves(command: &str) -> &'static str {
+    match command {
+        "keys" | "inspect" | "ttl" => "SQL databases",
+        _ => "reads",
     }
 }
 
@@ -323,10 +357,11 @@ pub fn standalone_command(mut program: clap::Command, invocation: &str) -> clap:
                 return sub
                     .about(about.clone())
                     .long_about(about)
-                    .after_help(
+                    .after_help(format!(
                         "Refused in standalone mode before anything is read: not_in_standalone, \
-                         exit 2. A profile serves reads alone.",
-                    )
+                         exit 2. A profile serves {} alone.",
+                        profile_serves(&name)
+                    ))
                     .after_long_help(None::<&str>);
             }
             let words = standalone_words(&name);
@@ -547,11 +582,11 @@ fn command_entry(program: &str, command: &clap::Command) -> Json {
 }
 
 /// Whether the standalone command line serves `command`: those that need
-/// a person in the app (proposals) or the app itself (MCP) are refused,
+/// a person in the app (proposals) or the app itself (MCP, Redis) are refused,
 /// before anything is read.
 pub fn standalone(command: &str) -> &'static str {
     match command {
-        "mcp" | "propose" | "proposal" => "refused",
+        "mcp" | "propose" | "proposal" | "keys" | "inspect" | "ttl" => "refused",
         _ => "served",
     }
 }
@@ -743,7 +778,7 @@ mod tests {
         let json = program_json(&program());
         for command in json["commands"].as_array().unwrap() {
             let name = command["name"].as_str().unwrap();
-            let refused = ["mcp", "propose", "proposal"].contains(&name);
+            let refused = ["mcp", "propose", "proposal", "keys", "inspect", "ttl"].contains(&name);
             assert_eq!(
                 command["standalone"],
                 if refused { "refused" } else { "served" },

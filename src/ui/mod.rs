@@ -8,6 +8,7 @@ pub mod access_review;
 pub mod agent_access;
 pub mod agents;
 pub mod ask;
+pub(crate) mod keys_confirm;
 pub mod notes;
 pub mod proposals;
 pub mod propose_confirm;
@@ -29,6 +30,11 @@ mod investigations_live_tests;
 mod proposals_live_tests;
 #[cfg(test)]
 mod propose_grant_tests;
+#[cfg(test)]
+#[cfg(any(unix, windows))]
+mod redis_programs_live_tests;
+#[cfg(test)]
+mod redis_programs_tests;
 // Settings › Agents, which is listed where agents can reach the app.
 #[cfg(test)]
 mod access_review_tests;
@@ -365,6 +371,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         _ => false,
     };
     let agents_now = files_form.then(|| app.agents_connections());
+    // How a Redis form's keys stand with programs, by the same policy.
+    let keys_now = match &app.dialog {
+        Some(Dialog::Connection(form)) => match form.driver {
+            tabletist_db::Driver::Redis => app.keys_standing(form),
+            tabletist_db::Driver::Files
+            | tabletist_db::Driver::Sqlite
+            | tabletist_db::Driver::Postgres
+            | tabletist_db::Driver::MySql
+            | tabletist_db::Driver::BigQuery => None,
+        },
+        _ => None,
+    };
     if let Some(Dialog::Connection(form)) = &mut app.dialog {
         form.agents_left_out = match &agents_now {
             Some((shown, connections)) => {
@@ -375,6 +393,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             None => Vec::new(),
         };
+        form.programs_keys.standing = keys_now;
         let groups = crate::connections::groups::Choices::of(
             &form.name,
             form.stays_local(),
@@ -453,18 +472,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let held = app.held_shown();
         let pinned = app.review_connections();
         let proposals = app.proposals_held();
+        let keys = app.keys_held();
         let asked = access_review::show(
             &ui.ctx().clone(),
             paint,
             &held,
             &pinned,
             &app.approvals.record,
-            &proposals,
+            (&proposals, &keys),
         );
         app.actions.extend(asked);
     }
     if let Some(Dialog::ConfirmProposals(confirm)) = &app.dialog {
         let asked = propose_confirm::show(&ui.ctx().clone(), paint, confirm);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ConfirmKeys(confirm)) = &app.dialog {
+        let asked = keys_confirm::show(&ui.ctx().clone(), paint, confirm);
         app.actions.extend(asked);
     }
     settings::show(app, &ui.ctx().clone());

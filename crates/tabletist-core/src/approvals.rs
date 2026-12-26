@@ -28,6 +28,7 @@ use crate::connections::target::Target;
 use crate::env::Environment;
 use crate::proposals::{NotProposable, Off, Proposals};
 
+pub mod keys;
 pub mod standing;
 pub mod store;
 
@@ -41,6 +42,11 @@ pub const VERSION: u32 = 1;
 /// know. A record is read only in the version its contents need, so a
 /// version 1 record that carries proposals is refused, not read.
 pub const PROPOSALS_VERSION: u32 = 2;
+
+/// The version of a record that lets programs read a Redis connection's
+/// keys ([`keys`]), with or without proposals: as [`PROPOSALS_VERSION`],
+/// an app that does not know it refuses the record and holds everything.
+pub const KEYS_VERSION: u32 = 3;
 
 /// The most bytes of the record.
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
@@ -431,6 +437,10 @@ pub struct Record {
     /// does not read, approves nothing of it and holds everything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_values: bool,
+    /// What programs may read of each Redis connection's keys. Left out
+    /// where there is none, as `proposals` is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, keys::KeysGrant>,
 }
 
 impl Default for Record {
@@ -499,6 +509,20 @@ pub enum Edit {
         connection: String,
         within: Box<Proposals>,
     },
+    /// Programs may read a Redis connection's keys: exactly this grant, as
+    /// the person confirmed it, in place of the one before.
+    GrantKeys {
+        connection: String,
+        grant: Box<keys::KeysGrant>,
+    },
+    /// Programs may no longer read a Redis connection's keys.
+    WithdrawKeys { connection: String },
+    /// What programs may read of a Redis connection's keys, no more than
+    /// `within`: what both give, or nothing.
+    NarrowKeys {
+        connection: String,
+        within: Box<tabletist_runtime::keys::KeysAllowed>,
+    },
 }
 
 /// What an edit is about: two edits of one subject are two intents for
@@ -517,6 +541,8 @@ pub enum Touches {
     Shared(String, Subject, Audience),
     /// A connection's proposal grant.
     Proposals(String),
+    /// What programs may read of a Redis connection's keys.
+    Keys(String),
 }
 
 impl Edit {
@@ -544,6 +570,9 @@ impl Edit {
             Self::Propose { connection, .. }
             | Self::Unpropose { connection }
             | Self::NarrowPropose { connection, .. } => Touches::Proposals(connection.clone()),
+            Self::GrantKeys { connection, .. }
+            | Self::WithdrawKeys { connection }
+            | Self::NarrowKeys { connection, .. } => Touches::Keys(connection.clone()),
         }
     }
 
@@ -558,8 +587,14 @@ impl Edit {
             | Self::Unpublish { .. }
             | Self::Unshare { .. }
             | Self::Unpropose { .. }
-            | Self::NarrowPropose { .. } => true,
-            Self::Grant { .. } | Self::Publish(_) | Self::Share(_) | Self::Propose { .. } => false,
+            | Self::NarrowPropose { .. }
+            | Self::WithdrawKeys { .. }
+            | Self::NarrowKeys { .. } => true,
+            Self::Grant { .. }
+            | Self::Publish(_)
+            | Self::Share(_)
+            | Self::Propose { .. }
+            | Self::GrantKeys { .. } => false,
         }
     }
 }
@@ -600,15 +635,18 @@ impl Record {
             next_revision: BTreeMap::new(),
             proposals: BTreeMap::new(),
             keep_values: false,
+            keys: BTreeMap::new(),
         }
     }
 
-    /// The version its contents need: [`PROPOSALS_VERSION`] where it grants
+    /// The version its contents need: [`KEYS_VERSION`] where it lets
+    /// programs read keys, else [`PROPOSALS_VERSION`] where it grants
     /// proposals, [`VERSION`] otherwise.
     pub fn needed_version(&self) -> u32 {
-        match self.proposals.is_empty() {
-            true => VERSION,
-            false => PROPOSALS_VERSION,
+        match (self.keys.is_empty(), self.proposals.is_empty()) {
+            (false, _) => KEYS_VERSION,
+            (true, false) => PROPOSALS_VERSION,
+            (true, true) => VERSION,
         }
     }
 
@@ -637,7 +675,7 @@ impl Record {
         }
         let versioned: Versioned =
             serde_json::from_slice(bytes).map_err(|_| Unreadable::NotRead)?;
-        if versioned.version > PROPOSALS_VERSION {
+        if versioned.version > KEYS_VERSION {
             return Err(Unreadable::Newer(versioned.version));
         }
         let record: Self = serde_json::from_slice(bytes).map_err(|_| Unreadable::NotRead)?;
@@ -662,6 +700,14 @@ impl Record {
     /// Every rule of the record.
     fn valid(&self) -> bool {
         if self.version != self.needed_version() {
+            return false;
+        }
+        if self.keys.len() > MAX_CONNECTIONS
+            || !self
+                .keys
+                .iter()
+                .all(|(connection, grant)| grant.valid(connection))
+        {
             return false;
         }
         if self.proposals.len() > MAX_CONNECTIONS
@@ -811,6 +857,7 @@ impl Record {
             Edit::Forget { connection } => {
                 self.connections.remove(connection);
                 self.proposals.remove(connection);
+                self.keys.remove(connection);
                 self.ask.remove(connection);
                 self.operations
                     .retain(|publication| publication.connection != *connection);
@@ -866,6 +913,27 @@ impl Record {
                     return Err(EditError::Invalid);
                 }
                 self.proposals.insert(connection.clone(), grant);
+            }
+            Edit::GrantKeys { connection, grant } => {
+                let mut grant = (**grant).clone();
+                grant.approved_ms = now_ms;
+                if !grant.valid(connection) {
+                    return Err(EditError::Invalid);
+                }
+                self.keys.insert(connection.clone(), grant);
+            }
+            Edit::WithdrawKeys { connection } => {
+                self.keys.remove(connection);
+            }
+            Edit::NarrowKeys { connection, within } => {
+                if let Some(grant) = self.keys.get_mut(connection) {
+                    match grant.keys.meet(within) {
+                        Some(narrowed) => grant.keys = narrowed,
+                        None => {
+                            self.keys.remove(connection);
+                        }
+                    }
+                }
             }
             Edit::Unpropose { connection } => {
                 self.proposals.remove(connection);

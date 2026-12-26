@@ -426,6 +426,7 @@ mod mcp {
         let endpoint: PathBuf = dir.path().join("run");
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
         backend.send(Command::Agents(AgentsCommand::Policy {
+            redis: Vec::new(),
             offered: Vec::new(),
             connections: agentable(&[connection]),
             notes: Default::default(),
@@ -507,6 +508,7 @@ mod mcp {
         let log = dir.path().join("agents.sqlite3");
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
         backend.send(Command::Agents(AgentsCommand::Policy {
+            redis: Vec::new(),
             offered: Vec::new(),
             connections: agentable(&[connection]),
             notes: Default::default(),
@@ -642,6 +644,9 @@ fn the_commands_are_listed_and_query_says_its_inputs() {
         "run",
         "propose",
         "proposal",
+        "keys",
+        "inspect",
+        "ttl",
     ] {
         assert!(said.contains(command), "{command}: {said}");
     }
@@ -744,7 +749,8 @@ fn help_as_json_needs_no_app() {
         .map(|command| command["name"].as_str().unwrap())
         .collect();
     for name in [
-        "search", "doctor", "query", "mcp", "queries", "run", "propose", "proposal",
+        "search", "doctor", "query", "mcp", "queries", "run", "propose", "proposal", "keys",
+        "inspect", "ttl",
     ] {
         assert!(names.contains(&name), "{names:?}");
     }
@@ -782,7 +788,8 @@ fn help_as_json_needs_no_app() {
             .starts_with("tabletist propose")
     );
     for command in [
-        "query", "describe", "search", "queries", "run", "propose", "proposal",
+        "query", "describe", "search", "queries", "run", "propose", "proposal", "keys", "inspect",
+        "ttl",
     ] {
         let output = tabletist()
             .args(["help", command, "--json"])
@@ -1068,6 +1075,7 @@ mod command_line {
                 connections,
                 notes,
                 host_keys: HostKeys::default(),
+                redis: Vec::new(),
             }));
             backend.send(Command::Agents(AgentsCommand::Start {
                 log: dir.path().join("agents.sqlite3"),
@@ -3171,6 +3179,7 @@ mod command_line {
                 connections: agentable(std::slice::from_ref(saved)),
                 notes: by_id,
                 host_keys: HostKeys::default(),
+                redis: Vec::new(),
             }));
             served.backend.send(Command::Agents(AgentsCommand::Start {
                 log: served.dir.path().join("agents.sqlite3"),

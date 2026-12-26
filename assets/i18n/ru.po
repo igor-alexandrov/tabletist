@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-25 13:39-0500\n"
+"POT-Creation-Date: 2026-12-26 09:57-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1061,10 +1061,9 @@ msgstr "Добавить выделенную таблицу"
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
-#: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
-#: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
-#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
-#: src/ui/sidebar.rs
+#: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
+#: src/ui/settings/agents.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr "Агенты"
 
@@ -1100,10 +1099,10 @@ msgstr "В конец DDL"
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
-#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs src/ui/replay.rs
-#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/keys_confirm.rs
+#: src/ui/notes.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
+#: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/replay.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
@@ -1240,6 +1239,10 @@ msgstr "Закрыть меню Explain"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Закрыть список автодополнения"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the confirmation of the keys programs may read"
+msgstr "Закрыть подтверждение ключей, которые могут читать программы"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the confirmation of what programs may propose"
@@ -3028,6 +3031,48 @@ msgstr "«Ожидают одновременно»: число от 1 до 10."
 msgid "{table} is listed already."
 msgstr "{table} уже в списке."
 
+#: crates/tabletist-core/src/model/keys.rs
+#, rust-format
+msgid "A connection has at most {n} prefix."
+msgid_plural "A connection has at most {n} prefixes."
+msgstr[0] "У подключения не больше {n} префикса."
+msgstr[1] "У подключения не больше {n} префиксов."
+msgstr[2] "У подключения не больше {n} префиксов."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "A prefix is at most 256 bytes long."
+msgstr "Префикс не длиннее 256 байт."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Add a key prefix programs may read, or turn programs off."
+msgstr ""
+"Добавьте префикс ключей, которые могут читать программы, или отключите "
+"программы."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "It is listed already, or one of the two is the start of the other."
+msgstr "Он уже есть в списке, или один из двух совпадает с началом другого."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Keys per page is a number from 1 to 1000."
+msgstr "Ключей на странице: число от 1 до 1000."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Preview elements is a number from 1 to 500."
+msgstr "Элементов в предпросмотре: число от 1 до 500."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Preview size is a number of KB from 1 to 128."
+msgstr "Размер предпросмотра: число КБ от 1 до 128."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Timeout is a number of seconds from 1 to 60."
+msgstr "Тайм-аут: число секунд от 1 до 60."
+
+#: crates/tabletist-core/src/model/keys.rs
+msgid "Type the characters the keys begin with."
+msgstr "Введите символы, с которых начинаются ключи."
+
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
 msgstr "Только что"
@@ -3964,6 +4009,11 @@ msgstr "Версия"
 msgid "Approved: {target}"
 msgstr "Одобрено: {target}"
 
+#: src/ui/access_review.rs
+#, rust-format
+msgid "CA file {path}"
+msgstr "файл CA {path}"
+
 #: src/ui/access_review.rs src/ui/queries.rs
 #, rust-format
 msgid "Hidden: {tables}"
@@ -4001,6 +4051,11 @@ msgid "Now: {target}"
 msgstr "Сейчас: {target}"
 
 #: src/ui/access_review.rs
+#, rust-format
+msgid "Prefixes: {prefixes}"
+msgstr "Префиксы: {prefixes}"
+
+#: src/ui/access_review.rs
 msgid "Programmatic access is turned on."
 msgstr "Программный доступ включён."
 
@@ -4008,6 +4063,15 @@ msgstr "Программный доступ включён."
 msgid "Programs may propose changes only once you confirm them here."
 msgstr ""
 "Программы смогут предлагать изменения, только когда вы подтвердите это здесь."
+
+#: src/ui/access_review.rs
+msgid "Programs may read these keys only once you confirm them here."
+msgstr ""
+"Программы смогут читать эти ключи, только когда вы подтвердите их здесь."
+
+#: src/ui/access_review.rs
+msgid "Programs read less than this until you confirm it."
+msgstr "Программы читают меньше этого, пока вы это не подтвердите."
 
 #: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/picker.rs src/ui/workspace.rs
@@ -4018,6 +4082,11 @@ msgstr "Опубликованные запросы"
 #: src/ui/picker.rs
 msgid "Read"
 msgstr "Чтение"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Review the keys of {name}…"
+msgstr "Проверить ключи {name}…"
 
 #: src/ui/access_review.rs
 msgid "Review…"
@@ -4051,6 +4120,15 @@ msgstr "секрет SSH из команды"
 #: src/ui/access_review.rs
 msgid "SSH secret from the keyring"
 msgstr "секрет SSH из связки ключей"
+
+#: src/ui/access_review.rs src/ui/connect_dialog/redis.rs
+#: src/ui/import_dialog.rs
+msgid "TLS"
+msgstr "TLS"
+
+#: src/ui/access_review.rs
+msgid "TLS, the host name not checked"
+msgstr "TLS, имя хоста не проверяется"
 
 #: src/ui/access_review.rs
 msgid ""
@@ -4093,8 +4171,27 @@ msgstr "подключает {name}: {target}"
 
 #: src/ui/access_review.rs
 #, rust-format
+msgid "client certificate {path}"
+msgstr "сертификат клиента {path}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "client key {path}"
+msgstr "ключ клиента {path}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "database {index}"
+msgstr "база {index}"
+
+#: src/ui/access_review.rs
+#, rust-format
 msgid "every table but {tables}"
 msgstr "все таблицы, кроме {tables}"
+
+#: src/ui/access_review.rs
+msgid "no TLS"
+msgstr "без TLS"
 
 #: src/ui/access_review.rs
 msgid "no saved connection"
@@ -4121,6 +4218,11 @@ msgstr "через SSH {host}"
 #, rust-format
 msgid "{name} · Proposed changes"
 msgstr "{name} · Предлагаемые изменения"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{name} · Redis keys"
+msgstr "{name} · Ключи Redis"
 
 #: src/ui/access_review.rs
 #, rust-format
@@ -4169,7 +4271,8 @@ msgid "A program names one as it calls, with {option}."
 msgstr "Программа называет его при вызове, с параметром {option}."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
-#: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
+#: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
+#: src/ui/settings/agents.rs
 msgid "Access"
 msgstr "Доступ"
 
@@ -4236,8 +4339,8 @@ msgstr "Код"
 msgid "Columns sent"
 msgstr "Отправлены столбцы"
 
-#: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
-#: src/ui/replay.rs
+#: src/ui/agents.rs src/ui/keys_confirm.rs src/ui/proposals.rs
+#: src/ui/propose_confirm.rs src/ui/replay.rs
 msgid "Connection"
 msgstr "Подключение"
 
@@ -4352,10 +4455,9 @@ msgstr "В журнале нет расследований."
 msgid "No investigations on this connection in the log."
 msgstr "В журнале нет расследований на этом подключении."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
-#: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/keys_confirm.rs
+#: src/ui/picker.rs src/ui/settings/agents.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr "Выкл."
 
@@ -5029,6 +5131,7 @@ msgstr[1] "Запомненных толкований: {n}"
 msgstr[2] "Запомненных толкований: {n}"
 
 #: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+#: src/ui/connect_dialog/redis_programs.rs
 #, rust-format
 msgid "Remove {name}"
 msgstr "Убрать {name}"
@@ -6125,7 +6228,7 @@ msgstr "Имя столбца не подходит: {why}."
 msgid "The columns of {table} could not be read"
 msgstr "Не удалось прочитать столбцы {table}"
 
-#: src/ui/connect_dialog/agents.rs
+#: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis_programs.rs
 msgid "Timeout, seconds"
 msgstr "Тайм-аут, секунды"
 
@@ -6548,8 +6651,9 @@ msgstr ""
 msgid "Proposed changes"
 msgstr "Предлагаемые изменения"
 
-#: src/ui/connect_dialog/proposals.rs src/ui/file_list.rs src/ui/notes.rs
-#: src/ui/queries.rs src/ui/settings/assistant.rs
+#: src/ui/connect_dialog/proposals.rs src/ui/connect_dialog/redis_programs.rs
+#: src/ui/file_list.rs src/ui/notes.rs src/ui/queries.rs
+#: src/ui/settings/assistant.rs
 msgid "Remove"
 msgstr "Убрать"
 
@@ -6742,10 +6846,6 @@ msgid "{values} read as empty in {column}"
 msgstr "{values} читается как пустое в {column}"
 
 #: src/ui/connect_dialog/redis.rs
-msgid "Agents for Redis come later"
-msgstr "Агенты для Redis появятся позже"
-
-#: src/ui/connect_dialog/redis.rs
 msgid "Browsing"
 msgstr "Просмотр"
 
@@ -6849,10 +6949,6 @@ msgstr "Порт"
 msgid "Sign in"
 msgstr "Вход"
 
-#: src/ui/connect_dialog/redis.rs src/ui/import_dialog.rs
-msgid "TLS"
-msgstr "TLS"
-
 #: src/ui/connect_dialog/redis.rs
 msgid ""
 "Tabletist sends only read commands to Redis. For the server to refuse writes "
@@ -6893,6 +6989,99 @@ msgstr "ключи по шаблону"
 msgid "nothing"
 msgstr "ничего"
 
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Add prefix"
+msgstr "Добавить префикс"
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid "Administrator: at most {access}, under {prefixes}. {limits}."
+msgstr ""
+"Администратор: не больше чем «{access}», с префиксами {prefixes}. {limits}."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Administrator: programs may read none of these keys."
+msgstr "Администратор: программам нельзя читать ни один из этих ключей."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Every key that begins with exactly these characters: * and ? are characters "
+"like any other. Hidden characters and spaces count, and show in quotes."
+msgstr ""
+"Каждый ключ, который начинается ровно с этих символов: * и ? считаются "
+"такими же символами, как любые другие. Скрытые символы и пробелы учитываются "
+"и показаны в кавычках."
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid "In force: {access}, under {prefixes}."
+msgstr "Действует: «{access}», с префиксами {prefixes}."
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"In force: {access}, under {prefixes}. The rest waits for you to confirm it."
+msgstr ""
+"Действует: «{access}», с префиксами {prefixes}. Остальное ждёт вашего "
+"подтверждения."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Key prefix programs may read"
+msgstr "Префикс ключей, которые могут читать программы"
+
+#: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
+msgid "Key prefixes"
+msgstr "Префиксы ключей"
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Keys per page"
+msgstr "Ключей на странице"
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"Only database {database}, as set under Server: another index asks you again."
+msgstr ""
+"Только база {database}, как задано в разделе «Сервер»: для другого номера "
+"подтверждение понадобится снова."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Preview elements"
+msgstr "Элементов в предпросмотре"
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Preview size, KB"
+msgstr "Размер предпросмотра, КБ"
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Programmatic access is off for the whole app: programs read nothing until it "
+"is on in Settings."
+msgstr ""
+"Программный доступ выключен для всего приложения: программы ничего не "
+"читают, пока он не включён в настройках."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Programs"
+msgstr "Программы"
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid ""
+"Saving asks you to confirm what is new, and turning this off takes it back "
+"at once."
+msgstr ""
+"При сохранении нужно подтвердить новое, а отключение сразу забирает доступ."
+
+#: src/ui/connect_dialog/redis_programs.rs
+#, rust-format
+msgid ""
+"The file asks for {bytes} bytes: saved as it is unless the size is changed."
+msgstr "Файл задаёт {bytes} байт: так и сохранится, если не изменить размер."
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "What programs read"
+msgstr "Что читают программы"
+
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Authentication"
 msgstr "Аутентификация"
@@ -6931,8 +7120,8 @@ msgid "Delete"
 msgstr "Удалить"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/propose_confirm.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/import_dialog.rs src/ui/keys_confirm.rs src/ui/picker.rs
+#: src/ui/propose_confirm.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Среда"
 
@@ -9152,7 +9341,7 @@ msgstr "хранит последние {n}"
 msgid "last {n}"
 msgstr "последние {n}"
 
-#: src/ui/history.rs src/ui/propose_confirm.rs
+#: src/ui/history.rs src/ui/keys_confirm.rs src/ui/propose_confirm.rs
 msgid "none"
 msgstr "нет"
 
@@ -9645,6 +9834,136 @@ msgstr "У подключения {connection} нет своей группы д
 #, rust-format
 msgid "{group} holds connections the list put there itself"
 msgstr "В группе {group} есть подключения, которые список поместил туда сам"
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, KB: {size} · Seconds a call: {seconds}"
+msgstr ""
+"Ключей на странице: {keys} · Шагов сканирования на странице: {steps} · "
+"Элементов в предпросмотре: {elements} · Размер предпросмотра, КБ: {size} · "
+"Секунд на вызов: {seconds}"
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Keys a page: {keys} · Scan steps a page: {steps} · Preview elements: "
+"{elements} · Preview size, bytes: {size} · Seconds a call: {seconds}"
+msgstr ""
+"Ключей на странице: {keys} · Шагов сканирования на странице: {steps} · "
+"Элементов в предпросмотре: {elements} · Размер предпросмотра, байт: {size} · "
+"Секунд на вызов: {seconds}"
+
+#: src/ui/keys_confirm.rs
+msgid "Let programs read these keys"
+msgstr "Разрешить программам читать эти ключи"
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Letting programs read keys needs the system keyring, which did not answer. "
+"Nothing is kept."
+msgstr ""
+"Чтобы разрешить программам читать ключи, нужна системная связка ключей, "
+"которая не ответила. Ничего не сохранено."
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid "Limits"
+msgstr "Ограничения"
+
+#: src/ui/keys_confirm.rs
+msgid "Names"
+msgstr "Имена"
+
+#: src/ui/keys_confirm.rs
+msgid "Names and values"
+msgstr "Имена и значения"
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Not in force: it needs the system keyring, which holds the proof of what you "
+"approve."
+msgstr ""
+"Не действует: нужна системная связка ключей, в которой хранится "
+"доказательство того, что вы одобрили."
+
+#: src/ui/keys_confirm.rs
+msgid "Not in force: the administrator's policy lets programs read none of it."
+msgstr ""
+"Не действует: политика администратора не разрешает программам читать ничего "
+"из этого."
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"Not in force: the connection reaches something else than what you confirmed."
+msgstr "Не действует: подключение ведёт не туда, что вы подтвердили."
+
+#: src/ui/keys_confirm.rs
+msgid "Not in force: you have not confirmed it."
+msgstr "Не действует: вы это не подтвердили."
+
+#: src/ui/keys_confirm.rs
+msgid "Off: programs read nothing of this connection."
+msgstr "Выключено: программы ничего не читают из этого подключения."
+
+#: src/ui/keys_confirm.rs
+msgid "Programs also read what the keys hold, a bounded preview at a time."
+msgstr "Программы читают и содержимое ключей, ограниченными фрагментами."
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Programs on this computer may then read the keys of {name} that begin with "
+"one of these prefixes, and no others. They never write."
+msgstr ""
+"Тогда программы на этом компьютере смогут читать ключи {name}, которые "
+"начинаются с одного из этих префиксов, и никакие другие. Они никогда ничего "
+"не записывают."
+
+#: src/ui/keys_confirm.rs
+msgid "Programs read key names, types, lengths and expiry, never a value."
+msgstr ""
+"Программы читают имена, типы, длину и срок действия ключей, но никогда не "
+"значения."
+
+#: src/ui/keys_confirm.rs
+msgid "Programs read nothing of this connection."
+msgstr "Программы ничего не читают из этого подключения."
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid "Reaches"
+msgstr "Куда подключается"
+
+#: src/ui/keys_confirm.rs
+msgid "The administrator's policy lets programs read none of these keys."
+msgstr ""
+"Политика администратора не разрешает программам читать ни один из этих "
+"ключей."
+
+#: src/ui/keys_confirm.rs
+msgid ""
+"The administrator's policy lowers what the connection asks for: this is what "
+"is left."
+msgstr ""
+"Политика администратора ограничивает то, что запрашивает подключение: вот "
+"что остаётся."
+
+#: src/ui/keys_confirm.rs src/ui/propose_confirm.rs
+msgid ""
+"What it binds changed since it was shown, and nothing was kept. This is it "
+"as it is now."
+msgstr ""
+"То, к чему это привязано, изменилось после показа, и ничего не сохранено. "
+"Вот как это выглядит сейчас."
+
+#: src/ui/keys_confirm.rs
+#, rust-format
+msgid ""
+"Without {separator} at the end, a prefix also covers every longer name that "
+"begins the same way: {prefixes}"
+msgstr ""
+"Без {separator} в конце префикс охватывает и все более длинные имена, "
+"которые начинаются так же: {prefixes}"
 
 #: src/ui/label_chooser.rs src/ui/settings/updates.rs
 #: src/ui/settings/updates_terminal.rs
@@ -10553,6 +10872,10 @@ msgstr "Группы"
 #, rust-format
 msgid "Joins {name}"
 msgstr "Соединяется с {name}"
+
+#: src/ui/picker.rs
+msgid "Keys programs may read…"
+msgstr "Ключи, доступные программам…"
 
 #: src/ui/picker.rs
 #, rust-format
@@ -11676,10 +11999,6 @@ msgid "Let programs propose"
 msgstr "Разрешить предлагать"
 
 #: src/ui/propose_confirm.rs
-msgid "Limits"
-msgstr "Ограничения"
-
-#: src/ui/propose_confirm.rs
 msgid "No: the connection is read-only"
 msgstr "Нет: подключение только для чтения"
 
@@ -11710,24 +12029,12 @@ msgstr ""
 "ответила при запуске. Ничего не сохранено."
 
 #: src/ui/propose_confirm.rs
-msgid "Reaches"
-msgstr "Куда подключается"
-
-#: src/ui/propose_confirm.rs
 msgid ""
 "This connection is read-only or labelled production: programs cannot propose "
 "changes to it."
 msgstr ""
 "Это подключение только для чтения или помечено как production: программы не "
 "могут предлагать в нём изменения."
-
-#: src/ui/propose_confirm.rs
-msgid ""
-"What it binds changed since it was shown, and nothing was kept. This is it "
-"as it is now."
-msgstr ""
-"То, к чему это привязано, изменилось после показа, и ничего не сохранено. "
-"Вот как это выглядит сейчас."
 
 #: src/ui/propose_confirm.rs
 msgid "Writable"

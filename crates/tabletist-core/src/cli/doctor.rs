@@ -68,6 +68,10 @@ pub struct App {
     /// (an app of protocol revision 4 or later).
     #[serde(default)]
     pub proposals: Option<usize>,
+    /// How many of them are Redis connections, whose keys the caller may
+    /// read, where there is one (protocol revision 5 or later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redis: Option<usize>,
     /// Why it could not be asked: the command line's error code.
     pub problem: Option<String>,
 }
@@ -169,11 +173,13 @@ fn app_of(asked: Outcome) -> App {
                 version,
                 connections,
                 proposals,
+                redis,
             } => App {
                 reached: true,
                 version: Some(version),
                 connections: Some(connections),
                 proposals,
+                redis,
                 problem: None,
             },
             Response::Refused { code, .. } => App {
@@ -181,6 +187,7 @@ fn app_of(asked: Outcome) -> App {
                 version: None,
                 connections: None,
                 proposals: None,
+                redis: None,
                 problem: Some(code),
             },
             _ => App {
@@ -188,6 +195,7 @@ fn app_of(asked: Outcome) -> App {
                 version: None,
                 connections: None,
                 proposals: None,
+                redis: None,
                 problem: Some("transport".to_owned()),
             },
         },
@@ -198,6 +206,7 @@ fn app_of(asked: Outcome) -> App {
             version: None,
             connections: None,
             proposals: None,
+            redis: None,
             problem: Some(code),
         },
         Outcome::Broke(Failed { code, .. }) => App {
@@ -205,6 +214,7 @@ fn app_of(asked: Outcome) -> App {
             version: None,
             connections: None,
             proposals: None,
+            redis: None,
             problem: Some(code),
         },
         Outcome::Interrupted => App {
@@ -212,6 +222,7 @@ fn app_of(asked: Outcome) -> App {
             version: None,
             connections: None,
             proposals: None,
+            redis: None,
             problem: Some("cancelled".to_owned()),
         },
     }
@@ -310,6 +321,9 @@ pub fn text(report: &Report) -> String {
     }
     if let Some(proposals) = report.app.proposals {
         lines.push(format!("proposals       {proposals}"));
+    }
+    if let Some(redis) = report.app.redis {
+        lines.push(format!("redis           {redis}"));
     }
     if let Some(problem) = &report.app.problem {
         lines.push(format!("problem         {problem}"));
@@ -538,6 +552,7 @@ mod tests {
                 version: Some("0.12.0".into()),
                 connections: Some(2),
                 proposals: None,
+                redis: None,
                 problem: None,
             },
             actions: Vec::new(),

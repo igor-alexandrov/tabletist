@@ -27,6 +27,7 @@ mod assistant;
 pub mod attach;
 pub mod export;
 mod history;
+mod keys;
 pub mod library;
 mod proposals;
 mod redis;
@@ -43,6 +44,7 @@ pub use agents::{
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
+pub use keys::RedisServed;
 pub use proposals::NotApproved;
 pub use redis::{RedisAnswer, RedisAsk};
 pub use stored::{StoredCommand, StoredEvent};

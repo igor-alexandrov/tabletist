@@ -1,6 +1,6 @@
 ---
 name: tabletist
-description: Read the databases a person opened to programmatic access in Tabletist, through the tabletist command line, and propose a change for them to approve. Use it to list their connections, find tables and columns, describe a table and run one read-only query, or to propose rows to change where they let programs, when the person asks about data in a database Tabletist connects to.
+description: Read the databases a person opened to programmatic access in Tabletist, through the tabletist command line, and propose a change for them to approve. Use it to list their connections, find tables and columns, describe a table, run one read-only query, list and inspect the Redis keys they share, or to propose rows to change where they let programs, when the person asks about data in a database Tabletist connects to.
 license: MIT
 ---
 
@@ -264,13 +264,74 @@ rephrase it to get past a refusal.
      do it unasked.
    - Without the app (`--profile`) both are refused, `not_in_standalone`.
 
-7. To change rows, see [Proposing a change](#proposing-a-change).
+7. On a Redis connection, see [Reading Redis keys](#reading-redis-keys).
 
-8. When you are unsure of a command's arguments, read its help as JSON:
+8. To change rows, see [Proposing a change](#proposing-a-change).
+
+9. When you are unsure of a command's arguments, read its help as JSON:
 
    ```sh
    tabletist help query --json
    ```
+
+## Reading Redis keys
+
+`connections` lists a Redis connection where the person let programs read
+some of its keys: those that begin with the prefixes `capabilities`
+gives, and no others. SQL commands are refused there, `keys_only`, and
+nothing writes.
+
+1. Read what you may: the prefixes, and whether `access` is `names` or
+   `values`.
+
+   ```sh
+   tabletist capabilities "Bookshop cache · dev" --format json
+   ```
+
+2. List keys, a page at a time, with a pattern where you know how the
+   names go on:
+
+   ```sh
+   tabletist keys "Bookshop cache · dev" --pattern 'session:*' --format json
+   tabletist keys "Bookshop cache · dev" --continue scan_5f0c9a417be24d3f8a1c6e90b7d2f354 --format json
+   ```
+
+   Go on with the `continuation` while `complete` is `false`. A page with
+   no key is not the end, only a stretch of the database with none: never
+   say there are no keys before `complete` is `true`. Each continuation
+   works once, for 5 minutes; `unknown_continuation` (exit 4) means start
+   the listing again. Stop when you have what was asked for, and say the
+   list is a part.
+
+3. Read one key:
+
+   ```sh
+   tabletist inspect "Bookshop cache · dev" cart:9 --format json
+   tabletist ttl "Bookshop cache · dev" session:123 --format json
+   ```
+
+   `state` `missing` is an answer: the key is not there now, whether it
+   expired, was deleted or never was. A `preview` with
+   `"preview_complete": false` is a part of the value, and there is no way
+   to get the rest. Of a string, a list, a sorted set or a stream it is
+   the start; of a hash or a set it is some fields or members in no order,
+   so one that is not in it may still be in the key. `preview_omitted`
+   `not_allowed` means the person shares names only.
+
+   A name with `"encoding": "base64"` is given back with `--base64`.
+
+`key_not_allowed` (exit 5) means the key is outside the prefixes, and
+says nothing of whether it exists. Do not try names near it, a wider
+pattern or another connection: tell the person which keys you need, and
+why. Key names can be secrets themselves, as a session's id is: do not
+repeat more of them than the answer needs.
+
+`keys`, `inspect` and `ttl` take no `--investigation` and no
+`--reference`: say what you ran instead. `--compact` works, and leaves out
+nothing.
+
+`queries` lists the person's published queries, which are SQL: `inspect`
+is for a Redis key, and never shows a published query.
 
 ## Without the app: a provisioned profile
 
@@ -302,8 +363,8 @@ and give its values on standard input in a here-document, never on the
 command line.
 
 The commands, formats and exit codes are the ones above; connections are
-the profile's names, and `propose`, `proposal` and `mcp` are refused
-(`not_in_standalone`). A connection the profile serves as published
+the profile's names, and `propose`, `proposal`, `keys`, `inspect`, `ttl`
+and `mcp` are refused (`not_in_standalone`): a profile serves no Redis. A connection the profile serves as published
 answers `queries` and `run` alone: `query`, `tables` and `describe` there
 are refused with `operations_only`. Ask `connections` which is which.
 
@@ -329,7 +390,7 @@ are refused with `operations_only`. Ask `connections` which is which.
 | 1 | Tabletist's answer could not be read |
 | 2 | Invalid arguments |
 | 3 | Tabletist is not running, programmatic access is off, or it could not be reached |
-| 4 | No connection, schema, table, published query, row or proposal of that name that you may use |
+| 4 | No connection, schema, table, published query, row or proposal of that name that you may use, or a listing's continuation that is over |
 | 5 | Refused by the person's settings or policy, or the query changed since you read it: do not work around it |
 | 6 | The database refused the statement |
 | 7 | The statement ran past its time |
@@ -370,6 +431,10 @@ Tabletist's limits.
   tell them the answer's `call.reference`. No names or data in a label.
   Refused `app_too_old`, nothing ran: say so, and ask before you run it
   without them.
+- `tabletist keys <connection> --format json` lists the keys of a Redis
+  connection, a page at a time. While `complete` is false, go on with
+  `tabletist keys <connection> --continue <token> --format json`, an empty
+  page too. `inspect` and `ttl` read one key.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.

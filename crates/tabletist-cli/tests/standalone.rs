@@ -76,6 +76,18 @@ fn it_speaks_as_itself() {
         "{said}"
     );
     assert!(!said.contains("--standalone"), "{said}");
+    // Redis is the app's: refused before a profile is asked for.
+    for command in [
+        &["keys", "cache", "--pattern", "zzsecret*"][..],
+        &["inspect", "cache", "zzsecret", "--base64"],
+        &["ttl", "cache", "zzsecret"],
+    ] {
+        let mut words = command.to_vec();
+        words.extend(["--format", "json"]);
+        let output = run(&words);
+        assert_eq!(refused(&output), (Some(2), "not_in_standalone".into()));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("zzsecret"));
+    }
     let output = run(&["connections", "--format", "json"]);
     assert_eq!(refused(&output), (Some(2), "invalid_arguments".into()));
 }

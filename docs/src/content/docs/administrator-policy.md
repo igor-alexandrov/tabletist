@@ -69,6 +69,12 @@ access_max = "off"
 | `rules[].proposals` | `false`: programs may not [propose changes](/proposed-changes/) on the connection. `true` is refused: a policy can forbid proposals, never allow them | As the person set it |
 | `rules[].proposal_rows_max` | 1 to 100: the most rows one proposal may change | No ceiling |
 | `rules[].proposal_pending_max` | 1 to 10: the most proposals waiting at once on the connection | No ceiling |
+| `rules[].redis_access_max` | `"off"`, `"names"`, `"values"`: the most programs may read of a Redis connection's [keys](/connections/#let-programs-read-keys) | No ceiling |
+| `rules[].redis_prefixes` | The only key prefixes programs may read, written as [in `connections.toml`](/connections-file/#keys-for-programs). `[]` is none | As the person set them |
+| `rules[].redis_keys_max` | 1 to 1000: the most keys of a page | No ceiling |
+| `rules[].redis_elements_max` | 1 to 500: the most elements of a preview | No ceiling |
+| `rules[].redis_bytes_max` | 1 to 131072: the most bytes of a preview | No ceiling |
+| `rules[].redis_steps_max` | 1 to 1000: the most `SCAN` steps of one call | No ceiling |
 
 A rule matches a connection by what it reaches. Each key in `match` must
 match, and `*` in it stands for any run of characters. `host` is compared
@@ -79,7 +85,8 @@ directly in it, such as `/srv/exports/*.csv`; for a list of files, any
 one of them, or the folder it is in. In `path`, `~` is your home folder.
 A connection's path is compared after its `.` and `..` are taken out,
 so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
-followed. `driver` is `postgres`, `mysql`, `sqlite` or `files`. A key
+followed. `driver` is `postgres`, `mysql`, `sqlite`, `bigquery`, `files`
+or `redis`. A key
 the connection has no use for, such as `path` on PostgreSQL, does not
 match. Every rule that
 matches a connection applies. A Files or BigQuery connection can hide
@@ -101,6 +108,38 @@ unreadable file, or `agents.unmatched = "off"` and no rule matching,
 there are none either. Nothing in the file lets programs propose: only
 the person's own confirmation in Tabletist does.
 
+### Redis keys
+
+```toml
+[[rules]]
+name = "Shared cache"
+match = { driver = "redis", host = "cache.example.com" }
+redis_access_max = "names"
+redis_prefixes = ["session:", "cart:"]
+redis_keys_max = 200
+timeout_max_secs = 5
+```
+
+:::caution
+Update every Tabletist on the computer before you write a `redis_` key.
+An older one does not know the keys and cannot read the file, so it turns
+agents off and makes every connection read-only until it is updated.
+:::
+
+Programs read a key only where the person's prefixes and those of every
+matching rule cover it. A rule can only take away: with `session:` here
+and `session:eu:` in the connection, programs read `session:eu:`. The
+person confirms what is left, and lifting the rule later gives programs
+nothing more until they confirm again.
+
+`rows_max` also bounds the keys of a page, and `timeout_max_secs` a call.
+A rule with `access_max` below `"read"`, or with `hidden`, `visible_only`
+or `masked`, lets programs read no key at all of a Redis connection it
+matches: it allows no free reading, or guards what a key does not have.
+A rule that says none of this sets no ceiling on Redis.
+
+### What programs are told
+
 An entry in `hidden` or `masked` that names nothing in the database
 closes the connection to agents, as yours does: a table that was
 renamed is hidden by nothing under its new name. A rule may match
@@ -115,7 +154,8 @@ names no entry. `list_connections` gives each rule's entries apart from
 yours, under `administrator`, without the rule's name.
 
 The file is read when Tabletist starts. The connection editor and
-Settings show your own settings, not the administrator's limits.
+Settings show your own settings, not the administrator's limits, but for
+a Redis connection's keys, where the editor says what the policy leaves.
 
 The [standalone command line](/standalone-command-line/)
 reads the Linux file too, at each command, and matches its rules against

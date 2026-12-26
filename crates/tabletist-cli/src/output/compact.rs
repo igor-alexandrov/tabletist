@@ -28,6 +28,10 @@ pub(super) fn compact(response: &Response) -> Map<String, Json> {
         | Response::Guidance { .. }
         | Response::Status { .. }
         | Response::Proposal { .. }
+        | Response::KeysOffered { .. }
+        | Response::Keys { .. }
+        | Response::KeyInspected { .. }
+        | Response::KeyTtl { .. }
         | Response::Refused { .. } => json_of(response),
     };
     let mut json = match json {

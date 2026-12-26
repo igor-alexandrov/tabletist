@@ -207,6 +207,7 @@ pub(super) fn every_answer() -> Vec<(&'static str, Response)> {
             Response::Connections {
                 connections: vec![info()],
                 published: vec![published()],
+                redis: Vec::new(),
             },
         ),
         (
@@ -328,6 +329,7 @@ pub(super) fn every_answer() -> Vec<(&'static str, Response)> {
                 version: "2026.12.1".into(),
                 connections: 2,
                 proposals: Some(1),
+                redis: None,
             },
         ),
     ]
@@ -432,6 +434,46 @@ fn compact_loses_nothing_but_the_time_taken() {
         let mut full = as_json(&full);
         full.as_object_mut().unwrap().remove("took_ms");
         assert_eq!(full_again(as_json(&compact)), full, "{name}");
+    }
+}
+
+/// What a Redis connection answers has no compact form of its own: the
+/// full one, a line long. An empty page keeps its continuation, and a part
+/// of a value how long the whole is.
+#[test]
+fn compact_answers_of_keys_say_all_that_the_full_ones_do() {
+    let redis = json!({
+        "name": "Bookshop cache", "engine": "Redis", "environment": "dev", "database": 2,
+        "access": "values", "prefixes": [{ "prefix": "/wA=", "encoding": "base64" }],
+        "limits": { "keys": 100, "elements": 50, "bytes": 1024, "steps": 10, "timeout_ms": 1500 },
+    });
+    let page = json!({
+        "keys": [], "complete": false, "stopped": "work", "continuation": "scan_abc",
+        "long_names": 2,
+    });
+    let key = json!({
+        "key": "session:1", "encoding": "utf8", "state": "expiring", "ttl_ms": 1500,
+        "type": "string", "length": 9, "length_unit": "bytes",
+        "preview": { "string": { "value": "ada", "encoding": "utf8", "cut_of": 9 } },
+        "preview_complete": false, "preview_omitted": null,
+    });
+    let ttl = json!({
+        "key": "session:1", "encoding": "utf8", "state": "persistent", "ttl_ms": null,
+    });
+    for answer in [
+        json!({ "answer": "connections", "connections": [], "redis": [redis.clone()] }),
+        json!({ "answer": "keys_offered", "connection": redis }),
+        json!({ "answer": "keys", "page": page }),
+        json!({ "answer": "key_inspected", "key": key }),
+        json!({ "answer": "key_ttl", "key": ttl }),
+        json!({ "answer": "status", "version": "1", "connections": 0, "redis": 1 }),
+    ] {
+        let response: Response = serde_json::from_value(answer.clone()).unwrap();
+        let (full, full_notes) = json_text(&response, false);
+        let (compact, notes) = json_text(&response, true);
+        assert_eq!(compact.matches('\n').count(), 1, "{answer}");
+        assert_eq!(notes, full_notes, "{answer}");
+        assert_eq!(full_again(as_json(&compact)), as_json(&full), "{answer}");
     }
 }
 

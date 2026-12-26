@@ -1,5 +1,5 @@
 use tabletist_db::files::{Attach, Source};
-use tabletist_db::{ConnectSpec, Driver, SshAuth, SshSpec, TlsMode};
+use tabletist_db::{ConnectSpec, Driver, RedisSpec, SshAuth, SshSpec, TlsMode};
 
 use super::*;
 use crate::connections::ConnectionId;
@@ -267,4 +267,103 @@ fn a_rooted_path_is_a_target_bound_to_the_file_programs_open() {
     }
     #[cfg(unix)]
     assert_eq!(named, "/data/shop.db");
+}
+
+#[test]
+fn an_sql_target_is_written_as_before() {
+    let mut saved = postgres();
+    saved.id = ConnectionId("shop".into());
+    let written = serde_json::to_string(&target(&saved, &[]).unwrap()).unwrap();
+    // The bytes of the version before Redis had a target.
+    assert_eq!(
+        written,
+        concat!(
+            r#"{"connection":"shop","driver":"postgres","host":"db.example.com","port":5432,"#,
+            r#""user":"reader","database":"bookshop","sqlite_path":null,"bigquery_key":null,"#,
+            r#""tls":"prefer","ca_file":null,"ssh":null,"files":null,"#,
+            r#""csv":{"delimiter":"detect","header":"detect","overrides":[],"types":"sample"},"#,
+            r#""password":"none","password_command":null,"ssh_secret":"none","attach":[]}"#
+        )
+    );
+}
+
+#[test]
+fn a_redis_target_changes_with_what_it_reaches() {
+    // Absolute on the system the test runs on.
+    const PEM: &str = if cfg!(windows) { "C:/a.pem" } else { "/a.pem" };
+    fn redis(change: fn(&mut RedisSpec)) -> Change {
+        Box::new(move |saved| change(saved.spec.redis.get_or_insert_default()))
+    }
+    let base = bookshop_cache();
+    let before = keys_target(&base).unwrap();
+    let changes: Vec<(&str, Change)> = vec![
+        ("database", redis(|redis| redis.database = 1)),
+        ("tls", redis(|redis| redis.tls.enabled = true)),
+        ("ca", redis(|redis| redis.tls.ca = Some(PEM.into()))),
+        ("cert", redis(|redis| redis.tls.cert = Some(PEM.into()))),
+        ("key", redis(|redis| redis.tls.key = Some(PEM.into()))),
+        ("verify", redis(|redis| redis.tls.verify_host = false)),
+        ("host", Box::new(|saved| saved.spec.host = "other".into())),
+        ("port", Box::new(|saved| saved.spec.port = 6380)),
+        ("user", Box::new(|saved| saved.spec.user = "admin".into())),
+        (
+            "ssh",
+            Box::new(|saved| {
+                saved.spec.ssh = Some(SshSpec {
+                    host: "bastion".into(),
+                    port: None,
+                    user: "ops".into(),
+                    auth: SshAuth::Agent,
+                });
+            }),
+        ),
+        (
+            "password",
+            Box::new(|saved| saved.password = PasswordMode::Ask),
+        ),
+        ("id", Box::new(|saved| saved.id = ConnectionId::new())),
+    ];
+    for (what, change) in changes {
+        let mut changed = base.clone();
+        change(&mut changed);
+        assert_ne!(keys_target(&changed).unwrap(), before, "{what}");
+    }
+    let mut same = base.clone();
+    same.name = "Renamed".into();
+    same.group = Some("Elsewhere".into());
+    same.spec.redis.get_or_insert_default().browsing.page = 5000;
+    assert_eq!(keys_target(&same).unwrap(), before);
+    let text = serde_json::to_string(&before).unwrap();
+    assert_eq!(serde_json::from_str::<Target>(&text).unwrap(), before);
+    // A certificate that depends on the folder Tabletist runs in.
+    let mut relative = base;
+    relative.spec.redis.get_or_insert_default().tls.ca = Some("ca.pem".into());
+    assert_eq!(keys_target(&relative), Err(TargetError::Relative));
+}
+
+#[test]
+fn only_a_redis_connection_has_a_target_for_its_keys() {
+    let cache = bookshop_cache();
+    assert_eq!(target(&cache, &[]), Err(TargetError::Redis));
+    // Nor through a Files connection that attaches it.
+    let lake = files(&[&cache]);
+    assert_eq!(
+        target(&lake, &[cache, lake.clone()]),
+        Err(TargetError::Redis)
+    );
+    for driver in [
+        Driver::Postgres,
+        Driver::MySql,
+        Driver::Sqlite,
+        Driver::BigQuery,
+        Driver::Files,
+    ] {
+        let mut saved = postgres();
+        saved.spec.driver = driver;
+        assert_eq!(
+            keys_target(&saved),
+            Err(TargetError::NotRedis),
+            "{driver:?}"
+        );
+    }
 }

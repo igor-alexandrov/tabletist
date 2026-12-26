@@ -53,6 +53,12 @@ impl Floor for Managed {
                 proposals.limits.pending = proposals.limits.pending.min(most);
             }
         }
+        // What programs read of a Redis connection's keys has rules of its
+        // own beside these.
+        agents.keys = agents
+            .keys
+            .take()
+            .and_then(|asked| self.keys_allowed(spec, home, &asked));
         // Proposals go with Read alone: a ceiling of Published or Off takes
         // them too.
         match agents.access {
@@ -416,5 +422,39 @@ masked = []
         assert_eq!(managed.log_days(30), 90);
         assert_eq!(managed.log_days(365), 365);
         assert_eq!(Managed::None.log_days(30), 30);
+    }
+
+    #[test]
+    fn a_rule_lowers_what_programs_read_of_redis_keys() {
+        use tabletist_runtime::keys::KeysAllowed;
+        let asked: KeysAllowed = serde_json::from_value(serde_json::json!({
+            "access": "values",
+            "prefixes": ["cart:", "session:"],
+            "limits": { "keys": 100, "elements": 50, "bytes": 1024, "steps": 100, "timeout_secs": 10 },
+        }))
+        .unwrap();
+        let floored = |rule: &str| {
+            let managed = Managed::Read {
+                path: PathBuf::from("/etc/tabletist/managed.toml"),
+                policy: read(&format!(
+                    "version = 1\n[[rules]]\nname = \"Cache\"\nmatch = {{ driver = \"redis\" }}\n{rule}\n"
+                ))
+                .unwrap(),
+                locked: true,
+            };
+            let mut agents = Agents {
+                keys: Some(asked.clone()),
+                ..Agents::default()
+            };
+            managed.floor(&ConnectSpec::redis("localhost", 6379), None, &mut agents);
+            // Its level for SQL is Off, whatever a rule says of its keys.
+            assert_eq!((agents.access, agents.proposals), (AgentAccess::Off, None));
+            agents.keys
+        };
+        assert_eq!(floored(""), Some(asked.clone()));
+        let less = floored("redis_prefixes = [\"cart:\"]\nredis_steps_max = 3").unwrap();
+        assert!(less.within(&asked) && less.limits.steps == 3 && less.prefixes.len() == 1);
+        assert_eq!(floored("redis_access_max = \"off\""), None);
+        assert_eq!(floored("access_max = \"published\""), None);
     }
 }

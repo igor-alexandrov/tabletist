@@ -310,7 +310,10 @@ fn proposal_edits(edits: &[Edit]) -> Vec<&Edit> {
             | Edit::Unpublish { .. }
             | Edit::Ask { .. }
             | Edit::Share(_)
-            | Edit::Unshare { .. } => false,
+            | Edit::Unshare { .. }
+            | Edit::GrantKeys { .. }
+            | Edit::WithdrawKeys { .. }
+            | Edit::NarrowKeys { .. } => false,
         })
         .collect()
 }

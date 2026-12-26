@@ -142,8 +142,11 @@ fn a_version_that_does_not_hold_proposals_cannot_smuggle_them_in() {
     let text = String::from_utf8(proposing().write().unwrap()).unwrap();
     let older = text.replacen("\"version\": 2", "\"version\": 1", 1);
     assert_eq!(Record::read(older.as_bytes()), Err(Unreadable::Invalid));
-    let newer = text.replacen("\"version\": 2", "\"version\": 3", 1);
-    assert_eq!(Record::read(newer.as_bytes()), Err(Unreadable::Newer(3)));
+    // The version of Redis keys, with none: not what it says.
+    let keys = text.replacen("\"version\": 2", "\"version\": 3", 1);
+    assert_eq!(Record::read(keys.as_bytes()), Err(Unreadable::Invalid));
+    let newer = text.replacen("\"version\": 2", "\"version\": 4", 1);
+    assert_eq!(Record::read(newer.as_bytes()), Err(Unreadable::Newer(4)));
     let unknown = text.replacen("\"writable\"", "\"approve\": true, \"writable\"", 1);
     assert_eq!(Record::read(unknown.as_bytes()), Err(Unreadable::NotRead));
 }

@@ -11,6 +11,10 @@
 use std::io::{self, Write};
 
 use serde_json::{Map, Value as Json, json};
+use tabletist_access::keys::{
+    Encoding, FieldPart, KeyInfo, KeyState, KeysPage, Part, PreviewInfo, PreviewOmitted, RedisInfo,
+    Stopped, TtlInfo,
+};
 use tabletist_access::published::{PublishedInfo, QueryInfo, Ran};
 use tabletist_access::search::{Columns, Found, Match};
 use tabletist_access::wire::Response;
@@ -108,7 +112,8 @@ fn json_of(response: &Response) -> Json {
         Response::Connections {
             connections,
             published,
-        } => connections_json(connections, published),
+            redis,
+        } => connections_json(connections, published, redis),
         Response::Offered { connection } => published_json(connection),
         Response::Queries {
             connection,
@@ -131,7 +136,20 @@ fn json_of(response: &Response) -> Json {
             version,
             connections,
             proposals,
-        } => json!({ "version": version, "connections": connections, "proposals": proposals }),
+            redis,
+        } => {
+            let mut status = json!({
+                "version": version, "connections": connections, "proposals": proposals,
+            });
+            if let (Json::Object(map), Some(redis)) = (&mut status, redis) {
+                map.insert("redis".into(), json!(redis));
+            }
+            status
+        }
+        Response::KeysOffered { connection } => redis_json(connection),
+        Response::Keys { page } => serde_json::to_value(page).unwrap_or_default(),
+        Response::KeyInspected { key } => serde_json::to_value(key).unwrap_or_default(),
+        Response::KeyTtl { key } => serde_json::to_value(key).unwrap_or_default(),
         Response::Proposal { proposal } => serde_json::to_value(proposal).unwrap_or_default(),
         Response::Refused { .. } => Json::Null,
         Response::Tracked { response, .. } => json_of(response),
@@ -151,7 +169,8 @@ fn write_plain(
         Response::Connections {
             connections,
             published,
-        } => connections_out(connections, published, format, style, out),
+            redis,
+        } => connections_out(connections, published, redis, format, style, out),
         Response::Offered { connection } => offered_out(connection, format, style, out),
         Response::Queries {
             connection,
@@ -173,6 +192,10 @@ fn write_plain(
             cut,
         } => guidance_out(connection, guidance, *cut, format, style, out, notes),
         Response::Status { .. } => document(out, &json_of(response)),
+        Response::KeysOffered { connection } => redis_offered_out(connection, format, style, out),
+        Response::Keys { page } => keys_out(page, format, style, out, notes),
+        Response::KeyInspected { key } => key_out(key, format, style, out, notes),
+        Response::KeyTtl { key } => ttl_out(key, format, style, out),
         Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
@@ -319,37 +342,56 @@ pub fn published_json(info: &PublishedInfo) -> Json {
     entry
 }
 
+/// A Redis connection: its entry, with its time as the others say it.
+pub fn redis_json(info: &RedisInfo) -> Json {
+    let mut entry = serde_json::to_value(info).unwrap_or_default();
+    if let Some(Json::Object(limits)) = entry.get_mut("limits") {
+        limits.remove("timeout_ms");
+        limits.insert("timeout_seconds".into(), seconds(info.limits.timeout_ms));
+    }
+    entry
+}
+
 /// The connections a caller may use, as [`connections_out`] orders them.
-fn connections_json(connections: &[ConnectionInfo], published: &[PublishedInfo]) -> Json {
-    json!({ "connections": connection_entries(connections, published).collect::<Vec<_>>() })
+fn connections_json(
+    connections: &[ConnectionInfo],
+    published: &[PublishedInfo],
+    redis: &[RedisInfo],
+) -> Json {
+    json!({
+        "connections": connection_entries(connections, published, redis).collect::<Vec<_>>(),
+    })
 }
 
 /// Each connection's entry.
 fn connection_entries(
     connections: &[ConnectionInfo],
     published: &[PublishedInfo],
+    redis: &[RedisInfo],
 ) -> impl Iterator<Item = Json> {
     connections
         .iter()
         .map(connection_json)
         .chain(published.iter().map(published_json))
+        .chain(redis.iter().map(redis_json))
 }
 
-/// The connections a caller may use: those it may read, then those that
-/// offer only their published queries. Where none of the second is told,
-/// each format is what it was before there were any.
+/// The connections a caller may use: those it may read, those that offer
+/// only their published queries, then the Redis ones whose keys it may
+/// read. Where none of the second or the third is told, each format is
+/// what it was before there were any.
 fn connections_out(
     connections: &[ConnectionInfo],
     published: &[PublishedInfo],
+    redis: &[RedisInfo],
     format: Format,
     style: Style,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match format {
-        Format::Json => document(out, &connections_json(connections, published)),
-        Format::Jsonl => {
-            connection_entries(connections, published).try_for_each(|entry| line(out, &entry))
-        }
+        Format::Json => document(out, &connections_json(connections, published, redis)),
+        Format::Jsonl => connection_entries(connections, published, redis)
+            .try_for_each(|entry| line(out, &entry)),
         Format::Csv => {
             csv_row(
                 out,
@@ -395,10 +437,25 @@ fn connections_out(
                     ],
                 )?;
             }
+            for info in redis {
+                csv_row(
+                    out,
+                    [
+                        Some(info.name.as_str()),
+                        Some(&info.engine),
+                        info.environment.as_deref(),
+                        Some(&info.access),
+                        Some(""),
+                        Some("no"),
+                        None,
+                        Some(&seconds(info.limits.timeout_ms).to_string()),
+                    ],
+                )?;
+            }
             Ok(())
         }
         Format::Table => {
-            if connections.is_empty() && published.is_empty() {
+            if connections.is_empty() && published.is_empty() && redis.is_empty() {
                 if style.standalone {
                     return writeln!(
                         out,
@@ -422,7 +479,7 @@ fn connections_out(
                     Shown::text(guarded(info)),
                 ]
             });
-            if published.is_empty() {
+            if published.is_empty() && redis.is_empty() {
                 return grid(
                     out,
                     &["name", "engine", "environment", "rows", "timeout", "guards"],
@@ -430,7 +487,7 @@ fn connections_out(
                     style,
                 );
             }
-            // With a connection of published queries, each says its access.
+            // With a connection of another access, each says its own.
             let rows = read
                 .map(|mut row| {
                     row.insert(3, Shown::text("read"));
@@ -444,6 +501,17 @@ fn connections_out(
                         Shown::text("published queries"),
                         Shown::number(&info.rows.to_string()),
                         Shown::text(&timeout(info.timeout_ms)),
+                        Shown::text(""),
+                    ]
+                }))
+                .chain(redis.iter().map(|info| {
+                    vec![
+                        Shown::text(&info.name),
+                        Shown::text(&info.engine),
+                        Shown::text(info.environment.as_deref().unwrap_or("")),
+                        Shown::text(redis_access(info)),
+                        Shown::number(""),
+                        Shown::text(&timeout(info.limits.timeout_ms)),
                         Shown::text(""),
                     ]
                 }))
@@ -499,6 +567,257 @@ fn offered_out(
             facts_out(&facts, format, style, out)
         }
     }
+}
+
+/// What programs get of a Redis connection, in words.
+fn redis_access(info: &RedisInfo) -> &'static str {
+    match info.access.as_str() {
+        "values" => "keys and values",
+        _ => "keys",
+    }
+}
+
+/// What a caller may read of a Redis connection.
+fn redis_offered_out(
+    info: &RedisInfo,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    match format {
+        Format::Json => document(out, &redis_json(info)),
+        Format::Jsonl => line(out, &redis_json(info)),
+        Format::Csv | Format::Table => {
+            let limits = &info.limits;
+            let mut facts: Vec<(String, String)> = vec![
+                ("name".into(), info.name.clone()),
+                ("engine".into(), info.engine.clone()),
+                (
+                    "environment".into(),
+                    info.environment.clone().unwrap_or_default(),
+                ),
+                ("database".into(), info.database.to_string()),
+                ("access".into(), info.access.clone()),
+            ];
+            for prefix in &info.prefixes {
+                facts.push((
+                    "prefix".into(),
+                    encoded(&prefix.prefix, prefix.encoding).into_owned(),
+                ));
+            }
+            facts.extend([
+                ("keys".into(), limits.keys.to_string()),
+                ("elements".into(), limits.elements.to_string()),
+                ("bytes".into(), limits.bytes.to_string()),
+                ("steps".into(), limits.steps.to_string()),
+                (
+                    "timeout_seconds".into(),
+                    seconds(limits.timeout_ms).to_string(),
+                ),
+            ]);
+            // Whole: a prefix cut short is another, and a wider one.
+            facts_said(&facts, format, style, out)
+        }
+    }
+}
+
+/// Bytes as a person reads them: text as it is, any other marked as the
+/// base64 it is written in.
+fn encoded(value: &str, encoding: Encoding) -> std::borrow::Cow<'_, str> {
+    match encoding {
+        Encoding::Utf8 => value.into(),
+        Encoding::Base64 => format!("base64 {value}").into(),
+    }
+}
+
+fn encoding_said(encoding: Encoding) -> &'static str {
+    match encoding {
+        Encoding::Utf8 => "utf8",
+        Encoding::Base64 => "base64",
+    }
+}
+
+/// A page of keys. JSON has all of it; the other formats give the keys
+/// alone, and `notes` what is left out and how to go on.
+fn keys_out(
+    page: &KeysPage,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    match format {
+        Format::Json => return document(out, &serde_json::to_value(page).unwrap_or_default()),
+        Format::Jsonl => page
+            .keys
+            .iter()
+            .try_for_each(|key| line(out, &serde_json::to_value(key).unwrap_or_default()))?,
+        Format::Csv => {
+            csv_row(out, [Some("key"), Some("encoding")])?;
+            page.keys.iter().try_for_each(|key| {
+                csv_row(
+                    out,
+                    [Some(key.key.as_str()), Some(encoding_said(key.encoding))],
+                )
+            })?;
+        }
+        // One to a line and whole: a name cut short names no key.
+        Format::Table => {
+            page.keys
+                .iter()
+                .try_for_each(|key| writeln!(out, "{}", plain(&encoded(&key.key, key.encoding))))?;
+            footer(out, &count(page.keys.len(), "key", "keys"), style)?;
+        }
+    }
+    let program = crate::front::program();
+    if page.long_names > 0 {
+        writeln!(
+            notes,
+            "{program}: {} with a name of more than {} bytes left out.",
+            count(
+                usize::try_from(page.long_names).unwrap_or(usize::MAX),
+                "key",
+                "keys"
+            ),
+            tabletist_access::keys::MAX_NAME_BYTES
+        )?;
+    }
+    if let Some(token) = &page.continuation {
+        let why = match page.stopped {
+            Some(Stopped::Time) => "The page ended for its time",
+            Some(Stopped::Work) => "The page ended after the work one call may do",
+            Some(Stopped::Page) | None => "The page is full",
+        };
+        writeln!(
+            notes,
+            "{program}: {why}, and there may be more keys. Go on with --continue {}",
+            plain(token)
+        )?;
+    }
+    Ok(())
+}
+
+fn state_said(state: KeyState) -> &'static str {
+    match state {
+        KeyState::Missing => "missing",
+        KeyState::Persistent => "persistent",
+        KeyState::Expiring => "expiring",
+    }
+}
+
+/// A key's name, its state and what it has left.
+fn state_facts(
+    key: &str,
+    encoding: Encoding,
+    state: KeyState,
+    ttl_ms: Option<u64>,
+) -> Vec<(String, String)> {
+    vec![
+        ("key".into(), key.to_owned()),
+        ("encoding".into(), encoding_said(encoding).into()),
+        ("state".into(), state_said(state).into()),
+        (
+            "ttl_ms".into(),
+            ttl_ms.map(|left| left.to_string()).unwrap_or_default(),
+        ),
+    ]
+}
+
+/// Key and value lines, whole in a table: a name cut short names no key.
+fn facts_said(
+    facts: &[(String, String)],
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    match format {
+        Format::Table => facts_whole(facts, out),
+        Format::Csv | Format::Json | Format::Jsonl => facts_out(facts, format, style, out),
+    }
+}
+
+/// When a key expires.
+fn ttl_out(key: &TtlInfo, format: Format, style: Style, out: &mut dyn Write) -> io::Result<()> {
+    let entry = || serde_json::to_value(key).unwrap_or_default();
+    match format {
+        Format::Json => document(out, &entry()),
+        Format::Jsonl => line(out, &entry()),
+        Format::Csv | Format::Table => facts_said(
+            &state_facts(&key.key, key.encoding, key.state, key.ttl_ms),
+            format,
+            style,
+            out,
+        ),
+    }
+}
+
+/// What a key is, and the part of its value it came with.
+fn key_out(
+    key: &KeyInfo,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let entry = || serde_json::to_value(key).unwrap_or_default();
+    match format {
+        Format::Json => return document(out, &entry()),
+        Format::Jsonl => return line(out, &entry()),
+        Format::Csv | Format::Table => {}
+    }
+    let mut facts = state_facts(&key.key, key.encoding, key.state, key.ttl_ms);
+    if let Some(kind) = &key.kind {
+        facts.push(("type".into(), kind.clone()));
+    }
+    if let Some(length) = key.length {
+        facts.push(("length".into(), length.to_string()));
+        facts.push((
+            "length_unit".into(),
+            key.length_unit.clone().unwrap_or_default(),
+        ));
+    }
+    let part = |part: &Part| encoded(&part.value, part.encoding).into_owned();
+    let mut pairs = |of: &str, fields: &[FieldPart]| {
+        for pair in fields {
+            facts.push((format!("{of}{}", part(&pair.field)), part(&pair.value)));
+        }
+    };
+    match &key.preview {
+        Some(PreviewInfo::Fields(fields)) => pairs("field ", fields),
+        Some(PreviewInfo::Entries(entries)) => {
+            for entry in entries {
+                pairs(&format!("entry {} ", entry.id), &entry.fields);
+            }
+        }
+        Some(PreviewInfo::String(value)) => facts.push(("value".into(), part(value))),
+        Some(PreviewInfo::Items(items)) => {
+            facts.extend(items.iter().map(|item| ("item".into(), part(item))));
+        }
+        Some(PreviewInfo::Members(members)) => {
+            facts.extend(members.iter().map(|member| ("member".into(), part(member))));
+        }
+        Some(PreviewInfo::Scored(members)) => facts.extend(
+            members
+                .iter()
+                .map(|member| (format!("score {}", member.score), part(&member.member))),
+        ),
+        None => {}
+    }
+    facts_said(&facts, format, style, out)?;
+    let why = match (key.preview_omitted, &key.preview) {
+        (Some(PreviewOmitted::NotAllowed), _) => {
+            "This connection lets programs read no values: only names, types, lengths and expiry."
+        }
+        (Some(PreviewOmitted::TooLarge), _) => "The value is too large to read a part of.",
+        (Some(PreviewOmitted::UnsupportedType), _) => {
+            "A value of this type is a module's, which Tabletist does not read."
+        }
+        (None, Some(_)) if !key.preview_complete => {
+            "This is only a part of the value. --format json says how long each cut part was."
+        }
+        (None, _) => return Ok(()),
+    };
+    writeln!(notes, "{}: {why}", crate::front::program())
 }
 
 /// Key and value lines: a CSV of two columns, or a table without headers.
@@ -1834,6 +2153,151 @@ mod tests {
         Response::Rows { rows }
     }
 
+    fn told(value: Json) -> Response {
+        serde_json::from_value(value).unwrap()
+    }
+
+    const EACH: [Format; 4] = [Format::Json, Format::Jsonl, Format::Csv, Format::Table];
+
+    #[test]
+    fn a_page_of_keys_is_whole_in_each_format_and_goes_on_beside_it() {
+        let page = json!({
+            "keys": [
+                { "key": "session:\u{1b}[31m,\"1\"\nx", "encoding": "utf8" },
+                { "key": "/wA6MQ==", "encoding": "base64" },
+                { "key": "a".repeat(400), "encoding": "utf8" },
+            ],
+            "complete": false, "stopped": "work", "continuation": "scan_abc", "long_names": 2,
+        });
+        let response = told(json!({ "answer": "keys", "page": page }));
+        for format in EACH {
+            let (out, notes) = written(&response, format);
+            assert!(
+                !out.contains('\u{1b}') || matches!(format, Format::Csv),
+                "{out:?}"
+            );
+            if matches!(format, Format::Json) {
+                // The document has both.
+                assert_eq!(notes, "");
+            } else {
+                assert!(notes.contains("--continue scan_abc"), "{notes}");
+                assert!(notes.contains("2 keys with a name of more than"), "{notes}");
+            }
+            // A name is never cut: the start of one is another key.
+            assert!(out.contains(&"a".repeat(400)), "{out}");
+            match format {
+                Format::Json => assert_eq!(serde_json::from_str::<Json>(&out).unwrap(), page),
+                Format::Jsonl => {
+                    let lines: Vec<Json> = out
+                        .lines()
+                        .map(|line| serde_json::from_str(line).unwrap())
+                        .collect();
+                    assert_eq!(json!(lines), page["keys"]);
+                }
+                Format::Csv => {
+                    assert!(out.starts_with("key,encoding"), "{out}");
+                    assert!(out.contains("/wA6MQ==,base64"), "{out}");
+                }
+                Format::Table => {
+                    assert!(out.contains("base64 /wA6MQ=="), "{out}");
+                    assert_eq!(out.lines().count(), 4, "{out}");
+                }
+            }
+        }
+        // The last page: nothing to say beside it.
+        let last = told(json!({ "answer": "keys", "page": {
+            "keys": [], "complete": true, "stopped": null, "continuation": null, "long_names": 0,
+        } }));
+        for format in EACH {
+            assert_eq!(written(&last, format).1, "");
+        }
+    }
+
+    /// A prefix cut short would be another prefix, and a wider grant.
+    #[test]
+    fn a_granted_prefix_is_whole_and_acts_on_no_terminal() {
+        let long = format!("tenant:{}:", "a".repeat(240));
+        let response = told(json!({ "answer": "keys_offered", "connection": {
+            "name": "Bookshop cache", "engine": "Redis", "environment": "dev", "database": 2,
+            "access": "names",
+            "prefixes": [
+                { "prefix": long, "encoding": "utf8" },
+                { "prefix": "s\u{1b}[2J:\n", "encoding": "utf8" },
+                { "prefix": "/wA=", "encoding": "base64" },
+            ],
+            "limits": { "keys": 100, "elements": 50, "bytes": 16384, "steps": 100,
+                        "timeout_ms": 10000 },
+        } }));
+        for format in EACH {
+            let (out, notes) = written(&response, format);
+            assert!(out.contains(&long), "{out}");
+            assert_eq!(notes, "");
+            if matches!(format, Format::Table) {
+                assert!(!out.contains('\u{1b}') && !out.contains('…'), "{out:?}");
+                assert!(out.contains("s\\u{1b}[2J:\\n"), "{out}");
+                assert!(out.contains("base64 /wA="), "{out}");
+                assert_eq!(out.lines().count(), 13, "{out}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_s_value_and_expiry_are_written_in_each_format() {
+        let key = json!({
+            "key": "session:1", "encoding": "utf8", "state": "expiring", "ttl_ms": 1500,
+            "type": "hash", "length": 9, "length_unit": "fields",
+            "preview": { "fields": [{
+                "field": { "value": "f\u{1b}[2J", "encoding": "utf8" },
+                "value": { "value": "AP4=", "encoding": "base64", "cut_of": 70 },
+            }] },
+            "preview_complete": false, "preview_omitted": null,
+        });
+        let response = told(json!({ "answer": "key_inspected", "key": key }));
+        for format in EACH {
+            let (out, notes) = written(&response, format);
+            match format {
+                Format::Json | Format::Jsonl => {
+                    assert_eq!(serde_json::from_str::<Json>(&out).unwrap(), key);
+                    assert!(!out.contains('\u{1b}'), "{out:?}");
+                }
+                Format::Csv => assert!(out.contains("base64 AP4="), "{out}"),
+                Format::Table => {
+                    assert!(
+                        out.contains("base64 AP4=") && !out.contains('\u{1b}'),
+                        "{out:?}"
+                    );
+                }
+            }
+            let says = matches!(format, Format::Csv | Format::Table);
+            assert_eq!(notes.contains("only a part of the value"), says, "{notes}");
+        }
+        for (omitted, said) in [
+            ("not_allowed", "lets programs read no values"),
+            ("too_large", "too large"),
+            ("unsupported_type", "a module's"),
+        ] {
+            let mut key = key.clone();
+            key["preview"] = Json::Null;
+            key["preview_omitted"] = omitted.into();
+            let response = told(json!({ "answer": "key_inspected", "key": key }));
+            assert!(
+                written(&response, Format::Table).1.contains(said),
+                "{omitted}"
+            );
+        }
+        let ttl = json!({
+            "key": "session:1", "encoding": "utf8", "state": "missing", "ttl_ms": null,
+        });
+        let response = told(json!({ "answer": "key_ttl", "key": ttl }));
+        for format in EACH {
+            let (out, notes) = written(&response, format);
+            assert!(out.contains("missing") && notes.is_empty(), "{out}");
+            if matches!(format, Format::Json) {
+                assert_eq!(serde_json::from_str::<Json>(&out).unwrap(), ttl);
+            }
+        }
+    }
+
     fn every_kind() -> Rows {
         rows(
             vec![
@@ -2017,6 +2481,7 @@ mod tests {
     #[test]
     fn a_connection_is_told_as_list_connections_tells_it_with_its_limits() {
         let response = Response::Connections {
+            redis: Vec::new(),
             published: Vec::new(),
             connections: vec![info()],
         };
@@ -2040,6 +2505,7 @@ mod tests {
             Some("Bookshop · dev,SQLite,dev,read,read_only_transaction,yes,500,10")
         );
         let none = Response::Connections {
+            redis: Vec::new(),
             published: Vec::new(),
             connections: Vec::new(),
         };
@@ -2166,6 +2632,7 @@ mod tests {
     fn an_empty_answer_says_where_to_change_it_in_each_mode() {
         let empty = [
             Response::Connections {
+                redis: Vec::new(),
                 connections: Vec::new(),
                 published: Vec::new(),
             },

@@ -35,6 +35,7 @@ An agent reads with these commands:
 | `tabletist query` | Runs one `SELECT`, `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, and returns its rows |
 | `tabletist queries` | Lists the queries you published on a connection, or shows one: its parameters, columns and revision |
 | `tabletist run` | Runs a published query with typed values: never a statement of its own |
+| `tabletist keys`, `tabletist inspect`, `tabletist ttl` | List the [Redis keys](/command-line/#redis-keys) you chose, and read one: its type, length, expiry and, where you let them, a part of its value |
 
 [Command line](/command-line/) has each command's options and
 answers.
@@ -111,6 +112,15 @@ that one is at **Read** and hides and masks nothing.
 A Files or BigQuery connection cannot keep tables hidden or columns
 masked: while its settings or a rule hide or mask anything, agents may not
 query it, and on BigQuery not list or describe it either.
+
+### Redis
+
+A Redis connection has levels of its own: **Off**, **Names**, and **Names
+and values**, for the keys that begin with the prefixes you choose, in one
+database. Each needs your confirmation, and **Keep all** never gives it.
+See [Let programs read keys](/connections/#let-programs-read-keys). MCP,
+the standalone command line and an older command line see no Redis
+connection.
 
 ## Turn it on
 
@@ -453,8 +463,9 @@ Two kinds of call can be replayed, where the call ended **ok**:
   kept](#values-of-published-queries). A label alone is not enough, and
   neither is a reference where you did not turn that on.
 
-Nothing else can: not a proposal, not a request to the assistant. Where a
-call cannot be replayed, Tabletist says why:
+Nothing else can: not a proposal, not a request to the assistant, not a
+read of [Redis keys](/command-line/#redis-keys), whose names the log never
+has. Where a call cannot be replayed, Tabletist says why:
 
 - programmatic access is off, or programs may not read the connection any
   more;
@@ -530,8 +541,10 @@ Tabletist's settings files say what you *ask* for; a record of what you
 *approved*, `approvals.json`, says what may be done, and programs get the
 least of the two. The record holds programmatic access's switch, each
 connection's level with the target, hidden tables, masked columns and
-limits you approved it with, each publication, each description you
-shared, and Ask's switch for each connection.
+limits you approved it with, the [Redis keys](/connections/#let-programs-read-keys)
+you confirmed and the server and database you confirmed them for, each
+publication, each description you shared, and Ask's switch for each
+connection.
 
 Only Tabletist's window writes the record, from what you saw on screen:
 turning access on, a level, a hidden table, a masked column or a limit set
@@ -569,6 +582,13 @@ A connection's grants are held, and programs get none of them, where:
 Where a file asks for a higher level or larger limits than you approved,
 programs get the approved level and limits until you keep the change.
 
+A Redis connection whose files ask for keys you have not confirmed is
+listed with its prefixes, its limits and why it is not in force: you have
+not confirmed it, the administrator's policy lets none of it through, or
+the keyring did not answer. Its **Review…** opens the confirmation, which
+alone gives it. Another server, database, user, TLS file or route takes
+the keys back, and pointing the connection back does not return them.
+
 A SQLite file named by a relative path, such as `shop.db`, is never
 given to programs: which file it opens depends on the folder Tabletist
 started in. Give its full path, then keep it.
@@ -591,14 +611,17 @@ An older Tabletist opened after this one reads `agents_shown.json`, which
 this version writes from the approved record, and holds what that holds.
 A `connections.toml` with a **Published queries** level says `version =
 13`, which an older Tabletist refuses to read rather than take for
-another level.
+another level, one that asks for Redis keys says `version = 15`, and a
+record that holds some is one an older Tabletist gives programs nothing
+from.
 
 ### Without a keyring
 
 Where the system keyring does not answer, as on Linux without a Secret
 Service, the record cannot be checked. The review then opens at every
 start with nothing ticked, and what you keep lasts until Tabletist quits.
-Nothing is written, and publishing waits for the keyring.
+Nothing is written, and publishing waits for the keyring. Redis keys
+cannot be confirmed without it, not even until Tabletist quits.
 
 ### What it protects against
 

@@ -433,49 +433,6 @@ pub(super) fn acl_note(ui: &mut Ui, skin: &Skin) {
     note(ui, &skin.say(ACL_NOTE), skin.palette.dim, skin);
 }
 
-/// What Agents says on a Redis connection: nothing to give them yet. A
-/// row that cannot be opened, in the agents' place.
-pub(super) fn agents(ui: &mut Ui, skin: &Skin) {
-    let Skin { look, palette, .. } = *skin;
-    let title = skin.say(msgid("Agents"));
-    let later = skin.say(msgid("Agents for Redis come later"));
-    if look.terminal {
-        super::terminal::terminal_section(ui, &title, skin);
-        let line = TextRole::OBody.row_height(ui.ctx(), look.faces);
-        terminal_row_of(ui, &skin.say(msgid("Access")), line, skin, |ui, _| {
-            widgets::label(ui, TextRole::OBody, &later, palette.dim, look);
-        });
-        return;
-    }
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(widgets::hairline(ui), skin.rule()))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add_enabled_ui(false, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    widgets::label(
-                        ui,
-                        TextRole::UiBodyStrong,
-                        &format!("▸ {title}"),
-                        palette.dim,
-                        look,
-                    );
-                    widgets::label(
-                        ui,
-                        TextRole::Secondary,
-                        &skin.say(msgid("Off")),
-                        palette.dim,
-                        look,
-                    );
-                    widgets::label(ui, TextRole::Secondary, &later, palette.dim, look);
-                });
-            });
-        });
-}
-
 /// The terminal look: host and port on one line, the database, the
 /// username, the password, and the hint.
 pub(super) fn terminal_server(

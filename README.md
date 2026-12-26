@@ -79,7 +79,7 @@ developers find it.
 | --- | --- |
 | PostgreSQL, MySQL, MariaDB, SQLite | Browse tables, run SQL and edit rows |
 | BigQuery | Browse, filter and run read-only queries |
-| Redis | Browse keys by prefix and inspect values on a standalone server, read-only |
+| Redis | Browse keys by prefix and inspect values on a standalone server, read-only. Let scripts and agents read the prefixes you choose |
 | DuckDB, CSV, TSV, Parquet, JSON, NDJSON, Excel | Query files together and [edit supported formats](https://tabletist.com/editing-files/). Excel is read-only. |
 
 <details>

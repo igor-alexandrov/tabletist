@@ -13,7 +13,10 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use tabletist_db::agent::{ColumnName, TableName, Tables};
 use tabletist_db::files::{Attach, Change, Delimiter, Header, Override, Reading, Source, Types};
+use tabletist_db::redis::scope::Prefixes;
 use tabletist_db::{Browsing, ConnectSpec, Driver, RedisSpec, RedisTls, SshAuth, SshSpec, TlsMode};
+
+use tabletist_runtime::keys::{KeysAccess, KeysAllowed, KeysLimits};
 
 use super::{
     AgentAccess, Agents, ConnectionId, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS, PasswordMode,
@@ -37,11 +40,17 @@ use crate::util::toml_string;
 /// may propose on a connection (`propose`, and its `propose_*` limits):
 /// an older Tabletist refuses the key, and a file of an older version that
 /// holds it is refused here, since that version never wrote it.
+/// 15 what programs may read of a Redis connection's keys
+/// (`[connections.redis.programs]`): an older Tabletist refuses the file
+/// whole, and never reads the connection without its limits.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 14;
+pub(super) const VERSION: u32 = 15;
+
+/// The version that has proposals and no Redis keys for programs.
+const PROPOSALS_VERSION: u32 = 14;
 
 /// The version that has the Published level and no proposals.
 const PUBLISHED_VERSION: u32 = 13;
@@ -330,6 +339,45 @@ struct RedisTable {
     database: u32,
     tls: Option<RedisTlsTable>,
     browsing: Option<BrowsingTable>,
+    programs: Option<ProgramsTable>,
+}
+
+/// What programs may read of a Redis connection's keys, as the file has
+/// it. A key left out takes the least: no access, no prefix, and the limits
+/// a grant starts with.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgramsTable {
+    #[serde(default)]
+    access: KeysAccess,
+    #[serde(default)]
+    prefixes: Prefixes,
+    keys: Option<u32>,
+    elements: Option<u32>,
+    bytes: Option<u32>,
+    steps: Option<u32>,
+    timeout_secs: Option<u32>,
+}
+
+impl ProgramsTable {
+    fn allowed(self, connection: &str) -> Result<KeysAllowed, String> {
+        let starts = KeysLimits::default();
+        let limits = KeysLimits {
+            keys: self.keys.unwrap_or(starts.keys),
+            elements: self.elements.unwrap_or(starts.elements),
+            bytes: self.bytes.unwrap_or(starts.bytes),
+            steps: self.steps.unwrap_or(starts.steps),
+            timeout_secs: self.timeout_secs.unwrap_or(starts.timeout_secs),
+        };
+        limits.check().map_err(|why| {
+            format!("connection {connection:?}: in [connections.redis.programs], {why}")
+        })?;
+        Ok(KeysAllowed {
+            access: self.access,
+            prefixes: self.prefixes,
+            limits,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -482,11 +530,22 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     if file.version < VERSION
         && connections
             .iter()
+            .any(|connection| connection.agents.keys.is_some())
+    {
+        return Err(whole(format!(
+            "it says version {}, which has no [connections.redis.programs]; a file that lets \
+             programs read a Redis connection's keys is version {VERSION}",
+            file.version
+        )));
+    }
+    if file.version < PROPOSALS_VERSION
+        && connections
+            .iter()
             .any(|connection| connection.agents.proposals.is_some())
     {
         return Err(whole(format!(
             "it says version {}, which has no `propose`; a file that lets programs propose \
-             changes is version {VERSION}",
+             changes is version {PROPOSALS_VERSION}",
             file.version
         )));
     }
@@ -517,14 +576,14 @@ impl Entry {
             Some(tunnel) => Some(tunnel.spec(&self.name)?),
             None => None,
         };
-        let agents = match self.agents {
+        let mut agents = match self.agents {
             Some(table) => table.agents(&self.name)?,
             None => Agents::default(),
         };
         let redis = match (self.driver, self.redis) {
             (Driver::Redis, table) => {
-                // Agents get no Redis connection: a table for them would
-                // promise what is never given.
+                // What programs may read of it has a table of its own, and
+                // this one would promise what is never given.
                 if !agents.is_default() {
                     return Err(format!(
                         "connection {:?}: a Redis connection has no [connections.agents] table",
@@ -548,7 +607,13 @@ impl Entry {
                     ));
                 }
                 Some(match table {
-                    Some(table) => table.spec(&self.name)?,
+                    Some(mut table) => {
+                        agents.keys = match table.programs.take() {
+                            Some(programs) => Some(programs.allowed(&self.name)?),
+                            None => None,
+                        };
+                        table.spec(&self.name)?
+                    }
                     None => RedisSpec::default(),
                 })
             }
@@ -840,6 +905,7 @@ impl AgentsTable {
         };
         let agents = Agents {
             proposals,
+            keys: None,
             access: self.access,
             rows: self.rows.unwrap_or(starts.rows),
             timeout_secs: self.timeout_secs.unwrap_or(starts.timeout_secs),
@@ -1069,8 +1135,15 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let proposals = connections
         .iter()
         .any(|saved| saved.agents.proposals.is_some());
+    let keys = connections.iter().any(|saved| match saved.spec.driver {
+        Driver::Redis => saved.agents.keys.is_some(),
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            false
+        }
+    });
     let version = [
-        (proposals, VERSION),
+        (keys, VERSION),
+        (proposals, PROPOSALS_VERSION),
         (published, PUBLISHED_VERSION),
         (redis, REDIS_VERSION),
         (commands, COMMAND_VERSION),
@@ -1153,6 +1226,9 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         }
         if !sql {
             redis_tables(&spec.redis_spec(), &mut out)?;
+            if let Some(keys) = &connection.agents.keys {
+                programs_table(keys, &mut out);
+            }
         }
         if let Some(source) = &spec.files {
             let mut lines = Lines::default();
@@ -1287,6 +1363,35 @@ fn redis_tables(redis: &RedisSpec, out: &mut String) -> std::io::Result<()> {
     out.push_str("\n[connections.redis.browsing]\n");
     lines.write(out);
     Ok(())
+}
+
+/// What programs may read of a Redis connection's keys, each key written.
+fn programs_table(allowed: &KeysAllowed, out: &mut String) {
+    let prefixes: Vec<String> = allowed
+        .prefixes
+        .iter()
+        .map(|prefix| match prefix.text() {
+            Ok(text) => toml_string(text),
+            Err(base64) => format!("{{ base64 = {} }}", toml_string(&base64)),
+        })
+        .collect();
+    let KeysLimits {
+        keys,
+        elements,
+        bytes,
+        steps,
+        timeout_secs,
+    } = allowed.limits;
+    let mut lines = Lines::default();
+    lines.text("access", allowed.access.key());
+    lines.bare("prefixes", format!("[{}]", prefixes.join(", ")));
+    lines.bare("keys", keys);
+    lines.bare("elements", elements);
+    lines.bare("bytes", bytes);
+    lines.bare("steps", steps);
+    lines.bare("timeout_secs", timeout_secs);
+    out.push_str("\n[connections.redis.programs]\n");
+    lines.write(out);
 }
 
 /// A connection's SSH tunnel, as a table of its own.
@@ -1721,8 +1826,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 15\n"),
-            "it is version 15 of the file, written by a newer Tabletist; this one reads version 14"
+            said("version = 16\n"),
+            "it is version 16 of the file, written by a newer Tabletist; this one reads version 15"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -2783,5 +2888,111 @@ as         = "development"
             read.connections[0].command(),
             Some(&["aws".to_owned(), "rds".to_owned()][..])
         );
+    }
+
+    /// The Bookshop's cache, asking for what programs may read of it.
+    fn cache_for_programs() -> SavedConnection {
+        let mut saved = cache();
+        saved.agents.keys = Some(KeysAllowed {
+            access: KeysAccess::Values,
+            prefixes: serde_json::from_str(r#"["session:", "cart:", {"base64": "/wA="}]"#).unwrap(),
+            limits: KeysLimits::default(),
+        });
+        saved
+    }
+
+    #[test]
+    fn what_programs_read_of_redis_is_version_fifteen_and_only_then() {
+        let text = write(&[cache_for_programs()]).unwrap();
+        assert!(text.contains("\nversion = 15\n"), "{text}");
+        assert!(
+            text.ends_with(
+                r#"
+[connections.redis.programs]
+access       = "values"
+prefixes     = ["cart:", "session:", { base64 = "/wA=" }]
+keys         = 100
+elements     = 50
+bytes        = 16384
+steps        = 100
+timeout_secs = 10
+"#
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("[connections.agents]"), "{text}");
+        let again = read(&text).unwrap().connections;
+        assert_eq!(again, vec![cache_for_programs()]);
+        assert_eq!(write(&again).unwrap(), text);
+        // Without it, a Redis connection is what it was, byte for byte, and
+        // is asked for nothing.
+        let mut without = cache_for_programs();
+        without.agents.keys = None;
+        assert_eq!(write(&[without]).unwrap(), write(&[cache()]).unwrap());
+        assert_eq!(
+            read(&write(&[cache()]).unwrap()).unwrap().connections[0]
+                .agents
+                .keys,
+            None
+        );
+        // Beside proposals, which need less.
+        let mut both = proposing();
+        both.push(cache_for_programs());
+        let text = write(&both).unwrap();
+        assert!(text.contains("\nversion = 15\n"), "{text}");
+        assert_eq!(read(&text).unwrap().connections, both);
+    }
+
+    #[test]
+    fn an_older_version_with_redis_programs_is_refused() {
+        let text = write(&[cache_for_programs()]).unwrap();
+        for older in ["14", "12", "3"] {
+            let smuggled = text.replacen("\nversion = 15\n", &format!("\nversion = {older}\n"), 1);
+            let said = read(&smuggled).unwrap_err().to_string();
+            assert!(
+                said.contains("[connections.redis.programs]"),
+                "{older}: {said}"
+            );
+        }
+        // One of a version this Tabletist does not know is refused whole.
+        assert!(read(&text.replacen("version = 15", "version = 16", 1)).is_err());
+        // An empty table asks for nothing, and is no agents' table.
+        let empty = "version = 15\n[[connections]]\nid = \"c\"\nname = \"Cache\"\n\
+                     driver = \"redis\"\nhost = \"localhost\"\n[connections.redis.programs]\n";
+        let asked = read(empty).unwrap().connections[0].agents.keys.clone();
+        assert_eq!(asked, Some(KeysAllowed::default()));
+        assert!(!asked.unwrap().gives());
+    }
+
+    #[test]
+    fn redis_programs_that_break_a_rule_are_refused_without_their_values() {
+        let text = write(&[cache_for_programs()]).unwrap();
+        let list = "[\"cart:\", \"session:\", { base64 = \"/wA=\" }]";
+        let many: Vec<String> = (0..33).map(|at| format!("PRIVATE{at:02}")).collect();
+        for (from, to) in [
+            (list, "[\"\"]".to_owned()),
+            (list, "[\"PRIVATE\", \"PRIVATE\"]".into()),
+            (list, "[\"PRIVATE\", \"PRIVATE:1\"]".into()),
+            (list, format!("{many:?}")),
+            (list, format!("[\"PRIVATE{}\"]", "k".repeat(256))),
+            (list, "[{ base64 = \"PRIVATE\" }]".into()),
+            (list, "[{ base64 = \"UFJJVkFURQ==\" }]".into()),
+            (list, "\"PRIVATE\"".into()),
+            ("\"values\"", "\"PRIVATE\"".into()),
+            ("= 100\nelements", "= 0\nelements".into()),
+            ("elements     = 50", "elements     = 501".into()),
+            ("bytes        = 16384", "bytes        = 131073".into()),
+            ("steps        = 100", "steps        = 1001".into()),
+            ("timeout_secs = 10", "timeout_secs = 61".into()),
+            ("steps        = 100", "commands     = 100".into()),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let said = read(&text.replacen(from, &to, 1)).unwrap_err().to_string();
+            assert!(!said.contains("PRIVATE"), "{said}");
+        }
+        let sql = "version = 15\n[[connections]]\nid = \"c\"\nname = \"Shop\"\n\
+                   driver = \"postgres\"\nhost = \"h\"\n[connections.redis.programs]\n";
+        let said = read(sql).unwrap_err().to_string();
+        assert!(said.contains("only a Redis connection"), "{said}");
     }
 }

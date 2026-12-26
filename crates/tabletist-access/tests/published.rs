@@ -193,6 +193,7 @@ async fn each_level_answers_each_session_as_the_matrix_says() {
                         let Ok(Response::Connections {
                             connections,
                             published,
+                            ..
                         }) = &answer
                         else {
                             panic!("{said}: {answer:?}")
@@ -925,6 +926,7 @@ async fn a_published_connection_offers_queries_only_while_it_has_a_publication()
         let Ok(Response::Connections {
             connections,
             published,
+            ..
         }) = ask(&shop, &Request::Connections, 3).await
         else {
             panic!()

@@ -13,6 +13,7 @@ mod join;
 mod proposals;
 mod reading;
 mod redis;
+mod redis_programs;
 mod sheet;
 mod terminal;
 

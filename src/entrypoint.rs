@@ -795,7 +795,13 @@ mod tests {
         }
         let mut cli = super::Cli::command();
         cli.build();
-        let program = help::program_json(&cli);
+        // The commands for Redis came after: every other is as it was.
+        const SINCE: [&str; 3] = ["keys", "inspect", "ttl"];
+        let mut program = help::program_json(&cli);
+        let listed = program["commands"].as_array_mut().unwrap();
+        let before = listed.len();
+        listed.retain(|command| !SINCE.contains(&command["name"].as_str().unwrap()));
+        assert_eq!(before - listed.len(), SINCE.len());
         assert_eq!(program["version"], env!("CARGO_PKG_VERSION"));
         let base: Json = serde_json::from_str(include_str!(
             "../crates/tabletist-cli/tests/fixtures/help-desktop.json"
@@ -820,7 +826,7 @@ mod tests {
             seen += 1;
         }
         assert_eq!(
-            seen,
+            seen + SINCE.len(),
             cli.get_subcommands()
                 .filter(|sub| !sub.is_hide_set())
                 .count()
@@ -854,7 +860,7 @@ mod tests {
             let text = entry.to_string();
             assert!(!text.contains("running Tabletist"), "{name}: {text}");
             assert!(!text.contains("Bookshop · "), "{name}: {text}");
-            if ["mcp", "propose", "proposal"].contains(&name) {
+            if ["mcp", "propose", "proposal", "keys", "inspect", "ttl"].contains(&name) {
                 assert!(entry["examples"].as_array().unwrap().is_empty(), "{name}");
                 continue;
             }
@@ -970,6 +976,13 @@ mod tests {
                 "proposal",
             ),
             (words(&["run", "Shop", "q", "zzsecret"]), "run"),
+            (words(&["keys", "Cache", "--patern", "zzsecret*"]), "keys"),
+            (words(&["keys", "Cache", "--limit", "zzsecret"]), "keys"),
+            (words(&["inspect", "Cache", "-zzsecret"]), "inspect"),
+            (
+                words(&["ttl", "Cache", "k", "--timeout", "zzsecret"]),
+                "ttl",
+            ),
         ] {
             let refused = super::Cli::try_parse_from(&asked).unwrap_err();
             assert_eq!(

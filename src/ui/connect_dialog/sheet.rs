@@ -322,11 +322,11 @@ pub(super) fn body(
                 ui.add_space(18.0);
                 safety(ui, form, skin);
                 // What agents may do on it, where they can reach the app:
-                // nothing yet on Redis, which says so.
+                // on Redis, which keys programs read.
                 if crate::endpoint::AVAILABLE {
                     ui.add_space(18.0);
                     match form.driver {
-                        Driver::Redis => super::redis::agents(ui, skin),
+                        Driver::Redis => super::redis_programs::show(ui, form, skin),
                         Driver::Sqlite
                         | Driver::Postgres
                         | Driver::MySql

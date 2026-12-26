@@ -8,6 +8,7 @@
 
 pub mod access;
 pub mod checked;
+pub mod keys;
 pub mod policy;
 pub mod problem;
 pub mod session;

@@ -919,7 +919,7 @@ fn sentence(ui: &mut Ui, role: TextRole, text: &str, skin: &Skin) {
 /// or a value of it is wrong: asked for on each frame that is seen, from
 /// `top` to where the part ends, until it is in sight, as the dialog's
 /// first frame only measures it.
-fn shown(ui: &Ui, form: &mut ConnectionForm, top: f32) {
+pub(super) fn shown(ui: &Ui, form: &mut ConnectionForm, top: f32) {
     if !form.show_agents || !ui.is_visible() || ui.is_sizing_pass() {
         return;
     }

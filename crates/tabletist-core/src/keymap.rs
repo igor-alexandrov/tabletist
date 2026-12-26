@@ -266,6 +266,8 @@ pub enum When {
     EveryRow,
     /// The confirmation of what programs may propose on a connection.
     ProposalsConfirm,
+    /// The confirmation of the keys programs may read of one.
+    KeysConfirm,
     /// A proposed change's review, with its box, Approve and Reject.
     ProposalReview,
     /// A replay of a program's call is the tab in front.
@@ -558,6 +560,7 @@ commands! {
     ShowProposals = "show_proposals",
     PressProposalControl = "press_proposal_control",
     CloseProposalsConfirm = "close_proposals_confirm",
+    CloseKeysConfirm = "close_keys_confirm",
     ToggleAgentsLogScope = "toggle_agents_log_scope",
     FilterAgentsLog = "filter_agents_log",
     CloseAgentsLogPane = "close_agents_log_pane",
@@ -1076,6 +1079,11 @@ impl Command {
             )),
             C::CloseProposalsConfirm => info(
                 msgid("Close the confirmation of what programs may propose"),
+                "",
+                Prompts,
+            ),
+            C::CloseKeysConfirm => info(
+                msgid("Close the confirmation of the keys programs may read"),
                 "",
                 Prompts,
             ),
@@ -2019,6 +2027,13 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("esc")]),
         )
         .when(When::ProposalsConfirm),
+        bind(
+            C::CloseKeysConfirm,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::KeysConfirm),
         bind(C::ShowAgentsLog, AGENTS, NONE, keys(&[k("l")])),
         bind(C::ToggleAgentsLogScope, AGENTS, NONE, keys(&[k("L")])),
         bind(C::FilterAgentsLog, AGENTS, NONE, keys(&[k("/")])),
@@ -4851,7 +4866,7 @@ const DIRECTIONS: [Command; 13] = [
 ];
 
 /// The commands read where nothing asks the keymap for another key.
-const OWN: [Command; 5] = [
+const OWN: [Command; 6] = [
     Command::Help,
     Command::LeaveEditor,
     Command::LeaveFilter,
@@ -4859,6 +4874,7 @@ const OWN: [Command; 5] = [
     // file gives them another key (spec §12 of the proposed changes).
     Command::PressProposalControl,
     Command::CloseProposalsConfirm,
+    Command::CloseKeysConfirm,
 ];
 
 /// The rows with no key in one look whose chords the key handler reads in
