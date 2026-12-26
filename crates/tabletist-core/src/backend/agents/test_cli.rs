@@ -120,6 +120,7 @@ mod tests {
                 version: connections.map(|_| version.to_owned()),
                 connections,
                 proposals: None,
+                redis: None,
                 problem: None,
             },
             actions: Vec::new(),

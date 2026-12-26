@@ -122,14 +122,38 @@ only when you approve it, after reading the rows again under a lock and
 finding them as you reviewed them. Otherwise, agents read only the
 connections you allow, within the rows and the time you set: on PostgreSQL, MySQL and SQLite in a read-only transaction
 that is rolled back, and on BigQuery only the statements Tabletist can
-tell are reads. They never reach a Redis connection, and never get
-a connection's password. Tables you hide and the values of columns you
+tell are reads. Of a Redis connection they read only the keys under the
+[prefixes you confirmed](/connections/#let-programs-read-keys). They never
+get a connection's password. Tables you hide and the values of columns you
 mask are kept from them, and so are views that would read what they may
 not. Every call goes into a log you can read, which keeps what was asked
 and never a row. On Linux and macOS, an administrator can set limits in a
 policy file that an agent running as you cannot change.
 [Connect an agent](/agents/#connect-an-agent) and read about
 [the administrator's policy](/administrator-policy/).
+
+### What Redis still shows
+
+Tabletist checks every key's name against your prefixes before a program
+is told it, and refuses a key outside them before it asks Redis. So the
+answer, and how long it takes, do not say whether such a key exists. A
+few things still show:
+
+- **The size of the database, roughly.** Redis looks through every key to
+  list some, so how many empty pages a listing takes hints at how many
+  keys there are, the ones outside your prefixes included. A database
+  index or a server of its own does not hint.
+- **That a key was read.** Reading moves a key's idle time and use count
+  and the server's statistics, and can make Redis remove a key that had
+  expired already. No command that writes is sent.
+- **The keys, to who runs the server.** `MONITOR` and `SLOWLOG` show them
+  the commands and the names in them.
+- **A key on a command line**, to the machine's process list and the
+  shell's history.
+
+The log of agents' calls keeps that keys were listed or one was read, how
+many, and when: never a key, a pattern or a value, as a key's name can be
+a secret itself.
 
 ### Releases and updates
 

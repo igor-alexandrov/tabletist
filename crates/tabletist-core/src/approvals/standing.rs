@@ -51,6 +51,7 @@ pub fn compare(
         edits.push(Edit::Server(false));
     }
     edits.extend(proposals_lowered(record, connections));
+    edits.extend(super::keys::lowered(record, connections));
     for (id, granted) in &record.connections {
         let Some(saved) = connections.iter().find(|saved| saved.id.0 == *id) else {
             edits.push(Edit::Forget {

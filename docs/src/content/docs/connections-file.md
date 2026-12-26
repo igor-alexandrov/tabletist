@@ -163,9 +163,11 @@ command's.
 
 A Redis connection keeps its `user` (empty for the default user) beside
 its host and port, and the rest in tables of its own: no `tls`,
-`ca_file` or `database` at its top, and no `[connections.agents]` table,
-since agents cannot reach it. It is saved read-only. A file that holds
-one says `version = 12`.
+`ca_file` or `database` at its top, and no `[connections.agents]` table:
+what programs may read of its keys is
+[a table of its own](#keys-for-programs). It is saved read-only. A file
+that holds one says `version = 12`, or a later version where something
+else in it asks for one, as that table does (`version = 15`).
 
 ```toml
 [[connections]]
@@ -203,6 +205,40 @@ key_limit = 100000
 | `redis.browsing.page` | `500`, `1000`, `5000` | `1000` |
 | `redis.browsing.match` | A `SCAN MATCH` pattern | `"*"` |
 | `redis.browsing.key_limit` | A number from 1 | `100000` |
+
+### Keys for programs
+
+`[connections.redis.programs]` asks for the keys programs may read:
+
+```toml
+[connections.redis.programs]
+access       = "values"
+prefixes     = ["cart:", "session:", { base64 = "/wA=" }]
+keys         = 100
+elements     = 50
+bytes        = 16384
+steps        = 100
+timeout_secs = 10
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `access` | `off`, `names`, `values` | `off` |
+| `prefixes` | At most 32 beginnings of key names, 1 to 256 bytes each: text, or `{ base64 = "…" }` for one that is not UTF-8. None empty, and none that begins another | None: nothing is read |
+| `keys` | The most keys of a page, 1 to 1000 | 100 |
+| `elements` | The most elements of a value's preview, 1 to 500 | 50 |
+| `bytes` | The most bytes of a preview, 1 to 131072 | 16384 |
+| `steps` | The most `SCAN` steps of one call, 1 to 1000. The editor has no field for it | 100 |
+| `timeout_secs` | How long one call may take, 1 to 60 | 10 |
+
+The file only asks. Programs read none of it until you confirm **Let
+programs read these keys** in Tabletist, which the file cannot do. What
+you make less here is less at once. See
+[Let programs read keys](/connections/#let-programs-read-keys).
+
+A file with this table says `version = 15`. An older Tabletist refuses
+the whole file rather than read the connection without its limits: update
+every computer that shares the file first.
 
 A tunnel is the connection's `[connections.ssh]` table: `host`, and
 optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),
@@ -285,7 +321,9 @@ until then, and **Keep** does not keep it. A connection that is
 read-only, at **Production** or with no environment, or not at `read`,
 takes no proposal whatever the file says.
 
-A file in which a connection has `propose` says `version = 14`: an older
+A file with a [`[connections.redis.programs]`](#keys-for-programs) table
+says `version = 15`. Otherwise, one in which a connection has `propose`
+says `version = 14`: an older
 Tabletist refuses it rather than drop what it asks. Otherwise, a file in
 which a connection's `access` is `published` says `version =
 13`: an older Tabletist refuses it rather than read that level as another.

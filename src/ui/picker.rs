@@ -234,7 +234,10 @@ fn asked(app: &App) -> Asked {
             let opening = Opening {
                 tab,
                 open: app.tab_showing(&connection.id),
-                agents: crate::endpoint::AVAILABLE.then(|| app.agents_access(connection)),
+                agents: crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
+                    Some(level) => RowAgents::Keys(level),
+                    None => RowAgents::Sql(app.agents_access(connection)),
+                }),
                 keys: app.redis_keys.get(&connection.id).copied(),
             };
             (connection.id.clone(), opening)
@@ -1234,7 +1237,7 @@ struct Opening {
     open: Option<crate::model::ConnTabId>,
     /// What agents may do on it, as in force; `None` where agents cannot
     /// reach the app, which then shows nothing of them.
-    agents: Option<crate::connections::AgentAccess>,
+    agents: Option<RowAgents>,
     /// A Redis connection's database and its keys, as last probed.
     keys: Option<(u32, u64)>,
 }
@@ -1750,12 +1753,27 @@ fn group_part(
 fn agents_part(
     ui: &mut egui::Ui,
     conn: &ConnectionId,
-    access: crate::connections::AgentAccess,
+    access: RowAgents,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
     actions: &mut Vec<Action>,
 ) {
     use crate::connections::AgentAccess;
     menu::heading(ui, &gettext(locale, "Agents"), look, palette);
+    let access = match access {
+        RowAgents::Sql(access) => access,
+        // What programs read of keys has prefixes and a confirmation: its
+        // one entry is the editor.
+        RowAgents::Keys(_) => {
+            let edit = gettext(locale, "Keys programs may read…");
+            if menu::Item::action(&edit).show(ui, look, palette).clicked() {
+                actions.push(Action::EditAgents {
+                    conn: conn.clone(),
+                    allow: false,
+                });
+            }
+            return;
+        }
+    };
     for (level, word) in [
         (AgentAccess::Off, msgid("Off")),
         (AgentAccess::Published, msgid("Published queries")),
@@ -1791,12 +1809,35 @@ fn agents_part(
     }
 }
 
-/// What agents may do, in a word: Off, Published queries or Read.
-fn agents_level(access: crate::connections::AgentAccess, locale: crate::i18n::Locale) -> String {
-    match access {
-        crate::connections::AgentAccess::Off => gettext(locale, "Off"),
-        crate::connections::AgentAccess::Published => gettext(locale, "Published queries"),
-        crate::connections::AgentAccess::Read => gettext(locale, "Read"),
+/// What agents may do on a row's connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAgents {
+    Sql(crate::connections::AgentAccess),
+    /// What programs read of a Redis connection's keys, as in force.
+    Keys(crate::approvals::keys::KeysAccess),
+}
+
+impl RowAgents {
+    fn off(self) -> bool {
+        use crate::approvals::keys::KeysAccess;
+        use crate::connections::AgentAccess;
+        match self {
+            Self::Sql(AgentAccess::Off) | Self::Keys(KeysAccess::Off) => true,
+            Self::Sql(AgentAccess::Published | AgentAccess::Read)
+            | Self::Keys(KeysAccess::Names | KeysAccess::Values) => false,
+        }
+    }
+}
+
+/// What agents may do, in a word: Off, Published queries or Read; on a
+/// Redis connection Off, Names, or Names and values.
+fn agents_level(agents: RowAgents, locale: crate::i18n::Locale) -> String {
+    use crate::connections::AgentAccess;
+    match agents {
+        RowAgents::Sql(AgentAccess::Off) => gettext(locale, "Off"),
+        RowAgents::Sql(AgentAccess::Published) => gettext(locale, "Published queries"),
+        RowAgents::Sql(AgentAccess::Read) => gettext(locale, "Read"),
+        RowAgents::Keys(level) => crate::ui::keys_confirm::level_word(level).say(locale),
     }
     .into_owned()
 }
@@ -2081,11 +2122,9 @@ fn mac_row(
     // What agents may do: the word over the level, dimmed when Off.
     if let Some(access) = opening.agents.filter(|_| agents_width > 0.0) {
         let level = agents_level(access, locale);
-        let color = match access {
-            crate::connections::AgentAccess::Off => palette.dim,
-            crate::connections::AgentAccess::Published | crate::connections::AgentAccess::Read => {
-                palette.text
-            }
+        let color = match access.off() {
+            true => palette.dim,
+            false => palette.text,
         };
         let word = gettext(locale, "Agents");
         widgets::paint_label(
@@ -2343,10 +2382,9 @@ fn terminal_row(
                 gettext(locale, "agents {level}")
                     .replace("{level}", &agents_level(access, locale).to_lowercase())
             ),
-            match access {
-                crate::connections::AgentAccess::Off => palette.dim,
-                crate::connections::AgentAccess::Published
-                | crate::connections::AgentAccess::Read => palette.text,
+            match access.off() {
+                true => palette.dim,
+                false => palette.text,
             },
         ),
         None => (String::new(), palette.dim),

@@ -60,7 +60,7 @@ pub fn after_help() -> String {
     format!(
         "Each command reads one profile your administrator provisioned under \
          /etc/tabletist/standalone, and needs no running Tabletist and never asks one. \
-         mcp, propose and proposal are refused. Exit codes: {}.",
+         mcp, propose, proposal, keys, inspect and ttl are refused. Exit codes: {}.",
         codes.join(", ")
     )
 }
@@ -96,11 +96,8 @@ pub fn main(arguments: &[std::ffi::OsString]) -> ExitCode {
 pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> ExitCode {
     let format = crate::dispatch::format_of(&sub);
     // Refused before anything is read: what needs the app or a person in it.
-    if matches!(
-        sub,
-        Sub::Mcp { .. } | Sub::Propose { .. } | Sub::Proposal { .. }
-    ) {
-        return crate::front::failed(format, &not_in_standalone(&sub));
+    if let Some(refused) = not_in_standalone(&sub) {
+        return crate::front::failed(format, &refused);
     }
     if crate::dispatch::tracking_of(&sub).is_some() {
         return crate::front::failed(
@@ -131,26 +128,43 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
     linux::serve(format, name, sub)
 }
 
-/// What a command that needs the app says in standalone mode.
-pub fn not_in_standalone(sub: &Sub) -> Failed {
+/// What a command that needs the app says in standalone mode; `None` for
+/// one a profile serves.
+pub fn not_in_standalone(sub: &Sub) -> Option<Failed> {
     let name = match sub {
         Sub::Mcp { .. } => "mcp",
         Sub::Propose { .. } => "propose",
-        _ => "proposal",
+        Sub::Proposal { .. } => "proposal",
+        Sub::Keys { .. } => "keys",
+        Sub::Inspect { .. } => "inspect",
+        Sub::Ttl { .. } => "ttl",
+        Sub::Connections { .. }
+        | Sub::Capabilities { .. }
+        | Sub::Schemas { .. }
+        | Sub::Tables { .. }
+        | Sub::Describe { .. }
+        | Sub::Search { .. }
+        | Sub::Query { .. }
+        | Sub::Queries { .. }
+        | Sub::Run { .. }
+        | Sub::Doctor { .. }
+        | Sub::Completions { .. }
+        | Sub::Help { .. } => return None,
     };
     let why = crate::help::refused_because(name).unwrap_or("it needs the app");
-    Failed::new(
+    let serves = crate::help::profile_serves(name);
+    Some(Failed::new(
         "not_in_standalone",
         format!(
             "`{} {name}` is not available in standalone mode: {why}, and a profile serves \
-             reads alone.",
+             {serves} alone.",
             crate::front::program()
         ),
-    )
+    ))
 }
 
-/// The arguments, read by clap; the values of `run`, `propose` and
-/// `proposal` are never repeated in what a mistake says.
+/// The arguments, read by clap; those of [`crate::commands::KEEPING`] are
+/// never repeated in what a mistake says.
 fn parse(arguments: &[std::ffi::OsString]) -> Cli {
     use clap::error::ErrorKind;
     let error = match command()

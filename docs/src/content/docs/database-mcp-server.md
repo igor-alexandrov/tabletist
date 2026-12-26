@@ -64,7 +64,8 @@ echo 'SELECT reason, count(*) FROM returns GROUP BY reason' | tabletist query Re
 Use a database role with only the privileges the task needs. Set a row
 limit and statement timeout in the connection's **Agents** section.
 The server accepts one read statement per query and refuses writes.
-Redis connections do not support agents.
+The MCP server does not see Redis connections: programs read the keys you
+choose [through the command line](/command-line/#redis-keys).
 
 Read-only access still shares data with the agent. Review what its
 provider can receive. You can [hide tables](/agents/#hide-tables)

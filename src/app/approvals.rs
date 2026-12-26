@@ -258,7 +258,9 @@ impl App {
                     let lasted = approved.failure.is_none();
                     self.approvals_written(*approved);
                     self.proposals_write_answered(lasted);
+                    self.keys_write_answered(lasted);
                     self.confirm_proposals_after_write();
+                    self.confirm_keys_after_write();
                 }
             }
             StoredEvent::Library { asked, result } => self.library_read(asked, result),

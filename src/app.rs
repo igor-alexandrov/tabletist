@@ -57,6 +57,7 @@ mod programs;
 mod proposals;
 mod quick_open;
 mod redis;
+pub(crate) mod redis_keys;
 mod references;
 mod scripts;
 mod source_names;
@@ -402,6 +403,9 @@ pub struct App {
     /// still being written (its Read, kept in the same Save), and whether
     /// that write lasted: shown only then, once no dialog is open.
     pub(crate) proposals_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
+    /// The same two of the keys programs may read of a Redis connection.
+    pub(crate) keys_pinned: Option<redis_keys::Pinned>,
+    pub(crate) keys_confirm_after: Option<(crate::connections::ConnectionId, bool)>,
     /// The administrator's policy (`managed.toml`), as found at the start:
     /// a floor under what agents may do and under every read-only box,
     /// which nothing in the person's files lifts. It is applied where the
@@ -651,6 +655,8 @@ impl App {
             agents_held: Vec::new(),
             proposals_pinned: None,
             proposals_confirm_after: None,
+            keys_pinned: None,
+            keys_confirm_after: None,
             managed,
             assistant: Assistant::default(),
             assistant_url: crate::assistant::provider::API.to_owned(),
@@ -1120,6 +1126,7 @@ impl App {
         // A grant's confirmation that waited for a write, or for a dialog
         // to close, is shown in the frame both are done.
         self.confirm_proposals_after_write();
+        self.confirm_keys_after_write();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
     }
@@ -2883,6 +2890,8 @@ impl App {
             Action::ReviewAccess => self.dialog = Some(Dialog::AccessReview),
             Action::ConfirmProposals(id) => self.confirm_proposals(&id),
             Action::GrantProposals { id, token } => self.grant_proposals(&id, token),
+            Action::ConfirmKeys(id) => self.confirm_keys(&id),
+            Action::GrantKeys { id, token } => self.grant_keys(&id, token),
             Action::KeepAgentChangesFromBar(said) => self.keep_from_bar(&said),
             action @ (Action::SaveQueryAs(..)
             | Action::OpenQuery(..)
@@ -3962,6 +3971,9 @@ impl App {
                 // What a proposals confirmation pinned goes with it.
                 if matches!(self.dialog, Some(Dialog::ConfirmProposals(_))) {
                     self.proposals_pinned = None;
+                }
+                if matches!(self.dialog, Some(Dialog::ConfirmKeys(_))) {
+                    self.keys_pinned = None;
                 }
                 // The question before Explain analyze of a write closes as
                 // its Cancel does.
@@ -7260,6 +7272,7 @@ impl App {
             offered: programs.offered,
             host_keys: self.host_keys.clone(),
             notes: programs.notes,
+            redis: programs.redis,
         }));
     }
 
@@ -7792,6 +7805,34 @@ impl App {
                 return;
             }
         }
+        // A prefix typed for programs and not yet added, on a Redis
+        // connection, likewise.
+        match form.driver {
+            Driver::Redis => {
+                // Turned off, its field does not show, and holds up nothing.
+                let typed = match form.programs_keys.access {
+                    crate::approvals::keys::KeysAccess::Off => Ok(()),
+                    crate::approvals::keys::KeysAccess::Names
+                    | crate::approvals::keys::KeysAccess::Values => form.programs_keys.add_typed(),
+                };
+                let asked = typed.map_err(|why| why.say(locale)).and_then(|()| {
+                    form.programs_keys
+                        .to_saved()
+                        .map_err(|why| why.say(locale).into_owned())
+                });
+                if let Err(why) = asked {
+                    form.message = Some(why);
+                    form.show_agents = true;
+                    return;
+                }
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {}
+        }
+        let keys_opened = form.programs_keys.opened.clone();
         let proposals_opened = form.proposals.opened.clone();
         // Tables the file changed while the dialog was open are not saved
         // over: what the person changes is what they saw. They are shown
@@ -7910,6 +7951,18 @@ impl App {
             if saved.agents.proposals == proposals_opened {
                 saved.agents.proposals = was.proposals.clone();
             }
+            // And what programs may read of a Redis connection's keys; of
+            // another type's there are none.
+            if saved.agents.keys == keys_opened {
+                saved.agents.keys = match saved.spec.driver {
+                    Driver::Redis => was.keys.clone(),
+                    Driver::Postgres
+                    | Driver::MySql
+                    | Driver::Sqlite
+                    | Driver::BigQuery
+                    | Driver::Files => None,
+                };
+            }
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
                 == crate::model::TablesChoice::of(&tables_opened);
             if same {
@@ -7938,15 +7991,14 @@ impl App {
         // A group that is the one the rule gives it anyway is none: the
         // connection then follows the rule, as its name or server change.
         saved.group = crate::connections::groups::keep(&saved, &self.connections.connections);
-        let proposals_was = self
-            .connections
-            .get(&saved.id)
-            .and_then(|was| was.agents.proposals.clone());
+        let was = self.connections.get(&saved.id).cloned();
+        let proposals_was = was.as_ref().and_then(|was| was.agents.proposals.clone());
         self.connections.upsert(saved.clone());
         self.approve_raised(raised);
         self.save_connections();
         self.rename_launch(&saved);
         self.proposals_saved(&saved.id, proposals_was.as_ref());
+        self.keys_saved(&saved.id, was.as_ref());
         // An open tab that still points at the same server gets its
         // password the saved way from its next connect: a Reconnect after
         // the command failed runs the command as it was fixed. A tab of an

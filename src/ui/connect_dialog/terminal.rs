@@ -510,11 +510,11 @@ pub(super) fn terminal_body(
                     ui.vertical(draw);
                 }
             });
-            // What agents may do on it, where they can reach the app:
-            // nothing yet on Redis, which says so.
+            // What agents may do on it, where they can reach the app: on
+            // Redis, which keys programs read.
             if crate::endpoint::AVAILABLE {
                 match form.driver {
-                    Driver::Redis => super::redis::agents(ui, skin),
+                    Driver::Redis => super::redis_programs::show(ui, form, skin),
                     Driver::Sqlite
                     | Driver::Postgres
                     | Driver::MySql

@@ -18,9 +18,11 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tabletist_db::agent::{ColumnName, Source, TableName, Tables};
+use tabletist_db::redis::scope::Prefixes;
 use tabletist_db::{ConnectSpec, Driver};
 
 use crate::access::{AgentAccess, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS};
+use crate::keys::{self, KeysAccess, KeysAllowed, KeysLimits};
 use crate::problem::{Problem, line_of, without_values};
 
 /// The version of the file this Tabletist reads.
@@ -85,6 +87,22 @@ pub struct Rule {
     /// The only tables agents may read ("Only"). An empty list is no table.
     pub visible_only: Option<Vec<TableName>>,
     pub masked: Vec<ColumnName>,
+    /// The most programs may read of a Redis connection it matches.
+    pub redis: RedisMax,
+}
+
+/// What a rule holds programs to on the keys of a Redis connection: each
+/// part that is there is a most, beside the rule's `rows_max` and
+/// `timeout_max_secs`, which hold there too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RedisMax {
+    pub access: Option<KeysAccess>,
+    /// The only prefixes programs may read. An empty list is none.
+    pub prefixes: Option<Prefixes>,
+    pub keys: Option<u32>,
+    pub elements: Option<u32>,
+    pub bytes: Option<u32>,
+    pub steps: Option<u32>,
 }
 
 impl Rule {
@@ -101,6 +119,42 @@ impl Rule {
             tables,
             masked: self.masked.clone(),
         }
+    }
+
+    /// The most the rule lets programs read of `asked` on a Redis
+    /// connection; `None` is nothing.
+    fn keys(&self, asked: &KeysAllowed) -> Option<KeysAllowed> {
+        // Below Read the administrator lets programs read nothing freely.
+        match self.access_max {
+            Some(AgentAccess::Off | AgentAccess::Published) => return None,
+            Some(AgentAccess::Read) | None => {}
+        }
+        // A table or a column guard, which no key can be held to.
+        if self.source().guards_anything() {
+            return None;
+        }
+        let limits = asked.limits;
+        let least = |value: u32, mosts: &[Option<u32>]| {
+            mosts
+                .iter()
+                .flatten()
+                .fold(value, |least, most| least.min(*most))
+        };
+        asked.meet(&KeysAllowed {
+            access: self.redis.access.unwrap_or(asked.access),
+            prefixes: self
+                .redis
+                .prefixes
+                .clone()
+                .unwrap_or_else(|| asked.prefixes.clone()),
+            limits: KeysLimits {
+                keys: least(limits.keys, &[self.redis.keys, self.rows_max]),
+                elements: least(limits.elements, &[self.redis.elements]),
+                bytes: least(limits.bytes, &[self.redis.bytes]),
+                steps: least(limits.steps, &[self.redis.steps]),
+                timeout_secs: least(limits.timeout_secs, &[self.timeout_max_secs]),
+            },
+        })
     }
 }
 
@@ -379,6 +433,12 @@ struct RuleTable {
     hidden: Option<Vec<String>>,
     visible_only: Option<Vec<String>>,
     masked: Option<Vec<String>>,
+    redis_access_max: Option<KeysAccess>,
+    redis_prefixes: Option<Prefixes>,
+    redis_keys_max: Option<u32>,
+    redis_elements_max: Option<u32>,
+    redis_bytes_max: Option<u32>,
+    redis_steps_max: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -493,6 +553,18 @@ impl RuleTable {
             self.proposal_pending_max,
             crate::access::MAX_PROPOSALS_PENDING,
         )?;
+        let redis = RedisMax {
+            access: self.redis_access_max,
+            prefixes: self.redis_prefixes,
+            keys: within("redis_keys_max", self.redis_keys_max, keys::MOST.keys)?,
+            elements: within(
+                "redis_elements_max",
+                self.redis_elements_max,
+                keys::MOST.elements,
+            )?,
+            bytes: within("redis_bytes_max", self.redis_bytes_max, keys::MOST.bytes)?,
+            steps: within("redis_steps_max", self.redis_steps_max, keys::MOST.steps)?,
+        };
         if self.hidden.is_some() && self.visible_only.is_some() {
             return Err("it has both hidden and visible_only; a rule has one of them".into());
         }
@@ -536,6 +608,7 @@ impl RuleTable {
             hidden,
             visible_only,
             masked,
+            redis,
         })
     }
 }
@@ -730,6 +803,44 @@ impl Managed {
             ceiling.off = true;
         }
         ceiling
+    }
+
+    /// What programs may read of `asked` on the Redis connection `spec`:
+    /// the least of it and of each rule that matches. `None` is nothing:
+    /// programs not allowed at all, a connection no rule matches where
+    /// those are off, a rule that lets nothing through, and a policy that
+    /// could not be read. The person's own grant is never raised.
+    ///
+    /// The rules are taken one after another, in the file's order, and
+    /// nothing is left as soon as what is left has more prefixes than a
+    /// list holds ([`tabletist_db::redis::scope::MAX_PREFIXES`]).
+    pub fn keys_allowed(
+        &self,
+        spec: &ConnectSpec,
+        home: Option<&Path>,
+        asked: &KeysAllowed,
+    ) -> Option<KeysAllowed> {
+        match spec.driver {
+            Driver::Redis => {}
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => return None,
+        }
+        if self.ceiling(spec, home).off {
+            return None;
+        }
+        let rules = match self {
+            Self::None => &[],
+            Self::Read { policy, .. } => policy.rules.as_slice(),
+            Self::Unreadable { .. } => return None,
+        };
+        rules
+            .iter()
+            .filter(|rule| rule.matches.matches(spec, home))
+            .try_fold(asked.clone(), |left, rule| rule.keys(&left))
+            .filter(KeysAllowed::gives)
     }
 
     /// What each rule that matches `spec` hides and masks, for the agent
@@ -1192,5 +1303,216 @@ access_max = "off"
         let home = PathBuf::from("/home/ci");
         assert!(!rule.matches(&spec, Some(&home)));
         assert!(managed.ceiling(&spec, Some(&home)).off);
+    }
+
+    /// A policy of one rule for every connection, with `keys` in it.
+    fn ruled(keys: &str) -> Managed {
+        policy(&format!(
+            "version = 1\n[[rules]]\nname = \"Cache\"\nmatch = {{ driver = \"*\" }}\n{keys}\n"
+        ))
+    }
+
+    fn policy(text: &str) -> Managed {
+        Managed::Read {
+            path: "/etc/tabletist/managed.toml".into(),
+            policy: read(text).unwrap(),
+            locked: true,
+        }
+    }
+
+    fn cache(database: u32) -> ConnectSpec {
+        let mut spec = ConnectSpec::redis("cache.example.com", 6379);
+        spec.redis = Some(tabletist_db::RedisSpec {
+            database,
+            ..Default::default()
+        });
+        spec
+    }
+
+    fn asked(prefixes: &[&str]) -> KeysAllowed {
+        KeysAllowed {
+            access: KeysAccess::Values,
+            prefixes: serde_json::from_value(serde_json::json!(prefixes)).unwrap(),
+            limits: keys::MOST,
+        }
+    }
+
+    #[test]
+    fn a_rule_lowers_what_programs_read_of_redis_and_never_raises_it() {
+        let ask = asked(&["session:", "cart:"]);
+        // No policy, and a rule that says nothing of Redis: as asked.
+        assert_eq!(
+            Managed::None.keys_allowed(&cache(0), None, &ask),
+            Some(ask.clone())
+        );
+        assert_eq!(
+            ruled("").keys_allowed(&cache(0), None, &ask),
+            Some(ask.clone())
+        );
+        assert_eq!(
+            ruled("access_max = \"read\"").keys_allowed(&cache(0), None, &ask),
+            Some(ask.clone())
+        );
+        // Two rules that match, and one of another database: the least of
+        // each part, whichever rule has it.
+        let text = r#"
+version = 1
+[[rules]]
+name = "One"
+match = { driver = "redis", host = "cache.*" }
+redis_access_max = "names"
+redis_prefixes = ["session:web:", "cart:", "tags:"]
+redis_keys_max = 40
+redis_elements_max = 30
+rows_max = 25
+[[rules]]
+name = "Two"
+match = { driver = "redis", database = "0" }
+redis_access_max = "values"
+redis_prefixes = ["session:", "cart:9:"]
+redis_elements_max = 7
+redis_bytes_max = 2048
+redis_steps_max = 12
+timeout_max_secs = 3
+[[rules]]
+name = "Another database"
+match = { driver = "redis", database = "2" }
+redis_prefixes = []
+"#;
+        let managed = policy(text);
+        let lowered = managed.keys_allowed(&cache(0), None, &ask).unwrap();
+        assert_eq!(
+            lowered,
+            KeysAllowed {
+                access: KeysAccess::Names,
+                limits: KeysLimits {
+                    keys: 25,
+                    elements: 7,
+                    bytes: 2048,
+                    steps: 12,
+                    timeout_secs: 3,
+                },
+                ..asked(&["session:web:", "cart:9:"])
+            }
+        );
+        assert!(lowered.within(&ask));
+        assert_eq!(managed.keys_allowed(&cache(2), None, &ask), None);
+        // What the person asks below the rules stays theirs.
+        let less = KeysAllowed {
+            access: KeysAccess::Names,
+            limits: KeysLimits {
+                keys: 1,
+                elements: 1,
+                bytes: 1,
+                steps: 1,
+                timeout_secs: 1,
+            },
+            ..asked(&["cart:9:a"])
+        };
+        assert_eq!(managed.keys_allowed(&cache(0), None, &less), Some(less));
+    }
+
+    #[test]
+    fn what_holds_sql_off_holds_redis_off() {
+        let ask = asked(&["session:"]);
+        for off in [
+            "access_max = \"off\"",
+            "access_max = \"published\"",
+            "hidden = [\"customers\"]",
+            "visible_only = []",
+            "masked = [\"orders.email\"]",
+            "redis_access_max = \"off\"",
+            "redis_prefixes = []",
+            "redis_prefixes = [\"cart:\"]",
+        ] {
+            assert_eq!(
+                ruled(off).keys_allowed(&cache(0), None, &ask),
+                None,
+                "{off}"
+            );
+        }
+        // Not allowed at all, matched by no rule, and not read.
+        for off in [
+            "version = 1\n[agents]\nallowed = false\n",
+            "version = 1\n[agents]\nunmatched = \"off\"\n",
+            "version = 1\n[[rules]]\nname = \"a\"\nmatch = { driver = \"postgres\" }\n",
+        ] {
+            assert_eq!(
+                policy(off).keys_allowed(&cache(0), None, &ask),
+                None,
+                "{off}"
+            );
+        }
+        let unread = Managed::Unreadable {
+            path: "/etc/tabletist/managed.toml".into(),
+            problem: "it does not read".into(),
+        };
+        assert_eq!(unread.keys_allowed(&cache(0), None, &ask), None);
+        // No other driver has keys, whatever the policy says.
+        assert_eq!(
+            Managed::None.keys_allowed(&postgres("db", "x"), None, &ask),
+            None
+        );
+        // Asked for nothing, nothing is given.
+        assert_eq!(
+            Managed::None.keys_allowed(&cache(0), None, &KeysAllowed::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn rules_with_more_prefixes_in_common_than_a_list_holds_leave_none() {
+        let many = |start: &str, other: &str| {
+            let mut each: Vec<String> = (0..31).map(|at| format!("{start}{at:02}:")).collect();
+            each.push(other.into());
+            each
+        };
+        let ask = asked(
+            &many("a", "b")
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        );
+        let rule = format!("redis_prefixes = {:?}", many("b", "a"));
+        assert_eq!(ruled(&rule).keys_allowed(&cache(0), None, &ask), None);
+    }
+
+    #[test]
+    fn a_redis_ceiling_that_does_not_read_refuses_the_whole_file() {
+        let any = "version = 1\n[[rules]]\nname = \"a\"\nmatch = { driver = \"*\" }\n";
+        for key in ["keys", "elements", "bytes", "steps"] {
+            for value in [0, 200_000] {
+                let said = problem(&format!("{any}redis_{key}_max = {value}\n"));
+                assert!(
+                    said.contains(&format!("redis_{key}_max is out of its range")),
+                    "{said}"
+                );
+            }
+        }
+        let many: Vec<String> = (0..33).map(|at| format!("PRIVATE{at:02}:")).collect();
+        for wrong in [
+            "redis_access_max = \"PRIVATE\"".to_owned(),
+            "redis_prefixes = [\"\"]".into(),
+            "redis_prefixes = [\"PRIVATE:\", \"PRIVATE:1\"]".into(),
+            "redis_prefixes = [{ base64 = \"PRIVATE\" }]".into(),
+            format!("redis_prefixes = {many:?}"),
+            "redis_values = true".into(),
+        ] {
+            let said = problem(&format!("{any}{wrong}\n"));
+            assert!(!said.contains("PRIVATE"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_redis_ceiling_changes_nothing_for_sql() {
+        let shop = postgres("db.example.com", "bookshop");
+        let plain = ruled("access_max = \"read\"\nrows_max = 50");
+        let with = ruled(
+            "access_max = \"read\"\nrows_max = 50\nredis_access_max = \"off\"\n\
+             redis_prefixes = []\nredis_keys_max = 1\nredis_elements_max = 1\n\
+             redis_bytes_max = 1\nredis_steps_max = 1",
+        );
+        assert_eq!(with.ceiling(&shop, None), plain.ceiling(&shop, None));
+        assert_eq!(with.sources(&shop, None), plain.sources(&shop, None));
     }
 }

@@ -105,6 +105,20 @@ fn the_desktops_conflicts_are_refused_before_anything_is_read() {
     ]);
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.starts_with("tabletist: `tabletist propose`"), "{said}");
+    // The app alone serves Redis: refused before a profile is asked for,
+    // and nothing of the key is said.
+    for command in [
+        &["keys", "cache", "--pattern", "zzsecret*"][..],
+        &["inspect", "cache", "zzsecret"],
+        &["ttl", "cache", "zzsecret"],
+    ] {
+        let mut words = vec!["--standalone"];
+        words.extend(command);
+        words.extend(["--format", "json"]);
+        let output = usage(&words);
+        assert_eq!(refused(&output), (Some(2), "not_in_standalone".into()));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("zzsecret"));
+    }
 }
 
 /// The desktop app over its endpoint, serving what the Bookshop profile
@@ -193,6 +207,7 @@ mod parity {
                         tables: Tables::AllExcept(vec!["customers".parse().unwrap()]),
                         masked: vec!["orders.email".parse().unwrap()],
                         proposals: None,
+                        keys: None,
                     },
                 ),
                 saved(
@@ -266,6 +281,7 @@ mod parity {
                 .collect();
             let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
             backend.send(Ask::Agents(AgentsCommand::Policy {
+                redis: Vec::new(),
                 offered,
                 connections: agentable(&all),
                 notes: Default::default(),

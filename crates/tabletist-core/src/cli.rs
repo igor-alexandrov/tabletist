@@ -407,6 +407,58 @@ mod tests {
         assert!((whole as u64) < MAX_RESPONSE / 2, "{whole}");
     }
 
+    /// An app of revision 4 is asked no key: `app_too_old`, and nothing is
+    /// sent, whatever the request holds. SQL it is asked as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_of_revision_four_is_asked_no_key() {
+        use tabletist_db::redis::bytes::KeyBytes;
+        let key = KeyBytes::of(b"session:PRIVATE");
+        for (request, refused) in [
+            (
+                Request::Keys(wire::KeysAsked {
+                    connection: "Cache".into(),
+                    pattern: None,
+                    continuation: None,
+                    limit: None,
+                    timeout_ms: None,
+                }),
+                true,
+            ),
+            (
+                Request::InspectKey(wire::InspectKeyAsked {
+                    connection: "Cache".into(),
+                    key: key.clone(),
+                    timeout_ms: None,
+                }),
+                true,
+            ),
+            (
+                Request::KeyTtl(wire::KeyTtlAsked {
+                    connection: "Cache".into(),
+                    key,
+                    timeout_ms: None,
+                }),
+                true,
+            ),
+            (Request::Connections, false),
+        ] {
+            assert_eq!(needs(&request) == wire::KEYS_REVISION, refused);
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, 4).await;
+            let outcome = ask(&at, &request).await;
+            let (said, sent) = app.await.unwrap();
+            assert_eq!((said, sent), (Some(5), !refused));
+            if refused {
+                assert!(
+                    matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old"),
+                    "{outcome:?}"
+                );
+            }
+        }
+    }
+
     /// An app of the first revision is asked what it knows, and never a
     /// search or a status, which it would refuse as a request it cannot
     /// read.
@@ -548,6 +600,7 @@ mod tests {
                     offered: Vec::new(),
                     host_keys: tabletist_db::HostKeys::default(),
                     notes: crate::backend::NotesById::new(),
+                    redis: Vec::new(),
                 }));
             }
 
@@ -791,6 +844,7 @@ mod tests {
                 }],
                 host_keys: tabletist_db::HostKeys::default(),
                 notes: crate::backend::NotesById::new(),
+                redis: Vec::new(),
             }));
             let values = tabletist_access::wire::Values(
                 [(
