@@ -22,6 +22,7 @@
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tabletist_access::Reference;
 use tabletist_access::proposals::ProposalId;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -30,7 +31,10 @@ use crate::supervision::Status;
 
 pub(crate) mod carried;
 
-use carried::{AnswerLine, CallLine, CardLine, FilterLine, PageLine, ReviewLine, SessionLine};
+use carried::{
+    AnswerLine, CallLine, CardLine, CheckedLine, FilterLine, PageLine, ReplayedLine, ReviewLine,
+    SessionLine,
+};
 
 /// The frames' version, beside the build: neither has to do with the
 /// protocols programs and commands speak.
@@ -87,6 +91,14 @@ pub(crate) enum ToDesktop {
         #[serde(with = "carried::id")]
         id: ProposalId,
         answer: AnswerLine,
+    },
+    /// Whether the call that was asked for can be replayed.
+    ReplayChecked { asked: u64, checked: CheckedLine },
+    /// What a replay came to, and whether the log has it.
+    Replayed {
+        asked: u64,
+        result: ReplayedLine,
+        logged: bool,
     },
 }
 
@@ -157,6 +169,20 @@ pub(crate) enum ToService {
     },
     /// Something was written.
     LookAgain {},
+    /// The person opened a call of the log to replay it, or ran it. By its
+    /// reference alone: what it is, whether it is a call this Tabletist
+    /// answered and whether programs may read it now, the service finds.
+    ReplayCheck {
+        asked: u64,
+        reference: Reference,
+    },
+    Replay {
+        asked: u64,
+        reference: Reference,
+    },
+    CancelReplay {
+        asked: u64,
+    },
     /// The person opened this proposal.
     Review {
         #[serde(with = "carried::id")]

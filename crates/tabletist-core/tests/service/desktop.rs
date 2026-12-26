@@ -11,8 +11,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use serde_json::{Value as Json, json};
+use tabletist_access::Reference;
 use tabletist_access::proposals::ProposalId;
 use tabletist_core::approvals::lowering::Lowering;
+use tabletist_core::backend::replay::Kept;
 use tabletist_core::backend::{
     AgentsCommand, AgentsEvent, Backend, Beginning, Command, Event, ServiceCommand, Waker,
 };
@@ -82,6 +84,25 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                     digest: asked["digest"].as_str().unwrap_or_default().to_owned(),
                 })),
                 "lower" => backend.send(service(ServiceCommand::Lower(vec![Lowering::Server]))),
+                "check" => backend.send(Command::Agents(AgentsCommand::ReplayCheck {
+                    kept: Kept {
+                        log: root.join("not the log"),
+                        days: 1,
+                    },
+                    reference: reference(&asked),
+                    asked: 8,
+                })),
+                "replay" => backend.send(Command::Agents(AgentsCommand::Replay {
+                    kept: Kept {
+                        log: root.join("not the log"),
+                        days: 1,
+                    },
+                    reference: reference(&asked),
+                    asked: asked["asked"].as_u64().unwrap_or(9),
+                })),
+                "cancel" => {
+                    backend.send(Command::Agents(AgentsCommand::CancelReplay { asked: 9 }));
+                }
                 "stop_service" => backend.send(service(ServiceCommand::Stop {
                     dir,
                     instance: None,
@@ -107,6 +128,10 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
 
 fn proposal(asked: &Json) -> ProposalId {
     ProposalId::parse(asked["id"].as_str().unwrap_or_default()).expect("an id")
+}
+
+fn reference(asked: &Json) -> Reference {
+    Reference::parse(asked["reference"].as_str().unwrap_or_default()).expect("a reference")
 }
 
 /// `event` as the test reads it; `keeps`: this desktop tells the person.
@@ -154,6 +179,17 @@ fn line(event: &AgentsEvent, keeps: bool) -> Json {
         }),
         AgentsEvent::ProposalAnswered { id, answer } => json!({
             "answered": id.as_str(), "answer": format!("{answer:?}"),
+        }),
+        AgentsEvent::ReplayChecked { checked, .. } => json!({
+            "checked": checked.call.is_some(),
+            "unavailable": format!("{:?}", checked.unavailable),
+        }),
+        AgentsEvent::Replayed { result, logged, .. } => json!({
+            "replayed": match result {
+                Ok(answer) => serde_json::to_value(&answer.0).expect("rows"),
+                Err(why) => json!(format!("{why:?}")),
+            },
+            "logged": logged,
         }),
         AgentsEvent::LinkOver => json!({ "link": "over" }),
         _ => json!({ "other": true }),

@@ -12854,6 +12854,14 @@ msgid "This replay could not be written to the log."
 msgstr "Não foi possível gravar esta repetição no log."
 
 #: src/ui/replay.rs
+msgid ""
+"This window cannot replay calls now: programs are served elsewhere, or not "
+"at all. Settings › Agents says which."
+msgstr ""
+"Esta janela não pode repetir chamadas agora: os programas são atendidos em "
+"outro lugar, ou não são atendidos. Configurações › Agentes diz qual é o caso."
+
+#: src/ui/replay.rs
 #, rust-format
 msgid "Value {n}"
 msgstr "Valor {n}"

@@ -9,19 +9,22 @@
 //! that does not keep up loses its queue and is told everything anew. A
 //! window that closes takes its queue with it, and nothing else.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tabletist_access::proposals::ProposalId;
-use tabletist_access::{Call, Service, SessionInfo};
+use tabletist_access::{Call, Reference, Service, SessionInfo};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use crate::approvals::lowering::Lowering;
-use crate::backend::service::{Tell, read_log};
-use crate::backend::{AgentsEvent, AppGateway, NotApproved};
+use crate::backend::replay::{Kept, NotReplayed, Unavailable};
+use crate::backend::service::{Replays, Tell, read_log};
+use crate::backend::{AgentsEvent, AppGateway, CallSeal, NotApproved};
 use crate::control::{Code, ReviewCode, Told};
 use crate::link::carried::{AnswerLine, CallLine, CardLine, ReviewLine, SessionLine};
 use crate::link::{
@@ -52,6 +55,10 @@ const CALLS: usize = 256;
 /// The most answers of any kind, a page of the log or one to a proposal, that
 /// one desktop has being made and waiting for it together.
 const PAGES: usize = 16;
+
+/// The most replays one desktop has running. Fewer than [`PAGES`]: a long one
+/// holds its answer's place, and what else the desktop asks has room.
+const REPLAYS: usize = 8;
 
 /// How many reviews of one desktop are known to have been sent to it. More
 /// than there can be proposals pending.
@@ -379,13 +386,22 @@ struct Showing {
     waiting: Vec<oneshot::Sender<Told>>,
 }
 
+/// The log of the service's calls, as a replay needs it.
+#[derive(Clone)]
+pub(super) struct LoggedAt {
+    pub file: std::path::PathBuf,
+    /// How long it keeps a call, as the policy says now.
+    pub days: Arc<AtomicU32>,
+    pub sealer: Arc<CallSeal>,
+}
+
 /// The desktops, as the service's own task keeps them.
 pub(super) struct Desktops {
     pub hub: Hub,
     /// What they say, by their numbers.
     pub heard: mpsc::Receiver<(u64, Said)>,
     says: mpsc::Sender<(u64, Said)>,
-    log: std::path::PathBuf,
+    log: LoggedAt,
     gateway: AppGateway,
     places: Arc<Semaphore>,
     showing: Option<Showing>,
@@ -398,7 +414,7 @@ pub(super) struct Desktops {
 }
 
 impl Desktops {
-    pub fn new(log: std::path::PathBuf, gateway: AppGateway) -> Self {
+    pub fn new(log: LoggedAt, gateway: AppGateway) -> Self {
         let (says, heard) = mpsc::channel(64);
         Self {
             hub: Hub::default(),
@@ -623,11 +639,93 @@ struct Link {
     id: u64,
     hub: Hub,
     says: mpsc::Sender<(u64, Said)>,
-    log: std::path::PathBuf,
+    log: LoggedAt,
     gateway: AppGateway,
 }
 
+/// The replays one desktop has running, by the number it gave each. The end
+/// of the link cancels them: nobody is there to see what they answer.
+#[derive(Clone, Default)]
+struct Replaying {
+    over: CancellationToken,
+    running: Arc<Mutex<HashMap<u64, CancellationToken>>>,
+}
+
+impl Replaying {
+    fn held(&self) -> MutexGuard<'_, HashMap<u64, CancellationToken>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cancel(&self, asked: u64) {
+        if let Some(cancel) = self.held().get(&asked) {
+            cancel.cancel();
+        }
+    }
+}
+
 impl Link {
+    /// What replays the log's calls: the server that serves programs, with
+    /// what they may read now. A desktop gives it nothing but a reference.
+    fn replays(&self) -> Replays {
+        let hub = self.hub.clone();
+        Replays {
+            kept: Kept {
+                log: self.log.file.clone(),
+                days: self.log.days.load(Ordering::SeqCst),
+            },
+            seal: Arc::clone(&self.log.sealer),
+            gateway: self.gateway.clone(),
+            serves: Arc::new(move || hub.held().server.clone()),
+            unserved: Unavailable::NotServed,
+        }
+    }
+
+    fn check_replay(&self, asked: u64, reference: Reference) {
+        let link = self.clone();
+        tokio::spawn(async move {
+            let checked = link.replays().check(&reference).await.into();
+            link.hub
+                .page(link.id, ToDesktop::ReplayChecked { asked, checked });
+        });
+    }
+
+    fn replay(&self, asked: u64, reference: Reference, replaying: &Replaying) {
+        let (link, replaying) = (self.clone(), replaying.clone());
+        let cancel = replaying.over.child_token();
+        {
+            let mut running = replaying.held();
+            if running.len() >= REPLAYS {
+                let why = format!(
+                    "{REPLAYS} replays are running in this window. Wait for one to end, or cancel one."
+                );
+                let result = Err(NotReplayed::Refused(why)).into();
+                let logged = true;
+                self.hub.page(
+                    self.id,
+                    ToDesktop::Replayed {
+                        asked,
+                        result,
+                        logged,
+                    },
+                );
+                return;
+            }
+            running.insert(asked, cancel.clone());
+        }
+        tokio::spawn(async move {
+            // Boxed: a call's future is deep.
+            let (result, logged) = Box::pin(link.replays().run(&reference, &cancel)).await;
+            replaying.held().remove(&asked);
+            let result = result.into();
+            let frame = ToDesktop::Replayed {
+                asked,
+                result,
+                logged,
+            };
+            link.hub.page(link.id, frame);
+        });
+    }
+
     /// Sends the review of `proposal`, and notes what was sent.
     fn review(&self, proposal: ProposalId) {
         let review = self.gateway.proposals().review_of(&proposal);
@@ -739,7 +837,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             | ToService::LookAgain {}
             | ToService::Review { .. }
             | ToService::Approve { .. }
-            | ToService::Reject { .. } => None,
+            | ToService::Reject { .. }
+            | ToService::ReplayCheck { .. }
+            | ToService::Replay { .. }
+            | ToService::CancelReplay { .. } => None,
         }
     };
     if !matches!(
@@ -764,6 +865,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
     };
     let (up, mut is_up) = tokio::sync::watch::channel(false);
+    let replaying = Replaying::default();
+    let _over = replaying.over.clone().drop_guard();
     let hears = async {
         while let Some(frame) = link::read(&mut from, MAX_TO_SERVICE).await {
             // Each of these gets one answer, which there must be room for: a
@@ -774,6 +877,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                     | ToService::Review { .. }
                     | ToService::Approve { .. }
                     | ToService::Reject { .. }
+                    | ToService::ReplayCheck { .. }
+                    | ToService::Replay { .. }
             );
             if answered && !link.hub.expects(link.id) {
                 return;
@@ -796,13 +901,25 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 } => {
                     let link = link.clone();
                     tokio::spawn(async move {
-                        let read = read_log(link.log, filter.0, before).await;
+                        let read = read_log(link.log.file, filter.0, before).await;
                         let frame = ToDesktop::LogPage {
                             asked,
                             page: read.map(Into::into),
                         };
                         link.hub.page(link.id, frame);
                     });
+                    continue;
+                }
+                ToService::ReplayCheck { asked, reference } => {
+                    link.check_replay(asked, reference);
+                    continue;
+                }
+                ToService::Replay { asked, reference } => {
+                    link.replay(asked, reference, &replaying);
+                    continue;
+                }
+                ToService::CancelReplay { asked } => {
+                    replaying.cancel(asked);
                     continue;
                 }
                 ToService::Review { id } => {

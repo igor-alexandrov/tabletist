@@ -62,7 +62,15 @@ fn linked_to(gateway: AppGateway, hub: &Hub, id: u64, room: usize, time: Duratio
         id,
         hub: hub.clone(),
         says,
-        log: "no log".into(),
+        log: LoggedAt {
+            file: "no log".into(),
+            days: Arc::default(),
+            sealer: Arc::new(CallSeal::new(
+                crate::secrets::Keyring::memory(),
+                std::path::Path::new("no state"),
+                Default::default(),
+            )),
+        },
         gateway,
     };
     Linked {
@@ -170,6 +178,7 @@ async fn a_window_that_does_not_read_holds_nobody_up() {
                     assert!(heard.insert(call.0.logged.unwrap()), "told twice");
                 }
             }
+            ToDesktop::ReplayChecked { .. } | ToDesktop::Replayed { .. } => panic!("not asked"),
             ToDesktop::Welcome { .. }
             | ToDesktop::LogPage { .. }
             | ToDesktop::Review { .. }

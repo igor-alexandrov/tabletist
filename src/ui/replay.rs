@@ -58,6 +58,9 @@ pub fn sentence(why: Unavailable) -> Msgid {
             msgid("What the log has is not the call Tabletist wrote, so it is not run.")
         }
         Unavailable::AccessOff => msgid("Programmatic access is off."),
+        Unavailable::NotServed => msgid(
+            "This window cannot replay calls now: programs are served elsewhere, or not at all. Settings › Agents says which.",
+        ),
         Unavailable::ConnectionGone => msgid("Its connection was deleted."),
         Unavailable::NoLongerAllowed => msgid("Programs may not read its connection any more."),
         Unavailable::TargetChanged => msgid("Its connection leads to another database now."),

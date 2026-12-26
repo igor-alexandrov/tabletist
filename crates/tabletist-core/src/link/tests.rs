@@ -94,7 +94,14 @@ fn what_a_link_carries_comes_out_as_it_went_in() {
         elsewhere: true,
         calls: vec![Logged {
             id: 4,
-            entry: Entry::default(),
+            entry: Entry {
+                tracking: tabletist_access::Tracking {
+                    investigation: Some("renewal-check".into()),
+                    reference: Some(format!("call_{}", "0b".repeat(16))),
+                    ..Default::default()
+                },
+                ..Entry::default()
+            },
         }],
         total: 9,
         more: true,
@@ -285,4 +292,88 @@ fn a_review_comes_out_as_it_went_in() {
     let nan = ReviewLine::from(whole);
     assert_eq!(seal(&back(&nan)), seal(&nan));
     assert_ne!(seal(&nan).unwrap(), sealed);
+}
+
+/// What a log's row keeps for a replay is the service's alone.
+#[test]
+fn a_page_does_not_say_what_a_replay_is_held_to() {
+    let mut entry = Entry::default();
+    entry.tracking.replay = Some("held".into());
+    entry.tracking.seal = Some("seal".into());
+    let page = Page {
+        elsewhere: false,
+        calls: vec![Logged { id: 1, entry }],
+        total: 1,
+        more: false,
+        agents: Vec::new(),
+    };
+    let tracking = &Page::from(back(&PageLine::from(page))).calls[0]
+        .entry
+        .tracking
+        .clone();
+    assert_eq!((&tracking.replay, &tracking.seal), (&None, &None));
+}
+
+#[test]
+fn a_replay_comes_out_as_it_went_in() {
+    use crate::backend::replay::{
+        Answer, Checked, NotReplayed, Replayable, Shown, ShownKind, Unavailable, What,
+    };
+    let value = |kind, text: &str| Shown {
+        kind,
+        text: text.into(),
+    };
+    let query = What::Query {
+        sql: "SELECT '\u{0}é'".into(),
+        values: vec![
+            value(ShownKind::Null, "null"),
+            value(ShownKind::Bool, "true"),
+            value(ShownKind::Number, "-0.10000000000000000001"),
+            value(ShownKind::Text, "a"),
+        ],
+    };
+    let run = What::Run {
+        name: "book_by_id".into(),
+        revision: u64::MAX,
+        values: vec![("id".into(), value(ShownKind::Param, "1"))],
+    };
+    let whys = Unavailable::ALL.into_iter().map(Some).chain([None]);
+    for (unavailable, what) in whys.zip([query, run].into_iter().cycle()) {
+        let checked = Checked {
+            call: Some(Box::new(Replayable {
+                reference: tabletist_access::Reference::new(),
+                connection_id: "shop".into(),
+                connection: "Bookshop".into(),
+                investigation: Some("renewal-check".into()),
+                agent: "psql".into(),
+                at_ms: i64::MIN,
+                what,
+            })),
+            unavailable,
+        };
+        assert_eq!(
+            Checked::from(back(&CheckedLine::from(checked.clone()))),
+            checked
+        );
+    }
+    let rows = tabletist_access::Rows {
+        columns: Vec::new(),
+        rows: vec![vec![
+            tabletist_access::Cell::Float(-0.0),
+            tabletist_access::Cell::Float(f64::INFINITY),
+            tabletist_access::Cell::Null,
+        ]],
+        cut: None,
+        took_ms: u64::MAX,
+    };
+    let results = [
+        Ok(Answer(rows)),
+        Err(NotReplayed::Unavailable(Unavailable::NotServed)),
+        Err(NotReplayed::Cancelled),
+        Err(NotReplayed::Refused("No.".into())),
+    ];
+    for result in results {
+        let line = back(&ReplayedLine::from(result.clone()));
+        assert_eq!(Result::from(line), result);
+    }
 }

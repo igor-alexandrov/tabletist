@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::desktops::{Desktops, Said};
+use super::desktops::{Desktops, LoggedAt, Said};
 use super::policy::{Look, Policy, Reader};
 use crate::approvals::lowering::Lowering;
 use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
@@ -167,12 +167,19 @@ impl Service {
         let log_file = dirs.agents_log_file();
         // Named by the log's folder, as a window's seal is.
         let state = log_file.parent().unwrap_or(&log_file);
-        let sealer = CallSeal::new(keyring.clone(), state, keep_values.clone()).alone();
+        let sealer = CallSeal::new(keyring.clone(), state, keep_values.clone());
+        let sealer = Arc::new(sealer.alone());
         let (gate, keeper) = gate();
         gateway.set_gate(gate);
         let runtime = waits()
             .map_err(|error| Ended::Failed(format!("waiting for the keyring failed: {error}")))?;
-        let desktops = Desktops::new(dirs.agents_log_file(), gateway.clone());
+        let log_days = Arc::<AtomicU32>::default();
+        let logged = LoggedAt {
+            file: dirs.agents_log_file(),
+            days: Arc::clone(&log_days),
+            sealer: Arc::clone(&sealer),
+        };
+        let desktops = Desktops::new(logged, gateway.clone());
         let mut service = Self {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             started_at: std::time::SystemTime::now()
@@ -185,9 +192,9 @@ impl Service {
             late: None,
             dirs,
             log: None,
-            log_days: Arc::default(),
+            log_days,
             keep_values,
-            sealer: Arc::new(sealer),
+            sealer,
             policy: None,
             serving: Err(Why::ApprovalsUnverified),
             ending: tokio::task::JoinSet::new(),

@@ -478,7 +478,15 @@ has. Where a call cannot be replayed, Tabletist says why:
 - the log no longer keeps the call, or kept only part of its values;
 - the record is not the one Tabletist wrote. Each call that can be
   replayed is sealed with a key from the system's keyring, so a row
-  written or changed by another program is never run.
+  written or changed by another program is never run;
+- the window is open beside a [background
+  service](/command-line/#the-background-service) without being connected to
+  it, or that service is paused. **Settings › Agents** says which.
+
+With a background service running, the service runs the replay, from a window
+it opened itself. On Linux it cannot make that key without asking you, so the
+app makes it when it opens with programmatic access on. Calls from before are
+in the log, and cannot be replayed.
 
 **Check again**, or opening the call once more, looks again at whether it
 can run, and clears the rows of the last run.

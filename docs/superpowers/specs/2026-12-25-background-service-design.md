@@ -586,6 +586,7 @@ and build must be equal, so it needs no compatibility rules.
 | `Changed { seq, event }` | the present `AgentsEvent`s |
 | `Review { id, digest, review }` | the answer to one request |
 | `Answered { id, answer }`, `LogPage { asked, page }` | |
+| `ReplayChecked { asked, checked }`, `Replayed { asked, result, logged }` | |
 | `You { notify }` | whether this desktop tells the person of things |
 
 | Desktop to service | |
@@ -594,6 +595,7 @@ and build must be equal, so it needs no compatibility rules.
 | `Shown` | the first frame was painted |
 | `Review { id }`, `Approve { id, digest }`, `Reject { id, digest }` | |
 | `StopSession { id }`, `StopService`, `ReadLog { … }` | |
+| `ReplayCheck { asked, reference }`, `Replay { asked, reference }`, `CancelReplay { asked }` | a call of the log, run again by the person |
 | `Lower { edits }` | typed `Lowering`s, applied in memory at once |
 | `LookAgain` | a record or file was written |
 
@@ -625,6 +627,24 @@ and build must be equal, so it needs no compatibility rules.
   digests of a review it sent on that link, and ends the link otherwise.
   Bytes go as hex. A second approval of a proposal whose first is not
   answered is `NotNow`, and keeps the link.
+- **Replays, after 4.5.** A desktop sends the call's reference and nothing
+  else: no statement, no connection and no value. The service finds the row
+  in its own log, checks its seal, and runs it through the gateway that
+  answers programs, behind the same quiet look at the files and the keyring,
+  so it gives nothing a program could not read now. That is no way to run
+  what a desktop says. Replays count among the calls that run, so the files
+  are looked at as often as for a program's. The end of the link cancels
+  them. A desktop that is beside the service, or whose service is paused,
+  says that it cannot replay now, not that access is off. Investigations are
+  read from the log's file by the desktop itself, as beside a service.
+- **The key of the log's seal.** The service makes it only where that can
+  ask nothing, which on Linux is never. A desktop makes it, right after the
+  person's keyring answered it about a record that lets programs in. Until
+  one has, tracked calls are answered and recorded, and are not replayable.
+- **The consent to keep published values** is the settings' line and the
+  record together, as the window has it. The service keeps none while the
+  line does not read, and takes the consent off the record for good once a
+  file that reads whole has it off.
 - **An approval is checked anew.** Before `approve_proposal` the service
   waits for a quiet look at the files, the record and the keyring that began
   after the frame came, and again before the session that writes is opened,
@@ -812,7 +832,7 @@ Windows jobs in each terminal) is listed one by one in the final report.
 | Phase | Shared places | Rule |
 |---|---|---|
 | 4.3 cross-platform standalone | `tabletist-cli/src/{commands,standalone,help}.rs`, help fixtures, `Cargo.lock`, `ci.yml`, packaging | 4.2 adds subcommands and one refusal arm. It takes no part in trust or provisioning. If 4.3 brings a library that can do O1's work safely, use it |
-| 4.5 investigations | `AgentsCommand`, `AgentsEvent`, `Answer::Cli`, `tabletist-access/src/{service,log}.rs`, `src/app.rs`, Agents tab, Log view | 4.2 changes no table and no wire type. **Replay runs in the gateway**, so after both land an attached desktop must send `ReplayCheck` and `Replay` over the link, with a reference and nothing else. Its seal key is made in the keyring on first use: the service must do that quietly |
+| 4.5 investigations | `AgentsCommand`, `AgentsEvent`, `Answer::Cli`, `tabletist-access/src/{service,log}.rs`, `src/app.rs`, Agents tab, Log view | 4.2 changes no table and no wire type. **Replay runs in the gateway**, so an attached desktop sends `ReplayCheck` and `Replay` over the link, with a reference and nothing else. The seal's key is made quietly or by a desktop. Both as section 9 has it |
 | 5.1 Redis | access enums, gateway operations, the next wire revision | 4.2 uses no revision and matches exhaustively, so new members fail to compile where the link must learn them |
 
 4.2 is integrated last, onto the other three.

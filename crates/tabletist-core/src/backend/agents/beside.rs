@@ -14,12 +14,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tabletist_access::Reference;
 use tabletist_access::proposals::ProposalId;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use super::super::NotApproved;
 use super::super::lock;
+use super::replay::{Checked, NotReplayed, Unavailable};
 use super::{AgentsCommand, AgentsEvent, Answered, Tell};
 use crate::approvals::lowering::Lowering;
 use crate::control::{self, Ask, Code, Told, Untold};
@@ -78,18 +80,70 @@ enum Role {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Beside(Arc<Mutex<Role>>, Arc<Mutex<Reviews>>);
+pub(super) struct Beside(Arc<Mutex<Role>>, Arc<Mutex<Carried>>);
 
-/// What the link carried of proposals, for as long as it lasts.
+/// What the link carried, for as long as it lasts.
 #[derive(Default)]
-struct Reviews {
+struct Carried {
+    /// The checks and the runs of replays that were sent and not answered,
+    /// by their `asked`.
+    checking: HashSet<u64>,
+    replaying: HashSet<u64>,
     /// The seal of each review shown, with its plan's digest.
     shown: HashMap<ProposalId, (String, String)>,
     /// The approvals sent and not answered.
     approving: HashSet<ProposalId>,
 }
 
+impl Carried {
+    fn waiting(&mut self, runs: bool) -> &mut HashSet<u64> {
+        match runs {
+            true => &mut self.replaying,
+            false => &mut self.checking,
+        }
+    }
+}
+
+/// Answers what was asked of a replay where there is no link, or it ended:
+/// the tab waits for one.
+fn unserved(asked: u64, runs: bool) -> AgentsEvent {
+    let why = Unavailable::NotServed;
+    match runs {
+        true => AgentsEvent::Replayed {
+            asked,
+            result: Err(NotReplayed::Unavailable(why)),
+            // Whether it ran, and is in the log, is not known here.
+            logged: true,
+        },
+        false => AgentsEvent::ReplayChecked {
+            asked,
+            checked: Checked {
+                call: None,
+                unavailable: Some(why),
+            },
+        },
+    }
+}
+
 impl Beside {
+    /// Whether this window serves programs itself, where they are served.
+    pub fn embedded(&self) -> bool {
+        matches!(*lock(&self.0), Role::Embedded)
+    }
+
+    /// Asks the service to check a call for a replay, or to run it.
+    fn ask_replay(&self, asked: u64, reference: Reference, runs: bool, outbox: &impl Tell) {
+        // Noted before it is sent: a link that ends in between finds it.
+        lock(&self.1).waiting(runs).insert(asked);
+        let sent = self.say(match runs {
+            true => ToService::Replay { asked, reference },
+            false => ToService::ReplayCheck { asked, reference },
+        });
+        if !sent && lock(&self.1).waiting(runs).remove(&asked) {
+            outbox.tell(unserved(asked, runs));
+        }
+    }
+
     fn set(&self, role: Role) {
         let before = std::mem::replace(&mut *lock(&self.0), role);
         if let Role::Beside(asking) = before {
@@ -168,8 +222,14 @@ impl Beside {
         tokio::spawn(async move {
             let last = attached(stream, said, &role.1, &outbox).await;
             // What was shown was the service's, and is known no more.
-            let reviews = std::mem::take(&mut *lock(&role.1));
-            for id in reviews.approving {
+            let carried = std::mem::take(&mut *lock(&role.1));
+            for asked in carried.checking {
+                outbox.tell(unserved(asked, false));
+            }
+            for asked in carried.replaying {
+                outbox.tell(unserved(asked, true));
+            }
+            for id in carried.approving {
                 let answer = Answered::Unknown;
                 outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
@@ -285,9 +345,26 @@ impl Beside {
             }
             #[cfg(any(test, feature = "testing"))]
             command @ AgentsCommand::PinProposalExpiry(_) => Some(command),
+            // The service has the server a replay runs on, and what programs
+            // may read now. With no link to it, the call is shown from the
+            // log, and why it cannot be run here.
+            AgentsCommand::ReplayCheck {
+                reference, asked, ..
+            } if attached => {
+                self.ask_replay(asked, reference, false, outbox);
+                None
+            }
+            AgentsCommand::Replay {
+                reference, asked, ..
+            } if attached => {
+                self.ask_replay(asked, reference, true, outbox);
+                None
+            }
+            AgentsCommand::CancelReplay { asked } if attached => {
+                self.say(ToService::CancelReplay { asked });
+                None
+            }
             // The log's file, read as ever; and what is this window's own.
-            // A replay runs on the server of whoever serves, which this
-            // window is not.
             command @ (AgentsCommand::ReadLog { .. }
             | AgentsCommand::ReadInvestigations { .. }
             | AgentsCommand::ReplayCheck { .. }
@@ -418,14 +495,14 @@ async fn is_there(dir: &Path) -> bool {
 async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     mut said: mpsc::UnboundedReceiver<ToService>,
-    reviews: &Mutex<Reviews>,
+    carried: &Mutex<Carried>,
     outbox: &impl Tell,
 ) -> Option<State> {
     let (mut from, mut to) = tokio::io::split(stream);
     let mut heard = Heard::default();
     let hears = async {
         while let Some(frame) = link::read::<ToDesktop>(&mut from, MAX_TO_DESKTOP).await {
-            if !heard.take(frame, reviews, outbox) {
+            if !heard.take(frame, carried, outbox) {
                 return;
             }
         }
@@ -457,7 +534,7 @@ struct Heard {
 impl Heard {
     /// Tells what `frame` says. `false` where it has no place here, which
     /// ends the link.
-    fn take(&mut self, frame: ToDesktop, reviews: &Mutex<Reviews>, outbox: &impl Tell) -> bool {
+    fn take(&mut self, frame: ToDesktop, carried: &Mutex<Carried>, outbox: &impl Tell) -> bool {
         match frame {
             // Said once, before the window was.
             ToDesktop::Welcome { .. } => false,
@@ -527,7 +604,7 @@ impl Heard {
                 let whole = review.map(|line| read_back(*line, &id, &seal));
                 if let Some(Some(review)) = &whole {
                     let digest = review.card.digest.clone();
-                    lock(reviews).shown.insert(id.clone(), (digest, seal));
+                    lock(carried).shown.insert(id.clone(), (digest, seal));
                 }
                 // One that reads back as another is none to approve.
                 let review = whole.flatten().map(Box::new);
@@ -535,9 +612,28 @@ impl Heard {
                 true
             }
             ToDesktop::Answered { id, answer } => {
-                lock(reviews).approving.remove(&id);
+                lock(carried).approving.remove(&id);
                 let answer = answer.into();
                 outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
+                true
+            }
+            ToDesktop::ReplayChecked { asked, checked } => {
+                lock(carried).checking.remove(&asked);
+                let checked = checked.into();
+                outbox.tell(AgentsEvent::ReplayChecked { asked, checked });
+                true
+            }
+            ToDesktop::Replayed {
+                asked,
+                result,
+                logged,
+            } => {
+                lock(carried).replaying.remove(&asked);
+                outbox.tell(AgentsEvent::Replayed {
+                    asked,
+                    result: result.into(),
+                    logged,
+                });
                 true
             }
         }

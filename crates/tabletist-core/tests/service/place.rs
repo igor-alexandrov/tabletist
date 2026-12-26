@@ -370,6 +370,14 @@ impl Place {
         self.run(&["service", "status", "--format", "json"]).json()
     }
 
+    /// A call that is answered and kept with a reference: that.
+    pub fn tracked(&self, asked: &[&str]) -> String {
+        let said = self.run(&[asked, &["--reference", "--format", "json"]].concat());
+        let told = said.json();
+        let reference = told["call"]["reference"].as_str();
+        reference.unwrap_or_else(|| panic!("{told}")).to_owned()
+    }
+
     pub fn query(&self, connection: &str, sql: &str) -> Said {
         self.run(&["query", connection, sql, "--format", "json"])
     }

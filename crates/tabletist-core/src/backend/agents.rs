@@ -670,15 +670,27 @@ impl Agents {
     }
 
     fn replays(&self, kept: replay::Kept) -> replay::Replays {
+        let running = Arc::clone(&self.running);
+        #[cfg(any(unix, windows))]
+        let embedded = self.beside.embedded();
+        #[cfg(not(any(unix, windows)))]
+        let embedded = true;
         replay::Replays {
-            seal: seal::CallSeal::new(
+            seal: Arc::new(seal::CallSeal::new(
                 self.keyring.clone(),
                 kept.log.parent().unwrap_or(&kept.log),
                 self.keep_values.clone(),
-            ),
+            )),
             kept,
             gateway: self.gateway.clone(),
-            running: Arc::clone(&self.running),
+            serves: Arc::new(move || {
+                let running = lock(&running);
+                running.as_ref().map(|running| running.server.clone())
+            }),
+            unserved: match embedded {
+                true => replay::Unavailable::AccessOff,
+                false => replay::Unavailable::NotServed,
+            },
         }
     }
 

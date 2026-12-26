@@ -8,9 +8,14 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tabletist_access::proposals::{DatabaseCode, Outcome, ProposalId, Status};
 use tabletist_access::tracked::Tracking;
-use tabletist_access::{Call, Entry, LogFilter, Logged, Page, Reference, SessionInfo, Transport};
+use tabletist_access::{
+    Call, Entry, LogFilter, Logged, Page, Reference, Rows, SessionInfo, Transport,
+};
 use tabletist_db::{ObjectRef, Value};
 
+use crate::backend::replay::{
+    Answer, Checked, NotReplayed, Replayable, Shown, ShownKind, Unavailable, What,
+};
 use crate::backend::{Answered, NotApproved};
 use crate::proposals::Operation;
 use crate::proposals::review::{
@@ -705,6 +710,217 @@ impl From<AnswerLine> for Answered {
             AnswerLine::Approved => Self::Approved,
             AnswerLine::Rejected => Self::Rejected,
             AnswerLine::NotTaken(why) => Self::NotTaken(why),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Unavailable", rename_all = "snake_case")]
+enum UnavailableDef {
+    NotInLog,
+    LogUnread,
+    NotReplayable,
+    NoAnswer,
+    Untracked,
+    ValuesNotAsked,
+    ValuesNotAllowed,
+    ValuesCut,
+    NoKey,
+    Unpinned,
+    Unverified,
+    AccessOff,
+    NotServed,
+    ConnectionGone,
+    NoLongerAllowed,
+    TargetChanged,
+    ContextChanged,
+    PublicationChanged,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct UnavailableLine(#[serde(with = "UnavailableDef")] Unavailable);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ShownKind", rename_all = "snake_case")]
+enum ShownKindDef {
+    Null,
+    Bool,
+    Number,
+    Text,
+    Param,
+}
+
+/// A value as it was sent, already its text: no number is read again.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShownLine {
+    #[serde(with = "ShownKindDef")]
+    kind: ShownKind,
+    text: String,
+}
+
+impl From<Shown> for ShownLine {
+    fn from(Shown { kind, text }: Shown) -> Self {
+        Self { kind, text }
+    }
+}
+
+impl From<ShownLine> for Shown {
+    fn from(ShownLine { kind, text }: ShownLine) -> Self {
+        Self { kind, text }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum WhatLine {
+    Query {
+        sql: String,
+        values: Vec<ShownLine>,
+    },
+    /// As in the window: it has no statement to say.
+    Run {
+        name: String,
+        revision: u64,
+        values: Vec<(String, ShownLine)>,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplayableLine {
+    reference: Reference,
+    connection_id: String,
+    connection: String,
+    investigation: Option<String>,
+    agent: String,
+    at_ms: i64,
+    what: WhatLine,
+}
+
+/// What a check of a call found.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckedLine {
+    call: Option<Box<ReplayableLine>>,
+    unavailable: Option<UnavailableLine>,
+}
+
+impl From<Checked> for CheckedLine {
+    fn from(Checked { call, unavailable }: Checked) -> Self {
+        let line = |call: Replayable| {
+            let Replayable {
+                reference,
+                connection_id,
+                connection,
+                investigation,
+                agent,
+                at_ms,
+                what,
+            } = call;
+            ReplayableLine {
+                reference,
+                connection_id,
+                connection,
+                investigation,
+                agent,
+                at_ms,
+                what: match what {
+                    What::Query { sql, values } => WhatLine::Query {
+                        sql,
+                        values: all(values),
+                    },
+                    What::Run {
+                        name,
+                        revision,
+                        values,
+                    } => WhatLine::Run {
+                        name,
+                        revision,
+                        values: named(values),
+                    },
+                },
+            }
+        };
+        Self {
+            call: call.map(|call| Box::new(line(*call))),
+            unavailable: unavailable.map(UnavailableLine),
+        }
+    }
+}
+
+impl From<CheckedLine> for Checked {
+    fn from(CheckedLine { call, unavailable }: CheckedLine) -> Self {
+        let read = |line: ReplayableLine| {
+            let ReplayableLine {
+                reference,
+                connection_id,
+                connection,
+                investigation,
+                agent,
+                at_ms,
+                what,
+            } = line;
+            Replayable {
+                reference,
+                connection_id,
+                connection,
+                investigation,
+                agent,
+                at_ms,
+                what: match what {
+                    WhatLine::Query { sql, values } => What::Query {
+                        sql,
+                        values: all(values),
+                    },
+                    WhatLine::Run {
+                        name,
+                        revision,
+                        values,
+                    } => What::Run {
+                        name,
+                        revision,
+                        values: named(values),
+                    },
+                },
+            }
+        };
+        Self {
+            call: call.map(|line| Box::new(read(*line))),
+            unavailable: unavailable.map(|UnavailableLine(why)| why),
+        }
+    }
+}
+
+/// What a replay came to. The rows are an answer as programs get it, in the
+/// form their own protocol has for it, which keeps every value exactly.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReplayedLine {
+    Answered(Rows),
+    Unavailable(UnavailableLine),
+    Cancelled,
+    Refused(String),
+}
+
+impl From<Result<Answer, NotReplayed>> for ReplayedLine {
+    fn from(result: Result<Answer, NotReplayed>) -> Self {
+        match result {
+            Ok(Answer(rows)) => Self::Answered(rows),
+            Err(NotReplayed::Unavailable(why)) => Self::Unavailable(UnavailableLine(why)),
+            Err(NotReplayed::Cancelled) => Self::Cancelled,
+            Err(NotReplayed::Refused(why)) => Self::Refused(why),
+        }
+    }
+}
+
+impl From<ReplayedLine> for Result<Answer, NotReplayed> {
+    fn from(line: ReplayedLine) -> Self {
+        match line {
+            ReplayedLine::Answered(rows) => Ok(Answer(rows)),
+            ReplayedLine::Unavailable(UnavailableLine(why)) => Err(NotReplayed::Unavailable(why)),
+            ReplayedLine::Cancelled => Err(NotReplayed::Cancelled),
+            ReplayedLine::Refused(why) => Err(NotReplayed::Refused(why)),
         }
     }
 }

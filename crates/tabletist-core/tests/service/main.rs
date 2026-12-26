@@ -21,5 +21,7 @@ mod processes;
 mod proposals;
 mod reads;
 mod refusals;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod replays;
 #[cfg(target_os = "linux")]
 mod servers;
