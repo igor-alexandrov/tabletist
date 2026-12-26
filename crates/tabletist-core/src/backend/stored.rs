@@ -181,8 +181,14 @@ pub fn handle(
         runtime: tokio::runtime::Handle::current(),
     };
     let saves = saves.clone();
+    // Their places too: a save sent next is written after them.
+    let held = match &command {
+        StoredCommand::Approve { files, .. } => Some(saves.hold(files, &outbox)),
+        _ => None,
+    };
     tokio::task::spawn_blocking(move || {
         let _running = running;
+        let held = held;
         if let StoredCommand::ReadShared {
             connections,
             settings,
@@ -192,8 +198,10 @@ pub fn handle(
             saves.landed(connections);
             saves.landed(settings);
         }
-        let event = answer_saving(command, &mut anchor, &mut |path, file| {
-            saves.save_now(path, file, &outbox);
+        let event = answer_saving(command, &mut anchor, &mut |path, _| {
+            if let Some(held) = &held {
+                held.write(&path);
+            }
         });
         outbox.emit(super::Event::Stored(event));
     });
