@@ -49,8 +49,8 @@ const QUEUE: usize = 256;
 /// How many calls that ended are kept for the next snapshot.
 const CALLS: usize = 256;
 
-/// The most pages of the log one desktop has read at once, and the most
-/// answers of any kind that wait for it.
+/// The most answers of any kind, a page of the log or one to a proposal, that
+/// one desktop has being made and waiting for it together.
 const PAGES: usize = 16;
 
 /// How many reviews of one desktop are known to have been sent to it. More
@@ -90,6 +90,8 @@ struct Held {
 struct Queue {
     waiting: VecDeque<(u64, bool, Arc<Change>)>,
     pages: VecDeque<ToDesktop>,
+    /// The answers that will be among `pages`, and are being made.
+    coming: usize,
     /// To be told everything: at first, and once it fell behind.
     anew: bool,
     wake: Arc<Notify>,
@@ -164,6 +166,7 @@ impl Hub {
         let queue = Queue {
             waiting: VecDeque::new(),
             pages: VecDeque::new(),
+            coming: 0,
             anew: true,
             wake: Arc::clone(&wake),
             reviewed: VecDeque::new(),
@@ -213,19 +216,26 @@ impl Hub {
         Ok(queue.pages.pop_front())
     }
 
+    /// The answer that [`Self::expects`] made room for.
     fn page(&self, id: u64, page: ToDesktop) {
         if let Some(queue) = self.held().links.get_mut(&id) {
+            queue.coming = queue.coming.saturating_sub(1);
             queue.pages.push_back(page);
             queue.wake.notify_one();
         }
     }
 
-    /// Whether the desktop `id` takes its answers as they come.
-    fn keeps_up(&self, id: u64) -> bool {
-        let held = self.held();
-        held.links
-            .get(&id)
-            .is_some_and(|queue| queue.pages.len() < PAGES)
+    /// Makes room for one more answer to the desktop `id`, before anything is
+    /// read for it; `false` where it does not take them as they come. Those
+    /// still being made count as those that wait.
+    fn expects(&self, id: u64) -> bool {
+        let mut held = self.held();
+        let queue = held.links.get_mut(&id);
+        queue.is_some_and(|queue| {
+            let room = queue.pages.len() + queue.coming < PAGES;
+            queue.coming += usize::from(room);
+            room
+        })
     }
 
     /// Notes that the desktop `id` is sent this review, whatever it was
@@ -734,8 +744,19 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let (up, mut is_up) = tokio::sync::watch::channel(false);
     let hears = async {
-        let pages = Arc::new(Semaphore::new(PAGES));
         while let Some(frame) = link::read(&mut from, MAX_TO_SERVICE).await {
+            // Each of these gets one answer, which there must be room for: a
+            // desktop that asks and does not read is let go.
+            let answered = matches!(
+                frame,
+                ToService::ReadLog { .. }
+                    | ToService::Review { .. }
+                    | ToService::Approve { .. }
+                    | ToService::Reject { .. }
+            );
+            if answered && !link.hub.expects(link.id) {
+                return;
+            }
             let said = match frame {
                 // Said once, and before all else.
                 ToService::Ready { .. } => return,
@@ -752,9 +773,6 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                     filter,
                     before,
                 } => {
-                    let Ok(page) = Arc::clone(&pages).try_acquire_owned() else {
-                        return;
-                    };
                     let link = link.clone();
                     tokio::spawn(async move {
                         let read = read_log(link.log, filter.0, before).await;
@@ -763,14 +781,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                             page: read.map(Into::into),
                         };
                         link.hub.page(link.id, frame);
-                        drop(page);
                     });
                     continue;
-                }
-                ToService::Review { .. } | ToService::Approve { .. } | ToService::Reject { .. }
-                    if !link.hub.keeps_up(link.id) =>
-                {
-                    return;
                 }
                 ToService::Review { id } => {
                     link.review(id);
