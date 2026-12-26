@@ -440,6 +440,10 @@ fn every_windows_example_parses() {
         read += 1;
     }
     assert!(read >= 3, "{read}");
+    // The check as the workload is written for PowerShell, so that is what
+    // the workload's console runs.
+    assert!(page.contains("`runas /user:ci powershell.exe`"));
+    assert!(!page.contains("/user:ci cmd"));
 }
 
 /// The page's Windows recipe makes each folder with `New-Held`, which takes
@@ -486,6 +490,54 @@ fn the_windows_recipe_takes_over_no_folder() {
             assert!(!text.contains(loose), "{loose}");
         }
     }
+}
+
+/// The macOS recipe's `sed`, run as it is written over the profile the page
+/// shows: the snapshot's path is the one the recipe installs it to, the
+/// workload's uid is in, and nothing else changes.
+#[cfg(unix)]
+#[test]
+fn the_macos_recipe_points_the_profile_at_the_snapshot() {
+    const ROOT: &str = "/Library/Application Support/Tabletist/Standalone";
+    let page = PAGES[4].1;
+    let recipe = page
+        .split("```sh\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|block| block.contains(&format!("ROOT=\"{ROOT}\"\n")))
+        .unwrap();
+    assert!(
+        recipe.contains("\"$ROOT/snapshots/shop.sqlite3.new\" \"$ROOT/snapshots/shop.sqlite3\"")
+    );
+    let start = recipe.find("sed -e ").unwrap();
+    let end = start + recipe[start..].find("ci.toml.ready\n").unwrap() + "ci.toml.ready".len();
+    let profile = page
+        .split("```toml\n")
+        .find(|block| block.starts_with("# /etc/tabletist/standalone/profiles/ci.toml"))
+        .unwrap()
+        .split_once("```")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ci.toml"), profile).unwrap();
+    let ran = std::process::Command::new("sh")
+        .args(["-euc", &recipe[start..end]])
+        .env("ROOT", ROOT)
+        .env("CI_UID", "502")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    let ready = std::fs::read_to_string(dir.path().join("ci.toml.ready")).unwrap();
+    let changed: Vec<&str> = profile
+        .lines()
+        .zip(ready.lines())
+        .filter(|(was, now)| was != now)
+        .map(|(_, now)| now.split(" # ").next().unwrap().trim_end())
+        .collect();
+    let path = format!("path = \"{ROOT}/snapshots/shop.sqlite3\"");
+    assert_eq!(changed, ["allowed_uids = [502]", path.as_str()]);
+    assert_eq!(ready.lines().count(), profile.lines().count());
 }
 
 /// The page and the skill name each system's fixed places, this one's as

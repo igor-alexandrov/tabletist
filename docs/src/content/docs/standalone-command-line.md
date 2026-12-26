@@ -275,7 +275,9 @@ printf '%s' "$BOOKSHOP_PASSWORD" | sudo tee "$ROOT/secrets/bookshop.password" >/
 
 # The server's CA, and the profile, written beside its place and renamed into it.
 sudo install -m 0644 -o root -g wheel bookshop-ca.pem "$ROOT/ca/"
-sed "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" ci.toml > ci.toml.ready
+# The snapshot's path becomes the one it is installed to below.
+sed -e "s/^allowed_uids = .*/allowed_uids = [$CI_UID]/" \
+  -e "s|\"/srv/tabletist/snapshots/|\"$ROOT/snapshots/|" ci.toml > ci.toml.ready
 sudo install -m 0644 -o root -g wheel ci.toml.ready "$ROOT/profiles/ci.toml.new"
 sudo mv "$ROOT/profiles/ci.toml.new" "$ROOT/profiles/ci.toml"
 
@@ -291,8 +293,10 @@ sudo install -d -m 0700 -o ci -g tabletist-ci "$ROOT/audit/ci/$CI_UID"
 sudo -u ci tabletist-cli --profile ci doctor
 ```
 
-In the profile, the snapshot's `path` is then
-`"/Library/Application Support/Tabletist/Standalone/snapshots/shop.sqlite3"`.
+The second `sed` rule turns the `path` of [the profile below](#the-profile),
+Linux's, into
+`"/Library/Application Support/Tabletist/Standalone/snapshots/shop.sqlite3"`,
+where the snapshot is installed. A path you wrote yourself stays as it is.
 
 The owners and modes are Linux's, with four rules more:
 
@@ -379,7 +383,8 @@ folder runs. Paste it whole:
 & {
     $ErrorActionPreference = 'Stop'
     $sid = (Get-LocalUser ci).SID.Value
-    $top = "$env:SystemDrive\ProgramData\Tabletist"
+    $drive = $env:SystemDrive
+    $top = "$drive\ProgramData\Tabletist"
     $root = "$top\Standalone"
 
     # Full control for the system and administrators, and nothing inherited.
@@ -410,12 +415,16 @@ folder runs. Paste it whole:
         (New-Object Net.NetworkCredential '', $password).Password)
     Publish-Held "$root\secrets\ci\bookshop.password"
 
-    # The server's CA, the snapshot, and the profile with the workload's SID.
+    # The server's CA, the snapshot, and the profile with the workload's SID
+    # and with Windows' own drive in the paths under this folder: in single
+    # quotes, or in double ones, where TOML writes each \ twice.
     Copy-Item bookshop-ca.pem "$root\ca\bookshop-ca.pem.new"
     Publish-Held "$root\ca\bookshop-ca.pem"
     Copy-Item shop.sqlite3 "$root\snapshots\ci\shop.sqlite3.new"
     Publish-Held "$root\snapshots\ci\shop.sqlite3"
     $text = (Get-Content ci.toml -Raw -Encoding UTF8) -replace '(?m)^allowed_sids = .*', "allowed_sids = [`"$sid`"]"
+    $text = $text.Replace('C:\ProgramData\Tabletist\', "$drive\ProgramData\Tabletist\")
+    $text = $text.Replace('C:\\ProgramData\\Tabletist\\', "$drive\\ProgramData\\Tabletist\\")
     [IO.File]::WriteAllText("$root\profiles\ci.toml.new", $text)
     Publish-Held "$root\profiles\ci.toml"
 }
@@ -426,11 +435,12 @@ folder, and do not mend its owner or its list: a program that opened it
 before keeps its access. Do not just delete it either. It may be your own
 earlier installation, with profiles and audit logs in it, or another
 person's files. Find out who made it and what it holds
-(`Get-Acl C:\ProgramData\Tabletist | Format-List Owner, Sddl`). Run the
+(`Get-Acl "$env:SystemDrive\ProgramData\Tabletist" | Format-List Owner, Sddl`). Run the
 block again only once an administrator has settled what the folder is and,
 where it is not needed, has moved what is to be kept and taken it away.
 
-Then check as the workload. `runas /user:ci cmd` opens a console of its own:
+Then check as the workload. `runas /user:ci powershell.exe` opens a console
+of its own, where this runs as `ci`:
 
 ```powershell
 & "$env:ProgramFiles\Tabletist CLI\tabletist-cli.exe" --profile ci doctor
@@ -460,6 +470,9 @@ ca_file = 'ca\bookshop-ca.pem'
 [connections.shop]
 path = 'C:\ProgramData\Tabletist\Standalone\snapshots\ci\shop.sqlite3'
 ```
+
+The recipe above puts the drive Windows is on in place of this `C:`. In a
+profile you publish by hand, write that drive yourself.
 
 What each file and folder must be:
 
