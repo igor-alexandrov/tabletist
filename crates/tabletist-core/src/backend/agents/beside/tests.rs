@@ -193,6 +193,7 @@ async fn beside_a_service_no_command_serves_reviews_or_approves_here() {
         offered: Vec::new(),
         host_keys: Default::default(),
         notes: Default::default(),
+        redis: Vec::new(),
     };
     assert!(role.handle(policy(), &told).is_some());
     let (mut service, stream) = tokio::io::duplex(1 << 16);

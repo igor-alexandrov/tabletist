@@ -331,7 +331,7 @@ fn off_is_in_force_before_the_file_is_written() {
             sent.iter().any(|command| matches!(
                 command,
                 Command::Save {
-                    file: StateFile::Connections(_),
+                    file: StateFile::Connections { .. },
                     ..
                 }
             )),
