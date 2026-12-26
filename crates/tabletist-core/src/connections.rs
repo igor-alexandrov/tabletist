@@ -412,6 +412,13 @@ fn kept_aside(path: &Path) -> Option<std::path::PathBuf> {
 }
 
 impl SavedConnections {
+    /// The connections `text`, the file's, holds, and nothing done about a
+    /// file that is wrong: for whoever only reads it. `None` where it does
+    /// not read, which is never no connections.
+    pub fn parse(text: &str) -> Option<Vec<SavedConnection>> {
+        file::read(text).ok().map(|read| read.connections)
+    }
+
     /// The connections a start has: from `connections.toml`, else from an
     /// older version's `connections.json`, else none. It writes nothing:
     /// what is to be written, the caller saves on the backend, once.

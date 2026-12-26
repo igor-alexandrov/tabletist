@@ -10,7 +10,7 @@ use std::time::Instant;
 use tabletist_access::proposals::{ProposalId, Status};
 
 use super::App;
-use crate::backend::{AgentsCommand, Answered, Command};
+use crate::backend::{AgentsCommand, Answered, Command, NotApproved};
 use crate::model::{AgentsView, ConnTabId};
 use crate::proposals::review::{Card, Review};
 
@@ -59,6 +59,15 @@ impl App {
     /// the digest its card has; never over another one.
     pub(super) fn proposal_reviewed(&mut self, id: ProposalId, review: Option<Box<Review>>) {
         let Some(review) = review else {
+            // Still pending as far as is known: it could not be shown whole.
+            let waits = self
+                .agents
+                .proposals
+                .iter()
+                .any(|card| card.id == id && card.status == Status::Pending);
+            if waits && !self.agents.reviews.contains_key(&id) {
+                self.answer_shown(&id, Some(NotApproved::NotShown));
+            }
             return;
         };
         let current = self.agents.proposals.iter().any(|card| {
@@ -98,7 +107,35 @@ impl App {
             }
             Answered::Rejected => None,
             Answered::NotTaken(why) => Some(why),
+            Answered::Unknown => {
+                self.answer_unknown(id, approving);
+                None
+            }
         };
+        self.answer_shown(id, not_taken);
+    }
+
+    /// The link ended before it was said what came of an approval: the
+    /// proposal is shown as one that may have been saved, for it may have.
+    fn answer_unknown(&mut self, id: &ProposalId, approving: Option<Card>) {
+        let mut cards = std::mem::take(&mut self.agents.proposals);
+        match cards.iter_mut().find(|card| card.id == *id) {
+            Some(card) if !card.status.finished() => {
+                card.status = Status::Uncertain;
+                card.outcome = None;
+            }
+            Some(_) => {}
+            None => cards.extend(approving.map(|card| Card {
+                status: Status::Uncertain,
+                outcome: None,
+                ..card
+            })),
+        }
+        self.proposals_told(cards);
+    }
+
+    /// The answer to the last thing the person did about `id` came.
+    fn answer_shown(&mut self, id: &ProposalId, not_taken: Option<NotApproved>) {
         let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
         for tab in tabs {
             if let Some(shown) = self
@@ -108,6 +145,7 @@ impl App {
                 .filter(|shown| shown.open.as_ref() == Some(id))
             {
                 shown.not_taken = not_taken;
+                shown.sending = false;
             }
         }
     }
@@ -116,6 +154,9 @@ impl App {
     /// list. Nothing is ticked, and Approve waits a second.
     pub(super) fn open_proposal(&mut self, tab: ConnTabId, id: Option<ProposalId>) {
         self.show_agents(tab);
+        let sending = id
+            .as_ref()
+            .is_some_and(|id| self.agents.approving.contains_key(id));
         let status = id.as_ref().and_then(|id| {
             self.agents
                 .proposals
@@ -134,10 +175,12 @@ impl App {
         shown.open.clone_from(&id);
         shown.status = status;
         shown.not_taken = None;
+        shown.sending = sending;
         shown.changed(Instant::now());
         if let Some(id) = id
             && status == Some(Status::Pending)
             && !self.agents.reviews.contains_key(&id)
+            && self.reviews_here()
         {
             self.backend
                 .send(Command::Agents(AgentsCommand::ReviewProposal(id)));
@@ -173,7 +216,8 @@ impl App {
     /// the proposal pending with the same digest. The backend checks the
     /// digest again, and admits the write at each of its steps.
     pub(super) fn approve_proposal(&mut self, tab: ConnTabId, id: &ProposalId, digest: &str) {
-        let shows = self.reviewing(id, digest);
+        // One already on its way is answered first.
+        let shows = self.reviewing(id, digest) && !self.agents.approving.contains_key(id);
         let now = Instant::now();
         let Some(shown) = self
             .workspace_mut(tab)
@@ -202,6 +246,13 @@ impl App {
             }));
         // In the history once the backend took it, and only then.
         self.agents.approving.insert(id.clone(), card);
+        if let Some(agents) = self
+            .workspace_mut(tab)
+            .and_then(crate::model::Workspace::agents_tab_mut)
+        {
+            agents.proposals.sending = true;
+            agents.proposals.not_taken = None;
+        }
     }
 
     /// Reject, for the pending proposal shown with this digest.

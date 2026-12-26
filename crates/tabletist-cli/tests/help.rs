@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_tabletist-cli");
 
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 17] = [
     "mcp",
     "connections",
     "capabilities",
@@ -24,12 +24,14 @@ const COMMANDS: [&str; 15] = [
     "run",
     "propose",
     "proposal",
+    "serve",
+    "service",
     "doctor",
     "completions",
     "help",
 ];
 
-const REFUSED: [&str; 3] = ["mcp", "propose", "proposal"];
+const REFUSED: [&str; 5] = ["mcp", "propose", "proposal", "serve", "service"];
 
 fn said(words: &[&str]) -> String {
     let output = Command::new(PROGRAM)

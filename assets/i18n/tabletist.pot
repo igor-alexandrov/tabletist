@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-26 00:43-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3171,7 +3171,7 @@ msgstr[1] ""
 msgid "Look at what programs would get, then keep it in the review."
 msgstr ""
 
-#: src/app/approvals.rs
+#: src/app/approvals.rs src/app/beside.rs
 msgid ""
 "Could not save the change to programmatic access. What was taken away is "
 "off; what was given is not, until it is saved."
@@ -3202,6 +3202,47 @@ msgstr ""
 
 #: src/app/ask.rs
 msgid "Copied the request"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "Answer the proposed changes first: they end with this window's serving."
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}"
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not stopped: {why}"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The background service was started where there is no display, and cannot "
+"open a window."
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The background service has as many windows open as it keeps. Close one first."
+msgstr ""
+
+#: src/app/beside.rs
+msgid "The background service could not open a window."
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"This window lost its link to the background service, which still runs. Open "
+"an attached window to follow it."
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The background service holds these changes. Open an attached window to "
+"review them."
 msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
@@ -3554,6 +3595,10 @@ msgstr ""
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
 msgid "{version} available"
+msgstr ""
+
+#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Background service"
 msgstr ""
 
 #: src/menu.rs
@@ -3972,6 +4017,11 @@ msgstr ""
 msgid "Copied the command"
 msgstr ""
 
+#: src/ui/agents.rs
+#, rust-format
+msgid "Background service: {state}. {detail}."
+msgstr ""
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
 #: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
@@ -4005,7 +4055,7 @@ msgstr ""
 msgid "Agents on {connection}"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/settings/cli_test.rs
+#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr ""
 
@@ -10816,6 +10866,10 @@ msgid "Reject"
 msgstr ""
 
 #: src/ui/proposals.rs
+msgid "Approved here. Checking that it is still allowed, then saving…"
+msgstr ""
+
+#: src/ui/proposals.rs
 msgid ""
 "Saving… It can still be stopped before it commits, by turning programmatic "
 "access off."
@@ -10861,6 +10915,13 @@ msgstr ""
 
 #: src/ui/proposals.rs
 msgid ""
+"The link to the background service ended before it said what came of this: "
+"the change may have been written. Tabletist does not send it again. Read the "
+"table to know."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
 "No answer came to COMMIT: the change may have been written. Tabletist does "
 "not send it again. Read the table to know."
 msgstr ""
@@ -10883,6 +10944,18 @@ msgstr ""
 
 #: src/ui/proposals.rs
 msgid "Too many writes are under way. Approve it again in a moment."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"The background service is paused, or could not check what programs may do, "
+"so nothing was approved. Settings › Agents says why. Approve it again once "
+"the service runs."
+msgstr ""
+
+#: src/ui/proposals.rs
+msgid ""
+"This window could not show the proposal whole, so it cannot be answered here."
 msgstr ""
 
 #: src/ui/propose_confirm.rs src/ui/sql_complete.rs
@@ -12051,7 +12124,8 @@ msgid ""
 "connections; passwords stay in the keyring."
 msgstr ""
 
-#: src/ui/settings/agents.rs src/ui/sql_results.rs
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+#: src/ui/sql_results.rs
 msgid "Running"
 msgstr ""
 
@@ -12273,6 +12347,100 @@ msgstr ""
 
 #: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
 msgid "previous"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Starting"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "The background service is starting"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Stopping"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Calls under way are ending"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Not running"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Programs are served while this window is open"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Programs are served also with every window closed"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "This window is not attached: it does not show the service's agents"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "The service does not say how it is. It may be of another version"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Stopped"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Nothing serves programs now"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Paused"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Nothing is served until it can be"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Start service"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Stop service"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Open attached window"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Serve from this window"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "The settings or the connections could not be read"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "The service cannot listen, or cannot write the log of calls"
 msgstr ""
 
 #: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
@@ -13575,6 +13743,22 @@ msgid "Set for each connection"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "attached"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "unattached"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "serves programs itself"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "This window"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "MCP (deprecated)"
 msgstr ""
 
@@ -13842,6 +14026,22 @@ msgid "open guide"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "Start or stop the service"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "start or stop"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "serve or attach"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Serve from this window or attach one"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "show agents tab"
 msgstr ""
 
@@ -14014,6 +14214,17 @@ msgstr ""
 #, rust-format
 msgid "exporting {name}"
 msgstr ""
+
+#: src/ui/settings/updates.rs
+msgid "stop it first"
+msgstr ""
+
+#: src/ui/settings/updates.rs
+#, rust-format
+msgid "stop it first, which discards {n} proposed change"
+msgid_plural "stop it first, which discards {n} proposed changes"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/settings/updates.rs
 msgid "Download progress"
@@ -15486,6 +15697,11 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "calls"
+msgstr ""
+
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
 msgstr ""
 
 #. Translators: the terminal status line's mode

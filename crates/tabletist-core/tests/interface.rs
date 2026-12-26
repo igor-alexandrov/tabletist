@@ -204,3 +204,45 @@ fn the_core_names_nothing_of_egui_that_draws() {
         found.join("\n")
     );
 }
+
+/// The fixture's keyring is a file anyone could write, so nothing that is
+/// shipped may have it: the feature that builds it turns on no code of the
+/// library, no default has it, and no workflow but the one that tests names
+/// it.
+#[test]
+fn no_release_has_the_services_fixture() {
+    const FEATURE: &str = "service-fixture";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
+    let manifest: toml::Table = toml::from_str(&manifest).expect("Cargo.toml parses");
+    let features = manifest["features"].as_table().expect("the features");
+    assert!(features.contains_key(FEATURE));
+    for (name, turns_on) in features {
+        assert!(!format!("{turns_on:?}").contains(FEATURE), "{name}");
+    }
+    for (path, text) in sources() {
+        assert!(
+            !path.starts_with("src/") || !text.contains(FEATURE),
+            "{path} has code behind {FEATURE}"
+        );
+    }
+    let workspace = root.join("../..");
+    for member in ["Cargo.toml", "crates/tabletist-cli/Cargo.toml"] {
+        let text = std::fs::read_to_string(workspace.join(member)).expect("read a manifest");
+        assert!(!text.contains(FEATURE), "{member}");
+    }
+    let mut workflows = 0;
+    for entry in std::fs::read_dir(workspace.join(".github/workflows")).expect("the workflows") {
+        let path = entry.expect("read a directory entry").path();
+        let text = std::fs::read_to_string(&path).expect("read a workflow");
+        // `--all-features` would have it without a name, and the script of
+        // the database jobs builds it for them.
+        let builds_it = ["--all-features", "integration.sh", FEATURE]
+            .iter()
+            .any(|word| text.contains(word));
+        let tests = path.file_name().is_some_and(|name| name == "ci.yml");
+        assert!(tests || !builds_it, "{}", path.display());
+        workflows += 1;
+    }
+    assert!(workflows > 3, "found the workflows");
+}

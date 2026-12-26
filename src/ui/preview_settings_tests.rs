@@ -325,7 +325,7 @@ fn the_preview_sends_the_backend_nothing() {
                 matches!(
                     command,
                     Command::Save {
-                        file: StateFile::Settings(_),
+                        file: StateFile::Settings { .. },
                         ..
                     }
                 ),

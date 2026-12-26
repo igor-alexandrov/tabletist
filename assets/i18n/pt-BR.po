@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-26 00:43-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3257,7 +3257,7 @@ msgid "Another publication is being saved. Publish again once it is."
 msgstr ""
 "Outra publicação está sendo salva. Publique de novo quando ela terminar."
 
-#: src/app/approvals.rs
+#: src/app/approvals.rs src/app/beside.rs
 msgid ""
 "Could not save the change to programmatic access. What was taken away is "
 "off; what was given is not, until it is saved."
@@ -3295,6 +3295,57 @@ msgstr ""
 #: src/app/ask.rs
 msgid "Copied the request"
 msgstr "Pedido copiado"
+
+#: src/app/beside.rs
+msgid "Answer the proposed changes first: they end with this window's serving."
+msgstr ""
+"Responda antes às mudanças propostas: elas terminam quando esta janela deixa "
+"de atender programas."
+
+#: src/app/beside.rs
+msgid "The background service could not open a window."
+msgstr "O serviço em segundo plano não conseguiu abrir uma janela."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}"
+msgstr "O serviço em segundo plano não iniciou: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"The background service has as many windows open as it keeps. Close one first."
+msgstr ""
+"O serviço em segundo plano já tem o máximo de janelas abertas. Feche uma "
+"antes."
+
+#: src/app/beside.rs
+msgid ""
+"The background service holds these changes. Open an attached window to "
+"review them."
+msgstr ""
+"O serviço em segundo plano guarda essas mudanças. Abra uma janela vinculada "
+"para revisá-las."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not stopped: {why}"
+msgstr "O serviço em segundo plano não foi parado: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"The background service was started where there is no display, and cannot "
+"open a window."
+msgstr ""
+"O serviço em segundo plano foi iniciado onde não há tela e não pode abrir "
+"uma janela."
+
+#: src/app/beside.rs
+msgid ""
+"This window lost its link to the background service, which still runs. Open "
+"an attached window to follow it."
+msgstr ""
+"Esta janela perdeu a ligação com o serviço em segundo plano, que continua em "
+"execução. Abra uma janela vinculada para acompanhá-lo."
 
 #: src/app/commands.rs
 #, rust-format
@@ -3668,6 +3719,10 @@ msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
 msgstr ""
 "A Consulta {n} tem mais de 1 MB: não será mantida quando o Tabletist for "
 "encerrado."
+
+#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Background service"
+msgstr "Serviço em segundo plano"
 
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
@@ -4151,6 +4206,11 @@ msgid "Also:"
 msgstr "Também:"
 
 #: src/ui/agents.rs
+#, rust-format
+msgid "Background service: {state}. {detail}."
+msgstr "Serviço em segundo plano: {state}. {detail}."
+
+#: src/ui/agents.rs
 msgid "Calls on"
 msgstr "Chamadas em"
 
@@ -4259,7 +4319,7 @@ msgstr "Abrir no editor SQL"
 msgid "Params"
 msgstr "Parâmetros"
 
-#: src/ui/agents.rs src/ui/settings/cli_test.rs
+#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr "O acesso programático está desativado"
 
@@ -10929,6 +10989,11 @@ msgid "Approve waits a moment after the review changes"
 msgstr "Aprovar espera um momento depois que a revisão muda"
 
 #: src/ui/proposals.rs
+msgid "Approved here. Checking that it is still allowed, then saving…"
+msgstr ""
+"Aprovado aqui. Verificando se ainda é permitido e, em seguida, salvando…"
+
+#: src/ui/proposals.rs
 msgid "As sent: a structured change"
 msgstr "Como enviado: uma alteração estruturada"
 
@@ -11212,6 +11277,26 @@ msgid "Status"
 msgstr "Status"
 
 #: src/ui/proposals.rs
+msgid ""
+"The background service is paused, or could not check what programs may do, "
+"so nothing was approved. Settings › Agents says why. Approve it again once "
+"the service runs."
+msgstr ""
+"O serviço em segundo plano está em pausa ou não conseguiu verificar o que os "
+"programas podem fazer, por isso nada foi aprovado. Configurações › Agentes "
+"mostra o motivo. Aprove novamente quando o serviço voltar a funcionar."
+
+#: src/ui/proposals.rs
+msgid ""
+"The link to the background service ended before it said what came of this: "
+"the change may have been written. Tabletist does not send it again. Read the "
+"table to know."
+msgstr ""
+"A ligação com o serviço em segundo plano terminou antes que ele informasse o "
+"resultado: a mudança pode ter sido gravada. O Tabletist não a envia de novo. "
+"Leia a tabela para saber."
+
+#: src/ui/proposals.rs
 msgid "This proposal can no longer be answered as shown."
 msgstr "Esta proposta não pode mais ser respondida como mostrada."
 
@@ -11222,6 +11307,13 @@ msgstr "Esta proposta não é mais guardada"
 #: src/ui/proposals.rs
 msgid "This proposal is no longer kept."
 msgstr "Esta proposta não é mais guardada."
+
+#: src/ui/proposals.rs
+msgid ""
+"This window could not show the proposal whole, so it cannot be answered here."
+msgstr ""
+"Esta janela não conseguiu mostrar a proposta inteira, então não é possível "
+"respondê-la aqui."
 
 #: src/ui/proposals.rs
 msgid "Tick the box first"
@@ -12611,7 +12703,8 @@ msgid "Run these in a terminal, or let a coding agent run them:"
 msgstr ""
 "Rode estes comandos num terminal, ou deixe um agente de programação rodá-los:"
 
-#: src/ui/settings/agents.rs src/ui/sql_results.rs
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+#: src/ui/sql_results.rs
 msgid "Running"
 msgstr "Em execução"
 
@@ -12782,6 +12875,107 @@ msgstr "definido em settings.toml"
 #: src/ui/settings/assistant_terminal.rs
 msgid "test the key to list its models"
 msgstr "teste a chave para listar seus modelos"
+
+#: src/ui/settings/background.rs
+msgid "Calls under way are ending"
+msgstr "As chamadas em andamento estão terminando"
+
+#: src/ui/settings/background.rs
+msgid "Not running"
+msgstr "Parado"
+
+#: src/ui/settings/background.rs
+msgid "Nothing is served until it can be"
+msgstr "Nada é atendido até que seja possível"
+
+#: src/ui/settings/background.rs
+msgid "Nothing serves programs now"
+msgstr "Nada atende programas agora"
+
+#: src/ui/settings/background.rs
+msgid "Open attached window"
+msgstr "Abrir janela vinculada"
+
+#: src/ui/settings/background.rs
+msgid "Paused"
+msgstr "Pausado"
+
+#: src/ui/settings/background.rs
+msgid "Programs are served also with every window closed"
+msgstr "Os programas são atendidos mesmo com todas as janelas fechadas"
+
+#: src/ui/settings/background.rs
+msgid "Programs are served while this window is open"
+msgstr "Os programas são atendidos enquanto esta janela está aberta"
+
+#: src/ui/settings/background.rs
+msgid "Serve from this window"
+msgstr "Atender a partir desta janela"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+"Um acesso foi retirado e não pôde ser salvo. Está desativado, e uma nova "
+"tentativa será feita"
+
+#: src/ui/settings/background.rs
+msgid "Start service"
+msgstr "Iniciar serviço"
+
+#: src/ui/settings/background.rs
+msgid "Starting"
+msgstr "Iniciando"
+
+#: src/ui/settings/background.rs
+msgid "Stop service"
+msgstr "Parar serviço"
+
+#: src/ui/settings/background.rs
+msgid "Stopped"
+msgstr "Encerrado"
+
+#: src/ui/settings/background.rs
+msgid "Stopping"
+msgstr "Parando"
+
+#: src/ui/settings/background.rs
+msgid "The background service is starting"
+msgstr "O serviço em segundo plano está iniciando"
+
+#: src/ui/settings/background.rs
+msgid "The service cannot listen, or cannot write the log of calls"
+msgstr ""
+"O serviço não consegue receber conexões ou gravar o registro de chamadas"
+
+#: src/ui/settings/background.rs
+msgid "The service does not say how it is. It may be of another version"
+msgstr "O serviço não informa seu estado. Pode ser de outra versão"
+
+#: src/ui/settings/background.rs
+msgid "The settings or the connections could not be read"
+msgstr "Não foi possível ler as configurações ou as conexões"
+
+#: src/ui/settings/background.rs
+msgid "This window is not attached: it does not show the service's agents"
+msgstr "Esta janela não está vinculada: ela não mostra os agentes do serviço"
+
+#: src/ui/settings/background.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+"Não foi possível verificar no chaveiro o que os programas podem fazer. "
+"Desbloqueie-o e revise o acesso programático"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+"A política do administrador desativa o acesso programático ou não pôde ser "
+"lida"
 
 #: src/ui/settings/changed_sheet.rs
 #, rust-format
@@ -14055,13 +14249,25 @@ msgid "Reset option"
 msgstr "Redefinir opção"
 
 #: src/ui/settings/terminal.rs
+msgid "Serve from this window or attach one"
+msgstr "Atender a partir desta janela ou abrir uma vinculada"
+
+#: src/ui/settings/terminal.rs
 msgid "Set for each connection"
 msgstr "Definido em cada conexão"
+
+#: src/ui/settings/terminal.rs
+msgid "Start or stop the service"
+msgstr "Iniciar ou parar o serviço"
 
 #: src/ui/settings/terminal.rs
 #, rust-format
 msgid "System ({zone})"
 msgstr "Sistema ({zone})"
+
+#: src/ui/settings/terminal.rs
+msgid "This window"
+msgstr "Esta janela"
 
 #: src/ui/settings/terminal.rs
 msgid "Toggle"
@@ -14090,6 +14296,10 @@ msgstr "sempre com cor"
 #: src/ui/settings/terminal.rs
 msgid "anywhere"
 msgstr "em qualquer lugar"
+
+#: src/ui/settings/terminal.rs
+msgid "attached"
+msgstr "vinculada"
 
 #: src/ui/settings/terminal.rs
 msgid "caps results you browse · show all and exports get every row"
@@ -14324,6 +14534,14 @@ msgid "sent with offset"
 msgstr "enviado com deslocamento"
 
 #: src/ui/settings/terminal.rs
+msgid "serve or attach"
+msgstr "atender ou vincular"
+
+#: src/ui/settings/terminal.rs
+msgid "serves programs itself"
+msgstr "atende programas"
+
+#: src/ui/settings/terminal.rs
 msgid "show agents tab"
 msgstr "mostrar aba de agentes"
 
@@ -14342,6 +14560,10 @@ msgstr "mostrado na linha de status"
 #: src/ui/settings/terminal.rs
 msgid "shows it"
 msgstr "mostra o log"
+
+#: src/ui/settings/terminal.rs
+msgid "start or stop"
+msgstr "iniciar ou parar"
 
 #: src/ui/settings/terminal.rs
 msgid "system monospace"
@@ -14390,6 +14612,10 @@ msgstr "alterna"
 #: src/ui/settings/terminal.rs
 msgid "type a key"
 msgstr "digitar uma chave"
+
+#: src/ui/settings/terminal.rs
+msgid "unattached"
+msgstr "não vinculada"
 
 #: src/ui/settings/terminal.rs
 msgid "unbind"
@@ -14690,6 +14916,17 @@ msgstr "lançada em {day}"
 #, rust-format
 msgid "saving {table}"
 msgstr "salvando {table}"
+
+#: src/ui/settings/updates.rs
+msgid "stop it first"
+msgstr "pare-o primeiro"
+
+#: src/ui/settings/updates.rs
+#, rust-format
+msgid "stop it first, which discards {n} proposed change"
+msgid_plural "stop it first, which discards {n} proposed changes"
+msgstr[0] "pare-o primeiro, o que descarta {n} mudança proposta"
+msgstr[1] "pare-o primeiro, o que descarta {n} mudanças propostas"
 
 #: src/ui/settings/updates.rs
 #, rust-format
@@ -16027,6 +16264,11 @@ msgstr "não é um comando: {command}"
 #: src/ui/workspace.rs
 msgid "nothing pending"
 msgstr "nada pendente"
+
+#. Translators: a key hint: shows the changes programs proposed.
+#: src/ui/workspace.rs
+msgid "proposals"
+msgstr "propostas"
 
 #: src/ui/workspace.rs
 msgid "results"

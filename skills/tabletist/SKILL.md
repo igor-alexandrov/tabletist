@@ -136,7 +136,10 @@ rephrase it to get past a refusal.
 
    Exit code 0 means ready. Otherwise its `actions` say what the person
    has to do (open Tabletist, allow programmatic access, open a
-   connection to it). Tell them; do not try to do it yourself.
+   connection to it). Tell them; do not try to do it yourself. The
+   background service is theirs to decide too: never run `serve`,
+   `service start` or `service stop` on your own, and never change to
+   `--standalone` or edit Tabletist's files to get past a refusal.
 
 2. List the connections you may use, and what each allows:
 

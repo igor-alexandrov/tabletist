@@ -105,6 +105,11 @@ jobs:
           # The program built for tests/cli.rs, which the proposals' end to
           # end tests then run rather than building it again.
           TABLETIST_TEST_PROGRAM: ${{ github.workspace }}/target/debug/tabletist${{ runner.os == 'Windows' && '.exe' || '' }}
+      # Real processes over a fixture keyring, which only this feature
+      # builds (tests/interface.rs holds every other workflow to that).
+      - name: The background service's processes
+        timeout-minutes: 30
+        run: cargo test --locked -p tabletist-core --features service-fixture --test service
       # The quality job's clippy runs on Linux, which compiles none of the
       # macOS and Windows `unsafe` (`fonts.rs`, `macos/opening.rs`,
       # `windows.rs`): this holds their SAFETY notes.
@@ -258,6 +263,10 @@ jobs:
       - run: bash .github/integration.sh postgres
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
+      # Proposals held by the background service, answered in a window of its.
+      - run: bash .github/integration.sh service
+        env:
+          TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
   mysql:
     name: mysql integration
@@ -282,6 +291,11 @@ jobs:
       # proposal test runs, and one that would stop short fails.
       - name: Proposals as an administrator
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: Proposals through the background service
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
@@ -329,6 +343,11 @@ jobs:
       # As in the mysql job: every proposal test, as the compose's root.
       - name: Proposals as an administrator
         run: bash .github/integration.sh proposals
+        env:
+          TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
+          TABLETIST_TEST_PROPOSALS_STRICT: "1"
+      - name: Proposals through the background service
+        run: bash .github/integration.sh service
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"

@@ -1103,8 +1103,8 @@ fn footer_view(
         widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.border);
         footer.shrink2(vec2(16.0, 0.0))
     };
-    let pending = card.status == Status::Pending;
-    let Some(review) = review.filter(|_| pending) else {
+    let asks = card.status == Status::Pending && !state.sending;
+    let Some(review) = review.filter(|_| asks) else {
         let (words, color) = outcome_words(card, state, style);
         let laid = Text::one(look, widgets::body(look), &words, color)
             .wrap(inner_width)
@@ -1272,6 +1272,10 @@ fn outcome_words(card: &Card, state: &ProposalsShown, style: &Style<'_>) -> (Str
             .unwrap_or_else(|| card.status.key())
     };
     match card.status {
+        Status::Pending if state.sending => (
+            style.t(msgid("Approved here. Checking that it is still allowed, then saving…")),
+            palette.secondary,
+        ),
         Status::Pending => match state.not_taken {
             Some(why) => (not_taken_words(why, style), palette.danger),
             None => (style.t(msgid("Reading the proposal…")), palette.secondary),
@@ -1304,6 +1308,12 @@ fn outcome_words(card: &Card, state: &ProposalsShown, style: &Style<'_>) -> (Str
                 .replace("{code}", code(card)),
             palette.danger,
         ),
+        // Only the link to the service was lost: what the database said is
+        // not known here.
+        Status::Uncertain if card.outcome.is_none() => (
+            style.t(msgid("The link to the background service ended before it said what came of this: the change may have been written. Tabletist does not send it again. Read the table to know.")),
+            palette.danger,
+        ),
         Status::Uncertain => (
             style.t(msgid("No answer came to COMMIT: the change may have been written. Tabletist does not send it again. Read the table to know.")),
             palette.danger,
@@ -1325,6 +1335,12 @@ fn not_taken_words(why: crate::backend::NotApproved, style: &Style<'_>) -> Strin
         }
         crate::backend::NotApproved::Queue => style.t(msgid(
             "Too many writes are under way. Approve it again in a moment.",
+        )),
+        crate::backend::NotApproved::Unverified => style.t(msgid(
+            "The background service is paused, or could not check what programs may do, so nothing was approved. Settings › Agents says why. Approve it again once the service runs.",
+        )),
+        crate::backend::NotApproved::NotShown => style.t(msgid(
+            "This window could not show the proposal whole, so it cannot be answered here.",
         )),
     }
 }

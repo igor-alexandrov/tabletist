@@ -1,0 +1,421 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::approvals::store::{Approved, Failure};
+use crate::approvals::{Edit, Granted, Guards, Level};
+use crate::connections::{AgentAccess, Agents, ConnectionId, PasswordMode};
+use crate::env::Environment;
+use crate::secrets::{SecretError, SecretStore, approvals_account};
+
+/// A keyring that can be locked, and that counts what is asked of it.
+#[derive(Clone, Default)]
+pub(in crate::service) struct Ring {
+    entries: Arc<Mutex<std::collections::HashMap<String, String>>>,
+    pub locked: Arc<AtomicBool>,
+    /// It does not answer while this is set.
+    pub stuck: Arc<AtomicBool>,
+    pub asked: Arc<AtomicUsize>,
+}
+
+impl Ring {
+    fn answers(&self) -> Result<(), SecretError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        while self.stuck.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        match self.locked.load(Ordering::SeqCst) {
+            true => Err(SecretError::Locked),
+            false => Ok(()),
+        }
+    }
+}
+
+impl SecretStore for Ring {
+    fn read(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        self.answers()?;
+        Ok(self.entries.lock().unwrap().get(account).cloned())
+    }
+
+    fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.answers()?;
+        let mut entries = self.entries.lock().unwrap();
+        entries.insert(account.to_owned(), secret.to_owned());
+        Ok(())
+    }
+
+    fn delete(&mut self, account: &str) -> Result<(), SecretError> {
+        self.entries.lock().unwrap().remove(account);
+        Ok(())
+    }
+}
+
+/// A reader over files and a keyring of its own, whose one connection, a
+/// file, was approved for reads.
+pub(in crate::service) struct Kept {
+    _root: tempfile::TempDir,
+    pub dirs: AppDirs,
+    pub ring: Ring,
+    pub keyring: Keyring,
+    runtime: tokio::runtime::Handle,
+    reader: Reader,
+    saved: SavedConnection,
+}
+
+impl Kept {
+    pub fn new(runtime: &tokio::runtime::Handle) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::at(root.path());
+        dirs.ensure().unwrap();
+        let saved = SavedConnection {
+            id: ConnectionId("shop".into()),
+            name: "Bookshop".into(),
+            group: None,
+            environment: Environment::Dev,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: tabletist_db::ConnectSpec::sqlite(root.path().join("shop.db")),
+            agents: Agents {
+                access: AgentAccess::Read,
+                ..Agents::default()
+            },
+        };
+        let ring = Ring::default();
+        let keyring = Keyring::start(ring.clone());
+        let mut anchor = KeyringAnchor {
+            keyring: keyring.clone(),
+            asking: Asking::Person,
+            account: approvals_account(&dirs.state),
+            runtime: runtime.clone(),
+        };
+        let mut file = DiskRecord {
+            path: dirs.approvals_file(),
+        };
+        let edits = asked_of(&saved);
+        let loaded = store::load(&mut anchor, &mut file);
+        let approved = store::approve(
+            &mut anchor,
+            &mut file,
+            &loaded.base,
+            loaded.seen.as_ref(),
+            &edits,
+            1,
+        );
+        assert!(approved.lasted, "{:?}", approved.failure);
+        let kept = Self {
+            reader: Reader::new(dirs.clone(), keyring.clone(), runtime.clone()),
+            _root: root,
+            dirs,
+            ring,
+            keyring: keyring.clone(),
+            runtime: runtime.clone(),
+            saved,
+        };
+        kept.settings(ON);
+        kept.connections(AgentAccess::Read);
+        kept
+    }
+
+    /// The person's own Tabletist reads the record, and approves over what
+    /// it read.
+    fn window<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
+        let mut anchor = KeyringAnchor {
+            keyring: self.keyring.clone(),
+            asking: Asking::Person,
+            account: approvals_account(&self.dirs.state),
+            runtime: self.runtime.clone(),
+        };
+        let mut file = DiskRecord {
+            path: self.dirs.approvals_file(),
+        };
+        work(&mut anchor, &mut file)
+    }
+
+    fn window_reads(&self) -> Loaded {
+        self.window(|anchor, file| store::load(anchor, file))
+    }
+
+    /// The person approves the switch and the connection's reads, over
+    /// `loaded`.
+    fn window_approves(&self, loaded: &Loaded) -> Approved {
+        let edits = asked_of(&self.saved);
+        self.window(|anchor, file| {
+            store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 2)
+        })
+    }
+
+    /// The service again, with nothing kept but what is on disk.
+    fn restart(&mut self) {
+        self.reader = Reader::new(
+            self.dirs.clone(),
+            self.keyring.clone(),
+            self.runtime.clone(),
+        );
+    }
+
+    pub fn settings(&self, text: &str) {
+        std::fs::write(self.dirs.settings_file(), text).unwrap();
+    }
+
+    pub fn connections(&self, access: AgentAccess) {
+        let mut saved = self.saved.clone();
+        saved.agents.access = access;
+        let mut all = SavedConnections::default();
+        all.upsert(saved);
+        all.save(&self.dirs.connections_file()).unwrap();
+    }
+
+    pub fn record(&self) -> Vec<u8> {
+        std::fs::read(self.dirs.approvals_file()).unwrap()
+    }
+
+    /// The connections a look serves.
+    fn served(&mut self) -> Result<usize, Why> {
+        let look = self.reader.look(&[]);
+        look.policy.map(|policy| policy.readable.len())
+    }
+}
+
+/// What a person approves for `saved`: the switch, and its reads.
+fn asked_of(saved: &SavedConnection) -> Vec<Edit> {
+    let connections = std::slice::from_ref(saved);
+    let now = Files {
+        enabled: true,
+        connections,
+        managed: &Managed::None,
+        home: None,
+        descriptions: None,
+    }
+    .now(saved);
+    vec![
+        Edit::Server(true),
+        Edit::Grant {
+            connection: "shop".into(),
+            granted: Box::new(Granted {
+                level: Level::Read,
+                target: now.target.unwrap(),
+                guards: Guards::of(&now.sources).unwrap(),
+                limits: now.limits,
+            }),
+        },
+    ]
+}
+
+pub(in crate::service) fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A file that does not say anything yet: an editor empties it, or has
+/// written half of it, or puts another in its place.
+#[test]
+fn a_file_that_is_wrong_for_a_moment_costs_no_approval() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    assert_eq!(kept.served(), Ok(1));
+    let record = kept.record();
+    let connections = std::fs::read_to_string(kept.dirs.connections_file()).unwrap();
+    let half = &connections[..connections.find("driver").unwrap() + 4];
+    for wrong in ["", " \n", half] {
+        std::fs::write(kept.dirs.connections_file(), wrong).unwrap();
+        assert_eq!(kept.served(), Err(Why::FilesUnreadable), "{wrong}");
+    }
+    std::fs::remove_file(kept.dirs.connections_file()).unwrap();
+    assert_eq!(kept.served(), Err(Why::FilesUnreadable));
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(1));
+    for wrong in ["", "\n", "[mcp]\nenabled = "] {
+        kept.settings(wrong);
+        assert_eq!(kept.served(), Err(Why::FilesUnreadable), "{wrong}");
+    }
+    std::fs::remove_file(kept.dirs.settings_file()).unwrap();
+    assert_eq!(kept.served(), Err(Why::AccessOff));
+    kept.settings(ON);
+    assert_eq!(kept.served(), Ok(1));
+    assert_eq!(kept.record(), record);
+    assert!(!kept.dirs.approvals_denied_file().exists());
+}
+
+const ON: &str = "[mcp]\nenabled = true\n";
+const OFF: &str = "[mcp]\nenabled = false\n";
+
+/// Read once is enough, however soon the file is put back.
+#[test]
+fn what_was_seen_taken_away_does_not_come_back_with_the_file() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    assert_eq!(kept.served(), Ok(1));
+    kept.connections(AgentAccess::Off);
+    assert_eq!(kept.served(), Ok(0));
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(0));
+    kept.restart();
+    assert_eq!(kept.served(), Ok(0));
+}
+
+#[test]
+fn access_seen_off_does_not_come_back_with_the_file() {
+    let runtime = runtime();
+    for connections_read in [true, false] {
+        let mut kept = Kept::new(runtime.handle());
+        assert_eq!(kept.served(), Ok(1));
+        if !connections_read {
+            // What the one file says holds whatever became of the other.
+            std::fs::write(kept.dirs.connections_file(), "").unwrap();
+        }
+        kept.settings(OFF);
+        assert_eq!(kept.served(), Err(Why::AccessOff));
+        kept.settings(ON);
+        kept.connections(AgentAccess::Read);
+        assert_eq!(kept.served(), Err(Why::ApprovalsUnverified));
+        kept.restart();
+        assert_eq!(kept.served(), Err(Why::ApprovalsUnverified));
+    }
+    // And the other way round.
+    let mut kept = Kept::new(runtime.handle());
+    kept.settings("");
+    kept.connections(AgentAccess::Off);
+    assert_eq!(kept.served(), Err(Why::FilesUnreadable));
+    kept.settings(ON);
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(0));
+}
+
+/// The keyring is locked by the time the files take something away: it is
+/// kept beside the record, and holds once the keyring is back, with the
+/// files put back before and a restart or not.
+#[test]
+fn what_was_seen_taken_away_while_the_keyring_is_locked_is_kept() {
+    let runtime = runtime();
+    // Verified before by this run, or known from the disk alone.
+    for (verified, restarted) in [(true, false), (true, true), (false, false)] {
+        for whole in [false, true] {
+            let mut kept = Kept::new(runtime.handle());
+            if verified {
+                assert_eq!(kept.served(), Ok(1));
+            }
+            kept.ring.locked.store(true, Ordering::SeqCst);
+            match whole {
+                true => kept.settings(OFF),
+                false => kept.connections(AgentAccess::Off),
+            }
+            assert!(kept.reader.look(&[]).policy.is_err());
+            assert!(kept.dirs.approvals_denied_file().exists());
+            kept.settings(ON);
+            kept.connections(AgentAccess::Read);
+            assert_eq!(kept.served(), Err(Why::ApprovalsUnverified));
+            if restarted {
+                kept.restart();
+            }
+            kept.ring.locked.store(false, Ordering::SeqCst);
+            let served = kept.served();
+            match whole {
+                true => assert_eq!(served, Err(Why::ApprovalsUnverified)),
+                false => assert_eq!(served, Ok(0)),
+            }
+        }
+    }
+}
+
+/// The record's file is gone for the moment and the keyring locked: what
+/// this run verified last says what is taken away.
+#[test]
+fn the_last_verified_record_stands_in_for_one_that_cannot_be_read() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    assert_eq!(kept.served(), Ok(1));
+    let record = kept.record();
+    std::fs::remove_file(kept.dirs.approvals_file()).unwrap();
+    kept.ring.locked.store(true, Ordering::SeqCst);
+    kept.connections(AgentAccess::Off);
+    assert!(kept.reader.look(&[]).policy.is_err());
+    std::fs::write(kept.dirs.approvals_file(), record).unwrap();
+    kept.ring.locked.store(false, Ordering::SeqCst);
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(0));
+}
+
+/// A window that read the record before cannot write over what was taken
+/// away since; one that reads it now approves again, which stands.
+#[test]
+fn only_an_approval_made_after_a_lowering_gives_it_back() {
+    let runtime = runtime();
+    for locked in [false, true] {
+        let mut kept = Kept::new(runtime.handle());
+        assert_eq!(kept.served(), Ok(1));
+        let stale = kept.window_reads();
+        kept.ring.locked.store(locked, Ordering::SeqCst);
+        kept.connections(AgentAccess::Off);
+        kept.reader.look(&[]).policy.ok();
+        kept.ring.locked.store(false, Ordering::SeqCst);
+        kept.connections(AgentAccess::Read);
+        let approved = kept.window_approves(&stale);
+        assert_eq!(approved.failure, Some(Failure::Moved));
+        assert_eq!(kept.served(), Ok(0));
+        let approved = kept.window_approves(&kept.window_reads());
+        assert!(approved.lasted, "{:?}", approved.failure);
+        for _ in 0..2 {
+            assert_eq!(kept.served(), Ok(1));
+            kept.restart();
+        }
+    }
+}
+
+/// A person approves again while the service knows only an older record and
+/// cannot verify the new one: nothing of the older one is taken off it.
+#[test]
+fn a_newer_approval_is_not_lowered_by_what_the_service_knew() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    assert_eq!(kept.served(), Ok(1));
+    let approved = kept.window_approves(&kept.window_reads());
+    assert!(approved.lasted);
+    let record = kept.record();
+    kept.ring.locked.store(true, Ordering::SeqCst);
+    assert_eq!(kept.served(), Err(Why::ApprovalsUnverified));
+    kept.ring.locked.store(false, Ordering::SeqCst);
+    assert_eq!(kept.served(), Ok(1));
+    assert_eq!(kept.record(), record);
+}
+
+/// Off is believed only of a file that reads whole, and either way nothing
+/// is served.
+#[test]
+fn a_settings_file_that_does_not_read_is_not_access_off() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    let record = kept.record();
+    kept.settings("[mcp]\nenabled = tru\n");
+    assert_eq!(kept.served(), Err(Why::FilesUnreadable));
+    assert_eq!(kept.served(), Err(Why::FilesUnreadable));
+    assert_eq!(kept.record(), record);
+    kept.settings(OFF);
+    assert_eq!(kept.served(), Err(Why::AccessOff));
+}
+
+#[test]
+fn a_change_of_any_file_is_seen_and_a_look_makes_it_known() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    kept.reader.look(&[]);
+    assert!(!kept.reader.changed());
+    for file in [
+        kept.dirs.settings_file(),
+        kept.dirs.connections_file(),
+        kept.dirs.approvals_file(),
+        kept.dirs.known_hosts_file(),
+        kept.dirs.managed.clone().unwrap(),
+    ] {
+        let text = std::fs::read(&file).unwrap_or_default();
+        // The same words in another file are a change as well.
+        crate::util::write_atomic(&file, &text).unwrap();
+        assert!(kept.reader.changed(), "{}", file.display());
+        kept.reader.look(&[]);
+        assert!(!kept.reader.changed(), "{}", file.display());
+    }
+}

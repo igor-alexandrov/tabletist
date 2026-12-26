@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 use tabletist_access::wire::{self, Request, Response};
 
 use super::{Failed, Format, Outcome, exit};
+#[cfg(any(unix, windows))]
+use crate::service::Owned;
+
+/// Nothing serves programs on this system (`endpoint::AVAILABLE`).
+#[cfg(not(any(unix, windows)))]
+type Owned = String;
 
 /// The version of the report's shape: a field taken away or changed in
 /// meaning is a new one.
@@ -92,6 +98,10 @@ pub struct Report {
     /// Whether the administrator's policy allows it.
     pub policy_allows: bool,
     pub app: App,
+    /// Who serves programs: the background service, an open Tabletist, or
+    /// nobody. None where that could not be told.
+    #[serde(default)]
+    pub service: Option<Owned>,
     /// What the person can do, in order.
     pub actions: Vec<String>,
 }
@@ -141,6 +151,13 @@ pub async fn examine(places: &Places) -> Report {
     let policy_allows = crate::managed::Managed::load(places.managed.as_deref()).server_allowed();
     let app = app_of(super::ask(&places.endpoint, &Request::Status).await);
     let status = status(access_enabled, policy_allows, &app);
+    #[cfg(any(unix, windows))]
+    let service = crate::service::find(&places.endpoint)
+        .await
+        .ok()
+        .map(Owned::from);
+    #[cfg(not(any(unix, windows)))]
+    let service = None;
     let mut report = Report {
         schema_version: SCHEMA_VERSION,
         status,
@@ -154,6 +171,7 @@ pub async fn examine(places: &Places) -> Report {
         access_enabled,
         policy_allows,
         app,
+        service,
         actions: Vec::new(),
     };
     report.actions = actions(&report);
@@ -252,7 +270,18 @@ fn actions(report: &Report) -> Vec<String> {
             "Your administrator's policy turns programmatic access off: ask your administrator."
                 .to_owned(),
         ),
-        Status::NotRunning => actions.push("Open Tabletist, and keep it open.".to_owned()),
+        Status::NotRunning => {
+            #[cfg(any(unix, windows))]
+            if let Some(why) = paused(report) {
+                actions.push(why.said().to_owned());
+                return actions;
+            }
+            actions.push("Open Tabletist, and keep it open.".to_owned());
+            actions.push(
+                "Or, to serve programs with no window, run `tabletist service start` yourself."
+                    .to_owned(),
+            );
+        }
         Status::Incompatible => actions.push(
             "Run the tabletist program that came with the app that is running, or update \
              Tabletist and open it again."
@@ -280,6 +309,12 @@ fn actions(report: &Report) -> Vec<String> {
     actions
 }
 
+/// Why the background service serves nothing, where it runs and does not.
+#[cfg(any(unix, windows))]
+fn paused(report: &Report) -> Option<crate::control::Why> {
+    report.service.as_ref()?.service.as_ref()?.why
+}
+
 /// A report as text, for a person.
 pub fn text(report: &Report) -> String {
     let yes = |said: bool| if said { "yes" } else { "no" };
@@ -302,6 +337,10 @@ pub fn text(report: &Report) -> String {
         format!("policy allows   {}", yes(report.policy_allows)),
         format!("app reached     {}", yes(report.app.reached)),
     ];
+    #[cfg(any(unix, windows))]
+    if let Some(service) = &report.service {
+        lines.push(format!("served by       {}", service.state));
+    }
     if let Some(version) = &report.app.version {
         lines.push(format!("app version     {version}"));
     }
@@ -448,7 +487,12 @@ mod tests {
         std::fs::write(&places.settings, "[mcp]\nenabled = true\n").unwrap();
         let report = examine(&places).await;
         assert_eq!(report.status, Status::NotRunning);
-        assert_eq!(report.actions, ["Open Tabletist, and keep it open."]);
+        assert_eq!(report.actions[0], "Open Tabletist, and keep it open.");
+        // The other way is the person's to take, and nothing took it.
+        assert!(report.actions[1].contains("`tabletist service start` yourself"));
+        assert_eq!(report.actions.len(), 2);
+        assert_eq!(report.service.unwrap().state, "stopped");
+        assert!(!places.endpoint.exists());
 
         std::fs::write(
             places.managed.as_ref().unwrap(),
@@ -533,6 +577,7 @@ mod tests {
             revision: 2,
             access_enabled: Some(true),
             policy_allows: true,
+            service: None,
             app: App {
                 reached: true,
                 version: Some("0.12.0".into()),

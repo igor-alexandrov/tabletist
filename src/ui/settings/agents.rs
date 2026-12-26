@@ -14,6 +14,7 @@ use crate::style::Icon;
 use crate::typography::{Laid, Text, TextRole};
 use crate::ui::widgets::{self, ButtonSpec};
 
+use super::background::{self, Said};
 use super::cli_test::{self, Tone};
 use super::sheet::{After, Skin, asked, label_column, row};
 
@@ -38,6 +39,11 @@ const SWITCH_GAP: f32 = 16.0;
 pub(super) struct Server {
     pub(super) on: bool,
     pub(super) connected: usize,
+    /// Who serves programs, and what can be done about it.
+    pub(super) background: Said,
+    /// Whether that is not this window, and whether this one is attached.
+    pub(super) by_service: bool,
+    pub(super) attached: bool,
     pub(super) window: bool,
     /// The first connection open to programs, and whether it is open for
     /// its published queries alone.
@@ -65,6 +71,8 @@ pub(super) fn content(
         .auto_shrink([false, true])
         .show(ui, |ui| {
             status(ui, server, skin, actions);
+            heading(ui, msgid("Background service"), skin);
+            service(ui, &server.background, skin, actions);
             heading(ui, msgid("Command line"), skin);
             let example = server.example.as_ref();
             let example = (
@@ -237,7 +245,8 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
         actions.push(Action::ShowAgentsFromSettings(AgentsView::Activity));
     }
     let mut right = place.left() - 12.0;
-    if on {
+    // Beside a service this window does not know who is.
+    if on && (server.attached || !server.by_service) {
         let count = server.connected;
         let (said, color) = match count {
             0 => (
@@ -269,6 +278,71 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
             Rect::from_center_size(pos2(x + how.width() / 2.0, y), how.size()),
             how.galley.text(),
         );
+    }
+}
+
+/// The background service: how it is and what that means, with what can be
+/// done about it at the right.
+fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
+    let Skin {
+        look,
+        palette,
+        locale,
+        ..
+    } = *skin;
+    let labels: Vec<_> = said
+        .acts
+        .iter()
+        .map(|act| (*act, background::label(*act).say(locale)))
+        .collect();
+    let buttons: Vec<_> = labels
+        .iter()
+        .map(|(act, label)| {
+            let button = ButtonSpec::new(label);
+            let width = button.width(ui, look);
+            (*act, button, width)
+        })
+        .collect();
+    let taken: f32 = buttons.iter().map(|(_, _, width)| width + 8.0).sum();
+    let words = (ui.available_width() - 2.0 * PAD.x - 18.0 - taken - 4.0).max(0.0);
+    let state = skin.say(said.state);
+    let strong = Text::one(look, TextRole::UiBodyStrong, &state, palette.text)
+        .wrap(words)
+        .layout(ui.ctx());
+    let detail = skin.say(said.detail);
+    let detail = Text::one(look, TextRole::Secondary, &detail, palette.dim)
+        .wrap(words)
+        .layout(ui.ctx());
+    let text = strong.height() + 2.0 + detail.height();
+    let rect = boxed(ui, text.max(look.control_height) + 2.0 * PAD.y, true, skin);
+    let top = rect.center().y - text / 2.0;
+    let left = rect.left() + PAD.x;
+    let dot = match said.tone {
+        background::Tone::Quiet => palette.dim,
+        background::Tone::Good => palette.success,
+        background::Tone::Warning => palette.warning,
+    };
+    ui.painter()
+        .circle_filled(pos2(left + 4.0, top + strong.height() / 2.0), 4.0, dot);
+    paint(ui, &strong, pos2(left + 18.0, top));
+    let at = pos2(left + 18.0, top + strong.height() + 2.0);
+    detail.paint(ui.painter(), at);
+    // Said as it changes, without taking the reader from where it is.
+    widgets::announce_polite(
+        ui,
+        Rect::from_min_size(at, detail.size()),
+        detail.galley.text(),
+    );
+    let mut x = rect.right() - PAD.x - taken + 8.0;
+    for (act, button, width) in buttons {
+        let place = Rect::from_center_size(
+            pos2(x + width / 2.0, rect.center().y),
+            vec2(width, look.control_height),
+        );
+        if button.show_at(ui, place, look, palette).clicked() {
+            actions.push(Action::Service(act));
+        }
+        x += width + 8.0;
     }
 }
 

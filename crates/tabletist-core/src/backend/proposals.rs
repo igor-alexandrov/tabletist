@@ -365,6 +365,12 @@ pub enum NotApproved {
     Revoked,
     /// Too many writes are under way: it stays pending.
     Queue,
+    /// The background service could not check, at that moment, what the
+    /// person lets programs do: it stays pending, unless that ended it.
+    Unverified,
+    /// This window was not shown the review whole, so it has nothing to
+    /// approve.
+    NotShown,
 }
 
 impl Actor {
@@ -1372,4 +1378,4 @@ fn counts_of(operations: &[(crate::proposals::Operation, u64)]) -> Counts {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

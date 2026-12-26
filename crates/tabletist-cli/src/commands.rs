@@ -203,6 +203,27 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// Serve the connections you opened to programs with no window, until it
+    /// is stopped: Ctrl+C, or `tabletist service stop`.
+    #[command(after_help = help::SERVE_AFTER)]
+    Serve {
+        /// How to say that it is ready. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// Leave the terminal, and say one line to the start that launched it.
+        #[arg(long, hide = true)]
+        detached: bool,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
+    /// Start, look at or stop the background service, which serves the
+    /// connections you opened to programs with no window.
+    #[command(after_help = help::SERVICE_AFTER)]
+    Service {
+        #[command(subcommand)]
+        command: ServiceSub,
+    },
     /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
     #[command(after_help = help::DOCTOR_AFTER)]
     Doctor {
@@ -226,6 +247,49 @@ pub enum Sub {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// What `tabletist service` does.
+#[derive(Debug, Subcommand)]
+pub enum ServiceSub {
+    /// Start the background service, and wait until it serves. Nothing where it runs already.
+    Start {
+        /// How to write the answer. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
+    /// Say who serves programs: the background service, an open Tabletist, or nothing.
+    Status {
+        /// How to write the answer. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
+    /// Stop the background service, never an open Tabletist. Nothing where none runs.
+    Stop {
+        /// How to write the answer. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
+}
+
+impl ServiceSub {
+    /// Its `--format` and its `--endpoint`.
+    pub fn given(&self) -> (Option<ReportFormat>, Option<&std::path::Path>) {
+        match self {
+            Self::Start { format, endpoint }
+            | Self::Status { format, endpoint }
+            | Self::Stop { format, endpoint } => (*format, endpoint.as_deref()),
+        }
+    }
 }
 
 /// `search --type`.

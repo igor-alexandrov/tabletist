@@ -966,7 +966,7 @@ fn restart_when_done_becomes_dont_restart_and_show_them_shows_the_work() {
     with_an_unsaved_edit(&mut harness);
     let (tab, id) = {
         let work = harness.app.work_in_progress();
-        (work[0].tab, work[0].tab_id().unwrap())
+        (work[0].tab.unwrap(), work[0].tab_id().unwrap())
     };
     // Another window in front, on its picker.
     harness.app.apply(Action::ShowConnections);
@@ -1077,7 +1077,7 @@ fn u_downloads_then_restarts_in_the_terminal_look() {
     ));
     // The edit goes: the restart does.
     let work = harness.app.work_in_progress();
-    let (tab, id) = (work[0].tab, work[0].tab_id().unwrap());
+    let (tab, id) = (work[0].tab.unwrap(), work[0].tab_id().unwrap());
     harness.app.apply(Action::DiscardEdits { tab, id });
     harness.settle();
     let handed = harness
@@ -1305,7 +1305,7 @@ fn a_work_list_that_empties_shows_ready_again() {
     harness.app.apply(Action::RestartToUpdate);
     assert!(harness.has("Restart now would interrupt:"));
     let work = harness.app.work_in_progress();
-    let (tab, id) = (work[0].tab, work[0].tab_id().unwrap());
+    let (tab, id) = (work[0].tab.unwrap(), work[0].tab_id().unwrap());
     harness.app.apply(Action::DiscardEdits { tab, id });
     harness.settle();
     assert!(!harness.has("Restart now would interrupt:"));

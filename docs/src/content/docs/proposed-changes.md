@@ -182,9 +182,10 @@ approves: Space presses the control you moved the keyboard to. **Reject**
 is beside them.
 
 **Show the changes programs proposed**:look[ (Cmd+Option+Shift+P on macOS, Ctrl+Alt+Shift+P on Windows and Linux, `:proposals` or `p` in the Agents tab in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+P])]{mac win linux}:look[ (`:proposals`, or `p` in the Agents tab)]{omarchy}
-opens the list. In a review, Space presses the box, **Approve and save**
-or **Reject**, whichever has the keyboard, and Esc closes the
-confirmation of what programs may propose.
+opens the list. In the Omarchy look the Agents tab names the key at its
+foot while a change waits, also with no agent connected. In a review, Space
+presses the box, **Approve and save** or **Reject**, whichever has the
+keyboard, and Esc closes the confirmation of what programs may propose.
 
 ## What approving does
 
@@ -252,7 +253,10 @@ A stale proposal offers no way to overwrite what changed: the program
 reads the rows again and proposes anew if you still want it.
 
 Tabletist keeps proposals in memory only. A finished one is kept for an
-hour, at most 500 of them. After Tabletist restarts it knows none:
+hour, at most 500 of them. Where the
+[background service](/command-line/#the-background-service) runs, it holds
+them, also with every window closed, until it is stopped: open Tabletist to
+review them. After Tabletist, or the service, restarts it knows none:
 `tabletist proposal` answers `unknown_proposal`, nothing waits, and
 nothing is sent again. A program is told of a proposal only while the
 connection is as it was when the proposal was made, and its table can

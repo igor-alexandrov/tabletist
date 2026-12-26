@@ -18,6 +18,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::value_tags::terminal_slots;
 use crate::ui::widgets::{self, ButtonSpec};
 
+use super::background::Tone;
 use super::{Said, choices, file_pane, sample_timestamp, terminal_label, terminal_name};
 
 /// The header's and the footer's heights, each without its rule.
@@ -932,6 +933,29 @@ fn agent_rows(
                 let (value, hint) = test_text(ui, test, skin);
                 (msgid("Test command line"), value, hint)
             }
+            4 => {
+                let said = &server.background;
+                let color = match said.tone {
+                    Tone::Quiet => skin.palette.dim,
+                    Tone::Good => skin.palette.success,
+                    Tone::Warning => skin.palette.warning,
+                };
+                let state = look.label(&skin.say(said.state));
+                let value = Text::one(look, TextRole::OBody, &format!("● {state}"), color);
+                let hint = service_hint(ui, said.act(false), skin);
+                (msgid("Background service"), value, hint)
+            }
+            5 => {
+                let state = match (server.attached, server.by_service) {
+                    (true, _) => msgid("attached"),
+                    (false, true) => msgid("unattached"),
+                    (false, false) => msgid("serves programs itself"),
+                };
+                let text = skin.say(state);
+                let value = Text::one(look, TextRole::OBody, &text, skin.palette.text);
+                let hint = service_hint(ui, server.background.act(true), skin);
+                (msgid("This window"), value, hint)
+            }
             _ => {
                 let (value, hint) = legacy_text(ui, skin);
                 (msgid("MCP (deprecated)"), value, hint)
@@ -941,7 +965,7 @@ fn agent_rows(
     // Their labels and values with the options': all of the pane's columns
     // line up.
     let mut widest = widths(ui, &OptionId::AGENTS, settings, skin);
-    for which in 0..4 {
+    for which in 0..6 {
         let (name, value, hint) = text_of(ui, which);
         let label = role.width(ui.ctx(), look.faces, &format!("▌{}", skin.say(name)));
         widest.0 = widest.0.max(label);
@@ -1019,8 +1043,40 @@ fn agent_rows(
         actions,
     );
 
+    heading(ui, msgid("Background service"), 12.0, skin);
+    text(ui, 7, 4, actions);
+    text(ui, 8, 5, actions);
+    let detail = look.label(&skin.say(server.background.detail));
+    let detail = Text::one(look, role, &detail, skin.palette.dim)
+        .wrap(room)
+        .layout(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), detail.height()),
+        egui::Sense::hover(),
+    );
+    detail.paint(ui.painter(), pos2(rect.left() + ROW_SIDE, rect.top()));
+    widgets::announce_polite(ui, rect, detail.galley.text());
+
     ui.add_space(14.0);
     note(ui, skin);
+}
+
+/// The hint of a row of the service: the key and what it does, or nothing
+/// where nothing can be done.
+fn service_hint(ui: &Ui, act: Option<crate::model::ServiceAct>, skin: &Skin) -> Text {
+    let Skin { look, palette, .. } = *skin;
+    let role = TextRole::OBody;
+    let Some(act) = act else {
+        return Text::one(look, role, "", palette.dim);
+    };
+    let what = look.label(&skin.say(super::background::label(act)));
+    Text::new(look)
+        .add(
+            role,
+            &key(ui, look, Command::SettingsOpenRow),
+            palette.accent,
+        )
+        .add(role, &format!(" {what}"), palette.dim)
 }
 
 /// The test row's value and hint: what Test command line found, and the
@@ -2186,6 +2242,13 @@ fn footer(
                 SettingsRow::Option(OptionId::LogDays) => (msgid("show log"), msgid("Show log")),
                 SettingsRow::AgentsTest => (msgid("test"), msgid("Test command line")),
                 SettingsRow::AgentsLegacy => (msgid("open guide"), msgid("Migration guide")),
+                SettingsRow::Service => {
+                    (msgid("start or stop"), msgid("Start or stop the service"))
+                }
+                SettingsRow::ServiceWindow => (
+                    msgid("serve or attach"),
+                    msgid("Serve from this window or attach one"),
+                ),
                 _ => (msgid("show agents tab"), msgid("Show Agents tab")),
             };
             guide = row == SettingsRow::AgentsLegacy;

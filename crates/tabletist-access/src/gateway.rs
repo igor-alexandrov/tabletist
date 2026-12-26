@@ -68,6 +68,16 @@ impl From<tabletist_db::Error> for Failure {
 pub trait Gateway: Send + Sync + 'static {
     type Session: Session;
 
+    /// Whether a call that has just come may go on: `false` refuses it, as
+    /// one that came as the service stopped. Asked once for each call,
+    /// before anything of the gateway is read for it, on a session that has
+    /// been open for long too. A gateway whose policy somebody else keeps
+    /// current has nothing to look at here; one that has to look again at
+    /// what the person approved does it here, bounded in time.
+    fn admit(&self) -> impl Future<Output = bool> + Send {
+        std::future::ready(true)
+    }
+
     /// The connections agents may use, as they are now.
     fn connections(&self) -> Vec<Listed>;
 

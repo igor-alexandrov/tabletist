@@ -53,7 +53,10 @@ temporary SQLite database and leaves your saved connections alone.
   read them with the command line: `tabletist search Bookshop customer`,
   `tabletist describe Bookshop orders`,
   `tabletist query Bookshop --stdin --format json`,
-  through the running app and with its read-only limits. See the
+  through the running app and with its read-only limits. To serve them
+  with every window closed, start the
+  [background service](https://tabletist.com/command-line/#the-background-service)
+  yourself. See the
   [command line](https://tabletist.com/command-line/), and the
   [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP
   server, `tabletist mcp`, is deprecated and keeps working: see the

@@ -79,6 +79,7 @@ static NONE_SHOWN: crate::model::ProposalsShown = crate::model::ProposalsShown {
     changed: None,
     status: None,
     not_taken: None,
+    sending: false,
 };
 
 /// What the Agents tab asks of the app, answered by its caller.
@@ -106,6 +107,46 @@ pub struct Asked {
         tabletist_access::proposals::ProposalId,
         std::sync::Arc<crate::proposals::review::Review>,
     >,
+    /// Who serves programs, where that is not told here: the service this
+    /// window is not attached to, one that is paused, or nobody.
+    pub(crate) beside: Option<super::settings::background::Said>,
+}
+
+/// The line under the header that says who serves programs and what can be
+/// done about it, where the tab under it does not show them.
+fn unattached(
+    ui: &mut egui::Ui,
+    tab: ConnTabId,
+    said: &super::settings::background::Said,
+    (look, palette, locale): (&crate::theme::Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) {
+    egui::Panel::top(Id::unique(("agents-service", tab.0)))
+        .resizable(false)
+        .show_separator_line(true)
+        .frame(
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::symmetric(16, 8)),
+        )
+        .show(ui, |ui| {
+            let words = crate::i18n::fill(
+                &gettext(locale, "Background service: {state}. {detail}."),
+                &[
+                    ("{state}", &said.state.say(locale)),
+                    ("{detail}", &said.detail.say(locale)),
+                ],
+            );
+            ui.horizontal_wrapped(|ui| {
+                widgets::label(ui, widgets::body(look), &words, palette.warning, look);
+                for act in &said.acts {
+                    let label = super::settings::background::label(*act).say(locale);
+                    if widgets::button(ui, &label, look).clicked() {
+                        actions.push(Action::Service(*act));
+                    }
+                }
+            });
+        });
 }
 
 /// Draws the Agents tab of the workspace `tab`, and returns what it asks
@@ -136,6 +177,7 @@ pub fn show(
         log_days,
         proposals,
         reviews,
+        beside,
     } = asked;
     let conn = workspace.conn_id.clone();
     // As the saved connection is, which the agent's session is opened as:
@@ -324,6 +366,9 @@ pub fn show(
             (&here, &show_key),
             (&look, &palette, locale),
         );
+    }
+    if let Some(said) = &beside {
+        unattached(ui, tab, said, (&look, &palette, locale), &mut actions);
     }
     egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.window))

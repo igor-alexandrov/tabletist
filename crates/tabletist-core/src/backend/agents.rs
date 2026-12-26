@@ -27,12 +27,20 @@ use super::{Outbox, lock};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
 use crate::model::SecretKind;
+#[cfg(any(unix, windows))]
+use crate::ownership::Owner;
 use crate::secrets::{Keyring, password_account, ssh_account};
 
 #[cfg(any(unix, windows))]
-mod listen;
+pub mod beside;
+#[cfg(any(unix, windows))]
+pub(crate) mod gate;
+#[cfg(any(unix, windows))]
+pub(crate) mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+#[cfg(any(unix, windows))]
+pub(crate) mod serving;
 pub mod test_cli;
 
 pub use test_cli::CliTested;
@@ -404,6 +412,9 @@ pub enum AgentsCommand {
         on: bool,
         asked: u64,
     },
+    /// About the background service, where one runs or is to.
+    #[cfg(any(unix, windows))]
+    Service(beside::ServiceCommand),
 }
 
 /// What the backend tells of the server.
@@ -449,6 +460,27 @@ pub enum AgentsEvent {
         id: tabletist_access::proposals::ProposalId,
         answer: Answered,
     },
+    /// Who serves programs now, where it is not this window or no longer
+    /// another.
+    Service(crate::supervision::Supervision),
+    /// Everything the background service says, as it is now: what was
+    /// known before is replaced. The calls are those not told yet, the
+    /// oldest first, each with whether this window keeps it in the history.
+    Snapshot {
+        sessions: Vec<tabletist_access::SessionInfo>,
+        proposals: Vec<crate::proposals::review::Card>,
+        calls: Vec<(tabletist_access::Call, bool)>,
+    },
+    /// The link to the background service ended: its sessions are known no
+    /// more, nor what waits there, and a write it had begun may have been
+    /// saved or not.
+    LinkOver,
+    /// Another window tells the person of this, and keeps it in the
+    /// history: it is shown here and no more.
+    Quiet(Box<AgentsEvent>),
+    /// The person is told of this once.
+    #[cfg(any(unix, windows))]
+    ServiceSaid(beside::ServiceSaid),
 }
 
 /// What the person's answer to a proposal came to.
@@ -459,6 +491,10 @@ pub enum Answered {
     Rejected,
     /// Not taken, and why.
     NotTaken(super::proposals::NotApproved),
+    /// An approval was sent to the background service, and the link ended
+    /// before its answer: the change may have been written. It is not sent
+    /// again.
+    Unknown,
 }
 
 /// How many calls a page of the log holds.
@@ -478,6 +514,18 @@ const RETENTION_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// keyring and an SSH tunnel's among it. Each password command it runs has
 /// its own time on top ([`open_time`]).
 const CONNECT_TIME: Duration = Duration::from_secs(20);
+
+/// Where what the server says goes: the window's events, or, in a service
+/// with no window, whoever is attached to it. Never waits.
+pub(crate) trait Tell: Clone + Send + Sync + 'static {
+    fn tell(&self, event: AgentsEvent);
+}
+
+impl Tell for Outbox {
+    fn tell(&self, event: AgentsEvent) {
+        self.emit(super::Event::Agents(event));
+    }
+}
 
 /// The server in the backend, while it runs.
 pub(super) struct Running {
@@ -506,9 +554,18 @@ pub(super) struct Agents {
     log_days: Arc<AtomicU32>,
     /// Tells the app of proposals as they change, from the first command.
     proposals_told: Option<tokio::task::JoinHandle<()>>,
+    /// Whether another serves programs, and the way to it.
+    #[cfg(any(unix, windows))]
+    beside: beside::Beside,
 }
 
 impl Agents {
+    /// Takes the window's place beside a service, on the runtime.
+    #[cfg(any(unix, windows))]
+    pub fn begin(&mut self, beginning: beside::Beginning, outbox: &impl Tell) {
+        self.beside.begin(beginning, outbox);
+    }
+
     pub fn new(keyring: Keyring) -> Self {
         Self {
             gateway: AppGateway::new(keyring),
@@ -517,10 +574,16 @@ impl Agents {
             starting: Arc::default(),
             log_days: Arc::default(),
             proposals_told: None,
+            #[cfg(any(unix, windows))]
+            beside: beside::Beside::default(),
         }
     }
 
-    pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
+    pub fn handle(&mut self, command: AgentsCommand, outbox: &impl Tell) {
+        #[cfg(any(unix, windows))]
+        let Some(command) = self.beside.handle(command, outbox) else {
+            return;
+        };
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
             // The worker made the actor off the runtime: its expiry keeps
@@ -529,32 +592,25 @@ impl Agents {
             self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
         }
         match command {
+            #[cfg(any(unix, windows))]
+            AgentsCommand::Service(_) => {}
             AgentsCommand::ReviewProposal(id) => {
                 let review = self.gateway.proposals().review_of(&id).map(Box::new);
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalReview {
-                    id,
-                    review,
-                }));
+                outbox.tell(AgentsEvent::ProposalReview { id, review });
             }
             AgentsCommand::ApproveProposal { id, digest } => {
                 let answer = match self.gateway.approve_proposal(&id, &digest) {
                     Ok(()) => Answered::Approved,
                     Err(why) => Answered::NotTaken(why),
                 };
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
-                    id,
-                    answer,
-                }));
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
             AgentsCommand::RejectProposal { id, digest } => {
                 let answer = match self.gateway.proposals().reject(&id, &digest) {
                     Ok(()) => Answered::Rejected,
                     Err(why) => Answered::NotTaken(why),
                 };
-                outbox.emit(super::Event::Agents(AgentsEvent::ProposalAnswered {
-                    id,
-                    answer,
-                }));
+                outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
             AgentsCommand::Policy {
                 connections,
@@ -577,7 +633,7 @@ impl Agents {
                 let outbox = outbox.clone();
                 tokio::spawn(async move {
                     let page = read_log(log, filter, before).await;
-                    outbox.emit(super::Event::Agents(AgentsEvent::LogRead { asked, page }));
+                    outbox.tell(AgentsEvent::LogRead { asked, page });
                 });
             }
             AgentsCommand::Notify { summary, body } => {
@@ -601,10 +657,7 @@ impl Agents {
                         Ok(program) => test_cli::test(program, endpoint, on).await,
                         Err(_) => CliTested::NotFound,
                     };
-                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested {
-                        tested,
-                        asked,
-                    }));
+                    outbox.tell(AgentsEvent::CliTested { tested, asked });
                 });
             }
             AgentsCommand::StopSession(id) => {
@@ -659,7 +712,7 @@ impl Agents {
                             "the access service did not start: another Tabletist serves programmatic access"
                         );
                         let said = crate::endpoint::ANOTHER_SERVES.to_owned();
-                        outbox.emit(super::Event::Agents(AgentsEvent::Failed(said)));
+                        outbox.tell(AgentsEvent::Failed(said));
                         return;
                     }
                     let opened = tokio::task::spawn_blocking(move || Log::open(&log)).await;
@@ -681,7 +734,7 @@ impl Agents {
                                 let said = format!(
                                     "the log of agents' calls could not be opened: {error}"
                                 );
-                                outbox.emit(super::Event::Agents(AgentsEvent::Failed(said)));
+                                outbox.tell(AgentsEvent::Failed(said));
                             }
                             return;
                         }
@@ -710,7 +763,7 @@ impl Agents {
                     }
                     // Its lock is taken off the runtime, nothing held: one
                     // let go a moment ago may be held for a moment still
-                    // by a process being started (`listen::LOCK_GRACE`).
+                    // by a process being started (`crate::ownership::LOCK_GRACE`).
                     let dir = endpoint.clone();
                     let locked = tokio::task::spawn_blocking(move || locking(dir.as_deref()))
                         .await
@@ -727,7 +780,7 @@ impl Agents {
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
                             server.stop();
-                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            outbox.tell(AgentsEvent::Failed(error));
                             return;
                         }
                     };
@@ -740,7 +793,7 @@ impl Agents {
                         Err(error) => {
                             log::error!("the access service did not start: {error}");
                             server.stop();
-                            outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
+                            outbox.tell(AgentsEvent::Failed(error));
                             return;
                         }
                     };
@@ -762,9 +815,9 @@ impl Agents {
                     log::info!("the access service started");
                     // Said under the lock a stop takes, so that no Stopped
                     // is said before it.
-                    outbox.emit(super::Event::Agents(AgentsEvent::Started {
+                    outbox.tell(AgentsEvent::Started {
                         kept_aside: opened.kept_aside,
-                    }));
+                    });
                 });
             }
             AgentsCommand::Stop => {
@@ -779,7 +832,7 @@ impl Agents {
                 }
                 self.gateway.close_all();
                 log::info!("the access service stopped");
-                outbox.emit(super::Event::Agents(AgentsEvent::Stopped));
+                outbox.tell(AgentsEvent::Stopped);
             }
         }
     }
@@ -802,21 +855,23 @@ impl Running {
 #[cfg(any(unix, windows))]
 fn listening(
     endpoint: Option<&std::path::Path>,
-    locked: Option<std::fs::File>,
+    owner: Option<Owner>,
     server: &tabletist_access::Service<AppGateway>,
 ) -> Result<Option<listen::Listening>, String> {
-    match (endpoint, locked) {
-        (Some(dir), Some(locked)) => listen::listen_locked(dir, locked, server.clone()).map(Some),
+    match (endpoint, owner) {
+        // Kept by what listens alone: an embedded server owns the
+        // directory while it listens, and another may once it stops.
+        (Some(_), Some(owner)) => listen::listen_owned(Arc::new(owner), server.clone()).map(Some),
         (None, None) => Ok(None),
         (Some(_), None) | (None, Some(_)) => Err("the folder's lock was not taken".to_owned()),
     }
 }
 
-/// The lock of `endpoint`, where there is one. Blocks: see
-/// [`listen::lock_dir`].
+/// The owner of `endpoint`, where there is one. Blocks: see
+/// [`Owner::take`].
 #[cfg(any(unix, windows))]
-fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<std::fs::File>, String> {
-    endpoint.map(listen::lock_dir).transpose()
+fn locking(endpoint: Option<&std::path::Path>) -> Result<Option<Owner>, String> {
+    endpoint.map(Owner::take).transpose()
 }
 
 /// Nothing to lock here (`endpoint::AVAILABLE`).
@@ -828,7 +883,7 @@ fn locking(_endpoint: Option<&std::path::Path>) -> Result<(), String> {
 /// Whether another Tabletist serves agents in `dir`.
 #[cfg(any(unix, windows))]
 fn served_by_another(dir: &std::path::Path) -> bool {
-    listen::served_by_another(dir)
+    Owner::is_another(dir)
 }
 
 /// Nothing serves agents here (`endpoint::AVAILABLE`).
@@ -865,7 +920,7 @@ fn proposes(agentable: &Agentable) -> bool {
 
 /// Tells the app of every proposal kept, now and after each step of any
 /// one's life, for as long as the backend runs.
-async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
+pub(crate) async fn tell_proposals(actor: super::proposals::Actor, outbox: impl Tell) {
     let mut changes = actor.changes();
     // None at the start is what the app knows already: nothing is said
     // until there is something, and from then on each change.
@@ -875,7 +930,7 @@ async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
         let cards = actor.cards();
         if told || !cards.is_empty() {
             told = true;
-            outbox.emit(super::Event::Agents(AgentsEvent::Proposals(cards)));
+            outbox.tell(AgentsEvent::Proposals(cards));
         }
         if changes.changed().await.is_err() {
             return;
@@ -888,12 +943,12 @@ async fn tell_proposals(actor: super::proposals::Actor, outbox: Outbox) {
 async fn sessions(
     server: tabletist_access::Service<AppGateway>,
     mut changes: tokio::sync::watch::Receiver<()>,
-    outbox: Outbox,
+    outbox: impl Tell,
 ) {
     loop {
         changes.mark_unchanged();
         let open = server.open_sessions();
-        outbox.emit(super::Event::Agents(AgentsEvent::Sessions(open)));
+        outbox.tell(AgentsEvent::Sessions(open));
         if changes.changed().await.is_err() {
             return;
         }
@@ -902,7 +957,7 @@ async fn sessions(
 
 /// A page of the log at `log`, opened to read: nothing is made or set
 /// aside. No log yet is an empty one.
-async fn read_log(
+pub(crate) async fn read_log(
     log: PathBuf,
     filter: tabletist_access::LogFilter,
     before: Option<i64>,
@@ -1099,12 +1154,12 @@ pub(crate) fn exported(calls: &[tabletist_access::Logged], format: LogFormat) ->
 /// that falls behind misses the oldest: the log has them all.
 async fn called(
     mut calls: tokio::sync::broadcast::Receiver<tabletist_access::Call>,
-    outbox: Outbox,
+    outbox: impl Tell,
 ) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match calls.recv().await {
-            Ok(call) => outbox.emit(super::Event::Agents(AgentsEvent::Called(call))),
+            Ok(call) => outbox.tell(AgentsEvent::Called(call)),
             Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return,
         }
@@ -1166,6 +1221,9 @@ struct Inner {
     checked: Mutex<HashMap<String, (Checked, bool)>>,
     /// Every proposed change, and its writes.
     proposals: super::proposals::Actor,
+    /// What each call passes first, in a service with no window.
+    #[cfg(any(unix, windows))]
+    gate: std::sync::OnceLock<gate::Gate>,
 }
 
 use tabletist_runtime::checked::Checked;
@@ -1270,8 +1328,16 @@ impl AppGateway {
                 holding: Mutex::default(),
                 checked: Mutex::default(),
                 proposals: super::proposals::Actor::default(),
+                #[cfg(any(unix, windows))]
+                gate: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// Every call passes `gate` from now on, for good.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn set_gate(&self, gate: gate::Gate) {
+        let _ = self.inner.gate.set(gate);
     }
 
     /// The proposals actor.
@@ -1290,14 +1356,42 @@ impl AppGateway {
     ) -> Result<(), super::proposals::NotApproved> {
         let keyring = self.inner.keyring.clone();
         let host_keys = lock(&self.inner.policy).host_keys.clone();
+        let gateway = self.clone();
         let open: super::proposals::Opener = Box::new(move |agentable: Agentable| {
             Box::pin(async move {
+                // It may have waited for its turn: in a service with no
+                // window, what the person lets programs do is checked again
+                // before anything can be written.
+                if !gateway.admit().await {
+                    return None;
+                }
                 open_for_proposal(&keyring, &agentable, &host_keys, Access::Writable)
                     .await
                     .ok()
             })
         });
         self.inner.proposals.approve(id, digest, open)
+    }
+
+    /// [`Self::approve_proposal`] for a window of the background service:
+    /// first a check of what the person approved that begins now, and asks
+    /// nobody anything.
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn approve_checked(
+        &self,
+        id: &tabletist_access::proposals::ProposalId,
+        digest: &str,
+    ) -> Result<(), super::proposals::NotApproved> {
+        use super::proposals::NotApproved;
+        if !self.admit().await {
+            // What the check found may have ended it, which says more.
+            return Err(match self.inner.proposals.status_now(id) {
+                Some(tabletist_access::proposals::Status::Revoked) => NotApproved::Revoked,
+                Some(tabletist_access::proposals::Status::Expired) => NotApproved::Expired,
+                _ => NotApproved::Unverified,
+            });
+        }
+        self.approve_proposal(id, digest)
     }
 
     /// `offered` with each operation whose statement does not pass its
@@ -1439,6 +1533,15 @@ fn listed_of(agentable: &Agentable) -> Option<Listed> {
 
 impl Gateway for AppGateway {
     type Session = AppSession;
+
+    #[cfg(any(unix, windows))]
+    async fn admit(&self) -> bool {
+        match self.inner.gate.get() {
+            Some(gate) => gate.passes().await,
+            // The window keeps the policy current.
+            None => true,
+        }
+    }
 
     fn connections(&self) -> Vec<Listed> {
         lock(&self.inner.policy)
@@ -3225,7 +3328,7 @@ mod tests {
         drop(held);
         assert!(!at.join(crate::endpoint::KEY).exists());
         assert!(!at.join(crate::endpoint::SOCKET).exists());
-        assert!(!listen::served_by_another(&at));
+        assert!(!served_by_another(&at));
     }
 
     /// The worker's next word of the server, by `handle`'s own outbox:

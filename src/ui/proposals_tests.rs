@@ -324,6 +324,63 @@ fn a_proposal_that_arrives_while_the_editor_types_leaves_it_the_keyboard() {
     }
 }
 
+/// A program that proposed something has left again by the time the person
+/// comes: the tab opens on nobody connected. The terminal look has no
+/// switch between the views to say where the proposal is, so its keys do.
+#[test]
+fn the_terminal_names_the_key_of_the_proposals_that_wait_for_nobody_connected() {
+    let (mut harness, tab) = super::agents_tests::connected(Look::omarchy());
+    harness.app.settings.mcp_enabled = true;
+    super::agents_tests::allow(&mut harness, tab, crate::connections::AgentAccess::Read);
+    let id = ProposalId::new();
+    let waits = card(&harness, tab, &id, Status::Pending);
+    told(&mut harness, vec![waits]);
+    harness.app.apply(Action::ShowAgents(tab));
+    harness.settle();
+    assert_eq!(
+        harness.app.agents_here(tab),
+        Some(crate::model::AgentsHere::NoneConnected)
+    );
+    // Each key with its word, as the line paints a hint.
+    let key = |command| crate::ui::keys::written(&harness.ctx, &Look::omarchy(), command);
+    // The tab's own key, not the prompt's words.
+    let own = harness.app.keymap.key_in(
+        crate::keymap::Layout::of(&Look::omarchy()),
+        crate::keymap::Command::ShowProposals,
+        crate::keymap::Scope::Agents,
+    );
+    let proposals = format!("{} proposals", &*own);
+    let copy = format!("{} copy", &*key(crate::keymap::Command::CopyAgentCommand));
+    let first = harness.painted_rect(&proposals).expect("its key hint");
+    let next = harness.painted_rect(&copy).expect("the next hint");
+    assert!(first.right() < next.left(), "what waits comes first");
+    // Nor is it left out of the log.
+    let view = AgentsView::Log;
+    harness.app.apply(Action::ShowAgentsView { tab, view });
+    harness.settle();
+    assert!(harness.painted_rect(&proposals).is_some());
+    // The key it names opens them, and is named no more.
+    super::tests::type_key(&mut harness, Key::P, "p");
+    harness.settle();
+    let tree = harness.settle();
+    assert!(
+        labels(&tree)
+            .iter()
+            .any(|said| said.contains("Update 2 rows")),
+        "{:?}",
+        labels(&tree)
+    );
+    assert!(harness.painted_rect(&proposals).is_none());
+    // With none waiting there is nothing to go to.
+    let view = AgentsView::Activity;
+    harness.app.apply(Action::ShowAgentsView { tab, view });
+    let gone = card(&harness, tab, &id, Status::Expired);
+    told(&mut harness, vec![gone]);
+    harness.settle();
+    assert!(harness.painted_rect(&proposals).is_none());
+    assert!(harness.painted_rect(&copy).is_some());
+}
+
 #[test]
 fn the_review_shows_where_who_why_the_rows_and_what_will_run() {
     for look in looks() {
@@ -1311,5 +1368,246 @@ fn names_are_shown_as_they_are_never_filled_nor_passed_for_others() {
         let said = labels(&harness.settle()).join("\n");
         assert!(said.contains(lookalike), "{name}: the inbox: {said}");
         assert!(!said.contains('\u{0430}'), "{name}");
+    }
+}
+
+fn told_of_service(harness: &mut Harness, event: AgentsEvent) {
+    harness.app.apply(Action::Backend(Event::Agents(event)));
+    harness.settle();
+}
+
+fn serving() -> crate::supervision::Supervision {
+    use crate::supervision::{State, Status, Supervision};
+    Supervision::Attached(Box::new(Status {
+        instance: "one".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        protocol: 1,
+        state: State::Serving,
+        why: None,
+        started_at: 1,
+        sessions: 0,
+        calls: 0,
+        proposals_pending: 1,
+        proposals_executing: 0,
+        desktops: 1,
+        review_available: true,
+        review_why: None,
+        withdrawal_unsaved: false,
+    }))
+}
+
+/// [`reviewing`], in a window attached to a background service.
+fn reviewing_there(look: Look) -> (Harness, ConnTabId, ProposalId) {
+    let (mut harness, tab, _) = inbox(look);
+    told_of_service(&mut harness, AgentsEvent::Service(serving()));
+    let id = ProposalId::new();
+    let card = card(&harness, tab, &id, Status::Pending);
+    told(&mut harness, vec![card.clone()]);
+    harness.app.apply(Action::OpenProposal {
+        tab,
+        id: Some(id.clone()),
+    });
+    told_of_service(
+        &mut harness,
+        AgentsEvent::ProposalReview {
+            id: id.clone(),
+            review: Some(Box::new(review(&card))),
+        },
+    );
+    (harness, tab, id)
+}
+
+fn approve_there(harness: &mut Harness, tab: ConnTabId) {
+    click_box(harness);
+    wait_a_moment(harness, tab);
+    let at = approve_rect(harness).center();
+    click_at(harness, at);
+}
+
+fn says(harness: &mut Harness, words: &str) -> bool {
+    let tree = harness.settle();
+    labels(&tree).join("\n").contains(words)
+}
+
+/// The history has the approvals the backend took, and those alone.
+fn recorded(harness: &Harness) -> usize {
+    let sent = harness.app.backend.sent.iter();
+    sent.filter(|command| match command {
+        Command::History(crate::backend::HistoryCommand::Append { entry, .. }) => {
+            entry.detail.starts_with("Approved a proposed change")
+        }
+        _ => false,
+    })
+    .count()
+}
+
+/// The service's proposal, reviewed and approved as this window's own: sent
+/// once, said to be on its way, and in the history once it is taken.
+#[test]
+fn a_services_proposal_is_approved_once_and_recorded_when_it_is_taken() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, id) = reviewing_there(look);
+        assert!(harness.app.notice.is_none(), "{name}");
+        approve_there(&mut harness, tab);
+        assert_eq!(approvals(&harness), 1, "{name}");
+        assert!(
+            says(
+                &mut harness,
+                "Approved here. Checking that it is still allowed"
+            ),
+            "{name}"
+        );
+        assert!(!says(&mut harness, "Approve and save"), "{name}");
+        assert_eq!(recorded(&harness), 0, "{name}");
+        // Opened again, it is still on its way: no second approval.
+        harness.app.apply(Action::OpenProposal { tab, id: None });
+        harness.app.apply(Action::OpenProposal {
+            tab,
+            id: Some(id.clone()),
+        });
+        assert!(!says(&mut harness, "Approve and save"), "{name}");
+        // Nor by the actions themselves, whatever draws them.
+        let digest = DIGEST.to_owned();
+        harness.app.apply(Action::CheckProposal {
+            tab,
+            id: id.clone(),
+            digest: digest.clone(),
+            checked: true,
+        });
+        wait_a_moment(&mut harness, tab);
+        assert!(ticked(&harness, tab), "{name}");
+        harness.app.apply(Action::ApproveProposal {
+            tab,
+            id: id.clone(),
+            digest,
+        });
+        assert_eq!(approvals(&harness), 1, "{name}");
+        for _ in 0..2 {
+            let id = id.clone();
+            let answer = Answered::Approved;
+            told_of_service(&mut harness, AgentsEvent::ProposalAnswered { id, answer });
+        }
+        assert_eq!((approvals(&harness), recorded(&harness)), (1, 1), "{name}");
+    }
+}
+
+/// Not taken, and why: it can be answered again where it still waits.
+#[test]
+fn an_approval_the_service_could_not_check_can_be_given_again() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, id) = reviewing_there(look);
+        approve_there(&mut harness, tab);
+        told_of_service(
+            &mut harness,
+            AgentsEvent::ProposalAnswered {
+                id: id.clone(),
+                answer: Answered::NotTaken(NotApproved::Unverified),
+            },
+        );
+        assert!(
+            says(&mut harness, "could not check what programs may do"),
+            "{name}"
+        );
+        assert!(!ticked(&harness, tab), "{name}");
+        approve_there(&mut harness, tab);
+        assert_eq!((approvals(&harness), recorded(&harness)), (2, 0), "{name}");
+        // Rejected, too: said to the service, and nothing is recorded.
+        let (mut harness, ..) = reviewing_there(harness.app.look);
+        harness.click_as("Reject", Role::Button);
+        assert_eq!(
+            (approvals(&harness), rejections(&harness)),
+            (0, 1),
+            "{name}"
+        );
+    }
+}
+
+/// The link is lost with an approval on its way: the window does not say
+/// that nothing was written, and offers no second try.
+#[test]
+fn a_lost_link_leaves_an_approval_unknown_and_the_rest_unanswered() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, id) = reviewing_there(look);
+        let mut cards = harness.app.agents.proposals.clone();
+        for status in [Status::Pending, Status::Committing, Status::Committed] {
+            cards.push(card(&harness, tab, &ProposalId::new(), status));
+        }
+        told(&mut harness, cards);
+        approve_there(&mut harness, tab);
+        told_of_service(
+            &mut harness,
+            AgentsEvent::ProposalAnswered {
+                id: id.clone(),
+                answer: Answered::Unknown,
+            },
+        );
+        told_of_service(&mut harness, AgentsEvent::LinkOver);
+        told_of_service(
+            &mut harness,
+            AgentsEvent::Service(crate::supervision::Supervision::Gone),
+        );
+        let statuses: Vec<_> = harness
+            .app
+            .agents
+            .proposals
+            .iter()
+            .map(|card| card.status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [Status::Uncertain, Status::Uncertain, Status::Committed],
+            "{name}"
+        );
+        assert!(
+            says(&mut harness, "the change may have been written"),
+            "{name}"
+        );
+        assert!(!says(&mut harness, "Nothing was written"), "{name}");
+        assert!(!says(&mut harness, "Approve and save"), "{name}");
+        assert_eq!(recorded(&harness), 0, "{name}");
+        assert!(harness.app.agents.reviews.is_empty(), "{name}");
+    }
+}
+
+/// A window beside the service has no way to review, and says where one is;
+/// one whose review could not be shown whole says so, and approves nothing.
+#[test]
+fn what_cannot_be_reviewed_here_says_why() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, id) = reviewing_there(look);
+        told_of_service(
+            &mut harness,
+            AgentsEvent::Service(crate::supervision::Supervision::Beside(None)),
+        );
+        harness.app.agents.reviews.clear();
+        harness.app.backend.sent.clear();
+        harness.app.apply(Action::OpenProposal {
+            tab,
+            id: Some(id.clone()),
+        });
+        let notice = harness.app.notice.clone().unwrap_or_default();
+        assert!(
+            notice.contains("Open an attached window"),
+            "{name}: {notice}"
+        );
+        let asked =
+            harness.app.backend.sent.iter().any(|command| {
+                matches!(command, Command::Agents(AgentsCommand::ReviewProposal(_)))
+            });
+        assert!(!asked, "{name}");
+        told_of_service(&mut harness, AgentsEvent::Service(serving()));
+        told_of_service(
+            &mut harness,
+            AgentsEvent::ProposalReview { id, review: None },
+        );
+        assert!(
+            says(&mut harness, "could not show the proposal whole"),
+            "{name}"
+        );
+        assert!(!says(&mut harness, "Approve and save"), "{name}");
     }
 }

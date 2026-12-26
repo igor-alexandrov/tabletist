@@ -64,7 +64,7 @@ fn saves(harness: &Harness) -> usize {
             matches!(
                 command,
                 crate::backend::Command::Save {
-                    file: crate::backend::StateFile::Settings(_),
+                    file: crate::backend::StateFile::Settings { .. },
                     ..
                 }
             )
@@ -81,7 +81,7 @@ fn saved(harness: &Harness) -> String {
         .rev()
         .find_map(|command| match command {
             crate::backend::Command::Save {
-                file: crate::backend::StateFile::Settings(text),
+                file: crate::backend::StateFile::Settings { text, .. },
                 ..
             } => Some(text.clone()),
             _ => None,

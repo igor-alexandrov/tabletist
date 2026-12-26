@@ -14,7 +14,7 @@ fn looks() -> [Look; 2] {
     [Look::macos(), Look::omarchy()]
 }
 
-fn connected(look: Look) -> (Harness, ConnTabId) {
+pub(super) fn connected(look: Look) -> (Harness, ConnTabId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let tab = harness.connect_fake();
@@ -24,7 +24,7 @@ fn connected(look: Look) -> (Harness, ConnTabId) {
 
 /// Sets what agents may do on `tab`'s saved connection, as the person
 /// who keeps it: a change of the files that is not held.
-fn allow(harness: &mut Harness, tab: ConnTabId, access: AgentAccess) {
+pub(super) fn allow(harness: &mut Harness, tab: ConnTabId, access: AgentAccess) {
     let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
     let mut saved = harness.app.connections.get(&conn).unwrap().clone();
     saved.agents.access = access;

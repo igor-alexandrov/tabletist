@@ -17,27 +17,51 @@ pub type Stream = tokio::net::UnixStream;
 #[cfg(windows)]
 pub type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
-/// Connects to the app's socket in `dir`.
+/// Connects to the socket `names` says, in `dir`.
 #[cfg(unix)]
-async fn connect(dir: &Path) -> std::io::Result<Stream> {
-    tokio::net::UnixStream::connect(dir.join(endpoint::SOCKET)).await
+pub(crate) async fn connect(dir: &Path, names: &endpoint::Names) -> std::io::Result<Stream> {
+    tokio::net::UnixStream::connect(dir.join(names.socket)).await
 }
 
-/// Connects to the app's pipe, by the name its server wrote in `dir`. A
-/// name that is not one the app makes is not tried: the key would go to
-/// whatever it names.
+/// Connects to the pipe `names` says, by the name its server wrote in
+/// `dir`. A name that is not one the app makes is not tried: the key would
+/// go to whatever it names.
 #[cfg(windows)]
-async fn connect(dir: &Path) -> std::io::Result<Stream> {
-    let name = std::fs::read_to_string(dir.join(endpoint::PIPE))?;
+pub(crate) async fn connect(dir: &Path, names: &endpoint::Names) -> std::io::Result<Stream> {
+    let name = std::fs::read_to_string(dir.join(names.pipe))?;
     let name = name.trim();
-    if !endpoint::is_pipe(name) {
+    if !names.is_pipe(name) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "not a pipe of Tabletist's",
         ));
     }
-    // Busy while the server makes its next instance: tried again.
+    // Busy while the server makes its next instance, or has no place for
+    // another: `connect_in_turn`, and `greet`, try again.
     tokio::net::windows::named_pipe::ClientOptions::new().open(name)
+}
+
+/// [`connect`], again for as long as the endpoint is busy: what is busy is
+/// there. The caller sets how long that may be.
+#[cfg(any(unix, windows))]
+pub(crate) async fn connect_in_turn(
+    dir: &Path,
+    names: &endpoint::Names,
+) -> std::io::Result<Stream> {
+    in_turn(|| connect(dir, names), busy).await
+}
+
+#[cfg(any(unix, windows))]
+async fn in_turn<T, Opening: Future<Output = std::io::Result<T>>>(
+    mut open: impl FnMut() -> Opening,
+    busy: impl Fn(&std::io::Error) -> bool,
+) -> std::io::Result<T> {
+    loop {
+        match open().await {
+            Err(error) if busy(&error) => tokio::time::sleep(Duration::from_millis(20)).await,
+            opened => return opened,
+        }
+    }
 }
 
 /// Why the app could not be reached, or would not take the connection.
@@ -108,7 +132,7 @@ pub async fn greet_telling(
     let after = |why| NotGreeted { why, proven: true };
     let deadline = tokio::time::Instant::now() + reach_time;
     let mut stream = loop {
-        match connect(dir).await {
+        match connect(dir, &endpoint::DATA).await {
             Ok(stream) => break stream,
             Err(_) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -301,6 +325,34 @@ mod tests {
         assert_eq!(busy(&busy_pipe), cfg!(windows));
         let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
         assert!(!busy(&gone));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_endpoint_is_tried_until_it_has_a_place_and_no_other() {
+        use std::io::{Error, ErrorKind};
+        let taken = |error: &Error| error.kind() == ErrorKind::ResourceBusy;
+        let left = std::cell::Cell::new(3);
+        let open = || async {
+            match left.replace(left.get() - 1) {
+                0 => Ok("in"),
+                _ => Err(Error::from(ErrorKind::ResourceBusy)),
+            }
+        };
+        assert_eq!(in_turn(open, taken).await.unwrap(), "in");
+        // One that is not there is not waited for.
+        let tries = std::cell::Cell::new(0);
+        let gone = || async {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(Error::from(ErrorKind::NotFound))
+        };
+        let error = in_turn(gone, taken).await.unwrap_err();
+        assert_eq!((error.kind(), tries.get()), (ErrorKind::NotFound, 1));
+        // Nor is one that stays busy, for longer than the caller has.
+        let full = || async { Err::<(), _>(Error::from(ErrorKind::ResourceBusy)) };
+        let time = Duration::from_secs(5);
+        let waited = tokio::time::timeout(time, in_turn(full, taken)).await;
+        assert!(waited.is_err());
     }
 
     #[cfg(any(unix, windows))]

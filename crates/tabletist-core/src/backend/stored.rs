@@ -72,6 +72,31 @@ pub enum StoredCommand {
         /// A publication's receipt: nothing is written unless the
         /// library at this path still holds exactly this draft.
         draft: Option<(PathBuf, Box<Query>)>,
+        /// Files that ask for what is approved, written with it in one step
+        /// under the record's lock: a service sees both or neither, and
+        /// does not take for a withdrawal what is an approval half done.
+        /// They are written whatever becomes of the approval.
+        files: Vec<(PathBuf, super::StateFile)>,
+    },
+    /// Read the connections at `connections` and the record as they are on
+    /// disk now, both of one moment, with the text of `settings`, and ask
+    /// the person nothing.
+    ReadShared {
+        asked: u64,
+        state: PathBuf,
+        path: PathBuf,
+        connections: PathBuf,
+        settings: PathBuf,
+    },
+    /// Take away `lowerings`, which the person did in a window that does
+    /// not serve programs itself, from the record at `path` as it is now.
+    /// Whoever serves does the same: said to them alone, it would last only
+    /// where they are who they say. Asks nobody anything.
+    Lower {
+        asked: u64,
+        state: PathBuf,
+        path: PathBuf,
+        lowerings: Vec<crate::approvals::lowering::Lowering>,
     },
 }
 
@@ -93,6 +118,19 @@ pub enum StoredEvent {
     Approved {
         asked: u64,
         approved: Box<Approved>,
+    },
+    /// The connections, where their file reads, and the record.
+    Shared {
+        asked: u64,
+        connections: Option<Vec<crate::connections::SavedConnection>>,
+        settings: Option<String>,
+        loaded: Box<Loaded>,
+    },
+    /// The record after something was taken away, and where that is kept.
+    Lowered {
+        asked: u64,
+        kept: store::Kept,
+        loaded: Box<Loaded>,
     },
     Validated {
         asked: u64,
@@ -124,10 +162,15 @@ pub fn handle(
     let running = saves.running();
     let mut anchor = KeyringAnchor {
         keyring: keyring.clone(),
+        asking: match &command {
+            StoredCommand::ReadShared { .. } | StoredCommand::Lower { .. } => store::Asking::Nobody,
+            _ => store::Asking::Person,
+        },
         account: match &command {
-            StoredCommand::ReadApprovals { state, .. } | StoredCommand::Approve { state, .. } => {
-                crate::secrets::approvals_account(state)
-            }
+            StoredCommand::ReadApprovals { state, .. }
+            | StoredCommand::ReadShared { state, .. }
+            | StoredCommand::Lower { state, .. }
+            | StoredCommand::Approve { state, .. } => crate::secrets::approvals_account(state),
             StoredCommand::ReadLibrary { .. }
             | StoredCommand::ChangeLibrary { .. }
             | StoredCommand::ReadDescriptions { .. }
@@ -137,16 +180,88 @@ pub fn handle(
         },
         runtime: tokio::runtime::Handle::current(),
     };
+    let saves = saves.clone();
+    // Their places too: a save sent next is written after them.
+    let held = match &command {
+        StoredCommand::Approve { files, .. } => Some(saves.hold(files, &outbox)),
+        _ => None,
+    };
     tokio::task::spawn_blocking(move || {
         let _running = running;
-        let event = answer(command, &mut anchor);
+        let held = held;
+        if let StoredCommand::ReadShared {
+            connections,
+            settings,
+            ..
+        } = &command
+        {
+            saves.landed(connections);
+            saves.landed(settings);
+        }
+        let event = answer_saving(command, &mut anchor, &mut |path, _| {
+            if let Some(held) = &held {
+                held.write(&path);
+            }
+        });
         outbox.emit(super::Event::Stored(event));
     });
 }
 
 /// Does `command`, the anchor kept in `anchor`. Blocking.
+#[cfg(any(test, feature = "testing"))]
 pub fn answer(command: StoredCommand, anchor: &mut dyn store::AnchorStore) -> StoredEvent {
+    answer_saving(command, anchor, &mut |path, file| {
+        if let Err(error) = file.save(&path) {
+            log::error!("could not save {}: {error}", path.display());
+        }
+    })
+}
+
+/// [`answer`], the files of an approval written by `save`.
+fn answer_saving(
+    command: StoredCommand,
+    anchor: &mut dyn store::AnchorStore,
+    save: &mut dyn FnMut(PathBuf, super::StateFile),
+) -> StoredEvent {
     match command {
+        StoredCommand::ReadShared {
+            asked,
+            path,
+            connections,
+            settings,
+            ..
+        } => {
+            let read = || {
+                let text = std::fs::read_to_string(&connections).ok()?;
+                crate::connections::SavedConnections::parse(&text)
+            };
+            // The two are written under the record's lock where both change,
+            // so under it they are read. Without it nothing was read, and
+            // the record says so.
+            let mut found = None;
+            let loaded =
+                store::load_after(&mut || found = read(), anchor, &mut DiskRecord { path });
+            StoredEvent::Shared {
+                asked,
+                connections: found,
+                settings: std::fs::read_to_string(&settings).ok(),
+                loaded: Box::new(loaded),
+            }
+        }
+        StoredCommand::Lower {
+            asked,
+            path,
+            lowerings,
+            ..
+        } => {
+            let mut file = DiskRecord { path };
+            let kept = store::lower(anchor, &mut file, &lowerings).kept;
+            StoredEvent::Lowered {
+                asked,
+                kept,
+                loaded: Box::new(store::load(anchor, &mut file)),
+            }
+        }
         StoredCommand::ReadLibrary { asked, path } => StoredEvent::Library {
             asked,
             result: queries::load(&path),
@@ -212,8 +327,10 @@ pub fn answer(command: StoredCommand, anchor: &mut dyn store::AnchorStore) -> St
             edits,
             now_ms,
             draft,
+            files,
             ..
         } => {
+            let mut files = files;
             let refused = |base: &Record, expected| Approved {
                 in_force: base.clone(),
                 asked: base.clone(),
@@ -222,7 +339,12 @@ pub fn answer(command: StoredCommand, anchor: &mut dyn store::AnchorStore) -> St
                 seen: expected,
             };
             let mut approve = || {
-                store::approve(
+                store::approve_after(
+                    &mut || {
+                        for (path, file) in files.drain(..) {
+                            save(path, file);
+                        }
+                    },
                     anchor,
                     &mut DiskRecord { path: path.clone() },
                     &base,

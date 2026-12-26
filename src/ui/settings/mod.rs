@@ -8,6 +8,7 @@
 mod agents;
 mod assistant;
 mod assistant_terminal;
+pub(crate) mod background;
 mod changed_sheet;
 mod cli_test;
 mod file_pane;
@@ -520,8 +521,14 @@ fn update_status(app: &App) -> updates::Status<'_> {
 /// The server, as the Agents pane says it.
 fn server(app: &App) -> agents::Server {
     agents::Server {
-        on: app.agents_on(),
+        on: match app.supervision.status() {
+            Some(status) => status.state == crate::supervision::State::Serving,
+            None => app.agents_on() && app.supervision != crate::supervision::Supervision::Gone,
+        },
         connected: app.agents.sessions.len(),
+        background: background::said(&app.supervision, app.service_asked, app.agents_on()),
+        by_service: !app.supervision.embedded(),
+        attached: app.supervision.attached(),
         window: app.agents_window().is_some(),
         // The first connection open to programs, whether for SQL or for
         // its published queries alone, as the command line names it.
@@ -970,6 +977,11 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         SettingsRow::AgentsTest => Some(vec![Action::TestCli]),
         // The guide is on the website: the screen's keys open it.
         SettingsRow::AgentsLegacy => Some(Vec::new()),
+        SettingsRow::Service | SettingsRow::ServiceWindow => {
+            background::said(&app.supervision, app.service_asked, app.agents_on())
+                .act(row == SettingsRow::ServiceWindow)
+                .map(|act| vec![Action::Service(act)])
+        }
         SettingsRow::Option(OptionId::HistoryKeep) => app
             .agents_window()
             .map(|_| vec![Action::ShowHistoryFromSettings]),

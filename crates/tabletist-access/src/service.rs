@@ -540,6 +540,8 @@ impl<G: Gateway> Service<G> {
             // The connections the session may use: from revision 3, those
             // that offer only their published queries too. An older session
             // is told what it was told before.
+            // It is not admitted as a call is: it says how things are, and
+            // must not make a service look again at what was approved.
             wire::Request::Status => wire::Response::Status {
                 version: self.version().to_owned(),
                 connections: self.inner.gateway.connections().len()
@@ -607,6 +609,14 @@ impl<G: Gateway> Service<G> {
     /// The sessions that are open, the oldest first.
     pub fn open_sessions(&self) -> Vec<SessionInfo> {
         self.sessions().iter().map(|live| live.info()).collect()
+    }
+
+    /// How many calls are running now, whichever session's.
+    pub fn calls_running(&self) -> usize {
+        self.sessions()
+            .iter()
+            .map(|live| live.running.load(Ordering::SeqCst))
+            .sum()
     }
 
     /// Stops one session: each of its calls answers `server_stopped`, and
@@ -735,7 +745,12 @@ impl<G: Gateway> Service<G> {
                 // Boxed: the work's future holds a connect of every
                 // engine, and inline it would make each session's that
                 // much larger.
-                let work = Box::pin(work(&self.inner.gateway, stop.clone()));
+                let work = Box::pin(async {
+                    if !self.inner.gateway.admit().await {
+                        return Ok(refuse(Refused::session_ended(Why::Stopped)));
+                    }
+                    work(&self.inner.gateway, stop.clone()).await
+                });
                 Self::guarded(&stop, cancelled, work).await?
             }
         };

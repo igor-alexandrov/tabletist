@@ -76,6 +76,35 @@ impl State {
         self.asked.is_some() || !self.queued.is_empty()
     }
 
+    /// Whether the record is being read or written.
+    pub(crate) fn asking_now(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Whether something the person gave is queued.
+    pub(crate) fn gives(&self) -> bool {
+        self.queued.iter().any(|edit| !edit.lowers())
+    }
+
+    /// Whether something the person gave waits to be written, or for an
+    /// answer before it can be.
+    pub(crate) fn grants_wait(&self) -> bool {
+        self.asked.is_some() && self.queued.iter().any(|edit| !edit.lowers())
+    }
+
+    /// The record as another left it, read while nothing is written here.
+    pub(super) fn take_shared(&mut self, loaded: Loaded) {
+        // The keyring did not answer, or nothing was read yet: as it was.
+        if !self.loaded || self.session_only || loaded.why == Some(Why::NoKeyring) {
+            return;
+        }
+        self.why = loaded.why;
+        self.paused = loaded.seen.is_none();
+        self.seen = loaded.seen;
+        let read = loaded.record.unwrap_or(loaded.base);
+        self.record = read.lowered(&self.withdrawn);
+    }
+
     pub fn authority(&self) -> crate::approvals::Authority {
         use crate::approvals::Authority;
         match (self.loaded, &self.why, self.session_only, &self.seen) {
@@ -122,7 +151,7 @@ impl Default for State {
 }
 
 /// What programs get now: whether the service runs, and the connections.
-pub(crate) type Served = (bool, super::programs::Programs);
+pub(crate) type Served = (bool, crate::programs::Programs);
 
 impl State {
     /// Whether `edit` is already the latest intent on its way for what it
@@ -224,23 +253,7 @@ impl App {
 
     /// What the files ask of `saved` now, as an approval takes it.
     pub(crate) fn approval_now(&self, saved: &SavedConnection) -> Now {
-        let home = self.dirs.home.as_deref();
-        let mut sources = tabletist_db::agent::Sources::person(
-            saved.agents.tables.clone(),
-            saved.agents.masked.clone(),
-        );
-        sources.administrator = self.managed.sources(&saved.spec, home);
-        let target = match saved.spec.driver.agent_support() {
-            Some(_) => {
-                crate::connections::target::target(saved, &self.connections.connections).ok()
-            }
-            None => None,
-        };
-        Now {
-            target,
-            sources,
-            limits: standing::limits_of(saved),
-        }
+        self.programs_files().now(saved)
     }
 
     /// The record's answers.
@@ -256,11 +269,27 @@ impl App {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
                     let lasted = approved.failure.is_none();
+                    let sent = std::mem::take(&mut self.approvals.sending);
+                    if approved.failure == Some(Failure::Moved) && self.approve_again(&sent) {
+                        return;
+                    }
+                    self.approvals.sending = sent;
                     self.approvals_written(*approved);
                     self.proposals_write_answered(lasted);
                     self.confirm_proposals_after_write();
                 }
             }
+            StoredEvent::Shared {
+                asked,
+                connections,
+                settings,
+                loaded,
+            } => self.shared_read(asked, connections, settings, *loaded),
+            StoredEvent::Lowered {
+                asked,
+                kept,
+                loaded,
+            } => self.lowered_here(asked, kept, *loaded),
             StoredEvent::Library { asked, result } => self.library_read(asked, result),
             StoredEvent::LibraryChanged { asked, result } => self.library_changed(asked, *result),
             StoredEvent::Validated { asked, result } => {
@@ -287,7 +316,8 @@ impl App {
         // Without a keyring what this session kept is in memory, and stays.
         if !(state.session_only && !first) {
             let read = loaded.record.unwrap_or(loaded.base);
-            state.record = read.lowered(&state.withdrawn);
+            let unwritten = self.beside.unwritten();
+            state.record = read.lowered(&state.withdrawn).lowered_by(&unwritten);
         }
         let verified = self.approvals.why.is_none() && !self.approvals.session_only;
         self.mirror_record(verified);
@@ -306,6 +336,26 @@ impl App {
             self.open_access_review();
         }
         self.send_queued();
+    }
+
+    /// Says that another changed what is approved.
+    pub(super) fn say_moved(&mut self) {
+        self.approvals.asking.clear();
+        self.notice = Some(
+            crate::i18n::gettext(
+                self.locale,
+                "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
+            )
+            .into_owned(),
+        );
+    }
+
+    /// Drops what the person gave and was not written, and says that
+    /// another changed what is approved.
+    pub(super) fn approvals_moved(&mut self) {
+        self.give_up_waiting(crate::i18n::msgid(
+            "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
+        ));
     }
 
     /// Drops what waits to be written, but what takes away (which holds
@@ -363,6 +413,7 @@ impl App {
         self.approvals.after = waiting;
         match approved.failure {
             None => {
+                self.approved_beside();
                 // What lasted is the record the next start verifies.
                 self.approvals.why = None;
                 self.mirror_record(true);
@@ -378,9 +429,7 @@ impl App {
                 // Another's write came first: nothing made against the old
                 // anchor is sent over it.
                 if matches!(failure, Failure::Moved) {
-                    self.give_up_waiting(crate::i18n::msgid(
-                        "Programmatic access was changed by another Tabletist. Nothing is given to programs until you review it again.",
-                    ));
+                    self.approvals_moved();
                 }
                 let said = match failure {
                     Failure::Moved => crate::i18n::msgid(
@@ -453,7 +502,9 @@ impl App {
     /// `budget`. What the person kept just before quitting then lasts.
     pub(crate) fn flush_at_exit(&mut self, budget: std::time::Duration) {
         let deadline = std::time::Instant::now() + budget;
+        self.retry_now();
         loop {
+            self.settle();
             self.backend
                 .flush(deadline.saturating_duration_since(std::time::Instant::now()));
             let mut answered = false;
@@ -467,13 +518,19 @@ impl App {
             // Each round takes an answer to a write sent before it, so the
             // rounds end with the queue, or the budget.
             if !answered || std::time::Instant::now() >= deadline {
-                return;
+                break;
             }
         }
+        self.settle_last();
+        self.backend
+            .flush(deadline.saturating_duration_since(std::time::Instant::now()));
     }
 
     /// Sends what is queued, where no read or write is under way.
-    fn send_queued(&mut self) {
+    pub(super) fn send_queued(&mut self) {
+        if self.approvals_wait() {
+            return;
+        }
         let state = &mut self.approvals;
         let waiting = !state.queued.is_empty() || !state.publishes.is_empty();
         if state.asked.is_some() || !waiting || !state.loaded {
@@ -504,6 +561,11 @@ impl App {
             }),
         };
         state.publishing = draft.is_some();
+        let files = match draft {
+            Some(_) => Vec::new(),
+            None => self.take_waiting_files(),
+        };
+        let state = &self.approvals;
         let command = StoredCommand::Approve {
             asked,
             state: self.dirs.state.clone(),
@@ -513,6 +575,7 @@ impl App {
             edits: state.sending.clone(),
             now_ms: crate::app::history::now_ms(),
             draft,
+            files,
         };
         self.backend.send(Command::Stored(command));
         self.take_answered();
@@ -584,8 +647,9 @@ impl App {
     /// What the app's own change of the connections, since it last saved
     /// them, did to a connection's target or limits, approved: the
     /// connections change in this window only by the person's hand. What
-    /// a start found changed is not among these, and stays held.
-    pub(crate) fn approve_own_edits(&mut self) {
+    /// a start found changed is not among these, and stays held. The
+    /// connections as they were last saved or read.
+    pub(crate) fn approve_own_edits(&mut self) -> Vec<SavedConnection> {
         let seen = std::mem::replace(
             &mut self.connections_seen,
             self.connections.connections.clone(),
@@ -613,6 +677,7 @@ impl App {
             }
         }
         self.approve_raised(raised);
+        seen
     }
 
     /// The person's own raise in this window: approved as they make it.

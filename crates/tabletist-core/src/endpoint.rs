@@ -83,6 +83,42 @@ pub const PIPE: &str = "mcp.pipe";
 /// How every pipe's name starts. The rest is [`new_pipe`]'s hex.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\tabletist-mcp-";
 
+/// The names of one endpoint's files in the directory: the one programs
+/// reach ([`DATA`]), or the service's own ([`crate::control::NAMES`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Names {
+    /// The socket, on Linux and macOS.
+    pub socket: &'static str,
+    /// The key each side proves it holds.
+    pub key: &'static str,
+    /// The file that holds the pipe's name, on Windows.
+    pub pipe: &'static str,
+    /// How the pipe's name starts.
+    pub prefix: &'static str,
+}
+
+/// The endpoint programs reach.
+pub const DATA: Names = Names {
+    socket: SOCKET,
+    key: KEY,
+    pipe: PIPE,
+    prefix: PIPE_PREFIX,
+};
+
+impl Names {
+    /// A new name for this endpoint's pipe.
+    pub fn new_pipe(&self) -> String {
+        format!("{}{}", self.prefix, uuid::Uuid::new_v4().simple())
+    }
+
+    /// Whether `name`, as read from its file, is one [`Self::new_pipe`]
+    /// makes: a pipe on this computer, never a path to another one's.
+    pub fn is_pipe(&self, name: &str) -> bool {
+        name.strip_prefix(self.prefix)
+            .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+}
+
 /// The longest path of a socket macOS takes (its `sun_path` holds 104
 /// bytes, the last of them the end of the string).
 pub const MAX_SOCKET_PATH: usize = 103;
@@ -210,14 +246,13 @@ pub fn new_key() -> String {
 
 /// A new name for the server's pipe.
 pub fn new_pipe() -> String {
-    format!("{PIPE_PREFIX}{}", uuid::Uuid::new_v4().simple())
+    DATA.new_pipe()
 }
 
 /// Whether `name`, as read from [`PIPE`], is a name [`new_pipe`] makes: a
 /// pipe on this computer, never a path to another one's.
 pub fn is_pipe(name: &str) -> bool {
-    name.strip_prefix(PIPE_PREFIX)
-        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+    DATA.is_pipe(name)
 }
 
 /// Whether `given` is `key`, in a time that does not tell how much of it

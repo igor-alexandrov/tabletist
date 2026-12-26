@@ -6925,6 +6925,7 @@ version = "2026.12.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
+ "clap",
  "directories",
  "duckdb",
  "egui",
@@ -6940,6 +6941,7 @@ dependencies = [
  "percent-encoding",
  "rfd",
  "rusqlite",
+ "rustix 1.1.5",
  "secret-service",
  "security-framework",
  "serde",

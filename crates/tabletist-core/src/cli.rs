@@ -68,8 +68,82 @@ pub struct DesktopAsker {
 
 impl Asker for DesktopAsker {
     async fn ask(&self, request: &Request) -> Outcome {
-        ask(&self.dir, request).await
+        let asked = ask(&self.dir, request).await;
+        #[cfg(any(unix, windows))]
+        if matches!(&asked, Outcome::Failed(failed) if failed.code == "not_running") {
+            return instead(&self.dir, request, asked).await;
+        }
+        asked
     }
+
+    #[cfg(any(unix, windows))]
+    async fn note(&self, response: &Response) -> Option<String> {
+        let pending = tabletist_access::proposals::Status::Pending.key();
+        match response {
+            Response::Proposal { proposal } if proposal.status == pending => {}
+            _ => return None,
+        }
+        reviewer(&self.dir).await
+    }
+}
+
+/// What the person can do to see a proposal that a background service with
+/// no window open holds. Asking changes nothing, and opens nothing.
+#[cfg(any(unix, windows))]
+async fn reviewer(dir: &Path) -> Option<String> {
+    use crate::control::{self, Ask, ReviewCode, Told};
+    let asked = tokio::time::timeout(REACH_TIME, control::ask(dir, Ask::Status {}));
+    let Ok(Ok(Told::Status(status))) = asked.await else {
+        return None;
+    };
+    if status.desktops > 0 {
+        return None;
+    }
+    Some(
+        match status.review_why {
+            None => {
+                "No Tabletist window is open to review it. The person can open Tabletist: the \
+                 background service opens a window that shows it."
+            }
+            Some(ReviewCode::NoDisplay) => {
+                "The background service was started with no display and cannot open a window to \
+                 review it. The person can stop the service, which discards what waits, and \
+                 start it from a desktop session."
+            }
+            Some(ReviewCode::NotSupported) => {
+                "The background service opens no window on this system, so nobody can approve it \
+                 there. The person can stop the service, which discards what waits, and serve \
+                 from Tabletist's own window."
+            }
+        }
+        .to_owned(),
+    )
+}
+
+/// What a request that found nobody comes to: a background service that is
+/// paused takes none, and says why when it is asked how it is. Where it
+/// says that it serves, it came back in between, and the request is made
+/// once more. Asking changes nothing, and nothing is started.
+#[cfg(any(unix, windows))]
+async fn instead(dir: &Path, request: &Request, asked: Outcome) -> Outcome {
+    use crate::control::{self, Ask, State, Told};
+    let Ok(Told::Status(status)) = control::ask(dir, Ask::Status {}).await else {
+        return asked;
+    };
+    match (status.state, status.why) {
+        (State::Serving, _) => ask(dir, request).await,
+        (State::Paused, Some(why)) => Outcome::Failed(Failed::new(
+            "not_running",
+            format!("Tabletist's background service is paused. {}", why.said()),
+        )),
+        (State::Paused, None) | (State::Stopping, _) => asked,
+    }
+}
+
+/// [`ask`], and nothing more where nobody answers.
+#[cfg(any(unix, windows))]
+pub(crate) async fn ask_at(dir: &Path, request: &Request) -> Outcome {
+    ask(dir, request).await
 }
 
 /// How long a command tries the endpoint: the app may be starting.
@@ -85,7 +159,8 @@ fn unreached(unreached: Unreached) -> Failed {
         Unreached::NotRunning => Failed::new(
             "not_running",
             "Tabletist is not running, or programmatic access is off in it. Open Tabletist \
-             and turn on Allow programmatic access in Settings › Agents, then try again.",
+             and turn on Allow programmatic access in Settings › Agents, then try again. To \
+             serve programs with no window, the person can run `tabletist service start`.",
         ),
         Unreached::Busy => Failed::new("endpoint_busy", crate::endpoint::BUSY),
         Unreached::NotProven => Failed::new(
