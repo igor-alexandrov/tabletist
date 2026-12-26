@@ -262,3 +262,48 @@ async fn a_cancel_and_the_service_s_stop_end_it_at_the_database() {
     assert_eq!(refused(&now), code::SERVER_STOPPED);
     assert_eq!(shop.reads_ended(), 2);
 }
+
+/// A replay reads no key, whatever it is made of: neither a request for
+/// one, nor SQL on a connection that is a Redis one by now.
+#[tokio::test]
+async fn a_replay_reads_no_key() {
+    use tabletist_access::wire::{InspectKeyAsked, KeyTtlAsked, KeysAsked};
+    use tabletist_db::redis::bytes::KeyBytes;
+    let shop = Shop::new();
+    let cache = "Bookshop cache · dev";
+    shop.cache(cache, true, &[b"session:"], &[(b"session:1", b"ada")]);
+    let key = KeyBytes::of(b"session:1");
+    for request in [
+        Request::Keys(KeysAsked {
+            connection: cache.into(),
+            pattern: None,
+            continuation: None,
+            limit: None,
+            timeout_ms: None,
+        }),
+        Request::InspectKey(InspectKeyAsked {
+            connection: cache.into(),
+            key: key.clone(),
+            timeout_ms: None,
+        }),
+        Request::KeyTtl(KeyTtlAsked {
+            connection: cache.into(),
+            key,
+            timeout_ms: None,
+        }),
+        Request::Query {
+            connection: cache.into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+            asked: Asked::default(),
+        },
+    ] {
+        let replay = Replay {
+            reference: Reference::new(),
+            request,
+            held: held(&shop),
+        };
+        assert!(replayed(&shop, &replay).await.answer.is_err(), "{replay:?}");
+    }
+    assert_eq!(shop.cache_reads(), 0);
+}

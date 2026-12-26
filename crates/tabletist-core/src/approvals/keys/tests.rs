@@ -338,3 +338,26 @@ fn a_grant_of_keys_lets_programs_run_nothing() {
     read.agents.access = crate::connections::AgentAccess::Read;
     assert!(crate::backend::agentable(&[read]).is_empty());
 }
+
+/// Keys and the word on published values are apart in one record: each is
+/// read back, and taking one away leaves the other.
+#[test]
+fn keys_and_kept_values_stand_side_by_side() {
+    let (saved, record) = granted();
+    let both = record.apply(&[Edit::KeepValues(true)], 8).unwrap();
+    assert_eq!(both.version, KEYS_VERSION);
+    assert_eq!(Record::read(&both.write().unwrap()).unwrap(), both);
+    assert_eq!(why(&both, &saved), None);
+    let values_off = both.apply(&[Edit::KeepValues(false)], 9).unwrap();
+    assert_eq!(values_off.keys, record.keys);
+    let keys_off = both
+        .apply(
+            &[Edit::WithdrawKeys {
+                connection: saved.id.0.clone(),
+            }],
+            9,
+        )
+        .unwrap();
+    assert!(keys_off.keep_values && keys_off.keys.is_empty());
+    assert_eq!(keys_off.version, VERSION);
+}

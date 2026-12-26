@@ -590,6 +590,20 @@ fn a_restricted_user_s_keys_are_read_by_commands_and_by_lines_alike() {
     assert_eq!(shown["cut_of"], 300_000);
     assert_eq!(large["preview_complete"], false);
 
+    // Compact, the same on a line of its own.
+    let compact = app.run(&["inspect", CACHE, "session:hash", "--compact"]);
+    let compact = String::from_utf8(compact.stdout).unwrap();
+    assert_eq!(compact.lines().count(), 1, "{compact}");
+    let mut compact: Json = serde_json::from_str(&compact).unwrap();
+    assert_eq!(
+        compact.as_object_mut().unwrap().remove("compact"),
+        Some(json!(1))
+    );
+    assert_eq!(compact, hash);
+    // SQL beside it is kept under a reference by the same app.
+    let tables = app.json(&["tables", "Bookshop · dev", "--reference"]);
+    assert_eq!(tables["call"]["recorded"], true, "{tables}");
+
     // Outside: the same words, there or not, and by whatever road.
     for command in ["ttl", "inspect"] {
         for outside in [
@@ -635,6 +649,10 @@ fn a_restricted_user_s_keys_are_read_by_commands_and_by_lines_alike() {
         ],
         &["ttl", CACHE, "session:1", "PRIVATE-7f3a"],
         &["inspect", CACHE, "PRIVATE-7f3a", "--base64"],
+        // No call for a key is kept to be run again.
+        &["keys", CACHE, "--reference"],
+        &["ttl", CACHE, "session:1", "--investigation", "PRIVATE-7f3a"],
+        &["inspect", CACHE, "session:1", "--reference"],
     ] {
         let output = app.run(words);
         assert_eq!(output.status.code(), Some(2), "{words:?}");
@@ -682,6 +700,8 @@ fn a_restricted_user_s_keys_are_read_by_commands_and_by_lines_alike() {
     assert!(calls.iter().any(|call| call.tool == "inspect_key"));
     for call in &calls {
         assert!(!format!("{call:?}").contains(MARKER), "{call:?}");
+        let sql = call.connection.as_deref() == Some("Bookshop · dev");
+        assert!(sql || call.tracking.is_empty(), "{call:?}");
     }
     app.assert_logs_keep_nothing();
 }

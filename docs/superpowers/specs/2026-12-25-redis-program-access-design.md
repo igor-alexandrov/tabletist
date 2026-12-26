@@ -521,6 +521,15 @@ the desktop's gateway implements them, and only revision 5 requests call
 them. `run` and `run_by` match every request by name instead of comparing
 revisions, so a later request does not fall into a wrong arm.
 
+**Beside tracked calls** (phase 4.5, #509). References and labels are a
+feature an app says it has, `tracked_calls`, and no revision; keys are
+revision 5. A command line checks each on its own. A request for keys is not
+trackable: `keys`, `inspect` and `ttl` have no `--reference` and no
+`--investigation`, and one sent inside a tracked request is an unreadable
+line. A replay runs a query or a published run, never a read of a key, and
+the log has no key to run it with. `--compact` writes the three answers and
+a Redis connection's entry on one line, with nothing left out.
+
 ## 11. Answers
 
 ```json

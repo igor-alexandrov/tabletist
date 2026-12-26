@@ -512,3 +512,44 @@ async fn the_log_keeps_no_key() {
         "{said}"
     );
 }
+
+/// A reference is for the person to run a call again, and the log keeps no
+/// key: a request for keys inside a tracked one is a line that cannot be
+/// read, and reaches neither Redis nor the log. SQL is tracked beside it,
+/// and refused on the Redis connection in the same words, tracked or not.
+#[tokio::test]
+async fn no_request_for_keys_is_tracked() {
+    let shop = cached(true);
+    let (server, log) = service(&shop);
+    let tracked = |request: Json| {
+        json!({ "op": "tracked", "investigation": "cache-check", "reference": true,
+                "request": request })
+    };
+    for asked in requests_for_keys() {
+        let told = raw(&server, &tracked(asked).to_string(), 5).await;
+        assert!(!told.contains(MARKER), "{told}");
+        let told: Json = serde_json::from_str(&told).unwrap();
+        assert_eq!(told["code"], code::INVALID_ARGUMENTS);
+    }
+    assert_eq!(shop.cache_reads(), 0);
+    assert!(entries(&log).await.is_empty());
+
+    for asked in requests_for_keys() {
+        let told = line(&server, &asked, 5).await;
+        assert!(told["code"].is_null() && told["call"].is_null(), "{told}");
+    }
+    let sql =
+        |connection: &str| json!({ "op": "query", "connection": connection, "sql": "SELECT 1" });
+    let told = line(&server, &tracked(sql(SHOP)), 5).await;
+    assert_eq!(told["answer"], "tracked");
+    assert!(told["call"]["reference"].is_string(), "{told}");
+    let told = line(&server, &tracked(sql(CACHE)), 5).await;
+    assert_eq!(told["response"]["code"], code::KEYS_ONLY);
+    assert_eq!(told["call"]["replayable"], false);
+    let kept = entries(&log).await;
+    assert_eq!(kept.len(), 5);
+    for entry in &kept[..3] {
+        assert!(entry.tracking.is_empty(), "{entry:?}");
+    }
+    assert!(kept[3].tracking.reference.is_some());
+}
