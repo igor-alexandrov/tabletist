@@ -227,21 +227,15 @@ fn answer_saving(
                 let text = std::fs::read_to_string(&connections).ok()?;
                 crate::connections::SavedConnections::parse(&text)
             };
-            // The two are written under the record's lock where both change:
-            // read around it, until they are the same before and after.
-            let mut before = read();
-            let mut loaded = store::load(anchor, &mut DiskRecord { path: path.clone() });
-            for _ in 0..3 {
-                let after = read();
-                if after == before {
-                    break;
-                }
-                before = after;
-                loaded = store::load(anchor, &mut DiskRecord { path: path.clone() });
-            }
+            // The two are written under the record's lock where both change,
+            // so under it they are read. Without it nothing was read, and
+            // the record says so.
+            let mut found = None;
+            let loaded =
+                store::load_after(&mut || found = read(), anchor, &mut DiskRecord { path });
             StoredEvent::Shared {
                 asked,
-                connections: before,
+                connections: found,
                 settings: std::fs::read_to_string(&settings).ok(),
                 loaded: Box::new(loaded),
             }
