@@ -5,6 +5,8 @@
 //! `TABLETIST_TEST_PG_URL` and `TABLETIST_TEST_MYSQL_URL` name the servers.
 //! On MySQL and MariaDB a proposal needs an account that sees the table
 //! whole; with `TABLETIST_TEST_PROPOSALS_STRICT` one that does not fails.
+//! There a database whose name is no plain word (`tabletist-test`) takes no
+//! proposals at all: with one, that refusal is what is tested.
 
 use serde_json::{Value as Json, json};
 use tabletist_core::connections::{PasswordMode, SavedConnection};
@@ -61,6 +63,16 @@ impl Server {
         format!("{}.{}", quote(&self.schema), quote(&self.table))
     }
 
+    /// Whether Tabletist takes proposals on the table: on MySQL and MariaDB
+    /// only where letters, digits and `_` name it (`proposal/mysql.rs`).
+    fn takes_proposals(&self) -> bool {
+        let plain = |name: &str| {
+            let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+            !name.is_empty() && name.bytes().all(word)
+        };
+        self.postgres || (plain(&self.schema) && plain(&self.table))
+    }
+
     fn run(&self, script: &str) -> Vec<Vec<Value>> {
         self.tries(script).unwrap_or_else(|why| panic!("{why}"))
     }
@@ -101,6 +113,18 @@ impl Server {
             Value::Text(title) => title.into_string(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Every row's title, in order.
+    fn titles(&self) -> Vec<String> {
+        let read = format!("SELECT title FROM {} ORDER BY id", self.quoted());
+        let rows = self.run(&read);
+        rows.into_iter()
+            .map(|mut row| match row.remove(0) {
+                Value::Text(title) => title.into_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
     }
 
     /// The Bookshop's place, its first connection this server's.
@@ -189,6 +213,23 @@ fn a_name_that_is_no_plain_word_is_quoted_in_each_of_its_parts() {
     }
 }
 
+/// Only such a name on MySQL and MariaDB is let off the whole test, for the
+/// one of its refusal.
+#[test]
+fn only_a_mysql_name_that_is_no_plain_word_takes_no_proposals() {
+    for (postgres, schema, takes) in [
+        (false, "tabletist-test", false),
+        (false, "tabletist test", false),
+        (false, "b\u{fc}cher", false),
+        (false, "tabletist_test", true),
+        (false, "Tabletist2", true),
+        (true, "tabletist-test", true),
+    ] {
+        let server = nowhere(postgres, schema, "service_p42_1");
+        assert_eq!(server.takes_proposals(), takes, "{postgres} {schema}");
+    }
+}
+
 /// A server that is not there fails its own test, and the cleaning up after
 /// it is no second panic.
 #[test]
@@ -205,6 +246,21 @@ fn answered(window: &Desktop, place: &Place, id: &str, what: &str) -> Json {
     ends(place, id)
 }
 
+/// The proposal was refused for the name and for nothing else, strict or
+/// not: nothing waits, nothing is written, and the table goes.
+fn refuses_the_name(server: &Server, place: &Place, said: &Said) {
+    assert_eq!(
+        (said.code, &*said.refusal()),
+        (2, "not_supported"),
+        "{said:?}"
+    );
+    let why = "a name of other characters than letters, digits and _";
+    assert!(said.stderr.contains(why), "{said:?}");
+    assert_eq!(place.status()["service"]["proposals_pending"], 0);
+    assert_eq!(server.titles(), ["Dune", "Emma", "Momo"]);
+    server.run(&format!("DROP TABLE {}", server.quoted()));
+}
+
 fn writes_once(server: &Server) {
     let varies = match server.postgres {
         true => "",
@@ -218,6 +274,10 @@ fn writes_once(server: &Server) {
     let place = server.place();
     place.start_on_a_display().json();
     let said = server.proposes(&place, "Emma, 1815");
+    if !server.takes_proposals() {
+        refuses_the_name(server, &place, &said);
+        return;
+    }
     if said.code != 0 && !server.postgres {
         assert_eq!(said.refusal(), "metadata_not_visible", "{said:?}");
         assert!(
