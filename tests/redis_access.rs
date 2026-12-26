@@ -706,6 +706,55 @@ fn a_restricted_user_s_keys_are_read_by_commands_and_by_lines_alike() {
     app.assert_logs_keep_nothing();
 }
 
+/// One investigation of a database and its cache: its label has the SQL
+/// alone, and the reads of keys between are in the log with neither a
+/// label, a reference nor a key.
+#[test]
+fn an_investigation_holds_its_sql_and_none_of_the_keys_read_between() {
+    let Some(server) = server(&[&[b"SET", b"session:PRIVATE-7f3a", b"PRIVATE-7f3a"]]) else {
+        return;
+    };
+    let app = App::start(&server, 0, grant("values", json!(["session:"])));
+    let tracked = |words: &[&str]| {
+        let told = app.json(&[words, &["--investigation", "cache-check", "--reference"]].concat());
+        assert_eq!(told["call"]["investigation"], "cache-check", "{told}");
+        told["call"]["reference"].as_str().unwrap().to_owned()
+    };
+
+    let first = tracked(&["tables", "Bookshop · dev"]);
+    let page = app.json(&["keys", CACHE]);
+    assert_eq!(page["keys"][0]["key"], "session:PRIVATE-7f3a");
+    let read = app.json(&["inspect", CACHE, "session:PRIVATE-7f3a"]);
+    assert_eq!(read["preview"]["string"]["value"], MARKER);
+    assert!(page.get("call").is_none() && read.get("call").is_none());
+    let last = tracked(&["query", "Bookshop · dev", "SELECT count(*) FROM books"]);
+    assert_ne!(first, last);
+
+    let calls = app.logged();
+    let kept: Vec<_> = calls
+        .iter()
+        .map(|call| {
+            (
+                call.tool.as_str(),
+                call.connection.as_deref(),
+                call.tracking.investigation.as_deref(),
+                call.tracking.reference.as_deref(),
+            )
+        })
+        .collect();
+    let (shop, label) = (Some("Bookshop · dev"), Some("cache-check"));
+    assert_eq!(
+        kept,
+        [
+            ("list_tables", shop, label, Some(first.as_str())),
+            ("list_keys", Some(CACHE), None, None),
+            ("inspect_key", Some(CACHE), None, None),
+            ("run_query", shop, label, Some(last.as_str())),
+        ]
+    );
+    app.assert_logs_keep_nothing();
+}
+
 #[test]
 fn every_key_comes_through_pages_some_of_them_empty() {
     let mut commands: Vec<Vec<Vec<u8>>> = Vec::new();
