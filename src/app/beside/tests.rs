@@ -636,3 +636,41 @@ fn one_window_is_asked_for_at_a_time() {
         }))) if instance == "one"
     ));
 }
+
+/// A read asked for beside the service answers once the service is gone and
+/// the person changed a setting: what they changed stands, and the files
+/// are read again.
+#[test]
+fn a_read_from_before_the_service_went_undoes_nothing_changed_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    frame(&mut app);
+    let reads = |app: &mut App| {
+        app.backend.anchor = None;
+        app.settle();
+        app.backend.answer_stored(&mut anchor.clone())
+    };
+    tell(
+        &mut app,
+        AgentsEvent::ServiceSaid(ServiceSaid::FilesChanged),
+    );
+    let old = reads(&mut app);
+    assert_eq!(old.len(), 1);
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    let before = app.backend.sent.len();
+    app.change_settings(|settings| settings.page_size = 777);
+    save_since(&app, before);
+    for event in old {
+        app.apply_event(event);
+    }
+    assert_eq!(app.settings.page_size, 777);
+    // Another window wrote the file by then.
+    let file = app.dirs.settings_file();
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{text}\n[editor.run]\nlimit = 55\n")).unwrap();
+    for event in reads(&mut app) {
+        app.apply_event(event);
+    }
+    assert_eq!((app.settings.page_size, app.settings.sql_limit), (777, 55));
+}

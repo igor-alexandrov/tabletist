@@ -99,12 +99,14 @@ impl App {
         let earlier = waits.files.iter().position(|(waiting, _)| *waiting == path);
         let earlier = earlier.map(|at| waits.files.remove(at).1);
         let file = file.instead_of(earlier);
+        // A read under way may have come before this: also one that was
+        // asked for before the service went.
+        if let Some((_, since)) = &mut waits.reading {
+            *since = true;
+        }
         if !self.supervision.served_elsewhere() {
             self.backend.send(Command::Save { path, file });
             return;
-        }
-        if let Some((_, since)) = &mut waits.reading {
-            *since = true;
         }
         waits.files.push((path, file));
     }
@@ -170,7 +172,8 @@ impl App {
                 self.backend.send(Command::Save { path, file });
             }
         }
-        if elsewhere
+        // Also with the service gone: other windows write the files still.
+        if !self.supervision.embedded()
             && self.beside.reread
             && !self.approvals.writing()
             && self.beside.lowers.is_none()
