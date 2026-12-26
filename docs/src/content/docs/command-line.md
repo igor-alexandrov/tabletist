@@ -755,7 +755,8 @@ start it again after an update.
 
 | What you see | What to do |
 | --- | --- |
-| `start` says `approvals_unverified`, or the service pauses with it | The keyring is locked, or does not answer. Unlock it: the service serves again within 30 seconds. It never asks for the password itself. Where a computer has no keyring, the service cannot run |
+| `start` says `approvals_unverified` | The keyring is locked, or does not answer. No service runs. Unlock the keyring, then run `start` again. The service never asks for the password itself. Where a computer has no keyring, it cannot run |
+| The service is paused with `approvals_unverified` | The keyring was locked, or stopped answering, while the service ran. Unlock it: the service serves again within 30 seconds |
 | A command says `connection_unavailable` | The connection needs an answer from you, such as a password asked for each time or a new SSH host. Open it in Tabletist, and save the password or trust the host |
 | No attached window opens | The service was started with no display. Run `stop`, then `start` in a terminal on your desktop. Proposals that wait are discarded |
 | `state` is `inaccessible` | Something holds the lock and does not answer. Tabletist ends no process for you: quit Tabletist, or end the service in your system's process list |
