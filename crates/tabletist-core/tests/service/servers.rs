@@ -19,6 +19,8 @@ struct Server {
     spec: ConnectSpec,
     secrets: Secrets,
     postgres: bool,
+    /// As they are named: quoted only where a statement has them.
+    schema: String,
     table: String,
 }
 
@@ -36,13 +38,27 @@ impl Server {
             false => spec.database.clone(),
         };
         // Its own, of this run: another may use the same server.
-        let table = format!("{schema}.service_p42_{}", std::process::id());
+        let table = format!("service_p42_{}", std::process::id());
         Some(Self {
             spec,
             secrets,
             postgres,
+            schema,
             table,
         })
+    }
+
+    fn dialect(&self) -> tabletist_db::Dialect {
+        match self.postgres {
+            true => tabletist_db::Dialect::Postgres,
+            false => tabletist_db::Dialect::MySql,
+        }
+    }
+
+    /// The table as a statement names it.
+    fn quoted(&self) -> String {
+        let quote = |name: &str| self.dialect().quote_ident(name);
+        format!("{}.{}", quote(&self.schema), quote(&self.table))
     }
 
     fn run(&self, script: &str) -> Vec<Vec<Value>> {
@@ -51,11 +67,7 @@ impl Server {
 
     /// The rows of the last statement that has any, or why it did not run.
     fn tries(&self, script: &str) -> Result<Vec<Vec<Value>>, String> {
-        let dialect = match self.postgres {
-            true => tabletist_db::Dialect::Postgres,
-            false => tabletist_db::Dialect::MySql,
-        };
-        let statements = tabletist_db::sql::statements(dialect, script);
+        let statements = tabletist_db::sql::statements(self.dialect(), script);
         let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
         runtime.block_on(async {
             let keys = HostKeys::default();
@@ -84,7 +96,7 @@ impl Server {
     }
 
     fn title(&self, id: i64) -> String {
-        let read = format!("SELECT title FROM {} WHERE id = {id}", self.table);
+        let read = format!("SELECT title FROM {} WHERE id = {id}", self.quoted());
         match self.run(&read).remove(0).remove(0) {
             Value::Text(title) => title.into_string(),
             other => panic!("{other:?}"),
@@ -109,7 +121,10 @@ impl Server {
         connections[0].agents.masked = Vec::new();
         connections[0].agents.proposals = Some(Proposals {
             tables: vec![AllowedTable {
-                table: self.table.parse().unwrap(),
+                table: tabletist_db::agent::TableName {
+                    schema: Some(self.schema.clone()),
+                    name: self.table.clone(),
+                },
                 operations: vec![Operation::Update],
             }],
             limits: Default::default(),
@@ -120,9 +135,8 @@ impl Server {
     }
 
     fn proposes(&self, place: &Place, title: &str) -> Said {
-        let (schema, table) = self.table.split_once('.').unwrap();
         place.proposes_all(&json!([{
-            "op": "update", "schema": schema, "table": table,
+            "op": "update", "schema": self.schema, "table": self.table,
             "key": { "id": 2 }, "set": { "title": title },
         }]))
     }
@@ -133,16 +147,15 @@ impl Server {
 /// that ends every other test with it.
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Err(why) = self.tries(&format!("DROP TABLE IF EXISTS {}", self.table)) {
-            eprintln!("{} is left on the server: {why}", self.table);
+        let table = self.quoted();
+        if let Err(why) = self.tries(&format!("DROP TABLE IF EXISTS {table}")) {
+            eprintln!("{table} is left on the server: {why}");
         }
     }
 }
 
-/// A server that is not there fails its own test, and the cleaning up after
-/// it is no second panic.
-#[test]
-fn a_server_that_is_gone_fails_one_test_and_not_the_rest() {
+/// A table on a server that is not there.
+fn nowhere(postgres: bool, schema: &str, table: &str) -> Server {
     // Bound and let go: nobody listens there.
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -150,12 +163,37 @@ fn a_server_that_is_gone_fails_one_test_and_not_the_rest() {
     let (mut spec, secrets) =
         ConnectSpec::from_url(&format!("postgres://nobody@127.0.0.1:{port}/none")).unwrap();
     spec.tls = tabletist_db::TlsMode::Disable;
-    let server = Server {
+    Server {
         spec,
         secrets,
-        postgres: true,
-        table: "public.none".into(),
-    };
+        postgres,
+        schema: schema.into(),
+        table: table.into(),
+    }
+}
+
+/// A database may be called anything: `tabletist-test`, for one.
+#[test]
+fn a_name_that_is_no_plain_word_is_quoted_in_each_of_its_parts() {
+    for (postgres, quoted) in [
+        (true, "\"tabletist-test\".\"a\"\"b.c\""),
+        (false, "`tabletist-test`.`a\"b.c`"),
+    ] {
+        let server = nowhere(postgres, "tabletist-test", "a\"b.c");
+        assert_eq!(server.quoted(), quoted);
+        // Its parts go into a proposal as they are.
+        assert_eq!(
+            (&*server.schema, &*server.table),
+            ("tabletist-test", "a\"b.c")
+        );
+    }
+}
+
+/// A server that is not there fails its own test, and the cleaning up after
+/// it is no second panic.
+#[test]
+fn a_server_that_is_gone_fails_one_test_and_not_the_rest() {
+    let server = nowhere(true, "public", "none");
     let failed = std::thread::spawn(move || writes_once(&server)).join();
     assert!(failed.is_err());
 }
@@ -175,7 +213,7 @@ fn writes_once(server: &Server) {
     server.run(&format!(
         "CREATE TABLE {table} (id INT PRIMARY KEY, title VARCHAR(40)){varies};
          INSERT INTO {table} VALUES (1, 'Dune'), (2, 'Emma'), (3, 'Momo');",
-        table = server.table
+        table = server.quoted()
     ));
     let place = server.place();
     place.start_on_a_display().json();
@@ -212,7 +250,7 @@ fn writes_once(server: &Server) {
     let digest = window.reviews(&id);
     server.run(&format!(
         "UPDATE {} SET title = 'By hand' WHERE id = 2",
-        server.table
+        server.quoted()
     ));
     window.answers("approve", &id, &digest);
     assert_eq!(ends(&place, &id)["status"], "stale");

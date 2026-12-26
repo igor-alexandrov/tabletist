@@ -529,6 +529,11 @@ enum Told { Status(Status), Stopping { instance, sessions, discarded, executing 
 A stop names the run it is for, as the status before it said, and any other
 run refuses it with `other_instance`: a service that took the place of the one
 that was meant is never ended by a question that came late.
+Its counts come with the answer. Where the service is gone before that came,
+`service stop` succeeds with `null` for each, never with zero. A caller that
+finds the endpoint busy, which a Windows pipe says while every place is taken,
+tries again within its 5 seconds, and is then told that nobody answers, not
+that nothing runs.
 
 The codes: `unreadable`, `not_proven`, `stopping`, `other_instance`, and of `ShowDesktop`
 `desktop_unavailable`, `no_display`, `too_many` and `not_shown`. Its answer
@@ -660,6 +665,11 @@ So beside a service, attached or not:
   is given up and said, as before;
 - `Files` has every window read the connections and the record of one
   moment, asking the person nothing. A window that is writing reads after.
+
+The files of an approval take their place among the saves as it is asked for.
+What is saved after it is written after them, however long the keyring takes.
+A save that failed is carried by the next one that was made from it. Where two
+windows narrowed the same connection's proposals, what both allow stands.
 
 A save is of what changed, not of the file as the window remembers it
 (`backend/over.rs`). Under the file's own lock it compares what the window
