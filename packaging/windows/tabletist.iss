@@ -1,4 +1,4 @@
-; The Windows installer, built with Inno Setup 6.3 or later from a release
+; The Windows installer, built with Inno Setup 6.4 or later from a release
 ; binary (the release workflow does this on every tag):
 ;
 ;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\tabletist.exe ^
@@ -13,6 +13,10 @@
 ; rights needed: the program goes to the user's own Programs folder with a
 ; Start menu entry, and a running copy is closed before an update.
 
+; ExecAndCaptureOutput, which [Code] uses, came with 6.4.
+#if Ver < EncodeVer(6, 4, 0)
+  #error Inno Setup 6.4 or later is needed
+#endif
 #ifndef Version
   #error Version must be defined on the ISCC command line
 #endif
@@ -127,7 +131,7 @@ begin
     Exit;
   try
     Started := ExecAndCaptureOutput(Console, 'service status --format json', '',
-      SW_SHOWNORMAL, ewWaitUntilTerminated, Code, Output);
+      SW_HIDE, ewWaitUntilTerminated, Code, Output);
   except
     { It ran, or may have, and was not heard. }
     Log(GetExceptionMessage);
