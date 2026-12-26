@@ -21,11 +21,11 @@ env:
 # leave room for it. Only successful jobs on main save caches.
 # Pull requests can restore them without writing a copy for each PR.
 # Build the database and core tests together so their dependency features
-# agree and Cargo compiles bundled DuckDB only once across integration jobs.
+# agree and Cargo compiles bundled DuckDB only once for all integration suites.
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,6 +45,15 @@ jobs:
         shell: bash
         run: rm -rf target/duckdb-sources
       - run: ruby .github/test-cache-policy.rb
+      - run: ruby .github/test-ci-jobs.rb
+      # Ubuntu's gettext is too old to read Rust. Use Homebrew's for these checks.
+      - name: Check translations
+        run: |
+          export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          brew install gettext
+          export PATH="$(brew --prefix gettext)/bin:$PATH"
+          assets/i18n/update.sh --check
+          assets/i18n/update_test.sh
       - run: cargo fmt --all --check
       # The Linux launcher entry the packages install.
       - run: desktop-file-validate packaging/linux/dev.tabletist.Tabletist.desktop
@@ -54,20 +63,6 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-
-  # The translation template and every catalog are in step with the code.
-  # The script needs gettext 1.0 or later. Ubuntu's is too old to read
-  # Rust; Homebrew's is new enough.
-  translations:
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          brew install gettext
-          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
-      - run: assets/i18n/update.sh --check
-      - run: assets/i18n/update_test.sh
 
   test:
     name: test (${{ matrix.os }})
@@ -212,9 +207,9 @@ jobs:
           TABLETIST_STANDALONE_REQUIRED: "1"
 
   integration-build:
-    name: Build Linux integration tests
+    name: Database and SSH integration
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -235,59 +230,41 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: bash .github/integration.sh build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: integration-tests
-          path: ${{ runner.temp }}/integration.tar.zst
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 15
-
-  postgres:
-    name: postgres integration
-    needs: integration-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-tests
-          path: ${{ runner.temp }}
-      - run: bash .github/integration.sh unpack
-      - name: Start PostgreSQL
+      - name: Start PostgreSQL, MySQL, MariaDB and SSH
+        id: servers
+        run: docker compose up -d --build --wait postgres mysql mariadb ssh
+        env:
+          MARIADB_VERSION: "11.4"
+      # Exercise tunnels before changing MySQL privileges. Keep the test
+      # agent local to this step.
+      - name: SSH tunnels and agent
+        env:
+          TABLETIST_TEST_SSH_URL: ssh://tabletist:tabletist@localhost:52222
+          TABLETIST_TEST_SSH_AGENT: "1"
         run: |
-          docker compose up -d postgres
-          for attempt in $(seq 1 60); do
-            pg_isready -h localhost -p 55432 && break
-            sleep 1
-          done
-      - run: bash .github/integration.sh postgres
+          eval "$(ssh-agent -s)"
+          trap 'ssh-agent -k' EXIT
+          install -m 600 crates/tabletist-db/tests/ssh/id_ed25519 "$RUNNER_TEMP/id_ed25519"
+          ssh-add "$RUNNER_TEMP/id_ed25519"
+          bash .github/integration.sh ssh
+          bash .github/integration.sh ssh-agent
+      # Keep running independent suites after a failure, as separate jobs did.
+      - name: PostgreSQL integration
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: bash .github/integration.sh postgres
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
-
-  mysql:
-    name: mysql integration
-    needs: integration-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-tests
-          path: ${{ runner.temp }}
-      - run: bash .github/integration.sh unpack
-      - name: Start MySQL
-        run: docker compose up -d --wait mysql
-      - run: bash .github/integration.sh mysql
+      - name: MySQL integration
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: bash .github/integration.sh mysql
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
       # The tests' user holds no PROCESS, so above a proposal's preview is
       # checked to say so, and its write is not tried. Here, as the
       # compose's root (its credentials are the compose's, public), every
       # proposal test runs, and one that would stop short fails.
-      - name: Proposals as an administrator
+      - name: MySQL proposals as an administrator
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
@@ -298,71 +275,28 @@ jobs:
       # log on), and runs the suite and the test of a revoke on that
       # database alone.
       - name: Turn partial revokes on
+        id: revokes
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: |
           docker compose exec -T mysql mysql -uroot -ptabletist-root -e "
             SET GLOBAL partial_revokes = ON;
             GRANT TRIGGER ON tabletist.* TO 'root'@'%';"
       - name: Proposals with partial revokes on
+        if: ${{ !cancelled() && steps.revokes.outcome == 'success' }}
         run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: mysql://root:tabletist-root@localhost:53306/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
-
-  # The MySQL tests again, against MariaDB.
-  mariadb:
-    name: mariadb ${{ matrix.version }} integration
-    needs: integration-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ["11.4"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-tests
-          path: ${{ runner.temp }}
-      - run: bash .github/integration.sh unpack
-      - name: Start MariaDB
-        run: docker compose up -d --wait mariadb
-        env:
-          MARIADB_VERSION: ${{ matrix.version }}
-      - run: bash .github/integration.sh mariadb
+      - name: MariaDB integration
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: bash .github/integration.sh mariadb
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
-      # As in the mysql job: every proposal test, as the compose's root.
-      - name: Proposals as an administrator
+      # As for MySQL: every proposal test, as the compose's root.
+      - name: MariaDB proposals as an administrator
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: bash .github/integration.sh proposals
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://root:tabletist-root@localhost:53307/tabletist
           TABLETIST_TEST_PROPOSALS_STRICT: "1"
-
-  ssh:
-    name: ssh integration
-    needs: integration-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-tests
-          path: ${{ runner.temp }}
-      - run: bash .github/integration.sh unpack
-      - name: Start PostgreSQL, MySQL and SSH
-        run: docker compose up -d --build --wait postgres mysql ssh
-      - name: Load the test key into an agent
-        run: |
-          chmod 600 crates/tabletist-db/tests/ssh/id_ed25519
-          eval "$(ssh-agent -s)"
-          ssh-add crates/tabletist-db/tests/ssh/id_ed25519
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - run: bash .github/integration.sh ssh
-        env:
-          TABLETIST_TEST_SSH_URL: ssh://tabletist:tabletist@localhost:52222
-          TABLETIST_TEST_SSH_AGENT: "1"
-      - run: bash .github/integration.sh ssh-agent

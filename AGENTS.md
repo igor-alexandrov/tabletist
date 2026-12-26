@@ -157,12 +157,12 @@ clean `debian:stable-slim` by `packaging/cli/smoke.sh` (the `cli` job of
 `packaging.yml`; its header has the `podman run` line).
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
-(CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
+(CI's MariaDB step). A test that expects what only one of them does asks the server's version.
 The native keyring test is `#[ignore]`d; run it by hand on a desktop session.
 
 A change that adds, changes or takes out a user-facing string runs
 `assets/i18n/update.sh` (GNU gettext 1.0 or later), which writes the
-template and merges it into every catalog; CI's `translations` job runs it
+template and merges it into every catalog; CI's `quality` job runs it
 with `--check`. Each message is a whole phrase with named placeholders
 (`{n}`, `{table}`), and a count goes through `ngettext`: never a sentence
 glued from translated pieces. A message drawn later than it is written (a
