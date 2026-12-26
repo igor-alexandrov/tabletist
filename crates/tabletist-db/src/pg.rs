@@ -656,7 +656,9 @@ impl Conn {
         // The config's own timeout covers only the TCP connect, which is
         // instant to a tunnel's local port: bound the whole startup instead.
         let handshake = Arc::new(AtomicBool::new(false));
-        let connecting = connect_pinned(config, &tls, &handshake);
+        // Boxed: `timeout` takes it by value, and the driver's connect is
+        // most of what opening a session holds.
+        let connecting = Box::pin(connect_pinned(config, &tls, &handshake));
         let ((client, connection), config, address) =
             tokio::time::timeout(Duration::from_secs(10), connecting)
                 .await

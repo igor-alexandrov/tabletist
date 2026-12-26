@@ -260,15 +260,21 @@ pub async fn run<G: Gateway>(
         .map_err(|refusal| {
             rounded(&refusal, &approved).unwrap_or_else(|| paused(&approved.name))
         })?;
-    let session = gateway
-        .open_operation(&listed.id, &approved.publication, stop.token())
-        .await;
+    // Boxed, with the read after it, as a statement's are.
+    let session =
+        Box::pin(gateway.open_operation(&listed.id, &approved.publication, stop.token())).await;
     let session = settled(session, stop, &listed, limits)?;
     // What waited for its turn, or opened, is checked again: the
     // publication is still the one in force, on the connection as it was.
     still(gateway, &offered, &approved, asked)?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
-    let reading = crate::operations::read_in(&session, &read, limits, &listed.sources, note);
+    let reading = Box::pin(crate::operations::read_in(
+        &session,
+        &read,
+        limits,
+        &listed.sources,
+        note,
+    ));
     let (schema, answer) = within(stop, limits, reading).await;
     // And once more after the read, whatever it came to: a run whose
     // publication was withdrawn while it ran answers nothing of it, and
