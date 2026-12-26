@@ -1006,6 +1006,7 @@ fn a_flag_that_does_not_fit_ends_before_the_app_is_asked() {
         &["query", "Shop", "SELECT 1", "--compact", "--format", "csv"][..],
         &["connections", "--compact", "--format", "jsonl"],
         &["describe", "Shop", "--guidance", "--reference"],
+        &["describe", "Shop", "--guidance", "--investigation", "a"],
         &["queries", "Shop", "monthly_revenue", "--investigation", "a"],
     ] {
         assert!(

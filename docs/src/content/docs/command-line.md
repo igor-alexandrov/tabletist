@@ -334,8 +334,9 @@ which they can read and [replay](/agents/#replay-a-call).
 - A call that could not be written to the log is still answered, with
   `"recorded": false` and no reference. The reference lasts as long as
   the log keeps the call.
-- The options are for `query`, `run`, `schemas`, `tables`, `describe`,
-  `search` and the list of `queries`. A Tabletist older than them
+- The options are for `query`, `run`, `schemas`, `tables`, `search`, the
+  list of `queries`, and `describe` of a table: with `describe --guidance`
+  they are refused, `invalid_arguments`. A Tabletist older than them
   refuses the command, `app_too_old`, and nothing runs. Run without them,
   the call cannot be found by a reference or a label.
 - The values of a published query's run are not kept, so it can be found
