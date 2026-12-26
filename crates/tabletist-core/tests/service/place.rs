@@ -250,6 +250,7 @@ impl Place {
     pub fn edits(&self, connections: &[SavedConnection]) -> Vec<Edit> {
         let files = Files {
             enabled: true,
+            keep_values: false,
             connections,
             managed: &Managed::None,
             home: None,

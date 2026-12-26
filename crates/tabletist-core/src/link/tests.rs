@@ -91,6 +91,7 @@ fn what_a_link_carries_comes_out_as_it_went_in() {
         assert_eq!(Card::from(back(&CardLine::from(card.clone()))), card);
     }
     let page = Page {
+        elsewhere: true,
         calls: vec![Logged {
             id: 4,
             entry: Entry::default(),
