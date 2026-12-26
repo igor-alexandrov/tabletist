@@ -286,6 +286,10 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
     }
 }
 
+/// The step after the four: the denials that the new record stands in the
+/// place of are removed.
+pub const DENIALS: u8 = 5;
+
 /// Why a write did not last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -297,7 +301,8 @@ pub enum Failure {
     /// or one was left under way. Nothing was written, and nothing of the
     /// base is in force: read everything again.
     Moved,
-    /// The step at which the keyring or the disk failed.
+    /// The step at which the keyring or the disk failed; at [`DENIALS`] the
+    /// record is written, and what was denied before is denied still.
     Step(u8),
     /// A publication's draft is no longer the library's: nothing was
     /// written.
@@ -425,13 +430,24 @@ fn approving(
         match write(anchor, file, found.as_deref(), asked.clone()) {
             Ok((record, current)) => {
                 // The base was read with the denials taken off, so what the
-                // person approved now stands in their place.
+                // person approved now stands in their place, once they are
+                // gone. Ones that stay are taken off again at every load:
+                // what they still deny is not in force, and is not said to
+                // be. The next write finds both as they are, and tries again.
                 let denied = denied.filter(|_| !forget_denied(file));
+                let still = denied.as_deref().and_then(lowering::read_denied);
+                let in_force = match (&denied, still) {
+                    (None, _) => record.clone(),
+                    (Some(_), Some(still)) => record.lowered_by(&still),
+                    // They deny everything.
+                    (Some(_), None) => Record::empty_after(Some(&record)),
+                };
+                let lasted = in_force == record;
                 Approved {
-                    in_force: record.clone(),
+                    in_force,
                     asked: record,
-                    lasted: true,
-                    failure: None,
+                    lasted,
+                    failure: (!lasted).then_some(Failure::Step(DENIALS)),
                     seen: Some(Seen {
                         anchor: Some(current),
                         denied,
