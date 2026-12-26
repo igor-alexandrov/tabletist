@@ -441,8 +441,9 @@ fn with_it(counts: Option<Counts>) -> (serde_json::Value, String) {
     });
     let mut text = "The background service is stopped.".to_owned();
     let Some(counts) = counts else {
-        let unknown = "It did not say what ended with it: proposals that waited are discarded, \
-                       and the log of calls says how writes ended.";
+        let unknown = "It did not say what ended with it: proposals that waited are discarded. \
+                       A write under way may have been saved, and the log of calls may not say. \
+                       Read the rows before the change is proposed again.";
         return (body, format!("{text} {unknown}"));
     };
     if counts.discarded > 0 {
@@ -507,5 +508,23 @@ mod tests {
         });
         assert_eq!(body, unknown);
         assert!(text.contains("did not say what ended with it"), "{text}");
+    }
+
+    /// A service that was gone before it answered may have left an approval
+    /// in the log and nothing after it: the log is not said to settle it.
+    #[test]
+    fn a_stop_that_heard_nothing_sends_the_person_to_the_rows() {
+        let (_, text) = ended(Stopped::Ended(None)).ok().unwrap();
+        assert!(!text.contains("says how writes ended"), "{text}");
+        assert!(
+            text.contains(
+                "A write under way may have been saved, and the log of calls may not say."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("Read the rows before the change is proposed again."),
+            "{text}"
+        );
     }
 }
