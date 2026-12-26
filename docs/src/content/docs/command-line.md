@@ -723,8 +723,15 @@ an unlocked keyring. Asking for its status changes nothing.
 `already_running`, `stopped` or `not_running`, each with exit code 0.
 `stopped` comes with how many `sessions`, `discarded` proposals and
 `executing` writes ended with the service. They are `null` where the service
-was gone before it said so: nothing is known of them then, and the log of
-calls says how each write ended. A refusal goes to standard error:
+was gone before it said so: nothing is known of them then.
+
+The log of calls says how a write ended only where the service could still
+write that down. Where it has a proposal's approval and nothing after it,
+the change may have been saved or not. Before it is proposed again, read
+the rows in the database: whether those to update have the new values,
+those to delete are gone, and those to insert are there.
+
+A refusal goes to standard error:
 
 | Code | Exit | What to do |
 | --- | --- | --- |
