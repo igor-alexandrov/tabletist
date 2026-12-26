@@ -323,6 +323,9 @@ pub struct Log {
 struct ToWrite {
     entry: Entry,
     permit: Option<Permit>,
+    /// Whether the values were left out by a write of it, which may have
+    /// failed since: `entry` has them no more, whatever `permit` says now.
+    withheld: bool,
 }
 
 /// An entry the log has.
@@ -427,16 +430,24 @@ fn insert_together(
     };
     let transaction = Transaction::new_unchecked(connection, lock)?;
     let mut places = Vec::with_capacity(entries.len());
-    for ToWrite { entry, permit } in entries {
+    for one in entries {
+        let ToWrite {
+            entry,
+            permit,
+            withheld,
+        } = one;
         let holds = permit.as_ref().map(Permit::hold);
-        let withheld = matches!(holds, Some(None));
-        if withheld {
+        *withheld |= matches!(holds, Some(None));
+        if *withheld {
             entry.tracking.replay = Some(tracked::withheld(Withheld::NotAllowed));
             entry.tracking.seal = None;
         }
         held.extend(holds.flatten());
         let id = insert(&transaction, entry)?;
-        places.push(Placed { id, withheld });
+        places.push(Placed {
+            id,
+            withheld: *withheld,
+        });
     }
     committing();
     transaction.commit()?;
@@ -816,7 +827,12 @@ impl Log {
         let (written, recorded) = oneshot::channel();
         let start = {
             let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-            queue.entries.push((ToWrite { entry, permit }, written));
+            let entry = ToWrite {
+                entry,
+                permit,
+                withheld: false,
+            };
+            queue.entries.push((entry, written));
             !std::mem::replace(&mut queue.writing, true)
         };
         if start {
@@ -2152,6 +2168,7 @@ mod tests {
         let write = |at| ToWrite {
             entry: tracked(at, "shop", "a").1,
             permit: permit.clone(),
+            withheld: false,
         };
         let mut taking = Box::pin(consent.set(false));
         let places = insert_together(&log.connection.lock().unwrap(), &mut [write(1)], || {
@@ -2228,6 +2245,7 @@ mod tests {
                 .map(|(permit, at)| ToWrite {
                     entry: tracked(at, "shop", "a").1,
                     permit,
+                    withheld: false,
                 })
                 .collect();
             if refused {
@@ -2249,6 +2267,71 @@ mod tests {
                 assert!(done(Box::pin(consent.set(false)).as_mut()), "still held");
             }
         }
+    }
+
+    /// Values left out of a write that failed are left out for good: written
+    /// alone after it, when the consent can be held again, the entry says so.
+    /// Those beside it keep theirs.
+    #[tokio::test]
+    async fn values_left_out_of_a_failed_write_stay_out_and_are_said_to_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let log = open(&path);
+        watch(&path);
+        let (contended, stands) = (
+            crate::tracked::Consent::new(true),
+            crate::tracked::Consent::new(true),
+        );
+        let permit = contended.permit().await.unwrap();
+        let mut entries: Vec<ToWrite> = [
+            stands.permit().await,
+            Some(permit.clone()),
+            None,
+            stands.permit().await,
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|(permit, at)| ToWrite {
+            entry: tracked(at, "shop", "a").1,
+            permit,
+            withheld: false,
+        })
+        .collect();
+        entries[3].entry.tool = "refused".into();
+
+        let connection = log.connection.lock().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER refused BEFORE INSERT ON calls WHEN NEW.tool = 'refused' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+
+        // The same word given again waits, and the write finds it waiting.
+        let another = permit.hold().unwrap();
+        let mut again = Box::pin(contended.set(true));
+        assert!(!done(again.as_mut()));
+        assert!(insert_together(&connection, &mut entries, || ()).is_err());
+        assert!(kept(&path).is_empty());
+
+        // It changed nothing: the permit stands once it is through.
+        drop(another);
+        assert!(done(again.as_mut()));
+        assert!(permit.hold().is_some());
+
+        // As `insert_all` goes on: each alone.
+        let withheld: Vec<Option<bool>> = entries
+            .iter_mut()
+            .map(|entry| insert_all(&connection, std::slice::from_mut(entry)).remove(0))
+            .map(|place| place.ok().map(|place| place.withheld))
+            .collect();
+        assert_eq!(withheld, [Some(false), Some(true), Some(false), None]);
+        let sealed = |at| (at, KEPT.to_owned(), Some("5ea1".to_owned()));
+        assert_eq!(
+            kept(&path),
+            [sealed(1), (2, WITHHELD.to_owned(), None), sealed(3)]
+        );
+        assert_eq!(given(&path), [KEPT, WITHHELD, KEPT]);
     }
 
     /// The log's file as a Tabletist without references makes it, with one
