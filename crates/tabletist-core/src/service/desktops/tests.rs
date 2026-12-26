@@ -179,6 +179,61 @@ async fn a_window_that_does_not_read_holds_nobody_up() {
     assert!(snapshots >= 2, "{snapshots}");
 }
 
+/// One that asks for pages and reads none is let go once as many wait for
+/// it as may, those that are still being read among them.
+#[tokio::test]
+async fn a_window_that_asks_and_does_not_read_is_let_go() {
+    let hub = Hub::default();
+    hub.status(status(State::Serving));
+    let mut window = linked(&hub, 1, 512, SHOW);
+    window.greet().await;
+    window.hear().await.unwrap();
+    // The first few fit in the pipe; then they wait in the service.
+    for asked in 0..4 * PAGES as u64 {
+        let frame = ToService::ReadLog {
+            asked,
+            filter: crate::link::carried::FilterLine(Default::default()),
+            before: None,
+        };
+        if link::write(&mut window.stream, &frame, MAX_TO_SERVICE)
+            .await
+            .is_err()
+        {
+            break;
+        }
+        // Read by the service, and its page with those that wait.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if let Some(queue) = hub.held().links.get(&1) {
+            assert!(queue.pages.len() + queue.coming <= PAGES);
+        }
+    }
+    let ended = tokio::time::timeout(Duration::from_secs(5), window.served).await;
+    assert!(ended.is_ok(), "it is served still");
+    assert_eq!(hub.attached(), 0);
+}
+
+/// Room is taken before an answer is made, and given back as it is sent.
+#[test]
+fn an_answer_has_its_place_before_it_is_made() {
+    let hub = Hub::default();
+    hub.status(status(State::Serving));
+    hub.link(1);
+    assert!(hub.next(1).unwrap().is_some());
+    for _ in 0..PAGES {
+        assert!(hub.expects(1));
+    }
+    assert!(!hub.expects(1), "those being made count");
+    let page = |asked| ToDesktop::LogPage {
+        asked,
+        page: Err(String::new()),
+    };
+    hub.page(1, page(0));
+    assert!(!hub.expects(1), "made, and waiting");
+    assert!(hub.next(1).unwrap().is_some());
+    assert!(hub.expects(1));
+    assert!(!hub.expects(2), "nobody");
+}
+
 #[tokio::test]
 async fn the_oldest_window_tells_the_person_and_the_next_once_it_is_gone() {
     let hub = Hub::default();
