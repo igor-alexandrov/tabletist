@@ -115,6 +115,14 @@ async fn each_file_is_a_table_and_a_duckdb_file_a_schema() {
         connection.session_zone().await.unwrap().as_deref(),
         Some("UTC")
     );
+    // What a name without its schema can mean: the files' tables, and the
+    // databases beside them, as they are listed.
+    let schemas = connection.list_schemas().await.unwrap();
+    assert!(schemas.len() > 1, "{schemas:?}");
+    assert_eq!(
+        connection.schema_context().await.unwrap(),
+        Some(serde_json::json!(schemas).to_string())
+    );
 }
 
 #[tokio::test]

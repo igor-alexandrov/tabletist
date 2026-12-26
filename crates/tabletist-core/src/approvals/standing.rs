@@ -127,6 +127,18 @@ pub fn compare(
     (raised, edits)
 }
 
+/// What the settings' `mcp.keep_published_values`, `asked`, comes to
+/// against the record: turned on where the record does not have it, it is
+/// held; turned off, it is taken out of the record at once, so that a
+/// later turn on is held again.
+pub fn keep_values(record: &Record, asked: bool) -> (Option<Raised>, Option<Edit>) {
+    match (record.keep_values, asked) {
+        (false, true) => (Some(Raised::KeepValues), None),
+        (true, false) => (None, Some(Edit::KeepValues(false))),
+        (true, true) | (false, false) => (None, None),
+    }
+}
+
 /// What the files take away of the record's proposal grants: a grant the
 /// files no longer ask for, or ask for on a connection no longer in the
 /// environment or writable state it was confirmed for, is withdrawn; one
@@ -189,7 +201,7 @@ pub fn grant_for(
     };
     for raise in ours {
         match raise {
-            Raised::Server => {}
+            Raised::Server | Raised::KeepValues => {}
             Raised::Access { to, .. } => {
                 granted.level = level_of(*to);
             }

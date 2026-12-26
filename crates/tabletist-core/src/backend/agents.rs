@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -33,6 +34,8 @@ use crate::secrets::{Keyring, password_account, ssh_account};
 mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+pub mod replay;
+pub(super) mod seal;
 pub mod test_cli;
 
 pub use test_cli::CliTested;
@@ -73,6 +76,11 @@ pub struct Agentable {
     /// from the saved connection: checked here, in the backend, whatever
     /// `proposals` the app gives.
     pub takes_proposals: bool,
+    /// The digest of what it reaches and as whom
+    /// ([`crate::connections::target`]), every attachment it names among
+    /// it. `None` where that is not known whole: its calls are then not
+    /// kept to be replayed.
+    pub target: Option<String>,
 }
 
 /// A connection programs may run published queries on, as the app gives
@@ -167,6 +175,7 @@ pub enum LeftOut {
 /// the names of the others change with it, the bare name among them, and
 /// an agent learns the new ones from `list_connections`.
 pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
+    let all = saved;
     saved
         .iter()
         .zip(agent_names(saved))
@@ -194,8 +203,20 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             proposals: None,
             writable: false,
             takes_proposals: saved.environment.takes_proposals(),
+            target: target_digest(saved, all),
         })
         .collect()
+}
+
+/// The digest of what `saved` reaches among `all`, where that is known
+/// whole.
+fn target_digest(saved: &SavedConnection, all: &[SavedConnection]) -> Option<String> {
+    let target = crate::connections::target::target(saved, all).ok()?;
+    if !target.resolved() {
+        return None;
+    }
+    let written = serde_json::to_string(&target).ok()?;
+    Some(crate::util::sha256(written.as_bytes()))
 }
 
 /// How agents reach each of a Files connection's `attach`: the name SQL
@@ -362,6 +383,10 @@ pub enum AgentsCommand {
     },
     /// The log keeps calls for these days from now on.
     LogDays(u32),
+    /// Whether the log may keep the values of a published run whose caller
+    /// asked for its reference, encrypted ([`seal::CallSeal`]). Off until
+    /// this says otherwise.
+    KeepValues(bool),
     /// Stops one session, by its id: its calls answer that the server
     /// stopped them, and its agent is let go. Nothing where it is gone.
     StopSession(String),
@@ -374,6 +399,34 @@ pub enum AgentsCommand {
         before: Option<i64>,
         asked: u64,
     },
+    /// Reads the investigations of the log at `log`, on `connection` or on
+    /// every one, [`LOG_GROUPS`] at most. Answered with
+    /// [`AgentsEvent::InvestigationsRead`], `asked` with it.
+    ReadInvestigations {
+        log: PathBuf,
+        connection: Option<String>,
+        asked: u64,
+    },
+    /// Whether the call of `reference` can be replayed now, by the log
+    /// and by what programs are served: no database is opened. Answered
+    /// with [`AgentsEvent::ReplayChecked`], `asked` with it.
+    ReplayCheck {
+        kept: replay::Kept,
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    /// Runs the call of `reference` again, for the person who pressed Run:
+    /// as programs may read now, and held to where it was answered. The
+    /// window sends the reference alone. Answered with
+    /// [`AgentsEvent::Replayed`], `asked` with it.
+    Replay {
+        kept: replay::Kept,
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    /// Cancels the [`AgentsCommand::Replay`] that `asked`, at its
+    /// database. Nothing where it has ended.
+    CancelReplay { asked: u64 },
     /// Tells the person an agent connected, where the desktop takes a
     /// notification (Linux). Its Review is [`AgentsEvent::Reviewed`].
     Notify { summary: String, body: String },
@@ -407,7 +460,7 @@ pub enum AgentsCommand {
 }
 
 /// What the backend tells of the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AgentsEvent {
     /// It runs. `kept_aside` is where a log that could not be read was put.
     Started {
@@ -428,6 +481,24 @@ pub enum AgentsEvent {
     LogRead {
         asked: u64,
         page: Result<tabletist_access::Page, String>,
+    },
+    /// The investigations, for the [`AgentsCommand::ReadInvestigations`]
+    /// that `asked`; or why the log could not be read.
+    InvestigationsRead {
+        asked: u64,
+        groups: Result<tabletist_access::Groups, String>,
+    },
+    /// What the [`AgentsCommand::ReplayCheck`] that `asked` found.
+    ReplayChecked {
+        asked: u64,
+        checked: replay::Checked,
+    },
+    /// What the [`AgentsCommand::Replay`] that `asked` came to, and
+    /// whether the log could take it.
+    Replayed {
+        asked: u64,
+        result: Result<replay::Answer, replay::NotReplayed>,
+        logged: bool,
     },
     /// The person clicked Review on a notification.
     Reviewed,
@@ -463,6 +534,9 @@ pub enum Answered {
 
 /// How many calls a page of the log holds.
 pub const LOG_PAGE: u32 = 200;
+
+/// The most investigations the Log view lists.
+pub const LOG_GROUPS: u32 = 100;
 
 /// How long a connection an agent used is kept open with nothing to do.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -504,6 +578,12 @@ pub(super) struct Agents {
     starting: Arc<tokio::sync::Mutex<()>>,
     /// The days the log keeps a call, which its chores read each time.
     log_days: Arc<AtomicU32>,
+    /// Whether a published run's values may be kept, which the log's seal
+    /// reads each time, and the log holds as it commits them.
+    keep_values: tabletist_access::tracked::Consent,
+    keyring: Keyring,
+    /// The cancel of each replay that runs, by its `asked`.
+    replaying: Arc<Mutex<HashMap<u64, CancellationToken>>>,
     /// Tells the app of proposals as they change, from the first command.
     proposals_told: Option<tokio::task::JoinHandle<()>>,
 }
@@ -511,15 +591,41 @@ pub(super) struct Agents {
 impl Agents {
     pub fn new(keyring: Keyring) -> Self {
         Self {
-            gateway: AppGateway::new(keyring),
+            gateway: AppGateway::new(keyring.clone()),
+            keyring,
+            keep_values: Default::default(),
             running: Arc::default(),
             turn: Arc::default(),
             starting: Arc::default(),
             log_days: Arc::default(),
+            replaying: Arc::default(),
             proposals_told: None,
         }
     }
 
+    fn replays(&self, kept: replay::Kept) -> replay::Replays {
+        replay::Replays {
+            seal: seal::CallSeal::new(
+                self.keyring.clone(),
+                kept.log.parent().unwrap_or(&kept.log),
+                self.keep_values.clone(),
+            ),
+            kept,
+            gateway: self.gateway.clone(),
+            running: Arc::clone(&self.running),
+        }
+    }
+
+    /// What `command` has to wait for, before it and any after it is handled.
+    /// Whether values may be kept changes here: a commit of some that is
+    /// under way ends first, and none after it is by the consent from before.
+    pub async fn before(&self, command: &AgentsCommand) {
+        if let AgentsCommand::KeepValues(keep) = command {
+            self.keep_values.set(*keep).await;
+        }
+    }
+
+    /// Handles `command`, once [`Agents::before`] is done.
     pub fn handle(&mut self, command: AgentsCommand, outbox: &Outbox) {
         if self.proposals_told.is_none() {
             let actor = self.gateway.proposals().clone();
@@ -568,6 +674,8 @@ impl Agents {
                 self.log_days
                     .store(days, std::sync::atomic::Ordering::SeqCst);
             }
+            // Done by [`Agents::before`].
+            AgentsCommand::KeepValues(_) => {}
             AgentsCommand::ReadLog {
                 log,
                 filter,
@@ -579,6 +687,59 @@ impl Agents {
                     let page = read_log(log, filter, before).await;
                     outbox.emit(super::Event::Agents(AgentsEvent::LogRead { asked, page }));
                 });
+            }
+            AgentsCommand::ReadInvestigations {
+                log,
+                connection,
+                asked,
+            } => {
+                let outbox = outbox.clone();
+                tokio::spawn(async move {
+                    let groups = read_investigations(log, connection).await;
+                    outbox.emit(super::Event::Agents(AgentsEvent::InvestigationsRead {
+                        asked,
+                        groups,
+                    }));
+                });
+            }
+            AgentsCommand::ReplayCheck {
+                kept,
+                reference,
+                asked,
+            } => {
+                let (replays, outbox) = (self.replays(kept), outbox.clone());
+                tokio::spawn(async move {
+                    let checked = replays.check(&reference).await;
+                    outbox.emit(super::Event::Agents(AgentsEvent::ReplayChecked {
+                        asked,
+                        checked,
+                    }));
+                });
+            }
+            AgentsCommand::Replay {
+                kept,
+                reference,
+                asked,
+            } => {
+                let (replays, outbox) = (self.replays(kept), outbox.clone());
+                let cancel = CancellationToken::new();
+                let replaying = Arc::clone(&self.replaying);
+                lock(&replaying).insert(asked, cancel.clone());
+                tokio::spawn(async move {
+                    // Boxed: a call's future is deep.
+                    let (result, logged) = Box::pin(replays.run(&reference, &cancel)).await;
+                    lock(&replaying).remove(&asked);
+                    outbox.emit(super::Event::Agents(AgentsEvent::Replayed {
+                        asked,
+                        result,
+                        logged,
+                    }));
+                });
+            }
+            AgentsCommand::CancelReplay { asked } => {
+                if let Some(cancel) = lock(&self.replaying).get(&asked) {
+                    cancel.cancel();
+                }
             }
             AgentsCommand::Notify { summary, body } => {
                 #[cfg(target_os = "linux")]
@@ -628,6 +789,13 @@ impl Agents {
                     *turn
                 };
                 let gateway = self.gateway.clone();
+                // The log stands in the state directory, which its key is
+                // named by.
+                let sealer = Arc::new(seal::CallSeal::new(
+                    self.keyring.clone(),
+                    log.parent().unwrap_or(&log),
+                    self.keep_values.clone(),
+                ));
                 let running = Arc::clone(&self.running);
                 let current = Arc::clone(&self.turn);
                 let starting = Arc::clone(&self.starting);
@@ -686,10 +854,11 @@ impl Agents {
                             return;
                         }
                     };
-                    let server = tabletist_access::Service::new(
+                    let server = tabletist_access::Service::with_sealer(
                         gateway.clone(),
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
+                        sealer,
                     );
                     // The server before it lets its endpoint go first. Until
                     // this one listens nothing is served: proposals are
@@ -920,6 +1089,25 @@ async fn read_log(
     }
 }
 
+/// The investigations of the log at `log`, opened to read as
+/// [`read_log`]'s is.
+async fn read_investigations(
+    log: PathBuf,
+    connection: Option<String>,
+) -> Result<tabletist_access::Groups, String> {
+    let opened = tokio::task::spawn_blocking(move || Log::open_to_read(&log))
+        .await
+        .map_err(|_| "opening it failed".to_owned())?
+        .map_err(|error| error.to_string())?;
+    match opened {
+        Some(log) => log
+            .investigations(connection, LOG_GROUPS)
+            .await
+            .map_err(|error| error.to_string()),
+        None => Ok(tabletist_access::Groups::default()),
+    }
+}
+
 /// How an export of the log is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
@@ -1000,7 +1188,7 @@ enum Field<'a> {
 fn fields<'a>(
     entry: &'a tabletist_access::Entry,
     at: Option<&'a str>,
-) -> [(&'static str, Field<'a>); 22] {
+) -> [(&'static str, Field<'a>); 24] {
     use Field::{Number, Text};
     [
         ("at", Text(at)),
@@ -1025,6 +1213,13 @@ fn fields<'a>(
         ("bytes", Number(entry.bytes)),
         ("masked", Text(entry.masked.as_deref())),
         ("took_ms", Number(entry.took_ms)),
+        // At the end, after the fields every export had. What a replay
+        // needs is never here.
+        ("reference", Text(entry.tracking.reference.as_deref())),
+        (
+            "investigation",
+            Text(entry.tracking.investigation.as_deref()),
+        ),
     ]
 }
 
@@ -1434,6 +1629,7 @@ fn listed_of(agentable: &Agentable) -> Option<Listed> {
         dialect: agentable.spec.driver.dialect()?,
         limits: agentable.limits,
         sources: agentable.sources.clone(),
+        target: agentable.target.clone(),
     })
 }
 
@@ -1449,7 +1645,12 @@ impl Gateway for AppGateway {
     }
 
     async fn open(&self, id: &str, stop: &CancellationToken) -> Result<AppSession, Failure> {
-        self.open_as(id, None, stop).await
+        // Its type ends here: whatever spawns a session names every future
+        // inside it, down to the drivers', and the compiler follows only
+        // so many.
+        let opening: Pin<Box<dyn Future<Output = Result<AppSession, Failure>> + Send + '_>> =
+            Box::pin(self.open_as(id, None, stop));
+        opening.await
     }
 
     /// Only a connection served for reading has any: one that offers only
@@ -1489,14 +1690,7 @@ impl Gateway for AppGateway {
             .filter_map(|offering| {
                 let agentable = &offering.agentable;
                 Some(tabletist_access::Offered {
-                    listed: Listed {
-                        id: agentable.id.0.clone(),
-                        name: agentable.name.clone(),
-                        environment: agentable.environment.clone(),
-                        dialect: agentable.spec.driver.dialect()?,
-                        limits: agentable.limits,
-                        sources: agentable.sources.clone(),
-                    },
+                    listed: listed_of(agentable)?,
                     level: offering.level,
                     operations: offering
                         .operations
@@ -2099,6 +2293,11 @@ impl Session for AppSession {
         Ok(Schemas { names, home })
     }
 
+    async fn schema_context(&self) -> Result<Option<String>, Failure> {
+        let connection = self.connection()?;
+        self.ended(None, connection.schema_context()).await
+    }
+
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
         let connection = self.connection()?;
         self.ended(None, connection.list_objects(schema)).await
@@ -2384,6 +2583,23 @@ mod tests {
                 pair("dddd4444-w", "Shop · dev (bbbb2222)"),
             ]
         );
+    }
+
+    /// The backend goes on to its next command only once the consent is taken
+    /// back, which a commit under way ends before.
+    #[tokio::test]
+    async fn taking_the_consent_back_waits_for_a_commit_and_holds_the_next_command() {
+        let agents = Agents::new(Keyring::memory());
+        agents.before(&AgentsCommand::KeepValues(true)).await;
+        let permit = agents.keep_values.permit().await.unwrap();
+        let commit = permit.hold().unwrap();
+        let command = AgentsCommand::KeepValues(false);
+        let mut before = Box::pin(agents.before(&command));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(before.as_mut().poll(&mut context).is_pending());
+        drop(commit);
+        assert!(before.as_mut().poll(&mut context).is_ready());
+        assert!(permit.hold().is_none() && !agents.keep_values.given().await);
     }
 
     #[tokio::test]
@@ -3454,6 +3670,70 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn a_connection_that_reaches_elsewhere_has_another_target() {
+        let of = |saved: &[SavedConnection]| {
+            let agentable = agentable(saved).remove(0);
+            let listed = listed_of(&agentable).unwrap();
+            assert_eq!(listed.target, agentable.target);
+            listed.target
+        };
+        let mut spec = ConnectSpec::default();
+        (spec.host, spec.user) = ("db.internal".into(), "ada".into());
+        let shop = saved("shop", "Shop", Environment::Dev, spec);
+        let here = of(std::slice::from_ref(&shop));
+        let digest = here.clone().expect("a target");
+        assert!(!digest.contains("db.internal") && !digest.contains("ada"));
+        // What it is called, and what programs may read, reach nothing
+        // else.
+        let mut renamed = shop.clone();
+        renamed.name = "Bookshop".into();
+        renamed.agents.rows += 1;
+        assert_eq!(of(&[renamed]), here);
+        type Change = fn(&mut SavedConnection);
+        let changes: [Change; 4] = [
+            |saved| saved.spec.host = "db2.internal".into(),
+            |saved| saved.spec.user = "eve".into(),
+            |saved| saved.spec.database = "ledger".into(),
+            |saved| saved.id = ConnectionId("other".into()),
+        ];
+        for change in changes {
+            let mut elsewhere = shop.clone();
+            change(&mut elsewhere);
+            assert_ne!(of(&[elsewhere]), here);
+        }
+    }
+
+    /// The reference and the label come after every field an export had,
+    /// and nothing of a replay is among them.
+    #[test]
+    fn an_export_ends_with_reference_and_label_and_has_no_seal() {
+        let reference = tabletist_access::Reference::new();
+        let mut call = logged(1, "tabletist CLI", "ok", None);
+        call.entry.tracking = tabletist_access::Tracking {
+            reference: Some(reference.as_str().to_owned()),
+            investigation: Some("late-orders".into()),
+            replay: Some("private-replay".into()),
+            seal: Some("private-seal".into()),
+        };
+        let fields = fields(&call.entry, None);
+        assert_eq!(fields.len(), 24);
+        assert!(!format!("{:?}", call.entry).contains("private-"));
+        let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names[21..], ["took_ms", "reference", "investigation"]);
+        assert!(!names.contains(&"replay") && !names.contains(&"seal"));
+        for format in [LogFormat::Csv, LogFormat::JsonLines] {
+            let written = exported(std::slice::from_ref(&call), format);
+            assert!(!written.contains("private-"), "{written}");
+        }
+        let csv = exported(std::slice::from_ref(&call), LogFormat::Csv);
+        assert!(csv.ends_with(&format!(",4,{},late-orders\r\n", reference.as_str())));
+        let lines = exported(&[call], LogFormat::JsonLines);
+        let line: serde_json::Value = serde_json::from_str(lines.trim_end()).unwrap();
+        assert_eq!(line["reference"], reference.as_str());
+        assert_eq!(line["investigation"], "late-orders");
+    }
+
     /// A call of the log, as an export reads it.
     fn logged(id: i64, agent: &str, result: &str, sql: Option<&str>) -> tabletist_access::Logged {
         tabletist_access::Logged {
@@ -3493,12 +3773,13 @@ mod tests {
         assert_eq!(
             csv_head(),
             "at,at_ms,session,agent,project,transport,connection_id,connection,tool,sql,params,\
-             request,result,code,message,ran_as,rows,matched,columns,bytes,masked,took_ms\r\n"
+             request,result,code,message,ran_as,rows,matched,columns,bytes,masked,took_ms,\
+             reference,investigation\r\n"
         );
         assert_eq!(
             exported(&calls, LogFormat::Csv),
             "2026-10-13T08:43:02.001Z,1791880982001,s1,\"Claude, Code\",,stdio,shop,,\
-             run_query,\"SELECT 'a'\n FROM \"\"t\"\"\",\"[7,\"\"a\"\"]\",,ok,,,,3,,,,,4\r\n"
+             run_query,\"SELECT 'a'\n FROM \"\"t\"\"\",\"[7,\"\"a\"\"]\",,ok,,,,3,,,,,4,,\r\n"
         );
         // JSON Lines: an object a line, its keys in the fields' order,
         // `null` for nothing, numbers as numbers, the values as the log
@@ -3635,6 +3916,67 @@ mod tests {
         let shop = read(&mut backend, Some("shop"));
         assert_eq!((shop.calls.len(), shop.total), (1, 1));
         assert_eq!(read(&mut backend, None).total, 2);
+    }
+
+    /// The investigations of one connection, or of them all: a label on
+    /// two connections is two. With no log, none, and no file made.
+    #[test]
+    fn the_investigations_are_read_by_connection_and_make_no_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let read = |backend: &mut Backend, connection: Option<&str>| {
+            backend.send(Command::Agents(AgentsCommand::ReadInvestigations {
+                log: path.clone(),
+                connection: connection.map(str::to_owned),
+                asked: 9,
+            }));
+            match told(backend, WAIT) {
+                Some(Event::Agents(AgentsEvent::InvestigationsRead { asked: 9, groups })) => {
+                    groups.unwrap()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            read(&mut backend, None),
+            tabletist_access::Groups::default()
+        );
+        assert!(!path.exists());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let log = Log::open(&path).unwrap().log;
+            for (at_ms, on) in [(1, "shop"), (2, "shop"), (3, "ledger")] {
+                let entry = tabletist_access::Entry {
+                    at_ms,
+                    connection_id: Some(on.into()),
+                    tool: "run_query".into(),
+                    result: "ok".into(),
+                    tracking: tabletist_access::Tracking {
+                        reference: Some(tabletist_access::Reference::new().as_str().into()),
+                        investigation: Some("late-orders".into()),
+                        ..tabletist_access::Tracking::default()
+                    },
+                    ..tabletist_access::Entry::default()
+                };
+                log.record(entry).await.unwrap();
+            }
+        });
+        let counted = |groups: tabletist_access::Groups| -> Vec<(String, u64)> {
+            groups
+                .groups
+                .into_iter()
+                .map(|group| (group.connection_id, group.calls))
+                .collect()
+        };
+        assert_eq!(
+            counted(read(&mut backend, Some("shop"))),
+            [("shop".to_owned(), 2)]
+        );
+        assert_eq!(
+            counted(read(&mut backend, None)),
+            [("ledger".to_owned(), 1), ("shop".to_owned(), 2)]
+        );
     }
 
     #[test]

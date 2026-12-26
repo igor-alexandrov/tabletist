@@ -1551,6 +1551,18 @@ impl Adapter for Conn {
         Ok(self.zone.clone())
     }
 
+    /// The current database, or an empty list where the session has none.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        let mut session = self.conn.lock().await;
+        let conn = session.conn()?;
+        let row: Option<Option<String>> = conn
+            .query_first("SELECT DATABASE()")
+            .await
+            .map_err(query_error)?;
+        let names: Vec<String> = row.flatten().into_iter().collect();
+        Ok(Some(serde_json::json!(names).to_string()))
+    }
+
     /// None: MySQL's databases are listed as its schemas.
     async fn list_databases(&self) -> Result<Vec<String>> {
         Ok(Vec::new())

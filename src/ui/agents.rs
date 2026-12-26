@@ -7,7 +7,7 @@
 use egui::{Frame, Id, Margin, Rect, pos2, vec2};
 
 use crate::connections::{SavedConnection, SavedConnections};
-use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext};
+use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext, pmsgid};
 use crate::keymap::Keymap;
 use crate::model::{Action, AgentsHere, AgentsView, ConnTabId, Workspace};
 use crate::style::Icon;
@@ -56,6 +56,15 @@ pub fn copy_command(
         ctx.copy_text(command);
         crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
+}
+
+/// What the app says once a call's reference is on the clipboard.
+pub const COPIED_REFERENCE: Msgid = msgid("Copied the reference");
+
+/// Copies a call's reference, and nothing with it.
+pub fn copy_reference(ctx: &egui::Context, reference: &str, locale: crate::i18n::Locale) {
+    ctx.copy_text(reference.to_owned());
+    crate::ui::toast::say(ctx, &COPIED_REFERENCE.say(locale));
 }
 
 /// What the Nobody here state's buttons ask for.
@@ -154,7 +163,8 @@ pub fn show(
         crate::model::Tab::Agents(agents) => Some(agents),
         crate::model::Tab::Object(_)
         | crate::model::Tab::Sql(_)
-        | crate::model::Tab::History(_) => None,
+        | crate::model::Tab::History(_)
+        | crate::model::Tab::Replay(_) => None,
     });
     let view = agents_tab.map_or_else(AgentsView::default, |agents| agents.view);
     let empty = crate::model::AgentsLog::default();
@@ -173,6 +183,9 @@ pub fn show(
     let details_key = keymap.key(layout, crate::keymap::Command::ShowAgentsLogDetails);
     let open_key = keymap.key(layout, crate::keymap::Command::OpenAgentsLogCall);
     let export_key = keymap.key(layout, crate::keymap::Command::ExportAgentsLog);
+    let copy_reference_key = keymap.key(layout, crate::keymap::Command::CopyCallReference);
+    let groups_key = keymap.key(layout, crate::keymap::Command::ToggleInvestigations);
+    let replay_key = keymap.key(layout, crate::keymap::Command::ReplayAgentsLogCall);
     // The selected call's connection, as it is saved now: whether its
     // statement opens, and the dialect it is read in.
     let call = log
@@ -350,13 +363,19 @@ pub fn show(
                     details: &details_key,
                     open: &open_key,
                     export: &export_key,
+                    reference: &copy_reference_key,
+                    replay: &replay_key,
+                    investigations: &groups_key,
                 };
-                let shown = log_view(
-                    ui,
-                    rect,
-                    (log, keys, days, call),
-                    (&look, &palette, locale),
-                );
+                let style = (&look, &palette, locale);
+                let shown = match log.shows {
+                    crate::model::LogShows::Calls => {
+                        log_view(ui, rect, (log, keys, days, call), &saved.connections, style)
+                    }
+                    crate::model::LogShows::Investigations => {
+                        investigations_view(ui, rect, (log, keys), &saved.connections, style)
+                    }
+                };
                 match shown {
                     Some(LogAsk::Scope) => actions.push(Action::ToggleAgentsLogScope(tab)),
                     Some(LogAsk::Filter(filter)) => {
@@ -370,6 +389,15 @@ pub fn show(
                     }
                     Some(LogAsk::Open(id)) => {
                         actions.push(Action::OpenAgentsLogCall { tab, id });
+                    }
+                    Some(LogAsk::Shows(shows)) => {
+                        actions.push(Action::ShowAgentsLogAs { tab, shows });
+                    }
+                    Some(LogAsk::CopyReference(reference)) => {
+                        copy_reference(ui.ctx(), &reference, locale);
+                    }
+                    Some(LogAsk::Replay(id)) => {
+                        actions.push(Action::ReplayAgentsLogCall { tab, id });
                     }
                     Some(LogAsk::Export) => actions.push(Action::ExportAgentsLog(tab)),
                     Some(LogAsk::More) => actions.push(Action::MoreAgentsLog(tab)),
@@ -1150,6 +1178,12 @@ enum LogAsk {
     Open(i64),
     /// The calls that pass the filters, to a file.
     Export,
+    /// The calls, or the investigations.
+    Shows(crate::model::LogShows),
+    /// A call's reference, to the clipboard.
+    CopyReference(String),
+    /// A call's replay, by the call's place: its tab, and nothing run.
+    Replay(i64),
 }
 
 /// The Log view's bar at its top (the terminal's, and macOS's, which holds
@@ -1157,6 +1191,9 @@ enum LogAsk {
 const LOG_BAR: f32 = 36.0;
 const LOG_FILTER_BAR: f32 = 48.0;
 const LOG_DETAIL: f32 = 30.0;
+/// The line under macOS's bar: Calls or Investigations, and the
+/// investigation that is open.
+const LOG_SWITCH: f32 = 36.0;
 /// A row of the terminal look's filters.
 const FILTER_ROW: f32 = 28.0;
 /// The selected call's pane, beside the list: the board's on macOS, a
@@ -1171,6 +1208,7 @@ fn log_view(
     ui: &mut egui::Ui,
     rect: Rect,
     (log, keys, days, call): (&crate::model::AgentsLog, LogKeys<'_>, u32, LogCall),
+    saved: &[crate::connections::SavedConnection],
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Option<LogAsk> {
     let mut ask = None;
@@ -1236,6 +1274,14 @@ fn log_view(
                     palette.secondary,
                 );
         }
+        filter = filter
+            .add(body, " · ", palette.secondary)
+            .add(body, keys.investigations.as_str(), palette.accent)
+            .add(
+                body,
+                &format!(" {}", look.label(&gettext(locale, "investigations"))),
+                palette.secondary,
+            );
         if log.selected.is_some() {
             filter = filter
                 .add(body, " · ", palette.secondary)
@@ -1306,11 +1352,30 @@ fn log_view(
     // The terminal look's filters, under its bar: their rows while open,
     // else a line that says what they are set to where any is.
     let mut top = bar.bottom();
-    if look.terminal {
+    let open = log.investigation.as_ref().map(|open| {
+        (
+            open,
+            connection_called((saved, &crate::backend::agent_names(saved)), open, locale),
+        )
+    });
+    if !look.terminal {
+        let line = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), LOG_SWITCH));
+        if let Some(asked) = log_switch(
+            ui,
+            line,
+            log.shows,
+            open.as_ref().map(|(open, on)| (*open, on.as_str())),
+            (look, palette, locale),
+        ) {
+            ask = Some(asked);
+        }
+        top = line.bottom();
+    } else {
         top = terminal_filters(
             ui,
             (rect, top),
             log,
+            open.as_ref().map(|(_, on)| on.as_str()),
             keys,
             (look, palette, locale),
             &mut ask,
@@ -1334,7 +1399,13 @@ fn log_view(
         let width = width.min(rect.width() / 2.0);
         let pane = Rect::from_min_max(pos2(rect.right() - width, top), rect.max);
         right = pane.left();
-        if let Some(asked) = log_pane(ui, pane, logged, (log.all, call), (look, palette, locale)) {
+        if let Some(asked) = log_pane(
+            ui,
+            pane,
+            logged,
+            (log.all, call, keys),
+            (look, palette, locale),
+        ) {
             ask = Some(asked);
         }
         if look.terminal && !log.filters_open && closed(ui, look) {
@@ -1367,6 +1438,30 @@ fn log_view(
     };
     let list = Rect::from_min_max(pos2(rect.left(), top), pos2(right, bottom));
     let row = feed_row(look);
+    // One call was looked up, and it is another connection's: said, and
+    // shown only when it is asked for.
+    if log.failed.is_none() && log.read && log.calls.is_empty() && log.elsewhere && !log.all {
+        let said = look.label(&gettext(locale, "This call is on another connection."));
+        let line =
+            Rect::from_min_size(pos2(list.left(), list.top() + 8.0), vec2(list.width(), row));
+        widgets::paint_text(
+            ui,
+            line.left() + 16.0,
+            line.center().y,
+            Text::one(look, small, &said, palette.dim),
+        );
+        widgets::announce_polite(ui, line, &said);
+        let label = look.label(&gettext(locale, "Show all connections"));
+        let button = states::key_button(&label, keys.scope, look);
+        let at = Rect::from_min_size(
+            pos2(line.left() + 16.0, line.bottom() + 6.0),
+            vec2(button.width(ui, look), states::button_height(look)),
+        );
+        if button.show_at(ui, at, look, palette).clicked() {
+            ask = Some(LogAsk::Scope);
+        }
+        return ask;
+    }
     let empty = match (&log.failed, log.read, log.all) {
         (Some(failed), _, _) => Some(format!(
             "{} {failed}",
@@ -1570,6 +1665,413 @@ fn log_view(
     ask
 }
 
+/// What the log calls the connection of `open` now: as programs name it,
+/// so that two connections of one name are told apart. One deleted since
+/// goes by the name its last call has, with the start of its id. `names`
+/// are what programs call each of `saved`.
+fn connection_called(
+    (saved, names): (&[crate::connections::SavedConnection], &[String]),
+    open: &crate::model::LogInvestigation,
+    locale: crate::i18n::Locale,
+) -> String {
+    let at = saved
+        .iter()
+        .position(|saved| saved.id.0 == open.connection_id);
+    if let Some(name) = at.and_then(|at| names.get(at)) {
+        return name.clone();
+    }
+    let name = match &open.connection {
+        Some(name) => name.clone(),
+        None => gettext(locale, "deleted connection").into_owned(),
+    };
+    let id: String = open
+        .connection_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .collect();
+    format!("{name} ({id})")
+}
+
+/// The open investigation, as a line says it: its label and its
+/// connection, neither lower-cased.
+fn investigation_said(
+    log: &crate::model::AgentsLog,
+    on: Option<&str>,
+    locale: crate::i18n::Locale,
+) -> Option<String> {
+    let open = log.investigation.as_ref()?;
+    Some(crate::i18n::fill(
+        &gettext(locale, "investigation {label} on {connection}"),
+        &[
+            ("{label}", &open.label),
+            ("{connection}", on.unwrap_or_default()),
+        ],
+    ))
+}
+
+/// The line under macOS's bar, in `line`: Calls or Investigations, and the
+/// investigation whose calls show, with what closes it.
+fn log_switch(
+    ui: &mut egui::Ui,
+    line: Rect,
+    shows: crate::model::LogShows,
+    open: Option<(&crate::model::LogInvestigation, &str)>,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+) -> Option<LogAsk> {
+    use crate::model::LogShows;
+    let mut ask = None;
+    widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.border);
+    let names = [gettext(locale, "Calls"), gettext(locale, "Investigations")];
+    let parts = [
+        widgets::Segment::Text(&names[0]),
+        widgets::Segment::Text(&names[1]),
+    ];
+    let segment = vec2(96.0, 22.0);
+    let size = widgets::segmented_size(ui, &parts, segment, look);
+    let place = Rect::from_min_size(
+        pos2(line.left() + 16.0, line.center().y - size.y / 2.0),
+        size,
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let listed = gettext(locale, "The log lists");
+    let group = widgets::Group {
+        name: &listed,
+        description: None,
+    };
+    let chosen = usize::from(shows == LogShows::Investigations);
+    if let Some(index) = widgets::segmented(
+        &mut child,
+        &parts,
+        chosen,
+        segment,
+        Some(group),
+        look,
+        palette,
+    ) {
+        ask = Some(LogAsk::Shows(
+            [LogShows::Calls, LogShows::Investigations][index],
+        ));
+    }
+    let Some((open, on)) = open.filter(|_| shows == LogShows::Calls) else {
+        return ask;
+    };
+    // Its label and its connection, then what shows every call again.
+    let label = gettext(locale, "Close investigation");
+    let close = states::button(&label, look);
+    let width = close.width(ui, look);
+    let body = widgets::body(look);
+    let left = place.right() + 16.0;
+    let room = (line.right() - 16.0 - width - 12.0 - left).max(0.0);
+    let said = crate::i18n::fill(
+        &gettext(locale, "Investigation {label} on {connection}"),
+        &[("{label}", &open.label), ("{connection}", on)],
+    );
+    let shown = crate::ui::grid::ellipsize(&said, room, false, |text| {
+        body.width(ui.ctx(), look.faces, text)
+    });
+    let used = widgets::paint_text(
+        ui,
+        left,
+        line.center().y,
+        Text::one(look, body, &shown, palette.text),
+    );
+    widgets::announce(
+        ui,
+        Rect::from_min_size(pos2(left, line.top()), vec2(used, line.height())),
+        &said,
+    );
+    let at = Rect::from_center_size(
+        pos2(left + used + 12.0 + width / 2.0, line.center().y),
+        vec2(width, 26.0),
+    );
+    if close.show_at(ui, at, look, palette).clicked() {
+        ask = Some(LogAsk::Filter(
+            crate::model::AgentsLogFilter::Investigation(None),
+        ));
+    }
+    ask
+}
+
+/// The Log view's investigations: the calls of the scope grouped by their
+/// label and their connection, the one called last first. Each names its
+/// connection: one label on two of them is two investigations. Opening
+/// one shows its calls, and runs nothing.
+fn investigations_view(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    (log, keys): (&crate::model::AgentsLog, LogKeys<'_>),
+    saved: &[crate::connections::SavedConnection],
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+) -> Option<LogAsk> {
+    use crate::model::{AgentsLogFilter, LogInvestigation};
+    let mut ask = None;
+    let listed = &log.investigations;
+    let body = widgets::body(look);
+    let small = widgets::secondary(look);
+    let style = (look, palette, locale);
+    let scope = match log.all {
+        false => gettext(locale, "This connection"),
+        true => gettext(locale, "All connections"),
+    };
+    let n = listed.groups.len();
+    let count = match listed.more {
+        // The most there are listed, of more.
+        true => gettext(locale, "the {n} called last").into_owned(),
+        false => ngettext(locale, "{n} investigation", "{n} investigations", n).into_owned(),
+    }
+    .replace("{n}", &crate::i18n::number(locale, n));
+    let height = if look.terminal {
+        LOG_BAR
+    } else {
+        LOG_FILTER_BAR
+    };
+    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), height));
+    widgets::hline(ui, bar.x_range(), bar.bottom() - 0.5, palette.border);
+    let mut top = bar.bottom();
+    if look.terminal {
+        let other = match log.all {
+            false => gettext(locale, "all connections"),
+            true => gettext(locale, "this connection"),
+        };
+        let line = Text::new(look)
+            .add(
+                TextRole::OBody,
+                &look.label(&gettext(locale, "Investigations")),
+                palette.text,
+            )
+            .space(body, "  ")
+            .add(
+                body,
+                &look.label(&format!("{scope} · {count} · ")),
+                palette.secondary,
+            )
+            .add(body, keys.scope.as_str(), palette.accent)
+            .add(body, &format!(" {other}"), palette.secondary);
+        let used = widgets::paint_text(ui, bar.left() + 14.0, bar.center().y, line);
+        let mut hints = Text::new(look)
+            .add(body, keys.investigations.as_str(), palette.accent)
+            .add(
+                body,
+                &format!(" {}", look.label(&gettext(locale, "calls"))),
+                palette.secondary,
+            );
+        if listed.selected.is_some() {
+            hints = hints
+                .add(body, " · ", palette.secondary)
+                .add(body, keys.details.as_str(), palette.accent)
+                .add(
+                    body,
+                    &format!(" {}", look.label(&pgettext(locale, "key hint", "open"))),
+                    palette.secondary,
+                );
+        }
+        let laid = hints.layout(ui.ctx());
+        if bar.left() + 14.0 + used + 24.0 + laid.width() <= bar.right() - 14.0 {
+            laid.paint_right(ui.painter(), bar.right() - 14.0, bar.center().y);
+        }
+        widgets::announce(ui, bar, &look.label(&format!("{scope} · {count}")));
+    } else {
+        let row = Rect::from_min_max(
+            pos2(bar.left() + 16.0, bar.center().y - 14.0),
+            pos2(bar.right() - 16.0, bar.center().y + 14.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if scope_menu(&mut child, (&scope, 170.0), log.all, style) {
+            ask = Some(LogAsk::Scope);
+        }
+        let laid = Text::one(look, small, &count, palette.secondary).layout(ui.ctx());
+        let left = child.min_rect().right() + 12.0;
+        if left + laid.width() <= row.right() {
+            laid.paint_left(ui.painter(), left, bar.center().y);
+        }
+        widgets::announce(ui, bar, &format!("{scope} · {count}"));
+        let line = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), LOG_SWITCH));
+        if let Some(asked) = log_switch(ui, line, log.shows, None, style) {
+            ask = Some(asked);
+        }
+        top = line.bottom();
+    }
+    let list = Rect::from_min_max(pos2(rect.left(), top), rect.max);
+    let row = feed_row(look);
+    let empty = match (&listed.failed, listed.read) {
+        (Some(failed), _) => Some(format!(
+            "{} {failed}",
+            gettext(locale, "The log could not be read:")
+        )),
+        (None, false) => Some(gettext(locale, "Reading the log…").into_owned()),
+        (None, true) if listed.groups.is_empty() => {
+            let none = match log.all {
+                false => gettext(locale, "No investigations on this connection in the log."),
+                true => gettext(locale, "No investigations in the log."),
+            };
+            Some(none.into_owned())
+        }
+        (None, true) => None,
+    };
+    if let Some(said) = empty {
+        let said = look.label(&said);
+        let mut lines = vec![said];
+        // Where one comes from, under an empty list alone.
+        if listed.failed.is_none() && listed.read {
+            let how = gettext(locale, "A program names one as it calls, with {option}.");
+            lines.push(look.label(&how).replace("{option}", "--investigation"));
+        }
+        for (index, said) in lines.iter().enumerate() {
+            let line = Rect::from_min_size(
+                pos2(list.left(), list.top() + 8.0 + index as f32 * row),
+                vec2(list.width(), row),
+            );
+            widgets::paint_text(
+                ui,
+                line.left() + 16.0,
+                line.center().y,
+                Text::one(look, small, said, palette.dim),
+            );
+            widgets::announce(ui, line, said);
+        }
+        return ask;
+    }
+    // Label, connection, agents, calls, first and last: the agents take
+    // what is left.
+    let room = (list.width() - 32.0).max(0.0);
+    let fixed = |width: f32, share: f32| width.min(room * share);
+    let mut widths = [
+        fixed(230.0, 0.24),
+        fixed(200.0, 0.22),
+        0.0,
+        fixed(60.0, 0.08),
+        fixed(110.0, 0.14),
+        fixed(110.0, 0.14),
+    ];
+    widths[2] = (room - widths.iter().sum::<f32>()).max(0.0);
+    let cells = |ui: &egui::Ui, line: Rect, texts: &[(String, TextRole, egui::Color32)]| {
+        let mut x = line.left() + 16.0;
+        for ((text, role, color), width) in texts.iter().zip(&widths) {
+            let shown = crate::ui::grid::ellipsize(text, width - 10.0, false, |text| {
+                role.width(ui.ctx(), look.faces, text)
+            });
+            Text::one(look, *role, &shown, *color)
+                .layout(ui.ctx())
+                .paint_left(ui.painter(), x, line.center().y);
+            x += width;
+        }
+    };
+    let names: Vec<String> = [
+        gettext(locale, "Investigation"),
+        gettext(locale, "Connection"),
+        gettext(locale, "Agents"),
+        gettext(locale, "Calls"),
+        gettext(locale, "First call"),
+        gettext(locale, "Last call"),
+    ]
+    .iter()
+    .map(|name| look.label(name))
+    .collect();
+    let head = Rect::from_min_size(list.min, vec2(list.width(), row));
+    ui.painter().rect_filled(head, 0.0, palette.panel);
+    widgets::hline(ui, head.x_range(), head.bottom() - 0.5, palette.border);
+    let head_cells: Vec<_> = names
+        .iter()
+        .map(|name| (name.clone(), small, palette.secondary))
+        .collect();
+    cells(ui, head, &head_cells);
+    widgets::announce(ui, head, &names.join(" · "));
+    let place = Rect::from_min_max(pos2(list.left(), head.bottom()), list.max);
+    let called = crate::backend::agent_names(saved);
+    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    area.spacing_mut().item_spacing.y = 0.0;
+    // A selection moved past the window's edge is brought into sight.
+    let seen_id = area.scope_id().with("investigation-seen");
+    let chosen_at = listed
+        .selected
+        .as_ref()
+        .and_then(|open| listed.groups.iter().position(|group| open.is(group)));
+    let seen: Option<usize> = area.data(|data| data.get_temp(seen_id)).flatten();
+    egui::ScrollArea::vertical()
+        .id_salt("agents-investigations")
+        .auto_shrink([false, false])
+        .show(&mut area, |ui| {
+            for (index, group) in listed.groups.iter().enumerate() {
+                let open = LogInvestigation::of(group);
+                let (line, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row), egui::Sense::hover());
+                let id = (&group.connection_id, &group.investigation);
+                let response = ui.interact(
+                    line,
+                    ui.scope_id().with(("investigation", id)),
+                    egui::Sense::click(),
+                );
+                if chosen_at == Some(index) {
+                    ui.painter().rect_filled(line, 0.0, palette.selection);
+                    if look.terminal {
+                        let edge = Rect::from_min_size(line.min, vec2(2.0, line.height()));
+                        ui.painter().rect_filled(edge, 0.0, palette.accent);
+                    }
+                    if seen != chosen_at {
+                        ui.scroll_to_rect(line, None);
+                    }
+                }
+                let day = |at_ms: i64| {
+                    look.label(&crate::clock::day(locale, crate::clock::of_millis(at_ms)))
+                };
+                let calls = i64::try_from(group.calls).unwrap_or(i64::MAX);
+                // The label and the connection as they are written: two
+                // that differ in their case alone are two.
+                let texts = [
+                    (group.investigation.clone(), body, palette.text),
+                    (
+                        connection_called((saved, &called), &open, locale),
+                        body,
+                        palette.text,
+                    ),
+                    (look.label(&group.agents.join(", ")), body, palette.text),
+                    (crate::i18n::number(locale, calls), small, palette.secondary),
+                    (day(group.first_ms), small, palette.secondary),
+                    (day(group.last_ms), small, palette.secondary),
+                ];
+                cells(ui, line, &texts);
+                let said: Vec<&str> = texts.iter().map(|(text, ..)| text.as_str()).collect();
+                let said = said.join(" · ");
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+                if response.has_focus() {
+                    ui.scroll_to_rect(line, None);
+                }
+                if response.clicked() {
+                    ask = Some(LogAsk::Filter(AgentsLogFilter::Investigation(Some(open))));
+                }
+                if !look.terminal {
+                    widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.border);
+                }
+            }
+            if listed.more {
+                let (line, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row), egui::Sense::hover());
+                let said = ngettext(
+                    locale,
+                    "The log has more: only the {n} investigation called last is listed.",
+                    "The log has more: only the {n} investigations called last are listed.",
+                    n,
+                )
+                .replace("{n}", &crate::i18n::number(locale, n));
+                let said = look.label(&said);
+                widgets::paint_text(
+                    ui,
+                    line.left() + 16.0,
+                    line.center().y,
+                    Text::one(look, small, &said, palette.dim),
+                );
+                widgets::announce(ui, line, &said);
+            }
+        });
+    area.data_mut(|data| data.insert_temp(seen_id, chosen_at));
+    ask
+}
+
 /// The keys the Log view names, and reads, as the keymap has them.
 #[derive(Clone, Copy)]
 pub(crate) struct LogKeys<'a> {
@@ -1585,6 +2087,12 @@ pub(crate) struct LogKeys<'a> {
     pub open: &'a crate::keymap::Written,
     /// The calls that pass the filters, to a file.
     pub export: &'a crate::keymap::Written,
+    /// The selected call's reference, copied.
+    pub reference: &'a crate::keymap::Written,
+    /// The selected call's replay.
+    pub replay: &'a crate::keymap::Written,
+    /// The investigations, or the calls again.
+    pub investigations: &'a crate::keymap::Written,
 }
 
 /// What the Log view is told of the selected call by the app: whether its
@@ -1625,7 +2133,7 @@ fn log_pane(
     ui: &mut egui::Ui,
     rect: Rect,
     logged: &tabletist_access::Logged,
-    (all, call): (bool, LogCall),
+    (all, call, keys): (bool, LogCall, LogKeys<'_>),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Option<LogAsk> {
     let entry = &logged.entry;
@@ -1700,7 +2208,19 @@ fn log_pane(
                     laid.label(ui);
                 });
             }
-            for (label, value) in log_facts(entry, locale) {
+            // What its caller gave it to be found by, as it was given: a
+            // call with neither says nothing of them.
+            let tracking = &entry.tracking;
+            let mut facts = log_facts(entry, locale);
+            for (label, value) in [
+                (msgid("Investigation"), &tracking.investigation),
+                (msgid("Reference"), &tracking.reference),
+            ] {
+                if let Some(value) = value {
+                    facts.push((label.say(locale).into_owned(), value.clone()));
+                }
+            }
+            for (label, value) in facts {
                 let label = look.label(&label);
                 ui.horizontal_top(|ui| {
                     let name = Text::one(look, small, &label, palette.secondary).layout(ui.ctx());
@@ -1739,6 +2259,37 @@ fn log_pane(
                 let height = states::button_height(look);
                 if button.show(ui, height, look, palette).clicked() && open {
                     ask = Some(LogAsk::Open(logged.id));
+                }
+            }
+            // Its replay, where it can have one, and else why not. The rest
+            // of what a replay needs is looked at once its tab is open.
+            let why = crate::backend::replay::Unavailable::of(entry)
+                .map(|why| look.label(&super::replay::sentence(why).say(locale)));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let label = look.label(&gettext(locale, "Replay…"));
+                let mut button = states::key_button(&label, keys.replay, look);
+                if let Some(why) = &why {
+                    button = button.disabled(why);
+                }
+                let height = states::button_height(look);
+                if button.show(ui, height, look, palette).clicked() && why.is_none() {
+                    ask = Some(LogAsk::Replay(logged.id));
+                }
+                if let Some(why) = &why {
+                    let room = ui.available_width().max(140.0);
+                    Text::one(look, small, why, palette.secondary)
+                        .wrap(room)
+                        .layout(ui.ctx())
+                        .label(ui);
+                }
+            });
+            if let Some(reference) = &tracking.reference {
+                let label = look.label(&gettext(locale, "Copy reference"));
+                let button = states::key_button(&label, keys.reference, look);
+                let height = states::button_height(look);
+                if button.show(ui, height, look, palette).clicked() {
+                    ask = Some(LogAsk::CopyReference(reference.clone()));
                 }
             }
         });
@@ -1978,30 +2529,10 @@ fn log_filters(
     let share = ((ui.available_width() - gaps) / board.iter().sum::<f32>()).min(1.0);
     let [scope_width, agent_width, result_width, search_width] =
         board.map(|width: f32| (width * share).max(40.0).floor());
-    let named = |response: &egui::Response, name: &str, value: &str| {
-        response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
-            info.current_text_value = Some(value.to_owned());
-            info
-        });
-    };
     // Whose calls.
-    let this = gettext(locale, "This connection");
-    let all = gettext(locale, "All connections");
-    let scopes = menu::Dropdown::new("agents-log-scope", scope, scope_width)
-        .height(28.0)
-        .show(ui, look, palette, |ui| {
-            for (every, word) in [(false, &this), (true, &all)] {
-                let item = menu::Item::choice(word, log.all == every).show(ui, look, palette);
-                if item.clicked() {
-                    if log.all != every {
-                        *ask = Some(LogAsk::Scope);
-                    }
-                    ui.close();
-                }
-            }
-        });
-    named(&scopes.response, &gettext(locale, "Calls on"), scope);
+    if scope_menu(ui, (scope, scope_width), log.all, (look, palette, locale)) {
+        *ask = Some(LogAsk::Scope);
+    }
     // Which agent's: those that called on what is shown, and the one
     // chosen, whether it called there or not.
     let every_agent = gettext(locale, "All agents");
@@ -2052,7 +2583,7 @@ fn log_filters(
     named(&menu.response, &gettext(locale, "Result"), &result);
     // What the requests hold.
     let mut text = log.search.clone();
-    let placeholder = gettext(locale, "Search requests…");
+    let placeholder = gettext(locale, "Requests or a reference…");
     let role = widgets::body(look);
     let field = ui.add_sized(
         vec2(search_width, 28.0),
@@ -2069,15 +2600,54 @@ fn log_filters(
     set
 }
 
+/// Names a dropdown `name`, reading `value`, to a screen reader.
+fn named(response: &egui::Response, name: &str, value: &str) {
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
+        info.current_text_value = Some(value.to_owned());
+        info
+    });
+}
+
+/// The macOS look's menu of whose calls the log shows, `width` wide.
+/// Whether the other scope was picked.
+fn scope_menu(
+    ui: &mut egui::Ui,
+    (scope, width): (&str, f32),
+    all: bool,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+) -> bool {
+    use crate::ui::menu;
+    let mut other = false;
+    let this = gettext(locale, "This connection");
+    let every_one = gettext(locale, "All connections");
+    let scopes = menu::Dropdown::new("agents-log-scope", scope, width)
+        .height(28.0)
+        .show(ui, look, palette, |ui| {
+            for (every, word) in [(false, &this), (true, &every_one)] {
+                let item = menu::Item::choice(word, all == every).show(ui, look, palette);
+                if item.clicked() {
+                    other = all != every;
+                    ui.close();
+                }
+            }
+        });
+    named(&scopes.response, &gettext(locale, "Calls on"), scope);
+    other
+}
+
 /// The terminal look's filters, under its bar at `top` of `rect`: while
 /// open, a field for the search and rows of words for the agent and the
 /// result, which Tab moves among and Enter or Space picks, until the
 /// keymap's close; while shut, the line that says what they are set to,
-/// where any is. Where the list starts under them.
+/// where any is. An investigation that is open has a row of its own, to
+/// close it; `investigated` names its connection. Where the list starts
+/// under them.
 fn terminal_filters(
     ui: &mut egui::Ui,
     (rect, top): (Rect, f32),
     log: &crate::model::AgentsLog,
+    investigated: Option<&str>,
     keys: LogKeys<'_>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
     ask: &mut Option<LogAsk>,
@@ -2140,8 +2710,16 @@ fn terminal_filters(
         if !log.search.is_empty() {
             said.push(gettext(locale, "search “{text}”").replace("{text}", &log.search));
         }
+        // As it was given: a label is told from another by its letters.
+        let label = investigation_said(log, investigated, locale);
         let line = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), FILTER_ROW));
-        let words = look.label(&said.join(" · "));
+        let mut words = look.label(&said.join(" · "));
+        if let Some(label) = label {
+            if !words.is_empty() {
+                words.push_str(" · ");
+            }
+            words.push_str(&label);
+        }
         let filters = look.label(&gettext(locale, "filters"));
         let text = Text::new(look)
             .add(body, &filters, palette.secondary)
@@ -2154,7 +2732,10 @@ fn terminal_filters(
     }
     let panel = Rect::from_min_size(
         pos2(rect.left(), top),
-        vec2(rect.width(), 3.0 * FILTER_ROW + 26.0),
+        vec2(
+            rect.width(),
+            (3 + usize::from(log.investigation.is_some())) as f32 * FILTER_ROW + 26.0,
+        ),
     );
     ui.painter().rect_filled(panel, 0.0, palette.panel);
     let label_at = |index: usize| {
@@ -2166,9 +2747,15 @@ fn terminal_filters(
             vec2(panel.width() - 28.0, FILTER_ROW),
         )
     };
-    let labels = [msgid("search"), msgid("agent"), msgid("result")]
-        .map(|word| look.label(&word.say(locale)));
-    for (index, label) in labels.iter().enumerate() {
+    let labels = [
+        msgid("search"),
+        msgid("agent"),
+        msgid("result"),
+        pmsgid("investigation", "label"),
+    ]
+    .map(|word| look.label(&word.say(locale)));
+    let rows = 3 + usize::from(log.investigation.is_some());
+    for (index, label) in labels.iter().take(rows).enumerate() {
         let at = label_at(index);
         widgets::paint_text(
             ui,
@@ -2230,8 +2817,27 @@ fn terminal_filters(
     if let Some(at) = picked {
         *ask = Some(LogAsk::Filter(AgentsLogFilter::Result(results[at].clone())));
     }
+    // The investigation that is open, or every call again.
+    if let Some(open) = &log.investigation {
+        let name = match investigated {
+            Some(on) => format!("{} · {on}", open.label),
+            None => open.label.clone(),
+        };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cell(3)));
+        let picked = words(
+            &mut child,
+            "agents-log-investigation",
+            &labels[3],
+            &[every, name],
+            1,
+            (look, palette),
+        );
+        if picked == Some(0) {
+            *ask = Some(LogAsk::Filter(AgentsLogFilter::Investigation(None)));
+        }
+    }
     // What closes them, as the keymap has it.
-    let hint = label_at(3);
+    let hint = label_at(rows);
     let text = Text::new(look)
         .add(small, keys.close.as_str(), palette.accent)
         .add(
@@ -2242,7 +2848,7 @@ fn terminal_filters(
             ),
             palette.secondary,
         );
-    widgets::paint_text(ui, cell(3).left(), hint.top() + 11.0, text);
+    widgets::paint_text(ui, cell(rows).left(), hint.top() + 11.0, text);
     let keymap = crate::ui::keys::published(ui.ctx());
     let layout = crate::keymap::Layout::of(look);
     let closed = ui.input_mut(|input| {

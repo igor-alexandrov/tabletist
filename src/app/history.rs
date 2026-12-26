@@ -596,6 +596,8 @@ impl App {
                     let log = &mut agents.log;
                     (log.all, log.agent, log.result) = (false, None, None);
                     log.search.clear();
+                    log.investigation = None;
+                    log.shows = crate::model::LogShows::Calls;
                     log.filters_open = false;
                     log.selected = None;
                     log.seek = Some(call);
@@ -785,7 +787,12 @@ impl App {
     /// An agent's call that ended, as its entry: on the connection it
     /// named, where it brought a statement. What it sent stays in the
     /// Agents Log, which the entry names the call's place in.
+    /// The person's replay of one is none of these: the history keeps
+    /// nothing of it, and the Agents Log has it.
     pub(super) fn record_call(&mut self, call: &tabletist_access::Call) {
+        if call.tool == tabletist_access::REPLAY {
+            return;
+        }
         let Some(connection) = call.connection.clone().filter(|_| call.statement) else {
             return;
         };

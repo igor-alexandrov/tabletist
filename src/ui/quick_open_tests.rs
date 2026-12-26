@@ -305,6 +305,9 @@ fn a_query_lists_tables_then_views_three_of_each_and_more() {
             "# Views",
             "publishers_overview",
             "publishers_billing_status",
+            // The one command with "pub" in its name.
+            "# Commands",
+            "> Settings › Agents › Keep published queries' values",
         ]
     );
     // The "more" row is the fourth result: Enter on it shows the group.
@@ -314,7 +317,7 @@ fn a_query_lists_tables_then_views_three_of_each_and_more() {
     harness.press(Key::Enter, Modifiers::NONE);
     assert_eq!(quick_open(&harness).expanded, [QuickGroup::Tables]);
     let names = listed(&harness);
-    assert_eq!(names.len(), 10, "{names:?}");
+    assert_eq!(names.len(), 12, "{names:?}");
     assert!(!names.contains(&"+3".to_owned()));
     // What it hid is picked now: Enter opens it.
     assert_eq!(quick_open(&harness).selected, 3);

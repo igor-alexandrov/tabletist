@@ -1542,6 +1542,15 @@ impl Adapter for Conn {
         Ok(None)
     }
 
+    /// A role or a database can be given another `search_path` on the
+    /// server, which the connection's own settings do not say.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        let rows = self
+            .catalog("SELECT to_json(current_schemas(false)::text[])::text", &[])
+            .await?;
+        rows.first().map(|row| column(row, 0)).transpose()
+    }
+
     /// See [`crate::Connection::server_version`]. Read at connect, with the
     /// session's settings.
     async fn server_version(&self) -> Result<String> {

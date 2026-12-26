@@ -646,7 +646,11 @@ impl App {
                 Tab::Sql(sql) if sql.query.as_ref().is_some_and(|link| link.base.id == id) => {
                     Some(sql.id)
                 }
-                Tab::Sql(_) | Tab::Object(_) | Tab::Agents(_) | Tab::History(_) => None,
+                Tab::Sql(_)
+                | Tab::Object(_)
+                | Tab::Agents(_)
+                | Tab::History(_)
+                | Tab::Replay(_) => None,
             })
         });
         if let Some(editor) = open {
@@ -1019,7 +1023,7 @@ impl App {
                     .as_ref()
                     .filter(|link| link.base.id == form.query.id)
                     .map(|link| link.draft(&sql.text)),
-                Tab::Object(_) | Tab::Agents(_) | Tab::History(_) => None,
+                Tab::Object(_) | Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => None,
             })
         });
         if now.as_ref() != Some(&form.query) {

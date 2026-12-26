@@ -24,6 +24,9 @@ pub(crate) trait Adapter {
 
     async fn session_zone(&self) -> Result<Option<String>>;
 
+    /// See [`crate::Connection::schema_context`].
+    async fn schema_context(&self) -> Result<Option<String>>;
+
     async fn list_databases(&self) -> Result<Vec<String>>;
 
     async fn list_schemas(&self) -> Result<Vec<String>>;

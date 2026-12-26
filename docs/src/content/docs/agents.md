@@ -363,19 +363,58 @@ logged.
 A published query's calls are logged as `list_queries`, `inspect_query`
 and `run_query_operation`, with the query's name, revision and
 publication, how it ended and its rows. Never its SQL and never the
-values it ran with: the `sql` and `params` fields are empty. A database's
-error on one reaches the program and the log as its code alone.
+values it ran with in a form you can read: the `sql` and `params` fields
+are empty. A database's error on one reaches the program and the log as
+its code alone.
+
+#### Values of published queries
+
+Without its values a published query's run cannot be
+[replayed](#replay-a-call). **Settings › Agents › Keep published queries'
+values** lets the log keep them, for a run whose caller asked for a
+reference: encrypted, with a key in the system's keyring, for as long as
+the log keeps the call. It is off until you turn it on. The values show in
+a replay's tab, and never in the call's details, an export or a request to
+the assistant. Turned off, no more are kept, not even those of a run on its
+way to the log, the ones kept before cannot be opened, and an open replay
+lets go of those it showed.
+
+Turned on in `settings.toml` by hand or by another program, it is held
+like any other [change that lets programs do more](#the-approval-record),
+and keeps nothing until you keep it in Tabletist.
 
 ### Filter the calls
 
 The bar narrows the list: **This connection** or **All connections**, one
 agent of those that called or **All agents**, one way a call ended
 (**ok**, **refused**, **failed**, **timed out**, **cancelled**,
-**stopped**) or **All results**, and **Search requests…**, which finds
+**stopped**) or **All results**, and **Requests or a reference…**, which finds
 the text anywhere in a statement, in the tables asked for, or in what
-was searched for, English letters in either case. The count then says how many
+was searched for, English letters in either case, or the one call with
+the reference pasted there. The count then says how many
 calls match. :look[In the Omarchy look, `L` switches between this connection and all of them, and `/` opens the other filters over the list, with the keyboard in the search: :key[Tab] moves to the agents and the results, :key[Enter] or :key[Space] picks one, and :key[Esc] closes them and keeps them.]{omarchy all} A line under the
 bar says what they are set to.
+
+### Find a call by its reference
+
+A command run with [`--reference`](/command-line/#hand-a-call-to-a-person)
+says the reference of its call. Paste it whole in the log's search, and
+the list shows that call. Pasting runs nothing. Where the call was made
+on another connection, the list says so and offers **Show all
+connections**. The other filters still apply, so a call an agent or a
+result filters out is not shown. A call the log no longer keeps is not
+found.
+
+**Copy reference**:look[, or `Y` in the Omarchy look,]{all}:look[, or `Y`,]{omarchy} in a call's details copies it alone.
+
+### Investigations
+
+Each command is a session of its own. An agent that gave its commands
+one label, `--investigation price-check`, has its calls listed together:
+**Investigations**:look[, or `i` in the Omarchy look,]{all}:look[, or `i`,]{omarchy} beside **Calls** lists each label with its connection, how
+many calls it has and when the last was. Select one to see its calls. The
+same label on two connections is two investigations. A label is what the
+caller wrote: it says nothing of who called, and gives no access.
 
 ### A call's details
 
@@ -391,6 +430,76 @@ keeps them, in a comment line each (`-- $1 = 9100000000000000004` on
 PostgreSQL, `?1` on SQLite, `? #1` on MySQL), for you to put in its
 placeholders. A call on a connection deleted since cannot be opened.
 :look[In the Omarchy look `j` and `k` move among the calls, :key[Enter] shows the details, `o` opens the statement, and :key[Esc] closes them.]{omarchy all}
+
+### Replay a call
+
+**Replay…**:look[, or `r` in the Omarchy look,]{all}:look[, or `r`,]{omarchy} in a call's details opens the call in a tab of its own:
+the statement, each value with its type, the connection and the agent. It
+runs nothing until you press **Run**.
+
+Run asks again as a program would, not as you: through the
+connection's access for programs, with the hidden tables, masked columns
+and limits you set now, and without your window's session. The rows are
+the ones the database has now, so they can differ from the agent's.
+Tabletist never kept the agent's. A replay is a call too, and is in the
+log as `replay`.
+
+Two kinds of call can be replayed, where the call ended **ok**:
+
+- a `query` whose caller asked for a reference (`--reference`) or gave a
+  label (`--investigation`): either is enough;
+- a [published query's](/saved-queries/) run whose caller asked for a
+  reference, while you let [its values be
+  kept](#values-of-published-queries). A label alone is not enough, and
+  neither is a reference where you did not turn that on.
+
+Nothing else can: not a proposal, not a request to the assistant. Where a
+call cannot be replayed, Tabletist says why:
+
+- programmatic access is off, or programs may not read the connection any
+  more;
+- the connection leads to another database now, or looks for tables in
+  other schemas;
+- the published query was published again, or withdrawn. Its SQL is not
+  shown in any case;
+- the log no longer keeps the call, or kept only part of its values;
+- the record is not the one Tabletist wrote. Each call that can be
+  replayed is sealed with a key from the system's keyring, so a row
+  written or changed by another program is never run.
+
+**Check again**, or opening the call once more, looks again at whether it
+can run, and clears the rows of the last run.
+
+**Cancel**, or closing the tab, stops the run at the database.
+:look[In the Omarchy look :key[Ctrl+Enter] runs it and :key[Ctrl+C] cancels.]{omarchy all}
+Nothing of a replay is saved: it does not come back when Tabletist opens
+again, is not in the History tab, and is not sent to the assistant.
+
+**Edit a copy** puts a query's statement in an ordinary SQL editor,
+read-only and not run. That editor is yours: it runs on your own session,
+is not held to what programs may read, and is saved like any script. The
+call's values and its reference are left out, so put your own values in
+place of its parameters. **Open in SQL editor** is the other way to an
+editor, and does write the values, as comments.
+
+#### From an agent to you
+
+1. The agent looks into a question, with a label and a reference:
+
+   ```sh
+   tabletist query "Bookshop · dev" --stdin --params '[20]' --investigation price-check --reference --format json <<'SQL'
+   SELECT id, title, price FROM books WHERE price < ? ORDER BY price DESC
+   SQL
+   ```
+
+2. It tells you what it found, and the `reference` of its answer:
+   `call_5f0c2a9be41d4c7ab6d3e8f01927a4bc`.
+3. You open the Agents tab's **Log** and paste the reference in the
+   search. **Investigations** has the rest of what it asked under
+   `price-check`.
+4. You select the call, read the statement, and press **Replay…**.
+5. You check the statement and its value, `20 · number`, and press
+   **Run**.
 
 ### Export
 
@@ -408,6 +517,7 @@ column names first. Each call has:
 | `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for. For the assistant's `ask`, `request` is your words, `sql` the suggested statement, and `params` the model, the tables sent, the names beside them and the tokens (as JSON) |
 | `result`, `code`, `message` | How it ended, the refusal's code, and its sentence |
 | `ran_as`, `rows`, `matched`, `columns`, `bytes`, `masked`, `took_ms` | How it ran, what it returned, the columns masked (as JSON), and how long it took |
+| `reference`, `investigation` | The call's reference and its label, where it has them |
 
 A field a call has not is empty in CSV and `null` in JSON Lines. The file
 is readable by your account alone, as the log is: its statements and
@@ -470,6 +580,12 @@ approved yet: programs get nothing, and the review opens with every
 connection your files open to agents. Keep what you want; a **Read**
 connection you keep works as it did before. Until you keep it, commands
 are told no connection is open to them.
+
+Where you turned on **Keep published queries' values**, an older
+Tabletist that reads the approval record does not know that entry. It
+takes the record as unreadable, gives programs nothing, and asks you to
+review access again. Turn the setting off before you go back to an older
+version. The log of calls stays readable to it.
 
 An older Tabletist opened after this one reads `agents_shown.json`, which
 this version writes from the approved record, and holds what that holds.

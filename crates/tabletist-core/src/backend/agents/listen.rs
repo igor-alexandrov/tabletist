@@ -473,6 +473,7 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             Answer::Cli {
                 protocol: tabletist_access::wire::PROTOCOL,
                 revision: tabletist_access::wire::REVISION,
+                features: vec![tabletist_access::wire::TRACKED_CALLS.to_owned()],
             },
             Transport::Cli,
         ),

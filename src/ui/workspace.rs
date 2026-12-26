@@ -135,10 +135,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
             let history = app
                 .workspace(tab)
                 .is_some_and(crate::model::Workspace::history_in_front);
+            let replay = app
+                .workspace(tab)
+                .is_some_and(|workspace| workspace.active_replay().is_some());
             match active {
                 Some(sql_tab) if sql => sql_editor(app, ui, tab, sql_tab),
                 Some(_) if agents => agents_tab(app, ui, tab),
                 Some(_) if history => history_tab(app, ui, tab),
+                Some(_) if replay => replay_tab(app, ui, tab),
                 Some(object_tab) => {
                     header(app, ui, tab, object_tab);
                     if view == Some(ObjectView::Data) {
@@ -457,6 +461,29 @@ fn history_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         let asked = super::history::show(ui, paint, tab, workspace, &app.keymap, &name, keep);
         app.actions.extend(asked);
     }
+}
+
+/// The replay in front, handed its call's connection as it is saved now.
+fn replay_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
+    let paint = super::Paint::of(app);
+    let Some(workspace) = app.workspace(tab) else {
+        return;
+    };
+    let Some(replay) = workspace.active_replay() else {
+        return;
+    };
+    let on = replay
+        .call()
+        .map(|call| crate::connections::ConnectionId(call.connection_id.clone()))
+        .and_then(|id| app.connections.get(&id))
+        .map(|saved| super::replay::On {
+            saved: true,
+            dialect: saved.spec.driver.dialect(),
+        })
+        .unwrap_or_default();
+    let keys = workspace.pane == crate::model::Pane::Grid && app.dialog.is_none();
+    let asked = super::replay::show(ui, paint, tab, replay, &app.keymap, (on, keys));
+    app.actions.extend(asked);
 }
 
 /// The open object's header, handed its tab and workspace.
@@ -3204,6 +3231,7 @@ fn shown_log(
             let log = &agents.log;
             let call = log
                 .selected
+                .filter(|_| log.shows == crate::model::LogShows::Calls)
                 .and_then(|id| log.calls.iter().find(|logged| logged.id == id));
             Some((log, call))
         }
@@ -3302,12 +3330,36 @@ fn status_line(
         key(Command::OpenAgentsLogCall),
         key(Command::ExportAgentsLog),
     );
+    let (agents_reference_key, agents_groups_key) = (
+        key(Command::CopyCallReference),
+        key(Command::ToggleInvestigations),
+    );
+    let agents_replay_key = key(Command::ReplayAgentsLogCall);
+    // A replay in front: its keys, and whether it runs or can be run.
+    let (replay_run_key, replay_cancel_key) = (key(Command::RunReplay), key(Command::CancelReplay));
+    let replay_line = workspace
+        .active_replay()
+        .map(|replay| (replay.runs(), replay.running().is_some()));
     // Its Log view, while it shows: whether every connection's, whether a
     // call is selected, and whether that call's statement opens (it has
-    // one, on a connection still saved).
+    // one, on a connection still saved); whether it has a reference, and
+    // may have a replay; and whether the investigations are listed, one of
+    // them selected.
     let agents_log = shown_log(workspace).map(|(log, call)| {
         let opens = call.is_some_and(|logged| logged.entry.sql.is_some() && asked.call_saved);
-        (log.all, call.is_some(), opens, log.total > 0)
+        let referred = call.is_some_and(|logged| logged.entry.tracking.reference.is_some());
+        let replays = call
+            .is_some_and(|logged| crate::backend::replay::Unavailable::of(&logged.entry).is_none());
+        let listed = (log.shows == crate::model::LogShows::Investigations)
+            .then(|| log.investigations.selected.is_some());
+        (
+            log.all,
+            call.is_some(),
+            opens,
+            log.total > 0,
+            (referred, replays),
+            listed,
+        )
     });
     // Whether its connection is saved: one saved no more has nothing to
     // allow.
@@ -3934,22 +3986,44 @@ fn status_line(
                 gettext(locale, "details"),
                 pgettext(locale, "key hint", "open"),
                 gettext(locale, "export"),
+                gettext(locale, "investigations"),
+                gettext(locale, "copy reference"),
+                pgettext(locale, "key hint", "replay"),
             ];
             match agents_log {
                 // The Log view's keys in the place of the activity's.
-                Some((all, selected, opens, any)) => {
+                Some((all, _, _, _, _, Some(chosen))) => {
+                    let scope = if all { &*log_words[4] } else { &*log_words[3] };
+                    agents_hints = vec![
+                        (&agents_log_key, &*log_words[1], true),
+                        (&agents_groups_key, &*log_words[2], true),
+                        (&agents_scope_key, scope, true),
+                        (&agents_move_key, &*log_words[9], true),
+                    ];
+                    if chosen {
+                        agents_hints.push((&agents_details_key, &*log_words[7], true));
+                    }
+                }
+                Some((all, selected, opens, any, (referred, replays), None)) => {
                     let scope = if all { &*log_words[4] } else { &*log_words[3] };
                     agents_hints = vec![
                         (&agents_log_key, &*log_words[1], true),
                         (&agents_scope_key, scope, true),
                         (&agents_filter_key, &*log_words[5], true),
                         (&agents_move_key, &*log_words[2], true),
+                        (&agents_groups_key, &*log_words[9], true),
                     ];
                     if selected {
                         agents_hints.push((&agents_details_key, &*log_words[6], true));
                     }
                     if opens {
                         agents_hints.push((&agents_open_key, &*log_words[7], true));
+                    }
+                    if referred {
+                        agents_hints.push((&agents_reference_key, &*log_words[10], true));
+                    }
+                    if replays {
+                        agents_hints.push((&agents_replay_key, &*log_words[11], true));
                     }
                     if any {
                         agents_hints.push((&agents_export_key, &*log_words[8], true));
@@ -4009,7 +4083,18 @@ fn status_line(
                 }
                 return;
             }
-            if agents.is_some() {
+            let replay_words = [gettext(locale, "run"), gettext(locale, "cancel")];
+            if let Some((runs, running)) = replay_line {
+                agents_hints = Vec::new();
+                if runs {
+                    agents_hints.push((&replay_run_key, &*replay_words[0], true));
+                }
+                if running {
+                    agents_hints.push((&replay_cancel_key, &*replay_words[1], true));
+                }
+                agents_hints.push((&sidebar_key, &*tables_word, true));
+            }
+            if agents.is_some() || replay_line.is_some() {
                 let left = rect.left() + 12.0;
                 let hints = own_hints.as_deref().unwrap_or(&agents_hints);
                 widgets::key_hints(ui, (left, y), hints, 18.0, &look, &palette);

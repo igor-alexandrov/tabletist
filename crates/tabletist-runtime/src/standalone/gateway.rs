@@ -350,6 +350,10 @@ impl Session for StandaloneSession {
         Ok(Schemas { names, home })
     }
 
+    async fn schema_context(&self) -> Result<Option<String>, Failure> {
+        self.ended(None, self.connection.schema_context()).await
+    }
+
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
         self.ended(None, self.connection.list_objects(schema)).await
     }

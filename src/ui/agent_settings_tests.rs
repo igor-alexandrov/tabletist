@@ -52,7 +52,7 @@ fn agents_view(harness: &Harness, tab: ConnTabId) -> Option<AgentsView> {
     }
     workspace.tabs.iter().find_map(|open| match open {
         Tab::Agents(agents) => Some(agents.view),
-        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
     })
 }
 
@@ -131,7 +131,9 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         assert_eq!(harness.app.settings.mcp_log_days, 90, "{}", look.name);
         // The notification, off.
         if look.terminal {
-            super::tests::type_key(&mut harness, egui::Key::J, "j");
+            for _ in 0..2 {
+                super::tests::type_key(&mut harness, egui::Key::J, "j");
+            }
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
             harness.click("Notify when an agent connects");
@@ -140,7 +142,7 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         assert!(!harness.app.settings.mcp_notify, "{}", look.name);
         // Off again: what Stop all agents was.
         if look.terminal {
-            for _ in 0..6 {
+            for _ in 0..7 {
                 super::tests::type_key(&mut harness, egui::Key::K, "k");
             }
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
@@ -724,5 +726,63 @@ fn the_agents_pane_names_every_level_of_a_connection() {
             .collect();
         assert_eq!(said.len(), 1, "{}: {said:?}", look.name);
         assert!(said[0].contains(levels), "{}: {}", look.name, said[0]);
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn the_values_switch_is_off_and_says_what_it_keeps_and_is_the_persons_own_yes() {
+    use crate::agents_shown::Raised;
+    use crate::settings::{OptionId, OptionValue};
+    for look in looks() {
+        let (mut harness, _tab) = connected(look);
+        // Tall enough for the whole pane, its notes with it.
+        harness.size = egui::vec2(1440.0, 1400.0);
+        harness.app.apply(Action::ShowAgentSettings);
+        harness.settle();
+        let tree = harness.settle();
+        let explained = tree.nodes.iter().any(|(_, node)| {
+            [node.label(), node.description(), node.value()]
+                .into_iter()
+                .flatten()
+                .any(|text| {
+                    let text = text.to_lowercase();
+                    text.contains("for as long as the log keeps the call")
+                        && text.contains("none kept before is used")
+                })
+        });
+        assert!(explained, "{}", look.name);
+        let name = "keep published queries' values";
+        assert!(
+            crate::testing::labels(&tree)
+                .iter()
+                .any(|label| label.to_lowercase().contains(name)),
+            "{}",
+            look.name
+        );
+        assert!(!harness.app.keeps_values(), "{}", look.name);
+        // The settings file turned it on: held, and the switch shows Off.
+        harness.app.settings.mcp_keep_published_values = true;
+        harness.app.check_agents();
+        harness.settle();
+        assert_eq!(harness.app.agents_held, [Raised::KeepValues]);
+        let shown = crate::ui::settings::shown(&harness.app);
+        assert_eq!(
+            shown.value(OptionId::KeepPublishedValues),
+            OptionValue::KeepPublishedValues(false)
+        );
+        // Turned on here, by the control that shows it: the seventh row of
+        // the terminal look's.
+        if look.terminal {
+            for _ in 0..6 {
+                super::tests::type_key(&mut harness, egui::Key::J, "j");
+            }
+            harness.press(egui::Key::Space, egui::Modifiers::NONE);
+        } else {
+            harness.click("Keep published queries' values");
+        }
+        harness.settle();
+        assert!(harness.app.agents_held.is_empty(), "{}", look.name);
+        assert!(harness.app.keeps_values(), "{}", look.name);
     }
 }

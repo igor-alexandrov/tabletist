@@ -1492,6 +1492,13 @@ async fn sqlite_keeps_no_zone_for_its_moments() {
 }
 
 #[tokio::test]
+async fn sqlite_resolves_a_name_against_its_file() {
+    let (connection, _dir) = fixture().await;
+    let context = within(connection.schema_context()).await.unwrap();
+    assert_eq!(context.as_deref(), Some(r#"["main"]"#));
+}
+
+#[tokio::test]
 async fn the_server_version_names_sqlite() {
     let (connection, _dir) = fixture().await;
     let version = within(connection.server_version()).await.unwrap();

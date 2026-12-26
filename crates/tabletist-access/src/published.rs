@@ -229,6 +229,7 @@ pub async fn run<G: Gateway>(
     note.request = Some(
         json!({ "query": echo(&asked.query), "publication": echo(&asked.publication) }).to_string(),
     );
+    note.holds(&listed)?;
     let approved = pinned(&offered, asked)?;
     note.request = Some(logged(&approved));
     if asked.asked.rows == Some(0) || asked.asked.timeout_ms == Some(0) {
@@ -267,8 +268,8 @@ pub async fn run<G: Gateway>(
     // publication is still the one in force, on the connection as it was.
     still(gateway, &offered, &approved, asked)?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
-    let reading = agent_read(&session, &read, limits, &listed);
-    let answer = within(stop, limits, reading).await;
+    let reading = crate::operations::read_in(&session, &read, limits, &listed.sources, note);
+    let (schema, answer) = within(stop, limits, reading).await;
     // And once more after the read, whatever it came to: a run whose
     // publication was withdrawn while it ran answers nothing of it, and
     // says that rather than how its read ended.
@@ -303,6 +304,14 @@ pub async fn run<G: Gateway>(
         .map(|column| column.name.as_str())
         .collect();
     note.masked = (!masked.is_empty()).then(|| json!(masked).to_string());
+    // Its values go with the note to be sealed, or dropped, as the
+    // service decides: never into the entry's own columns.
+    note.pins = note.tracked.then(|| crate::tracked::Pins {
+        target: listed.target.clone(),
+        schema,
+        asked: asked.asked,
+        values: Some(asked.values.clone()),
+    });
     Ok(Response::Ran {
         query: Ran {
             name: approved.name.clone(),
@@ -311,15 +320,6 @@ pub async fn run<G: Gateway>(
         },
         rows,
     })
-}
-
-async fn agent_read<S: crate::gateway::Session>(
-    session: &S,
-    read: &agent::Read,
-    limits: Limits,
-    listed: &Listed,
-) -> Result<agent::Answer, Failure> {
-    session.read(read, limits, &listed.sources).await
 }
 
 /// The publication `asked` pins, on the connection it names: its token,

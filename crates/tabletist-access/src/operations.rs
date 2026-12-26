@@ -24,6 +24,7 @@ use crate::notes::{Notes, TableNote};
 use crate::refusal::{Refused, code};
 use crate::service::Note;
 use crate::stop::{Stop, Why};
+use crate::tracked::{Moved, Pins};
 
 /// How long past its connection's time a call is left before this crate
 /// ends it: the database's own timeout comes first, and says more.
@@ -1057,6 +1058,7 @@ pub async fn read<G: Gateway>(
     note: &mut Note,
 ) -> Result<Rows, Refused> {
     asked.check()?;
+    note.holds(listed)?;
     let limits = asked.within(listed.limits);
     // An engine that cannot keep what is hidden reads nothing while
     // anything is: no session is opened to be told so.
@@ -1070,8 +1072,8 @@ pub async fn read<G: Gateway>(
         .map_err(|_| Refused::from(agent::Refusal::NotParsed))??;
     let session = open(gateway, stop, listed, limits).await?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
-    let reading = session.read(&read, limits, &listed.sources);
-    let answer = within(stop, limits, reading).await;
+    let reading = read_in(&session, &read, limits, &listed.sources, note);
+    let (schema, answer) = within(stop, limits, reading).await;
     let answer = settle(answer, stop, listed, limits)?;
     note.took = Some(answer.elapsed);
     let rows = answer::bound(&answer, MAX_ANSWER_BYTES).map_err(|_| {
@@ -1091,7 +1093,41 @@ pub async fn read<G: Gateway>(
         .map(|column| column.name.as_str())
         .collect();
     note.masked = (!masked.is_empty()).then(|| json!(masked).to_string());
+    note.pins = note.tracked.then(|| Pins {
+        target: listed.target.clone(),
+        schema,
+        asked,
+        values: None,
+    });
     Ok(rows)
+}
+
+/// Runs `read` in `session`, after what its unqualified names resolve
+/// against where the call is `tracked`: on the same session, so that it is
+/// what the read had. A context that cannot be read is none, and fails
+/// nothing: the read says itself what is wrong with the session. A replay
+/// is held to its call's: with another, or one that cannot be read, it
+/// reads nothing.
+pub(crate) async fn read_in<S: Session>(
+    session: &S,
+    read: &agent::Read,
+    limits: Limits,
+    sources: &agent::Sources,
+    note: &mut Note,
+) -> (Option<String>, Result<agent::Answer, Failure>) {
+    let schema = match &note.held {
+        Some(held) => match session.schema_context().await {
+            Ok(Some(now)) if now == held.schema => Some(now),
+            Ok(_) => {
+                note.moved = Some(Moved::Schema);
+                return (None, Err(Failure::Unavailable));
+            }
+            Err(failure) => return (None, Err(failure)),
+        },
+        None if note.tracked => session.schema_context().await.ok().flatten(),
+        None => None,
+    };
+    (schema, session.read(read, limits, sources).await)
 }
 
 /// A caller's values as the log keeps them: the list as it came, as JSON.
@@ -1182,6 +1218,7 @@ mod tests {
             dialect,
             limits: ten_seconds(),
             sources,
+            target: None,
         }
     }
 
@@ -1353,6 +1390,10 @@ mod tests {
     }
 
     impl Session for CountedSession {
+        async fn schema_context(&self) -> Result<Option<String>, Failure> {
+            Ok(None)
+        }
+
         async fn schemas(&self) -> Result<Schemas, Failure> {
             Ok(Schemas {
                 names: vec!["main".into()],

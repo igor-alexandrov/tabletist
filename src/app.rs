@@ -39,6 +39,7 @@ mod editing;
 mod export;
 mod history;
 mod import;
+mod replay;
 pub use export::{ExportFacts, ResultFacts};
 pub(crate) mod ask;
 mod assistant;
@@ -349,6 +350,9 @@ pub struct App {
     /// (its undo history holds copies of the script) is dropped once a
     /// frame has the `egui::Context` to drop it from.
     pub closed_editors: Vec<(ConnTabId, TabId)>,
+    /// The replays sent and not ended: one whose tab is gone is cancelled
+    /// ([`App::leave_replays`]).
+    replays_out: std::collections::BTreeSet<u64>,
     /// How long after the last keystroke a foreign key picker's search is
     /// sent. `key_picker::DELAY`; nothing in the tests.
     pub lookup_delay: std::time::Duration,
@@ -369,6 +373,9 @@ pub struct App {
     /// The agent server is the app's to start and stop
     /// ([`App::serve_agents`]): not in tests, nor in the demo.
     serves_agents: bool,
+    /// Whether the backend was last told to keep the values given to
+    /// published queries ([`App::keeps_values`]).
+    told_keeps_values: bool,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
     /// What agents may do as the approved record says it, in the form the
@@ -627,12 +634,14 @@ impl App {
             window_title: "Tabletist".into(),
             window_asks: Vec::new(),
             closed_editors: Vec::new(),
+            replays_out: std::collections::BTreeSet::new(),
             lookup_delay: crate::key_picker::DELAY,
             references_pause: crate::references::PAUSE,
             caret_blinks: true,
             lookups: Vec::new(),
             closing: false,
             serves_agents: false,
+            told_keeps_values: false,
             agents: crate::model::AgentsState::default(),
             agents_shown,
             approvals: approvals::State::default(),
@@ -1206,6 +1215,8 @@ impl App {
         self.stop_orphaned_run();
         self.follow_assistant_pane();
         self.follow_suggestions();
+        self.forget_published_replays();
+        self.leave_replays();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -1896,7 +1907,7 @@ impl App {
                             let (columns, rows, _) = sql.shown_rows()?;
                             ("query", columns, rows)
                         }
-                        Tab::Agents(_) | Tab::History(_) => return None,
+                        Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => return None,
                     };
                     let tabletist_db::Value::Bytes(bytes) = rows.get(row)?.get(col)? else {
                         return None;
@@ -2702,7 +2713,7 @@ impl App {
                     });
                 // The log as it is now, each time it is shown.
                 if shown.is_some() && view == crate::model::AgentsView::Log {
-                    self.read_agents_log(tab, false);
+                    self.read_shown_log(tab);
                 }
             }
             Action::OpenProposal { tab, id } => self.open_proposal(tab, id),
@@ -2719,14 +2730,36 @@ impl App {
                 self.reject_proposal(tab, &id, &digest);
             }
             Action::ToggleAgentsLogScope(tab) => {
+                let Some(conn) = self
+                    .workspace(tab)
+                    .map(|workspace| workspace.conn_id.0.clone())
+                else {
+                    return;
+                };
                 if let Some(agents) = self
                     .workspace_mut(tab)
                     .and_then(crate::model::Workspace::agents_tab_mut)
                 {
-                    agents.log.all = !agents.log.all;
-                    agents.log.selected = None;
+                    agents.log.toggle_scope(&conn);
                 }
-                self.read_agents_log(tab, false);
+                self.read_shown_log(tab);
+            }
+            Action::ShowAgentsLogAs { tab, shows } => {
+                if let Some(agents) = self
+                    .workspace_mut(tab)
+                    .and_then(crate::model::Workspace::agents_tab_mut)
+                {
+                    let log = &mut agents.log;
+                    if log.shows == shows {
+                        return;
+                    }
+                    log.shows = shows;
+                    log.filters_open = false;
+                    log.details_open = false;
+                    // The list comes back on the one that was open.
+                    log.investigations.selected = log.investigation.clone();
+                }
+                self.read_shown_log(tab);
             }
             Action::MoreAgentsLog(tab) => self.read_agents_log(tab, true),
             Action::FilterAgentsLog { tab, filter } => {
@@ -2746,6 +2779,13 @@ impl App {
                         AgentsLogFilter::Search(text) => {
                             std::mem::replace(&mut log.search, text.clone()) != text
                         }
+                        // Its calls, beside the other filters.
+                        AgentsLogFilter::Investigation(open) => {
+                            let listed = log.shows != crate::model::LogShows::Calls;
+                            log.shows = crate::model::LogShows::Calls;
+                            std::mem::replace(&mut log.investigation, open.clone()) != open
+                                || listed
+                        }
                     };
                     if changed {
                         log.selected = None;
@@ -2763,12 +2803,19 @@ impl App {
                 }
             }
             Action::OpenAgentsLogCall { tab, id } => self.open_agents_log_call(tab, id),
+            action @ (Action::ReplayAgentsLogCall { .. }
+            | Action::CheckReplay { .. }
+            | Action::RunReplay { .. }
+            | Action::CancelReplay { .. }
+            | Action::EditReplayCopy { .. }
+            | Action::SelectReplayCell { .. }
+            | Action::MoveReplayCell { .. }) => self.apply_replay(action),
             Action::ExportAgentsLog(tab) => {
                 let filter = self.workspace(tab).and_then(|workspace| {
                     let conn = workspace.conn_id.0.clone();
                     workspace.tabs.iter().find_map(|open| match open {
                         Tab::Agents(agents) => Some(agents.log.filter(&conn)),
-                        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+                        Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
                     })
                 });
                 if let Some(filter) = filter {
@@ -2802,6 +2849,24 @@ impl App {
                     .and_then(crate::model::Workspace::agents_tab_mut)
                 {
                     let log = &mut agents.log;
+                    if log.shows == crate::model::LogShows::Investigations {
+                        let listed = &mut log.investigations;
+                        let at = listed
+                            .selected
+                            .as_ref()
+                            .and_then(|open| listed.groups.iter().position(|group| open.is(group)));
+                        let to = match at {
+                            None => 0,
+                            Some(at) => at
+                                .saturating_add_signed(step)
+                                .min(listed.groups.len().saturating_sub(1)),
+                        };
+                        listed.selected = listed
+                            .groups
+                            .get(to)
+                            .map(crate::model::LogInvestigation::of);
+                        return;
+                    }
                     let at = log
                         .selected
                         .and_then(|id| log.calls.iter().position(|logged| logged.id == id));
@@ -3650,9 +3715,12 @@ impl App {
                     workspace.catalog_changed();
                     // The other database has other objects, but a SQL
                     // editor's text is the user's work: it stays, and so
-                    // do the connection's Agents and History tabs.
-                    workspace.tabs.retain(|open| {
-                        matches!(open, Tab::Sql(_) | Tab::Agents(_) | Tab::History(_))
+                    // do the connection's Agents and History tabs, and a
+                    // replay, which is held to where its call was answered
+                    // and never runs on this window's session.
+                    workspace.tabs.retain(|open| match open {
+                        Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => true,
+                        Tab::Object(_) => false,
                     });
                     workspace.active_tab = workspace
                         .active_tab
@@ -6080,6 +6148,17 @@ impl App {
                     self.log_called(on.as_deref());
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
+                AgentsEvent::InvestigationsRead { asked, groups } => {
+                    self.investigations_read(asked, groups);
+                }
+                AgentsEvent::ReplayChecked { asked, checked } => {
+                    self.replay_checked(asked, checked);
+                }
+                AgentsEvent::Replayed {
+                    asked,
+                    result,
+                    logged,
+                } => self.replayed(asked, result, logged),
                 AgentsEvent::Reviewed => self.reviewed(),
                 AgentsEvent::Proposals(cards) => self.proposals_told(cards),
                 AgentsEvent::ProposalReview { id, review } => self.proposal_reviewed(id, review),
@@ -6750,6 +6829,27 @@ impl App {
             && self.managed.server_allowed()
     }
 
+    /// Whether the log keeps the values given to published queries: the
+    /// settings say so and the record approves it. Read from the record
+    /// alone, so what is held, or on its way to the disk, keeps none.
+    pub fn keeps_values(&self) -> bool {
+        self.approvals.loaded
+            && self.settings.mcp_keep_published_values
+            && self.approvals.record.keep_values
+    }
+
+    /// Tells the backend whether the log keeps published queries' values,
+    /// where that is not what it was last told: off until it is told
+    /// otherwise.
+    fn tell_keeps_values(&mut self) {
+        let keep = self.keeps_values();
+        if self.serves_agents && self.told_keeps_values != keep {
+            self.told_keeps_values = keep;
+            self.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(keep)));
+        }
+    }
+
     /// What agents may do on `saved` now: its access, or what was shown
     /// where a change made outside the app is held. A change of its masked
     /// columns held against a shown entry that does not read leaves it Off
@@ -6826,24 +6926,32 @@ impl App {
         }
         if !self.approvals.loaded {
             self.agents_held.clear();
+            self.tell_keeps_values();
             return;
         }
+        // Before anything else is served: what the owner turned off is
+        // closed from here on.
+        self.tell_keeps_values();
         // What was approved, as the checks below and what is served read it.
         self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
         let enabled = self.settings.mcp_enabled;
-        let (raised, _) = crate::approvals::standing::compare(
+        let (mut raised, _) = crate::approvals::standing::compare(
             &self.approvals.record,
             enabled,
             &self.connections.connections,
             &|saved| self.approval_now(saved),
         );
         // What the files lower, against the record with what is on its way.
-        let (_, lowered) = crate::approvals::standing::compare(
-            &self.pending_record(),
+        let pending = self.pending_record();
+        let (_, mut lowered) = crate::approvals::standing::compare(
+            &pending,
             enabled,
             &self.connections.connections,
             &|saved| self.approval_now(saved),
         );
+        let keep = self.settings.mcp_keep_published_values;
+        raised.extend(crate::approvals::standing::keep_values(&self.approvals.record, keep).0);
+        lowered.extend(crate::approvals::standing::keep_values(&pending, keep).1);
         if !raised.is_empty() && raised != self.agents_held {
             // Which connections, and to what, is the person's to read.
             log::warn!(
@@ -6911,6 +7019,10 @@ impl App {
         if kept.contains(&Raised::Server) {
             edits.push(crate::approvals::Edit::Server(true));
             approved.push(Raised::Server);
+        }
+        if kept.contains(&Raised::KeepValues) {
+            edits.push(crate::approvals::Edit::KeepValues(true));
+            approved.push(Raised::KeepValues);
         }
         let mut done: Vec<crate::connections::ConnectionId> = Vec::new();
         for raise in &kept {
@@ -6989,6 +7101,9 @@ impl App {
         if back.contains(&Raised::Server) {
             self.change_settings(|settings| settings.mcp_enabled = false);
         }
+        if back.contains(&Raised::KeepValues) {
+            self.change_settings(|settings| settings.mcp_keep_published_values = false);
+        }
         let mut changed = false;
         for raise in back {
             let Some(id) = raise.connection().cloned() else {
@@ -6996,7 +7111,7 @@ impl App {
             };
             if let Some(mut saved) = self.connections.get(&id).cloned() {
                 match raise {
-                    Raised::Server => {}
+                    Raised::Server | Raised::KeepValues => {}
                     Raised::Access { .. } => saved.agents.access = self.agents_shown.access_of(&id),
                     Raised::Tables { .. } => saved.agents.tables = self.agents_shown.tables_of(&id),
                     // What was shown that does not read cannot be written
@@ -7054,6 +7169,14 @@ impl App {
             OptionValue::AgentsOn(true) => {
                 self.turn_agents_on();
                 self.settings.mcp_enabled
+            }
+            // On in the file already, and held: turned on here, it is the
+            // person's own doing, which keeps it.
+            OptionValue::KeepPublishedValues(true) if self.settings.mcp_keep_published_values => {
+                if !self.keeps_values() {
+                    self.approve_raised(vec![crate::agents_shown::Raised::KeepValues]);
+                }
+                true
             }
             value => {
                 let value = value.for_look(&self.settings, self.look.terminal);
@@ -7282,6 +7405,12 @@ impl App {
             self.notice = Some("Agents cannot reach Tabletist on this system yet.".into());
             return;
         }
+        // Off in the backend until it is told otherwise.
+        self.told_keeps_values = self.keeps_values();
+        if self.told_keeps_values {
+            self.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(true)));
+        }
         self.backend.send(Command::Agents(AgentsCommand::Start {
             log: self.dirs.agents_log_file(),
             log_days: self.managed.log_days(self.settings.mcp_log_days),
@@ -7401,9 +7530,13 @@ impl App {
         // Approved once the settings say so: what is approved is what the
         // files then say.
         let turned_on = !self.settings.mcp_enabled && settings.mcp_enabled;
+        let keeps = !self.settings.mcp_keep_published_values && settings.mcp_keep_published_values;
         self.apply_settings(settings);
         if turned_on {
             self.approve_raised(vec![crate::agents_shown::Raised::Server]);
+        }
+        if keeps {
+            self.approve_raised(vec![crate::agents_shown::Raised::KeepValues]);
         }
         self.save_settings();
         self.record_changed_undo(kept);
@@ -8391,6 +8524,87 @@ impl App {
         workspace.pane = Pane::Grid;
     }
 
+    /// Reads what the Log view of `tab` lists: its calls, or the
+    /// investigations.
+    fn read_shown_log(&mut self, tab: ConnTabId) {
+        let shows = self
+            .workspace_mut(tab)
+            .and_then(crate::model::Workspace::agents_tab_mut)
+            .map(|agents| agents.log.shows);
+        match shows {
+            Some(crate::model::LogShows::Calls) => self.read_agents_log(tab, false),
+            Some(crate::model::LogShows::Investigations) => self.read_investigations(tab),
+            None => {}
+        }
+    }
+
+    /// Reads the investigations of the Log view of `tab`, those of its
+    /// scope.
+    fn read_investigations(&mut self, tab: ConnTabId) {
+        let asked = self.next_id();
+        let log = self.dirs.agents_log_file();
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        let conn = workspace.conn_id.0.clone();
+        let Some(agents) = workspace.agents_tab_mut() else {
+            return;
+        };
+        agents.log.investigations.asked = Some(asked);
+        let connection = (!agents.log.all).then_some(conn);
+        self.backend
+            .send(Command::Agents(AgentsCommand::ReadInvestigations {
+                log,
+                connection,
+                asked,
+            }));
+    }
+
+    /// The investigations, for the tab that asked for them.
+    fn investigations_read(
+        &mut self,
+        asked: u64,
+        groups: Result<tabletist_access::Groups, String>,
+    ) {
+        let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
+        for tab in tabs {
+            let Some(agents) = self
+                .workspace_mut(tab)
+                .and_then(crate::model::Workspace::agents_tab_mut)
+            else {
+                continue;
+            };
+            let listed = &mut agents.log.investigations;
+            if listed.asked != Some(asked) {
+                continue;
+            }
+            listed.asked = None;
+            listed.read = true;
+            let again = std::mem::take(&mut listed.stale);
+            match groups {
+                Ok(groups) => {
+                    listed.groups = groups.groups;
+                    listed.more = groups.more;
+                    listed.failed = None;
+                    if let Some(open) = &listed.selected
+                        && !listed.groups.iter().any(|group| open.is(group))
+                    {
+                        listed.selected = None;
+                    }
+                }
+                Err(error) => {
+                    // Its words are the file's and SQLite's, never a call's.
+                    log::warn!("the log's investigations could not be read: {error}");
+                    listed.failed = Some(error);
+                }
+            }
+            if again {
+                self.read_investigations(tab);
+            }
+            return;
+        }
+    }
+
     /// Reads the first page of the Log view of `tab`, or, with `more`, the
     /// page after its last call. One read at a time.
     fn read_agents_log(&mut self, tab: ConnTabId, more: bool) {
@@ -8454,6 +8668,7 @@ impl App {
                     log.more = page.more;
                     if !more {
                         log.agents = page.agents.clone();
+                        log.elsewhere = page.elsewhere;
                     }
                     log.failed = None;
                     // A call that is not on the page any more is not
@@ -8506,10 +8721,17 @@ impl App {
                 continue;
             };
             let log = &mut agents.log;
-            let shows = agents.view == crate::model::AgentsView::Log
-                && log.calls.len() <= crate::backend::LOG_PAGE as usize
-                && (log.all || here);
-            if !shows {
+            if agents.view != crate::model::AgentsView::Log || !(log.all || here) {
+                continue;
+            }
+            if log.shows == crate::model::LogShows::Investigations {
+                match log.investigations.asked {
+                    Some(_) => log.investigations.stale = true,
+                    None => self.read_investigations(tab),
+                }
+                continue;
+            }
+            if log.calls.len() > crate::backend::LOG_PAGE as usize {
                 continue;
             }
             match log.asked {
@@ -8532,7 +8754,10 @@ impl App {
             // or a program of theirs did, and is not told of each.
             let told = match session.transport {
                 tabletist_access::Transport::Mcp => true,
-                tabletist_access::Transport::Cli | tabletist_access::Transport::Standalone => false,
+                tabletist_access::Transport::Cli
+                | tabletist_access::Transport::Standalone
+                // The person's own replay, which is no session of a program's.
+                | tabletist_access::Transport::App => false,
             };
             if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));
@@ -8716,7 +8941,7 @@ impl App {
         let workspace = self.workspace(tab)?;
         let selected = workspace.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.selected.as_ref()),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })?;
         let listed = self.agents.listed(&workspace.conn_id);
         listed
@@ -8798,7 +9023,7 @@ impl App {
             .and_then(|workspace| {
                 workspace.tabs.iter().find_map(|open| match open {
                     Tab::Agents(agents) => Some(agents),
-                    Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+                    Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
                 })
             })
             .and_then(|agents| agents.log.calls.iter().find(|logged| logged.id == id))
@@ -8809,6 +9034,16 @@ impl App {
         let (Some(sql), Some(on)) = (entry.sql, entry.connection_id) else {
             return;
         };
+        self.open_statement(tab, on, |driver| {
+            logged_statement(driver, &sql, entry.params.as_deref())
+        });
+    }
+
+    /// `text`, for the driver of the connection `on`, in a new SQL editor
+    /// of that connection on its saved database: this window's where it is
+    /// one, else another's, else one that is opened. The editor is
+    /// read-only and nothing is run. Nothing for a connection deleted since.
+    fn open_statement(&mut self, tab: ConnTabId, on: String, text: impl Fn(Driver) -> String) {
         let conn = crate::connections::ConnectionId(on);
         let Some(saved) = self.connections.get(&conn).cloned() else {
             return;
@@ -8847,7 +9082,7 @@ impl App {
                 id
             }
         };
-        let text = logged_statement(saved.spec.driver, &sql, entry.params.as_deref());
+        let text = text(saved.spec.driver);
         let Some(id) = self.new_sql_tab(target) else {
             return;
         };
@@ -13895,6 +14130,7 @@ mod tests {
             total: 186,
             more,
             agents: vec!["Claude Code".into()],
+            ..tabletist_access::Page::default()
         }
     }
 
@@ -14162,6 +14398,7 @@ mod tests {
             agent: Some("Cursor".into()),
             result: Some("refused".into()),
             search: Some("books".into()),
+            ..tabletist_access::LogFilter::default()
         };
         assert_eq!(filter(&app), (wanted.clone(), None));
         assert_eq!(agents_log(&app, tab).selected, None);
@@ -14705,6 +14942,37 @@ masked = ["orders.email"]
             agents_sent(&app).last(),
             Some(AgentsCommand::LogDays(365))
         ));
+    }
+
+    /// Told to the backend as the owner says it: nothing where it was
+    /// never turned on, before the start where it was, and each change.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn keeping_published_values_is_told_only_as_the_owner_says_it() {
+        let told = |app: &App| -> Vec<bool> {
+            agents_sent(app)
+                .iter()
+                .filter_map(|sent| match sent {
+                    AgentsCommand::KeepValues(keep) => Some(*keep),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (mut app, _dir) = app_under("version = 1\n");
+        app.serve_agents();
+        app.change_settings(|settings| settings.mcp_enabled = true);
+        assert_eq!(told(&app), Vec::<bool>::new());
+        app.change_settings(|settings| settings.mcp_keep_published_values = true);
+        assert_eq!(told(&app), [true]);
+        app.change_settings(|settings| settings.mcp_enabled = false);
+        app.change_settings(|settings| settings.mcp_enabled = true);
+        let sent = agents_sent(&app);
+        assert!(matches!(
+            sent[sent.len() - 2..],
+            [AgentsCommand::KeepValues(true), AgentsCommand::Start { .. }]
+        ));
+        app.change_settings(|settings| settings.mcp_keep_published_values = false);
+        assert_eq!(told(&app).last(), Some(&false));
     }
 
     #[test]

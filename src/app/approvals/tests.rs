@@ -663,3 +663,176 @@ fn a_proposal_grant_being_written_serves_nothing_until_it_lasts() {
     answer_late(&mut app, &mut anchor);
     assert_eq!(proposals_served(&app, &id), Some(orders()));
 }
+
+/// What the backend was told of keeping published queries' values.
+fn told_values(app: &App) -> Vec<bool> {
+    app.backend
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Agents(AgentsCommand::KeepValues(keep)) => Some(*keep),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The settings file changed by another program, as its watch says it.
+fn settings_file_says(app: &mut App, keep: bool) {
+    let text = format!("[mcp]\nenabled = true\nkeep_published_values = {keep}\n");
+    app.apply_event(crate::backend::Event::SettingsFile { text, own: false });
+    assert_eq!(app.settings.mcp_keep_published_values, keep);
+}
+
+/// A window served on `dir`, access approved, keeping no values.
+fn serving(dir: &std::path::Path, anchor: MemoryAnchor) -> App {
+    let mut app = app_on(dir, anchor);
+    shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    app.serve_agents();
+    assert!(app.agents_on() && app.agents_held.is_empty());
+    app
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn an_edit_of_the_file_that_keeps_published_values_is_held_until_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = serving(dir.path(), MemoryAnchor::default());
+    settings_file_says(&mut app, true);
+    assert_eq!(app.agents_held, [Raised::KeepValues]);
+    assert!(!app.keeps_values());
+    assert_eq!(told_values(&app), Vec::<bool>::new());
+    assert!(app.agents_on(), "what was approved goes on");
+    // The app's own change of another setting keeps nothing that is held.
+    app.change_settings(|settings| settings.mcp_log_days = 90);
+    assert_eq!(app.agents_held, [Raised::KeepValues]);
+    assert_eq!(told_values(&app), Vec::<bool>::new());
+    // The settings' controls show it Off, as it is.
+    assert!(!app.changed_settings().mcp_keep_published_values);
+    let said = crate::ui::agents_held_said(app.locale, &app.agents_held, &[]).unwrap();
+    assert_eq!(
+        said,
+        "Changed outside Tabletist: the log may keep the values given to published queries. \
+         Until you answer, none of it is in force. Keep it, or put it back?"
+    );
+    // The bar says it whole: its Keep is the answer.
+    app.apply(Action::KeepAgentChangesFromBar(app.held_shown()));
+    assert!(app.agents_held.is_empty() && app.keeps_values());
+    assert_eq!(told_values(&app), [true]);
+    // Off in the file: at once, and a later turn on is held again.
+    settings_file_says(&mut app, false);
+    assert_eq!(told_values(&app), [true, false]);
+    assert!(!app.approvals.record.keep_values);
+    settings_file_says(&mut app, true);
+    assert_eq!(app.agents_held, [Raised::KeepValues]);
+    assert_eq!(told_values(&app), [true, false]);
+    // Put back: the file says it no more.
+    app.apply(Action::PutBackAgentChanges(app.agents_held.clone()));
+    assert!(!app.settings.mcp_keep_published_values);
+    assert!(app.agents_held.is_empty());
+    assert_eq!(told_values(&app), [true, false]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_file_changed_while_the_app_was_closed_keeps_no_values_until_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let app = serving(dir.path(), anchor.clone());
+    app.connections.save(&app.dirs.connections_file()).unwrap();
+    let start = || {
+        let mut backend = crate::backend::Backend::recording();
+        backend.anchor = Some(anchor.clone());
+        let settings = crate::settings::Settings {
+            mcp_enabled: true,
+            mcp_keep_published_values: true,
+            ..Default::default()
+        };
+        let mut app = App::new(AppDirs::at(dir.path()), settings.into(), backend);
+        app.serve_agents();
+        app
+    };
+    let mut again = start();
+    assert_eq!(again.agents_held, [Raised::KeepValues]);
+    assert!(again.agents_on() && !again.keeps_values());
+    assert_eq!(told_values(&again), Vec::<bool>::new());
+    again.apply(Action::KeepAgentChanges(again.agents_held.clone()));
+    assert_eq!(told_values(&again), [true]);
+    // It lasts: the next start reads it approved, and tells it before the
+    // service starts.
+    let last = start();
+    assert!(last.agents_held.is_empty() && last.keeps_values());
+    let told =
+        last.backend.sent.iter().position(|command| {
+            matches!(command, Command::Agents(AgentsCommand::KeepValues(true)))
+        });
+    let started = last
+        .backend
+        .sent
+        .iter()
+        .position(|command| matches!(command, Command::Agents(AgentsCommand::Start { .. })));
+    assert!(told.unwrap() < started.unwrap());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn an_approval_on_its_way_or_refused_keeps_no_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut anchor = MemoryAnchor::default();
+    let mut app = serving(dir.path(), anchor.clone());
+    // The replies come late from here on.
+    app.backend.anchor = None;
+    settings_file_says(&mut app, true);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    assert!(app.held_shown().is_empty(), "off the bar");
+    assert!(!app.keeps_values(), "not until its write lasts");
+    assert_eq!(told_values(&app), Vec::<bool>::new());
+    answer_late(&mut app, &mut anchor);
+    assert!(app.keeps_values());
+    // Turned off before its write is answered: off at once.
+    settings_file_says(&mut app, false);
+    assert!(!app.keeps_values());
+    answer_late(&mut app, &mut anchor);
+    // A keyring that refuses the write leaves it held.
+    settings_file_says(&mut app, true);
+    anchor
+        .refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    for _ in 0..3 {
+        answer_late(&mut app, &mut anchor);
+    }
+    assert!(!app.keeps_values());
+    assert_eq!(app.agents_held, [Raised::KeepValues]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn an_unverified_record_keeps_no_values_and_the_apps_own_switch_approves_them() {
+    use crate::settings::OptionValue;
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = serving(dir.path(), anchor.clone());
+    // The person's own switch is their approval.
+    assert!(app.set_option(OptionValue::KeepPublishedValues(true)));
+    assert!(app.agents_held.is_empty() && app.keeps_values());
+    // A record another program wrote approves nothing.
+    let path = app.dirs.approvals_file();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("keep_values"));
+    std::fs::write(&path, format!("{text} ")).unwrap();
+    let mut again = app_on(dir.path(), anchor);
+    shop(&mut again);
+    again.settings.mcp_keep_published_values = true;
+    again.check_agents();
+    again.serve_agents();
+    assert!(again.agents_held.contains(&Raised::KeepValues));
+    assert!(!again.keeps_values());
+    assert_eq!(told_values(&again), Vec::<bool>::new());
+    // On in the file and held, the switch shows Off: turned on here, it
+    // is kept, and nothing else that is held is.
+    assert!(again.set_option(OptionValue::KeepPublishedValues(true)));
+    assert!(again.keeps_values());
+    assert!(again.agents_held.contains(&Raised::Server));
+    assert_eq!(told_values(&again), [true]);
+}

@@ -99,6 +99,13 @@ pub fn show(
                 Kind::History,
                 false,
             ),
+            model::Tab::Replay(replay) => (
+                replay.id,
+                super::replay::title(replay, locale),
+                true,
+                Kind::Replay,
+                false,
+            ),
         })
         .collect();
     let active = workspace.active_tab;
@@ -350,6 +357,7 @@ enum Kind {
     Sql,
     Agents,
     History,
+    Replay,
 }
 
 /// One tab to draw.
@@ -403,6 +411,7 @@ fn mac_tab(
         Kind::Sql => Icon::Code,
         Kind::Agents => Icon::SquareTerminal,
         Kind::History => Icon::Clock,
+        Kind::Replay => Icon::SquareTerminal,
     };
     icon.image(palette.secondary, 14.0).paint_at(
         ui,
@@ -445,7 +454,7 @@ fn terminal_tab(
     // The look's lower case for an editor's name and the Agents tab's; a
     // table keeps its own.
     let name = match tab.kind {
-        Kind::Sql | Kind::Agents | Kind::History => look.label(tab.name),
+        Kind::Sql | Kind::Agents | Kind::History | Kind::Replay => look.label(tab.name),
         Kind::Table => tab.name.to_owned(),
     };
     // A table with pending changes says so after its name.

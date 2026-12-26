@@ -154,7 +154,7 @@ impl App {
     /// kept there.
     pub(crate) fn keep_from_bar(&mut self, said: &[Raised]) {
         let whole = said.iter().all(|raise| match raise {
-            Raised::Server => true,
+            Raised::Server | Raised::KeepValues => true,
             Raised::Access { id, .. } => {
                 self.approvals.loaded && standing::granted(&self.approvals.record, id)
             }
@@ -557,6 +557,9 @@ impl App {
         let mut edits = Vec::new();
         if kept.contains(&Raised::Server) {
             edits.push(Edit::Server(true));
+        }
+        if kept.contains(&Raised::KeepValues) {
+            edits.push(Edit::KeepValues(true));
         }
         let mut done = Vec::new();
         for raise in kept {

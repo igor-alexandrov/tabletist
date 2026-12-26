@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-25 13:39-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -149,7 +149,8 @@ msgstr[2] "{n} байт"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
-#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/references.rs src/ui/replay.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1059,7 +1060,7 @@ msgid "Add the highlighted table"
 msgstr "Добавить выделенную таблицу"
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
-#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
+#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
 #: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
 #: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
 #: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
@@ -1101,7 +1102,7 @@ msgstr "В конец DDL"
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
 #: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
 #: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs src/ui/replay.rs
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
@@ -1147,6 +1148,10 @@ msgstr "Отменить выделенный экспорт"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel the production write"
 msgstr "Отменить запись в production"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel the replay in front"
+msgstr "Отменить повтор на переднем плане"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel the update's download, in the settings"
@@ -1404,6 +1409,10 @@ msgstr "Копировать ожидающий SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the plan"
 msgstr "Копировать план"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the selected call's reference in the log"
+msgstr "Скопировать идентификатор выбранного вызова в журнале"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the selected statement"
@@ -2068,6 +2077,10 @@ msgid "Open the one selected in a SQL editor"
 msgstr "Открыть выбранное в редакторе SQL"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Open the selected call's replay, and run nothing"
+msgstr "Открыть повтор выбранного вызова, ничего не выполняя"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Open the selected call's statement in a SQL editor"
 msgstr "Открыть запрос выбранного вызова в редакторе SQL"
 
@@ -2356,6 +2369,10 @@ msgid "Run the highlighted Explain mode"
 msgstr "Выполнить выделенный режим Explain"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Run the replay in front"
+msgstr "Выполнить повтор на переднем плане"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Run the saved query"
 msgstr "Выполнить сохранённый запрос"
 
@@ -2483,6 +2500,10 @@ msgstr "Показать изменения, предложенные прогр
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the connection's Agents tab"
 msgstr "Показать вкладку «Агенты» подключения"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the log's investigations, or its calls"
+msgstr "Показать расследования в журнале или его вызовы"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the log, or what agents do now"
@@ -2860,6 +2881,7 @@ msgstr ""
 "выключите предлагаемые изменения."
 
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
+#: src/ui/replay.rs
 msgid "Agent"
 msgstr "Агент"
 
@@ -3673,6 +3695,19 @@ msgstr "Ключ скопирован"
 msgid "Value copied"
 msgstr "Значение скопировано"
 
+#: src/app/replay.rs
+msgid ""
+"An ordinary editor on your own session: no longer the agent's call, and not "
+"held to what programs may read."
+msgstr ""
+"Обычный редактор в вашем собственном сеансе: это уже не вызов агента, и "
+"ограничения на чтение для программ здесь не действуют."
+
+#: src/app/replay.rs
+msgid ""
+"The call's values are left out: put your own in place of its parameters."
+msgstr "Значения вызова не перенесены: подставьте свои вместо параметров."
+
 #: src/app/scripts.rs
 #, rust-format
 msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
@@ -4026,6 +4061,20 @@ msgstr ""
 "Пока вы это не оставите, программы ничего из этого не получат."
 
 #: src/ui/access_review.rs
+msgid ""
+"Tabletist's settings file has the log keep more than this computer approved. "
+"Until you keep it, the log keeps none of it."
+msgstr ""
+"Файл настроек Tabletist велит журналу хранить больше, чем одобрено на этом "
+"компьютере. Пока вы это не оставите, журнал ничего из этого не хранит."
+
+#: src/ui/access_review.rs
+msgid "The log keeps the values given to published queries, encrypted."
+msgstr ""
+"Журнал хранит значения, переданные опубликованным запросам, в зашифрованном "
+"виде."
+
+#: src/ui/access_review.rs
 msgid "Turn off"
 msgstr "Выключить"
 
@@ -4114,6 +4163,11 @@ msgstr[0] " и ещё {n}"
 msgstr[1] " и ещё {n}"
 msgstr[2] " и ещё {n}"
 
+#: src/ui/agents.rs
+#, rust-format
+msgid "A program names one as it calls, with {option}."
+msgstr "Программа называет его при вызове, с параметром {option}."
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
 msgid "Access"
@@ -4163,8 +4217,16 @@ msgid "Also:"
 msgstr "Также:"
 
 #: src/ui/agents.rs
+msgid "Calls"
+msgstr "Вызовы"
+
+#: src/ui/agents.rs
 msgid "Calls on"
 msgstr "Вызовы для"
+
+#: src/ui/agents.rs
+msgid "Close investigation"
+msgstr "Закрыть расследование"
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/sql_results.rs
 msgid "Code"
@@ -4175,12 +4237,21 @@ msgid "Columns sent"
 msgstr "Отправлены столбцы"
 
 #: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
+#: src/ui/replay.rs
 msgid "Connection"
 msgstr "Подключение"
 
 #: src/ui/agents.rs src/ui/settings/updates.rs
 msgid "Copied the command"
 msgstr "Команда скопирована"
+
+#: src/ui/agents.rs
+msgid "Copied the reference"
+msgstr "Идентификатор скопирован"
+
+#: src/ui/agents.rs
+msgid "Copy reference"
+msgstr "Скопировать идентификатор"
 
 #: src/ui/agents.rs
 msgid "Described"
@@ -4191,12 +4262,33 @@ msgid "Elsewhere"
 msgstr "На других подключениях"
 
 #: src/ui/agents.rs
+msgid "First call"
+msgstr "Первый вызов"
+
+#: src/ui/agents.rs
 msgid "Found"
 msgstr "Найдено"
 
+#: src/ui/agents.rs src/ui/replay.rs
+msgid "Investigation"
+msgstr "Расследование"
+
 #: src/ui/agents.rs
+#, rust-format
+msgid "Investigation {label} on {connection}"
+msgstr "Расследование {label} на {connection}"
+
+#: src/ui/agents.rs
+msgid "Investigations"
+msgstr "Расследования"
+
+#: src/ui/agents.rs src/ui/replay.rs
 msgid "Its connection was deleted."
 msgstr "Его подключение удалено."
+
+#: src/ui/agents.rs
+msgid "Last call"
+msgstr "Последний вызов"
 
 #: src/ui/agents.rs
 msgid "Listed"
@@ -4252,6 +4344,14 @@ msgstr "На этом подключении пока нет вызовов."
 msgid "No calls to export."
 msgstr "Нет вызовов для экспорта."
 
+#: src/ui/agents.rs
+msgid "No investigations in the log."
+msgstr "В журнале нет расследований."
+
+#: src/ui/agents.rs
+msgid "No investigations on this connection in the log."
+msgstr "В журнале нет расследований на этом подключении."
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
 #: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
@@ -4297,9 +4397,21 @@ msgstr "Выполнено как"
 msgid "Reading the log…"
 msgstr "Чтение журнала…"
 
+#: src/ui/agents.rs src/ui/replay.rs
+msgid "Reference"
+msgstr "Идентификатор"
+
+#: src/ui/agents.rs
+msgid "Replay…"
+msgstr "Повторить…"
+
 #: src/ui/agents.rs
 msgid "Request"
 msgstr "Запрос"
+
+#: src/ui/agents.rs
+msgid "Requests or a reference…"
+msgstr "Запросы или идентификатор…"
 
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Result"
@@ -4345,10 +4457,6 @@ msgstr ""
 "команду в терминале, а потом спросите агента о {name}."
 
 #: src/ui/agents.rs
-msgid "Search requests…"
-msgstr "Поиск по запросам…"
-
-#: src/ui/agents.rs
 msgid "Searched for"
 msgstr "Искали"
 
@@ -4363,6 +4471,10 @@ msgstr "Сервер: stdio"
 #: src/ui/agents.rs src/ui/picker.rs
 msgid "Show"
 msgstr "Показать"
+
+#: src/ui/agents.rs
+msgid "Show all connections"
+msgstr "Показать все подключения"
 
 #: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Show log"
@@ -4400,6 +4512,29 @@ msgstr "Скрипт редактора и текст схемы в журнал
 #: src/ui/agents.rs
 msgid "The log could not be read:"
 msgstr "Не удалось прочитать журнал:"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "The log has more: only the {n} investigation called last is listed."
+msgid_plural ""
+"The log has more: only the {n} investigations called last are listed."
+msgstr[0] ""
+"В журнале их больше: показано только {n} расследование с самыми поздними "
+"вызовами."
+msgstr[1] ""
+"В журнале их больше: показаны только {n} расследования с самыми поздними "
+"вызовами."
+msgstr[2] ""
+"В журнале их больше: показаны только {n} расследований с самыми поздними "
+"вызовами."
+
+#: src/ui/agents.rs
+msgid "The log lists"
+msgstr "В журнале показаны"
+
+#: src/ui/agents.rs
+msgid "This call is on another connection."
+msgstr "Этот вызов на другом подключении."
 
 #: src/ui/agents.rs src/ui/quick_open.rs
 msgid "This connection"
@@ -4460,6 +4595,10 @@ msgstr "все"
 msgid "all connections"
 msgstr "все подключения"
 
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "calls"
+msgstr "вызовы"
+
 #: src/ui/agents.rs
 msgid "cancelled"
 msgstr "отменён"
@@ -4489,6 +4628,10 @@ msgstr[0] "обрезано в журнале, из {n} байта"
 msgstr[1] "обрезано в журнале, из {n} байт"
 msgstr[2] "обрезано в журнале, из {n} байт"
 
+#: src/ui/agents.rs
+msgid "deleted connection"
+msgstr "удалённое подключение"
+
 #. Translators: a key hint, what Enter does on a
 #. plan's node: opens its details.
 #: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
@@ -4502,6 +4645,20 @@ msgstr "ошибка"
 #: src/ui/agents.rs
 msgid "filters"
 msgstr "фильтры"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "investigation {label} on {connection}"
+msgstr "расследование {label} на {connection}"
+
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "investigations"
+msgstr "расследования"
+
+#: src/ui/agents.rs
+msgctxt "investigation"
+msgid "label"
+msgstr "метка"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -4530,6 +4687,12 @@ msgstr "успешно"
 #: src/ui/agents.rs src/ui/history.rs src/ui/settings/terminal.rs
 msgid "on this computer"
 msgstr "на этом компьютере"
+
+#: src/ui/agents.rs src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgctxt "key hint"
+msgid "open"
+msgstr "открыть"
 
 #: src/ui/agents.rs
 msgid "open in sql tab"
@@ -4573,6 +4736,11 @@ msgstr "завершить сеанс"
 #: src/ui/agents.rs
 msgid "stopped"
 msgstr "остановлен"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "the {n} called last"
+msgstr "последние по времени: {n}"
 
 #: src/ui/agents.rs src/ui/workspace.rs
 msgid "this connection"
@@ -4643,6 +4811,14 @@ msgid_plural "{n} connections"
 msgstr[0] "{n} подключение"
 msgstr[1] "{n} подключения"
 msgstr[2] "{n} подключений"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} investigation"
+msgid_plural "{n} investigations"
+msgstr[0] "{n} расследование"
+msgstr[1] "{n} расследования"
+msgstr[2] "{n} расследований"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -8716,7 +8892,7 @@ msgstr "Все источники"
 msgid "Approved"
 msgstr "Одобрено"
 
-#: src/ui/history.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "Cancelled"
 msgstr "Отменено"
 
@@ -9553,6 +9729,15 @@ msgstr ""
 "этим не воспользуются. Оставить или вернуть как было?"
 
 #: src/ui/mod.rs
+#, rust-format
+msgid ""
+"Changed outside Tabletist: {changes}. Until you answer, none of it is in "
+"force. Keep it, or put it back?"
+msgstr ""
+"Изменено вне Tabletist: {changes}. Пока вы не ответите, ничего из этого не "
+"действует. Оставить или вернуть как было?"
+
+#: src/ui/mod.rs
 msgid "Put back"
 msgstr "Вернуть"
 
@@ -9579,6 +9764,10 @@ msgstr "программам разрешено выполнять опубли�
 #, rust-format
 msgid "programs may take more rows or time on {name}"
 msgstr "программы могут брать больше строк или времени в {name}"
+
+#: src/ui/mod.rs
+msgid "the log may keep the values given to published queries"
+msgstr "журнал может хранить значения, переданные опубликованным запросам"
 
 #: src/ui/mod.rs
 #, rust-format
@@ -9841,12 +10030,6 @@ msgstr "таблица"
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "line"
 msgstr "строка"
-
-#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgctxt "key hint"
-msgid "open"
-msgstr "открыть"
 
 #: src/ui/pane_hints.rs
 msgid "panes"
@@ -11914,6 +12097,10 @@ msgid "Recent"
 msgstr "Недавние"
 
 #: src/ui/quick_open.rs
+msgid "Replay"
+msgstr "Повтор"
+
+#: src/ui/quick_open.rs
 msgid "Search all open connections"
 msgstr "Искать во всех открытых подключениях"
 
@@ -12275,6 +12462,204 @@ msgstr "слишком долго считать"
 #, rust-format
 msgid "{table} by {columns}, {count}"
 msgstr "{table} по {columns}, {count}"
+
+#: src/ui/replay.rs
+msgid "Called"
+msgstr "Вызвано"
+
+#: src/ui/replay.rs
+msgid "Check again"
+msgstr "Проверить снова"
+
+#: src/ui/replay.rs
+msgid "Checking the call…"
+msgstr "Проверка вызова…"
+
+#: src/ui/replay.rs
+msgid "Edit a copy"
+msgstr "Изменить копию"
+
+#: src/ui/replay.rs
+msgid "It is being cancelled."
+msgstr "Уже отменяется."
+
+#: src/ui/replay.rs
+msgid ""
+"It is not known which database it read, or where its connection leads now."
+msgstr ""
+"Неизвестно, какую базу данных он читал или куда теперь ведёт его подключение."
+
+#: src/ui/replay.rs
+msgid "It was sent none."
+msgstr "Не передавались."
+
+#: src/ui/replay.rs
+msgid "Its caller asked for no reference, so its values were not kept."
+msgstr "Вызывающий не запросил идентификатор, поэтому значения не сохранены."
+
+#: src/ui/replay.rs
+msgid "Its connection leads to another database now."
+msgstr "Его подключение теперь ведёт к другой базе данных."
+
+#: src/ui/replay.rs
+msgid "Its connection looks for tables in other schemas now."
+msgstr "Его подключение теперь ищет таблицы в других схемах."
+
+#: src/ui/replay.rs
+msgid "Its values were more than the log keeps."
+msgstr "Его значения больше, чем хранит журнал."
+
+#: src/ui/replay.rs
+msgid "Nothing has run"
+msgstr "Ничего не выполнялось"
+
+#: src/ui/replay.rs
+msgid "Only a read query and a run of a published query can be replayed."
+msgstr ""
+"Повторить можно только запрос на чтение или запуск опубликованного запроса."
+
+#: src/ui/replay.rs
+msgid "Programmatic access is off."
+msgstr "Программный доступ выключен."
+
+#: src/ui/replay.rs
+msgid "Programs may not read its connection any more."
+msgstr "Программам больше нельзя читать его подключение."
+
+#: src/ui/replay.rs
+msgid "Published query"
+msgstr "Опубликованный запрос"
+
+#: src/ui/replay.rs
+msgid "Replay of an agent's call"
+msgstr "Повтор вызова агента"
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Replay {reference}"
+msgstr "Повтор {reference}"
+
+#: src/ui/replay.rs
+msgid "Revision"
+msgstr "Редакция"
+
+#: src/ui/replay.rs src/ui/sql_editor.rs
+msgid "Run"
+msgstr "Выполнить"
+
+#: src/ui/replay.rs
+msgid "Running as programs may read…"
+msgstr "Выполняется с правами программ на чтение…"
+
+#: src/ui/replay.rs
+msgid ""
+"Runs with what programs may read now. Results can differ from the agent's."
+msgstr ""
+"Выполняется с тем, что программам можно читать сейчас. Результат может "
+"отличаться от полученного агентом."
+
+#: src/ui/replay.rs
+msgid "Settings › Agents does not let the values of published queries be kept."
+msgstr ""
+"Настройки › Агенты не разрешают хранить значения опубликованных запросов."
+
+#: src/ui/replay.rs
+msgid "Tabletist does not show the statement here."
+msgstr "Tabletist не показывает здесь текст запроса."
+
+#: src/ui/replay.rs
+msgid "The call did not end with an answer."
+msgstr "Вызов завершился без ответа."
+
+#: src/ui/replay.rs
+msgid "The call is being checked."
+msgstr "Вызов проверяется."
+
+#: src/ui/replay.rs
+msgid "The call was made without a reference."
+msgstr "Вызов был сделан без идентификатора."
+
+#: src/ui/replay.rs
+msgid "The keyring has no key to check the call with."
+msgstr "В связке ключей нет ключа для проверки вызова."
+
+#: src/ui/replay.rs
+msgid ""
+"The log has no call with this reference. It may be older than the log keeps."
+msgstr ""
+"В журнале нет вызова с этим идентификатором. Возможно, он старше, чем хранит "
+"журнал."
+
+#: src/ui/replay.rs
+msgid "The log of agents' calls could not be read."
+msgstr "Не удалось прочитать журнал вызовов агентов."
+
+#: src/ui/replay.rs
+msgid "The published query was changed or withdrawn since."
+msgstr "С тех пор опубликованный запрос изменён или отозван."
+
+#: src/ui/replay.rs
+msgid "The replay got no answer"
+msgstr "Повтор не получил ответа"
+
+#: src/ui/replay.rs
+msgid "The rows show here once you run it."
+msgstr "Строки появятся здесь после выполнения."
+
+#: src/ui/replay.rs
+msgid "This call cannot be replayed"
+msgstr "Этот вызов нельзя повторить"
+
+#: src/ui/replay.rs
+msgid "This replay could not be written to the log."
+msgstr "Не удалось записать этот повтор в журнал."
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Value {n}"
+msgstr "Значение {n}"
+
+#: src/ui/replay.rs
+msgid "Values"
+msgstr "Значения"
+
+#: src/ui/replay.rs
+msgid "What the log has is not the call Tabletist wrote, so it is not run."
+msgstr ""
+"Запись в журнале не совпадает с вызовом, который записал Tabletist, поэтому "
+"он не выполняется."
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "as typed"
+msgstr "как введено"
+
+#: src/ui/replay.rs
+msgid "cut at the most programs are sent"
+msgstr "обрезано по пределу размера ответа для программ"
+
+#: src/ui/replay.rs
+msgid "cut at the most rows programs get"
+msgstr "обрезано по пределу числа строк для программ"
+
+#: src/ui/replay.rs
+msgid "masked"
+msgstr "скрыто"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "number"
+msgstr "число"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "text"
+msgstr "текст"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "true or false"
+msgstr "да или нет"
 
 #: src/ui/review.rs
 msgid "Copied SQL"
@@ -13444,6 +13829,14 @@ msgid "Disconnect when idle"
 msgstr "Отключаться при простое"
 
 #: src/ui/settings/mod.rs
+msgid ""
+"Encrypted, for as long as the log keeps the call. While off, none is kept, "
+"and none kept before is used"
+msgstr ""
+"Зашифрованы и хранятся, пока журнал хранит вызов. Когда выключено, новые не "
+"хранятся, а сохранённые ранее не используются"
+
+#: src/ui/settings/mod.rs
 msgid "English"
 msgstr "Английский"
 
@@ -13483,6 +13876,10 @@ msgstr "Интерфейс"
 #: src/ui/settings/mod.rs
 msgid "Interface scale"
 msgstr "Масштаб интерфейса"
+
+#: src/ui/settings/mod.rs
+msgid "Keep published queries' values"
+msgstr "Хранить значения опубликованных запросов"
 
 #: src/ui/settings/mod.rs
 msgid "Keep query history"
@@ -14311,6 +14708,10 @@ msgid "default;"
 msgstr "по умолчанию;"
 
 #: src/ui/settings/terminal.rs
+msgid "encrypted, as long as the call"
+msgstr "зашифрованы, пока хранится вызов"
+
+#: src/ui/settings/terminal.rs
 msgid "end"
 msgstr "конец"
 
@@ -14573,6 +14974,16 @@ msgstr "ввести ключ"
 #: src/ui/settings/terminal.rs
 msgid "unbind"
 msgstr "снять"
+
+#: src/ui/settings/terminal.rs
+msgid ""
+"values given to published queries are kept only if you say so: encrypted, "
+"for as long as the log keeps the call; while off, none is kept, and none "
+"kept before is used"
+msgstr ""
+"значения, переданные опубликованным запросам, хранятся только с вашего "
+"разрешения: в зашифрованном виде, пока журнал хранит вызов; когда выключено, "
+"новые не хранятся, а сохранённые ранее не используются"
 
 #: src/ui/settings/terminal.rs
 msgid "while tabletist is open"
@@ -15196,10 +15607,6 @@ msgstr "Запуски с записью на подключении production 
 #: src/ui/sql_editor.rs
 msgid "Resize the editor"
 msgstr "Изменить размер редактора"
-
-#: src/ui/sql_editor.rs
-msgid "Run"
-msgstr "Выполнить"
 
 #: src/ui/sql_editor.rs
 msgid "Runs are rolled back. Nothing is changed."
@@ -16120,10 +16527,6 @@ msgid "allow agents"
 msgstr "разрешить агентам"
 
 #: src/ui/workspace.rs
-msgid "calls"
-msgstr "вызовы"
-
-#: src/ui/workspace.rs
 msgid "cells stay pending in red"
 msgstr "ячейки остаются ожидающими и красными"
 
@@ -16139,6 +16542,10 @@ msgstr "столбец"
 #: src/ui/workspace.rs
 msgid "conn"
 msgstr "подкл."
+
+#: src/ui/workspace.rs
+msgid "copy reference"
+msgstr "скопировать идентификатор"
 
 #: src/ui/workspace.rs
 msgid "copy tsv"
@@ -16217,6 +16624,11 @@ msgstr "не команда: {command}"
 #: src/ui/workspace.rs
 msgid "nothing pending"
 msgstr "ничего не ожидает"
+
+#: src/ui/workspace.rs
+msgctxt "key hint"
+msgid "replay"
+msgstr "повторить"
 
 #: src/ui/workspace.rs
 msgid "results"

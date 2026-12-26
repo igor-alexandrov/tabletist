@@ -31,6 +31,11 @@ pub struct Listed {
     /// are told to an agent (the MCP plan's question 8): the rows are what
     /// is hidden.
     pub sources: Sources,
+    /// The digest of where the connection reaches and as whom, where the
+    /// gateway knows: one that reaches elsewhere is another. It says
+    /// nothing of either, and is for the log's seal alone
+    /// ([`crate::tracked`]): never sent, never written as it is.
+    pub target: Option<String>,
 }
 
 /// The schemas of a connection.
@@ -231,6 +236,11 @@ pub struct Offered {
 /// database, whatever the connection's own setting is.
 pub trait Session: Send + Sync {
     fn schemas(&self) -> impl Future<Output = Result<Schemas, Failure>> + Send;
+
+    /// What a name without its schema resolves against
+    /// ([`tabletist_db::Connection::schema_context`]): asked for a tracked
+    /// call alone, before its read.
+    fn schema_context(&self) -> impl Future<Output = Result<Option<String>, Failure>> + Send;
 
     /// The tables and views of a schema, by name.
     fn objects(

@@ -20,7 +20,10 @@ use tabletist_access::{
 };
 use unicode_width::UnicodeWidthStr;
 
+use crate::called::Called;
 use crate::front::Format;
+
+mod compact;
 
 /// How a table is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,6 +34,8 @@ pub struct Style {
     /// The answer is a provisioned profile's, not the app's: an empty one
     /// sends the reader to the administrator, not to the app.
     pub standalone: bool,
+    /// JSON in its compact form (`compact`): with [`Format::Json`] alone.
+    pub compact: bool,
 }
 
 /// The widest a table's column is drawn, in a terminal's cells: a longer
@@ -41,6 +46,102 @@ const MAX_SHOWN: usize = 60;
 /// Writes `response` as `format` says.
 pub fn write(
     response: &Response,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    write_called(response, None, format, style, out, notes)
+}
+
+/// [`write()`], with what is said of the call: as JSON its `call` key, in
+/// the last line of rows written as JSON Lines, and a line of `notes`
+/// where the format has no room for it, or the log does not have the call.
+pub fn write_called(
+    response: &Response,
+    call: Option<Called<'_>>,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    if let Response::Tracked { response, .. } = response {
+        return write_called(response, call, format, style, out, notes);
+    }
+    let rows = matches!(response, Response::Rows { .. } | Response::Ran { .. });
+    if format == Format::Json && (style.compact || call.is_some()) {
+        let mut json = match style.compact {
+            true => compact::compact(response),
+            false => match json_of(response) {
+                Json::Object(map) => map,
+                _ => Map::new(),
+            },
+        };
+        if let Some(call) = call {
+            json.insert("call".into(), call.json());
+        }
+        let json = Json::Object(json);
+        match style.compact || rows {
+            true => line(out, &json)?,
+            false => document(out, &json)?,
+        }
+        if let Response::Proposal { proposal } = response
+            && let Some(note) = proposal_note(&proposal.status)
+        {
+            writeln!(notes, "{note}")?;
+        }
+    } else {
+        write_plain(response, call, format, style, out, notes)?;
+    }
+    let has_room = format == Format::Json || (format == Format::Jsonl && rows);
+    match call {
+        Some(call) if !has_room || !call.recorded() => {
+            writeln!(notes, "{}: {}", crate::front::program(), call.said())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// An answer's JSON, the one its full form is.
+fn json_of(response: &Response) -> Json {
+    match response {
+        Response::Connections {
+            connections,
+            published,
+        } => connections_json(connections, published),
+        Response::Offered { connection } => published_json(connection),
+        Response::Queries {
+            connection,
+            queries,
+        } => queries_json(connection, queries),
+        Response::Inspected { query } => serde_json::to_value(query).unwrap_or_default(),
+        Response::Ran { query, rows } => answer_json(rows, Some(query)),
+        Response::Rows { rows } => answer_json(rows, None),
+        Response::Capabilities { connection } => connection_json(connection),
+        Response::Schemas { schemas } => schemas_json(schemas),
+        Response::Tables { schema, tables } => tables_json(schema, tables),
+        Response::Described { table } => described_json(table),
+        Response::Found { found } => found_json(found),
+        Response::Guidance {
+            connection,
+            guidance,
+            cut,
+        } => guidance_json(connection, guidance, *cut),
+        Response::Status {
+            version,
+            connections,
+            proposals,
+        } => json!({ "version": version, "connections": connections, "proposals": proposals }),
+        Response::Proposal { proposal } => serde_json::to_value(proposal).unwrap_or_default(),
+        Response::Refused { .. } => Json::Null,
+        Response::Tracked { response, .. } => json_of(response),
+    }
+}
+
+/// [`write_called`] in each format's full form.
+fn write_plain(
+    response: &Response,
+    call: Option<Called<'_>>,
     format: Format,
     style: Style,
     out: &mut dyn Write,
@@ -57,29 +158,27 @@ pub fn write(
             queries,
         } => queries_out(connection, queries, format, style, out),
         Response::Inspected { query } => inspected_out(query, format, style, out),
-        Response::Ran { query, rows } => rows_out(rows, Some(query), format, style, out, notes),
+        Response::Ran { query, rows } => {
+            rows_out(rows, Some(query), call, format, style, out, notes)
+        }
         Response::Capabilities { connection } => capabilities_out(connection, format, style, out),
         Response::Schemas { schemas } => schemas_out(schemas, format, style, out),
         Response::Tables { schema, tables } => tables_out(schema, tables, format, style, out),
         Response::Described { table } => described_out(table, format, style, out, notes),
-        Response::Rows { rows } => rows_out(rows, None, format, style, out, notes),
+        Response::Rows { rows } => rows_out(rows, None, call, format, style, out, notes),
         Response::Found { found } => found_out(found, format, style, out, notes),
         Response::Guidance {
             connection,
             guidance,
             cut,
         } => guidance_out(connection, guidance, *cut, format, style, out, notes),
-        Response::Status {
-            version,
-            connections,
-            proposals,
-        } => document(
-            out,
-            &json!({ "version": version, "connections": connections, "proposals": proposals }),
-        ),
+        Response::Status { .. } => document(out, &json_of(response)),
         Response::Proposal { proposal } => proposal_out(proposal, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
+        Response::Tracked { response, .. } => {
+            write_plain(response, call, format, style, out, notes)
+        }
     }
 }
 
@@ -220,6 +319,22 @@ pub fn published_json(info: &PublishedInfo) -> Json {
     entry
 }
 
+/// The connections a caller may use, as [`connections_out`] orders them.
+fn connections_json(connections: &[ConnectionInfo], published: &[PublishedInfo]) -> Json {
+    json!({ "connections": connection_entries(connections, published).collect::<Vec<_>>() })
+}
+
+/// Each connection's entry.
+fn connection_entries(
+    connections: &[ConnectionInfo],
+    published: &[PublishedInfo],
+) -> impl Iterator<Item = Json> {
+    connections
+        .iter()
+        .map(connection_json)
+        .chain(published.iter().map(published_json))
+}
+
 /// The connections a caller may use: those it may read, then those that
 /// offer only their published queries. Where none of the second is told,
 /// each format is what it was before there were any.
@@ -230,18 +345,11 @@ fn connections_out(
     style: Style,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    let entries = || {
-        connections
-            .iter()
-            .map(connection_json)
-            .chain(published.iter().map(published_json))
-    };
     match format {
-        Format::Json => document(
-            out,
-            &json!({ "connections": entries().collect::<Vec<_>>() }),
-        ),
-        Format::Jsonl => entries().try_for_each(|entry| line(out, &entry)),
+        Format::Json => document(out, &connections_json(connections, published)),
+        Format::Jsonl => {
+            connection_entries(connections, published).try_for_each(|entry| line(out, &entry))
+        }
         Format::Csv => {
             csv_row(
                 out,
@@ -434,6 +542,11 @@ fn parameters_said(query: &QueryInfo) -> String {
         .join(", ")
 }
 
+/// A connection's published queries as JSON.
+fn queries_json(connection: &str, queries: &[QueryInfo]) -> Json {
+    json!({ "connection": connection, "queries": queries })
+}
+
 /// The published queries of a connection.
 fn queries_out(
     connection: &str,
@@ -444,13 +557,7 @@ fn queries_out(
 ) -> io::Result<()> {
     let entry = |query: &QueryInfo| serde_json::to_value(query).unwrap_or_default();
     match format {
-        Format::Json => document(
-            out,
-            &json!({
-                "connection": connection,
-                "queries": queries.iter().map(entry).collect::<Vec<_>>(),
-            }),
-        ),
+        Format::Json => document(out, &queries_json(connection, queries)),
         Format::Jsonl => queries
             .iter()
             .try_for_each(|query| line(out, &entry(query))),
@@ -674,6 +781,11 @@ fn capabilities_out(
     }
 }
 
+/// The schemas as JSON.
+fn schemas_json(schemas: &SchemaList) -> Json {
+    json!({ "schemas": schemas.names, "default": schemas.home })
+}
+
 fn schemas_out(
     schemas: &SchemaList,
     format: Format,
@@ -682,10 +794,7 @@ fn schemas_out(
 ) -> io::Result<()> {
     let home = |name: &str| schemas.home.as_deref() == Some(name);
     match format {
-        Format::Json => document(
-            out,
-            &json!({ "schemas": schemas.names, "default": schemas.home }),
-        ),
+        Format::Json => document(out, &schemas_json(schemas)),
         Format::Jsonl => schemas
             .names
             .iter()
@@ -729,6 +838,14 @@ fn object_json(schema: &str, object: &Object) -> Json {
     Json::Object(entry)
 }
 
+/// A schema's tables and views as JSON.
+fn tables_json(schema: &str, tables: &[Object]) -> Json {
+    json!({
+        "schema": schema,
+        "tables": tables.iter().map(|object| object_json(schema, object)).collect::<Vec<_>>(),
+    })
+}
+
 fn tables_out(
     schema: &str,
     tables: &[Object],
@@ -737,13 +854,7 @@ fn tables_out(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match format {
-        Format::Json => document(
-            out,
-            &json!({
-                "schema": schema,
-                "tables": tables.iter().map(|object| object_json(schema, object)).collect::<Vec<_>>(),
-            }),
-        ),
+        Format::Json => document(out, &tables_json(schema, tables)),
         Format::Jsonl => tables
             .iter()
             .try_for_each(|object| line(out, &object_json(schema, object))),
@@ -799,6 +910,25 @@ fn match_json(found: &Match) -> Json {
     serde_json::to_value(found).unwrap_or(Json::Null)
 }
 
+/// Whether a search looked for columns, in a word.
+fn columns_said(columns: Columns) -> &'static str {
+    match columns {
+        Columns::Searched => "searched",
+        Columns::NotAsked => "not_asked",
+        Columns::NotSupported => "not_supported",
+    }
+}
+
+/// What a search found as JSON.
+fn found_json(found: &Found) -> Json {
+    json!({
+        "matches": found.matches.iter().map(match_json).collect::<Vec<_>>(),
+        "truncated": found.truncated,
+        "schemas_left_out": found.schemas_left_out,
+        "columns": columns_said(found.columns),
+    })
+}
+
 /// What a search found: the matches, and whether they are all of it.
 fn found_out(
     found: &Found,
@@ -807,11 +937,6 @@ fn found_out(
     out: &mut dyn Write,
     notes: &mut dyn Write,
 ) -> io::Result<()> {
-    let columns = match found.columns {
-        Columns::Searched => "searched",
-        Columns::NotAsked => "not_asked",
-        Columns::NotSupported => "not_supported",
-    };
     // What the matches leave out, in words, for where JSON has no room.
     let mut caveats = Vec::new();
     if found.truncated {
@@ -837,15 +962,7 @@ fn found_out(
         );
     }
     match format {
-        Format::Json => document(
-            out,
-            &json!({
-                "matches": found.matches.iter().map(match_json).collect::<Vec<_>>(),
-                "truncated": found.truncated,
-                "schemas_left_out": found.schemas_left_out,
-                "columns": columns,
-            }),
-        ),
+        Format::Json => document(out, &found_json(found)),
         Format::Jsonl => {
             found
                 .matches
@@ -856,7 +973,7 @@ fn found_out(
                 &json!({
                     "truncated": found.truncated,
                     "schemas_left_out": found.schemas_left_out,
-                    "columns": columns,
+                    "columns": columns_said(found.columns),
                 }),
             )
         }
@@ -946,6 +1063,25 @@ fn described_json(table: &TableDescription) -> Json {
     entry
 }
 
+/// A piece of guidance as JSON.
+fn guide_json(guide: &tabletist_access::GuidanceInfo) -> Json {
+    json!({ "title": guide.title, "text": guide.text, "about": guide.about })
+}
+
+/// The guidance as JSON, with whether some was left out.
+fn guidance_json(connection: &str, guidance: &[tabletist_access::GuidanceInfo], cut: bool) -> Json {
+    let mut document = Map::new();
+    document.insert("connection".into(), json!(connection));
+    document.insert(
+        "guidance".into(),
+        Json::Array(guidance.iter().map(guide_json).collect()),
+    );
+    if cut {
+        document.insert("cut".into(), json!(true));
+    }
+    Json::Object(document)
+}
+
 /// The person's guidance shared with programs: as JSON one document; as
 /// JSON Lines one line each; as CSV `title,about,text` (the objects joined
 /// with spaces); as a table each title, its objects and its words.
@@ -958,25 +1094,13 @@ fn guidance_out(
     out: &mut dyn Write,
     notes: &mut dyn Write,
 ) -> io::Result<()> {
-    let entry = |guide: &tabletist_access::GuidanceInfo| json!({ "title": guide.title, "text": guide.text, "about": guide.about });
     let left_out = "Some guidance was left out: it names more tables than one answer reads.";
     match format {
-        Format::Json => {
-            let mut document = Map::new();
-            document.insert("connection".into(), json!(connection));
-            document.insert(
-                "guidance".into(),
-                Json::Array(guidance.iter().map(entry).collect()),
-            );
-            if cut {
-                document.insert("cut".into(), json!(true));
-            }
-            self::document(out, &Json::Object(document))
-        }
+        Format::Json => document(out, &guidance_json(connection, guidance, cut)),
         Format::Jsonl => {
             guidance
                 .iter()
-                .try_for_each(|guide| line(out, &entry(guide)))?;
+                .try_for_each(|guide| line(out, &guide_json(guide)))?;
             match cut {
                 true => line(out, &json!({ "cut": true })),
                 false => Ok(()),
@@ -1299,26 +1423,33 @@ pub fn rows_json(rows: &Rows) -> Map<String, Json> {
     json
 }
 
+/// The answer's JSON, and for a published query's which publication ran.
+fn answer_json(rows: &Rows, ran: Option<&Ran>) -> Json {
+    let mut json = rows_json(rows);
+    if let Some(ran) = ran {
+        json.insert(
+            "query".into(),
+            serde_json::to_value(ran).unwrap_or_default(),
+        );
+    }
+    Json::Object(json)
+}
+
 /// An answer's rows; for a published query's, which publication ran (a
 /// `query` key in JSON and in the last line of JSON Lines, a line after a
-/// table, a note beside CSV).
+/// table, a note beside CSV). `call` goes into JSON Lines' last line; the
+/// other formats have it from [`write_called`].
 fn rows_out(
     rows: &Rows,
     ran: Option<&Ran>,
+    call: Option<Called<'_>>,
     format: Format,
     style: Style,
     out: &mut dyn Write,
     notes: &mut dyn Write,
 ) -> io::Result<()> {
-    let ran_json = |ran: &Ran| serde_json::to_value(ran).unwrap_or_default();
     match format {
-        Format::Json => {
-            let mut json = rows_json(rows);
-            if let Some(ran) = ran {
-                json.insert("query".into(), ran_json(ran));
-            }
-            line(out, &Json::Object(json))
-        }
+        Format::Json => line(out, &answer_json(rows, ran)),
         Format::Jsonl => {
             let json = rows_json(rows);
             line(out, &json!({ "columns": json["columns"] }))?;
@@ -1332,7 +1463,13 @@ fn rows_out(
                 }
             }
             if let Some(ran) = ran {
-                trailer.insert("query".into(), ran_json(ran));
+                trailer.insert(
+                    "query".into(),
+                    serde_json::to_value(ran).unwrap_or_default(),
+                );
+            }
+            if let Some(call) = call {
+                trailer.insert("call".into(), call.json());
             }
             line(out, &Json::Object(trailer))
         }
@@ -1654,6 +1791,9 @@ fn grid(
 }
 
 #[cfg(test)]
+mod samples;
+
+#[cfg(test)]
 mod tests {
     use tabletist_access::{Capabilities, Column, TableDescription, Text};
 
@@ -1835,7 +1975,7 @@ mod tests {
             Format::Table,
             Style {
                 color: true,
-                standalone: false,
+                ..Style::default()
             },
             &mut coloured,
             &mut Vec::new(),
@@ -2042,8 +2182,8 @@ mod tests {
         for response in &empty {
             let mut out = Vec::new();
             let style = Style {
-                color: false,
                 standalone: true,
+                ..Style::default()
             };
             write(response, Format::Table, style, &mut out, &mut Vec::new()).unwrap();
             let out = String::from_utf8(out).unwrap();

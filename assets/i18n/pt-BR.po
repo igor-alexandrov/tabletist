@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-24 09:21-0500\n"
+"POT-Creation-Date: 2026-12-25 13:39-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -149,7 +149,8 @@ msgstr[1] "{n} bytes"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
-#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/references.rs src/ui/replay.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1052,7 +1053,7 @@ msgid "Add the highlighted table"
 msgstr "Adicionar a tabela destacada"
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
-#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
+#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
 #: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
 #: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
 #: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
@@ -1094,7 +1095,7 @@ msgstr "Fim do DDL"
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
 #: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/notes.rs
 #: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs src/ui/replay.rs
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
 #: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
@@ -1140,6 +1141,10 @@ msgstr "Cancelar a exportação destacada"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel the production write"
 msgstr "Cancelar a gravação em production"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel the replay in front"
+msgstr "Cancelar a repetição em primeiro plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel the update's download, in the settings"
@@ -1399,6 +1404,10 @@ msgstr "Copiar o SQL pendente"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the plan"
 msgstr "Copiar o plano"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the selected call's reference in the log"
+msgstr "Copiar a referência da chamada selecionada no log"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the selected statement"
@@ -2064,6 +2073,10 @@ msgid "Open the one selected in a SQL editor"
 msgstr "Abrir o item selecionado em um editor SQL"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Open the selected call's replay, and run nothing"
+msgstr "Abrir a repetição da chamada selecionada, sem executar nada"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Open the selected call's statement in a SQL editor"
 msgstr "Abrir a instrução da chamada selecionada em um editor SQL"
 
@@ -2356,6 +2369,10 @@ msgid "Run the highlighted Explain mode"
 msgstr "Executar o modo Explain destacado"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Run the replay in front"
+msgstr "Executar a repetição em primeiro plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Run the saved query"
 msgstr "Executar a consulta salva"
 
@@ -2483,6 +2500,10 @@ msgstr "Mostrar as alterações propostas por programas"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the connection's Agents tab"
 msgstr "Mostrar a aba Agentes da conexão"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the log's investigations, or its calls"
+msgstr "Mostrar as investigações do log ou as chamadas dele"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the log, or what agents do now"
@@ -2861,6 +2882,7 @@ msgstr ""
 "desligue as alterações propostas."
 
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
+#: src/ui/replay.rs
 msgid "Agent"
 msgstr "Agente"
 
@@ -3662,6 +3684,21 @@ msgstr "Chave copiada"
 msgid "Value copied"
 msgstr "Valor copiado"
 
+#: src/app/replay.rs
+msgid ""
+"An ordinary editor on your own session: no longer the agent's call, and not "
+"held to what programs may read."
+msgstr ""
+"Um editor comum na sua própria sessão: não é mais a chamada do agente e não "
+"se limita ao que os programas podem ler."
+
+#: src/app/replay.rs
+msgid ""
+"The call's values are left out: put your own in place of its parameters."
+msgstr ""
+"Os valores da chamada foram omitidos: coloque os seus no lugar dos "
+"parâmetros."
+
 #: src/app/scripts.rs
 #, rust-format
 msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
@@ -4017,6 +4054,19 @@ msgstr ""
 "aprovou. Até você manter, os programas não recebem nada disso."
 
 #: src/ui/access_review.rs
+msgid ""
+"Tabletist's settings file has the log keep more than this computer approved. "
+"Until you keep it, the log keeps none of it."
+msgstr ""
+"O arquivo de configurações do Tabletist faz o log guardar mais do que este "
+"computador aprovou. Até você manter isso, o log não guarda nada disso."
+
+#: src/ui/access_review.rs
+msgid "The log keeps the values given to published queries, encrypted."
+msgstr ""
+"O log guarda, criptografados, os valores passados às consultas publicadas."
+
+#: src/ui/access_review.rs
 msgid "Turn off"
 msgstr "Desligar"
 
@@ -4103,6 +4153,11 @@ msgid_plural " and {n} more"
 msgstr[0] " e mais {n}"
 msgstr[1] " e mais {n}"
 
+#: src/ui/agents.rs
+#, rust-format
+msgid "A program names one as it calls, with {option}."
+msgstr "Um programa dá nome a uma ao chamar, com {option}."
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
 msgid "Access"
@@ -4151,8 +4206,16 @@ msgid "Also:"
 msgstr "Também:"
 
 #: src/ui/agents.rs
+msgid "Calls"
+msgstr "Chamadas"
+
+#: src/ui/agents.rs
 msgid "Calls on"
 msgstr "Chamadas em"
+
+#: src/ui/agents.rs
+msgid "Close investigation"
+msgstr "Fechar investigação"
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/sql_results.rs
 msgid "Code"
@@ -4163,12 +4226,21 @@ msgid "Columns sent"
 msgstr "Colunas enviadas"
 
 #: src/ui/agents.rs src/ui/proposals.rs src/ui/propose_confirm.rs
+#: src/ui/replay.rs
 msgid "Connection"
 msgstr "Conexão"
 
 #: src/ui/agents.rs src/ui/settings/updates.rs
 msgid "Copied the command"
 msgstr "Comando copiado"
+
+#: src/ui/agents.rs
+msgid "Copied the reference"
+msgstr "Referência copiada"
+
+#: src/ui/agents.rs
+msgid "Copy reference"
+msgstr "Copiar referência"
 
 #: src/ui/agents.rs
 msgid "Described"
@@ -4179,12 +4251,33 @@ msgid "Elsewhere"
 msgstr "Em outras conexões"
 
 #: src/ui/agents.rs
+msgid "First call"
+msgstr "Primeira chamada"
+
+#: src/ui/agents.rs
 msgid "Found"
 msgstr "Encontrado"
 
+#: src/ui/agents.rs src/ui/replay.rs
+msgid "Investigation"
+msgstr "Investigação"
+
 #: src/ui/agents.rs
+#, rust-format
+msgid "Investigation {label} on {connection}"
+msgstr "Investigação {label} em {connection}"
+
+#: src/ui/agents.rs
+msgid "Investigations"
+msgstr "Investigações"
+
+#: src/ui/agents.rs src/ui/replay.rs
 msgid "Its connection was deleted."
 msgstr "A conexão foi excluída."
+
+#: src/ui/agents.rs
+msgid "Last call"
+msgstr "Última chamada"
 
 #: src/ui/agents.rs
 msgid "Listed"
@@ -4240,6 +4333,14 @@ msgstr "Nenhuma chamada nesta conexão ainda."
 msgid "No calls to export."
 msgstr "Nenhuma chamada para exportar."
 
+#: src/ui/agents.rs
+msgid "No investigations in the log."
+msgstr "Nenhuma investigação no log."
+
+#: src/ui/agents.rs
+msgid "No investigations on this connection in the log."
+msgstr "Nenhuma investigação nesta conexão no log."
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
 #: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
@@ -4285,9 +4386,21 @@ msgstr "Executada como"
 msgid "Reading the log…"
 msgstr "Lendo o log…"
 
+#: src/ui/agents.rs src/ui/replay.rs
+msgid "Reference"
+msgstr "Referência"
+
+#: src/ui/agents.rs
+msgid "Replay…"
+msgstr "Repetir…"
+
 #: src/ui/agents.rs
 msgid "Request"
 msgstr "Solicitação"
+
+#: src/ui/agents.rs
+msgid "Requests or a reference…"
+msgstr "Solicitações ou uma referência…"
 
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Result"
@@ -4333,10 +4446,6 @@ msgstr ""
 "num terminal e depois pergunte ao seu agente sobre {name}."
 
 #: src/ui/agents.rs
-msgid "Search requests…"
-msgstr "Pesquisar solicitações…"
-
-#: src/ui/agents.rs
 msgid "Searched for"
 msgstr "Pesquisado"
 
@@ -4351,6 +4460,10 @@ msgstr "Servidor: stdio"
 #: src/ui/agents.rs src/ui/picker.rs
 msgid "Show"
 msgstr "Mostrar"
+
+#: src/ui/agents.rs
+msgid "Show all connections"
+msgstr "Mostrar todas as conexões"
 
 #: src/ui/agents.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Show log"
@@ -4387,6 +4500,24 @@ msgstr "O script do editor e o texto do esquema não são registrados."
 #: src/ui/agents.rs
 msgid "The log could not be read:"
 msgstr "Não foi possível ler o log:"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "The log has more: only the {n} investigation called last is listed."
+msgid_plural ""
+"The log has more: only the {n} investigations called last are listed."
+msgstr[0] ""
+"O log tem mais: só {n} investigação, a chamada por último, está na lista."
+msgstr[1] ""
+"O log tem mais: só as {n} investigações chamadas por último estão na lista."
+
+#: src/ui/agents.rs
+msgid "The log lists"
+msgstr "O log lista"
+
+#: src/ui/agents.rs
+msgid "This call is on another connection."
+msgstr "Esta chamada está em outra conexão."
 
 #: src/ui/agents.rs src/ui/quick_open.rs
 msgid "This connection"
@@ -4447,6 +4578,10 @@ msgstr "tudo"
 msgid "all connections"
 msgstr "todas as conexões"
 
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "calls"
+msgstr "chamadas"
+
 #: src/ui/agents.rs
 msgid "cancelled"
 msgstr "cancelada"
@@ -4475,6 +4610,10 @@ msgid_plural "cut in the log, of {n} bytes"
 msgstr[0] "cortado no log, de {n} byte"
 msgstr[1] "cortado no log, de {n} bytes"
 
+#: src/ui/agents.rs
+msgid "deleted connection"
+msgstr "conexão excluída"
+
 #. Translators: a key hint, what Enter does on a
 #. plan's node: opens its details.
 #: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
@@ -4488,6 +4627,20 @@ msgstr "falhou"
 #: src/ui/agents.rs
 msgid "filters"
 msgstr "filtros"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "investigation {label} on {connection}"
+msgstr "investigação {label} em {connection}"
+
+#: src/ui/agents.rs src/ui/workspace.rs
+msgid "investigations"
+msgstr "investigações"
+
+#: src/ui/agents.rs
+msgctxt "investigation"
+msgid "label"
+msgstr "rótulo"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -4515,6 +4668,12 @@ msgstr "ok"
 #: src/ui/agents.rs src/ui/history.rs src/ui/settings/terminal.rs
 msgid "on this computer"
 msgstr "neste computador"
+
+#: src/ui/agents.rs src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgctxt "key hint"
+msgid "open"
+msgstr "abrir"
 
 #: src/ui/agents.rs
 msgid "open in sql tab"
@@ -4558,6 +4717,11 @@ msgstr "encerrar sessão"
 #: src/ui/agents.rs
 msgid "stopped"
 msgstr "interrompida"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "the {n} called last"
+msgstr "as {n} chamadas por último"
 
 #: src/ui/agents.rs src/ui/workspace.rs
 msgid "this connection"
@@ -4623,6 +4787,13 @@ msgid "{n} connection"
 msgid_plural "{n} connections"
 msgstr[0] "{n} conexão"
 msgstr[1] "{n} conexões"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} investigation"
+msgid_plural "{n} investigations"
+msgstr[0] "{n} investigação"
+msgstr[1] "{n} investigações"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -8643,7 +8814,7 @@ msgstr "Todas as origens"
 msgid "Approved"
 msgstr "Aprovada"
 
-#: src/ui/history.rs src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "Cancelled"
 msgstr "Cancelada"
 
@@ -9467,6 +9638,15 @@ msgstr ""
 "responder, os agentes não podem usá-lo. Manter ou restaurar?"
 
 #: src/ui/mod.rs
+#, rust-format
+msgid ""
+"Changed outside Tabletist: {changes}. Until you answer, none of it is in "
+"force. Keep it, or put it back?"
+msgstr ""
+"Alterado fora do Tabletist: {changes}. Até você responder, nada disso está "
+"em vigor. Manter ou desfazer?"
+
+#: src/ui/mod.rs
 msgid "Put back"
 msgstr "Restaurar"
 
@@ -9493,6 +9673,10 @@ msgstr "os programas podem executar as consultas publicadas de {name}"
 #, rust-format
 msgid "programs may take more rows or time on {name}"
 msgstr "os programas podem usar mais linhas ou tempo em {name}"
+
+#: src/ui/mod.rs
+msgid "the log may keep the values given to published queries"
+msgstr "o log pode guardar os valores passados às consultas publicadas"
 
 #: src/ui/mod.rs
 #, rust-format
@@ -9756,12 +9940,6 @@ msgstr "grade"
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "line"
 msgstr "linha"
-
-#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgctxt "key hint"
-msgid "open"
-msgstr "abrir"
 
 #: src/ui/pane_hints.rs
 msgid "panes"
@@ -11778,6 +11956,10 @@ msgid "Recent"
 msgstr "Recentes"
 
 #: src/ui/quick_open.rs
+msgid "Replay"
+msgstr "Repetição"
+
+#: src/ui/quick_open.rs
 msgid "Search all open connections"
 msgstr "Pesquisar em todas as conexões abertas"
 
@@ -12116,6 +12298,208 @@ msgstr "lento demais para contar"
 #, rust-format
 msgid "{table} by {columns}, {count}"
 msgstr "{table} por {columns}, {count}"
+
+#: src/ui/replay.rs
+msgid "Called"
+msgstr "Chamada em"
+
+#: src/ui/replay.rs
+msgid "Check again"
+msgstr "Verificar de novo"
+
+#: src/ui/replay.rs
+msgid "Checking the call…"
+msgstr "Verificando a chamada…"
+
+#: src/ui/replay.rs
+msgid "Edit a copy"
+msgstr "Editar uma cópia"
+
+#: src/ui/replay.rs
+msgid "It is being cancelled."
+msgstr "Já está sendo cancelada."
+
+#: src/ui/replay.rs
+msgid ""
+"It is not known which database it read, or where its connection leads now."
+msgstr ""
+"Não se sabe qual banco de dados ela leu, ou aonde sua conexão leva agora."
+
+#: src/ui/replay.rs
+msgid "It was sent none."
+msgstr "Nenhum foi enviado."
+
+#: src/ui/replay.rs
+msgid "Its caller asked for no reference, so its values were not kept."
+msgstr ""
+"Quem chamou não pediu uma referência, por isso os valores não foram "
+"guardados."
+
+#: src/ui/replay.rs
+msgid "Its connection leads to another database now."
+msgstr "Sua conexão agora leva a outro banco de dados."
+
+#: src/ui/replay.rs
+msgid "Its connection looks for tables in other schemas now."
+msgstr "Sua conexão agora procura tabelas em outros esquemas."
+
+#: src/ui/replay.rs
+msgid "Its values were more than the log keeps."
+msgstr "Seus valores eram maiores do que o log guarda."
+
+#: src/ui/replay.rs
+msgid "Nothing has run"
+msgstr "Nada foi executado"
+
+#: src/ui/replay.rs
+msgid "Only a read query and a run of a published query can be replayed."
+msgstr ""
+"Só é possível repetir uma consulta de leitura ou a execução de uma consulta "
+"publicada."
+
+#: src/ui/replay.rs
+msgid "Programmatic access is off."
+msgstr "O acesso programático está desativado."
+
+#: src/ui/replay.rs
+msgid "Programs may not read its connection any more."
+msgstr "Os programas não podem mais ler sua conexão."
+
+#: src/ui/replay.rs
+msgid "Published query"
+msgstr "Consulta publicada"
+
+#: src/ui/replay.rs
+msgid "Replay of an agent's call"
+msgstr "Repetição de uma chamada de agente"
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Replay {reference}"
+msgstr "Repetição {reference}"
+
+#: src/ui/replay.rs
+msgid "Revision"
+msgstr "Revisão"
+
+#: src/ui/replay.rs src/ui/sql_editor.rs
+msgid "Run"
+msgstr "Executar"
+
+#: src/ui/replay.rs
+msgid "Running as programs may read…"
+msgstr "Executando com o que os programas podem ler…"
+
+#: src/ui/replay.rs
+msgid ""
+"Runs with what programs may read now. Results can differ from the agent's."
+msgstr ""
+"Executa com o que os programas podem ler agora. Os resultados podem ser "
+"diferentes dos do agente."
+
+#: src/ui/replay.rs
+msgid "Settings › Agents does not let the values of published queries be kept."
+msgstr ""
+"Configurações › Agentes não permite guardar os valores das consultas "
+"publicadas."
+
+#: src/ui/replay.rs
+msgid "Tabletist does not show the statement here."
+msgstr "O Tabletist não mostra a instrução aqui."
+
+#: src/ui/replay.rs
+msgid "The call did not end with an answer."
+msgstr "A chamada não terminou com uma resposta."
+
+#: src/ui/replay.rs
+msgid "The call is being checked."
+msgstr "A chamada está sendo verificada."
+
+#: src/ui/replay.rs
+msgid "The call was made without a reference."
+msgstr "A chamada foi feita sem uma referência."
+
+#: src/ui/replay.rs
+msgid "The keyring has no key to check the call with."
+msgstr "O chaveiro não tem a chave para verificar a chamada."
+
+#: src/ui/replay.rs
+msgid ""
+"The log has no call with this reference. It may be older than the log keeps."
+msgstr ""
+"O log não tem uma chamada com esta referência. Ela pode ser mais antiga do "
+"que o log guarda."
+
+#: src/ui/replay.rs
+msgid "The log of agents' calls could not be read."
+msgstr "Não foi possível ler o log de chamadas dos agentes."
+
+#: src/ui/replay.rs
+msgid "The published query was changed or withdrawn since."
+msgstr "A consulta publicada foi alterada ou retirada desde então."
+
+#: src/ui/replay.rs
+msgid "The replay got no answer"
+msgstr "A repetição não obteve resposta"
+
+#: src/ui/replay.rs
+msgid "The rows show here once you run it."
+msgstr "As linhas aparecem aqui depois da execução."
+
+#: src/ui/replay.rs
+msgid "This call cannot be replayed"
+msgstr "Esta chamada não pode ser repetida"
+
+#: src/ui/replay.rs
+msgid "This replay could not be written to the log."
+msgstr "Não foi possível gravar esta repetição no log."
+
+#: src/ui/replay.rs
+#, rust-format
+msgid "Value {n}"
+msgstr "Valor {n}"
+
+#: src/ui/replay.rs
+msgid "Values"
+msgstr "Valores"
+
+#: src/ui/replay.rs
+msgid "What the log has is not the call Tabletist wrote, so it is not run."
+msgstr ""
+"O que está no log não é a chamada que o Tabletist gravou, por isso ela não é "
+"executada."
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "as typed"
+msgstr "como digitado"
+
+#: src/ui/replay.rs
+msgid "cut at the most programs are sent"
+msgstr "cortado no tamanho máximo enviado aos programas"
+
+#: src/ui/replay.rs
+msgid "cut at the most rows programs get"
+msgstr "cortado no máximo de linhas que os programas recebem"
+
+#: src/ui/replay.rs
+msgid "masked"
+msgstr "mascarado"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "number"
+msgstr "número"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "text"
+msgstr "texto"
+
+#: src/ui/replay.rs
+msgctxt "value type"
+msgid "true or false"
+msgstr "verdadeiro ou falso"
 
 #: src/ui/review.rs
 msgid "Copied SQL"
@@ -13267,6 +13651,14 @@ msgid "Disconnect when idle"
 msgstr "Desconectar quando ocioso"
 
 #: src/ui/settings/mod.rs
+msgid ""
+"Encrypted, for as long as the log keeps the call. While off, none is kept, "
+"and none kept before is used"
+msgstr ""
+"Criptografados, enquanto o log guardar a chamada. Desligado, nenhum é "
+"guardado, e nenhum guardado antes é usado"
+
+#: src/ui/settings/mod.rs
 msgid "English"
 msgstr "Inglês"
 
@@ -13305,6 +13697,10 @@ msgstr "Interface"
 #: src/ui/settings/mod.rs
 msgid "Interface scale"
 msgstr "Escala da interface"
+
+#: src/ui/settings/mod.rs
+msgid "Keep published queries' values"
+msgstr "Manter valores das consultas publicadas"
 
 #: src/ui/settings/mod.rs
 msgid "Keep query history"
@@ -14131,6 +14527,10 @@ msgid "default;"
 msgstr "padrão;"
 
 #: src/ui/settings/terminal.rs
+msgid "encrypted, as long as the call"
+msgstr "criptografados, enquanto durar a chamada no log"
+
+#: src/ui/settings/terminal.rs
 msgid "end"
 msgstr "concluir"
 
@@ -14394,6 +14794,16 @@ msgstr "digitar uma chave"
 #: src/ui/settings/terminal.rs
 msgid "unbind"
 msgstr "remover atribuição"
+
+#: src/ui/settings/terminal.rs
+msgid ""
+"values given to published queries are kept only if you say so: encrypted, "
+"for as long as the log keeps the call; while off, none is kept, and none "
+"kept before is used"
+msgstr ""
+"os valores passados às consultas publicadas só são guardados se você "
+"permitir: criptografados, enquanto o log guardar a chamada; desligado, "
+"nenhum é guardado, e nenhum guardado antes é usado"
 
 #: src/ui/settings/terminal.rs
 msgid "while tabletist is open"
@@ -15019,10 +15429,6 @@ msgstr ""
 #: src/ui/sql_editor.rs
 msgid "Resize the editor"
 msgstr "Redimensionar o editor"
-
-#: src/ui/sql_editor.rs
-msgid "Run"
-msgstr "Executar"
 
 #: src/ui/sql_editor.rs
 msgid "Runs are rolled back. Nothing is changed."
@@ -15931,10 +16337,6 @@ msgid "allow agents"
 msgstr "permitir agentes"
 
 #: src/ui/workspace.rs
-msgid "calls"
-msgstr "chamadas"
-
-#: src/ui/workspace.rs
 msgid "cells stay pending in red"
 msgstr "as células ficam pendentes, em vermelho"
 
@@ -15950,6 +16352,10 @@ msgstr "coluna"
 #: src/ui/workspace.rs
 msgid "conn"
 msgstr "con."
+
+#: src/ui/workspace.rs
+msgid "copy reference"
+msgstr "copiar referência"
 
 #: src/ui/workspace.rs
 msgid "copy tsv"
@@ -16027,6 +16433,11 @@ msgstr "não é um comando: {command}"
 #: src/ui/workspace.rs
 msgid "nothing pending"
 msgstr "nada pendente"
+
+#: src/ui/workspace.rs
+msgctxt "key hint"
+msgid "replay"
+msgstr "repetir"
 
 #: src/ui/workspace.rs
 msgid "results"

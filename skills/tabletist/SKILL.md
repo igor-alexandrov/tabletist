@@ -224,9 +224,49 @@ rephrase it to get past a refusal.
    PostgreSQL's placeholders are `$1`, `$2`; the other engines' are `?`.
    `capabilities` says which.
 
-6. To change rows, see [Proposing a change](#proposing-a-change).
+   `--compact` writes the same answer smaller, for an answer that is for
+   you alone. What it leaves out depends on the command:
 
-7. When you are unsure of a command's arguments, read its help as JSON:
+   - `query` and `run`: `columns`, `types` and `kinds` are lists in the
+     columns' order, and `masked` has the places of the masked ones, from
+     0. No `masked` means that none is.
+   - `tables`: `schema` once, beside `tables`, and not on each table.
+   - `describe`: an object for each column and index, as without it. A
+     column with no `nullable` is not nullable, and an index with no
+     `unique` is not unique.
+
+6. When the person may want to check what you found, or the work takes
+   several commands, make the calls easy to find. Give the commands of one
+   task the same label, and ask for a reference:
+
+   ```sh
+   tabletist query "Bookshop · dev" --stdin --params '[20]' --investigation price-check --reference --format json <<'SQL'
+   SELECT id, title, price FROM books WHERE price < ? ORDER BY price DESC
+   SQL
+   ```
+
+   The answer's `call.reference` (`call_…`) is that call's. Give it to the
+   person beside what you found, and tell them: paste it in the search of
+   the Agents tab's Log in Tabletist, where they can read the call and
+   replay it. The rows they get can differ from yours, since the data and
+   what you may read can change.
+
+   - A label is 1 to 64 characters: ASCII letters and digits, `.`, `_` and
+     `-`, a letter or a digit first. Name the task, never a customer, a
+     person or anything the database returned.
+   - A reference opens nothing and no command takes one. Never look for
+     another call's, and never make one up: where `call.recorded` is false
+     or `reference` is null, say the call cannot be found, and where
+     `call.replayable` is false, that it can be read but not replayed.
+   - Refused `app_too_old`, nothing ran: the person's Tabletist is older
+     than the two options. Tell them, and ask whether to run the command
+     without them, since they could not find that call afterwards. Never
+     do it unasked.
+   - Without the app (`--profile`) both are refused, `not_in_standalone`.
+
+7. To change rows, see [Proposing a change](#proposing-a-change).
+
+8. When you are unsure of a command's arguments, read its help as JSON:
 
    ```sh
    tabletist help query --json
@@ -325,6 +365,11 @@ Tabletist's limits.
 - `tabletist query <connection> --stdin --params '<json array>' --format json`
   runs one read-only statement from standard input. Put values in
   `--params`, never in the SQL.
+- `--investigation <label> --reference` on `query` or `run` lets the person
+  find the call in Tabletist, and replay it where `call.replayable` is true:
+  tell them the answer's `call.reference`. No names or data in a label.
+  Refused `app_too_old`, nothing ran: say so, and ask before you run it
+  without them.
 - `tabletist propose <connection> --json-stdin --format json` proposes a
   change the person asked for, where they let programs propose: nothing is
   written until they approve it in Tabletist.

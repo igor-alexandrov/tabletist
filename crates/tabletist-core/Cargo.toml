@@ -101,6 +101,10 @@ uuid = { version = "1", features = ["v4"] }
 # through russh, on every system: nothing new is built.
 hmac = { version = "0.13", default-features = false }
 sha2 = { version = "0.11", default-features = false }
+# Encrypts the values of a published run the owner lets the log of calls
+# keep (src/backend/agents/seal.rs). The version rustls brings in for every
+# driver's TLS: nothing new is built.
+ring = "0.17"
 
 # One protected-store API for saved passwords; each platform's native
 # provider below. Passwords never go into connections.toml.

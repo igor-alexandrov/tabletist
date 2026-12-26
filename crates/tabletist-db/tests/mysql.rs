@@ -2075,6 +2075,17 @@ async fn the_session_names_the_zone_its_timestamps_are_kept_in() {
 }
 
 #[tokio::test]
+async fn the_schema_context_is_the_database() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let context = within(connection.schema_context()).await.unwrap().unwrap();
+    let names: Vec<String> = serde_json::from_str(&context).unwrap();
+    let (spec, _) = spec().unwrap();
+    assert_eq!(names, [spec.database]);
+}
+
+#[tokio::test]
 async fn the_server_version_names_the_server() {
     let Some(connection) = connect().await else {
         return;

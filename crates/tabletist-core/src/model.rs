@@ -1005,6 +1005,11 @@ pub enum Action {
         tab: ConnTabId,
         open: bool,
     },
+    /// The Log view: its calls, or the investigations they were made for.
+    ShowAgentsLogAs {
+        tab: ConnTabId,
+        shows: LogShows,
+    },
     /// The Log view: its calls that pass its filters, every one, to a file
     /// the person chooses, as CSV or JSON Lines.
     ExportAgentsLog(ConnTabId),
@@ -1013,6 +1018,44 @@ pub enum Action {
     OpenAgentsLogCall {
         tab: ConnTabId,
         id: i64,
+    },
+    /// The Log view: a call, by its place in the log, in a tab that can
+    /// run it again as programs may read now. It runs nothing.
+    ReplayAgentsLogCall {
+        tab: ConnTabId,
+        id: i64,
+    },
+    /// The replay tab: look again whether its call can be run.
+    CheckReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's Run: the call again, on the programs' own path.
+    RunReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    CancelReplay {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's Edit a copy: its query in an ordinary SQL editor
+    /// of the person's own session, read-only and not run.
+    EditReplayCopy {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// The replay tab's answer: the keyboard's cell.
+    SelectReplayCell {
+        tab: ConnTabId,
+        id: TabId,
+        cell: CellPos,
+    },
+    MoveReplayCell {
+        tab: ConnTabId,
+        id: TabId,
+        rows: isize,
+        cols: isize,
     },
     /// The Log view: select a call, by its place in the log.
     SelectAgentsLogCall {
@@ -4866,6 +4909,7 @@ pub enum TabName {
     Query(u32),
     Agents,
     History,
+    Replay,
 }
 
 impl TabName {
@@ -4876,6 +4920,7 @@ impl TabName {
             Tab::Sql(sql) => Self::Query(sql.number),
             Tab::Agents(_) => Self::Agents,
             Tab::History(_) => Self::History,
+            Tab::Replay(_) => Self::Replay,
         }
     }
 }
@@ -5365,7 +5410,11 @@ impl SettingsPane {
             Self::Changed | Self::Keyboard => &[],
             // The key and the model are no options: a reset leaves them.
             Self::Assistant => &OptionId::ASSISTANT,
-            Self::Agents => &[OptionId::LogDays, OptionId::AgentsNotify],
+            Self::Agents => &[
+                OptionId::LogDays,
+                OptionId::KeepPublishedValues,
+                OptionId::AgentsNotify,
+            ],
             Self::Updates => &OptionId::UPDATES,
         }
     }
@@ -5431,6 +5480,7 @@ impl SettingsPane {
                 SettingsRow::AgentsAccess,
                 SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
+                SettingsRow::Option(OptionId::KeepPublishedValues),
                 SettingsRow::Option(OptionId::AgentsNotify),
             ],
             // The status over it is no row: its keys are the pane's.
@@ -6646,6 +6696,8 @@ pub enum Tab {
     Agents(Box<AgentsTab>),
     /// Every statement run on the workspace's connection. One at most.
     History(Box<HistoryTab>),
+    /// A program's call, to be run again as programs may read now.
+    Replay(Box<ReplayTab>),
 }
 
 impl Tab {
@@ -6655,45 +6707,47 @@ impl Tab {
             Self::Sql(sql) => sql.id,
             Self::Agents(agents) => agents.id,
             Self::History(history) => history.id,
+            Self::Replay(replay) => replay.id,
         }
     }
 
     pub fn as_object(&self) -> Option<&ObjectTab> {
         match self {
             Self::Object(object) => Some(object.as_ref()),
-            Self::Sql(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Sql(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_object_mut(&mut self) -> Option<&mut ObjectTab> {
         match self {
             Self::Object(object) => Some(object.as_mut()),
-            Self::Sql(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Sql(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_sql(&self) -> Option<&SqlTab> {
         match self {
             Self::Sql(sql) => Some(sql.as_ref()),
-            Self::Object(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Object(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     pub fn as_sql_mut(&mut self) -> Option<&mut SqlTab> {
         match self {
             Self::Sql(sql) => Some(sql.as_mut()),
-            Self::Object(_) | Self::Agents(_) | Self::History(_) => None,
+            Self::Object(_) | Self::Agents(_) | Self::History(_) | Self::Replay(_) => None,
         }
     }
 
     /// What the tab is loading; closing it cancels these. The Agents and
-    /// History tabs load nothing of the session's.
+    /// History tabs load nothing of the session's, and a replay never runs
+    /// on it: the App cancels one whose tab is gone.
     pub fn pending(&self) -> Vec<RequestId> {
         match self {
             Self::Object(object) => object.pending().collect(),
             // Its run, and the "What is sent?" its Ask field still reads.
             Self::Sql(sql) => sql.run.pending.into_iter().chain(sql.reading()).collect(),
-            Self::Agents(_) | Self::History(_) => Vec::new(),
+            Self::Agents(_) | Self::History(_) | Self::Replay(_) => Vec::new(),
         }
     }
 
@@ -6758,6 +6812,129 @@ impl std::fmt::Debug for HistoryTab {
             .field("read", &self.read)
             .field("selected", &self.selected)
             .field("clearing", &self.clearing)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A program's call, to be run again: what the log's seal vouches for, as
+/// the backend found it by its reference, and what the last run came to.
+/// It holds no session and no editor, and nothing of it is kept: no
+/// script, no closed tab, no history, no export. Its `Debug` leaves out
+/// the statement, the values and the rows.
+#[derive(Clone, PartialEq)]
+pub struct ReplayTab {
+    pub id: TabId,
+    pub reference: tabletist_access::Reference,
+    /// The check that is out.
+    pub checking: Option<u64>,
+    /// What the last check found: none until one was answered.
+    pub checked: Option<crate::backend::replay::Checked>,
+    /// A check found it to be a published query's run: its values, and an
+    /// answer they gave, are held only while the owner lets them be kept.
+    pub published: bool,
+    pub run: ReplayRun,
+    /// How many times it was asked to open: each time, its heading takes
+    /// the keyboard, and never Run.
+    pub opened: u64,
+    /// The cell of the answer the keyboard is on.
+    pub selection: Option<CellPos>,
+}
+
+/// Where a replay's run is.
+#[derive(Clone, PartialEq)]
+pub enum ReplayRun {
+    /// Nothing runs until the person says so.
+    NotRun,
+    Running {
+        asked: u64,
+        started: std::time::Instant,
+        /// The person cancelled it, and it has not ended yet.
+        cancelling: bool,
+    },
+    Ended {
+        /// The run, by the number it was asked with.
+        asked: u64,
+        result: Result<crate::backend::replay::Answer, crate::backend::replay::NotReplayed>,
+        /// Whether the log has it.
+        logged: bool,
+    },
+}
+
+impl ReplayTab {
+    pub fn new(id: TabId, reference: tabletist_access::Reference) -> Self {
+        Self {
+            id,
+            reference,
+            checking: None,
+            checked: None,
+            published: false,
+            run: ReplayRun::NotRun,
+            opened: 1,
+            selection: None,
+        }
+    }
+
+    /// The call, once the log's seal vouches for it.
+    pub fn call(&self) -> Option<&crate::backend::replay::Replayable> {
+        self.checked.as_ref()?.call.as_deref()
+    }
+
+    /// Why it cannot be run now, as the last check or run said.
+    pub fn unavailable(&self) -> Option<crate::backend::replay::Unavailable> {
+        self.checked.as_ref()?.unavailable
+    }
+
+    /// The run that is out.
+    pub fn running(&self) -> Option<u64> {
+        match self.run {
+            ReplayRun::Running { asked, .. } => Some(asked),
+            ReplayRun::NotRun | ReplayRun::Ended { .. } => None,
+        }
+    }
+
+    /// Whether Run runs it: the call was found, nothing stands against it,
+    /// and neither a check nor a run is out.
+    pub fn runs(&self) -> bool {
+        self.checking.is_none()
+            && self.running().is_none()
+            && self.call().is_some()
+            && self.unavailable().is_none()
+    }
+
+    /// Lets go of a published run's values, and of what they gave, for
+    /// `why`. A run that is out is not waited for any more.
+    pub fn forget_published(&mut self, why: crate::backend::replay::Unavailable) {
+        if !self.published {
+            return;
+        }
+        if let Some(checked) = &mut self.checked
+            && checked.call.take().is_some()
+        {
+            checked.unavailable.get_or_insert(why);
+        }
+        self.run = ReplayRun::NotRun;
+        self.selection = None;
+    }
+
+    /// The rows the last run answered.
+    pub fn rows(&self) -> Option<&tabletist_access::Rows> {
+        match &self.run {
+            ReplayRun::Ended {
+                result: Ok(answer), ..
+            } => Some(&answer.0),
+            ReplayRun::NotRun | ReplayRun::Running { .. } | ReplayRun::Ended { .. } => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ReplayTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplayTab")
+            .field("id", &self.id)
+            .field("reference", &self.reference)
+            .field("checking", &self.checking)
+            .field("checked", &self.checked)
+            .field("running", &self.running())
             .finish_non_exhaustive()
     }
 }
@@ -6951,8 +7128,63 @@ pub enum AgentsLogFilter {
     /// The calls that ended one way, as the log says it, or every one.
     Result(Option<String>),
     /// The calls whose request holds this text: every call where it is
-    /// empty.
+    /// empty. A whole reference is one call's, and finds that call alone.
     Search(String),
+    /// The calls of one investigation, or every one.
+    Investigation(Option<LogInvestigation>),
+}
+
+/// An investigation opened in the Log view: a label on one connection.
+/// The same label on another connection is another investigation, whatever
+/// the two connections are called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogInvestigation {
+    pub connection_id: String,
+    /// The connection's name, as its latest call has it.
+    pub connection: Option<String>,
+    pub label: String,
+}
+
+impl LogInvestigation {
+    pub fn of(group: &tabletist_access::Group) -> Self {
+        Self {
+            connection_id: group.connection_id.clone(),
+            connection: group.connection.clone(),
+            label: group.investigation.clone(),
+        }
+    }
+
+    /// Whether it is the one `group` lists.
+    pub fn is(&self, group: &tabletist_access::Group) -> bool {
+        self.connection_id == group.connection_id && self.label == group.investigation
+    }
+}
+
+/// What the Log view lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LogShows {
+    #[default]
+    Calls,
+    /// The calls grouped by their label and connection.
+    Investigations,
+}
+
+/// The investigations the Log view lists, those of its scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogGroups {
+    pub groups: Vec<tabletist_access::Group>,
+    /// Whether the log has more than were read.
+    pub more: bool,
+    /// The read that is out.
+    pub asked: Option<u64>,
+    /// A call ended while a read was out: they are read again once it is
+    /// in.
+    pub stale: bool,
+    pub failed: Option<String>,
+    /// Whether they were read once at least, of this scope.
+    pub read: bool,
+    /// The one the terminal look's keys are on.
+    pub selected: Option<LogInvestigation>,
 }
 
 /// A call's values, as the log keeps them (`Entry::params`): each one's
@@ -6995,6 +7227,14 @@ pub struct AgentsLog {
     pub result: Option<String>,
     /// Text the requests shown hold; none where it is empty.
     pub search: String,
+    /// The investigation whose calls alone are shown.
+    pub investigation: Option<LogInvestigation>,
+    /// Its calls, or the investigations.
+    pub shows: LogShows,
+    pub investigations: LogGroups,
+    /// The search is a reference of another connection's call: the list,
+    /// which has none, says so.
+    pub elsewhere: bool,
     /// The agents that called on what is shown, whatever else is
     /// filtered: what the agent filter offers. Said by each first page.
     pub agents: Vec<String>,
@@ -7030,17 +7270,45 @@ pub struct AgentsLog {
 impl AgentsLog {
     /// Whether any filter but the connection's is set.
     pub fn filtered(&self) -> bool {
-        self.agent.is_some() || self.result.is_some() || !self.search.is_empty()
+        self.agent.is_some()
+            || self.result.is_some()
+            || !self.search.is_empty()
+            || self.investigation.is_some()
     }
 
     /// The filter a page of it is read with, the calls on `conn` alone
-    /// where it shows this connection's.
+    /// where it shows this connection's. An investigation is its own
+    /// connection's, under every connection's too. A search that is a
+    /// whole reference looks that call up; anything else is looked for in
+    /// the requests.
     pub fn filter(&self, conn: &str) -> tabletist_access::LogFilter {
+        let reference = tabletist_access::Reference::parse(self.search.trim());
+        let investigation = self.investigation.as_ref();
         tabletist_access::LogFilter {
-            connection: (!self.all).then(|| conn.to_owned()),
+            connection: match self.all {
+                true => investigation.map(|open| open.connection_id.clone()),
+                false => Some(conn.to_owned()),
+            },
             agent: self.agent.clone(),
             result: self.result.clone(),
-            search: (!self.search.is_empty()).then(|| self.search.clone()),
+            search: (reference.is_none() && !self.search.is_empty()).then(|| self.search.clone()),
+            investigation: investigation.map(|open| open.label.clone()),
+            reference,
+        }
+    }
+
+    /// This connection's calls, or every one's again. An investigation of
+    /// another connection has no calls on `conn`: it is closed.
+    pub fn toggle_scope(&mut self, conn: &str) {
+        self.all = !self.all;
+        self.selected = None;
+        self.elsewhere = false;
+        self.investigations = LogGroups::default();
+        if !self.all {
+            self.investigation = self
+                .investigation
+                .take()
+                .filter(|open| open.connection_id == conn);
         }
     }
 }
@@ -8897,7 +9165,7 @@ impl Workspace {
         match self.tab(self.active_tab?)? {
             Tab::Object(object) => (object.view == ObjectView::Data).then_some(object.id),
             Tab::Sql(sql) => sql.selected_row().map(|_| sql.id),
-            Tab::Agents(_) | Tab::History(_) => None,
+            Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => None,
         }
     }
 
@@ -8989,7 +9257,7 @@ impl Workspace {
     pub fn agents_tab(&self) -> Option<TabId> {
         self.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.id),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -8997,7 +9265,7 @@ impl Workspace {
     pub fn agents_tab_mut(&mut self) -> Option<&mut AgentsTab> {
         self.tabs.iter_mut().find_map(|open| match open {
             Tab::Agents(agents) => Some(&mut **agents),
-            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::History(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9010,7 +9278,7 @@ impl Workspace {
     pub fn history_tab(&self) -> Option<&HistoryTab> {
         self.tabs.iter().find_map(|open| match open {
             Tab::History(history) => Some(&**history),
-            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9018,7 +9286,7 @@ impl Workspace {
     pub fn history_tab_mut(&mut self) -> Option<&mut HistoryTab> {
         self.tabs.iter_mut().find_map(|open| match open {
             Tab::History(history) => Some(&mut **history),
-            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) => None,
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::Replay(_) => None,
         })
     }
 
@@ -9027,9 +9295,38 @@ impl Workspace {
         self.active_tab.is_some() && self.active_tab == self.history_tab().map(|history| history.id)
     }
 
+    /// The replay of the tab `id`.
+    pub fn replay_tab(&self, id: TabId) -> Option<&ReplayTab> {
+        match self.tab(id)? {
+            Tab::Replay(replay) => Some(&**replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        }
+    }
+
+    /// The replay tabs, in strip order.
+    pub fn replay_tabs(&self) -> impl Iterator<Item = &ReplayTab> {
+        self.tabs.iter().filter_map(|open| match open {
+            Tab::Replay(replay) => Some(&**replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        })
+    }
+
+    pub fn replay_tabs_mut(&mut self) -> impl Iterator<Item = &mut ReplayTab> {
+        self.tabs.iter_mut().filter_map(|open| match open {
+            Tab::Replay(replay) => Some(&mut **replay),
+            Tab::Object(_) | Tab::Sql(_) | Tab::Agents(_) | Tab::History(_) => None,
+        })
+    }
+
+    /// The replay in front, when the tab in front is one.
+    pub fn active_replay(&self) -> Option<&ReplayTab> {
+        self.replay_tab(self.active_tab?)
+    }
+
     /// Remembers `tab`, closed at the place `at` of the strip: a table or
     /// a view, or an editor with a script. An empty one has nothing to
-    /// offer, and History and Agents have a way in of their own.
+    /// offer, and History and Agents have a way in of their own. Nothing
+    /// is kept of a replay.
     pub fn remember_closed(&mut self, tab: &Tab, at: usize) {
         let what = match tab {
             Tab::Sql(sql) => {
@@ -9049,7 +9346,7 @@ impl Workspace {
                 kept: Box::new(crate::session::KeptTab::of(object)),
                 database: crate::session::database_of(&self.spec),
             },
-            Tab::Agents(_) | Tab::History(_) => return,
+            Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => return,
         };
         self.closed.insert(0, ClosedTab { at, what });
         trim_closed(&mut self.closed);

@@ -33,9 +33,11 @@ mod redis;
 mod stored;
 mod updates;
 
+pub use agents::replay;
+pub use agents::seal::{CallSeal, NotOpened, OpenedCall};
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_PAGE, LeftOut,
-    NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
+    Agentable, AgentsCommand, AgentsEvent, Answered, AppGateway, CliTested, LOG_GROUPS, LOG_PAGE,
+    LeftOut, NotesById, Offering, Operation, agent_names, agentable, offering, reach_attachments,
     reach_attachments_within, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
@@ -809,6 +811,62 @@ impl Outbox {
 /// The most [`Backend::read_color_scheme`] waits for the portal.
 pub const COLOR_SCHEME_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// What a test is told of a command sent to a backend that runs: which
+/// replay was asked for, or that something runs on the window's session.
+/// Never a statement, a value, a path or a secret.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveSend {
+    ReplayCheck {
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    Replay {
+        reference: tabletist_access::Reference,
+        asked: u64,
+    },
+    /// [`Command::RunSql`].
+    Script,
+    /// A page, a table opened, a count or a looked up row.
+    Rows,
+    /// [`Command::Write`].
+    Write,
+    /// [`Command::Ask`].
+    Ask,
+    /// [`Command::Redis`].
+    Redis,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl LiveSend {
+    fn of(command: &Command) -> Option<Self> {
+        Some(match command {
+            Command::Agents(AgentsCommand::ReplayCheck {
+                reference, asked, ..
+            }) => Self::ReplayCheck {
+                reference: reference.clone(),
+                asked: *asked,
+            },
+            Command::Agents(AgentsCommand::Replay {
+                reference, asked, ..
+            }) => Self::Replay {
+                reference: reference.clone(),
+                asked: *asked,
+            },
+            Command::RunSql { .. } => Self::Script,
+            Command::Open { .. }
+            | Command::FetchRows { .. }
+            | Command::CountRows { .. }
+            | Command::CountUpTo { .. }
+            | Command::Lookup { .. } => Self::Rows,
+            Command::Write { .. } => Self::Write,
+            Command::Ask { .. } => Self::Ask,
+            Command::Redis { .. } => Self::Redis,
+            _ => return None,
+        })
+    }
+}
+
 pub struct Backend {
     commands: Option<tokio_mpsc::UnboundedSender<Command>>,
     events: mpsc::Receiver<Event>,
@@ -817,6 +875,10 @@ pub struct Backend {
     outbox: Outbox,
     #[cfg(any(test, feature = "testing"))]
     pub sent: Vec<Command>,
+    /// What a backend that runs was sent, of what [`LiveSend`] tells: a
+    /// command goes to its thread and leaves nothing in `sent`.
+    #[cfg(any(test, feature = "testing"))]
+    pub live_sends: Vec<LiveSend>,
     /// What a test asked to save: the dialog's title, the name it
     /// suggests, and the size of what is saved.
     #[cfg(any(test, feature = "testing"))]
@@ -912,6 +974,8 @@ impl Backend {
             #[cfg(any(test, feature = "testing"))]
             sent: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
+            live_sends: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
             saves: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             exports: Vec::new(),
@@ -944,6 +1008,8 @@ impl Backend {
             },
             #[cfg(any(test, feature = "testing"))]
             sent: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            live_sends: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             saves: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
@@ -999,6 +1065,8 @@ impl Backend {
             }
             return;
         };
+        #[cfg(any(test, feature = "testing"))]
+        self.live_sends.extend(LiveSend::of(&command));
         if commands.send(command).is_err() {
             log::error!("the backend has stopped");
         }
@@ -2620,7 +2688,12 @@ impl Worker {
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
-                    Some(command) => self.handle(command),
+                    Some(command) => {
+                        if let Command::Agents(command) = &command {
+                            self.agents.before(command).await;
+                        }
+                        self.handle(command);
+                    }
                     None => break,
                 },
                 Some(done) = ready.recv() => self.adopt(done),
@@ -4726,6 +4799,44 @@ mod tests {
     use tabletist_db::{ConnectSpec, Error, ObjectRef, RowQuery, Secrets, Value};
 
     const WAIT: Duration = Duration::from_secs(10);
+
+    /// What a test is told of a live send names what runs, and has nothing
+    /// of what it runs.
+    #[test]
+    fn a_live_send_says_what_runs_and_none_of_it() {
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(Command::RunSql {
+            session: SessionId(1),
+            request: RequestId(1),
+            statements: tabletist_db::sql::statements(
+                tabletist_db::Dialect::Sqlite,
+                "SELECT 'private'",
+            ),
+            limit: 1,
+            timeout: None,
+            mode: tabletist_db::ScriptMode::ReadOnly,
+        });
+        backend.send(Command::StoreSecret {
+            request: RequestId(2),
+            account: "private".into(),
+            secret: None,
+        });
+        let reference = tabletist_access::Reference::new();
+        backend.send(Command::Agents(AgentsCommand::ReplayCheck {
+            kept: replay::Kept {
+                log: "private".into(),
+                days: 1,
+            },
+            reference: reference.clone(),
+            asked: 7,
+        }));
+        let check = LiveSend::ReplayCheck {
+            reference,
+            asked: 7,
+        };
+        assert_eq!(backend.live_sends, [LiveSend::Script, check]);
+        assert!(backend.sent.is_empty());
+    }
 
     fn fixture() -> (tempfile::TempDir, ConnectSpec) {
         let dir = tempfile::tempdir().unwrap();

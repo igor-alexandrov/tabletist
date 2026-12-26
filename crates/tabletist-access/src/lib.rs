@@ -30,20 +30,22 @@ pub mod requests;
 pub mod search;
 mod service;
 mod stop;
+pub mod tracked;
 pub mod wire;
 
 pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
 pub use gateway::{
     Approved, ApprovedColumn, Failure, Gateway, Level, Listed, Offered, Schemas, Session,
 };
-pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
+pub use log::{Entry, Group, Groups, Log, LogError, LogFilter, Logged, Opened, Page, Placed};
 pub use operations::{
     Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard,
     GuidanceInfo, Index, Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
 };
 pub use refusal::{Refused, code};
 pub use service::{
-    CALL_CHARS, CLI_AGENT, Call, Done, Live, MAX_CALLS_AT_ONCE, MAX_MESSAGE_BYTES, Note, Origin,
-    Service, SessionGuard, SessionInfo, Transport, project,
+    APP_AGENT, CALL_CHARS, CLI_AGENT, Call, Done, Live, MAX_CALLS_AT_ONCE, MAX_MESSAGE_BYTES, Note,
+    Origin, REPLAY, Service, SessionGuard, SessionInfo, Transport, project,
 };
 pub use stop::{Stop, Why};
+pub use tracked::{Investigation, Reference, Tracking};

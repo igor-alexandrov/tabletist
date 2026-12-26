@@ -95,6 +95,8 @@ pub(super) fn content(
             };
             let log = OptionId::LogDays;
             row(ui, log, true, column, settings, skin, actions, Some(after));
+            let values = OptionId::KeepPublishedValues;
+            row(ui, values, false, column, settings, skin, actions, None);
             let notify = OptionId::AgentsNotify;
             row(ui, notify, false, column, settings, skin, actions, None);
         });

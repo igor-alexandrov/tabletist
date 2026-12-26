@@ -16,6 +16,10 @@ use crate::gateway::Gateway;
 use crate::log::{Entry, Log};
 use crate::refusal::Refused;
 use crate::stop::{Stop, Why};
+use crate::tracked::{
+    self, Answered, HeldTo, Moved, Permit, Pins, Reference, Replay, Replayed, Sealer, Tracking,
+    Withheld,
+};
 use crate::wire;
 
 /// How a program is connected.
@@ -33,6 +37,9 @@ pub enum Transport {
     /// --standalone`): served in its own process from an operator's
     /// profile, with no app and no connection to one.
     Standalone,
+    /// No program's: the person's own, in the app ([`Service::replay`]).
+    /// It opens no session.
+    App,
 }
 
 impl Transport {
@@ -41,6 +48,7 @@ impl Transport {
             Self::Mcp => "stdio",
             Self::Cli => "cli",
             Self::Standalone => "standalone",
+            Self::App => "app",
         }
     }
 }
@@ -48,6 +56,12 @@ impl Transport {
 /// What a command-line session's agent is called in the log: a label for
 /// how the calls came, never who made them.
 pub const CLI_AGENT: &str = "tabletist CLI";
+
+/// What the log calls the agent of a replay: the app, for the person.
+pub const APP_AGENT: &str = "Tabletist";
+
+/// A replay's name in the log.
+pub const REPLAY: &str = "replay";
 
 /// How long the command line is given to send its request once its
 /// connection is taken.
@@ -186,6 +200,31 @@ pub struct Note {
     /// The answer's masked columns, by name, as a JSON list.
     pub masked: Option<String>,
     pub took: Option<Duration>,
+    /// Whether the call is tracked: asked of a read, which then says what
+    /// it ran against.
+    pub tracked: bool,
+    /// What a tracked read that answered ran against.
+    pub pins: Option<Pins>,
+    /// What a replay is held to, where the call is one: a read that would
+    /// not be is refused before it runs, and `moved` says why.
+    pub held: Option<HeldTo>,
+    pub moved: Option<Moved>,
+}
+
+impl Note {
+    /// Refuses a replay that found `listed` where the call it runs again
+    /// was answered elsewhere. Asked of every read, before it opens
+    /// anything.
+    pub(crate) fn holds(&mut self, listed: &crate::Listed) -> Result<(), Refused> {
+        let Some(held) = &self.held else {
+            return Ok(());
+        };
+        if listed.id == held.connection && listed.target.as_ref() == Some(&held.target) {
+            return Ok(());
+        }
+        self.moved = Some(Moved::Target);
+        Err(Refused::changed(&listed.name))
+    }
 }
 
 /// What a call's work came to: its answer or its refusal, and what the
@@ -363,6 +402,26 @@ struct Begun<'a> {
     _running: Running<'a>,
 }
 
+/// What a call is, as it comes.
+#[derive(Clone, Copy)]
+struct Named<'a> {
+    /// Its name in the log.
+    operation: &'a str,
+    /// The name of the connection it names.
+    connection: Option<&'a str>,
+    /// What its caller asked the log to keep it under.
+    tracked: Option<&'a wire::TrackedAsked>,
+    /// The call it runs again, where it is a replay.
+    replays: Option<&'a Reference>,
+}
+
+/// What the log has of a call that ended.
+struct Recorded {
+    /// Of a tracked call, what its caller is told.
+    told: Option<wire::CallTold>,
+    logged: bool,
+}
+
 /// How a call ended, for the log: its answer's size, or its refusal.
 enum Ended<'a> {
     Answered(usize),
@@ -389,6 +448,8 @@ impl<G: Gateway> Clone for Service<G> {
 struct Inner<G> {
     gateway: G,
     log: Log,
+    /// What seals a tracked call for a replay: none where nothing replays.
+    sealer: Option<Arc<dyn Sealer>>,
     version: String,
     sessions: Mutex<Vec<Arc<Live>>>,
     /// Ended by [`Service::stop`]. Every session's stop is a child of it.
@@ -404,11 +465,27 @@ impl<G: Gateway> Service<G> {
     /// A service over `gateway` that writes its calls to `log`. `version`
     /// is the app's, which a client is told.
     pub fn new(gateway: G, log: Log, version: impl Into<String>) -> Self {
+        Self::build(gateway, log, version.into(), None)
+    }
+
+    /// [`Service::new`], with what seals the tracked calls that answered,
+    /// so that the person can run them again.
+    pub fn with_sealer(
+        gateway: G,
+        log: Log,
+        version: impl Into<String>,
+        sealer: Arc<dyn Sealer>,
+    ) -> Self {
+        Self::build(gateway, log, version.into(), Some(sealer))
+    }
+
+    fn build(gateway: G, log: Log, version: String, sealer: Option<Arc<dyn Sealer>>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 gateway,
                 log,
-                version: version.into(),
+                sealer,
+                version,
                 sessions: Mutex::default(),
                 stop: Stop::new(),
                 changed: Arc::new(watch::Sender::new(())),
@@ -559,8 +636,12 @@ impl<G: Gateway> Service<G> {
                 },
             },
             request => {
-                let response = self.cli_call(live, request, revision, cancelled).await;
-                stopped_or(live, response)
+                let (response, told) = self.cli_call(live, request, revision, cancelled).await;
+                // Looked at once, for the answer and for what the log has of
+                // it: a stop between two looks would tell of the call beside
+                // the refusal.
+                let stopped = live.stop.why() == Some(Why::Stopped);
+                said(stopped, response, told)
             }
         }
     }
@@ -572,10 +653,20 @@ impl<G: Gateway> Service<G> {
         if let Some(agent) = agent {
             let _ = named.set(agent.to_owned());
         }
-        let live = Arc::new(Live {
+        let live = Arc::new(self.live(origin, named));
+        self.sessions().push(live.clone());
+        self.inner.changed.send_replace(());
+        SessionGuard {
+            server: self.clone(),
+            live,
+        }
+    }
+
+    fn live(&self, origin: Origin, agent: OnceLock<String>) -> Live {
+        Live {
             id: uuid::Uuid::new_v4().to_string(),
             origin,
-            agent: named,
+            agent,
             connected_at: SystemTime::now(),
             calls: AtomicU64::new(0),
             stop: self.inner.stop.child(),
@@ -583,12 +674,47 @@ impl<G: Gateway> Service<G> {
             running: AtomicUsize::new(0),
             used: Mutex::default(),
             changed: Arc::clone(&self.inner.changed),
-        });
-        self.sessions().push(live.clone());
-        self.inner.changed.send_replace(());
-        SessionGuard {
-            server: self.clone(),
-            live,
+        }
+    }
+
+    /// Runs a call of the log again, for the person: through what a
+    /// command line's own request goes through, with what programs may
+    /// read now, and held to where the call was answered. `cancelled` is
+    /// the person's cancel.
+    ///
+    /// It is a call of no session: no program is connected for it. The log
+    /// has it by the call's reference, with how it ended and its counts,
+    /// and never with its statement or a value of it.
+    pub async fn replay(&self, replay: &Replay, cancelled: &CancellationToken) -> Replayed {
+        let origin = Origin {
+            transport: Transport::App,
+            project: None,
+        };
+        let live = self.live(origin, OnceLock::from(APP_AGENT.to_owned()));
+        let named = Named {
+            operation: REPLAY,
+            connection: replay.request.connection(),
+            tracked: None,
+            replays: Some(&replay.reference),
+        };
+        let mut moved = None;
+        let size =
+            |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
+        let called = self
+            .call_as(&live, named, cancelled, size, async |gateway, stop| {
+                let (answer, note) =
+                    crate::requests::replay(gateway, &stop, &replay.request, &replay.held).await;
+                moved = note.moved;
+                Ok::<_, std::convert::Infallible>(Done { answer, note })
+            })
+            .await;
+        match called {
+            Ok((answer, recorded)) => Replayed {
+                answer,
+                moved,
+                logged: recorded.logged,
+            },
+            Err(never) => match never {},
         }
     }
 
@@ -721,7 +847,26 @@ impl<G: Gateway> Service<G> {
         size: impl Fn(&T) -> usize,
         work: impl AsyncFnOnce(&G, Stop) -> Result<Done<T>, E>,
     ) -> Result<Result<T, Refused>, E> {
-        let begun = self.begin(live, connection).await;
+        let named = Named {
+            operation,
+            connection,
+            tracked: None,
+            replays: None,
+        };
+        let (answer, _) = self.call_as(live, named, cancelled, size, work).await?;
+        Ok(answer)
+    }
+
+    /// [`Service::call`], and what the log has of it.
+    async fn call_as<T, E>(
+        &self,
+        live: &Live,
+        named: Named<'_>,
+        cancelled: &CancellationToken,
+        size: impl Fn(&T) -> usize,
+        work: impl AsyncFnOnce(&G, Stop) -> Result<Done<T>, E>,
+    ) -> Result<(Result<T, Refused>, Recorded), E> {
+        let begun = self.begin(live, named.connection).await;
         let stop = live.stop.child();
         let refuse = |refused: Refused| Done {
             answer: Err(refused),
@@ -744,19 +889,25 @@ impl<G: Gateway> Service<G> {
             Ok(answer) => Ended::Answered(size(answer)),
             Err(refused) => Ended::Refused(refused),
         };
-        self.record(live, begun, operation, note, ended).await;
-        Ok(answer)
+        let recorded = self.record(live, begun, named, note, ended).await;
+        Ok((answer, recorded))
     }
 
     /// Runs one command-line request of `live`'s and writes it to the log.
-    /// `cancelled` is the command line's end.
+    /// `cancelled` is the command line's end. A tracked one is the request
+    /// inside it, run and logged as it would be on its own, and then what
+    /// the log has of it.
     async fn cli_call(
         &self,
         live: &Live,
         request: &wire::Request,
         revision: u32,
         cancelled: &CancellationToken,
-    ) -> wire::Response {
+    ) -> (wire::Response, Option<wire::CallTold>) {
+        let (request, tracked) = match request {
+            wire::Request::Tracked(asked) => (&*asked.request, Some(asked)),
+            request => (request, None),
+        };
         let size =
             |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
         if revision >= wire::OPERATIONS_REVISION {
@@ -771,41 +922,113 @@ impl<G: Gateway> Service<G> {
             transport: live.origin.transport.as_str().to_owned(),
         };
         let called = self
-            .call(
+            .call_as(
                 live,
-                request.operation(),
-                request.connection(),
+                Named {
+                    operation: request.operation(),
+                    connection: request.connection(),
+                    tracked,
+                    replays: None,
+                },
                 cancelled,
                 size,
                 async |gateway, stop| {
-                    let (answer, note) =
-                        crate::requests::run_by(gateway, &stop, request, revision, &by).await;
+                    let (answer, note) = crate::requests::run_by(
+                        gateway,
+                        &stop,
+                        request,
+                        revision,
+                        &by,
+                        tracked.is_some(),
+                    )
+                    .await;
                     Ok::<_, std::convert::Infallible>(Done { answer, note })
                 },
             )
             .await;
         match called {
-            Ok(Ok(response)) => response,
-            Ok(Err(refused)) => wire::Response::Refused {
-                code: refused.code.to_owned(),
-                message: refused.message,
-            },
+            Ok((Ok(response), recorded)) => (response, recorded.told),
+            Ok((Err(refused), recorded)) => {
+                let refused = wire::Response::Refused {
+                    code: refused.code.to_owned(),
+                    message: refused.message,
+                };
+                (refused, recorded.told)
+            }
             Err(never) => match never {},
         }
     }
 
-    /// Writes a call that ended to the log, and tells who listens.
+    /// Gives a tracked call's `entry` its reference and its label, and,
+    /// where it answered, what a replay of it needs, or why that is not
+    /// kept. Nothing where the log's file cannot keep them: the call is
+    /// written all the same. What it says is what a published run's values
+    /// are kept by, for the log to look at as it commits them.
+    async fn track(
+        &self,
+        entry: &mut Entry,
+        asked: &wire::TrackedAsked,
+        pins: Option<Pins>,
+    ) -> Option<Permit> {
+        if !self.inner.log.tracks() {
+            return None;
+        }
+        entry.tracking = Tracking {
+            // A call that names no connection its caller may use is no
+            // call of any: it is in the log, and nothing points to it.
+            reference: entry
+                .connection_id
+                .is_some()
+                .then(|| Reference::new().as_str().to_owned()),
+            investigation: asked
+                .investigation
+                .as_ref()
+                .map(|label| label.as_str().to_owned()),
+            replay: None,
+            seal: None,
+        };
+        let pins = pins.filter(|_| entry.result == "ok")?;
+        // Written cut, as an object, where they were more than the log
+        // keeps.
+        let cut = entry
+            .params
+            .as_deref()
+            .is_some_and(|params| !params.starts_with('['));
+        let sealed = match (&self.inner.sealer, &pins) {
+            _ if pins.values.is_some() && !asked.reference => Err(Withheld::NotAsked),
+            _ if cut => Err(Withheld::Cut),
+            (_, Pins { target: None, .. }) => Err(Withheld::Target),
+            (_, Pins { schema: None, .. }) => Err(Withheld::Schema),
+            (None, _) => Err(Withheld::NoKey),
+            (Some(sealer), _) => sealer.seal(Answered::new(entry, &pins)).await,
+        };
+        match sealed {
+            Ok(sealed) => {
+                entry.tracking.replay = Some(sealed.replay);
+                entry.tracking.seal = Some(sealed.seal);
+                sealed.permit
+            }
+            Err(why) => {
+                entry.tracking.replay = Some(tracked::withheld(why));
+                None
+            }
+        }
+    }
+
+    /// Writes a call that ended to the log, and tells who listens. Of a
+    /// tracked one it says what the log now has, once it has it.
     async fn record(
         &self,
         live: &Live,
         begun: Begun<'_>,
-        name: &str,
-        note: Note,
+        named: Named<'_>,
+        mut note: Note,
         ended: Ended<'_>,
-    ) {
+    ) -> Recorded {
+        let name = named.operation;
         live.calls.fetch_add(1, Ordering::Relaxed);
-        let named = note.connection.as_ref().map(|(id, _)| id.as_str());
-        live.called(begun.arrived, named);
+        let used = note.connection.as_ref().map(|(id, _)| id.as_str());
+        live.called(begun.arrived, used);
         let took = note.took.unwrap_or_else(|| begun.started.elapsed());
         let (result, code, message, bytes) = match ended {
             Ended::Answered(bytes) => ("ok", None, None, Some(bytes)),
@@ -821,6 +1044,16 @@ impl<G: Gateway> Service<G> {
             code.map(|code| format!(" ({code})")).unwrap_or_default(),
             took.as_millis()
         );
+        // A replay is logged by the call it runs again: the statement, its
+        // values, its columns' names and what a database said of them are
+        // there already, under that call's seal.
+        let message = message.filter(|_| named.replays.is_none());
+        if let Some(reference) = named.replays {
+            note.sql = None;
+            note.params = None;
+            note.masked = None;
+            note.request = Some(serde_json::json!({ "reference": reference }).to_string());
+        }
         let (connection_id, connection) = note.connection.unzip();
         let agent = live.agent.get().map_or(UNNAMED, String::as_str).to_owned();
         let mut call = Call {
@@ -842,7 +1075,7 @@ impl<G: Gateway> Service<G> {
             columns: note.columns,
             took,
         };
-        let entry = Entry {
+        let mut entry = Entry {
             at_ms: millis(begun.arrived.duration_since(UNIX_EPOCH).unwrap_or_default()),
             session: live.id.clone(),
             agent,
@@ -864,27 +1097,63 @@ impl<G: Gateway> Service<G> {
             bytes: bytes.map(|bytes| count(bytes as u64)),
             masked: note.masked,
             took_ms: Some(millis(took)),
+            tracking: Tracking::default(),
         };
-        match self.inner.log.record(entry).await {
-            Ok(id) => call.logged = Some(id),
+        let mut told = None;
+        let mut permit = None;
+        let mut logged = true;
+        if let Some(asked) = named.tracked {
+            permit = self.track(&mut entry, asked, note.pins).await;
+            told = Some(wire::CallTold {
+                reference: entry
+                    .tracking
+                    .reference
+                    .as_deref()
+                    .filter(|_| asked.reference)
+                    .and_then(Reference::parse),
+                investigation: asked
+                    .investigation
+                    .clone()
+                    .filter(|_| entry.tracking.investigation.is_some()),
+                recorded: true,
+                replayable: entry.tracking.seal.is_some(),
+            });
+        }
+        match self.inner.log.record_by(entry, permit).await {
+            Ok(placed) => {
+                call.logged = Some(placed.id);
+                if let Some(told) = &mut told {
+                    told.replayable &= !placed.withheld;
+                }
+            }
             // The call was answered all the same: a full disk must not
             // turn every read into an error.
-            Err(error) => log::error!("an agent's call is not in the log: {error}"),
+            Err(error) => {
+                log::error!("an agent's call is not in the log: {error}");
+                logged = false;
+                // And never with a reference to what is not there.
+                told = told.map(|_| wire::CallTold {
+                    reference: None,
+                    investigation: None,
+                    recorded: false,
+                    replayable: false,
+                });
+            }
         }
         // Nobody may be listening.
         let _ = self.inner.calls.send(call);
         drop(begun);
+        Recorded { told, logged }
     }
 }
 
 /// What a command line is answered once its call has ended: that the
-/// person stopped it, where they did while it was being written to the
+/// person `stopped` it, where they did while it was being written to the
 /// log, whatever it had come to. A session that was stopped is given
-/// nothing more.
-fn stopped_or(live: &Live, response: wire::Response) -> wire::Response {
-    let stopped = live.stop.why() == Some(Why::Stopped);
-    match response {
-        wire::Response::Refused { .. } => response,
+/// nothing more, and is not told what the log has of its call.
+fn said(stopped: bool, response: wire::Response, told: Option<wire::CallTold>) -> wire::Response {
+    match (response, told) {
+        (response @ wire::Response::Refused { .. }, _) if stopped => response,
         _ if stopped => {
             let refused = Refused::stopped();
             wire::Response::Refused {
@@ -892,7 +1161,11 @@ fn stopped_or(live: &Live, response: wire::Response) -> wire::Response {
                 message: refused.message,
             }
         }
-        _ => response,
+        (response, Some(call)) => wire::Response::Tracked {
+            call,
+            response: Box::new(response),
+        },
+        (response, None) => response,
     }
 }
 
@@ -944,6 +1217,47 @@ mod tests {
         let mut over = vec![b'x'; super::MAX_MESSAGE_BYTES + 1];
         over.push(b'\n');
         assert!(super::read_line(&mut over.as_slice()).await.is_err());
+    }
+
+    /// A stopped session is told that, or how its call was refused, and
+    /// never what the log has of the call.
+    #[test]
+    fn a_stopped_session_is_told_nothing_of_its_call() {
+        use crate::wire::{CallTold, Response};
+        let status = Response::Status {
+            version: "1".into(),
+            connections: 1,
+            proposals: None,
+        };
+        let refused = Response::Refused {
+            code: "table_hidden".into(),
+            message: "The table is hidden.".into(),
+        };
+        let told = CallTold {
+            reference: Some(crate::Reference::new()),
+            investigation: None,
+            recorded: true,
+            replayable: true,
+        };
+        let stopped = crate::Refused::stopped();
+        for told in [Some(told), None] {
+            let Response::Refused { code, .. } = super::said(true, status.clone(), told.clone())
+            else {
+                panic!("a stopped session is answered");
+            };
+            assert_eq!(code, stopped.code);
+            assert_eq!(super::said(true, refused.clone(), told.clone()), refused);
+            for response in [&status, &refused] {
+                let expected = match told.clone() {
+                    Some(call) => Response::Tracked {
+                        call,
+                        response: Box::new(response.clone()),
+                    },
+                    None => response.clone(),
+                };
+                assert_eq!(super::said(false, response.clone(), told.clone()), expected);
+            }
+        }
     }
 
     #[test]

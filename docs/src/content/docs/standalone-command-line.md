@@ -341,11 +341,24 @@ tabletist --standalone --profile ci connections
 ```
 
 The commands, their options, their formats and their exit codes are the
-[command line's](/command-line/), with three differences:
+[command line's](/command-line/), with four differences:
 connections are the profile's keys, `propose`, `proposal` and `mcp` are
-refused with `not_in_standalone`, and each error and note starts with the
+refused with `not_in_standalone`, so are `--investigation` and
+`--reference`, and each error and note starts with the
 program's own name (`tabletist-cli:`). A refusal is final: a program
 should stop and say so, not try another way in.
+
+[`--compact`](/command-line/#compact-json) works here as it does with the
+app:
+
+```sh
+tabletist-cli --profile ci describe bookshop public.books --compact
+```
+
+`--investigation` and `--reference` point a person to a call in the
+desktop app's log. A profile's calls are in its own
+[audit log](#the-audit-log), which the app does not read or import, so a
+call made here has no reference and cannot be replayed in the app.
 
 `doctor` checks the profile folder, the profile, the administrator's
 policy, each served connection's files and the audit folder, on this
@@ -449,7 +462,7 @@ be secret, is said without them.
 | Code | Exit | What it means |
 | --- | --- | --- |
 | `invalid_arguments` | 2 | No `--profile`, a name that is not a profile's, or options that do not go together |
-| `not_in_standalone` | 2 | `propose`, `proposal` or `mcp`: they need the app and a person |
+| `not_in_standalone` | 2 | `propose`, `proposal`, `mcp`, `--investigation` or `--reference`: they need the app and a person |
 | `not_supported` | 2 | Not Linux |
 | `unknown_profile` | 3 | No profile of that name |
 | `profile_untrusted` | 3 | The profile, or a folder on its way, is a link, not root's, or writable by another user |

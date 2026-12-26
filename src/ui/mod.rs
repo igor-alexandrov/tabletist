@@ -23,6 +23,9 @@ mod proposals_tests;
 // endpoint, which only these systems have.
 #[cfg(test)]
 #[cfg(any(unix, windows))]
+mod investigations_live_tests;
+#[cfg(test)]
+#[cfg(any(unix, windows))]
 mod proposals_live_tests;
 #[cfg(test)]
 mod propose_grant_tests;
@@ -208,6 +211,9 @@ mod redis_tests;
 pub mod references;
 #[cfg(test)]
 mod references_tests;
+pub mod replay;
+#[cfg(test)]
+pub(crate) mod replay_tests;
 pub mod review;
 pub mod row_form;
 pub mod row_panel;
@@ -710,6 +716,11 @@ pub fn agents_held_said(
             Raised::Server => {
                 crate::i18n::gettext(locale, "programmatic access was turned on").into_owned()
             }
+            Raised::KeepValues => crate::i18n::gettext(
+                locale,
+                "the log may keep the values given to published queries",
+            )
+            .into_owned(),
             Raised::Access { id, to } => {
                 let name = called(id);
                 let words = match to {
@@ -761,6 +772,16 @@ pub fn agents_held_said(
         ),
         [] => return None,
     };
+    // Nothing agents may do: what the log keeps of what they did.
+    if held.contains(&Raised::KeepValues) {
+        return Some(
+            crate::i18n::gettext(
+                locale,
+                "Changed outside Tabletist: {changes}. Until you answer, none of it is in force. Keep it, or put it back?",
+            )
+            .replace("{changes}", &changes),
+        );
+    }
     Some(
         crate::i18n::gettext(
             locale,

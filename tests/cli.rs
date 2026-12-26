@@ -965,9 +965,61 @@ fn each_shell_gets_its_completions() {
             "propose",
             "json-stdin",
             "sql-stdin",
+            "investigation",
+            "reference",
+            "compact",
         ] {
             assert!(script.contains(command), "{shell}: {command}");
         }
+    }
+}
+
+/// Refused before the app is asked: no endpoint is there, and the code is
+/// not `not_running`. What was given as a label is never said back.
+#[test]
+fn a_flag_that_does_not_fit_ends_before_the_app_is_asked() {
+    let ran = |arguments: &[&str]| {
+        let output = tabletist()
+            .args(arguments)
+            .args(["--endpoint", "/nowhere"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run tabletist");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let long = "z".repeat(65);
+    for label in ["zzsecret label", "-zzsecret", "zzsécret", "", &long] {
+        let label = format!("--investigation={label}");
+        for command in [
+            vec!["query", "Shop", "SELECT 1"],
+            vec!["describe", "Shop", "orders"],
+            vec!["run", "Shop", "monthly_revenue"],
+        ] {
+            let said = ran(&[command, vec![label.as_str()]].concat());
+            assert!(said.contains("invalid_arguments"), "{said}");
+            assert!(!said.contains("zzs") && !said.contains(&long), "{said}");
+        }
+    }
+    for arguments in [
+        &["query", "Shop", "SELECT 1", "--compact", "--format", "csv"][..],
+        &["connections", "--compact", "--format", "jsonl"],
+        &["describe", "Shop", "--guidance", "--reference"],
+        &["describe", "Shop", "--guidance", "--investigation", "a"],
+        &["queries", "Shop", "monthly_revenue", "--investigation", "a"],
+    ] {
+        assert!(
+            ran(arguments).contains("invalid_arguments"),
+            "{arguments:?}"
+        );
+    }
+    for command in ["connections", "capabilities", "proposal"] {
+        let output = tabletist()
+            .args([command, "x", "--reference"])
+            .output()
+            .expect("run tabletist");
+        assert_eq!(output.status.code(), Some(2), "{command}");
     }
 }
 
@@ -1649,6 +1701,127 @@ mod command_line {
         assert_eq!(bound.result, "ok");
     }
 
+    /// Two processes under one label are two calls of one investigation,
+    /// each with a reference of its own, which the log has too; a refused
+    /// one keeps its error and its exit code, and has one.
+    #[test]
+    fn two_processes_in_one_investigation_are_both_logged() {
+        let served = Served::start();
+        let with = |arguments: &[&str]| {
+            let flags = ["--investigation", "refund-check", "--reference"];
+            served.run(&[arguments, &flags].concat())
+        };
+        let first = json_of(&with(&[
+            "describe",
+            "Bookshop · dev",
+            "orders",
+            "--compact",
+        ]));
+        assert_eq!(first["call"]["investigation"], "refund-check");
+        assert_eq!(first["call"]["recorded"], true);
+        let csv = with(&[
+            "query",
+            "Bookshop · dev",
+            "SELECT 1 AS n",
+            "--format",
+            "csv",
+        ]);
+        assert_eq!(String::from_utf8_lossy(&csv.stdout), "n\n1\n");
+        let said = String::from_utf8(csv.stderr).unwrap();
+        let second = said.trim().strip_prefix("tabletist: reference ").unwrap();
+        let refused = with(&["query", "Bookshop · dev", "SELECT * FROM nothing"]);
+        assert_eq!(refused.status.code(), Some(6));
+        assert!(refused.stdout.is_empty());
+        let third: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(third["error"]["code"], "query_failed");
+
+        let logged = served.logged(3);
+        assert_eq!(logged.len(), 3);
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        let said = [
+            text(&third["call"]["reference"]),
+            second.to_owned(),
+            text(&first["call"]["reference"]),
+        ];
+        for (entry, reference) in logged.iter().zip(&said) {
+            let kept = entry.tracking.reference.as_deref();
+            assert_eq!(kept, Some(reference.as_str()));
+            let label = entry.tracking.investigation.as_deref();
+            assert_eq!(label, Some("refund-check"));
+        }
+        // A label alone is kept, and adds nothing to the answer.
+        let quiet = served.run(&[
+            "schemas",
+            "Bookshop · dev",
+            "--investigation",
+            "refund-check",
+        ]);
+        assert!(quiet.stderr.is_empty());
+        assert!(json_of(&quiet).get("call").is_none());
+        assert!(served.logged(4)[0].tracking.investigation.is_some());
+    }
+
+    /// An answer cut at the most an answer holds comes whole with what is
+    /// said of its call around it.
+    #[test]
+    fn the_largest_answer_comes_with_its_reference() {
+        let served = Served::start();
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) \
+                   SELECT i, printf('%.1900c', 'x') AS x FROM n";
+        let read = |more: &[&str]| {
+            json_of(&served.run(&[&["query", "Bookshop · dev", sql], more].concat()))
+        };
+        let plain = read(&[]);
+        assert_eq!(plain["truncated_by"], "size");
+        for more in [&["--reference"][..], &["--reference", "--compact"]] {
+            let tracked = read(more);
+            assert_eq!(tracked["rows"], plain["rows"]);
+            assert_eq!(tracked["truncated_by"], "size");
+            assert_eq!(tracked["call"]["recorded"], true);
+        }
+    }
+
+    /// The bytes each command writes about the Bookshop, in the full JSON
+    /// and the compact: printed with `--nocapture`.
+    #[test]
+    fn compact_is_smaller_on_the_bookshop() {
+        let served = Served::start();
+        let measured = |what: &str, arguments: &[&str]| {
+            let bytes = |more: &[&str]| {
+                let output = served.run(&[arguments, more].concat());
+                json_of(&output);
+                output.stdout.len()
+            };
+            let (full, compact) = (bytes(&["--format", "json"]), bytes(&["--compact"]));
+            let percent = compact as f64 * 100.0 / full as f64;
+            println!("{what:<28} {full:>7} B  {compact:>7} B  {percent:>5.1}%");
+            assert!(compact < full, "{what}: {compact} of {full}");
+            percent
+        };
+        let name = "Bookshop · dev";
+        measured("connections", &["connections"]);
+        measured("schemas", &["schemas", name]);
+        measured("tables", &["tables", name]);
+        measured("search order", &["search", name, "order"]);
+        measured("describe books", &["describe", name, "books"]);
+        let orders = measured("describe orders", &["describe", name, "orders"]);
+        assert!(orders <= 60.0, "{orders}");
+        measured(
+            "query count(*)",
+            &["query", name, "SELECT count(*) FROM orders"],
+        );
+        for limit in ["1", "10", "100"] {
+            measured(
+                &format!("query orders, {limit} at most"),
+                &["query", name, "SELECT * FROM orders", "--limit", limit],
+            );
+        }
+        measured(
+            "query order_items, 100",
+            &["query", name, "SELECT * FROM order_items", "--limit", "100"],
+        );
+    }
+
     /// Search finds names and nothing else, and is logged as a call.
     #[test]
     fn a_script_searches_the_bookshops_names() {
@@ -2284,6 +2457,31 @@ mod command_line {
                     "revision": 3,
                     "publication": monthly("published").publication,
                 })
+            );
+            // Tracked: the run is the one call kept under the label, not
+            // the question before it of which publication is in force.
+            let tracked = json_of(&served.run(&[
+                "run",
+                PUBLISHED,
+                "monthly_revenue",
+                "--param",
+                "month=2026-12-01",
+                "--investigation",
+                "month-end",
+                "--reference",
+                "--compact",
+            ]));
+            assert_eq!(tracked["rows"], ran["rows"]);
+            assert_eq!(tracked["query"], ran["query"]);
+            let kept: Vec<_> = served
+                .logged(1)
+                .into_iter()
+                .filter(|entry| entry.tracking.investigation.is_some())
+                .collect();
+            assert_eq!(kept.len(), 1);
+            assert_eq!(
+                kept[0].tracking.reference.as_deref(),
+                tracked["call"]["reference"].as_str()
             );
             // A month with none: no orders, and no revenue.
             let none = json_of(&served.run(&[

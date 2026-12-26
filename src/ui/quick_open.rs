@@ -870,6 +870,7 @@ fn about(about: &About, skin: &Skin<'_>) -> String {
         About::Tab(TabName::Query(number)) => format!("{} {number}", skin.say(msgid("Query"))),
         About::Tab(TabName::Agents) => skin.say(msgid("Agents")),
         About::Tab(TabName::History) => skin.say(msgid("History")),
+        About::Tab(TabName::Replay) => skin.say(msgid("Replay")),
         About::CurrentTable(_) => skin.say(msgid("current table")),
         About::CurrentResult(_) => skin.say(msgid("SQL editor")),
         About::PickNext => skin.say(msgid("pick one next")),

@@ -17,3 +17,6 @@ docs/src/content/docs/*.md text eol=lf
 
 # The answers both standalone programs must give, compared line by line: LF on every checkout.
 crates/tabletist-cli/tests/fixtures/standalone-transcript.txt text eol=lf
+
+# What each command writes by default, compared byte for byte: LF on every checkout.
+crates/tabletist-cli/tests/fixtures/output-default.txt text eol=lf

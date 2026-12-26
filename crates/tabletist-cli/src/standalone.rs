@@ -5,7 +5,8 @@
 //! --standalone` runs the same code ([`serve`]).
 //!
 //! What is refused is refused before anything is read: a command that
-//! needs the app, another platform, a missing or malformed profile name.
+//! needs the app, a label or a reference (the app's activity log has
+//! those), another platform, a missing or malformed profile name.
 //! Then the profile and the administrator's policy are read once, through
 //! the trusted walk, before any input; then the audit log is opened; then
 //! the command is asked of a service over the profile, as the desktop's
@@ -100,6 +101,15 @@ pub fn serve(mut program: clap::Command, profile: Option<String>, sub: Sub) -> E
         Sub::Mcp { .. } | Sub::Propose { .. } | Sub::Proposal { .. }
     ) {
         return crate::front::failed(format, &not_in_standalone(&sub));
+    }
+    if crate::dispatch::tracking_of(&sub).is_some() {
+        return crate::front::failed(
+            format,
+            &Failed::new("not_in_standalone", crate::help::TRACKING_REFUSED),
+        );
+    }
+    if let Err(failed) = crate::dispatch::checked(&sub) {
+        return crate::front::failed(format, &failed);
     }
     if crate::dispatch::endpoint_of(&sub).is_some() {
         program

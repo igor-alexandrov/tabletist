@@ -7,6 +7,7 @@
 //! `docs/superpowers/specs/2026-12-24-standalone-cli-design.md` is the
 //! design.
 
+pub mod called;
 pub mod commands;
 pub mod dispatch;
 pub mod front;

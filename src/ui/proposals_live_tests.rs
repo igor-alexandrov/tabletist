@@ -27,7 +27,7 @@ use crate::proposals::{AllowedTable, Limits, Operation, Proposals};
 use crate::secrets::Keyring;
 use crate::testing::{Harness, bounds, labels};
 
-const WAIT: Duration = Duration::from_secs(30);
+pub(super) const WAIT: Duration = Duration::from_secs(30);
 
 /// A program already built, given whole: the test runs it and builds
 /// nothing. The rpm's `%check` gives the one its `%build` made.
@@ -40,7 +40,7 @@ const PROGRAM_VARIABLE: &str = "TABLETIST_TEST_PROGRAM";
 /// nor runs an older one. A test binary run without cargo takes the
 /// program there: build it first with `cargo build --locked -p tabletist
 /// --bin tabletist` and the test's profile.
-fn program() -> PathBuf {
+pub(super) fn program() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<bool, String>> = std::sync::OnceLock::new();
     if let Some(given) = std::env::var_os(PROGRAM_VARIABLE) {
         return match given_program(Path::new(&given)) {
@@ -287,7 +287,7 @@ fn access_state(app: &crate::app::App) -> String {
 /// held, and Keep finds nothing), with the server and its access held, and
 /// until what was kept is written and in force. Each wait is bounded, and
 /// says where it stopped.
-fn serve(harness: &mut Harness, id: &ConnectionId) {
+pub(super) fn serve(harness: &mut Harness, id: &ConnectionId) {
     use crate::agents_shown::Raised;
     let loaded = harness.run_until(WAIT, |app| app.approvals.loaded);
     assert!(

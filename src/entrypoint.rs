@@ -759,6 +759,12 @@ mod tests {
         use serde_json::Value as Json;
         // What standalone mode added: each command's `standalone` key, and
         // the two global options every command now lists.
+        // The flags of Phase 4.5, and the examples that show them.
+        fn since(item: &Json) -> bool {
+            const FLAGS: [&str; 3] = ["--compact", "--investigation", "--reference"];
+            let said = item.as_str().or_else(|| item.get("long")?.as_str());
+            said.is_some_and(|said| FLAGS.iter().any(|flag| said.contains(flag)))
+        }
         fn kept(mut value: Json) -> Json {
             fn without(value: &mut Json) {
                 match value {
@@ -777,7 +783,7 @@ mod tests {
                             !matches!(
                                 item.get("long").and_then(Json::as_str),
                                 Some("--standalone" | "--profile")
-                            )
+                            ) && !since(item)
                         });
                         items.iter_mut().for_each(without);
                     }

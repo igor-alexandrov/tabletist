@@ -1252,6 +1252,12 @@ impl Adapter for Conn {
         Ok(None)
     }
 
+    /// A name is looked for in each database of the session, in turn.
+    async fn schema_context(&self) -> Result<Option<String>> {
+        let names = self.list_schemas().await?;
+        Ok(Some(serde_json::json!(names).to_string()))
+    }
+
     /// None: a file is one database.
     async fn list_databases(&self) -> Result<Vec<String>> {
         Ok(Vec::new())

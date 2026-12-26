@@ -39,6 +39,8 @@ pub enum Sub {
         /// The connection's name, as `tabletist connections` lists it.
         connection: String,
         #[command(flatten)]
+        tracking: TrackingArgs,
+        #[command(flatten)]
         common: Common,
     },
     /// List the tables and views of a schema: the connection's own without --schema.
@@ -48,6 +50,8 @@ pub enum Sub {
         /// The schema to list.
         #[arg(long)]
         schema: Option<String>,
+        #[command(flatten)]
+        tracking: TrackingArgs,
         #[command(flatten)]
         common: Common,
     },
@@ -65,6 +69,8 @@ pub enum Sub {
         /// table.
         #[arg(long, conflicts_with = "table")]
         guidance: bool,
+        #[command(flatten)]
+        tracking: TrackingArgs,
         #[command(flatten)]
         common: Common,
     },
@@ -95,6 +101,8 @@ pub enum Sub {
         #[arg(long)]
         descriptions: bool,
         #[command(flatten)]
+        tracking: TrackingArgs,
+        #[command(flatten)]
         common: Common,
     },
     /// Run one statement that reads, with its values bound as parameters.
@@ -123,6 +131,8 @@ pub enum Sub {
         #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
         timeout: Option<u64>,
         #[command(flatten)]
+        tracking: TrackingArgs,
+        #[command(flatten)]
         common: Common,
     },
     /// List the queries published on a connection, or show one: its parameters, columns and revision.
@@ -132,6 +142,8 @@ pub enum Sub {
         connection: String,
         /// One query's name: show it alone, with its limits.
         query: Option<String>,
+        #[command(flatten)]
+        tracking: TrackingArgs,
         #[command(flatten)]
         common: Common,
     },
@@ -166,6 +178,8 @@ pub enum Sub {
         /// Stop the query after this many seconds (never later than the query allows).
         #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
         timeout: Option<u64>,
+        #[command(flatten)]
+        tracking: TrackingArgs,
         #[command(flatten)]
         common: Common,
     },
@@ -246,12 +260,53 @@ impl From<KindArg> for tabletist_access::search::Kind {
     }
 }
 
+/// What a command that reads one connection takes for a person to find its
+/// call in Tabletist.
+#[derive(Debug, Clone, Default, Args)]
+pub struct TrackingArgs {
+    /// Keep the call under this label in Tabletist's activity log, with the investigation's other calls.
+    ///
+    /// 1 to 64 ASCII letters, digits, `.`, `_` and `-`, a letter or a digit
+    /// first. Each command is a call of its own; give the same label to
+    /// those that belong together. It opens nothing, and no command reads
+    /// it back.
+    // Read by `dispatch::checked`: clap's words for a value it refuses
+    // repeat it.
+    #[arg(long, value_name = "LABEL", allow_hyphen_values = true)]
+    pub investigation: Option<String>,
+    /// Say the call's reference, by which the person finds it in Tabletist's activity log.
+    ///
+    /// The JSON answer's `call` has it, and JSON Lines' last line of
+    /// `query` and `run`; otherwise a line on stderr. It is no key: it
+    /// opens nothing, and no command reads it back. A `run` refused before
+    /// its query is run has none.
+    #[arg(long)]
+    pub reference: bool,
+}
+
+impl TrackingArgs {
+    /// Whether either was given.
+    pub fn given(&self) -> bool {
+        self.reference || self.investigation.is_some()
+    }
+}
+
 /// What every command that reads takes.
 #[derive(Debug, Args)]
 pub struct Common {
     /// How to write the answer. Default: table on a terminal, json otherwise.
     #[arg(long, value_enum)]
     pub format: Option<FormatArg>,
+    /// Write smaller JSON on one line, saying each thing once. Implies --format json.
+    ///
+    /// An answer's rows have `columns`, `types` and `kinds` as lists in the
+    /// columns' order, and in `masked`, where one is masked, their places from
+    /// 0. A description leaves out a column's `nullable` and an index's
+    /// `unique` where they are false. The row count and the time taken are
+    /// left out; every value is the full form's. `compact` is the form's
+    /// version.
+    #[arg(long)]
+    pub compact: bool,
     /// The folder of the app's socket and key, for tests.
     #[arg(long, hide = true)]
     pub endpoint: Option<PathBuf>,

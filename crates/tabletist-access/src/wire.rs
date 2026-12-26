@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 use crate::answer::Rows;
 use crate::operations::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
 use crate::search;
+use crate::tracked::{Investigation, Reference};
 
 /// The version of this protocol, which the app says as it takes a command
 /// line's connection. A change that an older command line could not read
@@ -26,6 +27,12 @@ pub const PROTOCOL: u32 = 1;
 /// line it could not read. A greeting said its revision from 3 on: one
 /// that says none is served as 2.
 pub const REVISION: u32 = 4;
+
+/// The feature an app says in its greeting where it reads
+/// [`Request::Tracked`]. A feature and not a revision: an app without it
+/// serves everything else of its revision, and a command line that needs
+/// it asks that app nothing.
+pub const TRACKED_CALLS: &str = "tracked_calls";
 
 /// The first revision that may ask for published queries, and is told of
 /// connections that offer only those.
@@ -90,6 +97,48 @@ pub enum Request {
     Propose(crate::proposed::ProposeAsked),
     /// Where a proposal stands (revision 4).
     Proposal(crate::proposed::ProposalAsked),
+    /// Another request, which its caller will point the person to: sent
+    /// only to an app that says [`TRACKED_CALLS`].
+    Tracked(TrackedAsked),
+}
+
+/// [`Request::Tracked`]: a request that reads on one connection, and what
+/// the log is to keep it under. Nothing else is read as one, itself
+/// neither.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackedAsked {
+    #[serde(default)]
+    pub investigation: Option<Investigation>,
+    /// Whether the answer is to say the call's reference.
+    #[serde(default)]
+    pub reference: bool,
+    #[serde(deserialize_with = "trackable")]
+    pub request: Box<Request>,
+}
+
+/// A request that may be tracked.
+fn trackable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Box<Request>, D::Error> {
+    let request = Box::<Request>::deserialize(deserializer)?;
+    match request.may_be_tracked() {
+        true => Ok(request),
+        false => Err(serde::de::Error::custom("a request that is not tracked")),
+    }
+}
+
+/// What a tracked call's answer says of the call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallTold {
+    /// Its reference, where one was asked for and the log has the call
+    /// under it.
+    pub reference: Option<Reference>,
+    /// The label the log has the call under.
+    pub investigation: Option<Investigation>,
+    /// Whether the call is in the log.
+    pub recorded: bool,
+    /// Whether what a replay needs is in the log with it. Not whether a
+    /// replay will be allowed: that is asked when the person runs one.
+    pub replayable: bool,
 }
 
 /// [`Request::Guidance`].
@@ -141,13 +190,13 @@ impl std::fmt::Debug for RunAsked {
 }
 
 /// A run's values, by parameter name.
-#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Values(pub std::collections::BTreeMap<String, Given>);
 
 /// One value: the text of a `--param`, read by the parameter's type in the
 /// app, or a value of the JSON object the caller gave. Nothing else.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Given {
     Text(String),
@@ -195,6 +244,7 @@ impl Request {
             Self::Guidance(_) => "list_guidance",
             Self::Propose(_) => "propose_changes",
             Self::Proposal(_) => "proposal_status",
+            Self::Tracked(asked) => asked.request.operation(),
         }
     }
 
@@ -214,6 +264,28 @@ impl Request {
                 OPERATIONS_REVISION
             }
             Self::Propose(_) | Self::Proposal(_) => PROPOSALS_REVISION,
+            Self::Tracked(asked) => asked.request.revision(),
+        }
+    }
+
+    /// Whether [`Request::Tracked`] takes it: a read on one connection.
+    pub fn may_be_tracked(&self) -> bool {
+        match self {
+            Self::Schemas { .. }
+            | Self::Tables { .. }
+            | Self::Describe { .. }
+            | Self::Query { .. }
+            | Self::Search { .. }
+            | Self::Queries(_)
+            | Self::Run(_) => true,
+            Self::Connections
+            | Self::Capabilities { .. }
+            | Self::Status
+            | Self::Inspect(_)
+            | Self::Guidance(_)
+            | Self::Propose(_)
+            | Self::Proposal(_)
+            | Self::Tracked(_) => false,
         }
     }
 
@@ -234,6 +306,7 @@ impl Request {
             | Self::Run(RunAsked { connection, .. })
             | Self::Guidance(GuidanceAsked { connection })
             | Self::Propose(crate::proposed::ProposeAsked { connection, .. }) => Some(connection),
+            Self::Tracked(asked) => asked.request.connection(),
         }
     }
 }
@@ -312,6 +385,12 @@ pub enum Response {
     Refused {
         code: String,
         message: String,
+    },
+    /// The answer to a [`Request::Tracked`], or its refusal, and what the
+    /// log has of the call.
+    Tracked {
+        call: CallTold,
+        response: Box<Response>,
     },
 }
 
@@ -565,5 +644,120 @@ mod tests {
         );
         assert_eq!(requests[0].connection(), None);
         assert_eq!(requests[5].connection(), Some("a"));
+    }
+
+    /// The lines of every request and of a few answers, byte for byte as
+    /// revision 4 wrote them before calls could be tracked: a command
+    /// without the new flags and its app say what they always said.
+    #[test]
+    fn a_request_without_flags_is_written_as_before() {
+        for line in [
+            r#"{"op":"connections"}"#,
+            r#"{"op":"capabilities","connection":"a"}"#,
+            r#"{"op":"schemas","connection":"a"}"#,
+            r#"{"op":"tables","connection":"a","schema":null}"#,
+            r#"{"op":"describe","connection":"a","table":"orders"}"#,
+            r#"{"op":"query","connection":"a","sql":"SELECT 1","params":[1,"x",null],"asked":{"rows":null,"timeout_ms":null}}"#,
+            r#"{"op":"status"}"#,
+            r#"{"op":"queries","connection":"a"}"#,
+            r#"{"op":"inspect","connection":"a","query":"q"}"#,
+            r#"{"op":"run","connection":"a","query":"q","publication":"p","values":{"month":{"text":"2026-12-01"}},"asked":{"rows":5,"timeout_ms":null}}"#,
+            r#"{"op":"guidance","connection":"a"}"#,
+        ] {
+            let request = read_request(line.as_bytes()).unwrap();
+            assert_eq!(serde_json::to_string(&request).unwrap(), line);
+        }
+        for line in [
+            r#"{"answer":"connections","connections":[]}"#,
+            r#"{"answer":"tables","schema":"main","tables":[]}"#,
+            r#"{"answer":"status","version":"1","connections":2}"#,
+            r#"{"answer":"refused","code":"busy","message":"Later."}"#,
+        ] {
+            let response: Response = serde_json::from_str(line).unwrap();
+            assert_eq!(serde_json::to_string(&response).unwrap(), line);
+        }
+    }
+
+    #[test]
+    fn tracked_is_read_strictly() {
+        let query = r#"{"op":"query","connection":"a","sql":"SELECT ?","params":[9100000000000000004,0.1]}"#;
+        let tracked = |fields: &str, request: &str| {
+            read_request(format!(r#"{{"op":"tracked",{fields}"request":{request}}}"#).as_bytes())
+        };
+        let whole = tracked(
+            r#""investigation":"renewal-check","reference":true,"#,
+            query,
+        )
+        .unwrap();
+        let Request::Tracked(asked) = &whole else {
+            panic!("{whole:?}");
+        };
+        assert!(asked.reference);
+        assert_eq!(
+            asked.investigation.as_ref().map(Investigation::as_str),
+            Some("renewal-check")
+        );
+        // The request inside is the one a command without flags sends, its
+        // numbers whole, and answers for itself.
+        assert_eq!(*asked.request, read_request(query.as_bytes()).unwrap());
+        assert_eq!(whole.operation(), "run_query");
+        assert_eq!(whole.connection(), Some("a"));
+        assert_eq!(whole.revision(), 1);
+        let run = r#"{"op":"run","connection":"a","query":"q","publication":"p"}"#;
+        assert_eq!(tracked("", run).unwrap().revision(), OPERATIONS_REVISION);
+        // And back.
+        let line = serde_json::to_vec(&whole).unwrap();
+        assert_eq!(read_request(&line).unwrap(), whole);
+
+        assert_eq!(
+            tracked(r#""more":1,"#, query),
+            Err(Unread::NotARequest),
+            "a field it does not have"
+        );
+        assert_eq!(
+            tracked(r#""investigation":"two words","#, query),
+            Err(Unread::NotARequest)
+        );
+        assert_eq!(
+            tracked(r#""reference":true,"reference":false,"#, query),
+            Err(Unread::DuplicateKey)
+        );
+        for inside in [
+            r#"{"op":"connections"}"#,
+            r#"{"op":"capabilities","connection":"a"}"#,
+            r#"{"op":"status"}"#,
+            r#"{"op":"inspect","connection":"a","query":"q"}"#,
+            r#"{"op":"guidance","connection":"a"}"#,
+            r#"{"op":"proposal","id":"prop_0"}"#,
+            &format!(r#"{{"op":"tracked","request":{query}}}"#),
+        ] {
+            assert_eq!(tracked("", inside), Err(Unread::NotARequest), "{inside}");
+        }
+    }
+
+    #[test]
+    fn a_tracked_answer_holds_the_answer_as_it_is() {
+        let response = Response::Tracked {
+            call: CallTold {
+                reference: None,
+                investigation: Investigation::parse("renewal-check"),
+                recorded: false,
+                replayable: false,
+            },
+            response: Box::new(Response::Refused {
+                code: "busy".into(),
+                message: "Later.".into(),
+            }),
+        };
+        let line = serde_json::to_string(&response).unwrap();
+        assert_eq!(
+            line,
+            concat!(
+                r#"{"answer":"tracked","call":{"reference":null,"investigation":"renewal-check","#,
+                r#""recorded":false,"replayable":false},"#,
+                r#""response":{"answer":"refused","code":"busy","message":"Later."}}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<Response>(&line).unwrap(), response);
     }
 }

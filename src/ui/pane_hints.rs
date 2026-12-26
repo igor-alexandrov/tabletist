@@ -77,8 +77,9 @@ pub enum Named {
 impl Named {
     /// The pane of `workspace`, the connection tab `tab`, that has the
     /// keyboard, or that the shortcuts reach from the control that has it.
-    /// None while a dialog has the keyboard, and in the History tab (which
-    /// has no status bar to ask) unless the tree has the keys.
+    /// None while a dialog has the keyboard, and in the History tab and a
+    /// replay (which have no status bar to ask) unless the tree has the
+    /// keys.
     pub fn of(ctx: &egui::Context, tab: ConnTabId, workspace: &Workspace) -> Option<Self> {
         if focus::dialog_open(ctx) {
             return None;
@@ -117,7 +118,7 @@ impl Named {
         if workspace.agents_in_front() {
             return Some(Self::Agents);
         }
-        if workspace.history_in_front() {
+        if workspace.history_in_front() || workspace.active_replay().is_some() {
             return None;
         }
         Some(

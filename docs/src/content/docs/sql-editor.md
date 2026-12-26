@@ -385,6 +385,12 @@ account can read. They can hold passwords and customers' data that you
 typed. Deleting a connection deletes its scripts. **Settings › General ›
 Restore tabs and filters**, turned off, keeps none and deletes those kept.
 
+An agent's call opened with **Edit a copy** in a
+[replay](/agents/#replay-a-call) is a script like any other from then on:
+kept here, run on your own session, and sent when you use
+[Ask](#ask). It starts without the call's values. The replay itself is not
+an editor, and nothing of it is kept.
+
 ## Reopen a closed tab
 
 :look[Cmd/Ctrl+Shift+T]{all}:look[:key[Mod+Shift+T]]{mac win linux}:look[:key[Ctrl+Shift+T], or :key[u] on the start screen,]{omarchy} brings back the last tab you
@@ -414,7 +420,8 @@ It keeps every source, each marked as such:
 - **Agent**: an agent's run, marked in the accent colour. What the agent
   sent stays in the [Agents Log](/agents/#the-log) alone:
   the entry keeps when it ran, the tool, its rows, how long it took and how
-  it ended, and **Show in Agents Log** opens its call there. The agent's
+  it ended, and **Show in Agents Log** opens its call there, where a read
+can be [replayed](/agents/#replay-a-call). A replay makes no entry here. The agent's
   name is read from the log while it holds the call. Once the log drops
   the call, the entry says it is no longer there.
 - **Export**: the `SELECT` a [table's export](/browsing-data/#exporting)

@@ -58,17 +58,21 @@ pub fn main(invocation: Invocation) -> ExitCode {
         .endpoint
         .clone()
         .unwrap_or_else(|| crate::paths::AppDirs::discover().agents_dir());
-    tabletist_cli::front::main(invocation, DesktopAsker { dir })
+    let tracked = invocation.tracking.is_some();
+    tabletist_cli::front::main(invocation, DesktopAsker { dir, tracked })
 }
 
 /// Asks the running app, through its endpoint in `dir`.
 pub struct DesktopAsker {
     pub dir: PathBuf,
+    /// Whether the command's call is to be tracked: an app that cannot is
+    /// then asked nothing at all, neither the request before the call.
+    pub tracked: bool,
 }
 
 impl Asker for DesktopAsker {
     async fn ask(&self, request: &Request) -> Outcome {
-        ask(&self.dir, request).await
+        ask_app(&self.dir, request, self.tracked).await
     }
 }
 
@@ -105,9 +109,15 @@ fn needs(request: &Request) -> u32 {
     request.revision()
 }
 
-/// Reaches the app, asks `request`, and reads the answer.
-#[cfg(any(unix, windows))]
+/// [`ask_app`], for a request that is the whole of what is asked.
 async fn ask(dir: &Path, request: &Request) -> Outcome {
+    ask_app(dir, request, false).await
+}
+
+/// Reaches the app, asks `request`, and reads the answer. A `tracked`
+/// command's request is asked only of an app that tracks calls.
+#[cfg(any(unix, windows))]
+async fn ask_app(dir: &Path, request: &Request, tracked: bool) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     // Too long for the app to read: said before anything is sent.
     let line = match line(request) {
@@ -128,13 +138,30 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
         Err(not) => return Outcome::Failed(unreached(not.why)),
     };
     match answer {
-        crate::endpoint::Answer::Cli { protocol, revision }
-            if protocol == wire::PROTOCOL && revision < needs(request) =>
-        {
+        crate::endpoint::Answer::Cli {
+            protocol, revision, ..
+        } if protocol == wire::PROTOCOL && revision < needs(request) => {
             return Outcome::Broke(Failed::new(
                 "app_too_old",
                 "The Tabletist that is running is older than this command, and cannot answer \
                  it. Update Tabletist, or quit it and open it again after an update.",
+            ));
+        }
+        // An app of this revision may be older than tracked calls: asked
+        // nothing, rather than the request without what the caller asked.
+        crate::endpoint::Answer::Cli {
+            protocol,
+            ref features,
+            ..
+        } if protocol == wire::PROTOCOL
+            && (tracked || matches!(request, Request::Tracked(_)))
+            && !features.iter().any(|name| name == wire::TRACKED_CALLS) =>
+        {
+            return Outcome::Broke(Failed::new(
+                "app_too_old",
+                "The Tabletist that is running is older than --investigation and --reference, \
+                 and was asked nothing. Update Tabletist, or quit it and open it again after \
+                 an update.",
             ));
         }
         crate::endpoint::Answer::Cli { protocol, .. } if protocol == wire::PROTOCOL => {}
@@ -188,7 +215,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
 
 /// Nothing to reach here (`endpoint::AVAILABLE`).
 #[cfg(not(any(unix, windows)))]
-async fn ask(_dir: &Path, _request: &Request) -> Outcome {
+async fn ask_app(_dir: &Path, _request: &Request, _tracked: bool) -> Outcome {
     let _ = (REACH_TIME, MAX_RESPONSE, unreached);
     Outcome::Failed(Failed::new(
         "not_running",
@@ -248,8 +275,14 @@ mod tests {
                 format: Some(Format::Json),
                 endpoint: Some(at.clone()),
                 pins: Pins::default(),
+                compact: false,
+                tracking: None,
             };
-            let outcome = asked(&DesktopAsker { dir: at.clone() }, &invocation).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: false,
+            };
+            let outcome = asked(&asker, &invocation).await;
             let (said, sent) = app.await.unwrap();
             assert_eq!(said, Some(wire::REVISION));
             match refused {
@@ -263,6 +296,115 @@ mod tests {
                 false => assert!(sent, "{outcome:?}"),
             }
         }
+    }
+
+    /// An app of this very revision that does not say it reads tracked
+    /// calls is sent nothing of one, and never the request without what
+    /// its caller asked. The same request, untracked, it is sent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_without_the_feature_is_never_sent_a_tracked_request() {
+        let read = Request::Describe {
+            connection: "Bookshop · dev".into(),
+            table: "orders".into(),
+        };
+        let tracked = Request::Tracked(wire::TrackedAsked {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+            request: Box::new(read.clone()),
+        });
+        for (request, refused) in [(tracked, true), (read, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, wire::REVISION).await;
+            let outcome = DesktopAsker {
+                dir: at,
+                tracked: false,
+            }
+            .ask(&request)
+            .await;
+            let (_, sent) = app.await.unwrap();
+            assert_eq!(sent, !refused, "{outcome:?}");
+            let too_old =
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old");
+            assert_eq!(too_old, refused, "{outcome:?}");
+        }
+    }
+
+    /// A tracked `run` begins with a request that is not tracked: an app
+    /// without the feature is not sent that one either. A compact answer
+    /// is the command's own work, and is asked of the same app.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_without_the_feature_is_asked_nothing_for_a_tracked_run() {
+        let tracking = tabletist_cli::called::Tracking {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+        };
+        for tracking in [Some(tracking), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, wire::REVISION).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: tracking.is_some(),
+            };
+            let tracked = tracking.is_some();
+            let invocation = Invocation {
+                request: Request::Run(wire::RunAsked {
+                    connection: "Bookshop · dev".into(),
+                    query: "monthly_revenue".into(),
+                    publication: String::new(),
+                    values: wire::Values::default(),
+                    asked: tabletist_access::Asked::default(),
+                }),
+                format: Some(Format::Json),
+                endpoint: Some(at),
+                pins: Pins::default(),
+                compact: true,
+                tracking,
+            };
+            let outcome = asked(&asker, &invocation).await;
+            let (_, sent) = app.await.unwrap();
+            assert_eq!(sent, !tracked, "{outcome:?}");
+            let too_old =
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old");
+            assert_eq!(too_old, tracked, "{outcome:?}");
+        }
+    }
+
+    /// The largest answer fits what a command reads with what is said of
+    /// its call around it, which is the same few bytes for any answer.
+    #[test]
+    fn the_largest_tracked_answer_fits_what_a_command_reads() {
+        use tabletist_access::{Cell, Column, Investigation, Kind, Reference, Rows};
+        let cells = tabletist_access::MAX_ANSWER_BYTES / 2;
+        // The shortest cells there are, so the most of them.
+        let rows = Rows {
+            columns: vec![Column {
+                name: "n".into(),
+                type_name: "INTEGER".into(),
+                kind: Kind::Numeric,
+                masked: false,
+            }],
+            rows: vec![vec![Cell::Int(1)]; cells],
+            cut: None,
+            took_ms: 0,
+        };
+        let inner = Response::Rows { rows };
+        let alone = serde_json::to_vec(&inner).unwrap().len();
+        let tracked = Response::Tracked {
+            call: wire::CallTold {
+                reference: Some(Reference::new()),
+                investigation: Investigation::parse(&"x".repeat(64)),
+                recorded: true,
+                replayable: true,
+            },
+            response: Box::new(inner),
+        };
+        let whole = serde_json::to_vec(&tracked).unwrap().len();
+        assert!(whole - alone < 512, "{}", whole - alone);
+        assert!((whole as u64) < MAX_RESPONSE / 2, "{whole}");
     }
 
     /// An app of the first revision is asked what it knows, and never a
@@ -353,6 +495,7 @@ mod tests {
         /// own.
         struct App {
             backend: Backend,
+            keyring: Keyring,
             dir: tempfile::TempDir,
             runtime: tokio::runtime::Runtime,
         }
@@ -371,12 +514,14 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 let file = dir.path().join(format!("{MARKER}.db"));
                 tabletist_db::fixtures::write_sqlite_bookshop(&file).unwrap();
+                let keyring = Keyring::memory();
                 let mut app = Self {
                     runtime: tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
                         .unwrap(),
-                    backend: Backend::start_with(Waker::default(), Keyring::memory()),
+                    backend: Backend::start_with(Waker::default(), keyring.clone()),
+                    keyring,
                     dir,
                 };
                 app.policy(connections(&file));
@@ -539,6 +684,186 @@ mod tests {
                 Response::Refused { code, message } => (code, message),
                 other => panic!("{other:?}"),
             }
+        }
+
+        fn tracked(request: Request) -> Request {
+            Request::Tracked(tabletist_access::wire::TrackedAsked {
+                investigation: tabletist_access::Investigation::parse("renewal-check"),
+                reference: true,
+                request: Box::new(request),
+            })
+        }
+
+        /// The row of the call `response` tells of, read with its file as
+        /// the desktop reads it, and whether it may be replayed.
+        fn row_of(app: &App, response: &Response) -> (tabletist_access::Entry, bool) {
+            let Response::Tracked { call, .. } = response else {
+                panic!("{response:?}");
+            };
+            let log = tabletist_access::Log::open_to_read(&app.dir.path().join("agents.sqlite3"))
+                .unwrap()
+                .unwrap();
+            let reference = call.reference.as_ref().unwrap();
+            let found = app.runtime.block_on(log.by_reference(reference)).unwrap();
+            (found.unwrap().entry, call.replayable)
+        }
+
+        /// Through the app's own endpoint, gateway and keyring.
+        #[test]
+        fn a_tracked_query_is_sealed_with_the_apps_key() {
+            let app = App::start(shop);
+            let asked = Asked {
+                rows: Some(2),
+                timeout_ms: None,
+            };
+            let response = app.ask(tracked(Request::Query {
+                connection: "Bookshop · dev".into(),
+                sql: "SELECT title FROM books WHERE id > ?".into(),
+                params: vec![json!(1)],
+                asked,
+            }));
+            let (entry, replayable) = row_of(&app, &response);
+            assert!(replayable, "{response:?}");
+            // As another start of the app opens it.
+            let seal = crate::backend::CallSeal::new(
+                app.keyring.clone(),
+                app.dir.path(),
+                tabletist_access::tracked::Consent::default(),
+            );
+            let opened = app.runtime.block_on(seal.open(&entry)).ok().unwrap();
+            assert_eq!((opened.asked, opened.values), (asked, None));
+            assert_eq!(opened.schema, r#"["main"]"#);
+            let served = crate::backend::agentable(&shop(&app.file())).remove(0);
+            let pin = app
+                .runtime
+                .block_on(seal.pin(served.target.as_deref().unwrap()));
+            assert_eq!(pin, Some(opened.target));
+            // The row names no place the connection reaches.
+            let replay = entry.tracking.replay.unwrap();
+            assert!(!replay.contains(MARKER), "{replay}");
+        }
+
+        #[test]
+        fn a_run_s_values_are_kept_only_once_the_owner_allows_it() {
+            const VALUE: &str = "a-value-nobody-reads";
+            let mut app = App::start(shop);
+            let mut saved = shop(&app.file()).remove(0);
+            saved.agents.access = AgentAccess::Published;
+            let publication = format!("pub_{:0>32}", "a1");
+            let approved = tabletist_access::Approved {
+                publication: publication.clone(),
+                query: "q1".into(),
+                connection: saved.id.0.clone(),
+                revision: 1,
+                name: "titled".into(),
+                title: String::new(),
+                description: String::new(),
+                parameters: vec![tabletist_access::contract::Parameter {
+                    name: "title".into(),
+                    kind: tabletist_access::contract::ParamType::Text,
+                    description: String::new(),
+                    nullable: false,
+                    choices: None,
+                }],
+                slots: vec![0],
+                sql: "SELECT title FROM books WHERE title = ?".into(),
+                dialect: tabletist_db::Dialect::Sqlite,
+                columns: vec![tabletist_access::ApprovedColumn {
+                    name: "title".into(),
+                    kind: "text".into(),
+                }],
+                limits: tabletist_db::agent::Limits {
+                    rows: 500,
+                    timeout: Duration::from_secs(10),
+                },
+            };
+            let agentable = crate::backend::offering(std::slice::from_ref(&saved)).remove(0);
+            let connection = agentable.name.clone();
+            app.backend.send(Command::Agents(AgentsCommand::Policy {
+                connections: Vec::new(),
+                offered: vec![crate::backend::Offering {
+                    agentable,
+                    level: tabletist_access::Level::Published,
+                    operations: vec![crate::backend::Operation {
+                        approved,
+                        attached: Vec::new(),
+                    }],
+                }],
+                host_keys: tabletist_db::HostKeys::default(),
+                notes: crate::backend::NotesById::new(),
+            }));
+            let values = tabletist_access::wire::Values(
+                [(
+                    "title".to_owned(),
+                    tabletist_access::wire::Given::Text(VALUE.into()),
+                )]
+                .into(),
+            );
+            let run = tracked(Request::Run(tabletist_access::wire::RunAsked {
+                connection,
+                query: "titled".into(),
+                publication,
+                values: values.clone(),
+                asked: Asked::default(),
+            }));
+            // The policy and the setting reach the worker in their turn.
+            let until = |app: &App, replayable: bool| {
+                let deadline = std::time::Instant::now() + WAIT;
+                loop {
+                    let response = app.ask(run.clone());
+                    if let Response::Tracked {
+                        call,
+                        response: inside,
+                    } = &response
+                        && matches!(**inside, Response::Ran { .. })
+                        && call.replayable == replayable
+                    {
+                        return row_of(app, &response).0;
+                    }
+                    assert!(std::time::Instant::now() < deadline, "{response:?}");
+                }
+            };
+            let file = |app: &App| std::fs::read(app.dir.path().join("agents.sqlite3")).unwrap();
+            let keeps_none = |entry: &tabletist_access::Entry, file: Vec<u8>| {
+                assert_eq!((&entry.sql, &entry.params), (&None, &None));
+                for private in [VALUE, "FROM books"] {
+                    let found = file
+                        .windows(private.len())
+                        .any(|bytes| bytes == private.as_bytes());
+                    assert!(!found, "{private}");
+                }
+            };
+            // As the app starts: found by its reference, and why it cannot
+            // be replayed beside it.
+            let entry = until(&app, false);
+            assert_eq!(
+                entry.tracking.replay.as_deref(),
+                Some(r#"{"v":1,"withheld":"not_allowed"}"#)
+            );
+            assert_eq!(entry.tracking.seal, None);
+            keeps_none(&entry, file(&app));
+            // The owner allows it.
+            app.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(true)));
+            let entry = until(&app, true);
+            keeps_none(&entry, file(&app));
+            let opened = |keep: bool| {
+                let seal = crate::backend::CallSeal::new(
+                    app.keyring.clone(),
+                    app.dir.path(),
+                    tabletist_access::tracked::Consent::new(keep),
+                );
+                app.runtime.block_on(seal.open(&entry))
+            };
+            assert_eq!(opened(true).ok().unwrap().values, Some(values));
+            assert_eq!(
+                opened(false).err(),
+                Some(crate::backend::NotOpened::NotAllowed)
+            );
+            // And takes it back.
+            app.backend
+                .send(Command::Agents(AgentsCommand::KeepValues(false)));
+            assert_eq!(until(&app, false).tracking.seal, None);
         }
 
         #[test]

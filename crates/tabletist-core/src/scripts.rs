@@ -119,7 +119,7 @@ impl std::fmt::Debug for Editor {
 pub fn reopened_tabs(workspace: &Workspace) -> impl Iterator<Item = &Tab> {
     workspace.tabs.iter().filter(|open| match open {
         Tab::Object(_) | Tab::Sql(_) => true,
-        Tab::Agents(_) | Tab::History(_) => false,
+        Tab::Agents(_) | Tab::History(_) | Tab::Replay(_) => false,
     })
 }
 

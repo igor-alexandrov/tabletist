@@ -6,10 +6,13 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+use tabletist_access::Investigation;
+use tabletist_access::tracked::MAX_INVESTIGATION_CHARS;
 use tabletist_access::wire::{self, Request};
 
-use crate::commands::{Common, Sub};
-use crate::front::{self, Format, Invocation, Pins, Source, ValuesFrom};
+use crate::called::Tracking;
+use crate::commands::{Common, Sub, TrackingArgs};
+use crate::front::{self, Failed, Format, Invocation, Pins, Source, ValuesFrom};
 
 /// What a command comes to before it is asked.
 #[derive(Debug)]
@@ -22,31 +25,8 @@ pub enum Built {
     Own(Sub),
 }
 
-/// The format `sub` writes in: the one it was given, else a table to a
-/// terminal and JSON to anything else. For what is said before anything is
-/// read.
-pub fn format_of(sub: &Sub) -> Format {
-    let given = match sub {
-        Sub::Connections { common }
-        | Sub::Capabilities { common, .. }
-        | Sub::Schemas { common, .. }
-        | Sub::Tables { common, .. }
-        | Sub::Describe { common, .. }
-        | Sub::Search { common, .. }
-        | Sub::Query { common, .. }
-        | Sub::Queries { common, .. }
-        | Sub::Run { common, .. }
-        | Sub::Propose { common, .. }
-        | Sub::Proposal { common, .. } => common.format.map(Into::into),
-        Sub::Doctor { format, .. } => format.map(Into::into),
-        Sub::Mcp { .. } | Sub::Completions { .. } | Sub::Help { .. } => None,
-    };
-    given.unwrap_or_else(|| Format::default_for(std::io::stdout().is_terminal()))
-}
-
-/// The `--endpoint` `sub` was given, where it takes one: never with
-/// standalone mode.
-pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
+/// What every command that reads takes, of `sub` where it is one.
+fn common_of(sub: &Sub) -> Option<&Common> {
     match sub {
         Sub::Connections { common }
         | Sub::Capabilities { common, .. }
@@ -58,23 +38,128 @@ pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
         | Sub::Queries { common, .. }
         | Sub::Run { common, .. }
         | Sub::Propose { common, .. }
-        | Sub::Proposal { common, .. } => common.endpoint.as_deref(),
-        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } => endpoint.as_deref(),
-        Sub::Completions { .. } | Sub::Help { .. } => None,
+        | Sub::Proposal { common, .. } => Some(common),
+        Sub::Mcp { .. } | Sub::Doctor { .. } | Sub::Completions { .. } | Sub::Help { .. } => None,
     }
+}
+
+/// The format `sub` writes in: the one it was given, JSON where it is to
+/// be compact, else a table to a terminal and JSON to anything else. For
+/// what is said before anything is read.
+pub fn format_of(sub: &Sub) -> Format {
+    let given = match sub {
+        Sub::Doctor { format, .. } => format.map(Into::into),
+        sub => common_of(sub).and_then(given_format),
+    };
+    given.unwrap_or_else(|| Format::default_for(std::io::stdout().is_terminal()))
+}
+
+/// The format `common` asks for, if any.
+fn given_format(common: &Common) -> Option<Format> {
+    let format = common.format.map(Into::into);
+    format.or(common.compact.then_some(Format::Json))
+}
+
+/// The `--endpoint` `sub` was given, where it takes one: never with
+/// standalone mode.
+pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
+    match sub {
+        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } => endpoint.as_deref(),
+        sub => common_of(sub).and_then(|common| common.endpoint.as_deref()),
+    }
+}
+
+/// `--investigation` and `--reference`, where `sub` was given either.
+pub fn tracking_of(sub: &Sub) -> Option<&TrackingArgs> {
+    let given = match sub {
+        Sub::Schemas { tracking, .. }
+        | Sub::Tables { tracking, .. }
+        | Sub::Describe { tracking, .. }
+        | Sub::Search { tracking, .. }
+        | Sub::Query { tracking, .. }
+        | Sub::Queries { tracking, .. }
+        | Sub::Run { tracking, .. } => tracking,
+        Sub::Connections { .. }
+        | Sub::Capabilities { .. }
+        | Sub::Propose { .. }
+        | Sub::Proposal { .. }
+        | Sub::Mcp { .. }
+        | Sub::Doctor { .. }
+        | Sub::Completions { .. }
+        | Sub::Help { .. } => return None,
+    };
+    given.given().then_some(given)
+}
+
+/// What the log is to keep the call of `sub` under. What clap lets through
+/// and no command does is refused, before anything is read or asked:
+/// `--compact` in another format, what is no label (never said back), and
+/// a label or a reference for what is no read of the connection.
+pub fn checked(sub: &Sub) -> Result<Option<Tracking>, Failed> {
+    let refused = |message: String| Err(Failed::new("invalid_arguments", message));
+    if let Some(common) = common_of(sub)
+        && common.compact
+        && given_format(common) != Some(Format::Json)
+    {
+        return refused(
+            "--compact writes JSON: give it with --format json, or without --format.".to_owned(),
+        );
+    }
+    let Some(given) = tracking_of(sub) else {
+        return Ok(None);
+    };
+    match sub {
+        Sub::Describe { guidance: true, .. } => {
+            return refused(
+                "--investigation and --reference are for a table's description, not for \
+                 --guidance."
+                    .to_owned(),
+            );
+        }
+        Sub::Queries { query: Some(_), .. } => {
+            return refused(
+                "--investigation and --reference are for the list of queries and for a run, not \
+                 for one query's description."
+                    .to_owned(),
+            );
+        }
+        _ => {}
+    }
+    let investigation = match &given.investigation {
+        None => None,
+        Some(text) => match Investigation::parse(text) {
+            Some(label) => Some(label),
+            None => {
+                return refused(format!(
+                    "--investigation takes a label of 1 to {MAX_INVESTIGATION_CHARS} letters, \
+                     digits, `.`, `_` and `-`, a letter or a digit first."
+                ));
+            }
+        },
+    };
+    Ok(Some(Tracking {
+        investigation,
+        reference: given.reference,
+    }))
 }
 
 /// Reads what `sub` asks: its statement, its values, its proposal and its
 /// pins, before anything is asked.
 pub fn build(sub: Sub) -> Built {
+    let format = format_of(&sub);
+    let tracking = match checked(&sub) {
+        Ok(tracking) => tracking,
+        Err(failed) => return Built::Done(front::failed(format, &failed)),
+    };
     let invocation = |request: Request, common: Common| Invocation {
         request,
-        format: common.format.map(Into::into),
+        format: given_format(&common),
+        compact: common.compact,
         endpoint: common.endpoint,
         pins: Pins::default(),
+        tracking: None,
     };
-    let format = format_of(&sub);
-    let invocation = match sub {
+    let mut invocation = match sub {
         sub @ (Sub::Mcp { .. }
         | Sub::Help { .. }
         | Sub::Doctor { .. }
@@ -86,6 +171,7 @@ pub fn build(sub: Sub) -> Built {
             kind,
             limit,
             descriptions,
+            tracking: _,
             common,
         } => invocation(
             Request::Search {
@@ -104,6 +190,7 @@ pub fn build(sub: Sub) -> Built {
         Sub::Queries {
             connection,
             query,
+            tracking: _,
             common,
         } => {
             let request = match query {
@@ -122,6 +209,7 @@ pub fn build(sub: Sub) -> Built {
             publication,
             limit,
             timeout,
+            tracking: _,
             common,
         } => {
             // Before anything is read or asked.
@@ -192,16 +280,22 @@ pub fn build(sub: Sub) -> Built {
         Sub::Capabilities { connection, common } => {
             invocation(Request::Capabilities { connection }, common)
         }
-        Sub::Schemas { connection, common } => invocation(Request::Schemas { connection }, common),
+        Sub::Schemas {
+            connection,
+            common,
+            tracking: _,
+        } => invocation(Request::Schemas { connection }, common),
         Sub::Tables {
             connection,
             schema,
+            tracking: _,
             common,
         } => invocation(Request::Tables { connection, schema }, common),
         Sub::Describe {
             connection,
             table,
             guidance,
+            tracking: _,
             common,
         } => {
             // clap lets one of the two through.
@@ -219,6 +313,7 @@ pub fn build(sub: Sub) -> Built {
             params,
             limit,
             timeout,
+            tracking: _,
             common,
         } => {
             // clap lets exactly one of the three through.
@@ -253,5 +348,6 @@ pub fn build(sub: Sub) -> Built {
             )
         }
     };
+    invocation.tracking = tracking;
     Built::Ask(invocation)
 }

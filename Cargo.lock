@@ -6939,6 +6939,7 @@ dependencies = [
  "num-bigint 0.4.8",
  "percent-encoding",
  "rfd",
+ "ring",
  "rusqlite",
  "secret-service",
  "security-framework",

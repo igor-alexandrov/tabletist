@@ -122,6 +122,12 @@ pub enum Answer {
         protocol: u32,
         #[serde(default = "first_revision")]
         revision: u32,
+        /// What it reads beside its revision
+        /// (`tabletist_access::wire::TRACKED_CALLS`). An app from before
+        /// there were any says none, and a command line from before
+        /// ignores them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// It does not, and why, for the person: the relay passes it on to the
     /// agent.
@@ -469,15 +475,44 @@ mod tests {
             old,
             Answer::Cli {
                 protocol: 1,
-                revision: 1
+                revision: 1,
+                features: Vec::new(),
             }
         );
         let new = serde_json::to_string(&Answer::Cli {
             protocol: 1,
             revision: 2,
+            features: Vec::new(),
         })
         .unwrap();
         assert_eq!(new, r#"{"cli":{"protocol":1,"revision":2}}"#);
+    }
+
+    /// What a command line from before the features reads an answer as,
+    /// its type as it was then.
+    #[test]
+    fn an_older_command_line_reads_an_answer_with_features() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Older {
+            Cli {
+                protocol: u32,
+                #[serde(default = "first_revision")]
+                revision: u32,
+            },
+        }
+        let line = line_of(&Answer::Cli {
+            protocol: 1,
+            revision: 4,
+            features: vec!["tracked_calls".into()],
+        });
+        assert_eq!(
+            serde_json::from_slice::<Older>(&line).unwrap(),
+            Older::Cli {
+                protocol: 1,
+                revision: 4
+            }
+        );
     }
 
     #[test]
