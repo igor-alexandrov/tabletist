@@ -771,9 +771,16 @@ fn the_values_switch_is_off_and_says_what_it_keeps_and_is_the_persons_own_yes() 
             shown.value(OptionId::KeepPublishedValues),
             OptionValue::KeepPublishedValues(false)
         );
-        // Turned on here, by the value the control flips to.
-        let flipped = shown.flipped(OptionId::KeepPublishedValues).unwrap();
-        harness.app.apply(Action::SetOption(flipped));
+        // Turned on here, by the control that shows it: the seventh row of
+        // the terminal look's.
+        if look.terminal {
+            for _ in 0..6 {
+                super::tests::type_key(&mut harness, egui::Key::J, "j");
+            }
+            harness.press(egui::Key::Space, egui::Modifiers::NONE);
+        } else {
+            harness.click("Keep published queries' values");
+        }
         harness.settle();
         assert!(harness.app.agents_held.is_empty(), "{}", look.name);
         assert!(harness.app.keeps_values(), "{}", look.name);

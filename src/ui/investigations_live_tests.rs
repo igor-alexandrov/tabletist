@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::proposals_live_tests::{WAIT, program, serve};
 use crate::backend::replay::Unavailable;
-use crate::backend::{AgentsCommand, Backend, Command, Waker};
+use crate::backend::{Backend, LiveSend, Waker};
 use crate::connections::{AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection};
 use crate::model::{Action, ConnTabId, Dialog, ReplayRun, ReplayTab};
 use crate::secrets::Keyring;
@@ -159,33 +159,43 @@ fn replay(app: &crate::app::App, tab: ConnTabId) -> &ReplayTab {
 
 /// Clicks Replay… on the call selected in the log, and waits for its check.
 fn open_replay(harness: &mut Harness, tab: ConnTabId) {
-    let before = harness.app.backend.sent.len();
+    let before = harness.app.backend.live_sends.len();
     harness.click("Replay…");
+    // Still out, or answered while the click was drawn.
+    let out = replay(&harness.app, tab).checking;
     let checked = harness.run_until(WAIT, |app| replay(app, tab).checking.is_none());
     assert!(checked, "the check answers");
     let replay = replay(&harness.app, tab);
     assert_eq!(replay.unavailable(), None);
     assert!(replay.call().is_some());
     assert!(matches!(replay.run, ReplayRun::NotRun));
-    // Opening it ran nothing, as a replay or on the window's session.
-    for sent in &harness.app.backend.sent[before..] {
-        assert!(
-            matches!(
-                sent,
-                Command::Agents(AgentsCommand::ReplayCheck { .. } | AgentsCommand::ReadLog { .. })
-                    | Command::Save { .. }
-            ),
-            "{sent:?}"
-        );
-    }
+    // This call was looked at, once, and nothing ran: no replay, and
+    // nothing on the window's session.
+    let sent = &harness.app.backend.live_sends[before..];
+    let [LiveSend::ReplayCheck { reference, asked }] = sent else {
+        panic!("Replay… sent {sent:?}");
+    };
+    assert_eq!(*reference, replay.reference);
+    assert!(out.is_none_or(|out| out == *asked));
 }
 
-/// Clicks Run, and waits for it to end.
+/// Clicks Run, and waits for what it sent to end: it may have by the time
+/// the click is drawn.
 fn click_run(harness: &mut Harness, tab: ConnTabId) {
+    let before = harness.app.backend.live_sends.len();
     harness.click("Run");
-    assert!(replay(&harness.app, tab).running().is_some(), "it runs");
-    let ended = harness.run_until(WAIT, |app| replay(app, tab).running().is_none());
-    assert!(ended, "the replay ends");
+    // One replay of this call, and nothing on the window's session.
+    let sent = &harness.app.backend.live_sends[before..];
+    let [LiveSend::Replay { reference, asked }] = sent else {
+        panic!("Run sent {sent:?}");
+    };
+    assert_eq!(*reference, replay(&harness.app, tab).reference);
+    let run = *asked;
+    let ended = harness.run_until(
+        WAIT,
+        |app| matches!(replay(app, tab).run, ReplayRun::Ended { asked, .. } if asked == run),
+    );
+    assert!(ended, "the replay ends: {:?}", replay(&harness.app, tab));
 }
 
 /// The rows the replay answered, as the command line writes them.
@@ -455,23 +465,16 @@ fn a_person_replays_what_an_agent_handed_over() {
     harness.app.apply(Action::ActivateTab { tab, id: first });
     harness.settle();
     click_run(&mut harness, tab);
-    let masked = rows(&harness, tab);
-    for (now, then) in masked
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(query["rows"].as_array().unwrap())
-    {
-        assert_eq!(now[1], "•••");
-        assert_eq!((&now[0], &now[2], &now[3]), (&then[0], &then[2], &then[3]));
+    let mut masked = query["rows"].clone();
+    for row in masked.as_array_mut().unwrap() {
+        row[1] = "•••".into();
     }
+    assert_eq!(rows(&harness, tab), masked);
     assert!(harness.painted_rect("The Salt Road").is_none());
 
     // And takes the access back: nothing runs, and the tab says why.
     change(&mut harness, &id, |agents| agents.access = AgentAccess::Off);
-    harness.click("Run");
-    let ended = harness.run_until(WAIT, |app| replay(app, tab).running().is_none());
-    assert!(ended);
+    click_run(&mut harness, tab);
     let refused = replay(&harness.app, tab);
     assert_eq!(refused.unavailable(), Some(Unavailable::NoLongerAllowed));
     assert!(refused.rows().is_none());
