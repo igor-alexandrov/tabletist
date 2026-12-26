@@ -2,7 +2,7 @@ use super::*;
 use crate::backend::StateFile;
 use crate::connections::{AgentAccess, Agents, ConnectionId, PasswordMode};
 
-fn shop(id: &str) -> SavedConnection {
+pub(in crate::backend) fn shop(id: &str) -> SavedConnection {
     SavedConnection {
         id: ConnectionId(id.into()),
         name: id.into(),
@@ -177,6 +177,108 @@ fn a_save_in_the_place_of_another_carries_both_changes() {
     let both = over("b", "c").instead_of(Some(over("a", "b")));
     assert_eq!(both, over("a", "c"));
     assert_eq!(over("b", "c").instead_of(None), over("b", "c"));
-    let plain = over("b", "c").instead_of(Some(StateFile::Settings("b".into())));
-    assert_eq!(plain, StateFile::Settings("c".into()));
+    let plain = |base: &str, text: &str| StateFile::Settings {
+        base: base.into(),
+        text: text.into(),
+    };
+    // A service came, or went, while a plain save waited: what that one
+    // was made from is what both are compared with.
+    let both = over("b", "c").instead_of(Some(plain("a", "b")));
+    assert_eq!(both, over("a", "c"));
+    let both = plain("b", "c").instead_of(Some(over("a", "b")));
+    assert_eq!(both, over("a", "c"));
+    let both = plain("b", "c").instead_of(Some(plain("a", "b")));
+    assert_eq!(both, plain("a", "c"));
+}
+
+/// A plain save waits as a service comes, and another window writes: what
+/// the next save makes of the two keeps all three changes.
+#[test]
+fn a_plain_save_that_waited_does_not_undo_what_another_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = |connections: &[SavedConnection]| SavedConnections {
+        connections: connections.to_vec(),
+        last_used: Default::default(),
+    };
+    let path = dir.path().join("connections.toml");
+    let (a, b) = (shop("a"), shop("b"));
+    let base = vec![a.clone(), b.clone()];
+    let first = vec![with(&a, |a| a.name = "First".into()), b.clone()];
+    let mut then = first.clone();
+    then[1].name = "Then".into();
+    let other = with(&a, |a| a.agents.access = AgentAccess::Off);
+    all(&[other, b, shop("theirs")]).save(&path).unwrap();
+    let waits = StateFile::Connections {
+        base: base.clone(),
+        connections: all(&first),
+    };
+    let next = StateFile::ConnectionsOver {
+        base: first,
+        connections: all(&then),
+    };
+    next.instead_of(Some(waits)).save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let now = SavedConnections::parse(&text).unwrap();
+    let names: Vec<_> = now.iter().map(|each| each.name.as_str()).collect();
+    assert_eq!(names, ["First", "Then", "theirs"]);
+    assert_eq!(now[0].agents.access, AgentAccess::Off);
+
+    let path = dir.path().join("settings.toml");
+    let off = "[mcp]\nenabled = false\n";
+    std::fs::write(&path, off).unwrap();
+    let waits = StateFile::Settings {
+        base: ON.into(),
+        text: "# mine\n[mcp]\nenabled = true\n\n[data]\npage_size = 777\n".into(),
+    };
+    let StateFile::Settings { text, .. } = &waits else {
+        unreachable!()
+    };
+    let next = StateFile::SettingsOver {
+        base: text.clone(),
+        text: format!("{text}\n[editor.run]\nlimit = 55\n"),
+    };
+    next.instead_of(Some(waits)).save(&path).unwrap();
+    let now = Settings::from_toml(&std::fs::read_to_string(&path).unwrap()).settings;
+    assert!(!now.mcp_enabled);
+    assert_eq!((now.page_size, now.sql_limit), (777, 55));
+}
+
+fn ids(merged: &Merged<Vec<SavedConnection>>) -> Vec<&str> {
+    merged.now.iter().map(|each| each.id.0.as_str()).collect()
+}
+
+#[test]
+fn an_order_both_changed_is_the_files_and_is_said() {
+    let of = |ids: &str| -> Vec<_> { ids.chars().map(|id| shop(&id.to_string())).collect() };
+    for (base, mine, disk, now, gave_way) in [
+        ("abc", "bac", "acb", "acb", true),
+        // The same order, or one that one of them alone changed.
+        ("abc", "bac", "bac", "bac", false),
+        ("abc", "bac", "abc", "bac", false),
+        ("abc", "abc", "acb", "acb", false),
+        // What was added or deleted meanwhile is no order.
+        ("abc", "bac", "abcd", "bacd", false),
+        ("abc", "cab", "ab", "ab", false),
+        ("abc", "bac", "dacb", "dacb", true),
+        ("abc", "abc", "dabc", "dabc", false),
+    ] {
+        let merged = connections(&of(base), &of(mine), &of(disk));
+        let case = format!("{base} {mine} {disk}");
+        assert_eq!(ids(&merged).concat(), now, "{case}");
+        assert_eq!(merged.gave_way, gave_way, "{case}");
+    }
+}
+
+#[test]
+fn a_change_of_what_another_deleted_is_said_to_be_lost() {
+    let a = shop("a");
+    let renamed = with(&a, |a| a.name = "Renamed".into());
+    let base = [a.clone()];
+    let merged = connections(&base, std::slice::from_ref(&renamed), &[]);
+    assert_eq!((ids(&merged).len(), merged.gave_way), (0, true));
+    // Unchanged here, or deleted here: nothing of this window's is lost.
+    let merged = connections(&base, &base, &[]);
+    assert_eq!((ids(&merged).len(), merged.gave_way), (0, false));
+    let merged = connections(&base, &[], &[renamed]);
+    assert_eq!((ids(&merged).len(), merged.gave_way), (0, false));
 }

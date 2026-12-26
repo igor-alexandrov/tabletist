@@ -1672,7 +1672,7 @@ value_tags   = true
                 matches!(
                     command,
                     Command::Save {
-                        file: crate::backend::StateFile::Settings(_),
+                        file: crate::backend::StateFile::Settings { .. },
                         ..
                     }
                 )

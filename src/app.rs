@@ -6712,7 +6712,7 @@ impl App {
         let connections = self.connections.clone();
         let file = match self.supervision.served_elsewhere() {
             true => StateFile::ConnectionsOver { base, connections },
-            false => StateFile::Connections(connections),
+            false => StateFile::Connections { base, connections },
         };
         self.save_policy_file(self.dirs.connections_file(), file);
         self.beside.acted = true;
@@ -7122,7 +7122,7 @@ impl App {
         self.settings_file.offered.clear();
         let file = match self.supervision.served_elsewhere() {
             true => StateFile::SettingsOver { base, text },
-            false => StateFile::Settings(text),
+            false => StateFile::Settings { base, text },
         };
         self.save_policy_file(self.dirs.settings_file(), file);
         self.beside.acted = true;
@@ -11917,7 +11917,7 @@ mod tests {
                 .filter(|command| {
                     matches!(
                         command,
-                        Command::Save { path: to, file: StateFile::Settings(saved) }
+                        Command::Save { path: to, file: StateFile::Settings { text: saved, .. } }
                             if *to == path && Settings::from_toml(saved).settings == settings
                     )
                 })
@@ -11951,7 +11951,7 @@ mod tests {
                 .iter()
                 .filter_map(|command| match command {
                     Command::Save {
-                        file: StateFile::Settings(text),
+                        file: StateFile::Settings { text, .. },
                         ..
                     } => Some(text.clone()),
                     _ => None,
@@ -12021,7 +12021,7 @@ mod tests {
                 matches!(
                     command,
                     Command::Save {
-                        file: StateFile::Settings(_),
+                        file: StateFile::Settings { .. },
                         ..
                     }
                 )
@@ -12081,7 +12081,7 @@ mod tests {
             !app.backend.sent.iter().any(|command| matches!(
                 command,
                 Command::Save {
-                    file: StateFile::Settings(_),
+                    file: StateFile::Settings { .. },
                     ..
                 }
             )),
@@ -13236,7 +13236,10 @@ mod tests {
         let path = AppDirs::at(dir.path()).connections_file();
         assert!(!path.exists(), "the UI thread writes nothing");
         match saved(&app, &path) {
-            Some(StateFile::Connections(stored)) => {
+            Some(StateFile::Connections {
+                connections: stored,
+                ..
+            }) => {
                 assert_eq!(stored.connections[0].name, "Disk")
             }
             other => panic!("{other:?}"),
@@ -13436,7 +13439,10 @@ mod tests {
         );
         let path = AppDirs::at(dir.path()).connections_file();
         match saved(&app, &path) {
-            Some(StateFile::Connections(stored)) => {
+            Some(StateFile::Connections {
+                connections: stored,
+                ..
+            }) => {
                 let shop = stored
                     .connections
                     .iter()
@@ -13646,7 +13652,7 @@ mod tests {
         let path = AppDirs::at(dir.path()).connections_file();
         assert!(matches!(
             saved(&app, &path),
-            Some(StateFile::Connections(stored))
+            Some(StateFile::Connections { connections: stored, .. })
                 if stored.connections.iter().all(|saved| saved.agents.access == AgentAccess::Off)
         ));
         assert!(matches!(
@@ -14179,7 +14185,7 @@ mod tests {
         let path = AppDirs::at(dir.path()).connections_file();
         assert!(matches!(
             saved(&app, &path),
-            Some(StateFile::Connections(stored))
+            Some(StateFile::Connections { connections: stored, .. })
                 if stored.connections.iter().any(|saved| saved.agents.access == AgentAccess::Read)
         ));
         assert!(matches!(
@@ -15012,7 +15018,7 @@ masked = ["orders.email"]
             .iter()
             .filter_map(|command| match command {
                 Command::Save {
-                    file: StateFile::Settings(text),
+                    file: StateFile::Settings { text, .. },
                     ..
                 } => Some(Settings::from_toml(text).settings),
                 _ => None,
@@ -18372,7 +18378,7 @@ masked = ["orders.email"]
             .change_settings(|settings| settings.page_size = 500);
         assert!(matches!(
             last_sent(&harness.app),
-            Command::Save { file: StateFile::Settings(text), .. }
+            Command::Save { file: StateFile::Settings { text, .. }, .. }
                 if Settings::from_toml(text).settings.page_size == 500
         ));
         assert_eq!(harness.app.notice, None);
@@ -18403,7 +18409,7 @@ masked = ["orders.email"]
         });
         assert!(matches!(
             last_sent(&harness.app),
-            Command::Save { file: StateFile::Settings(text), .. }
+            Command::Save { file: StateFile::Settings { text, .. }, .. }
                 if Settings::from_toml(text).settings.sql_limit == 100
         ));
         let sent = harness.app.backend.sent.len();
@@ -18414,7 +18420,7 @@ masked = ["orders.email"]
         });
         assert!(matches!(
             &harness.app.backend.sent[sent..],
-            [Command::Save { file: StateFile::Settings(text), .. }]
+            [Command::Save { file: StateFile::Settings { text, .. }, .. }]
                 if Settings::from_toml(text).settings.sql_limit == 100
                     && Settings::from_toml(text).settings.sql_timeout_secs.is_none()
         ));
@@ -19283,7 +19289,11 @@ masked = ["orders.email"]
         );
         // What the backend is given to write.
         let path = AppDirs::at(dir.path()).connections_file();
-        let Some(StateFile::Connections(stored)) = saved(&app, &path) else {
+        let Some(StateFile::Connections {
+            connections: stored,
+            ..
+        }) = saved(&app, &path)
+        else {
             panic!("the connections were not saved")
         };
         let written = dir.path().join("written.toml");

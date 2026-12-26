@@ -69,7 +69,7 @@ fn saves(harness: &Harness) -> usize {
             matches!(
                 command,
                 crate::backend::Command::Save {
-                    file: crate::backend::StateFile::Connections(_),
+                    file: crate::backend::StateFile::Connections { .. },
                     ..
                 }
             )

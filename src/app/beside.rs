@@ -72,17 +72,19 @@ impl App {
     /// Writes a file that says what programs get. Beside a service it waits
     /// for [`Self::settle`], to go with what the person approved.
     pub(crate) fn save_policy_file(&mut self, path: PathBuf, file: StateFile) {
+        let waits = &mut self.beside;
+        // One that still waits from before the service went is older.
+        let earlier = waits.files.iter().position(|(waiting, _)| *waiting == path);
+        let earlier = earlier.map(|at| waits.files.remove(at).1);
+        let file = file.instead_of(earlier);
         if !self.supervision.served_elsewhere() {
             self.backend.send(Command::Save { path, file });
             return;
         }
-        let waits = &mut self.beside;
         if let Some((_, since)) = &mut waits.reading {
             *since = true;
         }
-        let earlier = waits.files.iter().position(|(waiting, _)| *waiting == path);
-        let earlier = earlier.map(|at| waits.files.remove(at).1);
-        waits.files.push((path, file.instead_of(earlier)));
+        waits.files.push((path, file));
     }
 
     /// Whether an approval waits for [`Self::settle`] now.

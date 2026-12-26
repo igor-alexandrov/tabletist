@@ -440,14 +440,23 @@ pub enum Command {
 /// The contents of a state file the backend saves.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StateFile {
-    Connections(SavedConnections),
+    /// Written as it is. `base` is what the app last knew the file to hold,
+    /// for a save that takes this one's place before it is written
+    /// ([`Self::instead_of`]).
+    Connections {
+        base: Vec<crate::connections::SavedConnection>,
+        connections: SavedConnections,
+    },
     /// When each saved connection last connected, by its id.
     LastUsed(std::collections::BTreeMap<String, u64>),
     /// The note that the connections are kept in `connections.toml`.
     ConnectionsMoved,
     KnownHosts(HostKeys),
-    /// The settings file's text, as the app made it.
-    Settings(String),
+    /// The settings file's text, as the app made it from `base`.
+    Settings {
+        base: String,
+        text: String,
+    },
     /// [`Self::Settings`] and [`Self::Connections`] where another Tabletist
     /// may write them too: what changed from `base`, which is what the app
     /// last knew the file to hold (`over`).
@@ -487,19 +496,30 @@ pub enum StateFile {
 
 impl StateFile {
     /// This, to be written in the place of `earlier`, which never was: the
-    /// changes of both, from what the file held before either.
+    /// changes of both, from what the file held before either. Where one of
+    /// them is written over what another Tabletist changed, both are: a
+    /// plain save that waited as a service came knew nothing of its changes.
     pub fn instead_of(self, earlier: Option<Self>) -> Self {
         match (self, earlier) {
-            (Self::SettingsOver { text, .. }, Some(Self::SettingsOver { base, .. })) => {
+            (
+                Self::SettingsOver { text, .. },
+                Some(Self::SettingsOver { base, .. } | Self::Settings { base, .. }),
+            )
+            | (Self::Settings { text, .. }, Some(Self::SettingsOver { base, .. })) => {
                 Self::SettingsOver { base, text }
+            }
+            (Self::Settings { text, .. }, Some(Self::Settings { base, .. })) => {
+                Self::Settings { base, text }
             }
             (
                 Self::ConnectionsOver { connections, .. },
-                Some(Self::ConnectionsOver { base, .. }),
-            ) => Self::ConnectionsOver { base, connections },
-            (Self::SettingsOver { text, .. }, Some(Self::Settings(_))) => Self::Settings(text),
-            (Self::ConnectionsOver { connections, .. }, Some(Self::Connections(_))) => {
-                Self::Connections(connections)
+                Some(Self::ConnectionsOver { base, .. } | Self::Connections { base, .. }),
+            )
+            | (Self::Connections { connections, .. }, Some(Self::ConnectionsOver { base, .. })) => {
+                Self::ConnectionsOver { base, connections }
+            }
+            (Self::Connections { connections, .. }, Some(Self::Connections { base, .. })) => {
+                Self::Connections { base, connections }
             }
             (file, _) => file,
         }
@@ -534,13 +554,13 @@ impl StateFile {
         match self {
             // Written by `write_over`.
             Self::SettingsOver { .. } | Self::ConnectionsOver { .. } => Ok(()),
-            Self::Connections(connections) => connections.save(path),
+            Self::Connections { connections, .. } => connections.save(path),
             Self::LastUsed(times) => crate::util::save_json(path, times),
             Self::ConnectionsMoved => {
                 crate::util::write_atomic(path, crate::connections::MOVED.as_bytes())
             }
             Self::KnownHosts(keys) => crate::known_hosts::save(path, keys),
-            Self::Settings(text) => crate::util::write_atomic(path, text.as_bytes()),
+            Self::Settings { text, .. } => crate::util::write_atomic(path, text.as_bytes()),
             Self::Labels(labels) => labels.save(path),
             Self::AgentsShown(shown) => shown.save(path),
             Self::TableLists(lists) => crate::util::save_json(path, lists),
@@ -1859,7 +1879,7 @@ impl Saves {
             };
             let result = match &file {
                 // Known to the settings file's reader for the app's own.
-                StateFile::Settings(text) => {
+                StateFile::Settings { text, .. } => {
                     let mut written = lock(&self.settings_written);
                     let result = file.save(path);
                     // After a write that failed nothing on the disk is
@@ -4885,6 +4905,13 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(10);
 
+    fn settings_file(settings: &crate::settings::Settings) -> StateFile {
+        StateFile::Settings {
+            base: String::new(),
+            text: settings.to_toml(),
+        }
+    }
+
     fn fixture() -> (tempfile::TempDir, ConnectSpec) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.db");
@@ -7302,7 +7329,7 @@ mod tests {
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
         backend.send(Command::Save {
             path: path.clone(),
-            file: StateFile::Settings(settings.to_toml()),
+            file: settings_file(&settings),
         });
         match backend.wait(WAIT) {
             Some(Event::Saved { result: Ok(()), .. }) => {}
@@ -7345,11 +7372,14 @@ mod tests {
         let files = [
             (
                 "settings.toml",
-                StateFile::Settings(crate::settings::Settings::default().to_toml()),
+                settings_file(&crate::settings::Settings::default()),
             ),
             (
                 "connections.toml",
-                StateFile::Connections(SavedConnections::default()),
+                StateFile::Connections {
+                    base: Vec::new(),
+                    connections: SavedConnections::default(),
+                },
             ),
             (
                 "last_used.json",
@@ -8338,7 +8368,10 @@ mod tests {
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });
-        StateFile::Connections(connections)
+        StateFile::Connections {
+            base: Vec::new(),
+            connections,
+        }
     }
 
     #[test]
@@ -9974,7 +10007,7 @@ mod tests {
         };
         backend.send(Command::Save {
             path: path.clone(),
-            file: StateFile::Settings(settings.to_toml()),
+            file: settings_file(&settings),
         });
         assert_eq!(
             files_until(&mut backend, &settings.to_toml()),
@@ -9994,7 +10027,7 @@ mod tests {
         };
         backend.send(Command::Save {
             path: path.clone(),
-            file: StateFile::Settings(newer.to_toml()),
+            file: settings_file(&newer),
         });
         assert_eq!(
             files_until(&mut backend, &newer.to_toml()),
@@ -10019,7 +10052,7 @@ mod tests {
         };
         backend.send(Command::Save {
             path: path.clone(),
-            file: StateFile::Settings(first.to_toml()),
+            file: settings_file(&first),
         });
         assert_eq!(
             files_until(&mut backend, &first.to_toml()),
@@ -10035,7 +10068,7 @@ mod tests {
         };
         backend.send(Command::Save {
             path: path.clone(),
-            file: StateFile::Settings(second.to_toml()),
+            file: settings_file(&second),
         });
         let deadline = std::time::Instant::now() + WAIT;
         loop {

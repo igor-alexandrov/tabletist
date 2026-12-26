@@ -182,7 +182,10 @@ fn last_saved(harness: &Harness) -> SavedConnections {
         .rev()
         .find_map(|command| match command {
             Command::Save {
-                file: StateFile::Connections(store),
+                file:
+                    StateFile::Connections {
+                        connections: store, ..
+                    },
                 ..
             } => Some(store.clone()),
             _ => None,

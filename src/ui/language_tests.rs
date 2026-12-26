@@ -140,7 +140,7 @@ fn saved_settings(harness: &Harness) -> String {
         .rev()
         .find_map(|command| match command {
             crate::backend::Command::Save {
-                file: crate::backend::StateFile::Settings(text),
+                file: crate::backend::StateFile::Settings { text, .. },
                 ..
             } => Some(text.clone()),
             _ => None,
