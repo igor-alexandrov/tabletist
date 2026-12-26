@@ -49,6 +49,7 @@ jobs:
       # The Linux launcher entry the packages install.
       - run: desktop-file-validate packaging/linux/dev.tabletist.Tabletist.desktop
       - run: ruby .github/test-packaging-triggers.rb
+      - run: python3 .github/test_duckdb_config.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo doc --locked --workspace --no-deps
         env:
@@ -71,9 +72,8 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Windows builds the app a second time, without debug assertions, for
-    # the relay's step, so a cold cache compiles DuckDB twice: the tests
-    # alone have taken 79 minutes, and the relay's build was cut at 120.
+    # Windows also builds the relay without debug assertions. The workspace
+    # tests alone have taken 79 minutes on a cold cache.
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -120,7 +120,14 @@ jobs:
       - name: The relay from the GUI build, and the console program (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 60
-        run: cargo test --locked --profile release-check --features console --test cli -- "mcp::" "console" a_release_build_on_windows_is_a_gui_program
+        shell: bash
+        run: |
+          # Ask Cargo for the workspace build's link instructions, even on a
+          # cache hit. Only this test invocation overrides DuckDB's build script.
+          cargo test --locked --workspace --all-targets --no-run --message-format=json-render-diagnostics |
+            python .github/duckdb_config.py "$RUNNER_TEMP/duckdb.toml"
+          cargo test --locked --config "$RUNNER_TEMP/duckdb.toml" --profile release-check --features console --test cli -- \
+            "mcp::" "console" a_release_build_on_windows_is_a_gui_program
       - name: Native keyring round trip
         if: runner.os == 'Windows' || runner.os == 'macOS'
         timeout-minutes: 2
