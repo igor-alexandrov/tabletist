@@ -1268,3 +1268,43 @@ fn what_was_kept_nowhere_is_not_taken_from_a_later_approval() {
         assert_eq!(level == Level::Off, !approved_since);
     }
 }
+
+/// The record is written, and the denials it stands in the place of cannot
+/// be removed: they deny still, and nobody is told otherwise.
+#[test]
+fn an_approval_whose_denials_stay_is_not_said_to_last() {
+    let (_dir, mut anchor, mut file) = reading();
+    anchor.absent = true;
+    let kept = store::lower(&mut anchor, &mut file, &shop_off()).kept;
+    assert_eq!(kept, store::Kept::Denied);
+    anchor.absent = false;
+    let on = [Edit::Grant {
+        connection: SHOP.into(),
+        granted: Box::new(granted(Level::Read)),
+    }];
+    let loaded = store::load(&mut anchor, &mut file);
+    file.fail_denied = true;
+    let (seen, base) = (loaded.seen, loaded.base);
+    let approved = store::approve(&mut anchor, &mut file, &base, seen.as_ref(), &on, 1);
+    assert!(!approved.lasted);
+    assert_eq!(approved.failure, Some(Failure::Step(store::DENIALS)));
+    assert_eq!(approved.asked.connections[SHOP].level, Level::Read);
+    assert_eq!(approved.in_force.connections[SHOP].level, Level::Off);
+    let next = store::load(&mut anchor, &mut file);
+    assert_eq!(next.record.as_ref(), Some(&approved.in_force));
+    // What has nothing to do with them lasts all the same.
+    let other = [Edit::Grant {
+        connection: "stock".into(),
+        granted: Box::new(granted(Level::Read)),
+    }];
+    let (base, seen) = (&approved.in_force, approved.seen.as_ref());
+    let approved = store::approve(&mut anchor, &mut file, base, seen, &other, 1);
+    assert!(approved.lasted, "{:?}", approved.failure);
+    // And once they can be removed, so does this.
+    file.fail_denied = false;
+    let (base, seen) = (&approved.in_force, approved.seen.as_ref());
+    let approved = store::approve(&mut anchor, &mut file, base, seen, &on, 1);
+    assert!(approved.lasted, "{:?}", approved.failure);
+    assert_eq!(file.denied, None);
+    assert_eq!(level_at_start(&mut anchor, &mut file), Some(Level::Read));
+}
