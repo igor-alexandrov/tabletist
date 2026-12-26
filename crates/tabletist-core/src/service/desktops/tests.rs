@@ -327,6 +327,63 @@ async fn a_window_that_shows_in_time_stays_and_one_that_does_not_goes() {
 }
 
 /// What the state is said once, not at each look.
+fn server(dir: &std::path::Path) -> Service<AppGateway> {
+    let log = tabletist_access::Log::open(&dir.join("agents.sqlite3"));
+    let gateway = AppGateway::new(crate::secrets::Keyring::memory());
+    Service::new(gateway, log.unwrap().log, "test")
+}
+
+fn origin() -> tabletist_access::Origin {
+    tabletist_access::Origin {
+        transport: tabletist_access::Transport::Cli,
+        project: None,
+    }
+}
+
+/// How many sessions a window that comes now is shown.
+fn shown(hub: &Hub) -> usize {
+    hub.link(9);
+    let Ok(Some(ToDesktop::Snapshot { sessions, .. })) = hub.next(9) else {
+        panic!("no snapshot")
+    };
+    hub.unlink(9);
+    sessions.len()
+}
+
+/// A session may open as the server is taken, and word of the sessions may
+/// come late, from before it or from the server of before.
+#[test]
+fn the_sessions_shown_are_those_of_the_server_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::default();
+    hub.status(status(State::Serving));
+    let before = server(dir.path());
+    let first = before.open_session(origin(), None);
+    // It opened once the server was being taken, and nobody tells of it.
+    let held = hub.held();
+    let taking = {
+        let (hub, before) = (hub.clone(), before.clone());
+        std::thread::spawn(move || hub.serves(Some(before)))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let second = before.open_session(origin(), None);
+    drop(held);
+    taking.join().unwrap();
+    assert_eq!(shown(&hub), 2);
+    hub.tell(AgentsEvent::Sessions(Vec::new()));
+    assert_eq!(shown(&hub), 2, "an older word");
+    let late = before.open_sessions();
+    let other = tempfile::tempdir().unwrap();
+    hub.serves(Some(server(other.path())));
+    assert_eq!(shown(&hub), 0);
+    hub.tell(AgentsEvent::Sessions(late.clone()));
+    assert_eq!(shown(&hub), 0, "of the server before");
+    hub.serves(None);
+    hub.tell(AgentsEvent::Sessions(late));
+    assert_eq!(shown(&hub), 0, "of none");
+    drop((first, second));
+}
+
 #[test]
 fn the_same_state_is_said_once() {
     let hub = Hub::default();
