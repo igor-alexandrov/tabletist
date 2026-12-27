@@ -20,8 +20,9 @@ env:
 # over 20 minutes on a runner before a test starts, so the limits below
 # leave room for it. Only successful jobs on main save caches.
 # Pull requests can restore them without writing a copy for each PR.
-# Build the database and core tests together so their dependency features
-# agree and Cargo compiles bundled DuckDB only once for all integration suites.
+# Linux workspace tests populate the dependency cache shared with standalone
+# and database integration. Both consumers build normally on a miss. Keep
+# .github/linux-tests.toml on all three invocations so Cargo can reuse DuckDB.
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -88,6 +89,7 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev redis-server
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: ${{ runner.os == 'Linux' && 'linux-tests-v1' || 'test' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
@@ -95,7 +97,7 @@ jobs:
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
-      - run: cargo test --locked --workspace --all-targets
+      - run: cargo test --locked --workspace --all-targets ${{ runner.os == 'Linux' && '--config .github/linux-tests.toml' || '' }}
         env:
           # The program built for tests/cli.rs, which the proposals' end to
           # end tests then run rather than building it again.
@@ -160,7 +162,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: linux-tests-v1
+          save-if: "false"
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
@@ -202,7 +205,7 @@ jobs:
           done
       # Cargo builds both programs for these tests from this checkout
       # (CARGO_BIN_EXE_*), whatever the cache restored.
-      - run: cargo test --locked -p tabletist -p tabletist-cli --test standalone --no-fail-fast
+      - run: cargo test --locked --config .github/linux-tests.toml -p tabletist -p tabletist-cli --test standalone --no-fail-fast
         env:
           TABLETIST_STANDALONE_REQUIRED: "1"
 
@@ -286,7 +289,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: linux-tests-v1
+          save-if: "false"
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.

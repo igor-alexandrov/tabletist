@@ -1,0 +1,6 @@
+# Cargo can build a dependency once for both the host and the test binary,
+# or separately when their features differ. Keep the same debug setting
+# either way so DuckDB's build script has the same inputs in all three jobs.
+# Workspace crates retain the test profile's line tables.
+[profile.test.package."*"]
+debug = false
