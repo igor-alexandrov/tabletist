@@ -2936,3 +2936,937 @@ impl App {
         }
     }
 }
+
+/// A table open in an app without a frame, and what the tests below do to
+/// it: each step is an action the reducer applies.
+#[cfg(test)]
+mod edited_table {
+    use tabletist_db::{ObjectKind, ObjectRef, RowPage, Structure};
+
+    use super::App;
+    use crate::backend::Event;
+    use crate::edit::{Edits, Place};
+    use crate::model::{Action, Advance, CellPos, ConnTabId, EditStart, ObjectTab, Pane, TabId};
+    use crate::testing::{
+        answer_rows, answer_structure, app, book_covers, book_covers_page, book_covers_structure,
+        connect_fake_as, zones_shared,
+    };
+    use crate::theme::Look;
+
+    pub(super) struct Grid {
+        pub(super) app: App,
+        pub(super) tab: ConnTabId,
+        pub(super) id: TabId,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Grid {
+        /// The table `open` opens, in `look`, the grid holding the keyboard.
+        pub(super) fn new(look: Look, open: impl FnOnce(&mut App) -> (ConnTabId, TabId)) -> Self {
+            let (mut app, dir) = app();
+            app.look = look;
+            // The zone database, as the window's start has it answered.
+            app.apply(Action::Backend(Event::Zones(zones_shared())));
+            let (tab, id) = open(&mut app);
+            app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+            Self {
+                app,
+                tab,
+                id,
+                _dir: dir,
+            }
+        }
+
+        /// Applies the action `of` makes for this table.
+        pub(super) fn act(&mut self, of: impl FnOnce(ConnTabId, TabId) -> Action) {
+            self.app.apply(of(self.tab, self.id));
+        }
+
+        pub(super) fn object(&self) -> &ObjectTab {
+            let workspace = self.app.workspace(self.tab).unwrap();
+            workspace.object_tab(self.id).unwrap()
+        }
+
+        pub(super) fn object_mut(&mut self) -> &mut ObjectTab {
+            let workspace = self.app.workspace_mut(self.tab).unwrap();
+            workspace.object_tab_mut(self.id).unwrap()
+        }
+
+        pub(super) fn edits(&self) -> &Edits {
+            &self.object().edits
+        }
+
+        /// The selected cell (row, column).
+        pub(super) fn selected(&self) -> Option<(usize, usize)> {
+            self.object().selection.map(|cell| (cell.row, cell.col))
+        }
+
+        pub(super) fn select(&mut self, (row, col): (usize, usize)) {
+            let cell = CellPos { row, col };
+            self.act(|tab, id| Action::SelectCell { tab, id, cell });
+        }
+
+        /// Opens the editor on the cell with `text` typed over its value.
+        pub(super) fn type_over(&mut self, (row, col): (usize, usize), text: &str) {
+            let cell = CellPos { row, col };
+            let start = EditStart::Replace(text.into());
+            self.act(|tab, id| Action::EditCell {
+                tab,
+                id,
+                cell,
+                start,
+            });
+        }
+
+        /// Types `text` over the cell and commits it.
+        pub(super) fn set(&mut self, at: (usize, usize), text: &str) {
+            self.type_over(at, text);
+            let then = Advance::Stay;
+            self.act(|tab, id| Action::CommitEdit { tab, id, then });
+        }
+
+        /// A new row at `place`, its editor closed. Says its id.
+        pub(super) fn add(&mut self, place: Place) -> usize {
+            self.act(|tab, id| Action::AddRow { tab, id, place });
+            self.act(|tab, id| Action::CancelEdit { tab, id });
+            self.edits().added.last().unwrap().id
+        }
+    }
+
+    /// The Bookshop's covers, writable.
+    pub(super) fn covers_in(look: Look) -> Grid {
+        Grid::new(look, |app| {
+            // The values are read as they were typed: no look groups them.
+            app.settings.group_digits = Some(false);
+            book_covers(app)
+        })
+    }
+
+    /// The Bookshop's covers as an object of `kind`, on a connection that
+    /// opens read-only or not.
+    pub(super) fn covers_as(look: Look, kind: ObjectKind, read_only: bool) -> Grid {
+        Grid::new(look, |app| {
+            let tab = connect_fake_as(app, read_only);
+            let (structure, page) = (book_covers_structure(), book_covers_page(3));
+            (tab, open(app, tab, "book_covers", kind, structure, page))
+        })
+    }
+
+    /// The table `name`, writable, with `structure` and `page` loaded.
+    pub(super) fn table(look: Look, name: &str, structure: Structure, page: RowPage) -> Grid {
+        Grid::new(look, |app| {
+            let tab = connect_fake_as(app, false);
+            (
+                tab,
+                open(app, tab, name, ObjectKind::Table, structure, page),
+            )
+        })
+    }
+
+    fn open(
+        app: &mut App,
+        tab: ConnTabId,
+        name: &str,
+        kind: ObjectKind,
+        structure: Structure,
+        page: RowPage,
+    ) -> TabId {
+        app.apply(Action::OpenObject {
+            tab,
+            object: ObjectRef::new("main", name),
+            kind,
+            pin: true,
+        });
+        answer_structure(app, structure);
+        answer_rows(app, page);
+        app.workspace(tab).unwrap().active_tab.unwrap()
+    }
+}
+
+/// Deleting rows without a frame. What takes a key, a click, a dialog or
+/// what is painted is tested in `src/ui/delete_tests.rs`.
+#[cfg(test)]
+mod delete_tests {
+    use tabletist_db::Value::Int;
+    use tabletist_db::{ChangeSet, Error, Named, ObjectKind, Value, WriteOutcome};
+
+    use super::edited_table::{Grid, covers_as, covers_in, table};
+    use crate::backend::{Command, Event, HistoryCommand, RequestId};
+    use crate::edit::{Effect, Lock, Note, Place, new_row};
+    use crate::model::{Action, CellPos, Dialog};
+    use crate::testing::{
+        answer_written, genres_page, genres_structure, publishers_page, publishers_structure,
+    };
+    use crate::theme::Look;
+
+    /// Marks the row at `row` of the page, or restores it where it is
+    /// marked, as the keys do.
+    fn mark(grid: &mut Grid, row: usize) {
+        grid.select((row, 1));
+        grid.act(|tab, id| Action::DeleteRow { tab, id });
+    }
+
+    fn save(grid: &mut Grid) {
+        grid.act(|tab, id| Action::WriteEdits { tab, id });
+    }
+
+    /// The last save that was sent.
+    fn sent(grid: &Grid) -> &ChangeSet {
+        let mut sent = grid.app.backend.sent.iter().rev();
+        sent.find_map(|command| match command {
+            Command::Write { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .expect("a save was sent")
+    }
+
+    fn written(gone: Vec<usize>) -> Result<WriteOutcome, Error> {
+        Ok(WriteOutcome::Written {
+            inserted: Vec::new(),
+            rows: Vec::new(),
+            gone,
+            elapsed: std::time::Duration::from_millis(14),
+        })
+    }
+
+    fn page_ids(grid: &Grid) -> Vec<Value> {
+        let page = grid.object().page().unwrap();
+        page.rows.iter().map(|row| row[0].clone()).collect()
+    }
+
+    /// A mark, and the mark taken back by the same action, by Restore and
+    /// by the action that puts a cell back. The cursor stays.
+    #[test]
+    fn a_row_is_marked_and_restored_three_ways() {
+        let mut grid = covers_in(Look::macos());
+        mark(&mut grid, 1);
+        assert!(grid.edits().deleted.contains_key(&1));
+        assert_eq!(grid.selected(), Some((1, 1)));
+        grid.act(|tab, id| Action::DeleteRow { tab, id });
+        assert!(grid.edits().deleted.is_empty());
+        mark(&mut grid, 1);
+        grid.act(|tab, id| Action::RestoreRow { tab, id });
+        assert!(grid.edits().deleted.is_empty());
+        mark(&mut grid, 1);
+        let cell = None;
+        grid.act(|tab, id| Action::RevertCell { tab, id, cell });
+        assert!(grid.edits().deleted.is_empty());
+    }
+
+    #[test]
+    fn deleting_a_new_row_drops_it() {
+        let mut grid = covers_in(Look::macos());
+        grid.add(Place::Top);
+        assert_eq!(grid.edits().added.len(), 1);
+        grid.act(|tab, id| Action::DeleteRow { tab, id });
+        let edits = grid.edits();
+        assert!(edits.added.is_empty() && edits.deleted.is_empty());
+        assert!(!edits.pending());
+    }
+
+    #[test]
+    fn a_marked_row_with_edits_is_saved_as_its_delete_alone() {
+        let mut grid = covers_in(Look::macos());
+        grid.set((1, 2), "audio");
+        mark(&mut grid, 1);
+        save(&mut grid);
+        let changes = sent(&grid);
+        assert!(changes.rows.is_empty() && changes.inserts.is_empty());
+        assert_eq!(changes.deletes.len(), 1);
+        assert_eq!(changes.deletes[0].key, [("id".to_owned(), Int(2))]);
+    }
+
+    #[test]
+    fn restoring_a_row_brings_its_edits_back() {
+        let mut grid = covers_in(Look::macos());
+        grid.set((1, 2), "audio");
+        mark(&mut grid, 1);
+        assert_eq!(grid.edits().counts().changes, 0);
+        grid.act(|tab, id| Action::RestoreRow { tab, id });
+        assert_eq!(grid.edits().counts().changes, 1);
+        save(&mut grid);
+        let changes = sent(&grid);
+        assert!(changes.deletes.is_empty());
+        assert_eq!(changes.rows.len(), 1);
+    }
+
+    /// No editor opens on a marked row, and it says why.
+    #[test]
+    fn a_marked_rows_cell_is_not_edited() {
+        let mut grid = covers_in(Look::macos());
+        mark(&mut grid, 1);
+        grid.type_over((1, 2), "audio");
+        let edits = grid.edits();
+        assert!(edits.editor.is_none());
+        let cell = CellPos { row: 1, col: 2 };
+        assert_eq!(edits.why, Some((cell, Lock::Deleting)));
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_deleted_is_not_marked() {
+        for (kind, read_only) in [(ObjectKind::Table, true), (ObjectKind::View, false)] {
+            let mut grid = covers_as(Look::macos(), kind, read_only);
+            mark(&mut grid, 1);
+            assert!(grid.edits().deleted.is_empty(), "{kind:?}");
+        }
+    }
+
+    /// After the save the row is gone from the page, and the cursor is on
+    /// the row that stood after it.
+    #[test]
+    fn a_saved_delete_takes_the_row_out_and_moves_the_cursor_on() {
+        let mut grid = covers_in(Look::macos());
+        mark(&mut grid, 1);
+        save(&mut grid);
+        answer_written(&mut grid.app, written(Vec::new()));
+        assert_eq!(page_ids(&grid), [Int(1), Int(3)]);
+        // The row with id 3 stands where the deleted one stood.
+        assert_eq!(grid.selected(), Some((1, 1)));
+        let edits = grid.edits();
+        assert!(!edits.pending());
+        assert_eq!(edits.saved.as_ref().map(|saved| saved.deleted), Some(1));
+    }
+
+    #[test]
+    fn deleting_the_last_row_leaves_the_cursor_on_the_one_before_it() {
+        let mut grid = covers_in(Look::macos());
+        mark(&mut grid, 2);
+        save(&mut grid);
+        answer_written(&mut grid.app, written(Vec::new()));
+        assert_eq!(grid.selected(), Some((1, 1)));
+    }
+
+    /// A row someone deleted first leaves the page with the rest, and is
+    /// said by its key.
+    #[test]
+    fn a_row_already_deleted_is_said_and_leaves_with_the_rest() {
+        let mut grid = covers_in(Look::macos());
+        mark(&mut grid, 0);
+        mark(&mut grid, 1);
+        save(&mut grid);
+        // The second of the set's deletes: the row with id 2.
+        answer_written(&mut grid.app, written(vec![1]));
+        assert_eq!(page_ids(&grid), [Int(3)]);
+        let edits = grid.edits();
+        assert_eq!(edits.note, Some(Note::AlreadyDeleted(vec!["id 2".into()])));
+        assert_eq!(edits.saved.as_ref().map(|saved| saved.deleted), Some(1));
+    }
+
+    /// A refused delete leaves the row marked, with the database's error
+    /// on it, and everything else pending.
+    #[test]
+    fn a_refused_delete_stays_marked_with_its_error() {
+        let mut grid = covers_in(Look::macos());
+        grid.set((0, 2), "audio");
+        mark(&mut grid, 1);
+        let error = Error::Query {
+            code: Some("23503".into()),
+            message: "update or delete on table \"book_covers\" violates foreign key constraint"
+                .into(),
+            detail: None,
+            hint: None,
+            named: Box::default(),
+        };
+        refuse(&mut grid, error.clone());
+        let edits = grid.edits();
+        let doomed = edits.deleted.get(&1);
+        let failed = doomed.and_then(|doomed| doomed.failed.clone());
+        assert_eq!(failed, Some(error));
+        assert_eq!(edits.counts().changes, 1);
+        assert_eq!(page_ids(&grid).len(), 3);
+    }
+
+    /// The history entry of a save that found its rows changed is an error
+    /// that says how many, and that nothing was saved: two rows, then one.
+    #[test]
+    fn a_save_that_found_rows_changed_is_an_error_in_the_history() {
+        use crate::history::Outcome;
+        for (marked, message) in [
+            (
+                &[0, 1][..],
+                "2 rows changed since it was read; nothing was saved",
+            ),
+            (
+                &[0][..],
+                "a row changed since it was read; nothing was saved",
+            ),
+        ] {
+            let mut grid = covers_in(Look::macos());
+            for &row in marked {
+                mark(&mut grid, row);
+            }
+            save(&mut grid);
+            let deletes = (0..marked.len()).collect();
+            answer_written(&mut grid.app, Ok(WriteOutcome::Changed { deletes }));
+            let mut sent = grid.app.backend.sent.iter().rev();
+            let entry = sent.find_map(|command| match command {
+                Command::History(HistoryCommand::Append { entry, .. }) => Some((**entry).clone()),
+                _ => None,
+            });
+            let entry = entry.expect("the save was written to the history");
+            assert_eq!(
+                (entry.outcome, entry.message.as_deref(), entry.rows),
+                (Outcome::Error, Some(message), None)
+            );
+        }
+    }
+
+    /// A new row that came back unknown has the page read again: the count
+    /// from before the save goes, and the estimate moves by what it sent.
+    #[test]
+    fn a_save_whose_page_is_read_again_drops_the_count_from_before_it() {
+        let mut grid = covers_in(Look::macos());
+        let object = grid.object_mut();
+        object.count.value = Some(40);
+        object.estimated_rows = Some(40);
+        // One new row, and two rows to delete.
+        let new = grid.add(Place::Top);
+        grid.set((new_row(new), 1), "9100000000000000004");
+        mark(&mut grid, 1);
+        mark(&mut grid, 2);
+        save(&mut grid);
+        let unknown = WriteOutcome::Written {
+            inserted: vec![None],
+            rows: Vec::new(),
+            gone: Vec::new(),
+            elapsed: std::time::Duration::from_millis(14),
+        };
+        answer_written(&mut grid.app, Ok(unknown));
+        let object = grid.object();
+        assert_eq!(
+            (object.count.value, object.estimated_rows),
+            (None, Some(39))
+        );
+    }
+
+    /// The Bookshop's publishers, writable: `book_covers` loses its covers
+    /// with a publisher, and `books` is cleared of it.
+    fn publishers_in(look: Look) -> Grid {
+        table(
+            look,
+            "publishers",
+            publishers_structure(),
+            publishers_page(),
+        )
+    }
+
+    /// The counts asked of other tables than the publishers' own.
+    fn counts_asked(grid: &Grid) -> Vec<RequestId> {
+        let sent = grid.app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::CountRows { request, query, .. } if query.object.name != "publishers" => {
+                Some(*request)
+            }
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// The requests the app asked the backend to stop.
+    fn stopped(grid: &Grid) -> Vec<RequestId> {
+        let sent = grid.app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Cancel { request, .. } => Some(*request),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn answer_count(grid: &mut Grid, request: RequestId, rows: u64) {
+        let session = grid.app.workspace(grid.tab).unwrap().session;
+        let result = Ok(rows);
+        grid.app.apply(Action::Backend(Event::Count {
+            session,
+            request,
+            result,
+        }));
+    }
+
+    /// Shows Review SQL. Its text is made, and its counts are asked for,
+    /// at the end of a batch of actions.
+    fn review(grid: &mut Grid) {
+        let show = true;
+        grid.act(|tab, id| Action::ReviewEdits { tab, id, show });
+        grid.app.apply_actions();
+    }
+
+    /// With the question off, a tab closed with deletes marked stops the
+    /// counts of what they take, as Discard does.
+    #[test]
+    fn with_the_question_off_closing_stops_what_the_deletes_were_counting() {
+        let mut grid = publishers_in(Look::macos());
+        grid.app.settings.confirm_close_edits = false;
+        mark(&mut grid, 0);
+        review(&mut grid);
+        let asked = counts_asked(&grid);
+        assert_eq!(asked.len(), 2);
+        grid.act(|tab, id| Action::CloseTab { tab, id });
+        let workspace = grid.app.workspace(grid.tab).unwrap();
+        assert!(workspace.object_tab(grid.id).is_none());
+        for request in &asked {
+            assert!(stopped(&grid).contains(request));
+        }
+    }
+
+    /// A mark that changes while the counts are out stops them, and the
+    /// review asks for the rows that are marked now.
+    #[test]
+    fn a_changed_mark_stops_the_counts_and_asks_again() {
+        let mut grid = publishers_in(Look::macos());
+        mark(&mut grid, 0);
+        review(&mut grid);
+        let first = counts_asked(&grid);
+        assert_eq!(first.len(), 2);
+        mark(&mut grid, 1);
+        grid.app.apply_actions();
+        for request in &first {
+            assert!(stopped(&grid).contains(request));
+        }
+        // The review is open: it is made again, and asks again.
+        assert_eq!(counts_asked(&grid).len(), 4);
+        // An answer of the first round is no longer waited for.
+        answer_count(&mut grid, first[0], 9);
+        let lines = grid.edits().taken.as_ref().unwrap().lines();
+        let counted = |effect: &Effect| matches!(effect, Effect::Deletes { rows: Some(_), .. });
+        assert!(!lines.iter().any(counted));
+    }
+
+    /// A refusal by a foreign key.
+    fn refused(code: &str, number: Option<u32>, constraint: Option<&str>) -> Error {
+        Error::Query {
+            code: Some(code.into()),
+            message: "FOREIGN KEY constraint failed".into(),
+            detail: None,
+            hint: None,
+            named: Box::new(Named {
+                unsaved: None,
+                number,
+                constraint: constraint.map(str::to_owned),
+                columns: Vec::new(),
+                file: None,
+            }),
+        }
+    }
+
+    /// Saves, and refuses the delete of the one marked row with `error`.
+    fn refuse(grid: &mut Grid, error: Error) {
+        save(grid);
+        let delete = 0;
+        let outcome = WriteOutcome::FailedDelete { delete, error };
+        answer_written(&mut grid.app, Ok(outcome));
+    }
+
+    /// MySQL's refusal is told by its number, under the state it shares,
+    /// and a refusal that is no foreign key's asks nothing.
+    #[test]
+    fn only_a_foreign_keys_refusal_is_asked_about() {
+        let mut grid = publishers_in(Look::macos());
+        let workspace = grid.app.workspace_mut(grid.tab).unwrap();
+        workspace.driver = tabletist_db::Driver::MySql;
+        mark(&mut grid, 0);
+        let key = Some("book_reviews_publisher_id_fkey");
+        refuse(&mut grid, refused("23000", Some(1451), key));
+        assert_eq!(counts_asked(&grid).len(), 1);
+        // No row holds it after all: nothing is said.
+        let request = counts_asked(&grid)[0];
+        answer_count(&mut grid, request, 0);
+        assert!(grid.edits().deleted.get(&0).unwrap().holder.is_none());
+        // Another failure under the same state.
+        refuse(&mut grid, refused("23000", Some(1142), None));
+        assert_eq!(counts_asked(&grid).len(), 1);
+    }
+
+    /// Where the table points at itself, opening the rows that hold a row
+    /// would drop the page that has the mark: the app asks first.
+    #[test]
+    fn open_rows_asks_first_where_the_rows_are_the_tabs_own() {
+        let mut grid = table(Look::macos(), "genres", genres_structure(), genres_page());
+        // Fiction, which Crime stands under.
+        mark(&mut grid, 0);
+        refuse(&mut grid, refused("787", None, None));
+        let mut sent = grid.app.backend.sent.iter().rev();
+        let asked = sent.find_map(|command| match command {
+            Command::CountRows { request, query, .. } if !query.filters.is_empty() => {
+                Some(*request)
+            }
+            _ => None,
+        });
+        let request = asked.expect("who holds Fiction was asked");
+        answer_count(&mut grid, request, 1);
+        let row = 0;
+        grid.act(|tab, id| Action::OpenHolders { tab, id, row });
+        assert!(matches!(grid.app.dialog, Some(Dialog::Leave(_))));
+        // Nothing was dropped: the mark and its page stand.
+        assert!(grid.edits().deleted.contains_key(&0));
+    }
+
+    /// A key of the table that points at the table and deletes or clears
+    /// has the page read again. One that holds leaves it to be patched.
+    #[test]
+    fn a_delete_that_reaches_rows_of_its_own_table_reads_the_page_again() {
+        for (on_delete, reads) in [("CASCADE", true), ("SET NULL", true), ("NO ACTION", false)] {
+            let mut structure = genres_structure();
+            structure.referenced_by[0].on_delete = on_delete.into();
+            let mut grid = table(Look::standard(), "genres", structure, genres_page());
+            // Crime, which nothing on the page stands under.
+            mark(&mut grid, 1);
+            save(&mut grid);
+            answer_written(&mut grid.app, written(Vec::new()));
+            let object = grid.object();
+            assert_eq!(object.rows.is_loading(), reads, "{on_delete}");
+            // Patched, the page has lost the row; read again, it waits.
+            let rows = object.page().map(|page| page.rows.len());
+            assert_eq!(rows == Some(1), !reads, "{on_delete}");
+            assert!(object.edits.deleted.is_empty(), "{on_delete}");
+        }
+    }
+}
+
+/// Copying rows without a frame: what a copy is, and where it goes. The
+/// keys, the buttons and what is painted are tested in
+/// `src/ui/duplicate_tests.rs`.
+#[cfg(test)]
+mod duplicate_tests {
+    use tabletist_db::{IndexInfo, NewValue, ObjectKind, RowPage, Structure, Value};
+
+    use super::edited_table::{Grid, covers_as, covers_in, table};
+    use crate::edit::{Cleared, Order, Place, State, new_row};
+    use crate::model::{Action, CellPos, Dialog, ObjectView, SaveBlock};
+    use crate::testing::{answer_rows, answer_structure, book_covers_page, book_covers_structure};
+    use crate::theme::Look;
+
+    /// The Bookshop's covers, writable, their structure and their page
+    /// changed by `vary` before they load.
+    fn covers(look: Look, vary: impl FnOnce(&mut Structure, &mut RowPage)) -> Grid {
+        let (mut structure, mut page) = (book_covers_structure(), book_covers_page(3));
+        vary(&mut structure, &mut page);
+        table(look, "book_covers", structure, page)
+    }
+
+    /// A unique index on `publisher_id` alone, as the Bookshop has it.
+    fn unique_publisher(structure: &mut Structure, _: &mut RowPage) {
+        structure.indexes.push(IndexInfo {
+            name: "book_covers_publisher_id_key".into(),
+            columns: vec!["publisher_id".into()],
+            key_columns: Some(vec!["publisher_id".into()]),
+            unique: true,
+            ..IndexInfo::default()
+        });
+    }
+
+    /// What is set in the cell at `at` (row, column), pending.
+    fn value(grid: &Grid, at: (usize, usize)) -> Option<NewValue> {
+        grid.edits().cells.get(&at).map(|cell| cell.new.clone())
+    }
+
+    fn text(value: &str) -> Option<NewValue> {
+        Some(NewValue::Text(value.into()))
+    }
+
+    /// The rows the grid shows, in its order: the page's three and the new
+    /// ones among them.
+    fn shown(grid: &Grid) -> Vec<usize> {
+        let order = Order::of(&grid.edits().added, 3);
+        (0..order.len())
+            .filter_map(|place| order.row(place))
+            .collect()
+    }
+
+    /// The row of the newest new row.
+    fn newest(grid: &Grid) -> usize {
+        let added = grid.edits().added.iter();
+        new_row(added.map(|new| new.id).max().expect("a new row"))
+    }
+
+    fn duplicate(grid: &mut Grid) {
+        grid.act(|tab, id| Action::DuplicateRow { tab, id });
+    }
+
+    fn yank(grid: &mut Grid) {
+        grid.act(|tab, id| Action::YankRow { tab, id });
+    }
+
+    fn put(grid: &mut Grid, above: bool) {
+        grid.act(|tab, id| Action::PutRow { tab, id, above });
+    }
+
+    /// A copy leaves what the database numbers and what no other row may
+    /// hold, keeps the rest, and opens the editor on the first cell a save
+    /// needs.
+    #[test]
+    fn a_copy_clears_what_it_must_and_opens_the_first_cell_it_needs() {
+        let mut grid = covers(Look::macos(), unique_publisher);
+        grid.select((1, 2));
+        duplicate(&mut grid);
+        assert_eq!(grid.edits().added.len(), 1);
+        let row = newest(&grid);
+        assert_eq!(value(&grid, (row, 0)), None);
+        assert_eq!(value(&grid, (row, 1)), None);
+        assert_eq!(value(&grid, (row, 2)), text("ebook"));
+        assert_eq!(value(&grid, (row, 3)), None);
+        assert_eq!(value(&grid, (row, 4)), text("2026-01-12 09:14:03"));
+        let now = grid.edits();
+        let made = now.added[0].made.as_ref().expect("made as a copy");
+        assert_eq!(
+            made.cleared,
+            [
+                ("id".to_owned(), Cleared::Identity),
+                ("publisher_id".to_owned(), Cleared::Unique)
+            ]
+        );
+        // `publisher_id`: the one cell a save needs a value in.
+        let editor = now.editor.as_ref().expect("an editor");
+        assert_eq!(editor.cell, CellPos { row, col: 1 });
+        assert_eq!(grid.selected(), Some((row, 1)));
+        // At the top, as an added row is.
+        assert_eq!(shown(&grid), [row, 0, 1, 2]);
+        // Nothing of the source changed.
+        assert_eq!(now.cells.keys().filter(|(of, _)| *of == 1).count(), 0);
+    }
+
+    /// Where nothing is asked of the copy the selection goes to it, in the
+    /// column the cursor was in, and no editor opens.
+    #[test]
+    fn a_copy_nothing_is_asked_of_takes_the_selection_in_the_cursors_column() {
+        let mut grid = covers_in(Look::macos());
+        grid.select((1, 2));
+        duplicate(&mut grid);
+        let row = newest(&grid);
+        // No index holds `publisher_id` unique here: it is copied.
+        assert_eq!(value(&grid, (row, 1)), text("9100000000000000002"));
+        assert!(grid.edits().editor.is_none());
+        assert_eq!(grid.selected(), Some((row, 2)));
+    }
+
+    /// The copy holds what is pending in the source, the text of an editor
+    /// open on it too, and a pending DEFAULT leaves its cell unset.
+    #[test]
+    fn a_copy_takes_what_is_pending_and_what_is_being_typed() {
+        let mut grid = covers_in(Look::macos());
+        grid.set((1, 2), "audio");
+        // An editor left open on the source, with a publisher typed into it.
+        let other = "9100000000000000007";
+        grid.type_over((1, 1), other);
+        duplicate(&mut grid);
+        let row = newest(&grid);
+        assert_eq!(value(&grid, (row, 1)), text(other));
+        assert_eq!(value(&grid, (row, 2)), text("audio"));
+        // The source keeps both, pending.
+        assert_eq!(value(&grid, (1, 1)), text(other));
+        assert_eq!(value(&grid, (1, 2)), text("audio"));
+        // A pending DEFAULT: the copy's unset cell is its default already.
+        let mut grid = covers_in(Look::macos());
+        grid.select((1, 2));
+        grid.act(|tab, id| Action::SetDefault { tab, id });
+        let pending = value(&grid, (1, 2));
+        assert!(matches!(pending, Some(NewValue::Default { .. })));
+        duplicate(&mut grid);
+        assert_eq!(value(&grid, (newest(&grid), 2)), None);
+    }
+
+    /// A new row is copied with what is set in it, and its unset cells stay
+    /// unset.
+    #[test]
+    fn a_new_row_is_copied_with_what_is_set_in_it() {
+        let mut grid = covers_in(Look::macos());
+        let first = new_row(grid.add(Place::Top));
+        grid.set((first, 2), "audio");
+        grid.select((first, 2));
+        duplicate(&mut grid);
+        assert_eq!(grid.edits().added.len(), 2);
+        let copy = newest(&grid);
+        assert_ne!(copy, first);
+        assert_eq!(value(&grid, (copy, 2)), text("audio"));
+        assert_eq!(value(&grid, (copy, 1)), None);
+        // Under the new rows already at the top.
+        assert_eq!(shown(&grid), [first, copy, 0, 1, 2]);
+        // The source set no publisher, so the copy needs one.
+        let editor = grid.edits().editor.as_ref().expect("an editor");
+        assert_eq!(editor.cell, CellPos { row: copy, col: 1 });
+    }
+
+    /// A yanked row is put below the cursor's row, or above it, wherever
+    /// the cursor has gone since.
+    #[test]
+    fn a_yanked_row_is_put_below_the_cursors_row_or_above_it() {
+        let mut grid = covers_in(Look::omarchy());
+        grid.select((1, 2));
+        yank(&mut grid);
+        // The yank adds nothing.
+        assert!(grid.edits().added.is_empty());
+        grid.select((0, 2));
+        put(&mut grid, false);
+        let below = newest(&grid);
+        assert_eq!(shown(&grid), [0, below, 1, 2]);
+        grid.select((2, 2));
+        put(&mut grid, true);
+        let above = newest(&grid);
+        assert_eq!(shown(&grid), [0, below, 1, above, 2]);
+        // Each is the yanked row, an `ebook`, not the `print` the cursor
+        // was on.
+        for row in [below, above] {
+            assert_eq!(value(&grid, (row, 2)), text("ebook"));
+        }
+        // And the cursor is on the copy, in the column it was in.
+        assert_eq!(grid.selected(), Some((above, 2)));
+    }
+
+    #[test]
+    fn a_yanked_row_is_put_at_the_top_with_no_cell_selected() {
+        let mut grid = covers_in(Look::omarchy());
+        grid.select((1, 2));
+        yank(&mut grid);
+        // No action takes the selection off a page that has rows.
+        grid.object_mut().selection = None;
+        put(&mut grid, false);
+        let copy = newest(&grid);
+        assert_eq!(shown(&grid), [copy, 0, 1, 2]);
+        assert_eq!(value(&grid, (copy, 2)), text("ebook"));
+    }
+
+    /// A yank outlives a reload of the page and a discard, and is put as
+    /// often as it is asked for. Nothing is put before one, and nothing
+    /// while the page is fetched.
+    #[test]
+    fn a_yank_outlives_a_reload_and_a_discard_and_is_put_again() {
+        let mut grid = covers_in(Look::omarchy());
+        // With nothing yanked a put does nothing: an editor stays open too.
+        grid.type_over((0, 2), "audio");
+        put(&mut grid, false);
+        assert!(grid.edits().added.is_empty(), "nothing yanked");
+        assert!(grid.edits().editor.is_some(), "nothing yanked");
+        grid.act(|tab, id| Action::CancelEdit { tab, id });
+        assert!(!grid.edits().holds());
+        grid.select((1, 2));
+        yank(&mut grid);
+        // The page comes back with every cover an `audio`.
+        let mut other = book_covers_page(3);
+        for row in &mut other.rows {
+            row[2] = Value::Text("audio".into());
+        }
+        grid.act(|tab, _| Action::Refresh(tab));
+        // A fetch is running: the table takes no row until it answers.
+        put(&mut grid, false);
+        assert!(grid.edits().added.is_empty(), "refreshing");
+        answer_rows(&mut grid.app, other);
+        answer_structure(&mut grid.app, book_covers_structure());
+        // A copy to discard.
+        grid.select((0, 2));
+        put(&mut grid, false);
+        assert_eq!(grid.edits().added.len(), 1);
+        grid.act(|tab, id| Action::DiscardEdits { tab, id });
+        assert!(grid.edits().added.is_empty(), "discarded");
+        grid.select((0, 2));
+        put(&mut grid, false);
+        let first = newest(&grid);
+        put(&mut grid, false);
+        let second = newest(&grid);
+        assert_eq!(grid.edits().added.len(), 2);
+        for row in [first, second] {
+            assert_eq!(value(&grid, (row, 2)), text("ebook"));
+        }
+    }
+
+    /// A prompt about the pending changes stands over what it asks about:
+    /// no copy is made under it, and the editor it found open keeps its
+    /// text.
+    #[test]
+    fn no_copy_is_made_under_a_prompt_about_the_changes() {
+        let mut grid = covers_in(Look::macos());
+        grid.set((0, 2), "audio");
+        grid.select((1, 2));
+        yank(&mut grid);
+        assert!(grid.object().yanked.is_some());
+        // An editor left open, with a publisher typed into it.
+        let other = "9100000000000000007";
+        grid.type_over((1, 1), other);
+        grid.act(|tab, id| Action::CloseTab { tab, id });
+        let stands = |grid: &Grid, what: &str| {
+            assert!(matches!(grid.app.dialog, Some(Dialog::Leave(_))), "{what}");
+            let now = grid.edits();
+            // Closed, its text would join the set the prompt asks about.
+            let editor = now.editor.as_ref().expect(what);
+            let typed = CellPos { row: 1, col: 1 };
+            assert_eq!(
+                (editor.cell, editor.text.as_str()),
+                (typed, other),
+                "{what}"
+            );
+            assert!(now.added.is_empty(), "{what}");
+            assert_eq!(now.cells.len(), 1, "{what}");
+        };
+        stands(&grid, "the prompt");
+        duplicate(&mut grid);
+        stands(&grid, "a copy");
+        put(&mut grid, false);
+        stands(&grid, "a put below");
+        put(&mut grid, true);
+        stands(&grid, "a put above");
+    }
+
+    /// No copy is made where no row is added: a connection that opens
+    /// read-only, a view, a save in flight, and the Structure view.
+    #[test]
+    fn no_copy_is_made_where_no_row_is_taken() {
+        let all = |grid: &mut Grid| {
+            yank(grid);
+            duplicate(grid);
+            put(grid, false);
+            put(grid, true);
+        };
+        for (kind, read_only) in [(ObjectKind::Table, true), (ObjectKind::View, false)] {
+            let mut grid = covers_as(Look::macos(), kind, read_only);
+            grid.select((1, 2));
+            all(&mut grid);
+            assert!(grid.edits().added.is_empty(), "{kind:?}");
+        }
+        // A save in flight: its answer names the new rows it sent.
+        let mut grid = covers_in(Look::macos());
+        grid.set((0, 2), "audio");
+        grid.select((1, 2));
+        grid.act(|tab, id| Action::WriteEdits { tab, id });
+        assert!(grid.edits().saving.is_some());
+        all(&mut grid);
+        assert!(grid.edits().added.is_empty(), "saving");
+        // The Structure view shows no row to copy.
+        let mut grid = covers_in(Look::macos());
+        grid.select((1, 2));
+        grid.act(|tab, object_tab| Action::SetView {
+            tab,
+            object_tab,
+            view: ObjectView::Structure,
+        });
+        all(&mut grid);
+        assert!(grid.edits().added.is_empty(), "structure");
+        // Nor a row to yank: the put is not only refused, it has nothing.
+        assert!(grid.object().yanked.is_none(), "structure");
+    }
+
+    #[test]
+    fn a_table_without_a_key_takes_a_copy() {
+        let mut grid = covers(Look::macos(), |structure, _| structure.primary_key.clear());
+        grid.select((1, 2));
+        duplicate(&mut grid);
+        let now = grid.edits();
+        assert_eq!(now.added.len(), 1);
+        // `id` is still the database's to number.
+        let made = now.added[0].made.as_ref().unwrap();
+        assert_eq!(made.cleared, [("id".to_owned(), Cleared::Identity)]);
+    }
+
+    /// A copied value its column does not take is to fix, and a save waits
+    /// for it.
+    #[test]
+    fn a_save_waits_for_a_copied_value_its_column_does_not_take() {
+        // Not one of the values `kind` lists.
+        let mut grid = covers(Look::macos(), |_, page| {
+            page.rows[1][2] = Value::Text("vinyl".into());
+        });
+        grid.select((1, 2));
+        duplicate(&mut grid);
+        let cell = &grid.edits().cells[&(newest(&grid), 2)];
+        assert!(matches!(cell.state, State::ToFix(_)));
+        let blocked = grid.app.save_blocked(grid.tab, grid.id);
+        assert!(matches!(blocked, Some(SaveBlock::ToFix)));
+    }
+}

@@ -801,6 +801,49 @@ pub fn keyed_covers(app: &mut App) -> (ConnTabId, TabId) {
     (tab, id)
 }
 
+/// `book_covers` open and pinned on a writable connection, its structure
+/// and three of its rows loaded: [`Harness::book_covers`] without a frame.
+pub fn book_covers(app: &mut App) -> (ConnTabId, TabId) {
+    let tab = connect_fake_as(app, false);
+    app.apply(Action::OpenObject {
+        tab,
+        object: tabletist_db::ObjectRef::new("main", "book_covers"),
+        kind: ObjectKind::Table,
+        pin: true,
+    });
+    answer_structure(app, book_covers_structure());
+    answer_rows(app, book_covers_page(3));
+    let id = app
+        .workspace(tab)
+        .and_then(|workspace| workspace.active_tab)
+        .expect("the table's tab is open");
+    (tab, id)
+}
+
+/// Answers the newest `Write` sent.
+pub fn answer_written(
+    app: &mut App,
+    result: Result<tabletist_db::WriteOutcome, tabletist_db::Error>,
+) {
+    let (session, request) = app
+        .backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::Write {
+                session, request, ..
+            } => Some((*session, *request)),
+            _ => None,
+        })
+        .expect("a Write was sent");
+    app.apply(Action::Backend(Event::Written {
+        session,
+        request,
+        result,
+    }));
+}
+
 /// Answers the newest FetchRows command, or the page of the newest Open,
 /// with `page`.
 pub fn answer_rows(app: &mut App, page: RowPage) {
@@ -1110,21 +1153,7 @@ impl Harness {
     /// As [`Self::editable`], with the Bookshop's `book_covers` and three of
     /// its rows: a table a row can be added to.
     pub fn book_covers(&mut self) -> (ConnTabId, TabId) {
-        let tab = self.connect_fake_as(false);
-        self.app.apply(Action::OpenObject {
-            tab,
-            object: tabletist_db::ObjectRef::new("main", "book_covers"),
-            kind: ObjectKind::Table,
-            pin: true,
-        });
-        self.answer_structure(book_covers_structure());
-        self.answer_rows(book_covers_page(3));
-        let id = self
-            .app
-            .workspace(tab)
-            .and_then(|workspace| workspace.active_tab)
-            .expect("the table's tab is open");
-        (tab, id)
+        book_covers(&mut self.app)
     }
 
     /// `book_covers` with `created_at` as a `timestamptz`, open in a table
@@ -1188,24 +1217,7 @@ impl Harness {
         &mut self,
         result: Result<tabletist_db::WriteOutcome, tabletist_db::Error>,
     ) {
-        let (session, request) = self
-            .app
-            .backend
-            .sent
-            .iter()
-            .rev()
-            .find_map(|command| match command {
-                Command::Write {
-                    session, request, ..
-                } => Some((*session, *request)),
-                _ => None,
-            })
-            .expect("a Write was sent");
-        self.app.apply(Action::Backend(Event::Written {
-            session,
-            request,
-            result,
-        }));
+        answer_written(&mut self.app, result);
     }
 }
 

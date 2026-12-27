@@ -21,117 +21,11 @@ fn desktop() -> [Look; 2] {
     [Look::standard(), Look::macos()]
 }
 
-/// The last save that was sent.
-fn sent(harness: &Harness) -> &tabletist_db::ChangeSet {
-    let mut sent = harness.app.backend.sent.iter().rev();
-    sent.find_map(|command| match command {
-        Command::Write { changes, .. } => Some(changes),
-        _ => None,
-    })
-    .expect("a save was sent")
-}
-
 /// Marks the row at `row` of the page, as the keys do.
 fn mark(harness: &mut Harness, tab: ConnTabId, id: TabId, row: usize) {
     select(harness, tab, id, (row, 1));
     harness.app.apply(Action::DeleteRow { tab, id });
     harness.settle();
-}
-
-/// Spec 1 and test 1, by the action the keys and the button push: a mark,
-/// and the mark taken back by the same action, by Restore and by the
-/// action that puts a cell back. The cursor stays.
-#[test]
-fn a_row_is_marked_and_restored_three_ways() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    mark(&mut harness, tab, id, 1);
-    assert!(edits(&harness, tab, id).deleted.contains_key(&1));
-    assert_eq!(selected(&harness, tab, id), Some((1, 1)));
-    harness.app.apply(Action::DeleteRow { tab, id });
-    assert!(edits(&harness, tab, id).deleted.is_empty());
-    mark(&mut harness, tab, id, 1);
-    harness.app.apply(Action::RestoreRow { tab, id });
-    assert!(edits(&harness, tab, id).deleted.is_empty());
-    mark(&mut harness, tab, id, 1);
-    let cell = None;
-    harness.app.apply(Action::RevertCell { tab, id, cell });
-    assert!(edits(&harness, tab, id).deleted.is_empty());
-}
-
-/// Spec 1, "New rows", and test 5: a new row is dropped, and nothing of
-/// it is sent.
-#[test]
-fn deleting_a_new_row_drops_it() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    add(&mut harness, tab, id);
-    assert_eq!(edits(&harness, tab, id).added.len(), 1);
-    harness.app.apply(Action::DeleteRow { tab, id });
-    let edits = edits(&harness, tab, id);
-    assert!(edits.added.is_empty() && edits.deleted.is_empty());
-    assert!(!edits.pending());
-}
-
-/// Spec 1, "Existing edits", and test 4: the save of a marked row with
-/// edits is its DELETE alone.
-#[test]
-fn a_marked_row_with_edits_is_saved_as_its_delete_alone() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    set(&mut harness, tab, id, (1, 2), "audio");
-    mark(&mut harness, tab, id, 1);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    let changes = sent(&harness);
-    assert!(changes.rows.is_empty() && changes.inserts.is_empty());
-    assert_eq!(changes.deletes.len(), 1);
-    assert_eq!(
-        changes.deletes[0].key,
-        [("id".to_owned(), tabletist_db::Value::Int(2))]
-    );
-}
-
-/// And the edits are back with the row.
-#[test]
-fn restoring_a_row_brings_its_edits_back() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    set(&mut harness, tab, id, (1, 2), "audio");
-    mark(&mut harness, tab, id, 1);
-    assert_eq!(edits(&harness, tab, id).counts().changes, 0);
-    harness.app.apply(Action::RestoreRow { tab, id });
-    assert_eq!(edits(&harness, tab, id).counts().changes, 1);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    let changes = sent(&harness);
-    assert!(changes.deletes.is_empty());
-    assert_eq!(changes.rows.len(), 1);
-}
-
-/// Spec 3: no editor opens on a marked row, and it says why.
-#[test]
-fn a_marked_rows_cell_is_not_edited() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    mark(&mut harness, tab, id, 1);
-    let cell = crate::model::CellPos { row: 1, col: 2 };
-    let start = crate::model::EditStart::Replace("audio".into());
-    harness.app.apply(Action::EditCell {
-        tab,
-        id,
-        cell,
-        start,
-    });
-    let edits = edits(&harness, tab, id);
-    assert!(edits.editor.is_none());
-    assert_eq!(edits.why, Some((cell, crate::edit::Lock::Deleting)));
-}
-
-/// Spec 2 and test 6: a row that cannot be deleted is not marked.
-#[test]
-fn a_row_that_cannot_be_deleted_is_not_marked() {
-    for (kind, read_only) in [
-        (tabletist_db::ObjectKind::Table, true),
-        (tabletist_db::ObjectKind::View, false),
-    ] {
-        let (mut harness, tab, id) = covers_as(Look::macos(), kind, read_only);
-        mark(&mut harness, tab, id, 1);
-        assert!(edits(&harness, tab, id).deleted.is_empty());
-    }
 }
 
 /// Row v: the row panel shows a marked row as it loaded, with nothing of
@@ -161,85 +55,6 @@ fn page_ids(harness: &Harness, tab: ConnTabId, id: TabId) -> Vec<tabletist_db::V
     page.rows.iter().map(|row| row[0].clone()).collect()
 }
 
-/// Spec 5 and test 11: after the save the row is gone from the grid, the
-/// count is one less, and the cursor is on the row that stood after it.
-#[test]
-fn a_saved_delete_takes_the_row_out_and_moves_the_cursor_on() {
-    use tabletist_db::Value::Int;
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    mark(&mut harness, tab, id, 1);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    harness.answer_written(written(Vec::new()));
-    harness.settle();
-    assert_eq!(page_ids(&harness, tab, id), [Int(1), Int(3)]);
-    // The row with id 3 stands where the deleted one stood.
-    assert_eq!(selected(&harness, tab, id), Some((1, 1)));
-    let edits = edits(&harness, tab, id);
-    assert!(!edits.pending());
-    assert_eq!(edits.saved.as_ref().map(|saved| saved.deleted), Some(1));
-}
-
-#[test]
-fn deleting_the_last_row_leaves_the_cursor_on_the_one_before_it() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    mark(&mut harness, tab, id, 2);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    harness.answer_written(written(Vec::new()));
-    harness.settle();
-    assert_eq!(selected(&harness, tab, id), Some((1, 1)));
-}
-
-/// Spec 4, "Conflict", and test 9: a row someone deleted first leaves the
-/// grid with the rest, and is said by its key.
-#[test]
-fn a_row_already_deleted_is_said_and_leaves_with_the_rest() {
-    use tabletist_db::Value::Int;
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    mark(&mut harness, tab, id, 0);
-    mark(&mut harness, tab, id, 1);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    // The second of the set's deletes: the row with id 2.
-    harness.answer_written(written(vec![1]));
-    harness.settle();
-    assert_eq!(page_ids(&harness, tab, id), [Int(3)]);
-    let edits = edits(&harness, tab, id);
-    assert_eq!(
-        edits.note,
-        Some(crate::edit::Note::AlreadyDeleted(vec!["id 2".into()]))
-    );
-    assert_eq!(edits.saved.as_ref().map(|saved| saved.deleted), Some(1));
-}
-
-/// Spec 5 and test 8, as the app sees it: a refused delete leaves the row
-/// marked, with the database's error on it, and everything else pending.
-#[test]
-fn a_refused_delete_stays_marked_with_its_error() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    set(&mut harness, tab, id, (0, 2), "audio");
-    mark(&mut harness, tab, id, 1);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    let error = tabletist_db::Error::Query {
-        code: Some("23503".into()),
-        message: "update or delete on table \"book_covers\" violates foreign key constraint".into(),
-        detail: None,
-        hint: None,
-        named: Box::default(),
-    };
-    harness.answer_written(Ok(tabletist_db::WriteOutcome::FailedDelete {
-        delete: 0,
-        error: error.clone(),
-    }));
-    harness.settle();
-    let edits = edits(&harness, tab, id);
-    let failed = edits
-        .deleted
-        .get(&1)
-        .and_then(|doomed| doomed.failed.clone());
-    assert_eq!(failed, Some(error));
-    assert_eq!(edits.counts().changes, 1);
-    assert_eq!(page_ids(&harness, tab, id).len(), 3);
-}
-
 /// A save whose rows to delete no longer hold what was read of them
 /// (`WriteOutcome::Changed`, which only a result's save asks for) wrote
 /// nothing: the rows stay marked, and the line says how many changed.
@@ -265,41 +80,6 @@ fn rows_changed_since_they_were_read_stay_marked_and_are_counted() {
         crate::ui::pending_bar::note_text(&one, object, harness.app.locale),
         "1 row changed since it was read. Nothing was written."
     );
-}
-
-/// Such a save's history entry is an error that says how many rows changed
-/// and that nothing was saved: two rows, then one.
-#[test]
-fn a_save_that_found_rows_changed_is_an_error_in_the_history() {
-    use crate::history::Outcome;
-    for (marked, message) in [
-        (
-            &[0, 1][..],
-            "2 rows changed since it was read; nothing was saved",
-        ),
-        (
-            &[0][..],
-            "a row changed since it was read; nothing was saved",
-        ),
-    ] {
-        let (mut harness, tab, id) = covers_in(Look::macos());
-        for &row in marked {
-            mark(&mut harness, tab, id, row);
-        }
-        harness.app.apply(Action::WriteEdits { tab, id });
-        harness.answer_written(Ok(tabletist_db::WriteOutcome::Changed {
-            deletes: (0..marked.len()).collect(),
-        }));
-        harness.settle();
-        let entry = harness
-            .history_written()
-            .pop()
-            .expect("the save was written to the history");
-        assert_eq!(
-            (entry.outcome, entry.message.as_deref(), entry.rows),
-            (Outcome::Error, Some(message), None)
-        );
-    }
 }
 
 /// Spec 1 and test 1, in the desktop looks: Backspace and Delete mark the
@@ -821,40 +601,6 @@ fn a_row_already_deleted_is_said_where_the_page_is_read_again() {
     assert!(harness.has("Row id 2 was already deleted."));
 }
 
-/// A save whose page is read again leaves no count from before it. A new
-/// row that came back unknown says the table may not be what the save
-/// took it for (a trigger's), so how many rows it has is asked anew, and
-/// the estimate moves by what the save sent.
-#[test]
-fn a_save_whose_page_is_read_again_drops_the_count_from_before_it() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    let object = |harness: &mut Harness| {
-        let workspace = harness.app.workspace_mut(tab).unwrap();
-        let object = workspace.object_tab_mut(id).unwrap();
-        (object.count.value, object.estimated_rows)
-    };
-    {
-        let workspace = harness.app.workspace_mut(tab).unwrap();
-        let object = workspace.object_tab_mut(id).unwrap();
-        object.count.value = Some(40);
-        object.estimated_rows = Some(40);
-    }
-    // One new row, and two rows to delete.
-    let new = add(&mut harness, tab, id);
-    let publisher = (crate::edit::new_row(new), 1);
-    set(&mut harness, tab, id, publisher, "9100000000000000004");
-    mark(&mut harness, tab, id, 1);
-    mark(&mut harness, tab, id, 2);
-    harness.app.apply(Action::WriteEdits { tab, id });
-    harness.answer_written(Ok(tabletist_db::WriteOutcome::Written {
-        inserted: vec![None],
-        rows: Vec::new(),
-        gone: Vec::new(),
-        elapsed: std::time::Duration::from_millis(14),
-    }));
-    assert_eq!(object(&mut harness), (None, Some(39)));
-}
-
 /// The Bookshop's publishers, writable, the grid holding the keyboard:
 /// `book_covers` loses its covers with a publisher, and `books` is
 /// cleared of it.
@@ -884,16 +630,6 @@ fn counts_asked(harness: &Harness) -> Vec<(crate::backend::RequestId, String)> {
         Command::CountRows { request, query, .. } if query.object.name != "publishers" => {
             Some((*request, query.object.name.clone()))
         }
-        _ => None,
-    })
-    .collect()
-}
-
-/// The requests the app asked the backend to stop.
-fn stopped(harness: &Harness) -> Vec<crate::backend::RequestId> {
-    let sent = harness.app.backend.sent.iter();
-    sent.filter_map(|command| match command {
-        Command::Cancel { request, .. } => Some(*request),
         _ => None,
     })
     .collect()
@@ -951,52 +687,6 @@ fn review_sql_says_what_the_deletes_take_with_them() {
     review(&mut harness, tab, id, true);
     assert_eq!(counts_asked(&harness).len(), 2);
     assert!(harness.has(ALSO_DELETES));
-}
-
-/// With the question off, a tab closed with deletes marked stops the
-/// counts of what they take, as Discard does.
-#[test]
-fn with_the_question_off_closing_stops_what_the_deletes_were_counting() {
-    let (mut harness, tab, id) = publishers_in(Look::macos());
-    harness.app.settings.confirm_close_edits = false;
-    mark(&mut harness, tab, id, 0);
-    review(&mut harness, tab, id, true);
-    let asked = counts_asked(&harness);
-    assert_eq!(asked.len(), 2);
-    harness.app.apply(Action::CloseTab { tab, id });
-    assert!(harness.app.workspace(tab).unwrap().object_tab(id).is_none());
-    for (request, _) in &asked {
-        assert!(stopped(&harness).contains(request));
-    }
-}
-
-/// A mark that changes while the counts are out stops them, and the next
-/// review asks for the rows that are marked now.
-#[test]
-fn a_changed_mark_stops_the_counts_and_asks_again() {
-    let (mut harness, tab, id) = publishers_in(Look::macos());
-    mark(&mut harness, tab, id, 0);
-    review(&mut harness, tab, id, true);
-    let first: Vec<_> = counts_asked(&harness)
-        .into_iter()
-        .map(|(request, _)| request)
-        .collect();
-    assert_eq!(first.len(), 2);
-    mark(&mut harness, tab, id, 1);
-    for request in &first {
-        assert!(stopped(&harness).contains(request));
-    }
-    // The review is open: it is made again, and asks again.
-    assert_eq!(counts_asked(&harness).len(), 4);
-    // An answer of the first round is no longer waited for.
-    answer_count(&mut harness, tab, first[0], 9);
-    let taken = edits(&harness, tab, id).taken.as_ref().unwrap();
-    assert!(
-        taken
-            .lines()
-            .iter()
-            .all(|effect| !matches!(effect, crate::edit::Effect::Deletes { rows: Some(_), .. }))
-    );
 }
 
 /// The same lines in the production confirm.
@@ -1119,26 +809,6 @@ fn a_refused_delete_says_who_still_points_at_the_row() {
     }
 }
 
-/// MySQL's refusal is told by its number, under the state it shares, and
-/// a refusal that is no foreign key's asks nothing.
-#[test]
-fn only_a_foreign_keys_refusal_is_asked_about() {
-    let (mut harness, tab, id) = publishers_in(Look::macos());
-    harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::MySql;
-    mark(&mut harness, tab, id, 0);
-    let key = Some("book_reviews_publisher_id_fkey");
-    refuse(&mut harness, tab, id, refused("23000", Some(1451), key));
-    assert_eq!(counts_asked(&harness).len(), 1);
-    // No row holds it after all: nothing is said.
-    let (request, _) = counts_asked(&harness)[0].clone();
-    answer_count(&mut harness, tab, request, 0);
-    let doomed = edits(&harness, tab, id).deleted.get(&0).unwrap();
-    assert!(doomed.holder.is_none());
-    // Another failure under the same state.
-    refuse(&mut harness, tab, id, refused("23000", Some(1142), None));
-    assert_eq!(counts_asked(&harness).len(), 1);
-}
-
 /// The Omarchy look says it on its error line.
 #[test]
 fn the_terminal_says_who_holds_a_row() {
@@ -1245,69 +915,4 @@ fn a_row_nothing_holds_has_no_rows_to_open() {
     harness.settle();
     assert_eq!(in_front(&harness, tab).0, "publishers");
     assert!(!harness.has("Open rows"));
-}
-
-/// Where the table points at itself the rows that hold a row are in the
-/// tab that has the mark: opening them would drop its page, so the app
-/// asks first, as it does for any tab that holds changes.
-#[test]
-fn open_rows_asks_first_where_the_rows_are_the_tabs_own() {
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
-    let (tab, id) = harness.genres();
-    harness.settle();
-    // Fiction, which Crime stands under.
-    mark(&mut harness, tab, id, 0);
-    refuse(&mut harness, tab, id, refused("787", None, None));
-    let sent = harness.app.backend.sent.iter();
-    let asked = sent.filter_map(|command| match command {
-        Command::CountRows { request, query, .. } if !query.filters.is_empty() => Some(*request),
-        _ => None,
-    });
-    let mut asked = asked;
-    let request = asked.next_back().expect("who holds Fiction was asked");
-    answer_count(&mut harness, tab, request, 1);
-    let row = 0;
-    harness.app.apply(Action::OpenHolders { tab, id, row });
-    harness.settle();
-    assert!(matches!(
-        harness.app.dialog,
-        Some(crate::model::Dialog::Leave(_))
-    ));
-    // Nothing was dropped: the mark and its page stand.
-    assert!(edits(&harness, tab, id).deleted.contains_key(&0));
-}
-
-/// A key of the table that points at the table and deletes or clears: the
-/// save took, or changed, rows it did not name, some perhaps on the page.
-/// The page is read again, and the count with it, where a key that holds
-/// leaves the page to be patched.
-#[test]
-fn a_delete_that_reaches_rows_of_its_own_table_reads_the_page_again() {
-    for (on_delete, reads) in [("CASCADE", true), ("SET NULL", true), ("NO ACTION", false)] {
-        let mut harness = Harness::new();
-        let tab = harness.connect_fake_as(false);
-        harness.app.apply(Action::OpenObject {
-            tab,
-            object: tabletist_db::ObjectRef::new("main", "genres"),
-            kind: tabletist_db::ObjectKind::Table,
-            pin: true,
-        });
-        let mut structure = crate::testing::genres_structure();
-        structure.referenced_by[0].on_delete = on_delete.into();
-        harness.answer_structure(structure);
-        harness.answer_rows(crate::testing::genres_page());
-        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
-        // Crime, which nothing on the page stands under.
-        mark(&mut harness, tab, id, 1);
-        harness.app.apply(Action::WriteEdits { tab, id });
-        harness.answer_written(written(Vec::new()));
-        let workspace = harness.app.workspace(tab).unwrap();
-        let object = workspace.object_tab(id).unwrap();
-        assert_eq!(object.rows.is_loading(), reads, "{on_delete}");
-        // Patched, the page has lost the row; read again, it waits.
-        let rows = object.page().map(|page| page.rows.len());
-        assert_eq!(rows == Some(1), !reads, "{on_delete}");
-        assert!(object.edits.deleted.is_empty(), "{on_delete}");
-    }
 }
