@@ -54,3 +54,19 @@ expected = [
   ["mariadb", 53307], ["proposals", 53307, "root", false]
 ]
 abort "Unexpected integration suites #{suites.inspect}" unless suites == expected
+
+# Each native job must derive its override from its own restored target,
+# before any tests, Clippy or nested Cargo commands can compile DuckDB.
+jobs.each do |name, job|
+  steps = job.fetch("steps")
+  prepare = steps.index { |s| s["run"] == "bash .github/standalone-duckdb.sh" }
+  unless %w[standalone-macos standalone-windows].include?(name)
+    abort "Unexpected DuckDB override in #{name}" if prepare
+    next
+  end
+  restore = steps.index { |s| s["uses"]&.start_with?("Swatinem/rust-cache@") }
+  first_build = steps.index { |s| s["run"]&.match?(%r{cargo |packaging/ci/}) }
+  unless restore && prepare && first_build && restore < prepare && prepare < first_build
+    abort "#{name} must prepare DuckDB after restore and before the first build"
+  end
+end

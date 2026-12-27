@@ -1,4 +1,4 @@
-"""Make a Cargo links override for the Windows relay tests from the workspace build."""
+"""Reuse Cargo's native DuckDB output in CI on the same host."""
 
 import json
 from pathlib import Path
@@ -16,8 +16,8 @@ def config(messages, target):
     if len(builds) != 1:
         raise SystemExit(f"Expected one bundled DuckDB build, found {len(builds)}")
     build = builds[0]
-    # Both profiles build DuckDB with DEBUG=false. Reuse its generated C API
-    # bindings too. Preserve link order, whole-archive and Windows system libs.
+    # All these profiles build DuckDB with DEBUG=false. Reuse its generated C API
+    # bindings too. Preserve link order, whole-archive and platform libraries.
     return "\n".join([
         f"[target.{target}.duckdb]",
         "rustc-link-search = " + json.dumps(build["linked_paths"]),
