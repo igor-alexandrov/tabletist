@@ -12,16 +12,18 @@ designs this one holds the code to are, all in this folder:
 `2026-12-21-published-queries-design.md`,
 `2026-12-22-proposed-changes-design.md`,
 `2026-12-24-standalone-cli-design.md`,
+`2026-12-25-standalone-cross-platform-design.md`,
 `2026-12-25-agent-investigations-design.md` and
 `2026-12-25-redis-program-access-design.md`.
 
 ## 1. Scope
 
-- **Stage A** covers what `main` serves without #506 and #510: tracked SQL
+- **Stage A** covers what was served before #506 and #510: tracked SQL
   beside Redis, a proposal whose answer is lost, standalone's refusals and
   audit log, and what the skill and the website say of these.
-- **Stage B** follows #506 (standalone on macOS and Windows) and then #510
-  (the background service), and covers what they change.
+  Rebasing onto #506 and running its Linux checks again is still Stage A.
+- **Stage B** covers what #506 (standalone on macOS and Windows) and #510
+  (the background service) change. It starts only when both are merged.
 
 Out of scope: wire changes, a key that makes a repeated proposal the same
 one, new engines in any mode, Redis or proposals in standalone mode, taking
@@ -52,14 +54,16 @@ MCP out, CI, packaging and dependencies.
 ## 4. Matrix
 
 "Standalone" is `tabletist-cli` and `tabletist --standalone`, which run the
-same code. #506 changes its systems and paths, and §4 is corrected then.
+same code on Linux, macOS and Windows, x86_64 and ARM64. What it serves and
+refuses is the same on each. Which files it believes, and whom it serves,
+is each system's own (Places).
 
 ### What each way in serves
 
-| Connection | Desktop command line | Standalone (Linux) | MCP (deprecated) |
+| Connection | Desktop command line | Standalone | MCP (deprecated) |
 |---|---|---|---|
 | PostgreSQL, MySQL, MariaDB at **Read** | Schema, SQL, published queries | Schema, SQL, published queries | Schema, SQL |
-| SQLite at **Read** | Schema, SQL, published queries | Schema, SQL, published queries, on a root-owned snapshot | Schema, SQL |
+| SQLite at **Read** | Schema, SQL, published queries | Schema, SQL, published queries, on a snapshot only an administrator can change | Schema, SQL |
 | Files at **Read** | Schema, SQL, published queries without `decimal` parameters | The profile is refused | Schema, SQL |
 | BigQuery at **Read** | Schema, SQL without `EXPLAIN`, published queries. A query job, with no transaction | The profile is refused | Schema, SQL without `EXPLAIN` |
 | PostgreSQL, MySQL, MariaDB, SQLite at **Published queries** | Published queries alone | Published queries alone | Not listed, unknown by name |
@@ -91,7 +95,7 @@ and never widened by a program.
 | Published query | One publication on one connection. Its values are typed, and a pin to another publication is refused |
 | Proposals | PostgreSQL, MySQL, MariaDB or SQLite at Read, writable, on Local, Dev or Staging. The tables, operations, rows and time granted |
 | Redis keys | One database and the prefixes chosen. Values only at **Names and values** |
-| Standalone profile | The administrator's, for the users it names. No proposals and no Redis |
+| Standalone profile | The administrator's, for the users it names, by uid on Linux and macOS and by SID on Windows. No proposals and no Redis |
 
 ### Calls and their record
 
@@ -100,7 +104,7 @@ and never widened by a program.
 | Proposals | Where granted | `not_in_standalone` | None |
 | `--reference`, `--investigation` | `schemas`, `tables`, `describe`, `search`, `query`, `queries`, `run` | `not_in_standalone` | None |
 | Replay | The person's, in the app. A run's values only where they let them be kept | None | None |
-| Record of a call | The app's log. An entry that cannot be written does not hold the answer back | An audit log for each profile and user. Required by default, and then no entry means no answer | The app's log |
+| Record of a call | The app's log. An entry that cannot be written does not hold the answer back | An audit log for each profile and user (uid or SID). Required by default, and then no entry means no answer | The app's log |
 
 A standalone refusal that comes before a database is chosen is not in the
 audit log. The app's log never has a published query's SQL, a proposal's
@@ -109,13 +113,23 @@ proof that a call was not made.
 
 ### Places
 
-| | Place |
-|---|---|
-| Standalone profiles (Linux) | `/etc/tabletist/standalone/profiles/<name>.toml` |
-| Standalone secrets and CA files | `/etc/tabletist/standalone/secrets/`, `/etc/tabletist/standalone/ca/` |
-| Administrator's policy (Linux) | `/etc/tabletist/managed.toml` |
-| Standalone audit log | `/var/lib/tabletist/standalone/audit/<profile>/<uid>/audit.sqlite3` |
-| The app's files | `docs/src/content/docs/files-and-command-line.md` |
+"Provision a profile" in
+`docs/src/content/docs/standalone-command-line.md` is what an administrator
+goes by. `crates/tabletist-runtime/src/standalone/place.rs` compiles them in,
+and no variable, flag or file moves them. The reasons are in
+`2026-12-25-standalone-cross-platform-design.md`. What a maintainer has to
+keep in mind is where the systems differ:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Root | `/etc/tabletist/standalone` | `/Library/Application Support/Tabletist/Standalone` | `ProgramData\Tabletist\Standalone` on the drive Windows says it is on, never read from a variable |
+| Policy | The app's file, `/etc/tabletist/managed.toml`. Optional | The app's file, `managed.toml` in the folder above the root. Optional | `managed.toml` in the root, for standalone alone. **Required**: without it every connection is forbidden |
+| Audit log | `/var/lib/tabletist/standalone/audit/<profile>/<uid>` | `audit/<profile>/<uid>` in the root | `audit\<profile>\<SID>` in the root |
+| Who is served | `allowed_uids`, never root | `allowed_uids`, never root or a member of `admin` | `allowed_sids`, never an administrator, elevated or not |
+
+A profile names one system's users. `allowed_sids` is refused on Linux and
+macOS, and `allowed_uids` on Windows. The app's own files are in
+`docs/src/content/docs/files-and-command-line.md`.
 
 ### Negotiation
 
@@ -156,7 +170,10 @@ neither a reference nor a replay.
 | Proposals | `crates/tabletist-core/src/backend/proposals.rs`; `crates/tabletist-db/src/proposal.rs` | `crates/tabletist-core/src/backend/proposals/tests.rs`; `crates/tabletist-db/tests/proposals.rs`; `src/ui/proposals_live_tests.rs` |
 | A lost answer | `unanswered` in `crates/tabletist-cli/src/front.rs` | `crates/tabletist-core/src/cli.rs`; `tests/cli.rs`; `tests/skill.rs` |
 | Replay | `crates/tabletist-core/src/backend/agents/replay.rs`, `seal.rs` | `crates/tabletist-core/src/backend/agents/replay/tests.rs`; `crates/tabletist-access/tests/replay.rs` |
-| Standalone profiles, policy and audit | `crates/tabletist-runtime/src/` | its own; `crates/tabletist-runtime/tests/profiles.rs`; `crates/tabletist-cli/tests/standalone/`, run by both packages |
+| Standalone places | `crates/tabletist-runtime/src/standalone/place.rs` | the native suites below |
+| Standalone trust and identity | `crates/tabletist-runtime/src/standalone/`: `trust.rs`, `trust/`, `acl.rs`, `sid.rs`, `user.rs` | Rules on every system: `acl/tests.rs`. Reading the system: `tests.rs`, `tests/macos.rs`, `tests/windows.rs` there |
+| Standalone profiles, policy and audit | `crates/tabletist-runtime/src/standalone/`: `profile.rs`, `effective.rs`, `audit.rs`, `audit/` | `tests.rs` there; `crates/tabletist-runtime/tests/profiles.rs` (Linux) |
+| Standalone as installed | both programs | Linux: `crates/tabletist-cli/tests/standalone/scenarios.rs`, `servers.rs`. macOS: `native.rs` there. Windows: `native_windows.rs` there |
 | MCP | `crates/tabletist-mcp/` | `crates/tabletist-mcp/tests/`; `crates/tabletist-core/tests/legacy_mcp.rs` |
 
 Options are in `tabletist --help` and
@@ -187,6 +204,17 @@ Options are in `tabletist --help` and
   `unanswered` with the branches that are tested.
 - BigQuery has no live test here, and no replay test runs on Files or
   BigQuery.
+- The Linux scenarios do not run on macOS or Windows. The native suites
+  hold a set of their own. They check `mcp` and `proposal` as app-only
+  commands with a profile that serves, and not `keys`, `propose`, tracked
+  reads or that the audit log is unchanged.
+- On macOS and Windows standalone is tested on SQLite. Its PostgreSQL, MySQL
+  and MariaDB tests run on Linux alone.
+- Ctrl+C in standalone mode on Windows has no native test.
+- On Linux ARM64 the release archive is installed and run. The scenarios run
+  on x86_64.
+- The Windows app reads no administrator's policy. The policy file for
+  standalone mode has no effect on the app.
 - Server, Redis and standalone tests skip, and pass, where the host lacks
   what they need. A report names what ran and what skipped.
 

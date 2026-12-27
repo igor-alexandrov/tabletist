@@ -69,11 +69,16 @@ Additional checks and fixtures:
 
 - **Databases and SSH.** `.github/integration.sh build`, then its
   `postgres`, `mysql`, `mariadb`, `proposals`, `ssh` and `ssh-agent`
-  suites, on a developer's computer or in CI. Each runs against isolated, disposable
-  database and SSH fixtures, never a server in use. `RUNNER_TEMP` names an
-  empty folder for the script. `.github/workflows/ci.yml` has the services
-  and the variables each suite reads.
-- **macOS and Windows.** CI's `test` job.
+  suites, on a developer's computer or in CI. Each runs against isolated,
+  disposable database and SSH fixtures, never a server in use.
+  `RUNNER_TEMP` names an empty folder for the script.
+  `.github/workflows/ci.yml` has the services and the variables each suite
+  reads.
+- **macOS and Windows.** CI's `test` job for the workspace.
+- **Standalone on macOS and Windows.** CI alone, by the `standalone-macos` and
+  `standalone-windows` jobs. They lay out the real root and make users, so
+  their scripts refuse any machine but a disposable runner. Do not set
+  their variables to get past that on a computer in use.
 - **By hand, on a disposable database.** Run `propose` and press Ctrl+C.
   Open the list with **Show the changes programs proposed**, and check what
   is there. The interrupt may have come before Tabletist took the proposal,
@@ -82,20 +87,39 @@ Additional checks and fixtures:
   - classic: the **Proposals** view of the Agents tab;
   - Omarchy: `:proposals`, or `p` in the Agents tab.
 
+### After the rebase onto #506
+
+This is still Stage A, and does not open Stage B.
+
+- [ ] Stage A's standalone checks pass again on Linux.
+
 ## Stage B
 
-Starts from `main` with #506 and then #510 merged. Read what was merged
-first. What follows are the questions to answer. The answers and names come
+Starts only when both #506 and #510 are merged, from a `main` that has both.
+Until then none of it is begun. Read what was merged first. What follows are the questions to answer. The answers and names come
 from the merged code and its designs, not from here.
 
-### After #506
+### Standalone on each system (#506)
 
-- [ ] Run Stage A's standalone checks again, on every system it serves.
-- [ ] The Redis and app-only refusals are the same on each system, and leave
-  no audit entry.
-- [ ] Correct §4's systems and places to what was merged.
+Standalone runs on Linux, macOS and Windows. `standalone/place.rs` in
+`crates/tabletist-runtime/src` has its places,
+`docs/src/content/docs/standalone-command-line.md` is what an administrator
+follows, and `docs/superpowers/specs/2026-12-25-standalone-cross-platform-design.md`
+has the reasons. §4 says where the systems differ.
 
-### After #510
+- [ ] The native jobs pass on the commit under review: `standalone-macos` on Apple
+  silicon and Intel, `standalone-windows` on x64 and ARM64.
+- [ ] Redis and app-only refusals are the same on each system. The native
+  suites cover `mcp` and `proposal` (§6). Add batch 3's other commands, and
+  that the audit log stays as it was, to the native fixtures in `native.rs`
+  and `native_windows.rs`.
+- [ ] The policy that Windows requires is held by
+  `the_administrators_policy_must_be_there_and_is_kept`, and what it does not
+  govern, the Windows app, is said on the website.
+- [ ] A profile with the other system's users is refused. `allowed_sids` on
+  Linux and macOS, `allowed_uids` on Windows.
+
+### The background service (#510)
 
 **Shutdown authority.** Who may stop the service, and what a stop ends.
 
@@ -158,8 +182,10 @@ from the merged code and its designs, not from here.
 ### Native runs
 
 - [ ] Run the merged tests on each system and processor that a release is
-  built for, on that processor. ARM64 is run natively on Linux, macOS and
-  Windows, where a cross-compiled build proves only that it compiles.
+  built for, on that processor. A cross-compiled build proves only that it
+  compiles. For standalone, `ci.yml` runs ARM64 natively on macOS and
+  Windows, and `packaging.yml` installs and runs the archive on Linux ARM64
+  where packaging paths changed.
 - [ ] Name every system and processor that was not run. A skipped test is
   not a run.
 
