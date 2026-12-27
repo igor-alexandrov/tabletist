@@ -969,7 +969,12 @@ fn shells_run_it_with_input_and_get_its_exit_code() {
 #[test]
 fn neither_mode_falls_back_to_the_other() {
     let world = world!();
-    for ask in [&["mcp"][..], &["proposal", "pr_1"]] {
+    for ask in [
+        &["mcp"][..],
+        &["proposal", "pr_1"],
+        &["serve"],
+        &["service", "start"],
+    ] {
         let output = world.run("bookshop", ask);
         assert!(is(&refused(&output), (Some(2), "not_in_standalone")));
     }
