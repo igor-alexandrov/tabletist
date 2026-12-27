@@ -21713,6 +21713,276 @@ masked = ["orders.email"]
         }
     }
 
+    /// Rows per page: which loads take a new size, and what Next and
+    /// Previous move by. No frame is drawn.
+    mod page_size_tests {
+        use crate::app::App;
+        use crate::backend::{Command, Event};
+        use crate::model::{Action, ConnTabId, ObjectTab, SessionStatus, TabId, TreeNode};
+        use crate::settings::Settings;
+        use crate::testing::{answer_rows, connect_fake_as, last_sent, page};
+        use tabletist_db::{Access, Error, ObjectKind, ObjectRef};
+
+        /// An app on the fixture's read-only connection. The folder of its
+        /// files goes with the guard, so a test keeps it.
+        fn connected() -> (App, tempfile::TempDir, ConnTabId) {
+            let (mut app, dir) = crate::testing::app();
+            app.look = crate::theme::Look::standard();
+            let tab = connect_fake_as(&mut app, true);
+            assert_eq!(app.active_tab_id(), tab);
+            assert_eq!(app.workspace(tab).unwrap().access, Access::ReadOnly);
+            (app, dir, tab)
+        }
+
+        /// Opens the table `name` with the actions a click on its row in
+        /// the sidebar sends: a preview, not pinned, in front, its
+        /// structure and first page asked for together.
+        fn open_table(app: &mut App, tab: ConnTabId, name: &str) -> TabId {
+            let object = ObjectRef::new("main", name);
+            let kind = ObjectKind::Table;
+            app.apply(Action::SetTreeCursor {
+                tab,
+                node: TreeNode::Object(object.clone(), kind),
+            });
+            app.apply(Action::OpenObject {
+                tab,
+                object: object.clone(),
+                kind,
+                pin: false,
+            });
+            let workspace = app.workspace(tab).unwrap();
+            let opened = workspace.active_object_tab().unwrap();
+            assert_eq!(workspace.active_tab, Some(opened.id));
+            assert_eq!(opened.object, object);
+            assert!(!opened.pinned, "a click opens a preview");
+            let Command::Open {
+                session,
+                rows,
+                object: asked,
+                ..
+            } = last_sent(app)
+            else {
+                panic!("expected Open, got {:?}", last_sent(app));
+            };
+            assert_eq!(*session, workspace.session);
+            assert_eq!(Some(*rows), opened.rows.pending);
+            assert_eq!(*asked, object);
+            opened.id
+        }
+
+        fn active(app: &App, tab: ConnTabId) -> &ObjectTab {
+            app.workspace(tab).unwrap().active_object_tab().unwrap()
+        }
+
+        /// How many pages were asked for, alone or as a table opened.
+        fn fetches(app: &App) -> usize {
+            app.backend
+                .sent
+                .iter()
+                .filter(|c| matches!(c, Command::FetchRows { .. } | Command::Open { .. }))
+                .count()
+        }
+
+        /// The page asked for last: its offset and its limit.
+        fn last_fetch(app: &App) -> (u64, u32) {
+            app.backend
+                .sent
+                .iter()
+                .rev()
+                .find_map(|command| match command {
+                    Command::FetchRows { query, .. } | Command::Open { query, .. } => {
+                        Some((query.offset, query.limit))
+                    }
+                    _ => None,
+                })
+                .expect("a FetchRows or an Open was sent")
+        }
+
+        /// The app's settings with Rows per page at `size`.
+        fn page_size_set(app: &mut App, size: u32) {
+            let settings = Settings {
+                page_size: size,
+                ..app.settings.clone()
+            };
+            app.apply_settings(settings);
+        }
+
+        /// Cancels what `tab`'s object is fetching and answers each request
+        /// as the backend answers a cancelled one.
+        fn cancel_fetches(app: &mut App, tab: ConnTabId) {
+            let session = app.workspace(tab).unwrap().session;
+            let object = active(app, tab);
+            let (rows, structure) = (object.rows.pending, object.structure.pending);
+            assert!(rows.or(structure).is_some(), "nothing is being fetched");
+            app.apply(Action::CancelQuery(tab));
+            if let Some(request) = rows {
+                app.apply(Action::Backend(Event::Rows {
+                    session,
+                    request,
+                    result: Err(Error::Cancelled),
+                }));
+            }
+            if let Some(request) = structure {
+                app.apply(Action::Backend(Event::Structure {
+                    session,
+                    request,
+                    result: Err(Error::Cancelled),
+                }));
+            }
+        }
+
+        #[test]
+        fn a_new_page_size_lands_on_the_next_load_and_not_on_the_page_shown() {
+            let size = Settings::DEFAULT_PAGE_SIZE;
+            let (mut app, _dir, tab) = connected();
+            let object_tab = open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (u64::from(size), size));
+            answer_rows(&mut app, page(3, true));
+            let before = fetches(&app);
+            page_size_set(&mut app, 500);
+            // Nothing is fetched, and the page stays where it is.
+            assert_eq!(fetches(&app), before);
+            assert!(active(&app, tab).page().is_some());
+            // Paging keeps the size the table loaded with.
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (2 * u64::from(size), size));
+            answer_rows(&mut app, page(3, true));
+            // A refresh is a load: from where it is, at the new size, which
+            // Next then moves by.
+            app.apply(Action::Refresh(tab));
+            assert_eq!(last_fetch(&app), (2 * u64::from(size), 500));
+            answer_rows(&mut app, page(3, true));
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (2 * u64::from(size) + 500, 500));
+        }
+
+        #[test]
+        fn a_page_still_on_its_way_is_left_to_land() {
+            let size = Settings::DEFAULT_PAGE_SIZE;
+            let (mut app, _dir, tab) = connected();
+            open_table(&mut app, tab, "users");
+            // Not answered: the first page is in flight at the old size.
+            let before = fetches(&app);
+            page_size_set(&mut app, 500);
+            assert_eq!(fetches(&app), before);
+            let object = active(&app, tab);
+            assert!(object.rows.pending.is_some());
+            assert_eq!(object.query.limit, size);
+        }
+
+        #[test]
+        fn a_table_opened_or_sorted_after_a_new_page_size_loads_at_it() {
+            let (mut app, _dir, tab) = connected();
+            open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            page_size_set(&mut app, 500);
+            let object_tab = open_table(&mut app, tab, "orders");
+            assert_eq!(last_fetch(&app), (0, 500));
+            answer_rows(&mut app, page(3, true));
+            page_size_set(&mut app, 100);
+            app.apply(Action::SortBy {
+                tab,
+                object_tab,
+                column: "id".into(),
+            });
+            assert_eq!(last_fetch(&app), (0, 100));
+        }
+
+        #[test]
+        fn previous_moves_by_the_size_the_table_pages_by() {
+            let size = Settings::DEFAULT_PAGE_SIZE;
+            let (mut app, _dir, tab) = connected();
+            let object_tab = open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            for _ in 0..3 {
+                app.apply(Action::NextPage { tab, object_tab });
+                answer_rows(&mut app, page(3, true));
+            }
+            assert_eq!(last_fetch(&app), (3 * u64::from(size), size));
+            page_size_set(&mut app, 100);
+            app.apply(Action::PrevPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (2 * u64::from(size), size));
+        }
+
+        #[test]
+        fn previous_near_the_start_fetches_only_the_rows_before_the_page() {
+            let size = Settings::DEFAULT_PAGE_SIZE;
+            let (mut app, _dir, tab) = connected();
+            let object_tab = open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (u64::from(size), size));
+            answer_rows(&mut app, page(3, true));
+            // The size grows and the table is refreshed: the page on screen
+            // starts a page of the old size from the start.
+            page_size_set(&mut app, 5 * size);
+            app.apply(Action::Refresh(tab));
+            assert_eq!(last_fetch(&app), (u64::from(size), 5 * size));
+            answer_rows(&mut app, page(3, true));
+            app.apply(Action::PrevPage { tab, object_tab });
+            // Only a page of the old size is before it. A whole page from
+            // the start would show its first rows a second time.
+            assert_eq!(last_fetch(&app), (0, size));
+            answer_rows(&mut app, page(3, true));
+            // Next moves by the short page, back to where the user was, and
+            // the page fetched there has the table's size again.
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(last_fetch(&app), (u64::from(size), 5 * size));
+        }
+
+        #[test]
+        fn a_refresh_at_a_new_page_size_leaves_no_page_of_the_old_size_to_move_from() {
+            let (mut app, _dir, tab) = connected();
+            let object_tab = open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            // The size changes while the session is down: the page keeps
+            // its own.
+            app.workspace_mut(tab).unwrap().status =
+                SessionStatus::Disconnected(Error::query("gone"));
+            page_size_set(&mut app, 500);
+            app.workspace_mut(tab).unwrap().status = SessionStatus::Connected;
+            app.apply(Action::Refresh(tab));
+            assert_eq!(last_fetch(&app), (0, 500));
+            // A refresh keeps the page it fetches again, but not one of
+            // another size: a cancel would bring it back under a limit it
+            // was not fetched with.
+            assert!(active(&app, tab).page().is_none());
+            cancel_fetches(&mut app, tab);
+            // Nothing is on screen for Next to move past by the new size.
+            let before = fetches(&app);
+            assert_eq!(app.workspace(tab).unwrap().active_tab, Some(object_tab));
+            app.apply(Action::NextPage { tab, object_tab });
+            assert_eq!(fetches(&app), before, "{:?}", last_fetch(&app));
+        }
+
+        #[test]
+        fn the_same_settings_fetch_nothing() {
+            let (mut app, _dir, tab) = connected();
+            open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            let before = fetches(&app);
+            let settings = app.settings.clone();
+            app.apply_settings(settings);
+            assert_eq!(fetches(&app), before);
+        }
+
+        #[test]
+        fn an_option_that_is_not_the_page_size_fetches_no_page_again() {
+            let (mut app, _dir, tab) = connected();
+            open_table(&mut app, tab, "users");
+            answer_rows(&mut app, page(3, true));
+            let before = fetches(&app);
+            let settings = Settings {
+                group_digits: Some(true),
+                ..app.settings.clone()
+            };
+            app.apply_settings(settings);
+            assert_eq!(fetches(&app), before);
+        }
+    }
+
     /// SSH connections: host keys and secrets.
     mod ssh {
         use super::*;
