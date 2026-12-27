@@ -43,7 +43,7 @@ keys = (readers + ["test"]).to_h do |job|
   abort "Missing Rust cache in #{job}" unless cache
   commands = steps.filter_map { |s| s["run"] }
   commands = File.readlines(File.join(__dir__, "integration.sh")) if job == "integration-build"
-  unless commands.any? { |line| line.match?(%r{cargo test .*--config \.github/linux-tests\.toml}) }
+  unless commands.any? { |line| line.match?(%r{cargo test .*--config \.github/ci-tests\.toml}) }
     abort "#{job} must use the shared Linux test profile"
   end
   [job, cache.fetch("with").fetch("shared-key")]
@@ -52,4 +52,20 @@ key = keys.fetch("standalone")
 abort "Integration caches differ" unless key == keys.fetch("integration-build")
 unless keys.fetch("test") == "${{ runner.os == 'Linux' && '#{key}' || 'test' }}"
   abort "Linux tests must populate the shared integration cache"
+end
+
+# A keyring rerun with the default profile rebuilds dependencies inside its
+# two-minute timeout. Keep the native workload on the runtime profile too.
+profile = "--config .github/ci-tests.toml"
+workspace = jobs.fetch("test").fetch("steps").filter_map { |s| s["run"] }
+tests = workspace.find { |cmd| cmd.start_with?("cargo test --locked --workspace --all-targets") }
+keyring = workspace.find { |cmd| cmd.include?("native_store_round_trip") }
+abort "macOS workspace profile missing" unless tests&.include?("runner.os != 'Windows' && '#{profile}'")
+abort "macOS keyring profile differs" unless keyring&.include?("runner.os == 'macOS' && '#{profile}'")
+native = jobs.fetch("standalone-macos").fetch("steps").filter_map { |s| s["run"] }
+native << File.read(File.join(__dir__, "../packaging/ci/standalone-macos.sh"))
+%w[tabletist-runtime standalone_native].each do |suite|
+  unless native.any? { |cmd| cmd.lines.any? { |line| line.include?("cargo test --locked #{profile}") && line.include?(suite) } }
+    abort "Missing macOS test profile for #{suite}"
+  end
 end

@@ -69,4 +69,4 @@ sudo -n touch "$top/.disposable-ci-runner"
 
 export TABLETIST_NATIVE_WORKLOAD="$user" TABLETIST_NATIVE_DIR="$dir"
 export TABLETIST_STANDALONE_REQUIRED=1
-cargo test --locked -p tabletist -p tabletist-cli --test standalone_native --no-fail-fast
+cargo test --locked --config .github/ci-tests.toml -p tabletist -p tabletist-cli --test standalone_native --no-fail-fast
