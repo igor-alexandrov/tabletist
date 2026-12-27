@@ -15,8 +15,8 @@ use std::sync::{Mutex, OnceLock};
 
 use super::{
     BINDINGS, Binding, Bound, Chord, Command, Fixed, Keymap, Kind, Layout, Mode, ONE_LETTER, Owner,
-    Press, Row, Scope, Spelled, Stroke, VIM_INSERT, When, clash, defaults, entries, fixed,
-    reserved_by, same, spell, takes,
+    Press, Row, Scope, Spelled, Stroke, VIM_INSERT, When, clash, default_lines, defaults, entries,
+    fixed, reserved_by, same, spell, takes,
 };
 
 /// A spelling made while the app runs, kept for as long as it runs: the
@@ -235,15 +235,12 @@ pub fn refuse_key(layout: Layout, row: Row, spelled: &Spelled) -> Option<Why> {
                 .iter()
                 .filter_map(|keys| spell(keys).ok())
                 .any(|vim| same(layout, &vim, spelled));
-            let typed_in = BINDINGS
-                .iter()
-                .filter(|binding| Row::of(binding) == row)
-                .any(|binding| {
-                    binding.scopes.iter().any(|scope| {
-                        *scope != Scope::Prompt
-                            && binding.mode(*scope, layout, spelled).overlaps(Mode::Insert)
-                    })
-                });
+            let typed_in = default_lines(row).any(|binding| {
+                binding.scopes.iter().any(|scope| {
+                    *scope != Scope::Prompt
+                        && binding.mode(*scope, layout, spelled).overlaps(Mode::Insert)
+                })
+            });
             if vims && typed_in {
                 return Some(Why::Vim);
             }
