@@ -479,7 +479,7 @@ fn a_profile_out_of_its_schema_is_refused_whole() {
         ),
         (
             good.replace("engine = \"sqlite\"", "engine = \"redis\""),
-            "Redis",
+            "Redis is not supported in standalone profiles",
         ),
         (
             good.replace("path = \"/srv/shop/shop.db\"", "path = \"shop.db\""),
