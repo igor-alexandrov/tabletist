@@ -2,6 +2,11 @@
 
 Status: research, nothing decided. Written 2026-10-30.
 
+Kept as it was written. The decisions, the spike's replacement, and how a
+statement is sent, stopped and tested now are in
+`2026-10-31-clickhouse-read-only-engine-design.md`, under "Current state",
+which holds where the two differ.
+
 What it would take for Tabletist to open a ClickHouse database, which way
 to talk to it, and where its model differs from the three engines we have.
 

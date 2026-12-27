@@ -8,6 +8,94 @@ It builds on the research and the HTTP spike of pull request 246:
 `2026-10-30-clickhouse-connection-research.md` and
 `crates/tabletist-db/src/clickhouse.rs`.
 
+## Current state (2026-12-26)
+
+Only the transport is built. It is a hidden module that tests reach: no
+`Driver` or `Dialect` names ClickHouse, and the app, the command line,
+standalone mode and MCP cannot open one. The rest of this file is the
+design as written on 2026-10-31. Where it, the research or the transport
+plan differs from this section, this section holds.
+
+### Phases
+
+The work is now Phase 5.2 of the program access series. "Phase 1" to
+"phase 5" elsewhere in these files are the numbers of 2026-10-31.
+
+| Now | What | Then |
+| --- | --- | --- |
+| 5.2.1 | The transport (built) | 1 |
+| 5.2.2 | Registration (`Driver`, `Dialect`) and connections | 2, 3 |
+| 5.2.3 | The catalog | 2, 3 |
+| 5.2.4 | SQL and grids | 2, 3 |
+| 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
+| 5.2.6 | Standalone mode | none |
+
+MCP is deprecated and gains nothing here: what "Agents (MCP)" says of
+checks, limits and refusals is for `tabletist-access`. The website's pages
+come with what they describe, and name no phase and no pull request.
+
+### Sending and stopping a statement
+
+- **Sent once.** A kept connection seen closed before anything is written
+  is dropped for a new one. After that nothing is sent again: a failed
+  write or flush, a close with no answer or a cut answer is
+  `ConnectionLost`, which does not say whether the statement ran. This
+  replaces "replaced once" below and the plan's `RETRY_WINDOW`.
+- **Stopped before the next.** A statement dropped mid-run, or whose
+  connection is lost, keeps the session's turn while `KILL QUERY ... SYNC`
+  for its `query_id` runs. It counts as stopped when the kill's last row is
+  whole, names that `query_id` and says `finished`. An answer without a row
+  (25.8 sends no byte at all) is confirmed by a count of that `query_id` in
+  `system.processes`, and only `0` is taken.
+- **Else refused.** With no such proof within 5 seconds, kill and count
+  together, the `query_id` stays: the next statement tries to stop it
+  again, and fails rather than run beside it.
+- **Bounds.** 64 KiB for an answer's head (any `1xx` before it counted)
+  and for each answer to a kill or its count. 64 MiB for one row as sent,
+  its newline included. A chunked body has a guard, not an exact line
+  size: when its framing is incomplete and makes no progress with more
+  than 64 KiB held, reading stops. Past any of these, the answer is a lost
+  connection.
+
+### Known limits
+
+- Stopping is best effort and undoes nothing a statement did.
+- A statement the server registers only after the kill and the count found
+  nothing is not seen by them. `cancel_http_readonly_queries_on_client_close`,
+  sent with every statement, is what cancels it.
+- The kill and the count see what `system.processes` shows the session's
+  user on the server that answers. A refused read leaves the statement
+  unconfirmed. A row hidden without an error (a row policy), or a balancer
+  that sends the kill to another replica, would count as `0`. Only the
+  compose server's user, on one server, was tested. So 5.2.2 has to
+  require, before it opens a connection for anyone, that a statement, its
+  kill and its count reach the same server, and that the user sees its own
+  statements in `system.processes`.
+- The row bound is not a page's: many long rows in one page have no bound
+  together.
+- At trace, `ureq_proto` logs every byte sent and read, the password among
+  them. The app turns those lines off, and where a `RUST_LOG` lets one
+  through it is written without its contents. Any other program that uses
+  the module must do the same.
+- What the plan's last section left for "phase 2" is still open, but for
+  what is said here.
+
+### Before anything can open a connection
+
+The transport authorizes nothing: it sends the SQL it is given under
+`readonly=2`, which still runs `INSERT INTO FUNCTION`, `BACKUP` and `KILL`
+(the probe table below). 5.2.4 needs the editor's allowlist, and 5.2.5 and
+5.2.6 the checks and the policy of `tabletist-access`, before any of them
+takes a statement from anyone.
+
+### Tests
+
+CI runs the library's and the server's ClickHouse tests against the
+compose server (25.8), over HTTP, HTTPS and an SSH tunnel, in the
+integration job's ClickHouse step. It fails if a URL is missing. This
+replaces what these files say of ClickHouse not being in CI. The Bookshop
+fixture and the `agent` and `ddl` suites are not part of it yet.
+
 ## Decisions taken with the user
 
 Asked and answered on 2026-10-31.

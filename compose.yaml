@@ -6,7 +6,7 @@
 #   TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 \
 #     cargo test --workspace
 #
-# ClickHouse (not in CI until it is an engine), with SSH for its tunnel test:
+# ClickHouse (not an engine yet; CI's ClickHouse step runs these), with SSH for its tunnel test:
 #   docker compose up -d --build --wait clickhouse ssh
 #   TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@localhost:58123/tabletist \
 #   TABLETIST_TEST_CLICKHOUSE_HTTPS_URL=https://tabletist:tabletist@localhost:58443/tabletist \

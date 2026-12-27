@@ -1,5 +1,7 @@
 # ClickHouse, phase 1: the transport. Implementation Plan
 
+> **Done, and superseded in part (2026-12-26).** This is now Phase 5.2.1. The code below is as it was planned, not as it is: do not run these steps again or copy from them. A statement is no longer sent again. The session checks that a dropped statement stopped before starting the next one. Answers are bounded, and CI runs the server tests. See "Current state" in the spec.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the ClickHouse spike's ureq transport with the one the design calls for: a tokio `TcpStream`, tokio-rustls with `tls::client_config`, HTTP/1.1 by ureq-proto, the `prefer` probe, a pool of two connections and `KILL QUERY`, tested against the compose server over plain HTTP, every TLS mode and an SSH tunnel.
@@ -1629,6 +1631,11 @@ Say in the pull request which platform ran the server tests (they are not in CI 
 ---
 
 ## Done, and what phase 2 takes from it
+
+Superseded since: the resend and its `RETRY_WINDOW` are gone, the stop is
+confirmed by a count where the kill gives no row, and CI starts the
+compose server. The spec's "Current state" has what holds now. The list of
+what is left for phase 2 stands, for phases 5.2.2 to 5.2.4.
 
 Executed on 2026-11-09 (macOS; the server tests against ClickHouse 25.8 in
 compose): `9d5c5bdd`, `35e265b2`, `f544e666`, `8d573055`, `1cdbdac7`. Two
