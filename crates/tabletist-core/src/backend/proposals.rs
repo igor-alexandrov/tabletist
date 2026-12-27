@@ -156,6 +156,8 @@ struct Kept {
 
 #[derive(Default)]
 struct State {
+    #[cfg(any(test, feature = "testing"))]
+    expiry_now: Option<Instant>,
     store: Store<Held>,
     kept: HashMap<ProposalId, Kept>,
     /// Each connection's grant as last served.
@@ -455,6 +457,12 @@ impl Actor {
         }
     }
 
+    /// Leave the regular ticker and its notifications running on the runtime.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn pin_expiry(&self, now: Instant) {
+        lock(&self.shared.state).expiry_now = Some(now);
+    }
+
     /// Ends each proposal whose time ran out, and forgets those told long
     /// enough.
     pub fn tick(&self) {
@@ -465,6 +473,8 @@ impl Actor {
     fn tick_at(&self, now: Instant) {
         let (expired, forgotten) = {
             let mut state = lock(&self.shared.state);
+            #[cfg(any(test, feature = "testing"))]
+            let now = state.expiry_now.unwrap_or(now);
             let expired = state.store.tick(now);
             let State { store, kept, .. } = &mut *state;
             let before = kept.len();

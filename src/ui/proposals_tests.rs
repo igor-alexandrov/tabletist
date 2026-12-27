@@ -403,14 +403,22 @@ fn approve_waits_for_the_box_and_a_moment_after_it() {
         let at = approve_rect(&mut harness).center();
         click_at(&mut harness, at);
         assert_eq!(approvals(&harness), 0, "{name}: not ticked");
-        click_box(&mut harness);
+        let checked = Instant::now();
+        crate::proposals::review::at_time(checked, || click_box(&mut harness));
         assert!(ticked(&harness, tab), "{name}");
-        let at = approve_rect(&mut harness).center();
-        click_at(&mut harness, at);
-        assert_eq!(approvals(&harness), 0, "{name}: ticked a moment ago");
-        wait_a_moment(&mut harness, tab);
-        let at = approve_rect(&mut harness).center();
-        click_at(&mut harness, at);
+        let armed = checked + Duration::from_secs(1);
+        for early in [checked, armed - Duration::from_millis(1)] {
+            crate::proposals::review::at_time(early, || {
+                let at = approve_rect(&mut harness).center();
+                click_at(&mut harness, at);
+                assert_eq!(approvals(&harness), 0, "{name}: too early");
+            });
+        }
+        let at = crate::proposals::review::at_time(armed, || {
+            let at = approve_rect(&mut harness).center();
+            click_at(&mut harness, at);
+            at
+        });
         assert_eq!(approvals(&harness), 1, "{name}");
         let approved = harness
             .app

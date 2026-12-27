@@ -5,7 +5,12 @@ require "yaml"
 jobs = YAML.safe_load_file(File.join(__dir__, "workflows/ci.yml")).fetch("jobs")
 platforms = jobs.dig("test", "strategy", "matrix", "os")
 abort "Missing platform tests" unless platforms.sort == %w[macos-latest ubuntu-latest windows-latest]
-abort "Expected six CI jobs" unless jobs.keys.sort == %w[integration-build quality standalone test]
+mac = jobs.dig("standalone-macos", "strategy", "matrix", "os")
+windows = jobs.dig("standalone-windows", "strategy", "matrix", "os")
+abort "Missing native macOS tests" unless mac.sort == %w[macos-15-intel macos-latest]
+abort "Missing native Windows tests" unless windows.sort == %w[windows-11-arm windows-latest]
+expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows test]
+abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|

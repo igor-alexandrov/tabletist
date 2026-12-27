@@ -4,12 +4,39 @@
 //! value and no SQL; a [`Review`] holds what the person checks, and the app
 //! drops it once the proposal ends. `Debug` prints counts only.
 
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use tabletist_access::proposals::{Outcome, ProposalId, Status};
 use tabletist_db::{ObjectRef, Value};
 
 use super::Operation;
+
+/// The monotonic clock shared by the review and the action it asks for.
+pub fn now() -> Instant {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(now) = REVIEW_TIME.get() {
+        return now;
+    }
+    Instant::now()
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static REVIEW_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run UI frames at a fixed time on this test's thread.
+#[cfg(any(test, feature = "testing"))]
+pub fn at_time<T>(now: Instant, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REVIEW_TIME.set(self.0);
+        }
+    }
+    let _restore = Restore(REVIEW_TIME.replace(Some(now)));
+    run()
+}
 
 /// What a program said it is, never checked: shown as claimed.
 #[derive(Clone, PartialEq, Eq)]

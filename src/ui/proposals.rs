@@ -12,7 +12,7 @@
 //! and no key of the keymap approves.
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use egui::{Color32, Galley, Rect, Sense, pos2, vec2};
 use tabletist_access::proposals::{Outcome, ProposalId, Status};
@@ -1119,14 +1119,14 @@ fn footer_view(
     };
     let id = &card.id;
     let digest = &card.digest;
-    let now = Instant::now();
+    let now = crate::proposals::review::now();
     let ticked = state
         .checked
         .as_ref()
         .is_some_and(|(checked, shown)| checked == id && shown == digest);
     let armed = state.armed(id, digest, now);
     if ticked && !armed {
-        let since = state.changed.unwrap_or(Instant::now());
+        let since = state.changed.unwrap_or(now);
         let left = APPROVE_ARMS_AFTER.saturating_sub(now.saturating_duration_since(since));
         ui.ctx().request_repaint_after(left);
     }
