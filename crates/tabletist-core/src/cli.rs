@@ -531,6 +531,62 @@ mod tests {
         }
     }
 
+    /// Tracked calls came before keys, and are a feature, not a revision.
+    /// An app of revision 4 that says it reads them is sent a tracked
+    /// statement whole, and still no key.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_of_revision_four_is_sent_tracked_sql_and_no_key() {
+        let query = Request::Query {
+            connection: "Bookshop · dev".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+            asked: tabletist_access::Asked::default(),
+        };
+        let key = Request::KeyTtl(wire::KeyTtlAsked {
+            connection: "Cache".into(),
+            key: tabletist_db::redis::bytes::KeyBytes::of(b"session:PRIVATE"),
+            timeout_ms: None,
+        });
+        let tracking = tabletist_cli::called::Tracking {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+        };
+        let whole = tracking.of(query.clone());
+        // The app hangs up once it has a request: what was sent is
+        // `transport`, never an answer.
+        for (request, tracking, sends, code) in [
+            (query, Some(tracking), Some(whole), "transport"),
+            (key, None, None, "app_too_old"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let features = [wire::TRACKED_CALLS];
+            let app = crate::endpoint::reach::testing::app_with_features(&at, 4, &features).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: tracking.is_some(),
+            };
+            let invocation = Invocation {
+                request,
+                format: Some(Format::Json),
+                endpoint: Some(at),
+                pins: Pins::default(),
+                compact: false,
+                tracking,
+            };
+            let outcome = asked(&asker, &invocation).await;
+            let (said, sent) = app.await.unwrap();
+            assert_eq!(said, Some(wire::REVISION));
+            let sent = sent.map(|line| serde_json::from_slice::<Request>(&line).unwrap());
+            assert_eq!(sent, sends);
+            assert!(
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == code),
+                "{outcome:?}"
+            );
+        }
+    }
+
     /// The app went away before it answered. A proposal may have been held
     /// by then, and its command says so; it does not where nothing was
     /// sent. What reads is told as ever.

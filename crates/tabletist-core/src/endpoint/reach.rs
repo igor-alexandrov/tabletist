@@ -270,14 +270,29 @@ pub(crate) mod testing {
 
     /// An app at the endpoint in `dir` that greets a command line as an
     /// app of `revision` does. It ends with the revision the command line
-    /// said in its reply, and whether it then sent a request.
+    /// said in its reply, and whether it then sent a request. It says no
+    /// feature, as an app from before there were any.
     #[cfg(unix)]
     pub(crate) async fn app_of_revision(
         dir: &Path,
         revision: u32,
     ) -> tokio::task::JoinHandle<(Option<u32>, bool)> {
-        // It says no feature, as an app from before there were any.
-        let features = Vec::new();
+        let app = app_with_features(dir, revision, &[]).await;
+        tokio::spawn(async move {
+            let (said, sent) = app.await.unwrap();
+            (said, sent.is_some())
+        })
+    }
+
+    /// [`app_of_revision`], of an app that says `features`. It ends with
+    /// the line the command line sent it, where it sent one.
+    #[cfg(unix)]
+    pub(crate) async fn app_with_features(
+        dir: &Path,
+        revision: u32,
+        features: &[&str],
+    ) -> tokio::task::JoinHandle<(Option<u32>, Option<Vec<u8>>)> {
+        let features = features.iter().map(|name| (*name).to_owned()).collect();
         use tokio::io::AsyncWriteExt;
         std::fs::create_dir_all(dir).unwrap();
         let key = endpoint::new_key();
@@ -312,7 +327,7 @@ pub(crate) mod testing {
                 endpoint::read_line(&mut stream, endpoint::MAX_LINE),
             )
             .await;
-            (said, matches!(sent, Ok(Ok(Some(_)))))
+            (said, sent.ok().and_then(Result::ok).flatten())
         })
     }
 }
