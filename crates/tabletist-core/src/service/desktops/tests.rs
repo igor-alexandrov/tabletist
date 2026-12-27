@@ -770,41 +770,41 @@ fn a_replaced_program_opens_no_window() {
 /// round has commands of its own, which are seen to run until the look is
 /// over, and which it ends: more would only use up the files that every test
 /// of this process shares.
+///
+/// A command is this program too, at [`a_command_beside_a_window`]: that it
+/// connects says it runs, and a byte ends it. Nothing waits for the end of a
+/// stream, which anything started meanwhile could put off.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_program_started_beside_a_window_has_none_of_its_link() {
-    use tokio::io::AsyncReadExt;
-    use tokio::net::unix::pipe::OpenOptions;
-    const ROUNDS: usize = 30;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const ROUNDS: usize = 60;
     const BESIDE: usize = 4;
     const WAIT: Duration = Duration::from_secs(20);
 
-    let dir = tempfile::tempdir().unwrap();
-    let [go, up] = ["go", "up"].map(|name| dir.path().join(name));
-    let made = {
-        let _alone = tabletist_db::starting::alone();
-        std::process::Command::new("mkfifo")
-            .args([&go, &up])
-            .status()
-    };
-    assert!(made.unwrap().success());
-    let mut started = OpenOptions::new().open_receiver(&up).unwrap();
-    // Held, so that `started` has no end between two commands.
-    let _up = OpenOptions::new().open_sender(&up).unwrap();
-    // Says that it runs, then waits for `go` to have no writer.
-    let script = r#"exec 3<"$1"; echo >"$2"; read -r line <&3; echo ended"#;
-    let words = ["sh", "-c", script, "sh"].map(str::to_owned);
-    let paths = [&go, &up].map(|path| path.to_str().unwrap().to_owned());
-    let words = Arc::new([&words[..], &paths[..]].concat());
+    // Not the system's own temporary folder, whose path on macOS takes most
+    // of the 104 bytes a socket's may have.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("beside");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let here = std::env::current_exe().unwrap();
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let words = Arc::new(vec![
+        here.to_str().unwrap().to_owned(),
+        format!("{module}::a_command_beside_a_window"),
+        format!("{BESIDE_AT}{}", socket.to_str().unwrap()),
+        "--exact".to_owned(),
+        "--ignored".to_owned(),
+    ]);
+    // What it is answered with once it was let go, and not otherwise.
+    let released = Err(crate::password_command::Failure::Status {
+        code: Some(RELEASED),
+        stderr: Some("released".into()),
+    });
 
     // This test's own program, which ends at a flag it does not know.
     let program = Program::here();
     for round in 0..ROUNDS {
-        let running = {
-            // A writer is let in only where there is a reader.
-            let _reader = OpenOptions::new().open_receiver(&go).unwrap();
-            OpenOptions::new().open_sender(&go).unwrap()
-        };
         // Dropped, it ends its commands, also where an assertion fails.
         let mut beside = tokio::task::JoinSet::new();
         let together = Arc::new(tokio::sync::Barrier::new(BESIDE + 1));
@@ -817,11 +817,14 @@ async fn a_program_started_beside_a_window_has_none_of_its_link() {
         }
         together.wait().await;
         let (mut window, mut link) = program.spawn().unwrap();
-        let mut lines = [0; BESIDE];
-        tokio::select! {
-            read = tokio::time::timeout(WAIT, started.read_exact(&mut lines)) => {
-                read.expect("a command did not run").unwrap();
+        let mut running = Vec::new();
+        let all_run = async {
+            while running.len() < BESIDE {
+                running.push(listener.accept().await.unwrap().0);
             }
+        };
+        tokio::select! {
+            run = tokio::time::timeout(WAIT, all_run) => run.expect("a command did not run"),
             ended = beside.join_next() => panic!("round {round}: a command ended: {ended:?}"),
         }
         let status = tokio::time::timeout(WAIT, window.wait()).await;
@@ -832,12 +835,38 @@ async fn a_program_started_beside_a_window_has_none_of_its_link() {
         assert!(matches!(ended, Ok(Ok(0))), "another program has the link");
         assert!(beside.try_join_next().is_none(), "a command ended early");
         // The next round begins with none of this one's left.
-        drop(running);
+        for command in &mut running {
+            command.write_all(b"!").await.unwrap();
+        }
         while let Some(ended) = tokio::time::timeout(WAIT, beside.join_next())
             .await
             .expect("a command did not end")
         {
-            assert_eq!(ended.unwrap().as_deref(), Ok("ended"), "round {round}");
+            assert_eq!(ended.unwrap(), released, "round {round}");
         }
     }
+}
+
+/// Before the socket's path, among the arguments of a command.
+#[cfg(unix)]
+const BESIDE_AT: &str = "beside-a-window:";
+
+/// How a command that was let go ends: as no test program does by itself.
+#[cfg(unix)]
+const RELEASED: i32 = 47;
+
+/// Not a test: what the test above runs as a password's command. It says
+/// that it runs and waits to be let go, or for that test to be gone.
+#[cfg(unix)]
+#[test]
+#[ignore = "run by a_program_started_beside_a_window_has_none_of_its_link"]
+fn a_command_beside_a_window() {
+    use std::io::{Read, Write};
+    let socket = std::env::args().find_map(|word| Some(word.strip_prefix(BESIDE_AT)?.to_owned()));
+    let Some(socket) = socket else { return };
+    let mut test = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    test.read_exact(&mut [0]).unwrap();
+    // Past the harness, whose own words are on stdout.
+    writeln!(std::io::stderr(), "released").unwrap();
+    std::process::exit(RELEASED);
 }
