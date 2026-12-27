@@ -270,6 +270,8 @@ pub struct Keyring {
     jobs: mpsc::Sender<Job>,
     /// Whether this is the OS keyring (not an in-memory store).
     native: bool,
+    /// What this handle and each job it queued keep alive.
+    held: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// An answer that will arrive from the keyring thread.
@@ -303,7 +305,22 @@ impl Keyring {
         if let Err(error) = spawned {
             log::error!("could not start the keyring thread: {error}");
         }
-        Self { jobs, native }
+        Self {
+            jobs,
+            native,
+            held: None,
+        }
+    }
+
+    /// This keyring by a handle that keeps `held` alive, as each job it
+    /// queues does until it is done: a wait that ended ([`TIMEOUT`]) does
+    /// not end the job, which may still write.
+    pub fn holding(&self, held: Arc<impl Send + Sync + 'static>) -> Self {
+        Self {
+            jobs: self.jobs.clone(),
+            native: self.native,
+            held: Some(held),
+        }
     }
 
     pub fn native() -> Self {
@@ -325,8 +342,11 @@ impl Keyring {
         work: impl FnOnce(&mut dyn SecretStore) -> Result<T, SecretError> + Send + 'static,
     ) -> Pending<T> {
         let (answer, pending) = tokio::sync::oneshot::channel();
+        let held = self.held.clone();
         let job: Job = Box::new(move |store| {
-            let _ = answer.send(work(store));
+            let done = work(store);
+            drop(held);
+            let _ = answer.send(done);
         });
         // A failed send drops the job; `wait` then reports Unavailable.
         let _ = self.jobs.send(job);
@@ -454,6 +474,41 @@ mod tests {
         // Waiting in the other order still sees the write.
         assert_eq!(read.wait().await, Ok(Some("first".into())));
         write.wait().await.unwrap();
+    }
+
+    /// A write nobody waits for any more is still to be done: what its
+    /// handle holds is let go once it is.
+    #[test]
+    fn a_job_keeps_what_its_handle_holds_until_it_is_done() {
+        struct Waits(mpsc::Receiver<()>, MemoryStore);
+        impl SecretStore for Waits {
+            fn read(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+                self.1.read(account)
+            }
+            fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+                self.0.recv().unwrap();
+                self.1.write(account, secret)
+            }
+            fn delete(&mut self, account: &str) -> Result<(), SecretError> {
+                self.1.delete(account)
+            }
+        }
+        let (answer, waits) = mpsc::channel();
+        let keyring = Keyring::start(Waits(waits, MemoryStore::default()));
+        let held = Arc::new(());
+        let holding = keyring.holding(Arc::clone(&held));
+        drop(holding.write_quietly("a", SecretString("late".into())));
+        drop(holding);
+        assert_eq!(Arc::strong_count(&held), 2);
+        answer.send(()).unwrap();
+        // One after it, by a handle that holds nothing.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let read = runtime.block_on(keyring.read("a").wait());
+        assert_eq!(read, Ok(Some("late".into())));
+        assert_eq!(Arc::strong_count(&held), 1);
     }
 
     #[test]

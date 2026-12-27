@@ -180,6 +180,9 @@ impl Service {
             sealer: Arc::clone(&sealer),
         };
         let desktops = Desktops::new(logged, gateway.clone());
+        // A look, or what it asked of the keyring, may outlive this service
+        // and still write: whoever has the reader's keyring owns the folder.
+        let reads = keyring.holding(Arc::clone(&owner));
         let mut service = Self {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             started_at: std::time::SystemTime::now()
@@ -188,7 +191,7 @@ impl Service {
             owner,
             gateway,
             keeper,
-            reader: Some(Reader::new(dirs.clone(), keyring, runtime)),
+            reader: Some(Reader::new(dirs.clone(), reads, runtime)),
             late: None,
             dirs,
             log: None,
@@ -392,7 +395,10 @@ impl Service {
         }
         self.desktops.finish().await;
         drop(self.log.take());
-        // The owner, last: the next service may start from here on.
+        // The owner, last: the next service may start from here on, or once
+        // a look that is late is done or this process ends. Not waited for.
+        drop(self.reader.take());
+        drop(self.late.take());
         drop(self.owner);
     }
 

@@ -309,6 +309,7 @@ seconds, and by a start for eight.
 | `service stop`, embedded desktop serves | Refused, `desktop_serving`. The desktop is not touched |
 | `service stop`, desktops attached | They stay open, say the service stopped, and do not begin serving by themselves |
 | Service crashes | The lock goes with the process. Socket and key files stay and mean nothing |
+| A stop while the keyring or the approvals lock does not answer | The stop does not wait for the look. The look, and what it asked of the keyring, hold the lock until they are done or the process ends, a second later at most |
 | Stale socket, key or pipe name | Replaced by the next holder of the lock only. `status` and `doctor` leave them |
 | Stale PID | None is kept |
 | Terminal closed | `service start`: survives, it has its own session. `serve`: stops in order |

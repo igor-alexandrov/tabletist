@@ -180,6 +180,94 @@ fn a_change_seen_by_a_look_that_took_too_long_is_told() {
     });
 }
 
+/// Whether the folder is let go within the time a test waits for it.
+async fn let_go(dir: &std::path::Path) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while crate::ownership::is_held(dir).unwrap() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    true
+}
+
+/// Another Tabletist holds the approvals' lock, and a look that has a
+/// withdrawal to write waits for it past the service's end. The end does
+/// not wait, and the folder stays owned until the look has written: the
+/// next owner finds what it wrote, and nothing is written behind it.
+#[test]
+fn a_look_that_outlives_the_service_writes_before_the_next_owner() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        service.check().await;
+        let dir = kept.dirs.agents_dir();
+        let before = kept.record();
+        let lock = std::fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(kept.dirs.approvals_file().with_file_name("approvals.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        // Everything the person approved, taken away in a desktop.
+        service.lowered.lock().unwrap().push(Lowering::Server);
+        service.check().await;
+        assert!(service.late.is_some(), "the look waits for the lock");
+        let ended = service.end(mpsc::channel(1).1);
+        let ended = tokio::time::timeout(Duration::from_secs(5), ended).await;
+        assert!(ended.is_ok(), "the end waited for the look");
+        assert!(
+            crate::ownership::is_held(&dir).unwrap(),
+            "let go with a look that may still write"
+        );
+        assert_eq!(kept.record(), before);
+        lock.unlock().unwrap();
+        assert!(let_go(&dir).await);
+        let written = kept.record();
+        assert_ne!(written, before, "the withdrawal was lost");
+        let _next = Owner::take(&dir).unwrap();
+        assert_eq!(kept.record(), written);
+    });
+}
+
+/// So it is with the first look, where the keyring does not answer it: a
+/// start that is given up, or refused, has let nothing go meanwhile.
+#[test]
+fn a_start_that_ends_before_its_look_keeps_the_folder_until_the_look_ends() {
+    let runtime = runtime();
+    for interrupted in [true, false] {
+        let kept = Kept::new(runtime.handle());
+        runtime.block_on(async {
+            kept.ring.stuck.store(true, Ordering::SeqCst);
+            let asked = Arc::clone(&kept.ring.asked);
+            let before = asked.load(Ordering::SeqCst);
+            let stop = async move {
+                while !interrupted || asked.load(Ordering::SeqCst) == before {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let dir = kept.dirs.agents_dir();
+            let setup = Setup {
+                endpoint: dir.clone(),
+                dirs: kept.dirs.clone(),
+                keyring: kept.keyring.clone(),
+            };
+            let ended = run(setup, stop, |_| panic!("it is not ready")).await;
+            let expected = match interrupted {
+                true => Ended::Interrupted,
+                false => Ended::Refused(Why::ApprovalsUnverified),
+            };
+            assert_eq!(ended, expected);
+            assert!(crate::ownership::is_held(&dir).unwrap(), "{interrupted}");
+            kept.ring.stuck.store(false, Ordering::SeqCst);
+            assert!(let_go(&dir).await, "{interrupted}");
+        });
+    }
+}
+
 /// A stop names the run it is for: one that was meant for the service
 /// before this one ends nothing here.
 #[test]
