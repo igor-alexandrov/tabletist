@@ -827,22 +827,32 @@ fn rollback_lines(launch: &fastframe_update::Launch) -> Vec<String> {
 /// writes lines of its own for the SDK's spans), of `sqlparser`, which
 /// reads an agent's statement, or of `tokio_postgres`, which writes the
 /// statement it runs and its values at debug, and a server's notice at
-/// info: they write what a client sent, or what its statement made the
-/// server say, and `tabletist.log` holds none of that (`AGENTS.md`). `RUST_LOG`, where it is set, takes the filter's
-/// place as a whole: [`without_agents_words`] is what holds then.
+/// info, or of `ureq_proto`, which writes a request's and an answer's bytes
+/// at trace, ClickHouse's password among them: they write what a client
+/// sent, or what its statement made the server say, and `tabletist.log`
+/// holds none of that (`AGENTS.md`). `RUST_LOG`, where it is set, takes the
+/// filter's place as a whole: [`without_agents_words`] is what holds then.
 fn log_filter(verbose: bool) -> &'static str {
     match verbose {
         true => {
-            "info,tabletist=debug,tabletist_db=debug,rmcp=off,tracing=off,sqlparser=off,tokio_postgres=off"
+            "info,tabletist=debug,tabletist_db=debug,rmcp=off,tracing=off,sqlparser=off,tokio_postgres=off,ureq_proto=off"
         }
-        false => "warn,tabletist=info,rmcp=off,tracing=off,sqlparser=off,tokio_postgres=off",
+        false => {
+            "warn,tabletist=info,rmcp=off,tracing=off,sqlparser=off,tokio_postgres=off,ureq_proto=off"
+        }
     }
 }
 
-/// The crates whose lines can hold what an agent sent. `mysql_async`
-/// writes no line of its own: its spans are behind a feature that is not
-/// built.
-const AGENTS_WORDS: [&str; 4] = ["rmcp", "tracing", "sqlparser", "tokio_postgres"];
+/// The crates whose lines can hold what an agent sent, or a password
+/// (`ureq_proto`). `mysql_async` writes no line of its own: its spans are
+/// behind a feature that is not built.
+const AGENTS_WORDS: [&str; 5] = [
+    "rmcp",
+    "tracing",
+    "sqlparser",
+    "tokio_postgres",
+    "ureq_proto",
+];
 
 /// A line of one of [`AGENTS_WORDS`] without its words, for when a
 /// `RUST_LOG` lets it through: that the line was there, and nothing of it.
@@ -1210,6 +1220,40 @@ mod tests {
             // And the app's own crates are as they were.
             assert!(filter.contains("tabletist="), "{filter}");
         }
+    }
+
+    /// ureq-proto writes each byte of a request and of its answer, sixteen
+    /// a line, at trace: over ClickHouse's HTTP interface, the password too.
+    #[test]
+    fn the_log_takes_no_bytes_of_an_http_request() {
+        for verbose in [false, true] {
+            let filter = log_filter(verbose);
+            assert!(
+                filter.split(',').any(|said| said == "ureq_proto=off"),
+                "{filter}"
+            );
+        }
+        // And where `RUST_LOG=trace` stands in the filter's place.
+        let dumped = "582d 436c 6963 6b48 6f75 7365 2d4b 6579 X-ClickHouse-Key";
+        let line = |target: &str| {
+            without_agents_words(
+                &log::Record::builder()
+                    .target(target)
+                    .level(log::Level::Trace)
+                    .args(format_args!("{dumped}"))
+                    .build(),
+                dumped,
+            )
+        };
+        for target in ["ureq_proto", "ureq_proto::util", "ureq_proto::client"] {
+            let written = line(target).expect(target);
+            assert!(
+                !written.contains("Key") && !written.contains("582d"),
+                "{target}: {written}"
+            );
+        }
+        // ureq's own lines, of the check for updates, are as they were.
+        assert_eq!(line("ureq::run"), None);
     }
 
     #[test]

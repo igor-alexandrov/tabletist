@@ -11,6 +11,12 @@
 //! It does under `cancel_http_readonly_queries_on_client_close`, which
 //! every statement sets too: that is what stops one the server had not
 //! registered yet when the kill came.
+//!
+//! A program that uses this module and has a logger must keep the lines of
+//! `ureq_proto` out of it, whatever its level: at trace that crate writes
+//! every byte of a request and of its answer, the password, the statement
+//! and the rows among them. The app does so in `src/entrypoint.rs`
+//! (`log_filter`, and `without_agents_words` for a `RUST_LOG`).
 
 mod http;
 mod read;
