@@ -10,4 +10,15 @@ ignore = [
     # could gather them over many reconnects; if that comes into scope, stop
     # signing with RSA key files.
     "RUSTSEC-2023-0071",
+    # zbus: a message with an unknown header field or flag ends the D-Bus
+    # connection it arrives on. Fixed in 6.9.0 only, which atspi (under
+    # egui's accesskit) does not take yet: odilia-app/atspi#391. An accepted
+    # risk: Tabletist is on the user's session and accessibility buses,
+    # never the system bus, so the sender is a program in the user's own
+    # session. The cost is availability: the keyring, the desktop's light or
+    # dark, notifications or the screen reader may stop answering until
+    # Tabletist is started again. If something here connects to the system
+    # bus, look at this again. Take it out once zbus 6.9.0 or later is the
+    # only one locked.
+    "RUSTSEC-2026-0724",
 ]
