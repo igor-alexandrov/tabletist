@@ -4,19 +4,22 @@
 set -euo pipefail
 
 agent_test=ssh::tests::the_agent_lists_its_keys
+service_test=servers::a_server_is_written_once_by_what_was_approved
 common=(agent ddl delete_rows export insert_audit lookup proposals)
 bin="${RUNNER_TEMP:?}/integration"
 
 build() {
-    local targets=("${common[@]}" files_attach mysql postgres ssh)
+    local targets=("${common[@]}" files_attach mysql postgres service ssh)
     local tests=() name path
     mkdir "$bin"
     for name in "${targets[@]}"; do
         tests+=(--test "$name")
     done
     # Cargo's messages identify the exact binaries even on a warm runner.
+    # The feature builds the background service's tests, and Cargo the
+    # program they run beside them.
     cargo test --locked --config .github/ci-tests.toml -p tabletist-db -p tabletist-core \
-        --lib "${tests[@]}" \
+        --lib "${tests[@]}" --features tabletist-core/service-fixture \
         --no-run --message-format=json-render-diagnostics |
         jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable)
                | [.target.name, .executable] | @tsv' |
@@ -27,8 +30,9 @@ build() {
         test -x "$bin/$name" || { echo "Missing test binary: $name" >&2; exit 1; }
     done
     # A mistyped filter passes libtest with zero tests. Check the ignored
-    # agent test is present before running the suites.
+    # agent test and the service's are present before running the suites.
     "$bin/tabletist_db" --ignored --list | grep -Fx "$agent_test: test"
+    "$bin/service" --list | grep -Fx "$service_test: test"
 }
 
 case "$1" in
@@ -49,6 +53,12 @@ case "$1" in
     ssh-agent)
         cd crates/tabletist-db
         "$bin/tabletist_db" "$agent_test" --ignored --exact
+        ;;
+    # Proposals held by the background service, answered in a window of its.
+    service)
+        : "${TABLETIST_TEST_PG_URL:-${TABLETIST_TEST_MYSQL_URL:?the server to test}}"
+        cd crates/tabletist-core
+        "$bin/service" "$service_test" --exact
         ;;
     proposals|ssh)
         cd crates/tabletist-db

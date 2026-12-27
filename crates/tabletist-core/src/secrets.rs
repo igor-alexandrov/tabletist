@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use crate::connections::ConnectionId;
 
+#[cfg(target_os = "linux")]
+mod quiet;
+
 /// The keyring service all of Tabletist's entries live under.
 pub const SERVICE: &str = "dev.tabletist.Tabletist";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -87,6 +90,12 @@ pub trait SecretStore: Send {
         self.read(account)
     }
     fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError>;
+    /// Writes without asking the person for anything, as
+    /// [`Self::read_quietly`] reads: over an entry that is there and
+    /// unlocked, or not at all.
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.write(account, secret)
+    }
     fn delete(&mut self, account: &str) -> Result<(), SecretError>;
 }
 
@@ -142,10 +151,40 @@ impl NativeStore {
         }
     }
 
-    /// Elsewhere the read asks nothing as it is, or was looked into first.
-    #[cfg(not(target_os = "macos"))]
+    /// A write that the keychain is told to ask nothing for, as
+    /// [`Self::read_asking_nothing`] reads.
+    #[cfg(target_os = "macos")]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        let entry = self.entry(account)?;
+        let _quiet =
+            SecKeychain::disable_user_interaction().map_err(|_| SecretError::Unavailable)?;
+        entry
+            .set_password(secret)
+            .map_err(|error| quiet_error(&error).unwrap_or_else(|| native_error(error)))
+    }
+
+    /// Windows asks nothing of a write.
+    #[cfg(windows)]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.write(account, secret)
+    }
+
+    /// Windows asks nothing of a read.
+    #[cfg(windows)]
     fn read_asking_nothing(&mut self, account: &str) -> Result<Option<String>, SecretError> {
         self.read(account)
+    }
+
+    /// Through `secrets/quiet.rs`, which has no way to ask.
+    #[cfg(target_os = "linux")]
+    fn read_asking_nothing(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+        quiet::read(&quiet::Service::connect()?, account)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn write_asking_nothing(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        quiet::write(&quiet::Service::connect()?, account, secret)
     }
 
     fn entry(&mut self, account: &str) -> Result<keyring_core::Entry, SecretError> {
@@ -175,22 +214,13 @@ impl SecretStore for NativeStore {
         }
     }
 
-    /// On Linux the Secret Service asks the person to unlock a collection
-    /// whose item a read finds locked: so the item is looked for first,
-    /// which asks nothing, and read only when it was found unlocked. One
-    /// that was not found is not read either: should the search look for
-    /// it otherwise than the keyring crate keeps it, the cost is a
-    /// password not found, never a prompt. Windows asks nothing of a read.
-    /// On macOS the keychain is told to ask nothing while it reads: a
+    /// On Linux the item is searched for and read directly
+    /// (`secrets/quiet.rs`), never through the keyring crate, which asks the
+    /// person to unlock an item it finds locked. Windows asks nothing of a
+    /// read. On macOS the keychain is told to ask nothing while it reads: a
     /// locked one, and an item that would ask whether Tabletist may read
     /// it, answer that they would have to, and are not read.
     fn read_quietly(&mut self, account: &str) -> Result<Option<String>, SecretError> {
-        #[cfg(target_os = "linux")]
-        match linux_item(account)? {
-            Item::Unlocked => {}
-            Item::Locked => return Err(SecretError::Locked),
-            Item::Missing => return Ok(None),
-        }
         self.read_asking_nothing(account)
     }
 
@@ -198,6 +228,12 @@ impl SecretStore for NativeStore {
         self.entry(account)?
             .set_password(secret)
             .map_err(native_error)
+    }
+
+    /// On Linux an entry that is locked, or not found, is not written:
+    /// making one could ask to unlock its collection.
+    fn write_quietly(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+        self.write_asking_nothing(account, secret)
     }
 
     fn delete(&mut self, account: &str) -> Result<(), SecretError> {
@@ -226,44 +262,6 @@ fn quiet_error(error: &keyring_core::Error) -> Option<SecretError> {
         .map(|_| SecretError::Locked)
 }
 
-/// How the Secret Service holds an account's item.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Item {
-    /// Every item the search found is unlocked: a read asks nothing.
-    Unlocked,
-    /// One at least is locked: a read would ask to unlock it.
-    Locked,
-    /// None was found.
-    Missing,
-}
-
-/// How the Secret Service holds the account's item. Searching asks the
-/// person nothing, and sends no secret.
-#[cfg(target_os = "linux")]
-fn linux_item(account: &str) -> Result<Item, SecretError> {
-    use secret_service::EncryptionType;
-    use secret_service::blocking::SecretService;
-    let service =
-        SecretService::connect(EncryptionType::Plain).map_err(|_| SecretError::Unavailable)?;
-    // The attributes `zbus-secret-service-keyring-store` gives an entry it
-    // makes without a target (its `Specifier::search_attributes`).
-    let found = service
-        .search_items(HashMap::from([("service", SERVICE), ("username", account)]))
-        .map_err(|_| SecretError::Unavailable)?;
-    Ok(item(found.locked.len(), found.unlocked.len()))
-}
-
-/// What a search's locked and unlocked counts say of an item.
-#[cfg(target_os = "linux")]
-fn item(locked: usize, unlocked: usize) -> Item {
-    match (locked, unlocked) {
-        (0, 0) => Item::Missing,
-        (0, _) => Item::Unlocked,
-        _ => Item::Locked,
-    }
-}
-
 type Job = Box<dyn FnOnce(&mut dyn SecretStore) + Send>;
 
 /// A handle to the keyring thread.
@@ -272,6 +270,8 @@ pub struct Keyring {
     jobs: mpsc::Sender<Job>,
     /// Whether this is the OS keyring (not an in-memory store).
     native: bool,
+    /// What this handle and each job it queued keep alive.
+    held: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// An answer that will arrive from the keyring thread.
@@ -305,7 +305,22 @@ impl Keyring {
         if let Err(error) = spawned {
             log::error!("could not start the keyring thread: {error}");
         }
-        Self { jobs, native }
+        Self {
+            jobs,
+            native,
+            held: None,
+        }
+    }
+
+    /// This keyring by a handle that keeps `held` alive, as each job it
+    /// queues does until it is done: a wait that ended (`TIMEOUT`) does
+    /// not end the job, which may still write.
+    pub fn holding(&self, held: Arc<impl Send + Sync + 'static>) -> Self {
+        Self {
+            jobs: self.jobs.clone(),
+            native: self.native,
+            held: Some(held),
+        }
     }
 
     pub fn native() -> Self {
@@ -327,8 +342,11 @@ impl Keyring {
         work: impl FnOnce(&mut dyn SecretStore) -> Result<T, SecretError> + Send + 'static,
     ) -> Pending<T> {
         let (answer, pending) = tokio::sync::oneshot::channel();
+        let held = self.held.clone();
         let job: Job = Box::new(move |store| {
-            let _ = answer.send(work(store));
+            let done = work(store);
+            drop(held);
+            let _ = answer.send(done);
         });
         // A failed send drops the job; `wait` then reports Unavailable.
         let _ = self.jobs.send(job);
@@ -364,9 +382,33 @@ impl Keyring {
         })
     }
 
+    /// [`Self::read_quietly_or_write`], with the write as quiet as the
+    /// read: where one could ask the person, nothing is written.
+    pub fn read_or_write_quietly(
+        &self,
+        account: &str,
+        secret: SecretString,
+    ) -> Pending<Option<String>> {
+        let account = account.to_owned();
+        self.run(move |store| {
+            if let Some(held) = store.read_quietly(&account)? {
+                return Ok(Some(held));
+            }
+            store.write_quietly(&account, &secret.0)?;
+            store.read_quietly(&account)
+        })
+    }
+
     pub fn write(&self, account: &str, secret: SecretString) -> Pending<()> {
         let account = account.to_owned();
         self.run(move |store| store.write(&account, &secret.0))
+    }
+
+    /// [`SecretStore::write_quietly`]: a write nobody at the screen asked
+    /// for.
+    pub fn write_quietly(&self, account: &str, secret: SecretString) -> Pending<()> {
+        let account = account.to_owned();
+        self.run(move |store| store.write_quietly(&account, &secret.0))
     }
 
     pub fn delete(&self, account: &str) -> Pending<()> {
@@ -378,19 +420,6 @@ impl Keyring {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_quiet_read_reads_only_an_item_it_found_unlocked() {
-        assert_eq!(item(0, 1), Item::Unlocked);
-        assert_eq!(item(0, 2), Item::Unlocked);
-        // A read would ask to unlock the locked one, whatever else it found.
-        assert_eq!(item(1, 0), Item::Locked);
-        assert_eq!(item(1, 1), Item::Locked);
-        // Not found, perhaps by a search that looked otherwise than the
-        // keyring crate keeps it: not read, so asked nothing.
-        assert_eq!(item(0, 0), Item::Missing);
-    }
 
     #[tokio::test]
     async fn a_quiet_read_of_a_store_that_never_asks_is_a_read() {
@@ -445,6 +474,41 @@ mod tests {
         // Waiting in the other order still sees the write.
         assert_eq!(read.wait().await, Ok(Some("first".into())));
         write.wait().await.unwrap();
+    }
+
+    /// A write nobody waits for any more is still to be done: what its
+    /// handle holds is let go once it is.
+    #[test]
+    fn a_job_keeps_what_its_handle_holds_until_it_is_done() {
+        struct Waits(mpsc::Receiver<()>, MemoryStore);
+        impl SecretStore for Waits {
+            fn read(&mut self, account: &str) -> Result<Option<String>, SecretError> {
+                self.1.read(account)
+            }
+            fn write(&mut self, account: &str, secret: &str) -> Result<(), SecretError> {
+                self.0.recv().unwrap();
+                self.1.write(account, secret)
+            }
+            fn delete(&mut self, account: &str) -> Result<(), SecretError> {
+                self.1.delete(account)
+            }
+        }
+        let (answer, waits) = mpsc::channel();
+        let keyring = Keyring::start(Waits(waits, MemoryStore::default()));
+        let held = Arc::new(());
+        let holding = keyring.holding(Arc::clone(&held));
+        drop(holding.write_quietly("a", SecretString("late".into())));
+        drop(holding);
+        assert_eq!(Arc::strong_count(&held), 2);
+        answer.send(()).unwrap();
+        // One after it, by a handle that holds nothing.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let read = runtime.block_on(keyring.read("a").wait());
+        assert_eq!(read, Ok(Some("late".into())));
+        assert_eq!(Arc::strong_count(&held), 1);
     }
 
     #[test]

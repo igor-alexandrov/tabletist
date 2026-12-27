@@ -62,7 +62,9 @@ extract it and open `tabletist.exe`.
 its release on GitHub. To update, run the new setup program (or, once the
 winget package is published, `winget upgrade Tabletist.Tabletist`; either
 one updates a copy the other installed), or extract the new `.zip` in place
-of the old folder.
+of the old folder. Before either, stop a
+[background service](/command-line/#updating-while-it-runs) with
+`tabletist service stop`: the setup program does not go on while it runs.
 
 ## Linux
 

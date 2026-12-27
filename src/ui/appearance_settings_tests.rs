@@ -364,7 +364,7 @@ pub(super) fn settings_saves(harness: &Harness) -> usize {
             matches!(
                 command,
                 Command::Save {
-                    file: StateFile::Settings(_),
+                    file: StateFile::Settings { .. },
                     ..
                 }
             )

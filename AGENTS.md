@@ -68,6 +68,26 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   lists the rest. Persisted names stay as they are: `[mcp]` in
   `settings.toml`, `mcp.sock`, `mcp.key`, `mcp.lock` and `mcp.pipe` in
   the agents folder, and the pipe prefix `tabletist-mcp-`.
+- The background service (`tabletist serve`, `tabletist service`) is
+  `crates/tabletist-core/src/service.rs` and the modules under it: it owns
+  the agents folder (`ownership`), derives what programs get as the window
+  does (`programs`), checks the approvals quietly for every request
+  (`backend/agents/gate.rs`), and answers `control.rs`, whose files are
+  `service.sock`, `service.key` and `service.pipe`. It may only lower
+  access: nothing in it approves, prompts or draws. A window it opens
+  (`service/desktops.rs`) is this same program with one end of an unnamed
+  pair as its standard input (`link.rs`), taken before any thread starts. No
+  frame grants, and a proposal is answered only over that link, for a review
+  sent on it: no endpoint or command may approve. `Program::spawn` with
+  every other program a service starts holds `tabletist_db::starting::alone`. In the window the
+  backend's agents part is then `backend/agents/beside.rs`, and
+  `src/app/beside.rs` writes the policy files and the record as one: save
+  what says what programs get with `App::save_policy_file`, never with
+  `Command::Save`: beside a service it merges with what another window
+  wrote (`backend/over.rs`). Its process tests run a
+  fixture program with a keyring in a file, which no release has: `cargo
+  test --locked -p tabletist-core --features service-fixture --test
+  service`.
 - The command line's commands are clap definitions in
   `crates/tabletist-cli/src/commands.rs`, which both programs take: the
   desktop's top level is in `src/entrypoint.rs`, `tabletist-cli`'s in

@@ -50,6 +50,9 @@ pub struct CallSeal {
     /// Whether the owner lets a published run's values be kept, as the
     /// setting says now.
     keep_values: Consent,
+    /// Whether nobody is at the screen: a key is then made only where that
+    /// can ask nothing.
+    alone: bool,
     /// The keys, once the keyring gave theirs.
     keys: tokio::sync::Mutex<Option<Arc<Keys>>>,
 }
@@ -115,6 +118,14 @@ struct NotKept {
     withheld: Withheld,
 }
 
+/// Makes the key of the log in `state` where the keyring has none, while a
+/// person is there who has just been asked for the keyring: a service that
+/// answers programs later cannot. Nothing waits for it.
+pub(crate) fn make_key(keyring: &Keyring, state: &Path) {
+    let made = SecretString(crate::endpoint::new_key());
+    drop(keyring.read_quietly_or_write(&calls_account(state), made));
+}
+
 impl CallSeal {
     /// The seal of the log in the state directory `state`.
     pub fn new(keyring: Keyring, state: &Path, keep_values: Consent) -> Self {
@@ -122,7 +133,20 @@ impl CallSeal {
             keyring,
             account: calls_account(state),
             keep_values,
+            alone: false,
             keys: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// The seal of a service with nobody at the screen, which never asks
+    /// for anything. The Linux keyring takes no new entry in that way: there
+    /// a window has made the key ([`make_key`]), or the calls are not
+    /// sealed.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn alone(self) -> Self {
+        Self {
+            alone: true,
+            ..self
         }
     }
 
@@ -149,7 +173,10 @@ impl CallSeal {
                     let made = SecretString(crate::endpoint::new_key());
                     // As the keyring has it: what came to be there in the
                     // meantime is the key, and is not written over.
-                    let held = self.keyring.read_quietly_or_write(&self.account, made);
+                    let held = match self.alone {
+                        true => self.keyring.read_or_write_quietly(&self.account, made),
+                        false => self.keyring.read_quietly_or_write(&self.account, made),
+                    };
                     held.wait().await.ok()??
                 }
                 None => return None,
@@ -711,6 +738,52 @@ mod tests {
             Some(NotOpened::NoKey)
         );
         assert_eq!(empty.read(&account).wait().await.unwrap(), None);
+    }
+
+    /// A Linux keyring: nothing new goes in without the person there.
+    struct Attended(Option<String>);
+
+    impl SecretStore for Attended {
+        fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+            panic!("a read that may ask the person");
+        }
+        fn read_quietly(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+            Ok(self.0.clone())
+        }
+        fn write(&mut self, _: &str, secret: &str) -> Result<(), SecretError> {
+            self.0 = Some(secret.to_owned());
+            Ok(())
+        }
+        fn write_quietly(&mut self, _: &str, _: &str) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable)
+        }
+        fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+            panic!("nothing is deleted");
+        }
+    }
+
+    /// The service has no key until a window made it, and asks for none; and
+    /// it makes one itself where that asks nothing.
+    #[tokio::test]
+    async fn with_nobody_there_a_key_is_made_only_where_that_asks_nothing() {
+        let keyring = Keyring::start(Attended(None));
+        let alone = seal(&keyring, false).alone();
+        let (entry, pins) = call(false);
+        let none = alone.sealed(&entry, &pins).await;
+        assert_eq!(none.err(), Some(Withheld::NoKey));
+        assert_eq!(keyring.read_quietly("any").wait().await.unwrap(), None);
+        make_key(&keyring, Path::new(STATE));
+        let made = keyring.read_quietly("any").wait().await.unwrap();
+        assert!(made.is_some());
+        let entry = sealed(&alone, false).await;
+        assert!(seal(&keyring, false).open(&entry).await.is_ok());
+        // Once: another start of a window leaves it.
+        make_key(&keyring, Path::new(STATE));
+        assert_eq!(keyring.read_quietly("any").wait().await.unwrap(), made);
+
+        let quiet = Keyring::memory();
+        let entry = sealed(&seal(&quiet, false).alone(), false).await;
+        assert!(seal(&quiet, false).open(&entry).await.is_ok());
     }
 
     /// A keyring that takes until it is let go on to write.

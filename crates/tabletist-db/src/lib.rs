@@ -40,6 +40,7 @@ pub mod sql;
 mod sqlite;
 mod ssh;
 pub mod ssh_config;
+pub mod starting;
 #[cfg(any(test, feature = "testing"))]
 pub mod stepping;
 mod stream;

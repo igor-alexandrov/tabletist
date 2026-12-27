@@ -1,4 +1,4 @@
-; The Windows installer, built with Inno Setup 6.3 or later from a release
+; The Windows installer, built with Inno Setup 6.4 or later from a release
 ; binary (the release workflow does this on every tag):
 ;
 ;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\tabletist.exe ^
@@ -13,6 +13,10 @@
 ; rights needed: the program goes to the user's own Programs folder with a
 ; Start menu entry, and a running copy is closed before an update.
 
+; ExecAndCaptureOutput, which [Code] uses, came with 6.4.
+#if Ver < EncodeVer(6, 4, 0)
+  #error Inno Setup 6.4 or later is needed
+#endif
 #ifndef Version
   #error Version must be defined on the ISCC command line
 #endif
@@ -98,3 +102,70 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ The background service (`tabletist service`) runs this program's file and
+  has no window, so Windows cannot ask it to close. Setup and Uninstall do
+  not stop it either: what programs proposed would be lost, and one more may
+  arrive between a question and a stop. The person stops it. }
+
+const
+  ServiceRuns = 'Tabletist''s background service is running, or something holds its folder and does not answer. Nothing was changed. Run "tabletist service stop" in a terminal, which discards the changes that programs proposed and nobody has approved. Then try again.';
+
+{ Whether the installed copy says that a service may run. It is started by
+  its path, with no shell between. A version before the service refuses the
+  question as a wrong argument (2), and a copy that does not start or
+  crashes can be repaired: neither holds an update up. One that ran and
+  could not tell does. An open window is closed by Setup as ever. }
+function ServiceMayRun(): Boolean;
+var
+  Console: String;
+  Code: Integer;
+  Output: TExecOutput;
+  Said: String;
+  Started: Boolean;
+begin
+  Result := False;
+  Console := ExpandConstant('{app}\tabletist.com');
+  if not FileExists(Console) then
+    Exit;
+  try
+    Started := ExecAndCaptureOutput(Console, 'service status --format json', '',
+      SW_HIDE, ewWaitUntilTerminated, Code, Output);
+  except
+    { It ran, or may have, and was not heard. }
+    Log(GetExceptionMessage);
+    Result := True;
+    Exit;
+  end;
+  if not Started or (Code = 2) or (Code < 0) or (Code > 255) then
+    Exit;
+  Said := StringJoin('', Output.StdOut);
+  Result := Output.Error or (Code <> 0) or
+    ((Pos('"state":"stopped"', Said) = 0) and (Pos('"state":"embedded"', Said) = 0));
+end;
+
+{ Asked again for as long as the person tries again. A silent run has nobody
+  to ask, and refuses. }
+function ServiceRefuses(): Boolean;
+begin
+  Result := ServiceMayRun();
+  while Result do
+  begin
+    if SuppressibleMsgBox(ServiceRuns, mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Exit;
+    Result := ServiceMayRun();
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if ServiceRefuses() then
+    Result := ServiceRuns;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := not ServiceRefuses();
+end;

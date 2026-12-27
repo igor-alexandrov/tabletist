@@ -462,6 +462,8 @@ struct Inner<G> {
     changed: Arc<watch::Sender<()>>,
     /// Each call, as it ends.
     calls: broadcast::Sender<Call>,
+    /// How many replays are running: calls of no session.
+    replaying: AtomicUsize,
 }
 
 impl<G: Gateway> Service<G> {
@@ -493,6 +495,7 @@ impl<G: Gateway> Service<G> {
                 stop: Stop::new(),
                 changed: Arc::new(watch::Sender::new(())),
                 calls: broadcast::Sender::new(CALLS_HELD),
+                replaying: AtomicUsize::new(0),
             }),
         }
     }
@@ -625,6 +628,8 @@ impl<G: Gateway> Service<G> {
             // The connections the session may use: from revision 3, those
             // that offer only their published queries too. An older session
             // is told what it was told before.
+            // It is not admitted as a call is: it says how things are, and
+            // must not make a service look again at what was approved.
             wire::Request::Status => wire::Response::Status {
                 version: self.version().to_owned(),
                 connections: self.inner.gateway.connections().len()
@@ -701,6 +706,7 @@ impl<G: Gateway> Service<G> {
             project: None,
         };
         let live = self.live(origin, OnceLock::from(APP_AGENT.to_owned()));
+        let (_running, _) = Running::count(&self.inner.replaying);
         let named = Named {
             operation: REPLAY,
             connection: replay.request.connection(),
@@ -743,6 +749,17 @@ impl<G: Gateway> Service<G> {
     /// The sessions that are open, the oldest first.
     pub fn open_sessions(&self) -> Vec<SessionInfo> {
         self.sessions().iter().map(|live| live.info()).collect()
+    }
+
+    /// How many calls are running now, whichever session's, and replays,
+    /// which are no session's.
+    pub fn calls_running(&self) -> usize {
+        let sessions: usize = self
+            .sessions()
+            .iter()
+            .map(|live| live.running.load(Ordering::SeqCst))
+            .sum();
+        sessions + self.inner.replaying.load(Ordering::SeqCst)
     }
 
     /// Stops one session: each of its calls answers `server_stopped`, and
@@ -899,7 +916,12 @@ impl<G: Gateway> Service<G> {
                 // Boxed: the work's future holds a connect of every
                 // engine, and inline it would make each session's that
                 // much larger.
-                let work = Box::pin(work(&self.inner.gateway, stop.clone()));
+                let work = Box::pin(async {
+                    if !self.inner.gateway.admit().await {
+                        return Ok(refuse(Refused::session_ended(Why::Stopped)));
+                    }
+                    work(&self.inner.gateway, stop.clone()).await
+                });
                 Self::guarded(&stop, cancelled, work).await?
             }
         };

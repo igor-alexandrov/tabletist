@@ -129,10 +129,12 @@ Programmatic access is off until you turn it on, in either place:
 - **Settings › Agents**: the **Allow programmatic access** switch.
 - A connection's Agents tab, while access is off: **Turn on**.
 
-It runs only while Tabletist is open, and only on this computer: a
-command reaches the running app through a socket, or on Windows a named
-pipe, private to your account. Nothing listens on the network. Turning
-the switch off ends every session until you turn it on again.
+It runs only while Tabletist is open, or while the
+[background service](/command-line/#the-background-service) you started
+runs, and only on this computer: a command reaches the running app through
+a socket, or on Windows a named pipe, private to your account. Nothing
+listens on the network. Turning the switch off ends every session until you
+turn it on again.
 
 Once it is on, commands see the connections set to **Read**.
 [Check access](#allow-a-connection) first, especially for Files
@@ -476,7 +478,15 @@ has. Where a call cannot be replayed, Tabletist says why:
 - the log no longer keeps the call, or kept only part of its values;
 - the record is not the one Tabletist wrote. Each call that can be
   replayed is sealed with a key from the system's keyring, so a row
-  written or changed by another program is never run.
+  written or changed by another program is never run;
+- the window is open beside a [background
+  service](/command-line/#the-background-service) without being connected to
+  it, or that service is paused. **Settings › Agents** says which.
+
+With a background service running, the service runs the replay, from a window
+it opened itself. On Linux it cannot make that key without asking you, so the
+app makes it when it opens with programmatic access on. Calls from before are
+in the log, and cannot be replayed.
 
 **Check again**, or opening the call once more, looks again at whether it
 can run, and clears the rows of the last run.
@@ -621,7 +631,9 @@ Where the system keyring does not answer, as on Linux without a Secret
 Service, the record cannot be checked. The review then opens at every
 start with nothing ticked, and what you keep lasts until Tabletist quits.
 Nothing is written, and publishing waits for the keyring. Redis keys
-cannot be confirmed without it, not even until Tabletist quits.
+cannot be confirmed without it, not even until Tabletist quits. The
+[background service](/command-line/#the-background-service) does not start
+then: what was kept for one run of a window is not its to serve.
 
 ### What it protects against
 
@@ -639,6 +651,13 @@ programs every item. Such a program can also read the key the command
 line proves itself with, and your saved passwords. That boundary is the
 operating system's: for a program you do not trust, use another account,
 or a database user that can read only what it may.
+
+The [background service](/command-line/#the-background-service) serves what
+the record holds, and cannot add to it. Only a window it opened itself can
+approve a proposed change, over a connection that has no name and no key
+other programs could use. That does not stop a program with all your rights:
+it could press the buttons for you, or read another program's memory, as it
+can with an open Tabletist.
 
 Nothing is guessed from where a command comes from: a terminal, a
 client's name, a project or an environment variable gives it nothing more.

@@ -267,6 +267,14 @@ pub(super) fn work_said(work: &Work, locale: Locale) -> String {
         }
         Pending::Loading { table } => gettext(locale, "loading {table}").replace("{table}", table),
         Pending::Exporting { name } => gettext(locale, "exporting {name}").replace("{name}", name),
+        Pending::Serving { proposals: 0 } => gettext(locale, "stop it first").into_owned(),
+        Pending::Serving { proposals } => ngettext(
+            locale,
+            "stop it first, which discards {n} proposed change",
+            "stop it first, which discards {n} proposed changes",
+            usize::try_from(*proposals).unwrap_or(usize::MAX),
+        )
+        .replace("{n}", &crate::i18n::number(locale, proposals)),
     }
 }
 
@@ -1108,7 +1116,7 @@ mod tests {
 
     fn running(secs: u64) -> String {
         let work = Work {
-            tab: crate::model::ConnTabId(1),
+            tab: Some(crate::model::ConnTabId(1)),
             id: crate::app::WorkId::Tab(crate::model::TabId(2)),
             window: "Bookshop · dev".into(),
             what: Pending::Running { query: 2, secs },

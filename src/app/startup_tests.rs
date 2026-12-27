@@ -915,7 +915,7 @@ fn a_deleted_chosen_connection_shows_connections_says_so_once_and_sets_the_optio
     assert_eq!(app.settings.on_launch, crate::settings::Launch::Connections);
     let saved = app.backend.sent.iter().find_map(|command| match command {
         Command::Save {
-            file: StateFile::Settings(text),
+            file: StateFile::Settings { text, .. },
             ..
         } => Some(text.clone()),
         _ => None,
@@ -1104,7 +1104,7 @@ fn renaming_the_chosen_connection_renames_its_comment() {
         .rev()
         .find_map(|command| match command {
             Command::Save {
-                file: StateFile::Settings(text),
+                file: StateFile::Settings { text, .. },
                 ..
             } => Some(text.clone()),
             _ => None,
@@ -1140,14 +1140,14 @@ fn a_rename_that_would_make_the_settings_file_too_long_is_not_taken() {
     assert!(app.backend.sent[sent..].iter().all(|command| !matches!(
         command,
         Command::Save {
-            file: StateFile::Settings(_),
+            file: StateFile::Settings { .. },
             ..
         }
     )));
     assert!(app.backend.sent[sent..].iter().any(|command| matches!(
         command,
         Command::Save {
-            file: StateFile::Connections(_),
+            file: StateFile::Connections { .. },
             ..
         }
     )));

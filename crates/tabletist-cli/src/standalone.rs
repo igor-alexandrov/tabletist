@@ -60,7 +60,8 @@ pub fn after_help() -> String {
     format!(
         "Each command reads one profile your administrator provisioned under \
          {}, and needs no running Tabletist and never asks one. \
-         mcp, propose, proposal, keys, inspect and ttl are refused. Exit codes: {}.",
+         mcp, propose, proposal, keys, inspect, ttl, serve and service are refused. \
+         Exit codes: {}.",
         tabletist_runtime::standalone::place::root(),
         codes.join(", ")
     )
@@ -139,6 +140,8 @@ pub fn not_in_standalone(sub: &Sub) -> Option<Failed> {
         Sub::Keys { .. } => "keys",
         Sub::Inspect { .. } => "inspect",
         Sub::Ttl { .. } => "ttl",
+        Sub::Serve { .. } => "serve",
+        Sub::Service { .. } => "service",
         Sub::Connections { .. }
         | Sub::Capabilities { .. }
         | Sub::Schemas { .. }

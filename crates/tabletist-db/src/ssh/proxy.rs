@@ -87,10 +87,12 @@ impl Via {
     /// stops when it is dropped. The tunnel keeps it, not the stream: russh
     /// keeps a stream it gave up on in a task of its own.
     pub fn spawn(&self) -> Result<(ProxyStream, Said, Running), String> {
-        let mut child = self
-            .command()
-            .spawn()
-            .map_err(|error| format!("could not start {}: {error}", self.describe()))?;
+        let started = {
+            let _alone = crate::starting::alone();
+            self.command().spawn()
+        };
+        let mut child =
+            started.map_err(|error| format!("could not start {}: {error}", self.describe()))?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

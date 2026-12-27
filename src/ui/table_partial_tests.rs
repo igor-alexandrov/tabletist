@@ -169,7 +169,7 @@ fn saves(harness: &Harness) -> usize {
             matches!(
                 command,
                 Command::Save {
-                    file: StateFile::Connections(_),
+                    file: StateFile::Connections { .. },
                     ..
                 }
             )

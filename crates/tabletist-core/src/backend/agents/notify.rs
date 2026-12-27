@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use zbus::export::futures_core::Stream;
 
-use super::AgentsEvent;
-use crate::backend::Outbox;
+use super::{AgentsEvent, Tell};
 
 /// How long a notification's Review is waited for.
 const WAIT: Duration = Duration::from_secs(60 * 60);
@@ -22,7 +21,7 @@ const REVIEW: &str = "default";
 /// Shows `summary` and `body`, and says when Review is clicked, for an
 /// hour at most. Nothing where no notification server answers: the
 /// sidebar's entry says who is here all the same.
-pub(super) async fn notify(summary: String, body: String, outbox: Outbox) {
+pub(super) async fn notify(summary: String, body: String, outbox: impl Tell) {
     if let Err(error) = shown(&summary, &body, &outbox).await {
         // Not its words: they name the agent.
         log::warn!("a notification could not be shown: {error}");
@@ -71,7 +70,7 @@ async fn proxy(connection: &zbus::Connection) -> zbus::Result<zbus::Proxy<'stati
     .await
 }
 
-async fn shown(summary: &str, body: &str, outbox: &Outbox) -> zbus::Result<()> {
+async fn shown(summary: &str, body: &str, outbox: &impl Tell) -> zbus::Result<()> {
     let connection = zbus::Connection::session().await?;
     let proxy = proxy(&connection).await?;
     // Before it is shown: a click that comes at once is not missed.
@@ -110,7 +109,7 @@ async fn shown(summary: &str, body: &str, outbox: &Outbox) -> zbus::Result<()> {
                     let (of, action): (u32, String) = message.body().deserialize()?;
                     if of == id {
                         if action == REVIEW {
-                            outbox.emit(crate::backend::Event::Agents(AgentsEvent::Reviewed));
+                            outbox.tell(AgentsEvent::Reviewed);
                         }
                         return Ok(());
                     }

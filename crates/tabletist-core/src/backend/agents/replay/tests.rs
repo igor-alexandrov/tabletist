@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Mutex;
 
 use serde_json::json;
 use tabletist_access::contract::{ParamType, Parameter};
@@ -30,6 +31,8 @@ struct World {
     keyring: Keyring,
     replays: Replays,
     service: Service<AppGateway>,
+    /// Whoever serves programs now.
+    serving: Arc<Mutex<Option<Service<AppGateway>>>>,
 }
 
 impl World {
@@ -54,26 +57,22 @@ impl World {
             "0.0.0-test",
             Arc::new(seal()),
         );
-        let running = Running {
-            server: service.clone(),
-            chores: tokio::spawn(async {}),
-            watching: tokio::spawn(async {}),
-            telling: tokio::spawn(async {}),
-            #[cfg(any(unix, windows))]
-            listening: None,
-        };
+        let serving = Arc::new(Mutex::new(Some(service.clone())));
+        let serves = Arc::clone(&serving);
         let world = Self {
             replays: Replays {
                 kept,
-                seal: seal(),
+                seal: Arc::new(seal()),
                 gateway,
-                running: Arc::new(Mutex::new(Some(running))),
+                serves: Arc::new(move || serves.lock().unwrap().clone()),
+                unserved: Unavailable::AccessOff,
             },
             dir,
             saved,
             keep,
             keyring,
             service,
+            serving,
         };
         world.serve(&world.saved);
         world
@@ -468,9 +467,11 @@ async fn access_withdrawn_or_off_blocks_it() {
     // The service is off, whatever the policy says.
     world.saved.agents.access = AgentAccess::Read;
     world.serve(&world.saved);
-    let running = lock(&world.replays.running).take();
-    running.unwrap().stop();
+    world.serving.lock().unwrap().take().unwrap().stop();
     world.refused(&reference, Unavailable::AccessOff).await;
+    // Where another serves, or would, that is not what it says.
+    world.replays.unserved = Unavailable::NotServed;
+    world.refused(&reference, Unavailable::NotServed).await;
 }
 
 /// Runs `reference`, does `then` once its statement is at the database,

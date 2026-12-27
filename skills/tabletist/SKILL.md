@@ -136,7 +136,10 @@ rephrase it to get past a refusal.
 
    Exit code 0 means ready. Otherwise its `actions` say what the person
    has to do (open Tabletist, allow programmatic access, open a
-   connection to it). Tell them; do not try to do it yourself.
+   connection to it). Tell them; do not try to do it yourself. The
+   background service is theirs to decide too: never run `serve`,
+   `service start` or `service stop` on your own, and never change to
+   `--standalone` or edit Tabletist's files to get past a refusal.
 
 2. List the connections you may use, and what each allows:
 
@@ -363,8 +366,9 @@ and give its values on standard input in a here-document, never on the
 command line.
 
 The commands, formats and exit codes are the ones above; connections are
-the profile's names, and `propose`, `proposal`, `keys`, `inspect`, `ttl`
-and `mcp` are refused (`not_in_standalone`): a profile serves no Redis. A connection the profile serves as published
+the profile's names, and `propose`, `proposal`, `keys`, `inspect`, `ttl`,
+`serve`, `service` and `mcp` are refused (`not_in_standalone`): a profile
+serves no Redis and needs no service. A connection the profile serves as published
 answers `queries` and `run` alone: `query`, `tables` and `describe` there
 are refused with `operations_only`. Ask `connections` which is which.
 

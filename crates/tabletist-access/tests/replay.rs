@@ -249,6 +249,8 @@ async fn a_cancel_and_the_service_s_stop_end_it_at_the_database() {
         while shop.reads_begun() == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
+        // The service looks at its files more often while a call runs.
+        assert_eq!(service.calls_running(), 1);
         cancelled.cancel();
     });
     assert_eq!(refused(&now), code::CANCELLED);

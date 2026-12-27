@@ -116,6 +116,11 @@ pub fn exit_code(code: &str) -> u8 {
         | "profile_invalid"
         | "profile_not_allowed"
         | "administrator_forbids"
+        | "already_running"
+        | "desktop_serving"
+        | "incompatible"
+        | "inaccessible"
+        | "unavailable"
         | "audit_unavailable" => exit::UNAVAILABLE,
         "unknown_connection"
         | "unknown_schema"
@@ -126,7 +131,8 @@ pub fn exit_code(code: &str) -> u8 {
         | "unknown_continuation" => exit::UNKNOWN,
         "query_changed" | "operations_only" | "key_not_allowed" | "keys_only" => exit::REFUSED,
         "query_failed" | "denied_by_server" | "reply_too_large" => exit::QUERY_FAILED,
-        "timeout" => exit::TIMEOUT,
+        "timeout" | "start_timeout" | "stop_timeout" => exit::TIMEOUT,
+        "interrupted" => exit::INTERRUPTED,
         "cancelled" | "server_stopped" => exit::CANCELLED,
         "connection_unavailable" | "busy" | "operations_paused" | "key_changed" => exit::CONNECTION,
         // The check's own codes (`not_read_only`, `table_hidden`,
@@ -460,6 +466,12 @@ pub trait Asker {
         async {}
     }
 
+    /// What the person is told after `response`, on standard error, where
+    /// there is more to it than the answer has.
+    fn note(&self, _response: &Response) -> impl Future<Output = Option<String>> {
+        async { None }
+    }
+
     /// Whether the answers come from a provisioned profile, not the app:
     /// an empty answer then says what the administrator can do, not what
     /// to do in the app.
@@ -507,9 +519,14 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                         compact: invocation.compact,
                     };
                     let tracking = invocation.tracking.clone();
+                    let note = asker.note(&response).await;
                     let writing = tokio::task::spawn_blocking(move || {
                         let call = say(tracking.as_ref(), told.as_ref());
-                        written(&response, call, format, style)
+                        let code = written(&response, call, format, style);
+                        if let Some(note) = note {
+                            let _ = writeln!(std::io::stderr(), "{note}");
+                        }
+                        code
                     });
                     tokio::select! {
                         code = writing => code.unwrap_or(exit::INTERNAL),

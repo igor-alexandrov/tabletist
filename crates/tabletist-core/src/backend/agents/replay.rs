@@ -10,7 +10,7 @@
 //! (`docs/superpowers/specs/2026-12-25-agent-investigations-design.md`, §9).
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -21,8 +21,8 @@ use tabletist_access::wire::{Given, Request, Response, RunAsked};
 use tabletist_access::{Entry, Gateway, Listed, Log, Reference, Rows, Service, code};
 use tokio_util::sync::CancellationToken;
 
+use super::AppGateway;
 use super::seal::{CallSeal, NotOpened, OpenedCall};
-use super::{AppGateway, Running, lock};
 
 /// Why a call cannot be replayed. Each has a sentence of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,10 @@ pub enum Unavailable {
     Unverified,
     /// Programmatic access is off.
     AccessOff,
+    /// Programs are served elsewhere, or by nobody just now: a window beside
+    /// the background service with no link to it, or a service that is
+    /// paused.
+    NotServed,
     /// Its connection was deleted.
     ConnectionGone,
     /// Programs may not read its connection any more.
@@ -68,7 +72,7 @@ pub enum Unavailable {
 
 impl Unavailable {
     /// All of them, for the tests of their sentences.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::NotInLog,
         Self::LogUnread,
         Self::NotReplayable,
@@ -81,6 +85,7 @@ impl Unavailable {
         Self::Unpinned,
         Self::Unverified,
         Self::AccessOff,
+        Self::NotServed,
         Self::ConnectionGone,
         Self::NoLongerAllowed,
         Self::TargetChanged,
@@ -222,12 +227,17 @@ pub struct Kept {
     pub days: u32,
 }
 
+/// The access service, while there is one.
+pub(crate) type Serves = Arc<dyn Fn() -> Option<Service<AppGateway>> + Send + Sync>;
+
 /// What replays: the log's seal, and the service while it runs.
-pub(super) struct Replays {
+pub(crate) struct Replays {
     pub kept: Kept,
-    pub seal: CallSeal,
+    pub seal: Arc<CallSeal>,
     pub gateway: AppGateway,
-    pub running: Arc<Mutex<Option<Running>>>,
+    pub serves: Serves,
+    /// What it is where there is no service.
+    pub unserved: Unavailable,
 }
 
 /// A call that may be run now.
@@ -286,7 +296,7 @@ impl Replays {
                 (Some(Moved::Target), _) => NotReplayed::Unavailable(Unavailable::TargetChanged),
                 (Some(Moved::Schema), _) => NotReplayed::Unavailable(Unavailable::ContextChanged),
                 (None, code::CANCELLED) if cancelled.is_cancelled() => NotReplayed::Cancelled,
-                (None, code::SERVER_STOPPED) => NotReplayed::Unavailable(Unavailable::AccessOff),
+                (None, code::SERVER_STOPPED) => NotReplayed::Unavailable(self.unserved),
                 (None, code::UNKNOWN_CONNECTION | code::OPERATIONS_ONLY) => {
                     NotReplayed::Unavailable(Unavailable::NoLongerAllowed)
                 }
@@ -360,10 +370,7 @@ impl Replays {
         entry: &Entry,
         opened: &OpenedCall,
     ) -> Result<Ready, Unavailable> {
-        let service = lock(&self.running)
-            .as_ref()
-            .map(|running| running.server.clone())
-            .ok_or(Unavailable::AccessOff)?;
+        let service = (self.serves)().ok_or(self.unserved)?;
         let listed = self.served(entry).ok_or(Unavailable::NoLongerAllowed)?;
         let target = listed.target.ok_or(Unavailable::Unpinned)?;
         let pin = self.seal.pin(&target).await.ok_or(Unavailable::NoKey)?;
