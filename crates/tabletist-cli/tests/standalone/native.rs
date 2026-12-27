@@ -580,19 +580,39 @@ fn a_timeout_and_ctrl_c_end_as_they_should() {
 }
 
 /// Standalone never asks the app, and the desktop program without
-/// `--standalone` never serves a profile.
+/// `--standalone` never serves a profile. What the app alone does is
+/// refused with a profile that serves: nothing given is said back, and the
+/// audit log has none of it.
 #[test]
 fn neither_mode_falls_back_to_the_other() {
     let world = world!();
+    let sql = format!("SELECT '{SENTINEL}'");
     for ask in [
         &["mcp"][..],
-        &["proposal", "pr_1"],
+        &["propose", SENTINEL, "--json-stdin"],
+        &["proposal", SENTINEL],
+        &["keys", "shop", "--pattern", SENTINEL],
+        &["inspect", "shop", SENTINEL],
+        &["ttl", "shop", SENTINEL],
+        &["query", "shop", &sql, "--reference"],
+        &["describe", "shop", "books", "--investigation", SENTINEL],
         &["serve"],
         &["service", "start"],
+        &["service", "status"],
     ] {
+        // `run` finds the sentinel in neither stream.
         let output = world.run("bookshop", ask);
-        assert!(is(&refused(&output), (Some(2), "not_in_standalone")));
+        let found = refused(&output);
+        assert!(
+            is(&found, (Some(2), "not_in_standalone")),
+            "{ask:?}: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{ask:?}: {output:?}");
     }
+    assert!(world.logged("bookshop").is_empty());
+    // The profile serves, and its log takes what is served.
+    assert!(world.served());
+    assert_eq!(world.logged("bookshop").len(), 1);
     if PROGRAM.asks_the_app_without_leading {
         let output = world
             .command(&[], &["connections", "--format", "json"])

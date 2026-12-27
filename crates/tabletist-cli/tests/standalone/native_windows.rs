@@ -984,19 +984,38 @@ fn shells_run_it_with_input_and_get_its_exit_code() {
 }
 
 /// Standalone never asks the app, and the desktop program without
-/// `--standalone` never serves a profile.
+/// `--standalone` never serves a profile. What the app alone does is
+/// refused with a profile that serves: nothing given is said back, and the
+/// audit log has none of it.
 #[test]
 fn neither_mode_falls_back_to_the_other() {
     let world = world!();
-    for ask in [
+    let sql = format!("SELECT '{SENTINEL}'");
+    let asks = [
         &["mcp"][..],
-        &["proposal", "pr_1"],
+        &["propose", SENTINEL, "--json-stdin"],
+        &["proposal", SENTINEL],
+        &["keys", "shop", "--pattern", SENTINEL],
+        &["inspect", "shop", SENTINEL],
+        &["ttl", "shop", SENTINEL],
+        &["query", "shop", &sql, "--reference"],
+        &["describe", "shop", "books", "--investigation", SENTINEL],
         &["serve"],
         &["service", "start"],
-    ] {
-        let output = world.run("bookshop", ask);
-        assert!(is(&refused(&output), (Some(2), "not_in_standalone")));
+        &["service", "status"],
+    ];
+    // One start of the user's process for them all, which finds the sentinel
+    // in no stream.
+    let jobs = asks.map(|ask| world.job(PROGRAM.leading(), &args("bookshop", ask)));
+    for (ask, output) in asks.iter().zip(world.run_all(&jobs)) {
+        let found = refused(&output);
+        assert!(
+            is(&found, (Some(2), "not_in_standalone")),
+            "{ask:?}: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{ask:?}: {output:?}");
     }
+    assert!(world.logged("bookshop").is_empty());
     let connections = ["connections", "--format", "json"];
     if PROGRAM.asks_the_app_without_leading {
         let output = world.run_job(world.job(&[], &connections));
@@ -1005,10 +1024,17 @@ fn neither_mode_falls_back_to_the_other() {
             "{output:?}"
         );
     }
-    // With no profile it serves nothing, though one is there.
-    let output = world.run_job(world.job(PROGRAM.leading(), &connections));
-    assert!(is(&refused(&output), (Some(2), "invalid_arguments")));
-    assert!(!untimed(&output.stderr).contains("bookshop"));
+    // With no profile it serves nothing, though one is there, which serves
+    // and whose log takes what is served.
+    let read = args("bookshop", &["query", "shop", "SELECT 1 AS one"]);
+    let found = world.run_all(&[
+        world.job(PROGRAM.leading(), &connections),
+        world.job(PROGRAM.leading(), &read),
+    ]);
+    assert!(is(&refused(&found[0]), (Some(2), "invalid_arguments")));
+    assert!(!untimed(&found[0].stderr).contains("bookshop"));
+    assert!(found[1].status.success(), "{:?}", found[1]);
+    assert_eq!(world.logged("bookshop").len(), 1);
 }
 
 /// The website's page, whose helper is run here as it is written.

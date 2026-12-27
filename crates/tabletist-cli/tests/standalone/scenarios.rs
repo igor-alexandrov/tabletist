@@ -1259,6 +1259,7 @@ fn commands_that_need_the_app_are_refused_before_anything_is_read() {
         // The app's background service serves no profile.
         &["serve"],
         &["service", "start"],
+        &["service", "status"],
         &["service", "stop"],
         // The app's activity log has them, and a profile's audit log is
         // its own.
