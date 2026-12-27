@@ -313,7 +313,7 @@ impl Keyring {
     }
 
     /// This keyring by a handle that keeps `held` alive, as each job it
-    /// queues does until it is done: a wait that ended ([`TIMEOUT`]) does
+    /// queues does until it is done: a wait that ended (`TIMEOUT`) does
     /// not end the job, which may still write.
     pub fn holding(&self, held: Arc<impl Send + Sync + 'static>) -> Self {
         Self {
