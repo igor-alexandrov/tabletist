@@ -680,14 +680,18 @@ impl Live {
             1 => "I have checked the 1 row above".to_owned(),
             rows => format!("I have checked the {rows} rows above"),
         };
-        self.harness.click_as(&checked, Role::CheckBox);
-        // Armed a second after the box is ticked: waited, not skipped.
-        std::thread::sleep(crate::model::APPROVE_ARMS_AFTER + Duration::from_millis(200));
-        let tree = self.harness.settle();
-        let at = bounds(&tree, "Approve and save", Role::Button)
-            .unwrap_or_else(|| panic!("no armed Approve: {:?}", labels(&tree)))
-            .center();
-        click_at(&mut self.harness, at);
+        let ticked = Instant::now();
+        crate::proposals::review::at_time(ticked, || {
+            self.harness.click_as(&checked, Role::CheckBox);
+        });
+        // Both the button and the action must see the full arming interval.
+        crate::proposals::review::at_time(ticked + crate::model::APPROVE_ARMS_AFTER, || {
+            let tree = self.harness.settle();
+            let at = bounds(&tree, "Approve and save", Role::Button)
+                .unwrap_or_else(|| panic!("no armed Approve: {:?}", labels(&tree)))
+                .center();
+            click_at(&mut self.harness, at);
+        });
     }
 
     /// Each of `parts` is in what the app shows now.
@@ -1038,22 +1042,17 @@ fn a_proposal_left_past_its_time_expires_and_writes_nothing() {
     let mut live = Live::start(&[Operation::Update], 60);
     let file = live.file();
     let id = submit(&mut live, 12, "+1 555 0112");
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        live.harness.frame(Vec::new());
-        if live
-            .harness
-            .app
-            .agents
-            .proposals
-            .iter()
-            .any(|card| card.id == id && card.status == Status::Expired)
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "never expired");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // Advance only this actor's expiry clock. The periodic task must still
+    // expire the proposal and tell the desktop before the CLI asks about it.
+    live.harness
+        .app
+        .backend
+        .send(crate::backend::Command::Agents(
+            crate::backend::AgentsCommand::PinProposalExpiry(
+                Instant::now() + Duration::from_secs(60),
+            ),
+        ));
+    live.until(&id, Status::Expired);
     assert_eq!(live.status(id.as_str())["status"], "expired");
     assert_eq!(live.file(), file);
 }

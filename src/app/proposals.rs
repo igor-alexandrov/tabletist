@@ -5,7 +5,6 @@
 //! box ticked, and armed a second after the review last changed.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use tabletist_access::proposals::{ProposalId, Status};
 
@@ -19,7 +18,7 @@ impl App {
     /// proposal stopped pending is dropped (its rows and SQL go with it),
     /// and each open review whose proposal changed unticks its box.
     pub(super) fn proposals_told(&mut self, cards: Vec<Card>) {
-        let now = Instant::now();
+        let now = crate::proposals::review::now();
         let pending = |id: &ProposalId| {
             cards
                 .iter()
@@ -69,7 +68,7 @@ impl App {
         }
         self.agents.reviews.insert(id.clone(), Arc::from(review));
         // What the review shows came: Approve waits from now.
-        let now = Instant::now();
+        let now = crate::proposals::review::now();
         let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
         for tab in tabs {
             if let Some(shown) = self
@@ -134,7 +133,7 @@ impl App {
         shown.open.clone_from(&id);
         shown.status = status;
         shown.not_taken = None;
-        shown.changed(Instant::now());
+        shown.changed(crate::proposals::review::now());
         if let Some(id) = id
             && status == Some(Status::Pending)
             && !self.agents.reviews.contains_key(&id)
@@ -162,7 +161,7 @@ impl App {
         else {
             return;
         };
-        shown.changed(Instant::now());
+        shown.changed(crate::proposals::review::now());
         if checked && shows {
             shown.checked = Some((id.clone(), digest.to_owned()));
         }
@@ -174,7 +173,7 @@ impl App {
     /// digest again, and admits the write at each of its steps.
     pub(super) fn approve_proposal(&mut self, tab: ConnTabId, id: &ProposalId, digest: &str) {
         let shows = self.reviewing(id, digest);
-        let now = Instant::now();
+        let now = crate::proposals::review::now();
         let Some(shown) = self
             .workspace_mut(tab)
             .and_then(crate::model::Workspace::agents_tab_mut)
@@ -218,7 +217,7 @@ impl App {
         else {
             return;
         };
-        shown.changed(Instant::now());
+        shown.changed(crate::proposals::review::now());
         if pending {
             self.backend
                 .send(Command::Agents(AgentsCommand::RejectProposal {

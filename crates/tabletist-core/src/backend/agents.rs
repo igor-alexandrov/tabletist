@@ -362,6 +362,9 @@ fn short_id(id: &ConnectionId, length: usize) -> String {
 /// What the backend is told of the server.
 #[derive(Debug)]
 pub enum AgentsCommand {
+    /// Set the time the regular expiry task sees for this test's backend.
+    #[cfg(any(test, feature = "testing"))]
+    PinProposalExpiry(Instant),
     /// The connections agents may use, and the SSH host keys the user
     /// trusts. Sent whenever either changes. Kept while the server is off.
     Policy {
@@ -639,6 +642,8 @@ impl Agents {
             self.proposals_told = Some(tokio::spawn(tell_proposals(actor, outbox.clone())));
         }
         match command {
+            #[cfg(any(test, feature = "testing"))]
+            AgentsCommand::PinProposalExpiry(now) => self.gateway.proposals().pin_expiry(now),
             AgentsCommand::ReviewProposal(id) => {
                 let review = self.gateway.proposals().review_of(&id).map(Box::new);
                 outbox.emit(super::Event::Agents(AgentsEvent::ProposalReview {
