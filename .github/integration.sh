@@ -11,6 +11,8 @@ bin="${RUNNER_TEMP:?}/integration"
 build() {
     local targets=("${common[@]}" files_attach mysql postgres service ssh)
     local tests=() name path
+    # ClickHouse is not an engine yet: only its own suite runs these.
+    targets+=(clickhouse)
     mkdir "$bin"
     for name in "${targets[@]}"; do
         tests+=(--test "$name")
@@ -37,6 +39,17 @@ build() {
 
 case "$1" in
     build) build ;;
+    clickhouse)
+        # Without a URL its tests skip and pass, so each is required, and
+        # the tunnel's test has to be among those the filter runs.
+        : "${TABLETIST_TEST_CLICKHOUSE_URL:?}" "${TABLETIST_TEST_CLICKHOUSE_HTTPS_URL:?}"
+        : "${TABLETIST_TEST_SSH_URL:?}"
+        cd crates/tabletist-db
+        "$bin/tabletist_db" clickhouse:: --list |
+            grep -Fx "clickhouse::tests::a_tunnel_carries_the_session_and_tls_checks_the_real_host: test"
+        "$bin/tabletist_db" clickhouse::
+        "$bin/clickhouse"
+        ;;
     postgres|mysql|mariadb)
         (cd crates/tabletist-core && "$bin/tabletist_core")
         cd crates/tabletist-db
