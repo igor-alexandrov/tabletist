@@ -181,14 +181,31 @@ impl Canceller {
 async fn kill(http: &Http, id: &str) -> Result<()> {
     // `id` is ours (`query_id`): letters, digits and dashes only.
     let sql = format!("KILL QUERY WHERE query_id = '{id}' ASYNC FORMAT Null");
-    let mut answer = http.post(&sql, &[]).await?;
-    let mut drained = Vec::new();
+    said(http, &sql, &[]).await?;
+    Ok(())
+}
+
+/// The most of an answer to a kill, or to the count after it, that is read:
+/// a kill's row repeats the statement, whose length nothing bounds.
+const MAX_KILL_ANSWER: u64 = 64 * 1024;
+
+/// The whole answer to `sql`, or an error when it is cut short or longer
+/// than [`MAX_KILL_ANSWER`].
+async fn said(http: &Http, sql: &str, settings: &[(&str, &str)]) -> Result<String> {
+    let answer = http.post(sql, settings).await?;
+    let mut text = String::new();
     answer
         .body
-        .read_to_end(&mut drained)
+        .take(MAX_KILL_ANSWER + 1)
+        .read_to_string(&mut text)
         .await
         .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
-    Ok(())
+    if text.len() as u64 > MAX_KILL_ANSWER {
+        return Err(Error::ConnectionLost(
+            "could not cancel: the server's answer is too long".into(),
+        ));
+    }
+    Ok(text)
 }
 
 /// Kills the statement `id` and waits for it to stop: `Ok` once the server
@@ -205,35 +222,37 @@ async fn stop(http: &Http, id: &str) -> Result<()> {
 }
 
 /// Sends a `KILL QUERY` that waits (`SYNC`), and says whether the statement
-/// ended: no row (nothing ran under `id`), or a last row saying `finished`.
+/// ended: its row says `finished`, or the kill found nothing and the server
+/// counts nothing running under `id`. An answer without a row is no proof
+/// alone, for 25.8 then sends no byte at all.
 async fn killed(http: &Http, id: &str) -> Result<bool> {
     // `id` is ours (`query_id`): letters, digits and dashes only.
     let sql = format!("KILL QUERY WHERE query_id = '{id}' SYNC FORMAT TabSeparatedWithNames");
-    let mut answer = http.post(&sql, &[]).await?;
-    let mut text = String::new();
-    answer
-        .body
-        .read_to_string(&mut text)
-        .await
-        .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
-    Ok(kill_finished(&text))
+    let answer = said(http, &sql, &[]).await?;
+    if !answer.is_empty() && answer != KILL_NAMES {
+        return Ok(kill_finished(&answer, id));
+    }
+    let sql =
+        format!("SELECT count() FROM system.processes WHERE query_id = '{id}' FORMAT TabSeparated");
+    Ok(said(http, &sql, &[("extremes", "0")]).await? == "0\n")
 }
 
+/// The names a `KILL QUERY` answers with in `TabSeparatedWithNames`.
+const KILL_NAMES: &str = "kill_status\tquery_id\tuser\tquery\n";
+
 /// Whether a `KILL QUERY ... SYNC` answer in `TabSeparatedWithNames` says
-/// the statement ended. Its rows follow each kill as it goes (`waiting`,
-/// then `finished`, or `cant_cancel`), so the last row is where it ended.
-fn kill_finished(answer: &str) -> bool {
-    let mut lines = answer.lines();
-    let Some(status) = lines
-        .next()
-        .and_then(|names| names.split('\t').position(|name| name == "kill_status"))
+/// the statement `id` ended. Its rows follow the kill as it goes, so the
+/// last one is where it ended: whole, of `id`, and `finished`.
+fn kill_finished(answer: &str, id: &str) -> bool {
+    let Some(rows) = answer
+        .strip_prefix(KILL_NAMES)
+        .and_then(|rows| rows.strip_suffix('\n'))
     else {
         return false;
     };
-    match lines.rfind(|line| !line.is_empty()) {
-        None => true,
-        Some(row) => row.split('\t').nth(status) == Some("finished"),
-    }
+    let last = rows.rsplit('\n').next().unwrap_or_default();
+    let fields: Vec<_> = last.split('\t').collect();
+    matches!(fields[..], ["finished", of, _, _] if of == id)
 }
 
 /// How long a statement dropped mid-run is waited for while it is killed.
@@ -247,7 +266,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// future is dropped mid-run, or whose connection is lost, is stopped
 /// first: its `query_id` stays for a
 /// [`Canceller`], and the session takes no other statement, until the
-/// server says it ended. When it cannot say so, the `query_id` stays, and
+/// server says it ended. When it does not say so, the `query_id` stays, and
 /// the next statement stops it before it runs or fails. A kill that finds
 /// nothing may come before the server registered the statement; its
 /// closed connection cancels that one (see the module's note).
@@ -344,29 +363,32 @@ mod tests {
 
     #[test]
     fn a_kill_is_finished_by_its_last_row() {
-        let names = "kill_status\tquery_id\tuser\tquery\n";
-        // Nothing ran under the id.
-        assert!(kill_finished(names));
-        assert!(kill_finished(&format!(
-            "{names}waiting\tq\tu\tSELECT 1\nfinished\tq\tu\tSELECT 1\n"
-        )));
-        assert!(!kill_finished(&format!("{names}waiting\tq\tu\tSELECT 1\n")));
-        assert!(!kill_finished(&format!(
-            "{names}cant_cancel\tq\tu\tSELECT 1\n"
-        )));
-        // Not the answer a kill gives: nothing says it stopped.
-        assert!(!kill_finished(""));
-        assert!(!kill_finished("Code: 497. Not enough privileges\n"));
+        let finished = |rows: &str| kill_finished(&format!("{KILL_NAMES}{rows}"), "q");
+        assert!(finished("finished\tq\tu\tSELECT 1\n"));
+        assert!(finished(
+            "waiting\tq\tu\tSELECT 1\nfinished\tq\tu\tSELECT 1\n"
+        ));
+        assert!(!finished("waiting\tq\tu\tSELECT 1\n"));
+        assert!(!finished("cant_cancel\tq\tu\tSELECT 1\n"));
+        // Another statement's, and one with no end.
+        assert!(!finished("finished\tq2\tu\tSELECT 1\n"));
+        assert!(!finished("finished\tq\tu\tSELECT 1"));
+        // No row, and not the answer a kill gives: nothing says it stopped.
+        assert!(!finished(""));
+        assert!(!kill_finished("", "q"));
+        assert!(!kill_finished("Code: 497. Not enough privileges\n", "q"));
     }
 
     type Heard = Arc<Mutex<Vec<String>>>;
 
     /// A server that never answers a statement (or with `cut`, begins its
-    /// answer and closes the connection), and answers each `KILL QUERY`
-    /// with the next of `answers` (the last one again once they run out).
-    /// Gives its port, the kills' texts and the texts of the statements
-    /// whose connections closed.
-    async fn kill_server(answers: Vec<&'static str>, cut: bool) -> (u16, Heard, Heard) {
+    /// answer and closes the connection), and answers each `KILL QUERY` and
+    /// each count of what runs with the next of `answers` (the last one
+    /// again once they run out), `{id}` in it being the `query_id` asked
+    /// for. One that begins with `HTTP/` is sent as it is, and the
+    /// connection closed. Gives its port, the texts of the kills and counts,
+    /// and those of the statements whose connections closed.
+    async fn kill_server(answers: Vec<String>, cut: bool) -> (u16, Heard, Heard) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let kills = Heard::default();
@@ -394,7 +416,9 @@ mod tests {
                                 }
                                 Ok(n) => request.extend_from_slice(&chunk[..n]),
                             }
-                            if request.ends_with(b"SYNC FORMAT TabSeparatedWithNames") {
+                            if request.ends_with(b"SYNC FORMAT TabSeparatedWithNames")
+                                || request.ends_with(b"FORMAT TabSeparated")
+                            {
                                 break;
                             }
                             if cut && request.ends_with(b"\r\n\r\nSELECT 1") {
@@ -406,9 +430,19 @@ mod tests {
                         }
                         let answer = {
                             let mut heard = heard.lock().unwrap();
-                            heard.push(String::from_utf8_lossy(&request).into_owned());
-                            answers[(heard.len() - 1).min(answers.len() - 1)]
+                            let text = String::from_utf8_lossy(&request).into_owned();
+                            let id = text
+                                .split_once("query_id = '")
+                                .and_then(|(_, rest)| rest.split_once('\''))
+                                .map(|(id, _)| id.to_owned())
+                                .unwrap();
+                            heard.push(text);
+                            answers[(heard.len() - 1).min(answers.len() - 1)].replace("{id}", &id)
                         };
+                        if answer.starts_with("HTTP/") {
+                            let _ = socket.write_all(answer.as_bytes()).await;
+                            return;
+                        }
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{answer}",
                             answer.len()
@@ -450,15 +484,14 @@ mod tests {
         id
     }
 
-    const NAMES: &str = "kill_status\tquery_id\tuser\tquery\n";
     const FINISHED: &str = "kill_status\tquery_id\tuser\tquery\n\
-        waiting\tq\tu\tSELECT 1\nfinished\tq\tu\tSELECT 1\n";
+        waiting\t{id}\tu\tSELECT 1\nfinished\t{id}\tu\tSELECT 1\n";
     const CANT_CANCEL: &str = "kill_status\tquery_id\tuser\tquery\n\
-        cant_cancel\tq\tu\tSELECT 1\n";
+        cant_cancel\t{id}\tu\tSELECT 1\n";
 
     #[tokio::test]
     async fn a_statement_dropped_mid_run_is_stopped_before_the_next() {
-        let (port, kills, statements) = kill_server(vec![FINISHED], false).await;
+        let (port, kills, statements) = kill_server(vec![FINISHED.into()], false).await;
         let session = session_on(port).await;
         let id = drop_mid_run(&session).await;
 
@@ -500,7 +533,11 @@ mod tests {
         // The kill is refused, then the server's answer is no kill's, then
         // the statement ends.
         let (port, kills, _) = kill_server(
-            vec![CANT_CANCEL, "Code: 497. Not enough privileges\n", FINISHED],
+            vec![
+                CANT_CANCEL.into(),
+                "Code: 497. Not enough privileges\n".into(),
+                FINISHED.into(),
+            ],
             false,
         )
         .await;
@@ -529,7 +566,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_statement_cut_off_mid_answer_is_stopped_before_the_next() {
-        let (port, kills, _) = kill_server(vec![FINISHED], true).await;
+        let (port, kills, _) = kill_server(vec![FINISHED.into()], true).await;
         let session = session_on(port).await;
         let error = session.select_page("SELECT 1", 1).await.unwrap_err();
         assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
@@ -548,13 +585,106 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_statement_that_was_never_there_needs_no_stopping() {
-        let (port, kills, _) = kill_server(vec![NAMES], false).await;
-        let session = session_on(port).await;
-        drop_mid_run(&session).await;
-        drop(session.one_at_a_time.lock().await);
-        assert_eq!(kills.lock().unwrap().len(), 1);
-        assert_eq!(session.running.lock().unwrap().clone(), None);
+    async fn a_kill_that_found_nothing_is_confirmed_by_a_count() {
+        // 25.8 answers with no byte where nothing matches, not with names.
+        for nothing in ["", KILL_NAMES] {
+            let (port, asked, _) = kill_server(vec![nothing.into(), "0\n".into()], false).await;
+            let session = session_on(port).await;
+            let id = drop_mid_run(&session).await;
+            drop(session.one_at_a_time.lock().await);
+            assert_eq!(session.running.lock().unwrap().clone(), None, "{nothing:?}");
+            let asked = asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 2, "{asked:?}");
+            assert!(
+                asked[1].ends_with(&format!(
+                    "SELECT count() FROM system.processes WHERE query_id = '{id}' \
+                     FORMAT TabSeparated"
+                )),
+                "{asked:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_does_not_show_the_end_keeps_the_statement() {
+        let long = format!(
+            "{KILL_NAMES}finished\t{{id}}\tu\t{}\n",
+            "x".repeat(64 * 1024)
+        );
+        let cases: [(&str, Vec<String>); 12] = [
+            ("still counted", vec!["".into(), "1\n".into()]),
+            ("a blank count", vec!["".into(), "".into()]),
+            ("a count with no end", vec!["".into(), "0".into()]),
+            ("a count and more", vec!["".into(), "0\n0\n".into()]),
+            (
+                "a count cut short",
+                vec![
+                    "".into(),
+                    "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n0\n".into(),
+                ],
+            ),
+            ("a blank line", vec!["\n".into(), "0\n".into()]),
+            (
+                "names cut short",
+                vec!["kill_status\tquery".into(), "0\n".into()],
+            ),
+            (
+                "a kill cut before any row",
+                vec![
+                    "HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n".into(),
+                    "0\n".into(),
+                ],
+            ),
+            (
+                // No length was promised, so only the row shows the cut.
+                "a row cut short",
+                vec![format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{KILL_NAMES}finished\t{{id}}\tu\tSEL"
+                )],
+            ),
+            (
+                "a row of another width",
+                vec![format!("{KILL_NAMES}finished\t{{id}}\n")],
+            ),
+            (
+                "another statement's row",
+                vec![format!(
+                    "{KILL_NAMES}finished\ttabletist-0-1\tu\tSELECT 1\n"
+                )],
+            ),
+            ("a row past the cap", vec![long]),
+        ];
+        for (case, answers) in cases {
+            let (port, _, _) = kill_server(answers, false).await;
+            let session = session_on(port).await;
+            let id = drop_mid_run(&session).await;
+            drop(session.one_at_a_time.lock().await);
+            assert_eq!(session.running.lock().unwrap().clone(), Some(id), "{case}");
+        }
+    }
+
+    /// Against the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is set.
+    #[tokio::test]
+    async fn a_server_that_runs_nothing_under_an_id_needs_no_stopping() {
+        let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
+            return;
+        };
+        let url = url::Url::parse(&url).unwrap();
+        let endpoint = Endpoint {
+            host: url.host_str().unwrap().to_owned(),
+            port: url.port().unwrap(),
+            via: None,
+            tls: TlsMode::Disable,
+            ca_file: None,
+        };
+        let login = Login {
+            user: url.username().to_owned(),
+            password: url.password().unwrap_or_default().to_owned(),
+            database: url.path().trim_start_matches('/').to_owned(),
+        };
+        let session = Session::connect(endpoint, login).await.unwrap();
+        stop(&session.http, &query_id()).await.unwrap();
     }
 
     /// The compose SSH server and its password, from

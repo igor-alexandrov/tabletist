@@ -252,6 +252,72 @@ async fn a_statement_dropped_mid_run_has_stopped_when_the_next_runs() {
     assert_eq!(left.rows, [vec![Value::Int(0)]]);
 }
 
+/// How many statements whose text holds `marker` the server runs, but for
+/// the one asking.
+async fn running_with(session: &Session, marker: &str) -> Value {
+    let sql = format!(
+        "SELECT count() FROM system.processes \
+         WHERE query LIKE '%{marker}%' AND query NOT LIKE '%system.processes%'"
+    );
+    let page = session.select_page(&sql, 1).await.unwrap();
+    page.rows[0][0].clone()
+}
+
+#[tokio::test]
+async fn stopping_a_dropped_statement_leaves_another_sessions_running() {
+    let (Some(dropping), Some(other)) = (session().await, session().await) else {
+        return;
+    };
+    let marker = format!("kept-{}", std::process::id());
+    let slow =
+        format!("SELECT sleepEachRow(1), '{marker}' FROM numbers(60) SETTINGS max_block_size = 1");
+    let other = Arc::new(other);
+    let running = tokio::spawn({
+        let (other, slow) = (Arc::clone(&other), slow.clone());
+        async move { other.select_page(&slow, 100).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while running_with(&dropping, &marker).await != Value::Int(1) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the other session's statement did not start");
+
+    // The same text, so only the `query_id` tells the two apart.
+    let page = dropping.select_page(&slow, 100);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), page)
+            .await
+            .is_err()
+    );
+    assert_eq!(running_with(&dropping, &marker).await, Value::Int(1));
+    assert!(!running.is_finished());
+    let outcome = cancel_until_done(&other, running).await;
+    assert_eq!(outcome.unwrap_err(), Error::Cancelled);
+}
+
+#[tokio::test]
+async fn a_dropped_statement_too_long_for_a_kills_answer_is_stopped() {
+    let Some(session) = session().await else {
+        return;
+    };
+    // The kill's row repeats the statement, past what is read of it.
+    let marker = format!("long-{}", std::process::id());
+    let slow = format!(
+        "SELECT sleepEachRow(1), '{marker}', length('{}') FROM numbers(60) \
+         SETTINGS max_block_size = 1",
+        "x".repeat(70_000)
+    );
+    let page = session.select_page(&slow, 100);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), page)
+            .await
+            .is_err()
+    );
+    assert_eq!(running_with(&session, &marker).await, Value::Int(0));
+}
+
 #[tokio::test]
 async fn a_session_runs_one_statement_at_a_time_so_cancel_finds_it() {
     let Some(session) = session().await else {
