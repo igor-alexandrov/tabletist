@@ -17,6 +17,15 @@ quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\
   abort "Missing #{command}" unless quality.include?(command)
 end
 
+# The matrix only gives native coverage when each runner executes its workload.
+{ "standalone-macos" => "standalone-macos.sh", "standalone-windows" => "standalone-windows.ps1" }.each do |name, script|
+  job = jobs.fetch(name)
+  abort "#{name} must run on its matrix OS" unless job["runs-on"] == '${{ matrix.os }}'
+  unless job.fetch("steps").any? { |step| step["run"]&.strip == "packaging/ci/#{script}" }
+    abort "#{name} must run #{script}"
+  end
+end
+
 # A missing URL makes the corresponding integration tests skip and pass.
 suites = jobs.dig("integration-build", "steps").flat_map do |step|
   env = step.fetch("env", {})
