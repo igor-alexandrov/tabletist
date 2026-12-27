@@ -664,6 +664,18 @@ use crate::connections::SavedConnection;
 use crate::model::{Action, ConnTabId, TabId};
 use tabletist_db::{Driver, ObjectInfo, ObjectKind};
 
+/// An app over the recording backend, with no egui attached, and the
+/// folder of its files: it goes with the folder, so a test keeps both.
+pub fn app() -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(
+        AppDirs::at(dir.path()),
+        Settings::default().into(),
+        crate::backend::Backend::recording(),
+    );
+    (app, dir)
+}
+
 pub fn last_sent(app: &App) -> &Command {
     app.backend.sent.last().expect("a command was sent")
 }
@@ -730,6 +742,162 @@ pub fn asked_access(app: &App) -> tabletist_db::Access {
     .expect("a Connect was sent")
 }
 
+/// Connects the fixture in the active tab, its "Open read-only" box as
+/// given: [`Harness::connect_fake_as`] without a frame.
+pub fn connect_fake_as(app: &mut App, read_only: bool) -> ConnTabId {
+    let mut saved = fixture_connection();
+    saved.read_only = Some(read_only);
+    connect_with(app, saved, fixture_objects())
+}
+
+/// Connects `saved` in the active tab through the recording backend and
+/// answers the tree's first requests: schema `main` with `objects`.
+pub fn connect_with(app: &mut App, saved: SavedConnection, objects: Vec<ObjectInfo>) -> ConnTabId {
+    let conn = saved.id.clone();
+    app.connections.upsert(saved);
+    let tab = app.active_tab_id();
+    app.apply(Action::Connect { tab, conn });
+    let Command::Connect {
+        session, request, ..
+    } = *last_sent(app)
+    else {
+        panic!("expected Connect");
+    };
+    let access = asked_access(app);
+    app.apply(Action::Backend(Event::Connected {
+        session,
+        request,
+        driver: Driver::Sqlite,
+        encrypted: false,
+        access,
+    }));
+    // The schemas and the guessed default schema's objects, asked
+    // together.
+    let Command::ListTree { schema, .. } = last_sent(app) else {
+        panic!("expected ListTree");
+    };
+    assert_eq!(schema, "main");
+    answer_tree(app, vec!["main".into()], objects);
+    tab
+}
+
+/// `book_covers` open and pinned on a writable connection, its structure
+/// and rows loaded, with the key of `publisher_id` to `publishers`: a
+/// table whose `publisher_id` cells open the picker.
+pub fn keyed_covers(app: &mut App) -> (ConnTabId, TabId) {
+    let tab = connect_fake_as(app, false);
+    app.apply(Action::OpenObject {
+        tab,
+        object: tabletist_db::ObjectRef::new("main", "book_covers"),
+        kind: ObjectKind::Table,
+        pin: true,
+    });
+    answer_structure(app, keyed_covers_structure());
+    answer_rows(app, keyed_covers_page());
+    let id = app
+        .workspace(tab)
+        .and_then(|workspace| workspace.active_tab)
+        .expect("the table's tab is open");
+    (tab, id)
+}
+
+/// Answers the newest FetchRows command, or the page of the newest Open,
+/// with `page`.
+pub fn answer_rows(app: &mut App, page: RowPage) {
+    let (session, request) = app
+        .backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::FetchRows {
+                session, request, ..
+            }
+            | Command::Open {
+                session,
+                rows: request,
+                ..
+            } => Some((*session, *request)),
+            _ => None,
+        })
+        .expect("a FetchRows or an Open was sent");
+    app.apply(Action::Backend(Event::Rows {
+        session,
+        request,
+        result: Ok(page),
+    }));
+}
+
+/// Answers the latest `Describe`, or the structure of the latest `Open`,
+/// with `structure`.
+pub fn answer_structure(app: &mut App, structure: tabletist_db::Structure) {
+    let (session, request) = app
+        .backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::Describe {
+                session, request, ..
+            }
+            | Command::Open {
+                session,
+                structure: request,
+                ..
+            } => Some((*session, *request)),
+            _ => None,
+        })
+        .expect("a Describe or an Open was sent");
+    app.apply(Action::Backend(Event::Structure {
+        session,
+        request,
+        result: Ok(structure),
+    }));
+}
+
+/// The `Lookup` commands sent so far, with their requests.
+pub fn lookups(app: &App) -> Vec<(SessionId, RequestId, tabletist_db::Lookup)> {
+    app.backend
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Lookup {
+                session,
+                request,
+                lookup,
+            } => Some((*session, *request, lookup.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Answers the lookups of [`lookups`] from `from` on, in the order they
+/// were sent, as a table holding `rows` would. One that was superseded, or
+/// answered before, is answered too: the app drops what it no longer
+/// waits for. Returns how many it answered.
+pub fn answer_lookups(app: &mut App, from: usize, rows: &[(i64, &str)]) -> usize {
+    let waiting = lookups(app).split_off(from);
+    for (session, request, lookup) in &waiting {
+        app.apply(Action::Backend(Event::Lookup {
+            session: *session,
+            request: *request,
+            result: Ok(fake_lookup(lookup, rows)),
+        }));
+    }
+    waiting.len()
+}
+
+/// Answers the lookup at `index` of [`lookups`] alone, as a table holding
+/// `rows` would.
+pub fn answer_lookup_at(app: &mut App, index: usize, rows: &[(i64, &str)]) {
+    let (session, request, lookup) = lookups(app)[index].clone();
+    app.apply(Action::Backend(Event::Lookup {
+        session,
+        request,
+        result: Ok(fake_lookup(&lookup, rows)),
+    }));
+}
+
 impl Harness {
     /// Connects the active tab through the recording backend and answers the
     /// tree's first requests: schema `main` with `users`, `orders` and the
@@ -742,40 +910,14 @@ impl Harness {
     /// box as given. The session's access is read from that box at every
     /// connect, so a writable fixture comes back writable from a reconnect.
     pub fn connect_fake_as(&mut self, read_only: bool) -> ConnTabId {
-        let mut saved = fixture_connection();
-        saved.read_only = Some(read_only);
-        self.connect_with(saved, fixture_objects())
+        connect_fake_as(&mut self.app, read_only)
     }
 
     /// Connects `saved` in the active tab through the recording backend
     /// and answers the tree's first requests: schema `main` with
     /// `objects`, as [`Self::connect_fake`] does with its own.
     pub fn connect_with(&mut self, saved: SavedConnection, objects: Vec<ObjectInfo>) -> ConnTabId {
-        let conn = saved.id.clone();
-        self.app.connections.upsert(saved);
-        let tab = self.app.active_tab_id();
-        self.app.apply(Action::Connect { tab, conn });
-        let Command::Connect {
-            session, request, ..
-        } = *last_sent(&self.app)
-        else {
-            panic!("expected Connect");
-        };
-        self.app.apply(Action::Backend(Event::Connected {
-            session,
-            request,
-            driver: Driver::Sqlite,
-            encrypted: false,
-            access: crate::testing::asked_access(&self.app),
-        }));
-        // The schemas and the guessed default schema's objects, asked
-        // together.
-        let Command::ListTree { schema, .. } = last_sent(&self.app) else {
-            panic!("expected ListTree");
-        };
-        assert_eq!(schema, "main");
-        answer_tree(&mut self.app, vec!["main".into()], objects);
-        tab
+        connect_with(&mut self.app, saved, objects)
     }
 }
 
@@ -1010,57 +1152,13 @@ impl Harness {
     /// Answers the newest FetchRows command, or the page of the newest
     /// Open, with `page`.
     pub fn answer_rows(&mut self, page: RowPage) {
-        let (session, request) = self
-            .app
-            .backend
-            .sent
-            .iter()
-            .rev()
-            .find_map(|command| match command {
-                Command::FetchRows {
-                    session, request, ..
-                }
-                | Command::Open {
-                    session,
-                    rows: request,
-                    ..
-                } => Some((*session, *request)),
-                _ => None,
-            })
-            .expect("a FetchRows or an Open was sent");
-        self.app.apply(Action::Backend(Event::Rows {
-            session,
-            request,
-            result: Ok(page),
-        }));
+        answer_rows(&mut self.app, page);
     }
 
     /// Answers the latest `Describe`, or the structure of the latest
     /// `Open`, with `structure`.
     pub fn answer_structure(&mut self, structure: tabletist_db::Structure) {
-        let (session, request) = self
-            .app
-            .backend
-            .sent
-            .iter()
-            .rev()
-            .find_map(|command| match command {
-                Command::Describe {
-                    session, request, ..
-                }
-                | Command::Open {
-                    session,
-                    structure: request,
-                    ..
-                } => Some((*session, *request)),
-                _ => None,
-            })
-            .expect("a Describe or an Open was sent");
-        self.app.apply(Action::Backend(Event::Structure {
-            session,
-            request,
-            result: Ok(structure),
-        }));
+        answer_structure(&mut self.app, structure);
     }
 
     /// Answers the newest `ReadDdl` sent with `result`.
@@ -1115,21 +1213,7 @@ impl Harness {
     /// As [`Self::book_covers`], with the key of `publisher_id` to
     /// `publishers`: a table whose `publisher_id` cells open the picker.
     pub fn keyed_covers(&mut self) -> (ConnTabId, TabId) {
-        let tab = self.connect_fake_as(false);
-        self.app.apply(Action::OpenObject {
-            tab,
-            object: tabletist_db::ObjectRef::new("main", "book_covers"),
-            kind: ObjectKind::Table,
-            pin: true,
-        });
-        self.answer_structure(keyed_covers_structure());
-        self.answer_rows(keyed_covers_page());
-        let id = self
-            .app
-            .workspace(tab)
-            .and_then(|workspace| workspace.active_tab)
-            .expect("the table's tab is open");
-        (tab, id)
+        keyed_covers(&mut self.app)
     }
 
     /// `genres` open, writable, its structure and its two rows loaded.
@@ -1173,19 +1257,7 @@ impl Harness {
 
     /// The `Lookup` commands sent so far, with their requests.
     pub fn lookups(&self) -> Vec<(SessionId, RequestId, tabletist_db::Lookup)> {
-        self.app
-            .backend
-            .sent
-            .iter()
-            .filter_map(|command| match command {
-                Command::Lookup {
-                    session,
-                    request,
-                    lookup,
-                } => Some((*session, *request, lookup.clone())),
-                _ => None,
-            })
-            .collect()
+        lookups(&self.app)
     }
 
     /// Answers every lookup not answered yet, in the order they were
@@ -1193,16 +1265,9 @@ impl Harness {
     /// answered too: the app drops what it no longer waits for. Returns
     /// how many it answered.
     pub fn answer_lookups(&mut self, rows: &[(i64, &str)]) -> usize {
-        let waiting: Vec<_> = self.lookups().split_off(self.lookups_answered);
-        for (session, request, lookup) in &waiting {
-            self.app.apply(Action::Backend(Event::Lookup {
-                session: *session,
-                request: *request,
-                result: Ok(fake_lookup(lookup, rows)),
-            }));
-        }
-        self.lookups_answered += waiting.len();
-        waiting.len()
+        let answered = answer_lookups(&mut self.app, self.lookups_answered, rows);
+        self.lookups_answered += answered;
+        answered
     }
 
     /// Answers the lookup at `index` of [`Self::lookups`] alone, as a table
@@ -1211,12 +1276,7 @@ impl Harness {
     /// the rest by hand (or by [`Self::answer_lookups`], which then
     /// answers this one again, and the app drops it).
     pub fn answer_lookup_at(&mut self, index: usize, rows: &[(i64, &str)]) {
-        let (session, request, lookup) = self.lookups()[index].clone();
-        self.app.apply(Action::Backend(Event::Lookup {
-            session,
-            request,
-            result: Ok(fake_lookup(&lookup, rows)),
-        }));
+        answer_lookup_at(&mut self.app, index, rows);
     }
 
     /// Answers the newest lookup with `error`, and counts every lookup

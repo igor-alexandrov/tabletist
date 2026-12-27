@@ -12045,6 +12045,7 @@ fn hold_check(
 mod tests {
     use super::*;
     use crate::model::{Action, ConnTabContent};
+    use crate::testing::app;
 
     /// A whole row of one column is a row, not one cell: ⌘C writes it as
     /// TSV, its NULL empty, where one cell alone is written `NULL`.
@@ -12125,16 +12126,6 @@ mod tests {
             copying.map(|copying| copying.copied),
             Some(crate::export::Copied::TooLarge)
         ));
-    }
-
-    fn app() -> (App, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        let app = App::new(
-            AppDirs::at(dir.path()),
-            Settings::default().into(),
-            Backend::recording(),
-        );
-        (app, dir)
     }
 
     /// A labels file of the first format kept its choices by connection

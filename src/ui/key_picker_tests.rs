@@ -155,42 +155,6 @@ fn a_typed_character_is_searched_for_at_once() {
     assert_eq!(picker.highlight, Some(0));
 }
 
-/// Test 16: a later answer replaces the list, an answer for an earlier
-/// text is dropped, and a search overtaken by more typing is left to end:
-/// nothing is cancelled while the editor is open.
-#[test]
-fn an_answer_for_an_earlier_text_is_dropped() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    edit(&mut harness, tab, id, 0, EditStart::Typed("h".into()));
-    let of_h = listed(&harness, tab, id);
-    assert_eq!(of_h.len(), 3);
-    // Two searches sent, neither answered: `ha` is the second lookup sent,
-    // `harb` the third.
-    set_text(&mut harness, tab, id, "ha");
-    harness.app.send_due_lookups(std::time::Instant::now());
-    set_text(&mut harness, tab, id, "harb");
-    harness.app.send_due_lookups(std::time::Instant::now());
-    assert_eq!(harness.lookups().len(), 3);
-    // Once more, so the sweep for lookups no picker waits for has run.
-    harness.app.send_due_lookups(std::time::Instant::now());
-    assert_eq!(cancelled(&harness), [], "a search was cancelled");
-    // Only the earlier text's answer comes: the list is not its.
-    harness.answer_lookup_at(1, &PUBLISHERS);
-    assert_eq!(
-        picker(&harness, tab, id).unwrap().listed.as_deref(),
-        Some("h")
-    );
-    assert_eq!(listed(&harness, tab, id), of_h);
-    // The text that shows answers last, and the list is its.
-    harness.answer_lookups(&PUBLISHERS);
-    assert_eq!(
-        picker(&harness, tab, id).unwrap().listed.as_deref(),
-        Some("harb")
-    );
-    assert_eq!(listed(&harness, tab, id), [HARBOR_PRESS, HARBOR_LIGHTS]);
-    assert_eq!(cancelled(&harness), []);
-}
-
 /// Test 17: a column no one-column key names opens the text editor and
 /// no list, and so does the large editor.
 #[test]
@@ -229,38 +193,6 @@ fn a_search_that_fails_says_so_and_leaves_the_text_editor() {
     assert_eq!(picker.take("91"), Take::Text);
 }
 
-/// Spec 8, the last point: an editor that goes takes its searches with
-/// it, the read of the matches only. The pinned row's is one row by its
-/// key, and is left to end.
-#[test]
-fn closing_the_editor_cancels_what_runs() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    open(&mut harness, tab, id, 0, EditStart::Typed("h".into()));
-    harness.answer_structure(publishers_structure());
-    let running = harness.lookups().last().unwrap().1;
-    assert_eq!(cancelled(&harness), []);
-    harness.app.apply(Action::CancelEdit { tab, id });
-    harness.app.send_due_lookups(std::time::Instant::now());
-    assert_eq!(cancelled(&harness), [running]);
-    // Its late answer finds no picker and changes nothing.
-    harness.answer_lookups(&PUBLISHERS);
-    assert!(!editing(&harness, tab, id));
-
-    // Opened on a value that names a row, there are two reads: the pinned
-    // row's, then the matches'. Only the second is stopped.
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    open(&mut harness, tab, id, 1, EditStart::Value);
-    harness.answer_structure(publishers_structure());
-    let sent = harness.lookups();
-    assert_eq!(sent.len(), 2);
-    let (pinned, matching) = (sent[0].1, sent[1].1);
-    harness.app.apply(Action::CancelEdit { tab, id });
-    harness.app.send_due_lookups(std::time::Instant::now());
-    let stopped = cancelled(&harness);
-    assert!(stopped.contains(&matching));
-    assert!(!stopped.contains(&pinned));
-}
-
 /// A read the session cancelled that the picker did not ask to be
 /// cancelled came back by a late signal: it is sent again, once.
 #[test]
@@ -280,32 +212,6 @@ fn a_read_cancelled_unasked_is_sent_again() {
     harness.answer_lookups(&PUBLISHERS);
     assert_eq!(listed(&harness, tab, id).len(), 3);
     assert!(self::picker(&harness, tab, id).unwrap().failed.is_none());
-}
-
-/// When the picker's next search is due.
-fn due_of(harness: &Harness, tab: ConnTabId, id: TabId) -> Option<Instant> {
-    picker(harness, tab, id)?.due
-}
-
-/// Spec 3: a search is sent after a pause in the typing, not on each
-/// keystroke. The test reads when the search is due and asks at that
-/// time, so it does not depend on the clock.
-#[test]
-fn a_search_waits_for_a_pause_in_the_typing() {
-    let (mut harness, tab, id) = covers_in(Look::macos());
-    harness.app.lookup_delay = Duration::from_millis(150);
-    edit(&mut harness, tab, id, 0, EditStart::Typed("h".into()));
-    set_text(&mut harness, tab, id, "ha");
-    let due = due_of(&harness, tab, id).expect("the text waits for its search");
-    let sent = harness.lookups().len();
-    let wait = harness.app.send_due_lookups(due - Duration::from_millis(1));
-    assert_eq!(harness.lookups().len(), sent, "sent before the pause");
-    let wait = wait.expect("a search is due later");
-    assert!(wait > Duration::ZERO, "{wait:?}");
-    assert!(wait <= Duration::from_millis(150), "{wait:?}");
-    let wait = harness.app.send_due_lookups(due + Duration::from_millis(1));
-    assert_eq!(wait, None);
-    assert_eq!(harness.lookups().len(), sent + 1);
 }
 
 /// The frame sends what is due itself, and asks to be drawn again when the

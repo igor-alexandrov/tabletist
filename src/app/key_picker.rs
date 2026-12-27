@@ -630,3 +630,176 @@ impl App {
         next
     }
 }
+
+/// The picker's searches without a frame, on the Bookshop's `book_covers`
+/// and `publishers`. What takes a key, a click or a frame is tested in
+/// `src/ui/key_picker_tests.rs`.
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::App;
+    use crate::backend::{Command, RequestId};
+    use crate::key_picker::Picker;
+    use crate::model::{Action, CellPos, ConnTabId, EditStart, Pane, TabId};
+    use crate::testing::{
+        PUBLISHERS, answer_lookup_at, answer_lookups, answer_structure, app, keyed_covers, lookups,
+        publishers_structure,
+    };
+    use crate::theme::Look;
+
+    const HARBOR_PRESS: &str = "9100000000000000004";
+    const HARBOR_LIGHTS: &str = "9100000000000000007";
+
+    /// The covers with their key to publishers, writable, in the macOS
+    /// look, the grid holding the keyboard. A search is due as soon as its
+    /// text is typed.
+    fn covers() -> (App, tempfile::TempDir, ConnTabId, TabId) {
+        let (mut app, dir) = app();
+        app.look = Look::macos();
+        app.lookup_delay = Duration::ZERO;
+        let (tab, id) = keyed_covers(&mut app);
+        app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+        (app, dir, tab, id)
+    }
+
+    /// Opens the editor on `publisher_id` of the page's row `row`, and
+    /// answers the publishers' columns: its lookups are sent, and wait.
+    fn open(app: &mut App, tab: ConnTabId, id: TabId, row: usize, start: EditStart) {
+        let cell = CellPos { row, col: 1 };
+        app.apply(Action::EditCell {
+            tab,
+            id,
+            cell,
+            start,
+        });
+        answer_structure(app, publishers_structure());
+    }
+
+    /// Makes the editor's text `text`, as typing does, and no more.
+    fn set_text(app: &mut App, tab: ConnTabId, id: TabId, text: &str) {
+        app.editor_mut(tab, id).unwrap().text = text.to_owned();
+        app.apply(Action::EditorTyped { tab, id });
+    }
+
+    fn editor(app: &App, tab: ConnTabId, id: TabId) -> Option<&crate::edit::Editor> {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        object.edits.editor.as_ref()
+    }
+
+    fn picker(app: &App, tab: ConnTabId, id: TabId) -> &Picker {
+        editor(app, tab, id).unwrap().picker.as_ref().unwrap()
+    }
+
+    /// The keys the picker lists, as text.
+    fn listed(app: &App, tab: ConnTabId, id: TabId) -> Vec<String> {
+        let options = picker(app, tab, id).options.iter();
+        options
+            .map(|option| crate::format::plain_text(&option.key))
+            .collect()
+    }
+
+    /// The requests a `Cancel` was sent for.
+    fn cancelled(app: &App) -> Vec<RequestId> {
+        let sent = app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Cancel { request, .. } => Some(*request),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// A later answer replaces the list, an answer for an earlier text is
+    /// dropped, and a search overtaken by more typing is left to end:
+    /// nothing is cancelled while the editor is open.
+    #[test]
+    fn an_answer_for_an_earlier_text_is_dropped() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        let answered = answer_lookups(&mut app, 0, &PUBLISHERS);
+        let of_h = listed(&app, tab, id);
+        assert_eq!(of_h.len(), 3);
+        // Two searches sent, neither answered: `ha` is the second lookup
+        // sent, `harb` the third.
+        set_text(&mut app, tab, id, "ha");
+        app.send_due_lookups(Instant::now());
+        set_text(&mut app, tab, id, "harb");
+        app.send_due_lookups(Instant::now());
+        assert_eq!(lookups(&app).len(), 3);
+        // Once more, so the sweep for lookups no picker waits for has run.
+        app.send_due_lookups(Instant::now());
+        assert_eq!(cancelled(&app), [], "a search was cancelled");
+        // Only the earlier text's answer comes: the list is not its, and
+        // the text stays as typed.
+        answer_lookup_at(&mut app, 1, &PUBLISHERS);
+        assert_eq!(picker(&app, tab, id).listed.as_deref(), Some("h"));
+        assert_eq!(listed(&app, tab, id), of_h);
+        assert_eq!(editor(&app, tab, id).unwrap().text, "harb");
+        // The earlier answer comes again, then the one for the text that
+        // shows: the list is the last one's.
+        answer_lookups(&mut app, answered, &PUBLISHERS);
+        assert_eq!(picker(&app, tab, id).listed.as_deref(), Some("harb"));
+        assert_eq!(listed(&app, tab, id), [HARBOR_PRESS, HARBOR_LIGHTS]);
+        assert_eq!(cancelled(&app), []);
+    }
+
+    /// An editor that goes takes its searches with it, the read of the
+    /// matches only. The pinned row's is one row by its key, and is left
+    /// to end.
+    #[test]
+    fn closing_the_editor_cancels_what_runs() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        let running = lookups(&app).last().unwrap().1;
+        assert_eq!(cancelled(&app), []);
+        app.apply(Action::CancelEdit { tab, id });
+        app.send_due_lookups(Instant::now());
+        assert_eq!(cancelled(&app), [running]);
+        // Its late answer finds no picker: it opens nothing and sends
+        // nothing.
+        let sent = app.backend.sent.len();
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        assert!(editor(&app, tab, id).is_none());
+        assert_eq!(app.backend.sent.len(), sent, "a late answer sent more");
+
+        // Opened on a value that names a row, there are two reads: the
+        // pinned row's, then the matches'. Only the second is stopped.
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 1, EditStart::Value);
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), 2);
+        let (pinned, matching) = (sent[0].1, sent[1].1);
+        app.apply(Action::CancelEdit { tab, id });
+        app.send_due_lookups(Instant::now());
+        let stopped = cancelled(&app);
+        assert!(stopped.contains(&matching));
+        assert!(!stopped.contains(&pinned));
+    }
+
+    /// A search is sent after a pause in the typing, not on each
+    /// keystroke. The test reads when the search is due and asks at that
+    /// time, so it does not wait for the clock.
+    #[test]
+    fn a_search_waits_for_a_pause_in_the_typing() {
+        const PAUSE: Duration = Duration::from_millis(150);
+        let (mut app, _dir, tab, id) = covers();
+        app.lookup_delay = PAUSE;
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        let before = Instant::now();
+        set_text(&mut app, tab, id, "ha");
+        let due = picker(&app, tab, id)
+            .due
+            .expect("the text waits for its search");
+        assert!(due >= before + PAUSE, "due before the pause is over");
+        let sent = lookups(&app).len();
+        let wait = app.send_due_lookups(due - Duration::from_millis(1));
+        assert_eq!(lookups(&app).len(), sent, "sent before the pause");
+        let wait = wait.expect("a search is due later");
+        assert!(wait > Duration::ZERO, "{wait:?}");
+        assert!(wait <= PAUSE, "{wait:?}");
+        let wait = app.send_due_lookups(due + Duration::from_millis(1));
+        assert_eq!(wait, None);
+        assert_eq!(lookups(&app).len(), sent + 1);
+    }
+}
