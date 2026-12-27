@@ -869,10 +869,12 @@ mod tests {
         answer_lookups(&mut app, 0, &PUBLISHERS);
         let before = Instant::now();
         set_text(&mut app, tab, id, "ha");
+        let after = Instant::now();
         let due = picker(&app, tab, id)
             .due
             .expect("the text waits for its search");
         assert!(due >= before + PAUSE, "due before the pause is over");
+        assert!(due <= after + PAUSE, "due later than the pause");
         let sent = lookups(&app).len();
         let wait = app.send_due_lookups(due - Duration::from_millis(1));
         assert_eq!(lookups(&app).len(), sent, "sent before the pause");
