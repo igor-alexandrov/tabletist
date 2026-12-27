@@ -41,12 +41,16 @@ come with what they describe, and name no phase and no pull request.
   write or flush, a close with no answer or a cut answer is
   `ConnectionLost`, which does not say whether the statement ran. This
   replaces "replaced once" below and the plan's `RETRY_WINDOW`.
-- **Stopped before the next.** A statement dropped mid-run, or whose
-  connection is lost, keeps the session's turn while `KILL QUERY ... SYNC`
-  for its `query_id` runs. It counts as stopped when the kill's last row is
-  whole, names that `query_id` and says `finished`. An answer without a row
-  (25.8 sends no byte at all) is confirmed by a count of that `query_id` in
-  `system.processes`, and only `0` is taken.
+- **Stopped before the next.** A session takes its callers' statements one
+  at a time. One dropped mid-run, whose connection is lost, or whose answer
+  is not read to its end (a page that filled, `WITH TOTALS`' rows, an
+  answer that makes no sense) keeps the session's turn while `KILL QUERY
+  ... SYNC` for its `query_id` runs. The page itself comes back at once. An
+  answer read to its end, rows or error, needs no kill. A statement counts
+  as stopped when the kill's last row is whole, names that `query_id` and
+  says `finished`. An answer without a row (25.8 sends no byte at all) is
+  confirmed by a count of that `query_id` in `system.processes`, and only
+  `0` is taken.
 - **Else refused.** With no such proof within 5 seconds, kill and count
   together, the `query_id` stays: the next statement tries to stop it
   again, and fails rather than run beside it.
@@ -60,9 +64,11 @@ come with what they describe, and name no phase and no pull request.
 ### Known limits
 
 - Stopping is best effort and undoes nothing a statement did.
-- A statement the server registers only after the kill and the count found
-  nothing is not seen by them. `cancel_http_readonly_queries_on_client_close`,
-  sent with every statement, is what cancels it.
+- One at a time is what the session sends, not a promise of what the server
+  runs. A statement the server registers only after the kill and the count
+  found nothing is not seen by them, and can run beside the next one until
+  the server sees its connection closed and cancels it, for
+  `cancel_http_readonly_queries_on_client_close`, sent with every statement.
 - The kill and the count see what `system.processes` shows the session's
   user on the server that answers. A refused read leaves the statement
   unconfirmed. A row hidden without an error (a row policy), or a balancer

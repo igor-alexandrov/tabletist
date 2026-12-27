@@ -34,15 +34,19 @@ use read::read_tsv;
 
 use crate::{Error, Result, RowPage, Value};
 
-/// A session with one server: one statement at a time, as a PostgreSQL or
-/// MySQL session runs them.
+/// A session with one server. It takes its callers' statements one at a
+/// time, and stops one left mid-run before it sends the next. That is no
+/// promise that two never run on the server at once: a statement the
+/// server registers only after the kill and the count found nothing can
+/// run beside the next, until the server sees its connection closed and
+/// cancels it (see the module's note).
 pub struct Session {
     http: Arc<Http>,
     /// Held while a statement runs, so `running` names the one there is,
-    /// and after one dropped mid-run until it is stopped.
+    /// and after one left mid-run until it is stopped or that failed.
     one_at_a_time: Arc<tokio::sync::Mutex<()>>,
     /// The `query_id` of the statement running now, which [`Canceller`]
-    /// kills, or of one dropped mid-run that is not known to have stopped.
+    /// kills, or of one left mid-run that is not known to have stopped.
     running: Arc<Mutex<Option<String>>>,
 }
 
@@ -88,9 +92,13 @@ impl Session {
     /// `readonly = 2` (no DDL, settings allowed), and keeps its first
     /// `limit` rows. That is no fence on its own: `INSERT INTO FUNCTION`,
     /// `BACKUP` and `KILL` still run, so `sql` must be a read.
+    ///
+    /// A page that fills before the answer ends comes back at once, and the
+    /// rest of its statement is stopped behind it: the session's next
+    /// statement waits for that.
     pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
         let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
-        // A statement dropped mid-run that could not be stopped then: it is
+        // A statement left mid-run that could not be stopped then: it is
         // stopped now, or nothing else runs.
         let left = self
             .running
@@ -111,13 +119,16 @@ impl Session {
                 turn,
             }),
         };
-        let read = self.read_rows(sql, limit, &id).await;
-        match &read {
-            // A lost connection says nothing of the statement, which may
-            // run on: it is stopped as a dropped one is, its `query_id`
-            // kept and the session's turn held until it ends.
-            Err(Error::ConnectionLost(_)) => drop(running),
-            _ => running.ended(),
+        let mut ended = false;
+        let read = self.read_rows(sql, limit, &id, &mut ended).await;
+        if ended {
+            running.ended();
+        } else {
+            // A full page, a lost connection or an answer that makes no
+            // sense says nothing of the statement, which may run on: it is
+            // stopped as a dropped one is, its `query_id` kept and the
+            // session's turn held meanwhile.
+            drop(running);
         }
         let (columns, mut rows) = read?;
         let has_more = rows.len() > limit as usize;
@@ -132,11 +143,14 @@ impl Session {
         })
     }
 
+    /// `ended` is set once the statement is known to have ended, or never
+    /// to have been sent.
     async fn read_rows(
         &self,
         sql: &str,
         limit: u32,
         id: &str,
+        ended: &mut bool,
     ) -> Result<(Vec<crate::ColumnMeta>, read::Rows)> {
         // One row past the page says whether another page exists. The
         // server stops at about that many too, a block past it at most.
@@ -162,9 +176,11 @@ impl Session {
                     ("cancel_http_readonly_queries_on_client_close", "1"),
                 ],
             )
-            .await?;
+            .await
+            // The server's error, or no connection to send it on.
+            .inspect_err(|error| *ended = !error.is_connection_lost())?;
         let tag = answer.header("x-clickhouse-exception-tag");
-        read_tsv(BufReader::new(answer.body), wanted, tag.as_deref()).await
+        read_tsv(BufReader::new(answer.body), wanted, tag.as_deref(), ended).await
     }
 }
 
@@ -222,7 +238,7 @@ async fn stop(http: &Http, id: &str) -> Result<()> {
     match tokio::time::timeout(STOP_TIMEOUT, killed(http, id)).await {
         Ok(Ok(true)) => Ok(()),
         _ => Err(Error::ConnectionLost(format!(
-            "a statement dropped or cut off mid-run may still run on the server ({id})"
+            "a statement left mid-run may still run on the server ({id})"
         ))),
     }
 }
@@ -261,7 +277,7 @@ fn kill_finished(answer: &str, id: &str) -> bool {
     matches!(fields[..], ["finished", of, _, _] if of == id)
 }
 
-/// How long a statement dropped mid-run is waited for while it is killed.
+/// How long a statement left mid-run is waited for while it is killed.
 /// Past it, the session runs nothing until a later try stops it.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -269,13 +285,14 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// later cancel kills nothing.
 ///
 /// A dropped connection does not stop a query, so a statement whose
-/// future is dropped mid-run, or whose connection is lost, is stopped
-/// first: its `query_id` stays for a
-/// [`Canceller`], and the session takes no other statement, until the
-/// server says it ended. When it does not say so, the `query_id` stays, and
-/// the next statement stops it before it runs or fails. A kill that finds
-/// nothing may come before the server registered the statement; its
-/// closed connection cancels that one (see the module's note).
+/// future is dropped mid-run, whose connection is lost, or whose answer is
+/// not read to its end (a full page) is stopped first: its `query_id`
+/// stays for a [`Canceller`], and the session takes no other statement,
+/// until the server says it ended or [`STOP_TIMEOUT`] is over. When it does
+/// not say so, the `query_id` stays, and the next statement stops it before
+/// it runs or fails. A kill that finds nothing may come before the server
+/// registered the statement; its closed connection cancels that one, which
+/// can run beside the next until then (see [`Session`]).
 struct Running {
     slot: Arc<Mutex<Option<String>>>,
     /// Until the statement ends: what killing it takes.
@@ -588,6 +605,184 @@ mod tests {
         );
         assert_eq!(session.running.lock().unwrap().clone(), None);
         drop(turn);
+    }
+
+    /// A server that answers `SELECT 1` with `first`, sent as it is (then
+    /// closing the connection with `close`, or leaving it open as one with
+    /// more to send does), each kill with [`FINISHED`] once `kills` lets it,
+    /// and any other statement with a whole page. Gives its port and the
+    /// statements it was sent, in order.
+    async fn page_server(
+        first: &'static str,
+        close: bool,
+        kills: Arc<tokio::sync::Semaphore>,
+    ) -> (u16, Heard) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Heard::default();
+        let heard = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let heard = Arc::clone(&heard);
+                let kills = Arc::clone(&kills);
+                tokio::spawn(async move {
+                    let mut socket = BufReader::new(socket);
+                    loop {
+                        let mut length = 0;
+                        loop {
+                            let mut line = String::new();
+                            if !matches!(socket.read_line(&mut line).await, Ok(1..)) {
+                                return;
+                            }
+                            let line = line.trim_end().to_ascii_lowercase();
+                            if let Some(value) = line.strip_prefix("content-length:") {
+                                length = value.trim().parse().unwrap();
+                            }
+                            if line.is_empty() {
+                                break;
+                            }
+                        }
+                        let mut sql = vec![0; length];
+                        if socket.read_exact(&mut sql).await.is_err() {
+                            return;
+                        }
+                        let sql = String::from_utf8(sql).unwrap();
+                        heard.lock().unwrap().push(sql.clone());
+                        let body = if sql == "SELECT 1" {
+                            let _ = socket.write_all(first.as_bytes()).await;
+                            if close {
+                                return;
+                            }
+                            continue;
+                        } else if sql.starts_with("KILL") {
+                            kills.acquire().await.unwrap().forget();
+                            FINISHED.replace("{id}", sql.split('\'').nth(1).unwrap())
+                        } else {
+                            "x\nUInt8\n2\n".to_owned()
+                        };
+                        let answer = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        if socket.write_all(answer.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (port, asked)
+    }
+
+    #[tokio::test]
+    async fn an_answer_not_read_to_its_end_is_stopped_before_the_next() {
+        // More of each answer was promised and never comes.
+        let cases = [
+            (
+                "a full page",
+                "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx\nUInt8\n1\n2\n",
+                true,
+            ),
+            (
+                "totals",
+                "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx\nUInt8\n1\n\n",
+                true,
+            ),
+            (
+                "names and types that disagree",
+                "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx\ty\nUInt8\n",
+                false,
+            ),
+            (
+                "a row of another width",
+                "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx\nUInt8\n1\t2\n",
+                false,
+            ),
+        ];
+        let soon = Duration::from_secs(4);
+        for (case, first, a_page) in cases {
+            let kills = Arc::new(tokio::sync::Semaphore::new(0));
+            let (port, asked) = page_server(first, false, Arc::clone(&kills)).await;
+            let session = session_on(port).await;
+
+            // It comes back while the kill is still unanswered.
+            let page = tokio::time::timeout(soon, session.select_page("SELECT 1", 1))
+                .await
+                .expect(case);
+            assert_eq!(page.is_ok(), a_page, "{case}: {page:?}");
+            let id = session.running.lock().unwrap().clone().expect(case);
+            assert!(session.one_at_a_time.try_lock().is_err(), "{case}");
+
+            // The next waits for the kill, and runs once it is answered.
+            let mut next = Box::pin(session.select_page("SELECT 2", 1));
+            let waited = tokio::time::timeout(Duration::from_millis(100), &mut next).await;
+            assert!(waited.is_err(), "{case}");
+            assert!(
+                !asked.lock().unwrap().contains(&"SELECT 2".into()),
+                "{case}"
+            );
+            kills.add_permits(1);
+            tokio::time::timeout(soon, next).await.expect(case).unwrap();
+            let asked = asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 3, "{case}: {asked:?}");
+            assert!(
+                asked[1].starts_with(&format!("KILL QUERY WHERE query_id = '{id}' SYNC")),
+                "{case}: {asked:?}"
+            );
+            assert_eq!(asked[2], "SELECT 2", "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_read_to_its_end_needs_no_kill() {
+        let cases = [
+            (
+                "a page",
+                "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nx\nUInt8\n1\n",
+                false,
+            ),
+            (
+                "a page in chunks",
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 a\r\nx\nUInt8\n1\n\r\n0\r\n\r\n",
+                false,
+            ),
+            (
+                "no columns",
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                false,
+            ),
+            (
+                "an error",
+                "HTTP/1.1 404 Not Found\r\nX-ClickHouse-Exception-Code: 60\r\n\
+                 Content-Length: 9\r\n\r\nCode: 60.",
+                false,
+            ),
+            (
+                // As 25.8 ends it: the connection closes with no last chunk.
+                "an error among the rows",
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 a\r\nx\nUInt8\n1\n\r\n1a\r\n__exception__\r\nCode: 395.\n\r\n",
+                true,
+            ),
+        ];
+        for (case, first, close) in cases {
+            // A kill would never be answered.
+            let kills = Arc::new(tokio::sync::Semaphore::new(0));
+            let (port, asked) = page_server(first, close, kills).await;
+            let session = session_on(port).await;
+            let page = session.select_page("SELECT 1", 1).await;
+            assert_eq!(page.is_ok(), case.starts_with("a page"), "{case}: {page:?}");
+            assert!(
+                !matches!(page, Err(Error::ConnectionLost(_))),
+                "{case}: {page:?}"
+            );
+            assert_eq!(session.running.lock().unwrap().clone(), None, "{case}");
+            assert!(session.one_at_a_time.try_lock().is_ok(), "{case}");
+            session.select_page("SELECT 2", 1).await.unwrap();
+            assert_eq!(*asked.lock().unwrap(), ["SELECT 1", "SELECT 2"], "{case}");
+        }
     }
 
     #[tokio::test]
