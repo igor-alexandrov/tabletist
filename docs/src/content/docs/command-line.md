@@ -832,7 +832,7 @@ turn **Allow programmatic access** off.
 | Started by | Opening the app | `tabletist service start`, or **Settings › Agents** | Each command, with `--profile` |
 | Runs until | You quit it | You stop it, with every window closed too | The command ends |
 | Serves | What you approved in Tabletist | The same | What an administrator's profile grants |
-| Needs | The keyring, or your review at every start | The keyring, unlocked, and access approved before | Neither: Linux only |
+| Needs | The keyring, or your review at every start | The keyring, unlocked, and access approved before | Neither |
 | Changes programs propose | Reviewed in its window | Reviewed in a window attached to it, on Linux and macOS | None |
 
 No command moves from one to another by itself. A coding agent should not
