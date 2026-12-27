@@ -896,6 +896,40 @@ fn the_skill_proposes_only_what_was_asked_and_never_resends() {
     }
 }
 
+/// A proposal whose answer never came may be waiting and is not sent
+/// again: the program, the skill, the instructions an agent is given and
+/// the website all say so. The skill repeats no status check either.
+#[test]
+fn a_proposal_whose_answer_was_lost_is_never_sent_again() {
+    let (_, proposing) = SKILL.split_once("## Proposing a change").unwrap();
+    let (proposing, _) = proposing.split_once("## Workflow").unwrap();
+    let (_, lost) = proposing
+        .split_once("If `propose` ends without its answer")
+        .unwrap();
+    let (_, instructions) = SKILL
+        .split_once("<!-- agent-instructions:start -->")
+        .unwrap();
+    let page = include_str!("../docs/src/content/docs/proposed-changes.md");
+    let (_, page) = page.split_once("### When the answer is lost").unwrap();
+    let (page, _) = page.split_once("\n## ").unwrap();
+    let said = tabletist::cli::unanswered(true, "It broke");
+    for (place, text) in [
+        ("program", said.as_str()),
+        ("skill", lost),
+        ("instructions", instructions),
+        ("website", page),
+    ] {
+        let text = flat(text);
+        for critical in ["may already be waiting", "Do not send it again"] {
+            assert!(text.contains(critical), "{place}: {critical}");
+        }
+    }
+    for (place, text) in [("skill", lost), ("website", page)] {
+        assert!(text.contains("not `uncertain`"), "{place}");
+    }
+    assert!(flat(lost).contains("Do not repeat it"));
+}
+
 /// Redis keys are taught as the spec has it: what may be read first, an
 /// empty page is not the end, and a refusal is no reason to look around.
 #[test]
