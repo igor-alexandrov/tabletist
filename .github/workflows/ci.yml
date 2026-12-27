@@ -117,7 +117,7 @@ jobs:
       # Windows took all of the time there is.
       - name: The background service's processes
         timeout-minutes: 30
-        run: cargo test --locked ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }} --workspace --features tabletist-core/service-fixture --test service
+        run: ${{ runner.os == 'Linux' && 'cargo' || 'mbx' }} test --locked ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }} --workspace --features tabletist-core/service-fixture --test service
       # The quality job's clippy runs on Linux, which compiles none of the
       # macOS and Windows `unsafe` (`fonts.rs`, `macos/opening.rs`,
       # `windows.rs`): this holds their SAFETY notes.

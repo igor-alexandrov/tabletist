@@ -21,9 +21,15 @@ abort "Missing service process tests" unless processes && !processes.key?("if")
 reuses = processes["run"].include?(" --workspace --features tabletist-core/service-fixture ") && !processes["run"].match?(/ -p | --package/)
 abort "Service processes must reuse the workspace build" unless reuses
 abort "Service processes need a time limit" unless processes["timeout-minutes"] == 30
-workspace = jobs.dig("test", "steps").find { |step| step["run"]&.start_with?("cargo test --locked --workspace --all-targets") }
-profile = workspace && workspace["run"][/\$\{\{.*?\}\}/]
-abort "Service processes must use the workspace tests' profile" unless profile && processes["run"].include?(profile)
+# Both commands start with the driver expression. Compare the profile
+# after the workspace flags, so matching drivers cannot mask a mismatch.
+driver = "${{ runner.os == 'Linux' && 'cargo' || 'mbx' }}"
+prefix = "#{driver} test --locked --workspace --all-targets "
+workspace = jobs.dig("test", "steps").find { |step| step["run"]&.start_with?(prefix) }
+profile = workspace && workspace["run"].delete_prefix(prefix)
+unless profile&.start_with?("${{") && processes["run"].start_with?("#{driver} test --locked #{profile} --workspace ")
+  abort "Service processes must use the workspace tests' driver and profile"
+end
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
