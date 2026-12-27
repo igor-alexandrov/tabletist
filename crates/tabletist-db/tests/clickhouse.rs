@@ -140,26 +140,75 @@ async fn the_page_limit_does_not_cut_a_subquery_short() {
     // The documentation says it is checked for subqueries too, which would
     // let one stop at its first block and the page show a wrong answer:
     // each subquery here is far past the page and past a block.
-    for (sql, expected) in [
+    for (subquery, sql, expected) in [
         (
-            "SELECT count() FROM (SELECT number FROM numbers(1000000)) \
-             SETTINGS max_block_size = 1000",
+            "SELECT number FROM numbers(1000000) SETTINGS max_block_size = 1000",
+            "SELECT count() FROM ({})",
             1_000_000,
         ),
         (
-            "SELECT count() FROM numbers(1000000) \
-             WHERE number IN (SELECT number FROM numbers(500000)) \
-             SETTINGS max_block_size = 1000",
+            "SELECT number FROM numbers(500000) SETTINGS max_block_size = 1000",
+            "SELECT count() FROM numbers(1000000) WHERE number IN ({})",
             500_000,
         ),
         (
-            "SELECT sum(c) FROM (SELECT number % 1000 AS k, count() AS c \
-             FROM numbers(1000000) GROUP BY k) SETTINGS max_block_size = 1000",
+            "SELECT number % 200000 AS k, count() AS c FROM numbers(1000000) GROUP BY k \
+             SETTINGS max_block_size = 1000",
+            "SELECT sum(c) FROM ({})",
             1_000_000,
         ),
     ] {
-        let page = session.select_page(sql, 10).await.unwrap();
+        assert_many_blocks(&session, subquery).await;
+        let sql = sql.replace("{}", subquery);
+        let page = session.select_page(&sql, 10).await.unwrap();
         assert_eq!(page.rows, [vec![Value::Int(expected)]], "{sql}");
+    }
+}
+
+/// That the server hands on `subquery`'s rows in many blocks, as a test
+/// that stops or fails among them needs. Its `SETTINGS` count where it is a
+/// subquery; at the top, `readonly=1` refuses them.
+async fn assert_many_blocks(session: &Session, subquery: &str) {
+    let sql = format!("SELECT max(blockSize()), count() FROM ({subquery})");
+    let page = session.select_page(&sql, 1).await.unwrap();
+    let [Value::Int(block), Value::Int(rows)] = page.rows[0][..] else {
+        panic!("{:?}", page.rows);
+    };
+    assert!(block * 10 <= rows, "{block} of {rows} rows: {subquery}");
+}
+
+#[tokio::test]
+async fn a_statement_cannot_change_how_its_rows_are_written() {
+    let Some(session) = session().await else {
+        return;
+    };
+    let sql = "SELECT CAST(NULL AS Nullable(UInt8)) AS n, true AS t, false AS f";
+    let typed = [vec![Value::Null, Value::Bool(true), Value::Bool(false)]];
+    // Each would have the reader take a cell, or a line, for another.
+    for setting in [
+        "format_tsv_null_representation = 'NULL'",
+        "bool_true_representation = 'yes'",
+        "bool_false_representation = 'no'",
+        "output_format_tsv_crlf_end_of_line = 1",
+    ] {
+        let page = session
+            .select_page(&format!("{sql} SETTINGS {setting}"), 10)
+            .await;
+        let Err(Error::Query { code, message, .. }) = page else {
+            panic!("{setting}: {page:?}");
+        };
+        // READONLY, and of this setting.
+        assert_eq!(code.as_deref(), Some("164"), "{setting}: {message}");
+        let name = setting.split(' ').next().unwrap();
+        assert!(message.contains(name), "{setting}: {message}");
+        // Without it, and with it where it does not reach the answer.
+        for sql in [
+            sql.to_owned(),
+            format!("SELECT * FROM ({sql} SETTINGS {setting})"),
+        ] {
+            let page = session.select_page(&sql, 10).await.unwrap();
+            assert_eq!(page.rows, typed, "{sql}");
+        }
     }
 }
 
@@ -197,9 +246,12 @@ async fn an_error_after_rows_were_sent_is_not_lost() {
     let Some(session) = session().await else {
         return;
     };
-    let sql = "SELECT number, throwIf(number = 150000, 'boom') FROM system.numbers \
-               LIMIT 200000 SETTINGS max_block_size = 1000";
-    let error = session.select_page(sql, 200_000).await.unwrap_err();
+    // Small blocks, or the error overtakes the rows before it: at the
+    // server's own size (65409 on 25.8) most often none of them is sent.
+    let numbers = "SELECT number FROM system.numbers LIMIT 200000 SETTINGS max_block_size = 1000";
+    assert_many_blocks(&session, numbers).await;
+    let sql = format!("SELECT number, throwIf(number = 150000, 'boom') FROM ({numbers})");
+    let error = session.select_page(&sql, 200_000).await.unwrap_err();
     let Error::Query { code, message, .. } = error else {
         panic!("{error:?}");
     };
@@ -269,8 +321,7 @@ async fn stopping_a_dropped_statement_leaves_another_sessions_running() {
         return;
     };
     let marker = format!("kept-{}", std::process::id());
-    let slow =
-        format!("SELECT sleepEachRow(1), '{marker}' FROM numbers(60) SETTINGS max_block_size = 1");
+    let slow = format!("SELECT sum(number), '{marker}' FROM numbers(10000000000000)");
     let other = Arc::new(other);
     let running = tokio::spawn({
         let (other, slow) = (Arc::clone(&other), slow.clone());
@@ -305,8 +356,7 @@ async fn a_dropped_statement_too_long_for_a_kills_answer_is_stopped() {
     // The kill's row repeats the statement, past what is read of it.
     let marker = format!("long-{}", std::process::id());
     let slow = format!(
-        "SELECT sleepEachRow(1), '{marker}', length('{}') FROM numbers(60) \
-         SETTINGS max_block_size = 1",
+        "SELECT sum(number), '{marker}', length('{}') FROM numbers(10000000000000)",
         "x".repeat(70_000)
     );
     let page = session.select_page(&slow, 100);

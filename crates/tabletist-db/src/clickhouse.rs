@@ -89,9 +89,12 @@ impl Session {
     }
 
     /// Runs `sql`, which must not name a `FORMAT`, under the server's
-    /// `readonly = 2` (no DDL, settings allowed), and keeps its first
-    /// `limit` rows. That is no fence on its own: `INSERT INTO FUNCTION`,
-    /// `BACKUP` and `KILL` still run, so `sql` must be a read.
+    /// `readonly = 1`, and keeps its first `limit` rows. The server then
+    /// refuses a top-level `SETTINGS` that changes anything (code 164),
+    /// which could otherwise change how the rows are written and so what
+    /// they are read as. That is no fence on its own: `BACKUP` and `KILL`
+    /// still run, and `SELECT file('…')` reads a server's file, so `sql`
+    /// must be a read we trust.
     ///
     /// A page that fills before the answer ends comes back at once, and the
     /// rest of its statement is stopped behind it: the session's next
@@ -162,8 +165,14 @@ impl Session {
                 sql,
                 &[
                     ("query_id", id),
-                    ("readonly", "2"),
+                    ("readonly", "1"),
                     ("default_format", "TabSeparatedWithNamesAndTypes"),
+                    // What `read_tsv` takes for a null, a boolean and the
+                    // end of a line, whatever the user's profile says.
+                    ("format_tsv_null_representation", "\\N"),
+                    ("bool_true_representation", "true"),
+                    ("bool_false_representation", "false"),
+                    ("output_format_tsv_crlf_end_of_line", "0"),
                     ("max_result_rows", &wanted_text),
                     ("result_overflow_mode", "break"),
                     // Their rows follow an empty line, which `read_tsv`
@@ -544,11 +553,21 @@ mod tests {
         .await
         .unwrap();
         let request_line = statement.lines().next().unwrap();
-        assert!(
-            request_line.contains(&format!("query_id={id}"))
-                && request_line.contains("cancel_http_readonly_queries_on_client_close=1"),
-            "{request_line}"
-        );
+        for setting in [
+            &format!("query_id={id}"),
+            "cancel_http_readonly_queries_on_client_close=1",
+            "readonly=1",
+            "format_tsv_null_representation=%5CN",
+            "bool_true_representation=true",
+            "bool_false_representation=false",
+            "output_format_tsv_crlf_end_of_line=0",
+        ] {
+            let query = request_line.split(['?', '&', ' ']);
+            assert!(
+                query.into_iter().any(|sent| sent == setting),
+                "{setting}: {request_line}"
+            );
+        }
     }
 
     #[tokio::test]

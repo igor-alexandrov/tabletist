@@ -88,11 +88,21 @@ come with what they describe, and name no phase and no pull request.
 
 ### Before anything can open a connection
 
-The transport authorizes nothing: it sends the SQL it is given under
-`readonly=2`, which still runs `INSERT INTO FUNCTION`, `BACKUP` and `KILL`
-(the probe table below). 5.2.4 needs the editor's allowlist, and 5.2.5 and
-5.2.6 the checks and the policy of `tabletist-access`, before any of them
-takes a statement from anyone.
+The transport authorizes nothing: it sends the SQL it is given, which must
+be a read we trust that names no `FORMAT`. It sends it under `readonly=1`
+and says in the URL how a null, a boolean and a line's end are written. The
+server then refuses a top-level `SETTINGS` that changes anything (code 164),
+where under `readonly=2` one could change what the rows are read as. One in
+a subquery still runs, and does not reach how the answer is written.
+
+`readonly=1` is no fence either: `BACKUP` and `KILL` run, and the scalar
+`file('…')` reads a server's file (the probe table below). 5.2.4 needs the
+editor's allowlist, and 5.2.5 and 5.2.6 the checks and the policy of
+`tabletist-access`, before any of them takes a statement from anyone.
+
+The `readonly=2` that this design gives the SQL editor is not built. It
+needs a design and an authorization of its own, which says how the settings
+that change the rows' text are kept out.
 
 ### Tests
 
