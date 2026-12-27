@@ -89,6 +89,42 @@ fn a_service_with_no_display_says_that_nobody_can_review() {
     assert_eq!(status["service"]["review_why"], "no_display");
 }
 
+/// The proposal is held, and its answer cannot be written: the error is
+/// the last a program reads, whatever there is to say of no window.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_not_written_with_no_window_ends_with_its_error() {
+    let place = Place::proposing();
+    place.start_on_a_display().json();
+    let changes = json!([{
+        "op": "update", "table": "books", "key": { "id": 2 },
+        "set": { "title": "Emma, 1815" },
+    }]);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let said = place.proposes_into(&changes, full.into());
+    assert_eq!(said.code, 1, "{said:?}");
+    let last = said.stderr.lines().last().unwrap_or_default();
+    let told: Json = serde_json::from_str(last)
+        .unwrap_or_else(|_| panic!("the last line is not the error: {said:?}"));
+    assert_eq!(told["error"]["code"], "internal", "{said:?}");
+    let message = told["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("could not write the answer: "),
+        "{message}"
+    );
+    for warning in ["may already be waiting", "Do not send it again."] {
+        assert!(message.contains(warning), "{message}");
+    }
+    let status = place.status();
+    assert_eq!(status["service"]["desktops"], 0);
+    assert_eq!(status["service"]["proposals_pending"], 1);
+    assert_eq!(status["service"]["proposals_executing"], 0);
+    assert_eq!(place.title(), "Emma");
+}
+
 #[test]
 fn two_windows_that_approve_together_write_once() {
     let place = Place::proposing();

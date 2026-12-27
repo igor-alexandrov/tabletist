@@ -538,7 +538,8 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                     let writing = tokio::task::spawn_blocking(move || {
                         let call = say(tracking.as_ref(), told.as_ref());
                         let code = written(proposes, &response, call, format, style);
-                        if let Some(note) = note {
+                        // An answer that was not written ends with its error.
+                        if let Some(note) = note.filter(|_| code == exit::OK) {
                             let _ = writeln!(std::io::stderr(), "{note}");
                         }
                         code
