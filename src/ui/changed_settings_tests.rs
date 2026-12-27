@@ -33,63 +33,6 @@ fn page(harness: &Harness) -> &ChangedPage {
     }
 }
 
-#[test]
-fn a_reset_puts_the_option_back_and_keeps_its_row_with_an_undo() {
-    let mut harness = changed_two();
-    let row = ChangedRow::Option(OptionId::PageSize);
-    harness.app.apply(Action::ResetChangedRow(row));
-    assert_eq!(
-        harness.app.settings.page_size,
-        Settings::default().page_size
-    );
-    assert!(page(&harness).kept.contains(&row));
-    harness.app.apply(Action::UndoChangedRow(row));
-    assert_eq!(harness.app.settings.page_size, 500);
-    // Undo puts back that row alone.
-    assert_eq!(harness.app.settings.timestamps, Timestamps::Full);
-    assert!(page(&harness).undo.is_empty());
-}
-
-#[test]
-fn another_pane_ends_the_visit() {
-    let mut harness = changed_two();
-    harness
-        .app
-        .apply(Action::ResetChangedRow(ChangedRow::Option(
-            OptionId::PageSize,
-        )));
-    harness
-        .app
-        .apply(Action::ShowSettingsPane(SettingsPane::General));
-    assert_eq!(page(&harness), &ChangedPage::default());
-}
-
-#[test]
-fn a_shortcut_s_reset_and_undo_touch_that_row_alone() {
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
-    let layout = harness.app.layout();
-    let rows = harness.app.keymap.rows(layout);
-    let (row, other) = free_rows(&harness, &rows);
-    let next = harness.app.settings.keys.record(layout, row, "f5");
-    let next = next.record(layout, other, "f8");
-    harness.app.change_settings(|settings| settings.keys = next);
-    harness.app.apply(Action::ShowSettings);
-    harness
-        .app
-        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
-    harness
-        .app
-        .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
-    assert!(!harness.app.keymap.changed(layout, row));
-    assert!(harness.app.keymap.changed(layout, other));
-    harness
-        .app
-        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
-    assert!(harness.app.keymap.changed(layout, row));
-    assert!(harness.app.keymap.changed(layout, other));
-}
-
 /// Two rows that take a key of the person's.
 fn free_rows(
     harness: &Harness,
@@ -104,31 +47,6 @@ fn free_rows(
         refused.is_empty()
     });
     (free.next().unwrap(), free.next().unwrap())
-}
-
-#[test]
-fn undo_leaves_a_key_another_row_was_given_since_the_reset() {
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
-    let layout = harness.app.layout();
-    let rows = harness.app.keymap.rows(layout);
-    let (row, other) = free_rows(&harness, &rows);
-    let next = harness.app.settings.keys.record(layout, row, "f5");
-    harness.app.change_settings(|settings| settings.keys = next);
-    harness.app.apply(Action::ShowSettings);
-    harness
-        .app
-        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
-    harness
-        .app
-        .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
-    let next = harness.app.settings.keys.record(layout, other, "f5");
-    harness.app.change_settings(|settings| settings.keys = next);
-    harness
-        .app
-        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
-    assert!(!harness.app.keymap.keys_of(layout, row).contains(&"f5"));
-    assert!(harness.app.keymap.keys_of(layout, other).contains(&"f5"));
 }
 
 #[test]
@@ -225,109 +143,6 @@ fn a_key_recorded_on_a_row_that_still_differs_takes_its_undo_away() {
     assert!(!undone(&harness));
     assert!(harness.app.keymap.keys_of(layout, row).contains(&"f8"));
     assert!(harness.app.keymap.changed(layout, row));
-}
-
-#[test]
-fn a_change_of_how_much_history_is_kept_puts_its_question_away() {
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
-    harness
-        .app
-        .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
-    harness.app.apply(Action::ShowSettings);
-    harness
-        .app
-        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
-    // Reset's question, then a number picked in the row's menu: the
-    // question was asked of 10,000, and an answer changes nothing.
-    harness
-        .app
-        .apply(Action::ResetChangedRow(ChangedRow::Option(
-            OptionId::HistoryKeep,
-        )));
-    assert!(history_question(&harness).is_some());
-    harness
-        .app
-        .apply(Action::SetOption(OptionValue::PageSize(500)));
-    assert!(history_question(&harness).is_some(), "another row");
-    harness
-        .app
-        .apply(Action::SetOption(OptionValue::HistoryKeep(10)));
-    assert_eq!(history_question(&harness), None);
-    harness.app.apply(Action::AnswerHistoryQuestion(true));
-    assert_eq!(harness.app.settings.history_keep, 10);
-    // Don't keep asks whether to delete what is kept; kept again, that
-    // question goes too.
-    harness
-        .app
-        .apply(Action::SetOption(OptionValue::HistoryKeep(0)));
-    assert_eq!(
-        history_question(&harness),
-        Some(crate::model::HistoryQuestion::Forget)
-    );
-    harness
-        .app
-        .apply(Action::SetOption(OptionValue::HistoryKeep(1_000)));
-    assert_eq!(history_question(&harness), None);
-}
-
-#[test]
-fn an_option_set_back_to_its_default_by_its_control_has_an_undo() {
-    let mut harness = changed_two();
-    let row = ChangedRow::Option(OptionId::PageSize);
-    harness.app.apply(Action::SetOption(OptionValue::PageSize(
-        Settings::default().page_size,
-    )));
-    assert!(page(&harness).kept.contains(&row));
-    assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
-    harness.app.apply(Action::UndoChangedRow(row));
-    assert_eq!(harness.app.settings.page_size, 500);
-}
-
-#[test]
-fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() {
-    let mut harness = changed_two();
-    let language = crate::settings::Language::Fixed(crate::i18n::Locale::Russian);
-    harness
-        .app
-        .change_settings(|settings| settings.language = language);
-    harness
-        .app
-        .change_settings(|settings| settings.look = Some(crate::settings::LookChoice::Omarchy));
-    let layout = harness.app.layout();
-    let row = harness.app.keymap.rows(layout)[0];
-    let next = harness.app.settings.keys.record(layout, row, "f5");
-    harness.app.change_settings(|settings| settings.keys = next);
-    harness.app.apply(Action::ResetSettings);
-    harness.app.apply(Action::ConfirmResetSettings(true));
-    let settings = &harness.app.settings;
-    assert_eq!(settings.page_size, Settings::default().page_size);
-    assert_eq!(settings.timestamps, Settings::default().timestamps);
-    assert!(!harness.app.keymap.changed(layout, row));
-    // The language and the look stay as the person set them.
-    assert_eq!(settings.language, language);
-    assert_eq!(settings.look, Some(crate::settings::LookChoice::Omarchy));
-    // The rows stay listed, and each one reset has an Undo: Reset all
-    // leaves one per row, on purpose.
-    assert!(page(&harness).kept.contains(&ChangedRow::Key(row)));
-    let undone: Vec<ChangedRow> = page(&harness).undo.iter().map(|(row, _)| *row).collect();
-    for wanted in [
-        ChangedRow::Option(OptionId::PageSize),
-        ChangedRow::Option(OptionId::Timestamps),
-        ChangedRow::Key(row),
-    ] {
-        assert!(undone.contains(&wanted), "{wanted:?}");
-    }
-    assert!(!undone.contains(&ChangedRow::Option(OptionId::Look)));
-}
-
-#[test]
-fn cancel_leaves_everything_as_it_was() {
-    let mut harness = changed_two();
-    harness.app.apply(Action::ResetSettings);
-    harness.app.apply(Action::ConfirmResetSettings(false));
-    assert_eq!(harness.app.settings.page_size, 500);
-    assert_eq!(harness.app.settings.timestamps, Timestamps::Full);
 }
 
 #[test]

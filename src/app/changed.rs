@@ -395,3 +395,210 @@ pub(crate) struct Written {
     /// What each row with an Undo had.
     undone: Vec<(ChangedRow, RowValue)>,
 }
+
+/// The resets, Undo and Reset all without a frame. What the pane draws, and
+/// what takes a click or a key, is tested in
+/// `src/ui/changed_settings_tests.rs`.
+#[cfg(test)]
+mod changed_settings_tests {
+    use super::App;
+    use crate::changed::ChangedRow;
+    use crate::keymap::{Keymap, Overrides, Row};
+    use crate::model::{
+        Action, ChangedPage, Dialog, HistoryQuestion, SettingsDialog, SettingsPane,
+    };
+    use crate::settings::{Language, LookChoice, OptionId, OptionValue, Settings, Timestamps};
+    use crate::testing::app;
+    use crate::theme::Look;
+
+    /// An app at its defaults, in the macOS look.
+    fn mac() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = app();
+        app.look = Look::macos();
+        (app, dir)
+    }
+
+    /// Two options changed, and Settings on the Changed pane.
+    fn changed_two() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = mac();
+        app.apply(Action::SetOption(OptionValue::PageSize(500)));
+        app.apply(Action::SetOption(OptionValue::Timestamps(Timestamps::Full)));
+        show_changed(&mut app);
+        (app, dir)
+    }
+
+    fn show_changed(app: &mut App) {
+        app.apply(Action::ShowSettings);
+        app.apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    }
+
+    fn dialog(app: &App) -> &SettingsDialog {
+        match &app.dialog {
+            Some(Dialog::Settings(dialog)) => dialog,
+            _ => panic!("Settings is not open"),
+        }
+    }
+
+    fn page(app: &App) -> &ChangedPage {
+        &dialog(app).changed
+    }
+
+    fn question(app: &App) -> Option<HistoryQuestion> {
+        dialog(app).history_question
+    }
+
+    /// The rows with an Undo.
+    fn undone(app: &App) -> Vec<ChangedRow> {
+        page(app).undo.iter().map(|(row, _)| *row).collect()
+    }
+
+    /// Changes the settings' keys to have `keys` recorded for `row`.
+    fn record(app: &mut App, row: Row, keys: &'static str) {
+        let next = app.settings.keys.record(app.layout(), row, keys);
+        app.change_settings(|settings| settings.keys = next);
+    }
+
+    /// Two rows that take a key of the person's.
+    fn free_rows(app: &App) -> (Row, Row) {
+        let layout = app.layout();
+        let mut free = app.keymap.rows(layout).into_iter().filter(|row| {
+            let recorded = Overrides::default().record(layout, *row, "f8");
+            Keymap::with(layout, &recorded).1.is_empty()
+        });
+        (free.next().unwrap(), free.next().unwrap())
+    }
+
+    #[test]
+    fn a_reset_puts_the_option_back_and_keeps_its_row_with_an_undo() {
+        let (mut app, _dir) = changed_two();
+        let row = ChangedRow::Option(OptionId::PageSize);
+        app.apply(Action::ResetChangedRow(row));
+        assert_eq!(app.settings.page_size, Settings::default().page_size);
+        assert!(page(&app).kept.contains(&row));
+        app.apply(Action::UndoChangedRow(row));
+        assert_eq!(app.settings.page_size, 500);
+        // Undo puts back that row alone.
+        assert_eq!(app.settings.timestamps, Timestamps::Full);
+        assert!(page(&app).undo.is_empty());
+    }
+
+    #[test]
+    fn another_pane_ends_the_visit() {
+        let (mut app, _dir) = changed_two();
+        app.apply(Action::ResetChangedRow(ChangedRow::Option(
+            OptionId::PageSize,
+        )));
+        app.apply(Action::ShowSettingsPane(SettingsPane::General));
+        assert_eq!(page(&app), &ChangedPage::default());
+    }
+
+    #[test]
+    fn a_shortcut_s_reset_and_undo_touch_that_row_alone() {
+        let (mut app, _dir) = mac();
+        let layout = app.layout();
+        let (row, other) = free_rows(&app);
+        // Both in one write.
+        let next = app.settings.keys.record(layout, row, "f5");
+        let next = next.record(layout, other, "f8");
+        app.change_settings(|settings| settings.keys = next);
+        show_changed(&mut app);
+        app.apply(Action::ResetChangedRow(ChangedRow::Key(row)));
+        assert!(!app.keymap.changed(layout, row));
+        assert!(app.keymap.changed(layout, other));
+        app.apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+        assert!(app.keymap.changed(layout, row));
+        assert!(app.keymap.changed(layout, other));
+    }
+
+    #[test]
+    fn undo_leaves_a_key_another_row_was_given_since_the_reset() {
+        let (mut app, _dir) = mac();
+        let layout = app.layout();
+        let (row, other) = free_rows(&app);
+        record(&mut app, row, "f5");
+        show_changed(&mut app);
+        app.apply(Action::ResetChangedRow(ChangedRow::Key(row)));
+        record(&mut app, other, "f5");
+        app.apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+        assert!(!app.keymap.keys_of(layout, row).contains(&"f5"));
+        assert!(app.keymap.keys_of(layout, other).contains(&"f5"));
+    }
+
+    #[test]
+    fn a_change_of_how_much_history_is_kept_puts_its_question_away() {
+        let (mut app, _dir) = mac();
+        app.apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+        show_changed(&mut app);
+        // Reset's question, then a number picked in the row's menu: the
+        // question was asked of 10,000, and an answer changes nothing.
+        app.apply(Action::ResetChangedRow(ChangedRow::Option(
+            OptionId::HistoryKeep,
+        )));
+        assert!(question(&app).is_some());
+        app.apply(Action::SetOption(OptionValue::PageSize(500)));
+        assert!(question(&app).is_some(), "another row");
+        app.apply(Action::SetOption(OptionValue::HistoryKeep(10)));
+        assert_eq!(question(&app), None);
+        app.apply(Action::AnswerHistoryQuestion(true));
+        assert_eq!(app.settings.history_keep, 10);
+        // Don't keep asks whether to delete what is kept; kept again, that
+        // question goes too.
+        app.apply(Action::SetOption(OptionValue::HistoryKeep(0)));
+        assert_eq!(question(&app), Some(HistoryQuestion::Forget));
+        app.apply(Action::SetOption(OptionValue::HistoryKeep(1_000)));
+        assert_eq!(question(&app), None);
+    }
+
+    #[test]
+    fn an_option_set_back_to_its_default_by_its_control_has_an_undo() {
+        let (mut app, _dir) = changed_two();
+        let row = ChangedRow::Option(OptionId::PageSize);
+        app.apply(Action::SetOption(OptionValue::PageSize(
+            Settings::default().page_size,
+        )));
+        assert!(page(&app).kept.contains(&row));
+        assert!(undone(&app).contains(&row));
+        app.apply(Action::UndoChangedRow(row));
+        assert_eq!(app.settings.page_size, 500);
+    }
+
+    #[test]
+    fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() {
+        let (mut app, _dir) = changed_two();
+        let language = Language::Fixed(crate::i18n::Locale::Russian);
+        app.change_settings(|settings| settings.language = language);
+        app.change_settings(|settings| settings.look = Some(LookChoice::Omarchy));
+        let layout = app.layout();
+        let row = app.keymap.rows(layout)[0];
+        record(&mut app, row, "f5");
+        app.apply(Action::ResetSettings);
+        app.apply(Action::ConfirmResetSettings(true));
+        assert_eq!(app.settings.page_size, Settings::default().page_size);
+        assert_eq!(app.settings.timestamps, Settings::default().timestamps);
+        assert!(!app.keymap.changed(layout, row));
+        // The language and the look stay as the person set them.
+        assert_eq!(app.settings.language, language);
+        assert_eq!(app.settings.look, Some(LookChoice::Omarchy));
+        // The rows stay listed, and each one reset has an Undo: Reset all
+        // leaves one per row, on purpose.
+        assert!(page(&app).kept.contains(&ChangedRow::Key(row)));
+        let undone = undone(&app);
+        for wanted in [
+            ChangedRow::Option(OptionId::PageSize),
+            ChangedRow::Option(OptionId::Timestamps),
+            ChangedRow::Key(row),
+        ] {
+            assert!(undone.contains(&wanted), "{wanted:?}");
+        }
+        assert!(!undone.contains(&ChangedRow::Option(OptionId::Look)));
+    }
+
+    #[test]
+    fn cancel_leaves_everything_as_it_was() {
+        let (mut app, _dir) = changed_two();
+        app.apply(Action::ResetSettings);
+        app.apply(Action::ConfirmResetSettings(false));
+        assert_eq!(app.settings.page_size, 500);
+        assert_eq!(app.settings.timestamps, Timestamps::Full);
+    }
+}
