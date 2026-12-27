@@ -15,7 +15,15 @@ abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 # The background service's processes run on every platform.
 processes = jobs.dig("test", "steps").find { |step| step.fetch("run", "").match?(/service-fixture --test service$/) }
 abort "Missing service process tests" unless processes && !processes.key?("if")
-abort "Service processes must use the test profile of their platform" unless processes["run"].include?("runner.os != 'Windows' && '--config .github/ci-tests.toml'")
+# With the core alone, the dependencies' features differ from the workspace
+# tests' before it, and with another profile their build does: DuckDB is
+# compiled again.
+reuses = processes["run"].include?(" --workspace --features tabletist-core/service-fixture ") && !processes["run"].match?(/ -p | --package/)
+abort "Service processes must reuse the workspace build" unless reuses
+abort "Service processes need a time limit" unless processes["timeout-minutes"] == 30
+workspace = jobs.dig("test", "steps").find { |step| step["run"]&.start_with?("cargo test --locked --workspace --all-targets") }
+profile = workspace && workspace["run"][/\$\{\{.*?\}\}/]
+abort "Service processes must use the workspace tests' profile" unless profile && processes["run"].include?(profile)
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
