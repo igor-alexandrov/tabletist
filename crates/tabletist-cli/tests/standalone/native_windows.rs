@@ -327,17 +327,36 @@ impl World {
         )
         .unwrap();
         // Its exit code is PowerShell's to judge: the test harness in it, and
-        // what it runs, may write on the same output.
+        // what it runs, may write on the same output. `Start-Process` with a
+        // credential looks its process up again by its id, and has no exit
+        // code to give for one that ended before that: `Process.Start` keeps
+        // the handle the system made the process with. The user is given no
+        // variable of this process, the password least of all.
         powershell(
-            "$password = ConvertTo-SecureString $env:TABLETIST_NATIVE_PASSWORD -AsPlainText -Force\n\
-             $user = \"$env:COMPUTERNAME\\$env:AGENT_USER\"\n\
-             $credential = New-Object System.Management.Automation.PSCredential($user, $password)\n\
-             $agent = Start-Process -FilePath $env:AGENT -WorkingDirectory $env:AGENT_DIR `\n\
-               -ArgumentList 'native::agent --exact --ignored --nocapture' `\n\
-               -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru\n\
-             $null = $agent.Handle\n\
-             if (-not $agent.WaitForExit(120000)) { $agent.Kill(); throw 'the agent did not end' }\n\
-             if ($agent.ExitCode -ne 0) { throw \"the agent ended with $($agent.ExitCode)\" }",
+            "$start = New-Object System.Diagnostics.ProcessStartInfo\n\
+             $start.FileName = $env:AGENT\n\
+             $start.Arguments = 'native::agent --exact --ignored --nocapture'\n\
+             $start.WorkingDirectory = $env:AGENT_DIR\n\
+             $start.Domain = $env:COMPUTERNAME\n\
+             $start.UserName = $env:AGENT_USER\n\
+             $start.Password = ConvertTo-SecureString $env:TABLETIST_NATIVE_PASSWORD -AsPlainText -Force\n\
+             $start.LoadUserProfile = $true\n\
+             $start.UseShellExecute = $false\n\
+             $start.CreateNoWindow = $true\n\
+             $start.RedirectStandardOutput = $true\n\
+             $start.RedirectStandardError = $true\n\
+             $agent = [System.Diagnostics.Process]::Start($start)\n\
+             $said = $agent.StandardOutput.ReadToEndAsync(), $agent.StandardError.ReadToEndAsync()\n\
+             $ended = $agent.WaitForExit(120000)\n\
+             if (-not $ended) { $agent.Kill() }\n\
+             foreach ($text in $said) {\n\
+               if ($text.Wait(10000)) { [Console]::Out.Write($text.Result) }\n\
+               else { [Console]::Out.WriteLine('an output of the agent is held still') }\n\
+             }\n\
+             if (-not $ended) { throw 'the agent did not end' }\n\
+             $code = $agent.ExitCode\n\
+             if ($null -eq $code) { throw 'the agent ended with no exit code' }\n\
+             if ($code -ne 0) { throw \"the agent ended with $code\" }",
             &[
                 ("AGENT", agent.to_str().unwrap()),
                 ("AGENT_USER", user),
