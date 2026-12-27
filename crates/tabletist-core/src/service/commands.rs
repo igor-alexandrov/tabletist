@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use serde_json::{Value as Json, json};
 use tabletist_cli::commands::{ServiceSub, Sub};
 
-use super::launch::{self, Counts, Said, Started, Stopped};
+use super::launch::{self, Counts, Said, Started, Starter, Stopped};
 use super::run::{Ended, Setup, run};
 use super::{Asked, Found, Owned, find};
 use crate::cli::{Failed, Format, exit, failed};
@@ -30,18 +30,26 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
     let format = tabletist_cli::dispatch::format_of(&sub);
     match sub {
         Sub::Serve {
-            detached, endpoint, ..
+            detached,
+            endpoint,
+            #[cfg(windows)]
+                line: token,
+            ..
         } => {
+            let starter = detached.then_some(Starter {
+                #[cfg(windows)]
+                token,
+            });
             // Before a thread is started or a file is opened.
             if detached && let Err(error) = launch::detach() {
                 return not_ready(
                     format,
-                    true,
+                    starter.as_ref(),
                     "internal",
                     &format!("The service could not leave the terminal: {error}"),
                 );
             }
-            serve(format, detached, with(setup(), endpoint))
+            serve(format, starter.as_ref(), with(setup(), endpoint))
         }
         Sub::Service { command } => {
             let dir = |endpoint: Option<PathBuf>| match endpoint {
@@ -89,13 +97,12 @@ fn on_runtime<T>(format: Format, work: impl Future<Output = T>) -> Result<T, Exi
 
 /// Says why the service does not run: to the start that launched it, on its
 /// pipe, or on stderr.
-fn not_ready(format: Format, detached: bool, code: &str, message: &str) -> ExitCode {
-    if detached {
-        let said = Said::NotReady {
+fn not_ready(format: Format, starter: Option<&Starter>, code: &str, message: &str) -> ExitCode {
+    if let Some(starter) = starter {
+        starter.tell(&Said::NotReady {
             code: code.to_owned(),
             message: message.to_owned(),
-        };
-        put(&serde_json::to_string(&said).unwrap_or_default());
+        });
         return ExitCode::from(crate::cli::exit_code(code));
     }
     failed(format, &Failed::new(code, message))
@@ -103,13 +110,13 @@ fn not_ready(format: Format, detached: bool, code: &str, message: &str) -> ExitC
 
 /// Writes `text` on stdout. Whoever read it may be gone, which is no
 /// failure of the service's.
-fn put(text: &str) {
+pub(super) fn put(text: &str) {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{text}").and_then(|()| stdout.flush());
 }
 
 /// `tabletist serve`.
-fn serve(format: Format, detached: bool, setup: Setup) -> ExitCode {
+fn serve(format: Format, starter: Option<&Starter>, setup: Setup) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -119,14 +126,14 @@ fn serve(format: Format, detached: bool, setup: Setup) -> ExitCode {
         Ok(runtime) => runtime,
         Err(error) => {
             let message = format!("The service could not start: {error}");
-            return not_ready(format, detached, "internal", &message);
+            return not_ready(format, starter, "internal", &message);
         }
     };
     let dirs = setup.dirs.clone();
     // Private to the user, before anything is written in them.
     if dirs.ensure().is_err() {
         let message = "Tabletist's folders could not be made.";
-        return not_ready(format, detached, "internal", message);
+        return not_ready(format, starter, "internal", message);
     }
     // Files connections, as the window has them.
     tabletist_db::set_extension_directory(dirs.duckdb_extensions_dir());
@@ -138,11 +145,10 @@ fn serve(format: Format, detached: bool, setup: Setup) -> ExitCode {
             Err(error) => return Ended::Failed(format!("signals cannot be waited for: {error}")),
         };
         let ready = |status: &Status| {
-            if detached {
-                let said = Said::Ready {
+            if let Some(starter) = starter {
+                starter.tell(&Said::Ready {
                     instance: status.instance.clone(),
-                };
-                put(&serde_json::to_string(&said).unwrap_or_default());
+                });
                 return;
             }
             match format {
@@ -159,23 +165,23 @@ fn serve(format: Format, detached: bool, setup: Setup) -> ExitCode {
     });
     let code = match ended {
         Ended::Stopped => ExitCode::SUCCESS,
-        Ended::Interrupted if detached => ExitCode::from(exit::INTERRUPTED),
+        Ended::Interrupted if starter.is_some() => ExitCode::from(exit::INTERRUPTED),
         Ended::Interrupted => failed(
             format,
             &Failed::new("interrupted", "Stopped before it was ready."),
         ),
-        Ended::Owned if detached => not_ready(format, detached, OWNED, ""),
+        Ended::Owned if starter.is_some() => not_ready(format, starter, OWNED, ""),
         Ended::Owned => match runtime.block_on(find(&dir)) {
             Ok(found) => {
                 let (code, message) = owned(&found);
-                not_ready(format, detached, code, &message)
+                not_ready(format, starter, code, &message)
             }
-            Err(_) => not_ready(format, detached, "inaccessible", INACCESSIBLE),
+            Err(_) => not_ready(format, starter, "inaccessible", INACCESSIBLE),
         },
-        Ended::Refused(why) => not_ready(format, detached, why.code(), why.said()),
+        Ended::Refused(why) => not_ready(format, starter, why.code(), why.said()),
         Ended::Failed(why) => {
             let message = format!("The service could not start: {why}.");
-            not_ready(format, detached, "unavailable", &message)
+            not_ready(format, starter, "unavailable", &message)
         }
     };
     // A keyring that does not answer holds a thread, and is not waited for.

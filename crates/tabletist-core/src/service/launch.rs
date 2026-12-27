@@ -1,9 +1,10 @@
 //! Starting and stopping the background service from a command.
 //!
-//! A start runs `tabletist serve --detached` with a pipe for its standard
-//! output and nothing for the other two. The child leaves the terminal's
-//! session itself, and writes one line once it serves, or why it does not
-//! ([`Said`]). The line alone is not believed: the service is then asked,
+//! A start runs `tabletist serve --detached` with a pipe, its standard
+//! output, and nothing for the other two; on Windows it is given no handle
+//! at all, and the pipe has a name (`launch/windows.rs`). The child leaves
+//! the terminal's session itself, and writes one line once it serves, or
+//! why it does not ([`Said`]). The line alone is not believed: the service is then asked,
 //! through its key, whether it is the same run.
 //!
 //! The only process ever ended here is the child, through the handle this
@@ -11,16 +12,23 @@
 //! found is asked to stop or left alone.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
 use super::{Found, find};
 use crate::control::{self, Ask, State, Status, Told};
 use crate::ownership;
+
+#[cfg(not(windows))]
+#[path = "launch/unix.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "launch/windows.rs"]
+mod system;
+
+use system::Child;
 
 /// How long a start may take, and a stop.
 pub(super) const TIME: Duration = Duration::from_secs(15);
@@ -105,35 +113,61 @@ fn program() -> std::io::Result<PathBuf> {
 
 /// Starts `tabletist serve` for `dir`, with a pipe to say its line on.
 fn spawn(dir: &Path) -> std::io::Result<Child> {
-    let mut command = Command::new(program()?);
-    command
-        .args(["serve", "--detached", "--endpoint"])
-        .arg(std::path::absolute(dir)?)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        // Ended here only where that is said, never by a drop.
-        .kill_on_drop(false);
+    let (program, dir) = (program()?, std::path::absolute(dir)?);
     // Not where the command was typed: that folder may be on a disk the
     // person wants to eject.
-    if let Some(home) = std::env::home_dir().filter(|home| home.is_dir()) {
-        command.current_dir(home);
-    }
+    let home = std::env::home_dir().filter(|home| home.is_dir());
+    system::spawn(&program, &dir, home.as_deref())
+}
+
+/// The start a detached service was launched by, which waits for its line.
+pub(super) struct Starter {
+    /// The pipe it reads, by the token it made up for it.
     #[cfg(windows)]
-    {
-        // No console, a group of its own, and out of the terminal's job
-        // where that lets it: else it goes when the job does.
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-        command.creation_flags(alone | CREATE_BREAKAWAY_FROM_JOB);
-        if let Ok(child) = command.spawn() {
-            return Ok(child);
+    pub token: Option<String>,
+}
+
+impl Starter {
+    /// Says `said`, once. Whoever launched it may be gone, which is no
+    /// failure of the service's.
+    pub(super) fn tell(&self, said: &Said) {
+        let line = serde_json::to_string(said).unwrap_or_default();
+        #[cfg(windows)]
+        if let Some(token) = &self.token {
+            system::tell(token, &line);
         }
-        command.creation_flags(alone);
+        #[cfg(not(windows))]
+        super::commands::put(&line);
     }
-    command.spawn()
+}
+
+/// `words` as the one line a Windows program takes its arguments from, by
+/// the rules its runtime reads it with: a word in double quotes, a quote in
+/// it after a backslash, and the backslashes before either doubled.
+#[cfg(any(windows, test))]
+fn command_line(words: &[&str]) -> String {
+    let mut line = String::new();
+    for word in words {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push('"');
+        let mut slashes = 0;
+        for c in word.chars() {
+            match c {
+                '\\' => slashes += 1,
+                '"' => {
+                    line.extend(std::iter::repeat_n('\\', slashes + 1));
+                    slashes = 0;
+                }
+                _ => slashes = 0,
+            }
+            line.push(c);
+        }
+        line.extend(std::iter::repeat_n('\\', slashes));
+        line.push('"');
+    }
+    line
 }
 
 /// Leaves the terminal and its session, so that neither's end is the
@@ -165,12 +199,11 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
             }
             Found::Stopped => {
                 let mut child = spawn(dir)?;
-                let said = tokio::time::timeout_at(deadline, said(&mut child)).await;
+                let said = tokio::time::timeout_at(deadline, child.said()).await;
                 if let Ok(Some(Said::NotReady { .. })) = &said {
                     // On its way out: nothing of it is left once this says so.
-                    let gone = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
-                    if gone.is_err() {
-                        end(&mut child).await;
+                    if !child.gone(Duration::from_secs(3)).await {
+                        child.end().await;
                     }
                 }
                 match said {
@@ -187,7 +220,7 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                         }
                         // Ready, and not there: stopped by somebody since,
                         // or not what it said.
-                        end(&mut child).await;
+                        child.end().await;
                         return Ok(Started::NotReady {
                             code: "not_proven".into(),
                             message: "The service said it was ready, and could not be asked."
@@ -195,14 +228,14 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                         });
                     }
                     Ok(None) => {
-                        end(&mut child).await;
+                        child.end().await;
                         return Ok(Started::NotReady {
                             code: "internal".into(),
                             message: "The service ended before it was ready.".into(),
                         });
                     }
                     Err(_) => {
-                        end(&mut child).await;
+                        child.end().await;
                         return Ok(Started::TimedOut);
                     }
                 }
@@ -213,34 +246,6 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-/// The child's line; `None` where it ended, or wrote something else.
-async fn said(child: &mut Child) -> Option<Said> {
-    let mut stdout = child.stdout.take()?;
-    let line = crate::endpoint::read_line(&mut stdout, MAX_LINE).await;
-    serde_json::from_slice(&line.ok()??).ok()
-}
-
-/// Ends the child this program started and still holds: asked first, which
-/// lets it put its files away, then made to. Its id cannot be another's:
-/// the child has not been waited for.
-async fn end(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(id) = child.id()
-        && let Some(id) = i32::try_from(id)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-    {
-        let _ = rustix::process::kill_process(id, rustix::process::Signal::TERM);
-        if tokio::time::timeout(Duration::from_secs(3), child.wait())
-            .await
-            .is_ok()
-        {
-            return;
-        }
-    }
-    let _ = child.kill().await;
 }
 
 /// Asks the service in `dir` to stop, and waits until it let the directory

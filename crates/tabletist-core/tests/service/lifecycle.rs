@@ -50,6 +50,20 @@ fn a_service_starts_with_no_display_answers_and_stops() {
     assert_eq!(place.prompts(), 0);
 }
 
+/// Whoever reads the start's output, a script or a pipeline, comes to its
+/// end while the service runs on: the service holds neither.
+#[test]
+fn a_service_does_not_hold_the_output_of_its_start() {
+    let place = Place::new();
+    let started = place.start().json();
+    assert_eq!(started["result"], "started");
+    let status = place.status();
+    assert_eq!(
+        status["service"]["instance"],
+        started["service"]["instance"]
+    );
+}
+
 /// The harness itself: a command that leaves its output to another process
 /// fails its test in time, and says so. It would wait for that one's end.
 #[cfg(unix)]

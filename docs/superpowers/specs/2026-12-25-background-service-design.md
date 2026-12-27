@@ -329,6 +329,22 @@ and error to the null device, and standard output a pipe. The child calls
 `CREATE_NEW_PROCESS_GROUP`; leaving the caller's job is tried and, where the
 job forbids it, reported (*to prove* on each terminal).
 
+On Windows the child inherits no handle, and so has no standard output. `std`
+and tokio start every process with inheritance on, which hands the service
+whatever the command was given: a script that reads the output of
+`service start` then waits until the service stops. The child is started
+through `winsafe::CreateProcess` with inheritance off. Its line comes over a
+named pipe, the first and only instance, local clients only, whose random
+name it is told in a hidden argument. The name is no secret and the line no
+proof: another program that finds the pipe first can make that start fail,
+and the check through the control endpoint stays as it is.
+
+`winsafe` 0.0.29 was read for the calls used: `CreateProcess`
+(`src/kernel/funcs.rs`, 84), `WaitForSingleObject` and `TerminateProcess`
+(`src/kernel/handles/hprocess.rs`, 280 and 253), and the guard that closes
+the two handles. `CreateProcess` frees a list of variables before the system
+reads it, so none is given: the child has the command's own.
+
 The child writes one JSON line of at most 4 kB, then lets go of the pipe.
 The starter then greets the control endpoint and checks that the instance id
 is the same. Only then does it print success. After 15 seconds it reports

@@ -175,6 +175,12 @@ tabletist-appkit = { path = "../tabletist-appkit" }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
+# Starts the background service with none of this process's handles, which
+# neither std nor tokio can (`service/launch/windows.rs`). The version and
+# feature tabletist-runtime builds. Only the calls named in
+# docs/superpowers/specs/2026-12-25-background-service-design.md were
+# reviewed: others of this crate are not sound.
+winsafe = { version = "0.0.29", features = ["kernel"] }
 
 [dev-dependencies]
 # The desktop font tests read Hack even when eframe is outside the build.

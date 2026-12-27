@@ -279,6 +279,11 @@ pub enum Sub {
         /// Leave the terminal, and say one line to the start that launched it.
         #[arg(long, hide = true)]
         detached: bool,
+        /// Where that start waits for the line: Windows hands a detached
+        /// program no output to write it on.
+        #[cfg(windows)]
+        #[arg(long, hide = true, requires = "detached", value_name = "TOKEN")]
+        line: Option<String>,
         /// The folder of the app's socket and key, for tests.
         #[arg(long, hide = true)]
         endpoint: Option<PathBuf>,

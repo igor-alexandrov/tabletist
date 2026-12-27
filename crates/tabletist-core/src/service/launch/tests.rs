@@ -66,6 +66,21 @@ fn status(instance: &str) -> Status {
     }
 }
 
+/// As Microsoft's runtime and Rust's read a line back into arguments.
+#[test]
+fn a_windows_command_line_is_read_back_as_it_was_meant() {
+    for (words, line) in [
+        (&["a", "b c"][..], r#""a" "b c""#),
+        (&[r"C:\Ada Lovelace\t.exe"], r#""C:\Ada Lovelace\t.exe""#),
+        // Before a quote, and before the end, a backslash is two.
+        (&[r"C:\", "x"], r#""C:\\" "x""#),
+        (&[r#"a\"b"#], r#""a\\\"b""#),
+        (&["", r#"""#], r#""" "\"""#),
+    ] {
+        assert_eq!(command_line(words), line);
+    }
+}
+
 #[tokio::test]
 async fn a_stop_ends_the_run_it_found_or_was_shown() {
     for meant in [None, Some("one")] {
