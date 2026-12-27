@@ -721,3 +721,279 @@ mod tests {
         assert!(!harness.app.assistant.testing());
     }
 }
+
+/// What the app keeps of the provider's key as it is looked for, kept,
+/// tested and forgotten, and what the pane's settings write, without a
+/// frame. The pane as it is drawn, and its keys, are tested in
+/// `src/ui/assistant_settings_tests.rs`.
+#[cfg(test)]
+mod assistant_settings_tests {
+    use super::{App, Phase};
+    use crate::assistant::provider::{API, Failed, Model};
+    use crate::backend::{
+        AssistantCommand, AssistantEvent, Command, Event, KeyFrom, TestFailed, Tested,
+    };
+    use crate::model::{Action, SettingsPane};
+    use crate::secrets::SecretString;
+    use crate::settings::{AiKeyFrom, OptionId, OptionValue};
+    use crate::theme::Look;
+
+    const KEY: &str = "sk-ant-api03-abcdef4f2a";
+
+    /// An app in the macOS look, and the folder of its files.
+    fn macos() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = crate::testing::app();
+        app.look = Look::macos();
+        (app, dir)
+    }
+
+    /// Settings, on its AI assistant pane: it looks for the key as the
+    /// action ends.
+    fn on_the_pane(app: &mut App) {
+        app.apply(Action::ShowSettingsPane(SettingsPane::Assistant));
+    }
+
+    fn sent(app: &App) -> Vec<&AssistantCommand> {
+        app.backend
+            .sent
+            .iter()
+            .filter_map(|sent| match sent {
+                Command::Assistant(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The `asked` of the last assistant command sent.
+    fn asked(app: &App) -> u64 {
+        match sent(app).last().unwrap() {
+            AssistantCommand::Look { asked, .. }
+            | AssistantCommand::Keep { asked, .. }
+            | AssistantCommand::Test { asked, .. } => *asked,
+            AssistantCommand::Send { .. } => panic!("an Ask's word, not the key's"),
+        }
+    }
+
+    fn answer(app: &mut App, event: AssistantEvent) {
+        app.apply(Action::Backend(Event::Assistant(event)));
+    }
+
+    fn tested(hint: &str) -> Tested {
+        Tested {
+            hint: hint.into(),
+            models: vec![Model {
+                id: "claude-opus-5-5".into(),
+                name: "Claude Opus 5.5".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_key_read_from_elsewhere_is_looked_for_again_and_the_old_one_forgotten() {
+        let (mut app, _dir) = macos();
+        on_the_pane(&mut app);
+        let looked = asked(&app);
+        answer(
+            &mut app,
+            AssistantEvent::Looked {
+                asked: looked,
+                hint: Ok(Some("4f2a".into())),
+            },
+        );
+        // There to be forgotten.
+        assert_eq!(app.assistant.hint.as_deref(), Some("4f2a"));
+        // As an edit of the file brings it.
+        let words = vec!["pass".to_owned(), "ai/anthropic".to_owned()];
+        let text = format!(
+            "{}\n[ai]\napi_key = \"command\"\napi_key_command = [\"pass\", \"ai/anthropic\"]\n",
+            app.settings_file.text
+        );
+        app.apply(Action::Backend(Event::SettingsFile { text, own: false }));
+        assert_eq!(app.settings.ai_key_from, AiKeyFrom::Command);
+        assert_eq!(app.assistant.hint, None);
+        let Some(AssistantCommand::Look { from, .. }) = sent(&app).last() else {
+            panic!("no look");
+        };
+        assert_eq!(*from, KeyFrom::Command(words));
+        assert_eq!(sent(&app).len(), 2);
+    }
+
+    #[test]
+    fn saving_a_key_keeps_it_then_tests_it_and_the_app_holds_only_its_end() {
+        let (mut app, _dir) = macos();
+        on_the_pane(&mut app);
+        let save = Action::SaveAiKey(SecretString(format!("  {KEY}\n")));
+        assert!(!format!("{save:?}").contains("abcdef"));
+        app.apply(save);
+        let Some(AssistantCommand::Keep {
+            key: Some(key),
+            asked: kept,
+        }) = sent(&app).last()
+        else {
+            panic!("not kept");
+        };
+        assert_eq!(key.0, KEY);
+        let kept = *kept;
+        assert!(app.assistant.testing());
+        answer(
+            &mut app,
+            AssistantEvent::Kept {
+                asked: kept,
+                result: Ok(()),
+            },
+        );
+        let Some(AssistantCommand::Test { base, from, .. }) = sent(&app).last() else {
+            panic!("not tested");
+        };
+        assert_eq!(base, API);
+        assert_eq!(*from, KeyFrom::Keyring);
+        let asked = asked(&app);
+        answer(
+            &mut app,
+            AssistantEvent::Tested {
+                asked,
+                result: Ok(tested("4f2a")),
+            },
+        );
+        assert_eq!(app.assistant.hint.as_deref(), Some("4f2a"));
+        assert_eq!(app.assistant.models.len(), 1);
+        assert_eq!(app.assistant.phase, Phase::Works);
+        assert!(app.assistant.ready());
+        assert!(!app.assistant.testing());
+        assert!(!format!("{:?}", app.assistant).contains("abcdef"));
+    }
+
+    #[test]
+    fn a_blank_key_is_not_kept() {
+        let (mut app, _dir) = macos();
+        app.apply(Action::SaveAiKey(SecretString(" \n".into())));
+        assert!(sent(&app).is_empty());
+        assert!(!app.assistant.testing());
+    }
+
+    #[test]
+    fn a_keyring_that_will_not_keep_the_key_is_told_and_nothing_is_tested() {
+        let (mut app, _dir) = macos();
+        app.apply(Action::SaveAiKey(SecretString(KEY.into())));
+        let kept = asked(&app);
+        answer(
+            &mut app,
+            AssistantEvent::Kept {
+                asked: kept,
+                result: Err("locked".into()),
+            },
+        );
+        assert_eq!(app.assistant.phase, Phase::Keyring("locked".into()));
+        assert!(!app.assistant.ready());
+        assert_eq!(sent(&app).len(), 1);
+    }
+
+    #[test]
+    fn a_test_that_fails_says_why_and_the_key_is_not_ready() {
+        let (mut app, _dir) = macos();
+        app.assistant.hint = Some("4f2a".into());
+        app.apply(Action::TestAiKey);
+        let asked = asked(&app);
+        answer(
+            &mut app,
+            AssistantEvent::Tested {
+                asked,
+                result: Err(TestFailed::Provider(Failed::Unreachable)),
+            },
+        );
+        assert_eq!(
+            app.assistant.phase,
+            Phase::Failed(TestFailed::Provider(Failed::Unreachable))
+        );
+        assert!(!app.assistant.ready());
+        assert_eq!(app.assistant.hint.as_deref(), Some("4f2a"));
+    }
+
+    #[test]
+    fn a_late_answer_to_an_older_test_is_dropped() {
+        let (mut app, _dir) = macos();
+        on_the_pane(&mut app);
+        app.apply(Action::TestAiKey);
+        let first = asked(&app);
+        app.apply(Action::TestAiKey);
+        answer(
+            &mut app,
+            AssistantEvent::Tested {
+                asked: first,
+                result: Err(TestFailed::Provider(Failed::Unreachable)),
+            },
+        );
+        assert!(app.assistant.testing());
+    }
+
+    #[test]
+    fn forgetting_the_key_empties_the_state() {
+        let (mut app, _dir) = macos();
+        on_the_pane(&mut app);
+        let looked = asked(&app);
+        app.assistant.hint = Some("4f2a".into());
+        app.assistant.models = tested("4f2a").models;
+        app.apply(Action::ForgetAiKey);
+        assert!(matches!(
+            sent(&app).last(),
+            Some(AssistantCommand::Keep { key: None, .. })
+        ));
+        assert_eq!(app.assistant.hint, None);
+        assert!(app.assistant.models.is_empty());
+        assert!(!app.assistant.ready());
+        // A look from before it does not bring the key back.
+        answer(
+            &mut app,
+            AssistantEvent::Looked {
+                asked: looked,
+                hint: Ok(Some("4f2a".into())),
+            },
+        );
+        assert_eq!(app.assistant.hint, None);
+    }
+
+    #[test]
+    fn a_model_is_set_in_the_file_and_the_default_takes_it_out() {
+        let (mut app, _dir) = macos();
+        app.apply(Action::SetAiModel(Some(" claude-haiku-5-5\n".into())));
+        assert_eq!(app.settings.ai_model.as_deref(), Some("claude-haiku-5-5"));
+        let text = &app.settings_file.text;
+        assert!(
+            text.contains("[ai]\nmodel = \"claude-haiku-5-5\"\n"),
+            "{text}"
+        );
+        // A name the file would not take changes nothing.
+        for odd in ["", "  ", "two words", &"x".repeat(101)] {
+            app.apply(Action::SetAiModel(Some(odd.into())));
+            assert_eq!(
+                app.settings.ai_model.as_deref(),
+                Some("claude-haiku-5-5"),
+                "{odd:?}"
+            );
+        }
+        app.apply(Action::SetAiModel(None));
+        assert_eq!(app.settings.ai_model, None);
+        assert!(!app.settings_file.text.contains("model ="));
+    }
+
+    #[test]
+    fn the_two_options_are_set_and_written() {
+        let (mut app, _dir) = macos();
+        let on = app.settings.ai_enabled;
+        app.apply(Action::SetOption(OptionValue::AiEnabled(!on)));
+        assert_eq!(app.settings.ai_enabled, !on);
+        let text = &app.settings_file.text;
+        assert!(
+            text.contains(&format!("[ai]\nenabled = {}\n", !on)),
+            "{text}"
+        );
+        assert_eq!(
+            SettingsPane::of(OptionId::AiEnabled),
+            SettingsPane::Assistant
+        );
+        assert_eq!(
+            SettingsPane::of(OptionId::AiProvider),
+            SettingsPane::Assistant
+        );
+    }
+}
