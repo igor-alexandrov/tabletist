@@ -356,6 +356,52 @@ fn a_service_stopped_before_the_commit_writes_nothing() {
     assert_eq!(place.title(), "Emma");
 }
 
+/// A proposal ends with the service that held it: the next one does not
+/// know its id, holds nothing and writes nothing. What the person approved
+/// stays, and what they approve anew is taken too.
+#[test]
+fn a_proposal_that_waited_is_unknown_after_a_restart() {
+    let place = Place::proposing();
+    place.start_on_a_display().json();
+    let old = place.propose("Emma, 1815");
+    let stopped = place.stop().json();
+    assert_eq!(stopped["discarded"], 1, "{stopped}");
+    assert_eq!(stopped["executing"], 0, "{stopped}");
+    assert_eq!(place.start_on_a_display().json()["result"], "started");
+    let status = place.status();
+    assert_eq!(status["service"]["proposals_pending"], 0);
+    assert_eq!(status["service"]["proposals_executing"], 0);
+    let forgotten = || {
+        let said = place.run(&["proposal", &old, "--format", "json"]);
+        assert_eq!(said.code, 4, "{said:?}");
+        assert_eq!(said.refusal(), "unknown_proposal");
+        assert_eq!(place.title(), "Emma");
+    };
+    forgotten();
+    // The grant outlives the service: the same connection takes another,
+    // which is known where the old one is not.
+    let kept = place.propose("Emma, 1816");
+    assert_ne!(kept, old);
+    assert_eq!(place.proposal(&kept)["status"], "pending");
+    forgotten();
+    // Taken away, and given again by the person.
+    place.save(&place.connections());
+    assert_eq!(place.proposes("Emma, 1817").refusal(), "proposals_off");
+    let connections = place.with_proposals();
+    place.save(&connections);
+    place.approve_all(&connections);
+    let id = place.propose("Emma, 1817");
+    forgotten();
+    let window = opened(&place);
+    let digest = window.reviews(&id);
+    window.answers("approve", &id, &digest);
+    assert_eq!(window.answered(&id), "Approved");
+    let told = ends(&place, &id);
+    assert_eq!(told["status"], "committed");
+    assert_eq!(told["outcome"]["rows_written"], 1);
+    assert_eq!(place.title(), "Emma, 1817");
+}
+
 /// The service killed with an approval on its way: the window does not say
 /// that nothing was written, nor sends it again.
 #[test]
