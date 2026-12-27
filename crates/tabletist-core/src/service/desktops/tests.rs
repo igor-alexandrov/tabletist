@@ -765,23 +765,79 @@ fn a_replaced_program_opens_no_window() {
 /// nobody holds it, and the link ends. macOS makes a pair and marks it
 /// closed-on-exec after, so there it is the lock of `tabletist_db::starting`
 /// that this holds to.
+///
+/// Only what is started beside a window can have a copy of its link, so each
+/// round has commands of its own, which are seen to run until the look is
+/// over, and which it ends: more would only use up the files that every test
+/// of this process shares.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_program_started_beside_a_window_has_none_of_its_link() {
     use tokio::io::AsyncReadExt;
+    use tokio::net::unix::pipe::OpenOptions;
+    const ROUNDS: usize = 30;
+    const BESIDE: usize = 4;
+    const WAIT: Duration = Duration::from_secs(20);
+
+    let dir = tempfile::tempdir().unwrap();
+    let [go, up] = ["go", "up"].map(|name| dir.path().join(name));
+    let made = {
+        let _alone = tabletist_db::starting::alone();
+        std::process::Command::new("mkfifo")
+            .args([&go, &up])
+            .status()
+    };
+    assert!(made.unwrap().success());
+    let mut started = OpenOptions::new().open_receiver(&up).unwrap();
+    // Held, so that `started` has no end between two commands.
+    let _up = OpenOptions::new().open_sender(&up).unwrap();
+    // Says that it runs, then waits for `go` to have no writer.
+    let script = r#"exec 3<"$1"; echo >"$2"; read -r line <&3; echo ended"#;
+    let words = ["sh", "-c", script, "sh"].map(str::to_owned);
+    let paths = [&go, &up].map(|path| path.to_str().unwrap().to_owned());
+    let words = Arc::new([&words[..], &paths[..]].concat());
+
     // This test's own program, which ends at a flag it does not know.
     let program = Program::here();
-    let mut busy = tokio::task::JoinSet::new();
-    for _ in 0..30 {
-        for _ in 0..4 {
-            // Longer than the look below: a copy it had would be there.
-            let words = ["sleep".to_owned(), "20".to_owned()];
-            busy.spawn(async move { crate::password_command::run(&words).await.is_ok() });
+    for round in 0..ROUNDS {
+        let running = {
+            // A writer is let in only where there is a reader.
+            let _reader = OpenOptions::new().open_receiver(&go).unwrap();
+            OpenOptions::new().open_sender(&go).unwrap()
+        };
+        // Dropped, it ends its commands, also where an assertion fails.
+        let mut beside = tokio::task::JoinSet::new();
+        let together = Arc::new(tokio::sync::Barrier::new(BESIDE + 1));
+        for _ in 0..BESIDE {
+            let (words, together) = (Arc::clone(&words), Arc::clone(&together));
+            beside.spawn(async move {
+                together.wait().await;
+                crate::password_command::run(&words).await
+            });
         }
+        together.wait().await;
         let (mut window, mut link) = program.spawn().unwrap();
-        window.wait().await.unwrap();
+        let mut lines = [0; BESIDE];
+        tokio::select! {
+            read = tokio::time::timeout(WAIT, started.read_exact(&mut lines)) => {
+                read.expect("a command did not run").unwrap();
+            }
+            ended = beside.join_next() => panic!("round {round}: a command ended: {ended:?}"),
+        }
+        let status = tokio::time::timeout(WAIT, window.wait()).await;
+        status.expect("the window did not end").unwrap();
+        // A copy that a command had would be there: all of them run still.
         let mut read = [0; 1];
         let ended = tokio::time::timeout(Duration::from_secs(5), link.read(&mut read)).await;
         assert!(matches!(ended, Ok(Ok(0))), "another program has the link");
+        assert!(beside.try_join_next().is_none(), "a command ended early");
+        // The next round begins with none of this one's left.
+        drop(running);
+        while let Some(ended) = tokio::time::timeout(WAIT, beside.join_next())
+            .await
+            .expect("a command did not end")
+        {
+            assert_eq!(ended.unwrap().as_deref(), Ok("ended"), "round {round}");
+        }
     }
 }
