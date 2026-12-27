@@ -15,7 +15,7 @@ build() {
         tests+=(--test "$name")
     done
     # Cargo's messages identify the exact binaries even on a warm runner.
-    cargo test --locked --config .github/linux-tests.toml -p tabletist-db -p tabletist-core \
+    cargo test --locked --config .github/ci-tests.toml -p tabletist-db -p tabletist-core \
         --lib "${tests[@]}" \
         --no-run --message-format=json-render-diagnostics |
         jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable)
