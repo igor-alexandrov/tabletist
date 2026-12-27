@@ -465,6 +465,21 @@ fn a_restricted_user_s_keys_are_read_by_commands_and_by_lines_alike() {
     ]) else {
         return;
     };
+    // The ninth key makes Redis grow the database's table, and it moves the
+    // keys over a bucket at a time, on lookups and on a timer. Were that to
+    // end between two listings, they would give the same keys in another
+    // order. Each lookup moves a bucket that holds a key while any is left,
+    // and the ten keys fill ten at most, so ten lookups end it.
+    let seeded = 10;
+    let mut lookups = args(&[b"MGET"]);
+    lookups.extend(vec![b"session:a".to_vec(); seeded]);
+    let replies: Vec<String> = server
+        .send_all(None, &[args(&[b"SELECT", b"2"]), lookups])
+        .unwrap()
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(replies, ["OK".to_owned(), vec!["plain"; seeded].join(" ")]);
     let app = App::start(
         &server,
         2,
