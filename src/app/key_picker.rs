@@ -638,18 +638,27 @@ impl App {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use tabletist_db::{
+        Error, LookupPage, LookupPart, LookupRow, Matched, NewValue, ObjectRef, Value,
+    };
+
     use super::App;
-    use crate::backend::{Command, RequestId};
-    use crate::key_picker::Picker;
-    use crate::model::{Action, CellPos, ConnTabId, EditStart, Pane, TabId};
+    use crate::backend::{Command, Event, RequestId};
+    use crate::key_picker::{Picker, Take};
+    use crate::model::{Action, Advance, CellPos, ConnTabId, EditStart, Pane, TabId};
     use crate::testing::{
-        PUBLISHERS, answer_lookup_at, answer_lookups, answer_structure, app, keyed_covers, lookups,
-        publishers_structure,
+        PUBLISHERS, answer_lookup_at, answer_lookups, answer_structure, app, keyed_covers,
+        leave_edit, lookups, publishers_structure,
     };
     use crate::theme::Look;
 
+    const NORTHLIGHT: &str = "9100000000000000001";
     const HARBOR_PRESS: &str = "9100000000000000004";
     const HARBOR_LIGHTS: &str = "9100000000000000007";
+    /// `publisher_id`, by its place in the page.
+    const PUBLISHER: usize = 1;
+    /// `kind`, the field after it, which is no foreign key.
+    const KIND: usize = 2;
 
     /// The covers with their key to publishers, writable, in the macOS
     /// look, the grid holding the keyboard. A search is due as soon as its
@@ -664,16 +673,88 @@ mod tests {
     }
 
     /// Opens the editor on `publisher_id` of the page's row `row`, and
-    /// answers the publishers' columns: its lookups are sent, and wait.
-    fn open(app: &mut App, tab: ConnTabId, id: TabId, row: usize, start: EditStart) {
-        let cell = CellPos { row, col: 1 };
+    /// answers nothing.
+    fn open_unanswered(app: &mut App, tab: ConnTabId, id: TabId, row: usize, start: EditStart) {
+        let cell = CellPos {
+            row,
+            col: PUBLISHER,
+        };
         app.apply(Action::EditCell {
             tab,
             id,
             cell,
             start,
         });
+    }
+
+    /// Opens the editor on `publisher_id` of the page's row `row`, and
+    /// answers the publishers' columns: its lookups are sent, and wait.
+    fn open(app: &mut App, tab: ConnTabId, id: TabId, row: usize, start: EditStart) {
+        open_unanswered(app, tab, id, row, start);
         answer_structure(app, publishers_structure());
+    }
+
+    /// Answers the newest lookup with `error`. Returns how many lookups
+    /// were sent before the answer: what it sends comes from there on.
+    fn fail_lookup(app: &mut App, error: Error) -> usize {
+        let all = lookups(app);
+        let (session, request, _) = all.last().expect("a Lookup was sent");
+        app.apply(Action::Backend(Event::Lookup {
+            session: *session,
+            request: *request,
+            result: Err(error),
+        }));
+        all.len()
+    }
+
+    /// Answers the newest `Describe` with `error`.
+    fn fail_describe(app: &mut App, error: Error) {
+        let sent = app.backend.sent.iter().rev();
+        let (session, request) = sent
+            .filter_map(|command| match command {
+                Command::Describe {
+                    session, request, ..
+                } => Some((*session, *request)),
+                _ => None,
+            })
+            .next()
+            .expect("a Describe was sent");
+        app.apply(Action::Backend(Event::Structure {
+            session,
+            request,
+            result: Err(error),
+        }));
+    }
+
+    /// How many times the columns of `publishers` were asked for.
+    fn publishers_described(app: &App) -> usize {
+        let sent = app.backend.sent.iter();
+        sent.filter(|command| {
+            matches!(command, Command::Describe { object, .. } if object.name == "publishers")
+        })
+        .count()
+    }
+
+    /// Makes `publisher_id` a text key: white space is part of what such a
+    /// key holds.
+    fn text_key(app: &mut App, tab: ConnTabId, id: TabId) {
+        let object = app.object_tab_mut(tab, id).unwrap();
+        let structure = object.structure.value.as_mut().unwrap();
+        let column = structure
+            .columns
+            .iter_mut()
+            .find(|column| column.name == "publisher_id")
+            .unwrap();
+        column.type_name = "TEXT".into();
+    }
+
+    /// The pending text of `publisher_id` in the page's row `row`.
+    fn pending(app: &App, tab: ConnTabId, id: TabId, row: usize) -> Option<String> {
+        let object = app.workspace(tab)?.object_tab(id)?;
+        match &object.edits.cells.get(&(row, PUBLISHER))?.new {
+            NewValue::Text(text) => Some(text.clone()),
+            _ => None,
+        }
     }
 
     /// Makes the editor's text `text`, as typing does, and no more.
@@ -801,5 +882,286 @@ mod tests {
         let wait = app.send_due_lookups(due + Duration::from_millis(1));
         assert_eq!(wait, None);
         assert_eq!(lookups(&app).len(), sent + 1);
+    }
+
+    /// An editor opened on the cell's value searches for nothing, lists
+    /// the current row first and highlights it.
+    #[test]
+    fn an_editor_on_a_foreign_key_lists_the_table_with_the_current_row_first() {
+        let (mut app, _dir, tab, id) = covers();
+        // Row 1 of the page points at Harbor Press (`keyed_covers_page`).
+        open(&mut app, tab, id, 1, EditStart::Value);
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        let shown = picker(&app, tab, id);
+        assert_eq!(shown.target.name, "publishers");
+        assert_eq!(shown.key, "id");
+        assert!(!shown.searching);
+        assert_eq!(
+            listed(&app, tab, id),
+            [HARBOR_PRESS, NORTHLIGHT, HARBOR_LIGHTS]
+        );
+        assert_eq!(shown.highlight, Some(0));
+        assert!(shown.is_current(&shown.options[0].key));
+        // Two reads: the row the cell points at, by its key as a number,
+        // and the table's first rows.
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].2.part == LookupPart::Pinned(Value::Int(9_100_000_000_000_000_004)));
+        assert!(sent[1].2.part == LookupPart::Matching(String::new()));
+        assert_eq!(sent[1].2.label.as_deref(), Some("name"));
+        // On macOS the text is selected, so typing starts a search.
+        assert!(editor(&app, tab, id).unwrap().select);
+    }
+
+    /// Opened by a typed character, the search is for it from the start.
+    #[test]
+    fn a_typed_character_is_searched_for_at_once() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        let shown = picker(&app, tab, id);
+        assert!(shown.searching);
+        assert_eq!(shown.listed.as_deref(), Some("h"));
+        // Northlight, Harbor Press and Harbor Lights all hold an h.
+        assert_eq!(listed(&app, tab, id).len(), 3);
+        assert_eq!(shown.highlight, Some(0));
+    }
+
+    /// A column no one-column key names opens the text editor and no list,
+    /// and so does the large editor.
+    #[test]
+    fn a_column_without_a_key_and_the_large_editor_have_no_picker() {
+        let (mut app, _dir, tab, id) = covers();
+        app.apply(Action::EditCell {
+            tab,
+            id,
+            cell: CellPos { row: 0, col: KIND },
+            start: EditStart::Value,
+        });
+        let opened = editor(&app, tab, id).expect("the text editor opened");
+        assert!(opened.picker.is_none());
+        app.apply(Action::CancelEdit { tab, id });
+        // A line break moves the text to the large editor, which has no
+        // list.
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        assert!(editor(&app, tab, id).unwrap().picker.is_some());
+        app.apply(Action::EditorBreak { tab, id });
+        assert!(editor(&app, tab, id).unwrap().picker.is_none());
+    }
+
+    /// A search the database refuses is the list's failure, and Enter
+    /// takes the text.
+    #[test]
+    fn a_search_that_fails_says_so_and_leaves_the_text_editor() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("9".into()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        set_text(&mut app, tab, id, "91");
+        app.send_due_lookups(Instant::now());
+        fail_lookup(
+            &mut app,
+            Error::query("permission denied for table publishers"),
+        );
+        let shown = picker(&app, tab, id);
+        assert!(shown.failed.is_some());
+        assert_eq!(shown.take("91"), Take::Text);
+    }
+
+    /// A read the session cancelled that the picker did not ask to be
+    /// cancelled came back by a late signal: it is sent again, once.
+    #[test]
+    fn a_read_cancelled_unasked_is_sent_again() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        let before = fail_lookup(&mut app, Error::Cancelled);
+        assert!(
+            lookups(&app).len() > before,
+            "the search was not sent again"
+        );
+        let shown = picker(&app, tab, id);
+        assert!(shown.failed.is_none());
+        assert!(shown.searching);
+        answer_lookups(&mut app, before, &PUBLISHERS);
+        assert_eq!(listed(&app, tab, id).len(), 3);
+        assert!(picker(&app, tab, id).failed.is_none());
+    }
+
+    /// Columns that cannot be read leave the text editor, and the next
+    /// editor on a key to that table asks for them again.
+    #[test]
+    fn columns_that_cannot_be_read_are_the_lists_failure_and_are_asked_for_again() {
+        let (mut app, _dir, tab, id) = covers();
+        open_unanswered(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        assert_eq!(publishers_described(&app), 1);
+        fail_describe(
+            &mut app,
+            Error::query("permission denied for table publishers"),
+        );
+        let failed = picker(&app, tab, id);
+        assert!(failed.failed.is_some());
+        assert!(lookups(&app).is_empty());
+        assert_eq!(failed.take("h"), Take::Text);
+        app.apply(Action::CancelEdit { tab, id });
+        // Opened again, it asks again and waits, with no failure of the
+        // old fetch.
+        open_unanswered(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        assert_eq!(publishers_described(&app), 2);
+        assert!(picker(&app, tab, id).failed.is_none());
+        assert!(lookups(&app).is_empty());
+        answer_structure(&mut app, publishers_structure());
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        assert!(picker(&app, tab, id).failed.is_none());
+        assert_eq!(listed(&app, tab, id).len(), 3);
+    }
+
+    /// An editor opened on another cell takes the first one's place: the
+    /// first picker's read is stopped and the second keeps its own.
+    #[test]
+    fn another_cells_editor_takes_over() {
+        let (mut app, _dir, tab, id) = covers();
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        open_unanswered(&mut app, tab, id, 1, EditStart::Typed("h".into()));
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(editor(&app, tab, id).unwrap().cell.row, 1);
+        app.send_due_lookups(Instant::now());
+        assert_eq!(cancelled(&app), [sent[0].1]);
+        // The late answers: the first finds no picker, the second its own.
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        assert_eq!(listed(&app, tab, id).len(), 3);
+        assert_eq!(picker(&app, tab, id).listed.as_deref(), Some("h"));
+    }
+
+    /// A value the page loaded as text is pinned only where it compares
+    /// exactly, as a typed one is.
+    #[test]
+    fn a_loaded_key_is_pinned_only_where_it_compares_exactly() {
+        let loaded = |app: &mut App, tab: ConnTabId, id: TabId, value: Value| {
+            let object = app.object_tab_mut(tab, id).unwrap();
+            object.rows.value.as_mut().unwrap().rows[0][PUBLISHER] = value;
+        };
+        // Too wide for an `i64`: the matches' read finds it, `=` is not
+        // used.
+        let (mut app, _dir, tab, id) = covers();
+        let wide = Value::Text("18446744073709551615".into());
+        loaded(&mut app, tab, id, wide);
+        open(&mut app, tab, id, 0, EditStart::Value);
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].2.part == LookupPart::Matching(String::new()));
+        assert!(picker(&app, tab, id).current.is_none());
+        // A whole number that came as text is a number to `=`.
+        let (mut app, _dir, tab, id) = covers();
+        loaded(&mut app, tab, id, Value::Text(HARBOR_PRESS.into()));
+        open(&mut app, tab, id, 0, EditStart::Value);
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].2.part == LookupPart::Pinned(Value::Int(9_100_000_000_000_000_004)));
+    }
+
+    /// The pinned row of a typed text key is read by the key as typed,
+    /// white space and all: `…004 ` is not the row `…004`. The matches are
+    /// searched without the spaces at the text's ends. A commit takes the
+    /// row that has the key that was typed, as it is.
+    #[test]
+    fn a_text_key_is_pinned_with_the_white_space_typed() {
+        let (mut app, _dir, tab, id) = covers();
+        text_key(&mut app, tab, id);
+        open(&mut app, tab, id, 0, EditStart::Replace(String::new()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        let spaced = format!("{HARBOR_PRESS} ");
+        let from = lookups(&app).len();
+        set_text(&mut app, tab, id, &spaced);
+        app.send_due_lookups(Instant::now());
+        let sent = lookups(&app);
+        assert_eq!(sent.len(), from + 2);
+        assert!(sent[from].2.part == LookupPart::Pinned(Value::Text(spaced.as_str().into())));
+        assert!(sent[from + 1].2.part == LookupPart::Matching(HARBOR_PRESS.into()));
+        // A row has that key, its space too: it is the first option.
+        let (session, request, _) = sent[from].clone();
+        let row = LookupRow {
+            key: Value::Text(spaced.as_str().into()),
+            label: Some(Value::Text("Harbor Press Annex".into())),
+            matched: Matched::Key,
+        };
+        let rows = vec![row];
+        app.apply(Action::Backend(Event::Lookup {
+            session,
+            request,
+            result: Ok(LookupPage { rows, more: false }),
+        }));
+        let then = Advance::Stay;
+        app.apply(Action::CommitEdit { tab, id, then });
+        assert!(editor(&app, tab, id).is_none());
+        assert_eq!(pending(&app, tab, id, 0), Some(spaced));
+    }
+
+    /// An editor opened on a pending text key points at the row of the
+    /// text the cell holds: with a space after it, it is not the row of
+    /// the key without one, and that row is not marked as the current one.
+    #[test]
+    fn a_pending_text_key_is_the_current_row_as_the_cell_holds_it() {
+        let (mut app, _dir, tab, id) = covers();
+        text_key(&mut app, tab, id);
+        open(&mut app, tab, id, 0, EditStart::Replace(String::new()));
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        let spaced = format!("{HARBOR_PRESS} ");
+        set_text(&mut app, tab, id, &spaced);
+        // Kept as typed: the editor is left before any answer.
+        let leave = leave_edit(&app, tab, id);
+        app.apply(leave);
+        assert_eq!(pending(&app, tab, id, 0), Some(spaced.clone()));
+        let from = lookups(&app).len();
+        open_unanswered(&mut app, tab, id, 0, EditStart::Value);
+        let current = picker(&app, tab, id).current.clone();
+        assert_eq!(current, Some(Value::Text(spaced.as_str().into())));
+        let sent = lookups(&app);
+        assert!(sent[from].2.part == LookupPart::Pinned(Value::Text(spaced.as_str().into())));
+    }
+
+    /// A picker that waits for columns nobody is fetching (the cache was
+    /// emptied under it) gets them asked for, once.
+    #[test]
+    fn a_picker_nobody_fetches_for_has_its_columns_asked_for() {
+        let (mut app, _dir, tab, id) = covers();
+        open_unanswered(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        assert_eq!(publishers_described(&app), 1);
+        app.workspace_mut(tab).unwrap().columns.clear();
+        app.send_due_lookups(Instant::now());
+        assert_eq!(publishers_described(&app), 2);
+        app.send_due_lookups(Instant::now());
+        assert_eq!(publishers_described(&app), 2);
+        answer_structure(&mut app, publishers_structure());
+        answer_lookups(&mut app, 0, &PUBLISHERS);
+        assert_eq!(listed(&app, tab, id).len(), 3);
+    }
+
+    /// Columns that are known stay known when a later refresh of them
+    /// failed: the list works with them.
+    #[test]
+    fn a_failed_refresh_of_known_columns_does_not_take_the_list_away() {
+        let (mut app, _dir, tab, id) = covers();
+        // The first editor makes the publishers' columns known.
+        open(&mut app, tab, id, 0, EditStart::Typed("h".into()));
+        let answered = answer_lookups(&mut app, 0, &PUBLISHERS);
+        app.apply(Action::CancelEdit { tab, id });
+        let described = publishers_described(&app);
+        let sent = lookups(&app).len();
+        let cache = &mut app.workspace_mut(tab).unwrap().columns;
+        let kept = cache
+            .get_mut(&ObjectRef::new("main", "publishers"))
+            .expect("the publishers' columns are cached");
+        assert!(kept.value.is_some());
+        kept.error = Some(Error::query("the refresh was refused"));
+        open_unanswered(&mut app, tab, id, 1, EditStart::Typed("h".into()));
+        assert_eq!(publishers_described(&app), described);
+        let opened = picker(&app, tab, id);
+        assert!(opened.failed.is_none());
+        assert_eq!(opened.label.column(), Some("name"));
+        assert_eq!(lookups(&app).len(), sent + 1);
+        answer_lookups(&mut app, answered, &PUBLISHERS);
+        assert!(picker(&app, tab, id).failed.is_none());
+        assert_eq!(listed(&app, tab, id).len(), 3);
     }
 }
