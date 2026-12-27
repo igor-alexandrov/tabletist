@@ -4175,35 +4175,94 @@ mod tests {
         assert_eq!(sessions, Some(Vec::new()));
     }
 
+    /// The stop comes while the first start opens its log and the second
+    /// waits behind it. Both work off the runtime on its one blocking
+    /// thread, which the test holds and lets go: what has run by each step
+    /// is known, and not a matter of who is faster.
     #[test]
     fn starts_and_stops_one_after_another_leave_the_last_one_standing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("agents.sqlite3");
-        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
-        let start = || {
-            Command::Agents(AgentsCommand::Start {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agents.sqlite3");
+            let mut agents = Agents::new(Keyring::memory());
+            let (sender, events) = std::sync::mpsc::channel();
+            let outbox = crate::backend::Outbox {
+                events: sender,
+                waker: Waker::default(),
+            };
+            let start = || AgentsCommand::Start {
                 log: path.clone(),
                 log_days: 30,
                 endpoint: None,
-            })
-        };
-        backend.send(start());
-        backend.send(start());
-        backend.send(Command::Agents(AgentsCommand::Stop));
-        backend.send(start());
-        let mut said = Vec::new();
-        while let Some(Event::Agents(event)) = told(&mut backend, Duration::from_secs(2)) {
-            said.push(event);
-        }
-        assert_eq!(
-            said,
-            [
-                AgentsEvent::Stopped,
-                AgentsEvent::Started { kept_aside: None }
-            ],
-            "{said:?}"
-        );
-        assert!(!dir.path().join("agents.sqlite3.bad").exists());
+            };
+            // Takes the blocking thread in its turn: says when it has it, and
+            // gives it back once the other end is dropped.
+            let hold = || {
+                let (tell, begun) = tokio::sync::oneshot::channel();
+                let (release, held) = std::sync::mpsc::channel::<()>();
+                tokio::task::spawn_blocking(move || {
+                    let _ = tell.send(());
+                    let _ = held.recv();
+                });
+                (tokio::time::timeout(WAIT, begun), release)
+            };
+
+            let (begun, first) = hold();
+            begun.await.unwrap().unwrap();
+            agents.handle(start(), &outbox);
+            agents.handle(start(), &outbox);
+            // Every task runs as far as it can: the first start asks whether
+            // another serves, which waits for the thread.
+            tokio::task::yield_now().await;
+            assert!(agents.starting.try_lock().is_err());
+            // That is answered, and the opening of the log waits in turn.
+            let (begun, second) = hold();
+            drop(first);
+            begun.await.unwrap().unwrap();
+            tokio::task::yield_now().await;
+            assert!(agents.starting.try_lock().is_err());
+            assert!(!path.exists());
+
+            agents.handle(AgentsCommand::Stop, &outbox);
+            // The log is opened after the stop, with no later start there is
+            // to open it: the first had not ended when the stop came.
+            let (begun, third) = hold();
+            drop(second);
+            begun.await.unwrap().unwrap();
+            assert!(path.exists());
+
+            agents.handle(start(), &outbox);
+            tokio::task::yield_now().await;
+            assert!(agents.starting.try_lock().is_err());
+            drop(third);
+            // Each start has its turn before this: none is left to speak.
+            let _all = tokio::time::timeout(WAIT, agents.starting.lock())
+                .await
+                .unwrap();
+            let said: Vec<_> = events
+                .try_iter()
+                .filter_map(|event| match event {
+                    Event::Agents(AgentsEvent::Sessions(_) | AgentsEvent::Called(_)) => None,
+                    Event::Agents(event) => Some(event),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                said,
+                [
+                    AgentsEvent::Stopped,
+                    AgentsEvent::Started { kept_aside: None }
+                ],
+                "{said:?}"
+            );
+            assert!(lock(&agents.running).is_some());
+            assert!(!dir.path().join("agents.sqlite3.bad").exists());
+        });
     }
 
     /// The backend's next event but the sessions and the calls, which it
