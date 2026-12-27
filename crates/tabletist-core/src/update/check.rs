@@ -1,4 +1,4 @@
-//! The check: one GET of the latest release, which says nothing of the
+//! The check: the latest release from GitHub, which says nothing of the
 //! person but this version, the system and the processor.
 
 use crate::i18n::{Msgid, msgid};
@@ -8,10 +8,11 @@ use std::time::Duration;
 use super::release::Latest;
 
 /// Where the check asks.
-pub const LATEST: &str = "https://api.github.com/repos/igor-alexandrov/tabletist/releases/latest";
+pub const LATEST: &str = "https://api.github.com/repos/tabletist/tabletist/releases/latest";
+const ORIGINAL: &str = "https://api.github.com/repos/igor-alexandrov/tabletist/releases/latest";
 
 /// What the check card says it is asking, while it asks.
-pub const ASKED: &str = "github.com/igor-alexandrov/tabletist/releases";
+pub const ASKED: &str = "api.github.com";
 
 /// How long a check waits for its answer, all told.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -76,18 +77,36 @@ impl Failed {
 /// Asks `url` for the latest release, sending `user_agent` and nothing
 /// else of the person: no cookie, no id. Blocks for up to `timeout`.
 pub fn latest(url: &str, user_agent: &str, timeout: Duration) -> Result<Latest, Failed> {
+    let fallback = (url == LATEST).then_some(ORIGINAL);
+    with_fallback(url, fallback, user_agent, timeout)
+}
+
+/// Before the transfer the organisation has no release. Only a 404
+/// warrants a second request. Both requests share the check's deadline.
+fn with_fallback(
+    url: &str,
+    mut fallback: Option<&str>,
+    user_agent: &str,
+    timeout: Duration,
+) -> Result<Latest, Failed> {
+    let started = std::time::Instant::now();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         // Followed here, and only to the API's own host.
         .max_redirects(0)
-        .timeout_global(Some(timeout))
         .build()
         .into();
     let mut url = url.to_owned();
     let mut redirects = 0;
     let response = loop {
+        let remaining = timeout
+            .checked_sub(started.elapsed())
+            .ok_or(Failed::TimedOut(timeout))?;
         let response = agent
             .get(&url)
+            .config()
+            .timeout_global(Some(remaining))
+            .build()
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", user_agent)
             .call()
@@ -100,6 +119,9 @@ pub fn latest(url: &str, user_agent: &str, timeout: Duration) -> Result<Latest, 
             .filter(|location| location.starts_with(API));
         match (status, location) {
             (200, _) => break response,
+            (404, _) => {
+                url = fallback.take().ok_or(Failed::Status(404))?.to_owned();
+            }
             (301 | 302 | 307 | 308, Some(location)) if redirects < REDIRECTS => {
                 url = location.to_owned();
                 redirects += 1;
@@ -126,7 +148,13 @@ pub fn latest(url: &str, user_agent: &str, timeout: Duration) -> Result<Latest, 
             }
         })?;
     let latest: Latest = serde_json::from_slice(&body).map_err(|_| Failed::Unreadable)?;
-    if latest.tag_name.is_empty() {
+    if latest.tag_name.is_empty()
+        || super::download_config(
+            super::release::version_of(&latest.tag_name),
+            &latest.html_url,
+        )
+        .is_none()
+    {
         return Err(Failed::Unreadable);
     }
     Ok(latest)
@@ -239,6 +267,55 @@ pub(crate) mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn before_the_transfer_a_missing_release_uses_the_original_signed_source() {
+        let (new, first) = serve_once(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into(),
+            Duration::ZERO,
+        );
+        let (old, second) = serve_once(ok(RELEASE), Duration::ZERO);
+        let release = with_fallback(&new, Some(&old), "Tabletist", TIMEOUT).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        let config = crate::update::download_config("0.4.0", &release.html_url).unwrap();
+        assert_eq!(config.repository, "igor-alexandrov/tabletist");
+        assert_eq!(config.publisher_key, crate::update::CONFIG.publisher_key);
+    }
+
+    #[test]
+    fn the_organisation_release_selects_its_own_signed_downloads() {
+        let body = RELEASE.replace("igor-alexandrov/tabletist", "tabletist/tabletist");
+        let (url, server) = serve_once(ok(&body), Duration::ZERO);
+        let release = with_fallback(&url, Some("invalid"), "Tabletist", TIMEOUT).unwrap();
+        server.join().unwrap();
+        let config = crate::update::download_config("0.4.0", &release.html_url).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.repository, "tabletist/tabletist");
+        assert_eq!(config.publisher_key, crate::update::CONFIG.publisher_key);
+        assert!(crate::update::download_config("0.4.1", &release.html_url).is_none());
+    }
+
+    #[test]
+    fn neither_rate_limiting_nor_unrelated_release_pages_trigger_fallback() {
+        for (answer, error) in [
+            (
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n".into(),
+                Failed::Status(429),
+            ),
+            (
+                ok(&RELEASE.replace("igor-alexandrov/", "another/")),
+                Failed::Unreadable,
+            ),
+        ] {
+            let (url, server) = serve_once(answer, Duration::ZERO);
+            assert_eq!(
+                with_fallback(&url, Some("invalid"), "Tabletist", TIMEOUT),
+                Err(error)
+            );
+            server.join().unwrap();
+        }
     }
 
     #[test]

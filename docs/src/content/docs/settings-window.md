@@ -256,13 +256,15 @@ with the same look for work first; `n`, `N` or :key[Esc] leaves it offered.
 | --- | --- | --- |
 | **Check for updates** | Every day, Every week or Only when I ask. A check runs at launch when the last one that worked is older than that, then again at that interval while Tabletist is open, and waits for a running query to end. **Check now** under it :look[(Omarchy: `c`)]{all}:look[(`c`)]{omarchy} checks whatever it says:look[, and so do **Tabletist › Check for Updates…** on macOS, **Help › Check for Updates…** on Windows and `:update` in the Omarchy look]{all}:look[, and so does **Tabletist › Check for Updates…**]{mac}:look[, and so does **Help › Check for Updates…**]{win}:look[, and so does `:update`]{omarchy} | Every day |
 
-The check is one request to
-`https://api.github.com/repos/igor-alexandrov/tabletist/releases/latest`,
-which sends a user agent of this version, the system and the processor
+Tabletist checks
+`https://api.github.com/repos/tabletist/tabletist/releases/latest`.
+If GitHub returns 404, Tabletist checks the original address,
+`https://api.github.com/repos/igor-alexandrov/tabletist/releases/latest`.
+Each request sends a user agent with the version, system and processor
 (`Tabletist/0.3.0 (macOS 15.1; arm64)`, `Tabletist/0.3.0 (Linux; x86_64)`)
-and nothing else: no cookie, no ID, nothing of your databases. It gives
-up after 10 seconds. A check that fails does not count as a check: a
-scheduled one tries again an interval later. Drafts and pre-releases are
+and nothing else. It sends no cookies, IDs or database details. The whole
+check takes up to 10 seconds. If a scheduled check fails, Tabletist tries
+again after the selected interval. Drafts and pre-releases are
 never offered. **Skip this version** :look[(Omarchy: `S`)]{all}:look[(`S`)]{omarchy} sets `updates.skip`:
 that version is not offered by a scheduled check, and a newer one is. A
 check you ask for offers it anyway.

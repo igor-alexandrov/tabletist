@@ -217,8 +217,16 @@ impl Updates {
             if let Some(before) = before {
                 before.discard();
             }
+            let Some(config) = crate::update::download_config(&release.version, &release.url)
+            else {
+                outbox.emit(super::Event::Updates(UpdatesEvent::Downloaded {
+                    asked,
+                    result: Err(Failure::Undone(crate::update::download::Undone::Changed)),
+                }));
+                return;
+            };
             let updater = fastframe_update::Updater::new(
-                crate::update::CONFIG,
+                config,
                 UreqTransport::downloading(Arc::clone(&download)),
             );
             let started = Instant::now();
@@ -476,7 +484,7 @@ mod handed {
             asked: 7,
             version: "9999.12.1".into(),
             // Never asked: the copy is refused first.
-            url: "http://127.0.0.1:9/releases/tag/v9999.12.1".into(),
+            url: crate::update::release_page("9999.12.1"),
         }));
         match answer(&mut backend) {
             UpdatesEvent::Downloaded {

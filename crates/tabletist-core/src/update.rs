@@ -59,6 +59,19 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     )
 };
 
+/// GitHub returns the canonical release page even after a repository
+/// redirect. Only these two names may select a download source. Keep the
+/// same publisher key and package rules for both, including saved offers.
+pub(crate) fn download_config(version: &str, page: &str) -> Option<UpdateConfig> {
+    [CONFIG.repository, "tabletist/tabletist"]
+        .into_iter()
+        .find(|repo| page == format!("https://github.com/{repo}/releases/tag/v{version}"))
+        .map(|repository| UpdateConfig {
+            repository,
+            ..CONFIG
+        })
+}
+
 /// An updater, on an HTTP client of its own. Its calls block: run them on
 /// a thread of their own, never on the interface thread.
 pub fn updater() -> Updater {
