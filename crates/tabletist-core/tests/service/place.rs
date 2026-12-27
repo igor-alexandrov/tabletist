@@ -1,8 +1,10 @@
 //! A Tabletist of the test's own: its folders, its Bookshop, what its
 //! person approved, and the processes the test starts, which end with it.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
@@ -55,14 +57,6 @@ pub struct Said {
 }
 
 impl Said {
-    pub fn of(output: &Output) -> Self {
-        Self {
-            code: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
-    }
-
     /// The one JSON object on stdout.
     pub fn json(&self) -> Json {
         assert_eq!(self.code, 0, "{self:?}");
@@ -75,6 +69,92 @@ impl Said {
         let line = self.stderr.lines().last().unwrap_or_default();
         let said: Json = serde_json::from_str(line).unwrap_or_else(|_| panic!("{self:?}"));
         said["error"]["code"].as_str().unwrap().to_owned()
+    }
+}
+
+/// How long an output may stay open once its command ended: only something
+/// else that holds it, a process the command started, keeps it so.
+const LETS_GO: Duration = Duration::from_secs(10);
+
+/// One output of a command, read as it comes.
+struct Heard {
+    name: &'static str,
+    said: Arc<Mutex<Vec<u8>>>,
+    over: mpsc::Receiver<()>,
+}
+
+impl Heard {
+    fn from(name: &'static str, pipe: Option<impl Read + Send + 'static>) -> Self {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let (tell, over) = mpsc::channel::<()>();
+        let kept = Arc::clone(&said);
+        std::thread::spawn(move || {
+            let _over = tell;
+            let Some(mut pipe) = pipe else { return };
+            let mut part = [0; 4096];
+            while let Ok(read @ 1..) = pipe.read(&mut part) {
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.extend_from_slice(&part[..read]);
+            }
+        });
+        Self { name, said, over }
+    }
+
+    /// Whether it is at its end before `deadline`.
+    fn ends(&self, deadline: Instant) -> bool {
+        let left = deadline.saturating_duration_since(Instant::now());
+        self.over.recv_timeout(left) != Err(mpsc::RecvTimeoutError::Timeout)
+    }
+
+    fn text(&self) -> String {
+        let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&said).into_owned()
+    }
+}
+
+/// What `child` said, once it ended, within `wait`, and its output did too;
+/// or which of the two did not come, with what was said until then. A read
+/// to the end alone would wait for whoever else holds the output, however
+/// long that is.
+pub fn ended(mut child: Child, wait: Duration) -> Result<Said, String> {
+    let outputs = [
+        Heard::from("stdout", child.stdout.take()),
+        Heard::from("stderr", child.stderr.take()),
+    ];
+    let said = |code| Said {
+        code,
+        stdout: outputs[0].text(),
+        stderr: outputs[1].text(),
+    };
+    let id = child.id();
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {}
+            waited => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let said = said(-1);
+                return Err(format!(
+                    "process {id} did not end within {wait:?}: {waited:?}, {said:?}"
+                ));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let deadline = Instant::now() + LETS_GO;
+    let held: Vec<_> = outputs
+        .iter()
+        .filter(|output| !output.ends(deadline))
+        .map(|output| output.name)
+        .collect();
+    let said = said(status.code().unwrap_or(-1));
+    match held.is_empty() {
+        true => Ok(said),
+        false => Err(format!(
+            "process {id} ended, and another holds its {held:?} still: {said:?}"
+        )),
     }
 }
 
@@ -349,20 +429,15 @@ impl Place {
     }
 
     /// Runs a command to its end, which comes within [`WAIT`].
+    #[track_caller]
     pub fn run(&self, arguments: &[&str]) -> Said {
         self.finished(self.command(arguments).spawn().unwrap())
     }
 
-    pub fn finished(&self, mut child: Child) -> Said {
-        let deadline = Instant::now() + WAIT;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                panic!("a command did not end: {:?}", child.wait_with_output());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Said::of(&child.wait_with_output().unwrap())
+    /// What `child` said, once it ended and its output did.
+    #[track_caller]
+    pub fn finished(&self, child: Child) -> Said {
+        ended(child, WAIT).unwrap_or_else(|why| panic!("{why}"))
     }
 
     pub fn start(&self) -> Said {
@@ -436,21 +511,33 @@ impl Place {
     }
 
     /// `serve` in the foreground, once it says it is ready.
+    #[track_caller]
     pub fn serve(&self) -> Child {
-        use std::io::BufRead;
         let mut child = self
             .command(&["serve", "--format", "json"])
             .spawn()
             .unwrap();
-        let mut line = String::new();
-        std::io::BufReader::new(child.stdout.as_mut().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let said: Json = serde_json::from_str(&line).unwrap_or_else(|_| {
-            let _ = child.kill();
-            panic!("{line:?}")
+        let mut stdout = child.stdout.take().unwrap();
+        let (tell, told) = mpsc::channel();
+        std::thread::spawn(move || {
+            // A byte at a time: what comes after the line is left.
+            let (mut line, mut byte) = (Vec::new(), [0]);
+            while !line.ends_with(b"\n") && stdout.read(&mut byte).is_ok_and(|read| read == 1) {
+                line.push(byte[0]);
+            }
+            let _ = tell.send((line, stdout));
         });
-        assert_eq!(said["result"], "serving", "{said}");
+        let Ok((line, stdout)) = told.recv_timeout(WAIT) else {
+            let _ = child.kill();
+            panic!("the service said nothing: {:?}", ended(child, WAIT));
+        };
+        child.stdout = Some(stdout);
+        let said = serde_json::from_slice::<Json>(&line).unwrap_or_default();
+        if said["result"] != "serving" {
+            let _ = child.kill();
+            let line = String::from_utf8_lossy(&line).into_owned();
+            panic!("{line:?}, then {:?}", ended(child, WAIT));
+        }
         child
     }
 
@@ -491,11 +578,10 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.root().join("keyring.stuck"));
-        if let Ok(output) = self.command(&["service", "stop"]).output()
-            && !output.status.success()
-            && !std::thread::panicking()
-        {
-            eprintln!("the service did not stop: {:?}", Said::of(&output));
+        let stopped = self.command(&["service", "stop"]).spawn();
+        let stopped = stopped.map(|stop| ended(stop, WAIT));
+        if !std::thread::panicking() && !matches!(&stopped, Ok(Ok(said)) if said.code == 0) {
+            eprintln!("the service did not stop: {stopped:?}");
         }
         for id in self.services() {
             let _ = Command::new("kill").args(["-9", &id.to_string()]).status();

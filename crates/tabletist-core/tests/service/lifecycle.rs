@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tabletist_core::ownership::Owner;
 
-use crate::place::{Place, SHOP};
+use crate::place::{Place, SHOP, WAIT, ended};
 
 #[test]
 fn a_service_starts_with_no_display_answers_and_stops() {
@@ -48,6 +48,27 @@ fn a_service_starts_with_no_display_answers_and_stops() {
     assert_eq!(left, ["mcp.lock"]);
     assert_eq!(place.stop().json()["result"], "not_running");
     assert_eq!(place.prompts(), 0);
+}
+
+/// The harness itself: a command that leaves its output to another process
+/// fails its test in time, and says so. It would wait for that one's end.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_held_fails_its_test() {
+    let begun = Instant::now();
+    let left = std::process::Command::new("sh")
+        .args(["-c", "echo said; sleep 60 2>/dev/null & echo $!"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let why = ended(left, WAIT).unwrap_err();
+    assert!(begun.elapsed() < Duration::from_secs(30), "{begun:?}");
+    let sleeping = why.split("\\n").nth(1).unwrap();
+    let ours = std::process::Command::new("kill").arg(sleeping).status();
+    assert!(ours.unwrap().success(), "{why}");
+    assert!(why.contains(r#"holds its ["stdout"] still"#), "{why}");
+    assert!(why.contains("said"), "{why}");
 }
 
 #[test]
@@ -179,7 +200,7 @@ fn a_service_in_the_foreground_ends_in_order_when_it_is_told_to() {
 #[test]
 fn a_second_serve_says_who_is_there() {
     let place = Place::new();
-    let mut serving = place.serve();
+    let serving = place.serve();
     let second = place.run(&["serve", "--format", "json"]);
     assert_eq!(
         (second.code, second.refusal().as_str()),
@@ -187,7 +208,7 @@ fn a_second_serve_says_who_is_there() {
     );
     // Stopped from elsewhere, the first ends as if it were told to itself.
     assert_eq!(place.stop().json()["result"], "stopped");
-    assert_eq!(serving.wait().unwrap().code(), Some(0));
+    assert_eq!(place.finished(serving).code, 0);
 }
 
 /// Something that holds the lock and says nothing: neither command touches
