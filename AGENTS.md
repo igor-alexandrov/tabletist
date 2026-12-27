@@ -219,10 +219,28 @@ The menu bar (`src/menu.rs`) shows the keymap's keys and changes none: a key
 AppKit takes for a menu item goes back to egui as the same press
 (`src/menu/replay.rs`), and only a click runs a command as quick open does.
 
-Add a focused regression test for every behaviour change. UI behaviour is
-tested headlessly through `src/testing.rs` (AccessKit tree + events). Do not
-weaken a lint, delete a test, or add an `allow` to make CI green without
-saying why the rule does not apply.
+## Regression tests
+
+Add a focused regression test for every behaviour change. Choose the lowest
+layer that can reproduce the bug through the production code.
+
+- Test rules and state transitions beside the code that owns them. Reuse
+  the Bookshop fixtures for core tests.
+- For actions, backend requests and replies, drive `App::apply` with
+  `Backend::recording()` and check the commands and resulting state.
+  Leave egui out when the test needs no frame.
+- When a widget alone can reproduce the bug, draw just that widget. Use
+  the headless harness in `src/testing.rs` for interactions across views,
+  input dispatch, focus, layout and accessibility. Exercise the actual
+  event or AccessKit action when its handling is what could break.
+
+When a workflow spans layers, keep a UI test of the interaction and cover
+variations in the rule where it lives. When moving a test, account for
+each assertion and show that the replacement catches the same regression
+before retiring the original.
+
+Do not weaken a lint, delete a test, or add an `allow` to make CI green
+without saying why the rule does not apply.
 
 ## Pull requests
 
