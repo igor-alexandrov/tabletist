@@ -9,10 +9,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::effective::{Effective, Refusal};
 use super::gateway::StandaloneGateway;
+use super::place;
 use super::profile;
 use super::trust::{Kind, Trust, Untrusted};
 use crate::access::AgentAccess;
 use crate::policy::managed::Managed;
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 const SENTINEL: &str = "zz-sentinel-secret-7f3a";
 
@@ -73,12 +77,17 @@ impl Tree {
     }
 
     fn profile(&self, name: &str, text: &str) {
-        self.put(
-            &format!("/etc/tabletist/standalone/profiles/{name}.toml"),
-            text,
-            0o644,
-        );
+        self.put(&at_root(&format!("profiles/{name}.toml")), text, 0o644);
     }
+}
+
+/// `rest` under the fixed root, and under the audit logs' folder.
+fn at_root(rest: &str) -> String {
+    format!("{}/{rest}", place::ROOT)
+}
+
+fn at_audit(rest: &str) -> String {
+    format!("{}/{rest}", place::AUDIT)
 }
 
 fn chmod(real: &Path, mode: u32) {
@@ -101,6 +110,7 @@ fn a_held_file_is_read_and_what_is_read_is_its_bytes() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_system_walk_reads_a_root_file_and_refuses_a_device() {
     // What the walk finds is what the system's own owners and modes say: in
@@ -187,12 +197,13 @@ fn another_owner_is_not_trusted() {
 fn a_fifo_is_refused_without_blocking() {
     let tree = Tree::new();
     tree.put("/etc/x/keep", "", 0o644);
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        tree.real("/etc/x/fifo"),
-        rustix::fs::Mode::from_raw_mode(0o644),
-    )
-    .unwrap();
+    // rustix makes none on macOS.
+    let made = std::process::Command::new("mkfifo")
+        .args(["-m", "644"])
+        .arg(tree.real("/etc/x/fifo"))
+        .status()
+        .unwrap();
+    assert!(made.success());
     let (sent, got) = std::sync::mpsc::channel();
     let trust = tree.trust();
     std::thread::spawn(move || {
@@ -407,7 +418,7 @@ fn a_profile_is_read_whole() {
             port: 5432,
             database: "bookshop".into(),
             user: "reader".into(),
-            password_file: Some("/etc/tabletist/standalone/secrets/reports".into()),
+            password_file: Some(at_root("secrets/reports").into()),
             tls: profile::Tls::VerifyFull {
                 ca_file: "/etc/ssl/bookshop-ca.pem".into()
             },
@@ -441,6 +452,21 @@ fn a_profile_out_of_its_schema_is_refused_whole() {
         (
             good.replace("allowed_uids = [1000]\n", ""),
             "allowed_uids is missing",
+        ),
+        // Windows' users, beside this system's and in their place.
+        (
+            good.replace(
+                "[audit]",
+                "allowed_sids = [\"S-1-5-21-1-2-3-1007\"]\n[audit]",
+            ),
+            "allowed_sids names users of Windows",
+        ),
+        (
+            good.replace(
+                "allowed_uids = [1000]",
+                "allowed_sids = [\"S-1-5-21-1-2-3-1007\"]",
+            ),
+            "allowed_sids names users of Windows",
         ),
         (good.replace("days = 30", "days = 0"), "audit.days"),
         (
@@ -586,7 +612,7 @@ fn effective(text: &str, managed: &Managed, uid: u32) -> Result<Effective, Refus
 }
 
 fn managed(text: &str) -> Managed {
-    Managed::parse(Path::new("/etc/tabletist/managed.toml"), text, true)
+    Managed::parse(Path::new(place::POLICY), text, true)
 }
 
 #[test]
@@ -611,7 +637,7 @@ fn a_profile_serves_only_its_users_and_never_root() {
 fn the_administrators_policy_lowers_and_never_raises() {
     let text = sqlite_profile(1000);
     let unreadable = Managed::Unreadable {
-        path: "/etc/tabletist/managed.toml".into(),
+        path: place::POLICY.into(),
         problem: "it is not root's".into(),
     };
     assert!(matches!(
@@ -765,11 +791,11 @@ fn a_profile_is_loaded_only_from_trusted_files() {
     assert_eq!(other.code, super::code::PROFILE_NOT_ALLOWED);
     tree.profile("broken", "version = 1\nallowed_uids = [1]\nx = 1\n");
     assert_eq!(code(&tree, "broken"), super::code::PROFILE_INVALID);
-    tree.put("/etc/tabletist/standalone/profiles/loose.toml", "x", 0o666);
+    tree.put(&at_root("profiles/loose.toml"), "x", 0o666);
     assert_eq!(code(&tree, "loose"), super::code::PROFILE_UNTRUSTED);
     symlink(
-        tree.real("/etc/tabletist/standalone/profiles/bookshop.toml"),
-        tree.real("/etc/tabletist/standalone/profiles/linked.toml"),
+        tree.real(&at_root("profiles/bookshop.toml")),
+        tree.real(&at_root("profiles/linked.toml")),
     )
     .unwrap();
     assert_eq!(code(&tree, "linked"), super::code::PROFILE_UNTRUSTED);
@@ -778,12 +804,12 @@ fn a_profile_is_loaded_only_from_trusted_files() {
 #[test]
 fn a_policy_that_is_there_and_not_trusted_forbids_everything() {
     let tree = shop_tree();
-    tree.put("/etc/tabletist/managed.toml", "version = 1\n", 0o666);
+    tree.put(place::POLICY, "version = 1\n", 0o666);
     assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
-    tree.put("/etc/tabletist/managed.toml", "version = [", 0o644);
+    tree.put(place::POLICY, "version = [", 0o644);
     assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
     tree.put(
-        "/etc/tabletist/managed.toml",
+        place::POLICY,
         "version = 1\n[agents]\nallowed = true\n",
         0o644,
     );
@@ -1094,42 +1120,50 @@ fn a_policy_reached_by_a_link_forbids_everything() {
     tree.put("/etc/elsewhere/managed.toml", "version = 1\n", 0o644);
     symlink(
         tree.real("/etc/elsewhere/managed.toml"),
-        tree.real("/etc/tabletist/managed.toml"),
+        tree.real(place::POLICY),
     )
     .unwrap();
     assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
-    std::fs::remove_file(tree.real("/etc/tabletist/managed.toml")).unwrap();
-    symlink(tree.real("/none"), tree.real("/etc/tabletist/managed.toml")).unwrap();
+    std::fs::remove_file(tree.real(place::POLICY)).unwrap();
+    symlink(tree.real("/none"), tree.real(place::POLICY)).unwrap();
     assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
-    std::fs::remove_file(tree.real("/etc/tabletist/managed.toml")).unwrap();
-    tree.put(
-        "/etc/tabletist/managed.toml",
-        vec![b'#'; 1024 * 1024 + 1],
-        0o644,
+    std::fs::remove_file(tree.real(place::POLICY)).unwrap();
+    tree.put(place::POLICY, vec![b'#'; 1024 * 1024 + 1], 0o644);
+    assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
+    std::fs::remove_file(tree.real(place::POLICY)).unwrap();
+    chmod(
+        &tree.real(Path::new(place::POLICY).parent().unwrap().to_str().unwrap()),
+        0o775,
     );
-    assert_eq!(code(&tree, "bookshop"), super::code::ADMINISTRATOR_FORBIDS);
-    std::fs::remove_file(tree.real("/etc/tabletist/managed.toml")).unwrap();
-    chmod(&tree.real("/etc/tabletist"), 0o775);
     assert_eq!(code(&tree, "bookshop"), super::code::PROFILE_UNTRUSTED);
 }
 
 #[test]
 fn no_shipping_code_walks_from_another_root() {
-    let trust = include_str!("trust.rs");
-    assert!(trust.contains("#[cfg(any(test, feature = \"testing\"))]\n    pub fn under("));
+    // Each system's walk has one, and each is for tests alone.
+    let guarded = "#[cfg(any(test, feature = \"testing\"))]\n    pub fn under(";
+    let mut found = 0;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut stack = vec![dir];
     while let Some(folder) = stack.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap().path();
+            if entry.ends_with("standalone/tests") {
+                // Each system's own checks: modules of this one.
+                continue;
+            }
             if entry.is_dir() {
                 stack.push(entry);
             } else if entry.file_name().is_some_and(|n| n != "tests.rs") {
                 let text = std::fs::read_to_string(&entry).unwrap();
                 assert!(!text.contains("Trust::under("), "{}", entry.display());
+                let walks = text.matches("fn under(").count();
+                assert_eq!(walks, text.matches(guarded).count(), "{}", entry.display());
+                found += walks;
             }
         }
     }
+    assert_eq!(found, 3, "one for each system");
 }
 
 #[tokio::test]
@@ -1137,7 +1171,7 @@ async fn only_the_named_connection_is_opened() {
     // The other connection's password file is not trusted: opening this
     // one never reads it.
     let tree = shop_tree();
-    tree.put("/etc/tabletist/standalone/secrets/reports", "pw", 0o666);
+    tree.put(&at_root("secrets/reports"), "pw", 0o666);
     let gateway = gateway(&tree);
     let stop = CancellationToken::new();
     assert!(gateway.open("shop", &stop).await.is_ok());
@@ -1147,23 +1181,13 @@ async fn only_the_named_connection_is_opened() {
 /// The audit folder of the Bookshop profile for the tree's user, 0700.
 fn audit_tree() -> Tree {
     let tree = shop_tree();
-    let folder = tree.real(&format!(
-        "/var/lib/tabletist/standalone/audit/bookshop/{}",
-        tree.uid
-    ));
-    tree.put(
-        "/var/lib/tabletist/standalone/audit/bookshop/keep",
-        "",
-        0o644,
-    );
+    let folder = tree.real(&at_audit(&format!("bookshop/{}", tree.uid)));
+    tree.put(&at_audit("bookshop/keep"), "", 0o644);
     std::fs::create_dir(&folder).unwrap();
     chmod(&folder, 0o700);
     // As root, the workload's folder too, given to it.
     if tree.workload != tree.uid {
-        let folder = tree.real(&format!(
-            "/var/lib/tabletist/standalone/audit/bookshop/{}",
-            tree.workload
-        ));
+        let folder = tree.real(&at_audit(&format!("bookshop/{}", tree.workload)));
         std::fs::create_dir(&folder).unwrap();
         chmod(&folder, 0o700);
         std::os::unix::fs::chown(&folder, Some(tree.workload), Some(tree.workload)).unwrap();
@@ -1172,10 +1196,7 @@ fn audit_tree() -> Tree {
 }
 
 fn audit_folder(tree: &Tree) -> PathBuf {
-    tree.real(&format!(
-        "/var/lib/tabletist/standalone/audit/bookshop/{}",
-        tree.uid
-    ))
+    tree.real(&at_audit(&format!("bookshop/{}", tree.uid)))
 }
 
 #[test]
@@ -1264,10 +1285,7 @@ fn an_audit_folder_or_file_not_as_laid_out_is_refused_and_never_repaired() {
     std::fs::remove_file(&folder).unwrap();
     std::fs::create_dir(&folder).unwrap();
     chmod(&folder, 0o700);
-    chmod(
-        &tree.real("/var/lib/tabletist/standalone/audit/bookshop"),
-        0o777,
-    );
+    chmod(&tree.real(&at_audit("bookshop")), 0o777);
     assert!(
         refused(&tree).contains("audit log's folder"),
         "{}",
@@ -1359,7 +1377,7 @@ fn doctor_says_ready_unavailable_or_nothing_served() {
     assert!(!unavailable.actions.is_empty());
     // Every connection held Off by the administrator.
     tree.put(
-        "/etc/tabletist/managed.toml",
+        place::POLICY,
         "version = 1\n[[rules]]\nname = \"r\"\nmatch = { driver = \"redis\" }\n",
         0o644,
     );
@@ -1398,10 +1416,7 @@ fn doctor_never_opens_the_audit_log() {
             "ca_file = \"/etc/ssl/bookshop-ca.pem\"\naccess = \"off\"",
         ),
     );
-    let folder = format!(
-        "/var/lib/tabletist/standalone/audit/bookshop/{}",
-        tree.workload
-    );
+    let folder = &at_audit(&format!("bookshop/{}", tree.workload));
     let log = tree.real(&format!("{folder}/audit.sqlite3"));
     std::fs::write(&log, "damaged inside, not a database").unwrap();
     chmod(&log, 0o600);
@@ -1486,31 +1501,55 @@ fn each_server_engine_is_named_as_itself() {
 /// a server connection, a SQLite one and each one's queries, so a change to
 /// what is hashed, or to how serde_json orders an object's keys (its
 /// `preserve_order` feature, which any crate of a build can turn on), fails
-/// here and not as a refused pin in one program alone.
+/// here and not as a refused pin in one program alone. A token binds where
+/// the password file is, which is under each system's own root: Linux's and
+/// macOS' are both pinned, whichever of the two this is.
 #[test]
 fn a_publications_token_is_pinned() {
-    let read = parsed(&sqlite_profile(1000)).unwrap();
-    let tokens: Vec<String> = read
-        .connections
-        .iter()
-        .flat_map(|connection| {
-            connection.queries.iter().map(move |query| {
-                format!(
-                    "{} {} {}",
-                    connection.key,
-                    query.name,
-                    super::token::of("bookshop", connection, Some("d"), query)
-                )
+    let tokens = |root: &str| -> Vec<String> {
+        let mut read = parsed(&sqlite_profile(1000)).unwrap();
+        for connection in &mut read.connections {
+            if let profile::Target::Server { password_file, .. } = &mut connection.target {
+                assert_eq!(
+                    password_file.as_deref(),
+                    Some(Path::new(&at_root("secrets/reports")))
+                );
+                *password_file = Some(format!("{root}/secrets/reports").into());
+            }
+        }
+        read.connections
+            .iter()
+            .flat_map(|connection| {
+                connection.queries.iter().map(move |query| {
+                    format!(
+                        "{} {} {}",
+                        connection.key,
+                        query.name,
+                        super::token::of("bookshop", connection, Some("d"), query)
+                    )
+                })
             })
-        })
-        .collect();
-    assert_eq!(
-        tokens,
-        [
-            "reports orders_count pub_34bb14313945343d2f0e8e289a5e2bd9",
-            "shop books_by_author pub_ab7e11234bd3e4830c9767a85e795192",
-        ]
-    );
+            .collect()
+    };
+    for (root, reports) in [
+        (
+            "/etc/tabletist/standalone",
+            "pub_34bb14313945343d2f0e8e289a5e2bd9",
+        ),
+        (
+            "/Library/Application Support/Tabletist/Standalone",
+            "pub_f7de69ac45e7b1760cc849f2904453b1",
+        ),
+    ] {
+        assert_eq!(
+            tokens(root),
+            [
+                format!("reports orders_count {reports}"),
+                "shop books_by_author pub_ab7e11234bd3e4830c9767a85e795192".to_owned(),
+            ],
+            "{root}"
+        );
+    }
 }
 
 /// A log file with a second name is refused, so no two logs, nor a log and

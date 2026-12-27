@@ -99,6 +99,10 @@ tokio-rustls = { version = "0.26", default-features = false }
 # proposed change is pinned to; Unix reads device and inode with `stat`, and
 # opens nothing (see `sqlite/file_id.rs`). Already in the tree through walkdir.
 same-file = "1"
+# The volume and file index themselves, which same-file compares and does
+# not tell: the standalone command line compares them with the file it
+# checked. What same-file reads them with.
+winapi-util = "0.1"
 
 [dev-dependencies]
 # Pause time once the silent Redis server has received the first request.

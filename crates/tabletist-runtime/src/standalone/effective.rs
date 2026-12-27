@@ -13,6 +13,7 @@ use tabletist_db::agent::{Limits, Sources};
 use tabletist_db::{ConnectSpec, Driver, TlsMode};
 
 use super::profile::{Profile, Provisioned, Query, Target, Tls};
+use super::user::User;
 use crate::access::{AgentAccess, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS};
 use crate::checked::Checked;
 use crate::policy::managed::Managed;
@@ -20,7 +21,7 @@ use crate::policy::managed::Managed;
 /// Why nothing of a profile is served to this process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The user is root, or not one the profile names.
+    /// The user is root (on Windows, an administrator), or not one the profile names.
     NotAllowed,
     /// The administrator's policy could not be read, or turns programs off.
     AdministratorForbids(String),
@@ -58,19 +59,22 @@ pub struct Effective {
     /// Days the audit log keeps a call: the profile's, or the policy's least.
     pub log_days: u32,
     pub audit_required: bool,
+    /// The profile's users, who may read its password files.
+    #[cfg(windows)]
+    pub readers: Vec<super::sid::Sid>,
 }
 
 impl Effective {
-    /// What `profile` serves to the user `euid` under `managed`.
+    /// What `profile` serves to `user` under `managed`.
     /// `ca` reads a served connection's CA file; no other connection's is
     /// read.
     pub fn of(
         profile: &Profile,
         managed: &Managed,
-        euid: u32,
+        user: User,
         ca: CaDigest<'_>,
     ) -> Result<Self, Refusal> {
-        if euid == 0 || !profile.allowed_uids.contains(&euid) {
+        if !super::user::admitted(profile, user) {
             return Err(Refusal::NotAllowed);
         }
         match managed {
@@ -99,6 +103,8 @@ impl Effective {
             served,
             log_days: managed.log_days(profile.audit.days),
             audit_required: profile.audit.required,
+            #[cfg(windows)]
+            readers: profile.allowed_sids.clone(),
         })
     }
 

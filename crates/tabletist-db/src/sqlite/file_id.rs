@@ -97,10 +97,18 @@ impl OpenedFile {
         FileId::of(&self.path).is_some_and(|now| now == self.id) && moved(connection) == Some(false)
     }
 
-    /// The device and inode of the file, on Unix.
+    /// The device and inode of the file.
     #[cfg(unix)]
-    pub(crate) fn device_and_inode(&self) -> (u64, u64) {
-        (self.id.device, self.id.inode)
+    pub(crate) fn numbers(&self) -> Option<(u64, u64)> {
+        Some((self.id.device, self.id.inode))
+    }
+
+    /// The serial number of the file's volume and its index there, from the
+    /// handle this identity holds.
+    #[cfg(windows)]
+    pub(crate) fn numbers(&self) -> Option<(u64, u64)> {
+        let file = winapi_util::file::information(self.id.handle.as_file()).ok()?;
+        Some((file.volume_serial_number(), file.file_index()))
     }
 
     /// Whether `other` is the same file at the same path.
@@ -128,6 +136,31 @@ fn moved(connection: &rusqlite::Connection) -> Option<bool> {
 #[cfg(not(unix))]
 fn moved(_connection: &rusqlite::Connection) -> Option<bool> {
     Some(false)
+}
+
+#[cfg(test)]
+#[cfg(windows)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_files_numbers_are_the_volumes_and_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let numbers = |name: &str| {
+            let path = dir.path().join(name);
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+                .unwrap();
+            let opened = OpenedFile::of(&path, FileId::of(&path), &connection).unwrap();
+            opened.numbers().unwrap()
+        };
+        let (volume, file) = numbers("a.db");
+        assert_eq!(numbers("a.db"), (volume, file));
+        let (beside, other) = numbers("b.db");
+        assert_eq!(beside, volume);
+        assert_ne!(other, file);
+    }
 }
 
 // Unix: Windows renames no file over one that is open.

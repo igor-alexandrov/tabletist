@@ -12,10 +12,16 @@
 //! --map-auto` (subordinate ids in /etc/subuid) and `chroot`.
 #![allow(dead_code)]
 
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -26,6 +32,11 @@ pub const UID: u32 = 1000;
 /// In password files: nothing a caller is told, and no file the program
 /// writes, may hold it.
 pub const SENTINEL: &str = "zz-sentinel-secret-7f3a";
+
+/// The most stack, in KiB, a program's main thread is given here. Windows
+/// gives it 1 MiB where Linux gives 8, and its frames are not Linux's: a
+/// command that needs near that much fails here first.
+pub const MAIN_STACK_KIB: u32 = 768;
 
 /// Why the namespace cannot be had here, where it cannot.
 pub fn unavailable() -> Option<&'static str> {
@@ -98,6 +109,7 @@ impl Program {
     }
 }
 
+#[cfg(unix)]
 /// A tree that stands for `/` in the namespace: the test's files are
 /// root's there.
 pub struct Jail {
@@ -106,6 +118,7 @@ pub struct Jail {
     owned: Vec<String>,
 }
 
+#[cfg(unix)]
 impl Jail {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -198,6 +211,7 @@ for name in bin lib lib64 sbin; do
   if [ -d "/$name" ] && [ ! -L "/$name" ]; then mount --rbind "/$name" "$JAIL/$name"; fi
 done
 mount --bind "$PROG" "$JAIL/prog"
+ulimit -s "$STACK"
 exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
 "#;
         let mut command = Command::new("unshare");
@@ -208,6 +222,7 @@ exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
             .args(arguments)
             .env("JAIL", self.root())
             .env("PROG", program.binary())
+            .env("STACK", MAIN_STACK_KIB.to_string())
             .env("OWNED", self.owned.join("\n"))
             .stdin(Stdio::null());
         command
@@ -329,6 +344,7 @@ exec chroot --userspec=1000:1000 "$JAIL" /prog "$@"
     }
 }
 
+#[cfg(unix)]
 impl Drop for Jail {
     /// The files the program's user made are removed as the namespace's
     /// root, which may.
@@ -447,6 +463,7 @@ pub fn slow_sql() -> String {
     )
 }
 
+#[cfg(unix)]
 /// A jail serving the Bookshop profile, its audit folder laid out.
 pub fn bookshop() -> Jail {
     let mut jail = Jail::new();

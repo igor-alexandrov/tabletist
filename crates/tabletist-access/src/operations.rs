@@ -505,7 +505,10 @@ async fn open<G: Gateway>(
     limits: Limits,
 ) -> Result<G::Session, Refused> {
     let session = settle(
-        gateway.open(&listed.id, stop.token()).await,
+        // Boxed, as each of a gateway's and a session's larger calls is:
+        // every layer above holds the future it awaits, so theirs would be
+        // laid out on the stack again at each.
+        Box::pin(gateway.open(&listed.id, stop.token())).await,
         stop,
         listed,
         limits,
@@ -545,14 +548,14 @@ where
     F: AsyncFnOnce(&G::Session, &Hidden) -> Result<T, Failure>,
 {
     let session = open(gateway, stop, listed, listed.limits).await?;
-    let done = within(stop, listed.limits, async {
+    let work = Box::pin(async {
         let hidden = session.hidden(&listed.sources).await?;
         hidden
             .check_settings()
             .map_err(|refusal| Failure::Database(Error::Agent(refusal)))?;
         work(&session, &hidden).await
-    })
-    .await;
+    });
+    let done = within(stop, listed.limits, work).await;
     settle(done, stop, listed, listed.limits)
 }
 
@@ -1072,7 +1075,7 @@ pub async fn read<G: Gateway>(
         .map_err(|_| Refused::from(agent::Refusal::NotParsed))??;
     let session = open(gateway, stop, listed, limits).await?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
-    let reading = read_in(&session, &read, limits, &listed.sources, note);
+    let reading = Box::pin(read_in(&session, &read, limits, &listed.sources, note));
     let (schema, answer) = within(stop, limits, reading).await;
     let answer = settle(answer, stop, listed, limits)?;
     note.took = Some(answer.elapsed);

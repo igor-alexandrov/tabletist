@@ -140,18 +140,18 @@ jobs:
             dist/*-setup.exe
           if-no-files-found: error
 
-  # The standalone command line, tabletist-cli-<tag>-<target>.tar.gz:
-  # built alone, without the GUI's build dependencies, and held to its
+  # The standalone command line, tabletist-cli-<tag>-<target>.tar.gz, .zip
+  # for Windows (macOS: cli-macos-build and macos, below): built alone, without the GUI's build dependencies, and held to its
   # desktop-free packages and libraries (packaging/cli/check.sh). Its
   # name is never one the app's updater asks for: fastframe-update takes
-  # the asset and its checksum by exact name (tabletist-<tag>-<target>.tar.gz
-  # or the AppImage), and so do the AUR, Homebrew, winget and COPR
+  # the asset and its checksum by exact name (tabletist-<tag>-<target>.tar.gz,
+  # .zip, the installer, the DMG or the AppImage), and so do the AUR, Homebrew, winget and COPR
   # renderers. So it goes into checksums.txt beside the app's packages.
   cli:
     name: tabletist-cli (${{ matrix.target }})
     needs: version
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -160,6 +160,54 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          # Each on its own processor, where check.sh can run the program.
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            msvc: x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            msvc: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      # No compiler cache, as for the app.
+      - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
+      - name: Packages and libraries
+        shell: bash
+        run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Archive
+        shell: bash
+        run: bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli${{ runner.os == 'Windows' && '.exe' || '' }} "$TAG" ${{ matrix.target }} dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: |
+            dist/tabletist-cli-*.tar.gz
+            dist/tabletist-cli-*.zip
+          if-no-files-found: error
+
+  # The standalone command line's macOS programs, each on its own processor,
+  # with no Apple secrets, as macos-build below: the macos job signs,
+  # notarizes and packs them.
+  cli-macos-build:
+    name: tabletist-cli program (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -168,13 +216,15 @@ jobs:
       - run: cargo build --release --locked -p tabletist-cli --target ${{ matrix.target }}
       - name: Packages and libraries
         run: bash packaging/cli/check.sh target/${{ matrix.target }}/release/tabletist-cli
-      - name: Archive
-        run: bash packaging/cli/archive.sh target/${{ matrix.target }}/release/tabletist-cli "$TAG" ${{ matrix.target }} dist
+      # Unsigned: only the macos job needs it. sign and publish leave
+      # macos-unsigned-* out of the release. Kept long enough to run the
+      # macos job again, days later, without building again.
       - uses: actions/upload-artifact@v4
         with:
-          name: cli-${{ matrix.target }}
-          path: dist/tabletist-cli-*.tar.gz
+          name: macos-unsigned-cli-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/tabletist-cli
           if-no-files-found: error
+          retention-days: 15
 
   # The build sees no Apple secrets: cargo runs the build scripts and proc
   # macros of every dependency, so the signing job below never runs cargo.
@@ -197,28 +247,37 @@ jobs:
           lipo -create target/aarch64-apple-darwin/release/tabletist \
             target/x86_64-apple-darwin/release/tabletist -output universal/tabletist
       # Only the signing job needs it; publish leaves it out of the release.
+      # Kept as long as the command line's, for the same reason.
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal-binary
           path: universal/tabletist
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 15
 
-  # Signs, notarizes and packages the binary without building anything. Each
-  # Apple secret is set only on the steps that use it.
+  # Signs, notarizes and packages the binaries without building anything or
+  # running what was built: the app's, and the standalone command line's two.
+  # A program run here could sign with the keychain's identity whatever a
+  # dependency told it to; cli-macos-check runs them. Each Apple secret is
+  # set only on the steps that use it.
   macos:
-    name: macOS universal app
-    needs: macos-build
+    name: macOS universal app and tabletist-cli
+    needs: [macos-build, cli-macos-build]
     runs-on: macos-latest
-    # Notarizing waits on Apple's queue: the team's first dry run spent 52
-    # minutes in it.
-    timeout-minutes: 150
+    # Notarizing waits on Apple's queue, once for the DMG and once for the
+    # command line: the team's first dry run spent 52 minutes in it.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: macos-universal-binary
           path: universal
+      # A folder for each: macos-unsigned-cli-<target>/tabletist-cli.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-unsigned-cli-*
+          path: cli
       # With the Developer ID certificate, its password and identity in the
       # secrets, sign for real, and with the notary secrets too, notarize.
       # A tag fails without all six: a release is signed and notarized. A
@@ -298,6 +357,20 @@ jobs:
           name: macos-universal
           path: dist/*.dmg
           if-no-files-found: error
+      # As the app: sign-macos.sh signs with CODESIGN_IDENTITY and notarizes
+      # with NOTARY_PROFILE, both from the keychain step; no secrets here.
+      - name: tabletist-cli, signed, notarized and packed
+        run: |
+          bash packaging/cli/sign-macos.sh cli/macos-unsigned-cli-*/tabletist-cli
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            bash packaging/cli/archive.sh "cli/macos-unsigned-cli-${target}/tabletist-cli" \
+              "$TAG" "$target" dist/cli
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-macos
+          path: dist/cli/tabletist-cli-*.tar.gz
+          if-no-files-found: error
       # Even when a step above failed: the runner may be reused.
       - name: Remove the signing keychain
         if: always()
@@ -307,6 +380,36 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
           fi
 
+  # The packed programs, each on its own processor, in a job with no secret,
+  # no keychain and no token: this is where they are run. sign waits for it,
+  # so a program that does not start is not published.
+  cli-macos-check:
+    name: tabletist-cli archive (${{ matrix.target }})
+    needs: [version, macos]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-macos
+          path: dist
+      # The bytes in the archive are the signed ones.
+      - name: Signed, and starts
+        run: |
+          name="tabletist-cli-${TAG}-${{ matrix.target }}"
+          tar xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/$name/tabletist-cli"
+          "$RUNNER_TEMP/$name/tabletist-cli" --version
+
   # Signs checksums.txt for the app's updater (fastframe-update), which
   # downloads nothing from a release whose signature does not verify. The
   # only job that sees the signing key: it runs no cargo and has a read-only
@@ -315,7 +418,7 @@ jobs:
   # unsigned release.
   sign:
     name: Checksums and signature
-    needs: [build, cli, macos]
+    needs: [build, cli, macos, cli-macos-check]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release-signing
@@ -326,9 +429,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          # Everything but the unsigned macOS binary, which the DMG replaces,
-          # and this job's own output from an earlier attempt.
-          pattern: "!{macos-universal-binary,checksums}"
+          # Everything but the unsigned macOS binaries, which the DMG and
+          # the command line's signed archives replace, and this job's own
+          # output from an earlier attempt.
+          pattern: "!{macos-universal-binary,macos-unsigned-*,checksums}"
           merge-multiple: true
       # The source archive, so source packages check the same checksums.
       - name: Source archive and checksums
@@ -363,8 +467,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          # Everything but the unsigned macOS binary, which the DMG replaces.
-          pattern: "!macos-universal-binary"
+          # Everything but the unsigned macOS binaries, as in sign.
+          pattern: "!{macos-universal-binary,macos-unsigned-*}"
           merge-multiple: true
       # From the sign job, with the source archive.
       - name: The checksums are signed

@@ -123,6 +123,18 @@ enum Inner {
     Files(Box<duck::Conn>),
 }
 
+/// `work` on the heap, its type forgotten: each server's connect and its
+/// larger reads. A future holds the ones it awaits, so the largest
+/// engine's would be part of every call on a session, whatever its engine;
+/// a build that is not optimized lays each out several times on the stack,
+/// and Windows gives a program's main thread 1 MiB of it. Forgotten, so
+/// that the drivers' deep types are not part of every caller's either.
+fn boxed<'a, T>(
+    work: impl Future<Output = T> + Send + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>> {
+    Box::pin(work)
+}
+
 impl Inner {
     async fn connect(
         spec: &ConnectSpec,
@@ -140,13 +152,13 @@ impl Inner {
                 Ok(Self::Sqlite(sqlite::Conn::open(path, access).await?))
             }
             Driver::Postgres => Ok(Self::Postgres(Box::new(
-                pg::Conn::connect(spec, secrets, via, access, ca).await?,
+                boxed(pg::Conn::connect(spec, secrets, via, access, ca)).await?,
             ))),
             Driver::MySql => Ok(Self::MySql(Box::new(
-                mysql::Conn::connect(spec, secrets, via, access, ca).await?,
+                boxed(mysql::Conn::connect(spec, secrets, via, access, ca)).await?,
             ))),
             Driver::BigQuery => Ok(Self::BigQuery(Box::new(
-                bigquery::Conn::connect(spec, access).await?,
+                boxed(bigquery::Conn::connect(spec, access)).await?,
             ))),
             Driver::Files => {
                 let source = spec
@@ -158,7 +170,7 @@ impl Inner {
                 )))
             }
             Driver::Redis => Ok(Self::Redis(Box::new(redis::Conn {
-                handle: redis::connect(spec, secrets, via).await?,
+                handle: boxed(redis::connect(spec, secrets, via)).await?,
             }))),
         }
     }
@@ -201,7 +213,10 @@ impl Connection {
                 _tunnels: Vec::new(),
             });
         };
-        let tunnel = ssh::Tunnel::open(ssh, &spec.host, spec.port, secrets, host_keys).await?;
+        let tunnel = boxed(ssh::Tunnel::open(
+            ssh, &spec.host, spec.port, secrets, host_keys,
+        ))
+        .await?;
         match Inner::connect(spec, secrets, Some(tunnel.port), access, None).await {
             Ok(inner) => Ok(Self {
                 inner,
@@ -434,9 +449,9 @@ impl Connection {
         }
         let (outcome, masked) = match &self.inner {
             Inner::Sqlite(conn) => conn.run_read(read, limits, sources, stop).await,
-            Inner::Postgres(conn) => conn.run_read(read, limits, sources, stop).await,
-            Inner::MySql(conn) => conn.run_read(read, limits, sources, stop).await,
-            Inner::BigQuery(conn) => conn.run_read(read, limits, sources, stop).await,
+            Inner::Postgres(conn) => boxed(conn.run_read(read, limits, sources, stop)).await,
+            Inner::MySql(conn) => boxed(conn.run_read(read, limits, sources, stop)).await,
+            Inner::BigQuery(conn) => boxed(conn.run_read(read, limits, sources, stop)).await,
             Inner::Redis(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::Files(conn) => conn.run_read(read, limits, sources, stop).await,
         }?;
@@ -639,9 +654,9 @@ impl Connection {
     pub async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
         match &self.inner {
             Inner::Sqlite(conn) => conn.describe(object).await,
-            Inner::Postgres(conn) => conn.describe(object).await,
-            Inner::MySql(conn) => conn.describe(object).await,
-            Inner::BigQuery(conn) => conn.describe(object).await,
+            Inner::Postgres(conn) => boxed(conn.describe(object)).await,
+            Inner::MySql(conn) => boxed(conn.describe(object)).await,
+            Inner::BigQuery(conn) => boxed(conn.describe(object)).await,
             Inner::Redis(conn) => conn.describe(object).await,
             Inner::Files(conn) => conn.describe(object).await,
         }
@@ -1048,18 +1063,19 @@ impl Connection {
         }
     }
 
-    /// The device and inode of the SQLite file this session has open: the
-    /// file its path named before the open and after the first reads, and
-    /// that SQLite says has not moved. None for a server, or where it
-    /// cannot be told. The standalone command line compares it with the
-    /// file its trusted walk found.
-    #[cfg(unix)]
+    /// The device and inode of the SQLite file this session has open, or on
+    /// Windows its volume's serial number and its index there: the file its
+    /// path named before the open and after the first reads, and that
+    /// SQLite says has not moved. None for a server, or where it cannot be
+    /// told. The standalone command line compares it with the file its
+    /// trusted walk found.
+    #[cfg(any(unix, windows))]
     pub fn opened_file(&self) -> Option<(u64, u64)> {
         match &self.inner {
             Inner::Sqlite(conn) => conn
                 .identity
                 .as_ref()
-                .map(sqlite::file_id::OpenedFile::device_and_inode),
+                .and_then(sqlite::file_id::OpenedFile::numbers),
             Inner::Postgres(_)
             | Inner::MySql(_)
             | Inner::BigQuery(_)

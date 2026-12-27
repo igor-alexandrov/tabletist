@@ -1,0 +1,46 @@
+class TabletistCli < Formula
+  desc "Read-only command-line database client for CI and agents, with no desktop app"
+  homepage "https://tabletist.com/standalone-command-line/"
+  license "MIT"
+
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
+  depends_on :macos
+
+  # The release's own programs, signed and notarized: DuckDB takes long to
+  # build, and a server should not need Rust for it.
+  on_macos do
+    on_arm do
+      url "@BASE@/v@VERSION@/tabletist-cli-v@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@CLI_MACOS_ARM64_SHA256@"
+    end
+    on_intel do
+      url "@BASE@/v@VERSION@/tabletist-cli-v@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@CLI_MACOS_X86_64_SHA256@"
+    end
+  end
+
+  def install
+    bin.install "tabletist-cli"
+    prefix.install "LICENSE", "THIRD_PARTY_NOTICES.md"
+    doc.install "README-CLI.md"
+  end
+
+  def caveats
+    <<~EOS
+      Each command takes a --profile an administrator provisioned:
+        https://tabletist.com/standalone-command-line/
+      Uninstalling leaves the profiles, policy and audit logs under
+        /Library/Application Support/Tabletist
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/tabletist-cli --version")
+    # No administrator wrote a profile of this name.
+    assert_match "profile", shell_output("#{bin}/tabletist-cli --profile homebrew-test doctor 2>&1", 3)
+  end
+end
