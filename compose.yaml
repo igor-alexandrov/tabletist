@@ -90,9 +90,11 @@ services:
     ports:
       - "127.0.0.1:58123:8123"
       - "127.0.0.1:58443:8443"
-    # HTTPS on 8443 with a test certificate (compose/clickhouse/README.md).
+    # HTTPS on 8443 with a test certificate, and a short wait for a request's
+    # end (compose/clickhouse/README.md).
     volumes:
       - ./compose/clickhouse/tls.xml:/etc/clickhouse-server/config.d/tls.xml:ro
+      - ./compose/clickhouse/timeout.xml:/etc/clickhouse-server/users.d/timeout.xml:ro
       - ./compose/clickhouse/server.pem:/etc/clickhouse-server/certs/server.pem:ro
       - ./compose/clickhouse/server.key:/etc/clickhouse-server/certs/server.key:ro
     healthcheck:

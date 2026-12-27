@@ -1,4 +1,6 @@
-# ClickHouse's test certificate
+# ClickHouse's test server
+
+## The certificate
 
 HTTPS on the compose server's 8443 (`tls.xml`), for the TLS tests in
 `crates/tabletist-db`. Public test material: never trust it elsewhere.
@@ -22,3 +24,22 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
 rm ca.key ca.srl server.csr ext.cnf
 chmod 644 server.key
 ```
+
+## The receive timeout
+
+`timeout.xml` sets `http_receive_timeout` to 5 seconds in the `default`
+profile, which the test user has. The server's own default is 30.
+
+The TLS tests also open a TLS handshake on the plain HTTP port. A
+ClientHello holds random bytes, and some of them read as the start of an
+HTTP request that has not ended. The server then waits for the rest, for
+longer than the 15 seconds the client gives a handshake, and the test
+failed with a timeout now and then. At 5 seconds the server closes the
+connection first, with room to spare.
+
+The client's timeout must never be what makes `prefer` go on in plain
+HTTP. Silence does not say that a server has no TLS: a slow one, or
+someone holding back its packets, looks the same, and the password would
+then be sent unencrypted. Only what the server does, an answer that is not
+TLS or a close, is taken for that. So the fixture answers sooner, and
+neither the client nor the tests are changed or retried.
