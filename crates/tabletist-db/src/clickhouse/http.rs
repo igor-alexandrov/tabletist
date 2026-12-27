@@ -128,7 +128,7 @@ impl Http {
     }
 
     /// Sends `sql` with `settings` in the URL. Any status but 200 is the
-    /// server's error, read here.
+    /// server's error, read here; one cut short is a `ConnectionLost`.
     ///
     /// It is sent once, on a kept connection or a new one. The server closes
     /// a connection idle past its `keep_alive_timeout`: `take` drops those it
@@ -149,7 +149,11 @@ impl Http {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let mut message = Vec::new();
-        let _ = (&mut body).take(64 * 1024).read_to_end(&mut message).await;
+        (&mut body)
+            .take(64 * 1024)
+            .read_to_end(&mut message)
+            .await
+            .map_err(lost)?;
         Err(server_error(
             code.as_deref(),
             &String::from_utf8_lossy(&message),

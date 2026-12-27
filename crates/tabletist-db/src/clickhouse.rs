@@ -810,6 +810,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_error_cut_short_says_nothing_of_the_statement() {
+        // Whole, it is the server's error, and the statement ended.
+        let whole = "HTTP/1.1 500 Internal Server Error\r\n\
+             X-ClickHouse-Exception-Code: 159\r\nContent-Length: 10\r\n\r\nCode: 159.";
+        let kills = Arc::new(tokio::sync::Semaphore::new(0));
+        let (port, asked) = page_server(whole, false, kills).await;
+        let session = session_on(port).await;
+        let error = session.select_page("SELECT 1", 1).await.unwrap_err();
+        assert_eq!(error, Error::Timeout);
+        assert_eq!(session.running.lock().unwrap().clone(), None);
+        session.select_page("SELECT 2", 1).await.unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["SELECT 1", "SELECT 2"]);
+
+        // Cut, by its length or before its last chunk, it is a lost
+        // connection: stopped before the next, and not sent again.
+        for cut in [
+            "HTTP/1.1 500 Internal Server Error\r\n\
+             X-ClickHouse-Exception-Code: 159\r\nContent-Length: 99\r\n\r\nCode: 159.",
+            "HTTP/1.1 500 Internal Server Error\r\n\
+             X-ClickHouse-Exception-Code: 159\r\nTransfer-Encoding: chunked\r\n\r\n\
+             a\r\nCode: 159.\r\n",
+        ] {
+            let kills = Arc::new(tokio::sync::Semaphore::new(0));
+            let (port, asked) = page_server(cut, true, Arc::clone(&kills)).await;
+            let session = session_on(port).await;
+            let error = session.select_page("SELECT 1", 1).await.unwrap_err();
+            assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
+            let id = session.running.lock().unwrap().clone().unwrap();
+            assert!(session.one_at_a_time.try_lock().is_err());
+            kills.add_permits(1);
+            session.select_page("SELECT 2", 1).await.unwrap();
+            let asked = asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 3, "{asked:?}");
+            assert_eq!([&asked[0], &asked[2]], ["SELECT 1", "SELECT 2"]);
+            assert!(
+                asked[1].starts_with(&format!("KILL QUERY WHERE query_id = '{id}' SYNC")),
+                "{asked:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_answer_read_to_its_end_needs_no_kill() {
         let cases = [
             (
