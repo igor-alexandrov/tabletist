@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -31,12 +31,6 @@ use crate::{Error, Result, TlsMode, tls};
 /// statement's time is the server's `max_execution_time` and the person's
 /// cancel (`KILL QUERY`), which the engine sets in its next phase.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// How soon after a request a kept connection's end, with no byte of
-/// answer, still means the server closed it idle, before reading it: that
-/// close crosses our request within milliseconds, while a running query's
-/// silence is longer.
-const RETRY_WINDOW: Duration = Duration::from_secs(1);
 
 /// The most of a response's head read while it has no end: past it, the
 /// answer is no HTTP, and reading on would hold all it sends.
@@ -134,23 +128,18 @@ impl Http {
 
     /// Sends `sql` with `settings` in the URL. Any status but 200 is the
     /// server's error, read here.
+    ///
+    /// It is sent once, on a kept connection or a new one. The server closes
+    /// a connection idle past its `keep_alive_timeout`: `take` drops those it
+    /// sees closed, but one can close as we write. That is a
+    /// `ConnectionLost`, as any later failure is, and it does not say
+    /// whether the statement ran: sending it again could run it twice.
     pub async fn post(&self, sql: &str, settings: &[(&str, &str)]) -> Result<Answer> {
-        let exchanged = match self.take() {
-            // The server closes a connection idle past its
-            // `keep_alive_timeout`, and `take` drops those it sees closed.
-            // One closed as we wrote is replaced, once: safe only because
-            // the write failed, or the connection ended within
-            // `RETRY_WINDOW` with no byte of answer, so nothing ran (or so
-            // little, on a server that died then, that a read runs again). A
-            // later end may be a running query's connection cut, and the
-            // query goes on: sending it again would run it twice.
-            Some(kept) => match self.exchange(kept, sql, settings).await {
-                Err(Failure::Unsent(_)) => self.exchange(self.fresh().await?, sql, settings).await,
-                other => other,
-            },
-            None => self.exchange(self.fresh().await?, sql, settings).await,
+        let stream = match self.take() {
+            Some(kept) => kept,
+            None => self.open().await.map_err(Opening::into_error)?,
         };
-        let (status, headers, mut body) = exchanged.map_err(Failure::into_error)?;
+        let (status, headers, mut body) = self.exchange(stream, sql, settings).await?;
         if status == 200 {
             return Ok(Answer { headers, body });
         }
@@ -166,17 +155,12 @@ impl Http {
         ))
     }
 
-    async fn fresh(&self) -> Result<Stream> {
-        self.open().await.map_err(Opening::into_error)
-    }
-
     async fn exchange(
         &self,
         mut stream: Stream,
         sql: &str,
         settings: &[(&str, &str)],
-    ) -> std::result::Result<(u16, HeaderMap, Body), Failure> {
-        let unsent = |error: io::Error| Failure::Unsent(lost(error));
+    ) -> Result<(u16, HeaderMap, Body)> {
         let mut request = Request::post(self.uri(settings))
             .header("X-ClickHouse-User", &self.login.user)
             .header("X-ClickHouse-Key", &self.login.password)
@@ -184,73 +168,56 @@ impl Http {
         if !self.login.database.is_empty() {
             request = request.header("X-ClickHouse-Database", &self.login.database);
         }
-        let request = request.body(()).map_err(failed(protocol))?;
+        let request = request.body(()).map_err(protocol)?;
 
         let mut out = vec![0; 16 * 1024];
-        let mut call = Call::new(request).map_err(failed(protocol))?.proceed();
+        let mut call = Call::new(request).map_err(protocol)?.proceed();
         while !call.can_proceed() {
-            let n = call.write(&mut out).map_err(failed(protocol))?;
-            stream.write_all(&out[..n]).await.map_err(unsent)?;
+            let n = call.write(&mut out).map_err(protocol)?;
+            stream.write_all(&out[..n]).await.map_err(lost)?;
         }
-        let mut call = match call.proceed().map_err(failed(protocol))? {
+        let mut call = match call.proceed().map_err(protocol)? {
             Some(SendRequestResult::SendBody(call)) => call,
-            Some(SendRequestResult::Await100(call)) => {
-                match call.proceed().map_err(failed(protocol))? {
-                    Await100Result::SendBody(call) => call,
-                    Await100Result::RecvResponse(_) => return Err(Failure::Lost(unexpected())),
-                }
-            }
+            Some(SendRequestResult::Await100(call)) => match call.proceed().map_err(protocol)? {
+                Await100Result::SendBody(call) => call,
+                Await100Result::RecvResponse(_) => return Err(unexpected()),
+            },
             Some(SendRequestResult::RecvResponse(_)) | None => {
-                return Err(Failure::Lost(unexpected()));
+                return Err(unexpected());
             }
         };
         let mut sent = 0;
         loop {
             let (used, n) = call
                 .write(&sql.as_bytes()[sent..], &mut out)
-                .map_err(failed(protocol))?;
+                .map_err(protocol)?;
             sent += used;
-            stream.write_all(&out[..n]).await.map_err(unsent)?;
+            stream.write_all(&out[..n]).await.map_err(lost)?;
             if sent == sql.len() && call.can_proceed() {
                 break;
             }
         }
-        stream.flush().await.map_err(unsent)?;
-        let sent_at = Instant::now();
-        let mut call = call.proceed().ok_or_else(|| Failure::Lost(unexpected()))?;
+        stream.flush().await.map_err(lost)?;
+        let mut call = call.proceed().ok_or_else(unexpected)?;
 
         let mut input = Input::default();
         let response = loop {
             let (used, response) = call
                 .try_response(input.pending(), false)
-                .map_err(failed(protocol))?;
+                .map_err(protocol)?;
             input.consume(used);
             if let Some(response) = response {
                 break response;
             }
             if input.pending().len() > MAX_RESPONSE_HEAD {
-                return Err(Failure::Lost(Error::ConnectionLost(
+                return Err(Error::ConnectionLost(
                     "the server's answer has no end to its headers".into(),
-                )));
+                ));
             }
-            match input.fill(&mut stream).await {
-                Ok(0) | Err(_) if !input.received => {
-                    let error = Error::ConnectionLost(
-                        "the server closed the connection before it answered".into(),
-                    );
-                    return Err(if sent_at.elapsed() < RETRY_WINDOW {
-                        Failure::Unsent(error)
-                    } else {
-                        Failure::Lost(error)
-                    });
-                }
-                Ok(0) => {
-                    return Err(Failure::Lost(Error::ConnectionLost(
-                        "the server closed the connection mid-answer".into(),
-                    )));
-                }
-                Ok(_) => {}
-                Err(error) => return Err(Failure::Lost(lost(error))),
+            if input.fill(&mut stream).await.map_err(lost)? == 0 {
+                return Err(Error::ConnectionLost(
+                    "the server closed the connection before it finished its answer".into(),
+                ));
             }
         };
         let (parts, ()) = response.into_parts();
@@ -268,7 +235,7 @@ impl Http {
                 Body::empty(Arc::clone(&self.kept))
             }
             Some(RecvResponseResult::Redirect(_)) | None => {
-                return Err(Failure::Lost(unexpected()));
+                return Err(unexpected());
             }
         };
         Ok((parts.status.as_u16(), parts.headers, body))
@@ -347,27 +314,6 @@ fn is_idle(stream: &mut Stream) -> bool {
     Pin::new(stream).poll_read(&mut cx, &mut read).is_pending()
 }
 
-/// How an exchange failed: in a way that shows the server cannot have run
-/// the statement, or in any other.
-enum Failure {
-    /// The request was not written, or the connection ended within
-    /// `RETRY_WINDOW` of it with no byte of answer.
-    Unsent(Error),
-    Lost(Error),
-}
-
-impl Failure {
-    fn into_error(self) -> Error {
-        match self {
-            Self::Unsent(error) | Self::Lost(error) => error,
-        }
-    }
-}
-
-fn failed<E>(to_error: impl Fn(E) -> Error) -> impl Fn(E) -> Failure {
-    move |error| Failure::Lost(to_error(error))
-}
-
 /// Why a connection did not open.
 enum Opening {
     /// The server answered the TLS handshake with something else.
@@ -424,8 +370,6 @@ fn unexpected() -> Error {
 struct Input {
     buffer: Vec<u8>,
     start: usize,
-    /// Whether the server sent anything yet.
-    received: bool,
 }
 
 impl Input {
@@ -445,7 +389,6 @@ impl Input {
         let mut chunk = [0; 16 * 1024];
         let n = stream.read(&mut chunk).await?;
         self.buffer.extend_from_slice(&chunk[..n]);
-        self.received |= n > 0;
         Ok(n)
     }
 
@@ -625,8 +568,8 @@ mod tests {
     }
 
     /// A server that answers each connection's first request, and is
-    /// silent on the second for longer than `RETRY_WINDOW`, as a long query
-    /// is, until the connection is cut.
+    /// silent on the second for a while, as a long query is, until the
+    /// connection is cut.
     async fn silent_server(requests: Arc<AtomicUsize>) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -740,6 +683,188 @@ mod tests {
         // Bytes of an answer came, so the statement may have run: not sent
         // again.
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// What a [`cutting_server`] saw.
+    #[derive(Default)]
+    struct Seen {
+        connections: AtomicUsize,
+        requests: AtomicUsize,
+    }
+
+    impl Seen {
+        /// Connections accepted, and requests read whole.
+        fn counts(&self) -> (usize, usize) {
+            (
+                self.connections.load(Ordering::SeqCst),
+                self.requests.load(Ordering::SeqCst),
+            )
+        }
+    }
+
+    /// A server that answers its first connection's first request, reads
+    /// the second whole, sends `answer` to it and closes at once. Every
+    /// later connection is answered for as long as it asks.
+    async fn cutting_server(answer: &'static [u8]) -> (u16, Arc<Seen>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Seen::default());
+        let counted = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let first = counted.connections.fetch_add(1, Ordering::SeqCst) == 0;
+                let counted = Arc::clone(&counted);
+                tokio::spawn(async move {
+                    let mut answered = 0;
+                    while read_request(&mut socket).await {
+                        counted.requests.fetch_add(1, Ordering::SeqCst);
+                        if first && answered == 1 {
+                            let _ = socket.write_all(answer).await;
+                            return;
+                        }
+                        if socket.write_all(OK).await.is_err() {
+                            return;
+                        }
+                        answered += 1;
+                    }
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    fn kept(http: &Http) -> usize {
+        http.kept.lock().unwrap().len()
+    }
+
+    /// An idle connection that takes a request a byte at a time, and fails
+    /// for good once what it took ends with `until`.
+    struct Cut {
+        until: &'static [u8],
+        taken: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Cut {
+        fn check(&self) -> io::Result<()> {
+            if self.taken.lock().unwrap().ends_with(self.until) {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        }
+    }
+
+    impl AsyncRead for Cut {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for Cut {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.check()?;
+            let taken = bytes.len().min(1);
+            self.taken
+                .lock()
+                .unwrap()
+                .extend_from_slice(&bytes[..taken]);
+            Poll::Ready(Ok(taken))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(self.check())
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_taken_whole_before_the_connection_closed_is_not_sent_again() {
+        let (port, seen) = cutting_server(b"").await;
+        let http = connect(port).await;
+        post_ok(&http).await;
+        assert_eq!((seen.counts(), kept(&http)), ((1, 1), 1));
+
+        // The kept connection takes the request, which may run, and closes.
+        let cut = http.post("go", &[]).await.map(|_| ());
+        assert_eq!(seen.counts(), (1, 2), "sent again: {cut:?}");
+        assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
+        assert_eq!(kept(&http), 0);
+    }
+
+    #[tokio::test]
+    async fn a_request_cut_while_written_is_not_sent_again() {
+        // Inside the head, inside the statement, and at the flush after all
+        // of it.
+        for until in [&b"POST /"[..], b"\r\n\r\ng", b"\r\n\r\ngo"] {
+            let (port, seen) = cutting_server(b"").await;
+            let http = connect(port).await;
+            let taken = Arc::default();
+            *http.kept.lock().unwrap() = vec![Box::new(Cut {
+                until,
+                taken: Arc::clone(&taken),
+            })];
+
+            let cut = http.post("go", &[]).await.map(|_| ());
+            let until = String::from_utf8_lossy(until);
+            assert!(
+                matches!(cut, Err(Error::ConnectionLost(_))),
+                "cut at {until:?}: {cut:?}"
+            );
+            // The injected connection had the request, and no other did.
+            assert!(taken.lock().unwrap().ends_with(until.as_bytes()));
+            assert_eq!(seen.counts().1, 0, "cut at {until:?}");
+            assert_eq!(kept(&http), 0, "cut at {until:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_short_is_a_lost_connection_not_sent_again() {
+        // Inside the head.
+        let (port, seen) = cutting_server(b"HTTP/1.1 200 OK\r\nContent-Le").await;
+        let http = connect(port).await;
+        post_ok(&http).await;
+        let cut = http.post("go", &[]).await.map(|_| ());
+        assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
+        assert_eq!((seen.counts(), kept(&http)), ((1, 2), 0));
+
+        // Inside the body, after a whole head.
+        let (port, seen) =
+            cutting_server(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhalf").await;
+        let http = connect(port).await;
+        post_ok(&http).await;
+        let mut answer = http.post("go", &[]).await.unwrap();
+        let mut body = Vec::new();
+        let error = answer.body.read_to_end(&mut body).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(body, b"half");
+        drop(answer);
+        assert_eq!((seen.counts(), kept(&http)), ((1, 2), 0));
+    }
+
+    #[tokio::test]
+    async fn after_a_lost_connection_the_next_request_opens_its_own() {
+        let (port, seen) = cutting_server(b"").await;
+        let http = connect(port).await;
+        post_ok(&http).await;
+        let cut = http.post("go", &[]).await.map(|_| ());
+        assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
+        assert_eq!((seen.counts(), kept(&http)), ((1, 2), 0));
+
+        // A new request, sent once on a new connection, which is kept.
+        post_ok(&http).await;
+        assert_eq!((seen.counts(), kept(&http)), ((2, 3), 1));
+        post_ok(&http).await;
+        assert_eq!((seen.counts(), kept(&http)), ((2, 4), 1));
     }
 
     #[test]
