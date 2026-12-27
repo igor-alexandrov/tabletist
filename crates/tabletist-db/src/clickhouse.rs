@@ -194,6 +194,10 @@ impl Session {
 }
 
 impl Canceller {
+    /// Asks the server to stop the statement, and returns once it took
+    /// that, or with [`Error::Timeout`] after 5 seconds, connecting
+    /// included. The statement may then still run, and can be cancelled
+    /// again: a cancel never clears its `query_id`.
     pub async fn cancel(&self) -> Result<()> {
         let Some(id) = self
             .running
@@ -203,7 +207,9 @@ impl Canceller {
         else {
             return Ok(());
         };
-        kill(&self.http, &id).await
+        tokio::time::timeout(STOP_TIMEOUT, kill(&self.http, &id))
+            .await
+            .unwrap_or(Err(Error::Timeout))
     }
 }
 
@@ -219,6 +225,10 @@ async fn kill(http: &Http, id: &str) -> Result<()> {
 /// The most of an answer to a kill, or to the count after it, that is read:
 /// a kill's row repeats the statement, whose length nothing bounds.
 const MAX_KILL_ANSWER: u64 = 64 * 1024;
+
+/// Has the server end the lines of a kill's answer and of the count's as
+/// they are read here, whatever the user's profile says.
+const LINES_END: (&str, &str) = ("output_format_tsv_crlf_end_of_line", "0");
 
 /// The whole answer to `sql`, or an error when it is cut short or longer
 /// than [`MAX_KILL_ANSWER`].
@@ -259,13 +269,13 @@ async fn stop(http: &Http, id: &str) -> Result<()> {
 async fn killed(http: &Http, id: &str) -> Result<bool> {
     // `id` is ours (`query_id`): letters, digits and dashes only.
     let sql = format!("KILL QUERY WHERE query_id = '{id}' SYNC FORMAT TabSeparatedWithNames");
-    let answer = said(http, &sql, &[]).await?;
+    let answer = said(http, &sql, &[LINES_END]).await?;
     if !answer.is_empty() && answer != KILL_NAMES {
         return Ok(kill_finished(&answer, id));
     }
     let sql =
         format!("SELECT count() FROM system.processes WHERE query_id = '{id}' FORMAT TabSeparated");
-    Ok(said(http, &sql, &[("extremes", "0")]).await? == "0\n")
+    Ok(said(http, &sql, &[("extremes", "0"), LINES_END]).await? == "0\n")
 }
 
 /// The names a `KILL QUERY` answers with in `TabSeparatedWithNames`.
@@ -287,7 +297,8 @@ fn kill_finished(answer: &str, id: &str) -> bool {
 }
 
 /// How long a statement left mid-run is waited for while it is killed.
-/// Past it, the session runs nothing until a later try stops it.
+/// Past it, the session runs nothing until a later try stops it. Also how
+/// long a [`Canceller`] waits for its kill to be taken.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The running statement, whose `query_id` is cleared when it ends, so a
@@ -753,6 +764,51 @@ mod tests {
         }
     }
 
+    /// Runs `request`, which must not end, until the server of `asked` was
+    /// sent `count` statements in all.
+    async fn run_until_asked<T: std::fmt::Debug>(
+        request: &mut (impl Future<Output = T> + Unpin),
+        asked: &Heard,
+        count: usize,
+    ) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while asked.lock().unwrap().len() < count {
+                let waited = tokio::time::timeout(Duration::from_millis(10), &mut *request).await;
+                assert!(waited.is_err(), "{waited:?}");
+            }
+        })
+        .await
+        .expect("the server was not asked");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_the_server_does_not_answer_times_out_alone() {
+        // It takes the statement and the kill, and answers neither.
+        let kills = Arc::new(tokio::sync::Semaphore::new(0));
+        let (port, asked) = page_server("", false, kills).await;
+        let session = session_on(port).await;
+        let mut page = Box::pin(session.select_page("SELECT 1", 1));
+        run_until_asked(&mut page, &asked, 1).await;
+        assert_eq!(*asked.lock().unwrap(), ["SELECT 1"]);
+        let id = session.running.lock().unwrap().clone().unwrap();
+
+        let canceller = session.canceller();
+        let mut cancel = Box::pin(canceller.cancel());
+        run_until_asked(&mut cancel, &asked, 2).await;
+        assert!(asked.lock().unwrap()[1].contains(&format!("'{id}' ASYNC")));
+
+        // The server has the kill: from here only the clock moves.
+        tokio::time::pause();
+        let cancelled = tokio::time::timeout(STOP_TIMEOUT * 2, &mut cancel)
+            .await
+            .expect("the cancel has no end");
+        assert_eq!(cancelled, Err(Error::Timeout));
+        // The statement goes on, however long, and can be cancelled again.
+        let waited = tokio::time::timeout(Duration::from_secs(3600), &mut page).await;
+        assert!(waited.is_err());
+        assert_eq!(session.running.lock().unwrap().clone(), Some(id));
+    }
+
     #[tokio::test]
     async fn an_answer_read_to_its_end_needs_no_kill() {
         let cases = [
@@ -822,6 +878,15 @@ mod tests {
                 )),
                 "{asked:?}"
             );
+            // Neither answer is read right with `\r\n`, which a user's
+            // profile may ask for.
+            let settings = |request: &str| -> Vec<String> {
+                let query = request.split(' ').nth(1).unwrap().split_once('?').unwrap();
+                query.1.split('&').map(str::to_owned).collect()
+            };
+            let lines_end = "output_format_tsv_crlf_end_of_line=0";
+            assert_eq!(settings(&asked[0]), [lines_end]);
+            assert_eq!(settings(&asked[1]), ["extremes=0", lines_end]);
         }
     }
 
