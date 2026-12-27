@@ -79,7 +79,7 @@ pub(super) async fn read_tsv(
         .collect();
     let mut rows = Vec::new();
     while (rows.len() as u64) < wanted {
-        match next(&mut body, &mut line).await? {
+        match next(&mut body, &mut line, MAX_LINE).await? {
             // The empty line ClickHouse writes before `WITH TOTALS`' row
             // and before the extremes, which are no rows of the result.
             // Only where no row can be empty: a row of two cells holds a
@@ -162,10 +162,20 @@ const MAX_EXCEPTION: u64 = 64 * 1024;
 /// never does.
 const EXCEPTION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The next line into `line`, without its `\n`.
-async fn next(body: &mut (impl AsyncBufRead + Unpin), line: &mut Vec<u8>) -> Result<Line> {
+/// The longest line read, a row as the server writes it: one with no end
+/// would hold all it sends.
+const MAX_LINE: u64 = 64 * 1024 * 1024;
+
+/// The next line into `line`, without its `\n`. One longer than `most`
+/// bytes with it is a lost connection: the rest is not read, so the
+/// statement is still to be stopped.
+async fn next(
+    body: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+    most: u64,
+) -> Result<Line> {
     line.clear();
-    match body.read_until(b'\n', line).await {
+    match (&mut *body).take(most).read_until(b'\n', line).await {
         Ok(0) => Ok(Line::End),
         Ok(_) if line.ends_with(b"\r\n") => {
             let mut rest = std::mem::take(line);
@@ -179,6 +189,9 @@ async fn next(body: &mut (impl AsyncBufRead + Unpin), line: &mut Vec<u8>) -> Res
             line.pop();
             Ok(Line::Row)
         }
+        Ok(_) if line.len() as u64 == most => Err(Error::ConnectionLost(
+            "the server sent a row too long to read".into(),
+        )),
         Ok(_) => Err(Error::ConnectionLost("the server stopped mid-row".into())),
         Err(error) => Err(Error::ConnectionLost(error.to_string())),
     }
@@ -190,7 +203,7 @@ async fn header(
     line: &mut Vec<u8>,
     tag: Option<&str>,
 ) -> Result<Vec<String>> {
-    match next(body, line).await? {
+    match next(body, line, MAX_LINE).await? {
         Line::Row => Ok(fields(line)
             .map(|field| String::from_utf8_lossy(&unescape(field)).into_owned())
             .collect()),
@@ -494,6 +507,52 @@ mod tests {
     async fn a_body_that_ends_mid_row_is_a_lost_connection() {
         let error = read("n\nUInt8\n1\n2", 10, None).await.unwrap_err();
         assert!(error.is_connection_lost(), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_line_past_the_most_is_a_lost_connection() {
+        let mut line = Vec::new();
+        let mut body = &b"1234567\nnext\n"[..];
+        assert!(matches!(next(&mut body, &mut line, 8).await, Ok(Line::Row)));
+        assert_eq!(line, b"1234567");
+        // The next line is still there, whole.
+        assert!(matches!(next(&mut body, &mut line, 8).await, Ok(Line::Row)));
+        assert_eq!(line, b"next");
+
+        // One byte more, and a line with no end.
+        let long = &b"12345678\n"[..];
+        let endless = tokio::io::BufReader::new(tokio::io::repeat(b'x'));
+        for mut body in [
+            Box::new(long) as Box<dyn AsyncBufRead + Unpin>,
+            Box::new(endless),
+        ] {
+            let Err(error) = next(&mut body, &mut line, 8).await else {
+                panic!("the line was taken");
+            };
+            assert!(error.is_connection_lost(), "{error:?}");
+            assert_eq!(line.len(), 8);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_row_is_read_whole_across_buffers() {
+        // Seven bytes at a time, which cuts characters and escapes in two.
+        let text = "aé漢🙂\t\n\\".repeat(20_000);
+        let sent = text
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n");
+        let body = format!("s\tn\tt\nString\tNullable(String)\tString\n{sent}\t\\N\tend\n");
+        let body = tokio::io::BufReader::with_capacity(7, body.as_bytes());
+        let (_, rows) = read_tsv(body, 10, None).await.unwrap();
+        assert_eq!(
+            rows,
+            [vec![
+                Value::Text(text.into()),
+                Value::Null,
+                Value::Text("end".into())
+            ]]
+        );
     }
 
     #[test]

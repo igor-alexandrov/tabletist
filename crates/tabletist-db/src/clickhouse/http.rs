@@ -32,9 +32,10 @@ use crate::{Error, Result, TlsMode, tls};
 /// cancel (`KILL QUERY`), which the engine sets in its next phase.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The most of a response's head read while it has no end: past it, the
-/// answer is no HTTP, and reading on would hold all it sends.
-const MAX_RESPONSE_HEAD: usize = 64 * 1024;
+/// The most taken as a response's head, with any `1xx` before it, and held
+/// as one line of a chunked body's framing (a chunk's size, a trailer):
+/// past it, the answer is no HTTP, and reading on would hold all it sends.
+const MAX_FRAMING: usize = 64 * 1024;
 
 /// Connections kept for the next request: one runs, one cancels.
 const KEPT: usize = 2;
@@ -201,18 +202,26 @@ impl Http {
         let mut call = call.proceed().ok_or_else(unexpected)?;
 
         let mut input = Input::default();
+        let mut head = 0;
         let response = loop {
             let (used, response) = call
                 .try_response(input.pending(), false)
                 .map_err(protocol)?;
             input.consume(used);
+            head += used;
+            // What is left after a head is not of it: the body, or the
+            // answer after a `1xx`.
+            let unended = if used == 0 { input.pending().len() } else { 0 };
+            if head + unended > MAX_FRAMING {
+                return Err(Error::ConnectionLost(
+                    "the server's answer has too long a head".into(),
+                ));
+            }
             if let Some(response) = response {
                 break response;
             }
-            if input.pending().len() > MAX_RESPONSE_HEAD {
-                return Err(Error::ConnectionLost(
-                    "the server's answer has no end to its headers".into(),
-                ));
+            if used > 0 {
+                continue;
             }
             if input.fill(&mut stream).await.map_err(lost)? == 0 {
                 return Err(Error::ConnectionLost(
@@ -229,7 +238,7 @@ impl Http {
                 kept: Arc::clone(&self.kept),
             },
             Some(RecvResponseResult::Cleanup(cleanup)) => {
-                if !cleanup.must_close_connection() {
+                if !cleanup.must_close_connection() && input.pending().is_empty() {
                     self.keep(stream);
                 }
                 Body::empty(Arc::clone(&self.kept))
@@ -386,19 +395,19 @@ impl Input {
     }
 
     async fn fill(&mut self, stream: &mut Stream) -> io::Result<usize> {
-        let mut chunk = [0; 16 * 1024];
-        let n = stream.read(&mut chunk).await?;
-        self.buffer.extend_from_slice(&chunk[..n]);
-        Ok(n)
+        std::future::poll_fn(|cx| self.poll_fill(stream, cx)).await
     }
 
     fn poll_fill(&mut self, stream: &mut Stream, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
         let mut chunk = [0; 16 * 1024];
         let mut read = ReadBuf::new(&mut chunk);
         ready!(Pin::new(stream).poll_read(cx, &mut read))?;
-        let n = read.filled().len();
+        // What was consumed goes, or a body that always leaves a few bytes
+        // for the next read would be held whole.
+        self.buffer.drain(..self.start);
+        self.start = 0;
         self.buffer.extend_from_slice(read.filled());
-        Poll::Ready(Ok(n))
+        Poll::Ready(Ok(read.filled().len()))
     }
 }
 
@@ -466,6 +475,13 @@ impl AsyncRead for Body {
                 }
                 if used > 0 {
                     continue;
+                }
+                // Only a chunk's framing waits for more: for its line's end.
+                if this.input.pending().len() > MAX_FRAMING {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the server's answer has a chunk without an end to its framing",
+                    )));
                 }
             }
             if ready!(this.input.poll_fill(stream, cx))? == 0 {
@@ -593,9 +609,13 @@ mod tests {
         port
     }
 
-    /// A server that answers each request with a head that never ends,
-    /// until the connection is cut.
-    async fn endless_head_server(requests: Arc<AtomicUsize>) -> u16 {
+    /// A server that answers each request with `begun` and then `more`
+    /// without end, until the connection is cut.
+    async fn endless_server(
+        requests: Arc<AtomicUsize>,
+        begun: &'static [u8],
+        more: &'static [u8],
+    ) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -606,9 +626,9 @@ mod tests {
                         return;
                     }
                     requests.fetch_add(1, Ordering::SeqCst);
-                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nX-Pad: ").await;
-                    let pad = [b'a'; 1024];
-                    while socket.write_all(&pad).await.is_ok() {}
+                    let _ = socket.write_all(begun).await;
+                    let more = more.repeat(1024 / more.len());
+                    while socket.write_all(&more).await.is_ok() {}
                 });
             }
         });
@@ -673,16 +693,160 @@ mod tests {
 
     #[tokio::test]
     async fn a_head_with_no_end_is_a_lost_connection() {
-        let requests = Arc::new(AtomicUsize::new(0));
-        let http = connect(endless_head_server(Arc::clone(&requests)).await).await;
-        let endless = tokio::time::timeout(Duration::from_secs(10), http.post("go", &[]))
+        const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+        for (begun, more) in [
+            (&b"HTTP/1.1 200 OK\r\nX-Pad: "[..], &b"a"[..]),
+            (CONTINUE, CONTINUE),
+        ] {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let http = connect(endless_server(Arc::clone(&requests), begun, more).await).await;
+            let endless = tokio::time::timeout(Duration::from_secs(10), http.post("go", &[]))
+                .await
+                .expect("the head was read without a bound");
+            assert!(matches!(endless, Err(Error::ConnectionLost(_))));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            // Bytes of an answer came, so the statement may have run: not
+            // sent again.
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chunks_framing_with_no_end_is_an_error() {
+        // The size of a chunk, and a trailer after the last one.
+        for begun in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"[..],
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX-Pad: ",
+        ] {
+            let http = connect(endless_server(Arc::default(), begun, b"a").await).await;
+            let mut answer = http.post("go", &[]).await.unwrap();
+            let mut body = Vec::new();
+            let read = answer.body.read_to_end(&mut body);
+            let error = tokio::time::timeout(Duration::from_secs(10), read)
+                .await
+                .expect("the framing was read without a bound")
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            drop(answer);
+            assert_eq!(kept(&http), 0);
+        }
+    }
+
+    /// An idle connection that takes a request and answers it with each of
+    /// `reads` in a read of its own, then stays open and silent.
+    struct Fed {
+        reads: std::collections::VecDeque<Vec<u8>>,
+        asked: bool,
+    }
+
+    impl AsyncRead for Fed {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if !self.asked {
+                return Poll::Pending;
+            }
+            let Some(read) = self.reads.pop_front() else {
+                return Poll::Pending;
+            };
+            buf.put_slice(&read);
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for Fed {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.asked = true;
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// An `Http` whose one kept connection answers with `reads`.
+    async fn fed(reads: Vec<Vec<u8>>) -> Http {
+        let http = connect(closing_server().await).await;
+        *http.kept.lock().unwrap() = vec![Box::new(Fed {
+            reads: reads.into(),
+            asked: false,
+        })];
+        http
+    }
+
+    #[tokio::test]
+    async fn a_head_past_the_cap_is_refused_though_its_end_came() {
+        let start = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Pad: ";
+        let end = "\r\n\r\n";
+        for (length, taken) in [(64 * 1024, true), (64 * 1024 + 1, false)] {
+            let pad = "a".repeat(length - start.len() - end.len());
+            // The body comes in the read that ends the head: not counted.
+            let sent = format!("{start}{pad}{end}ok").into_bytes();
+            let http = fed(sent.chunks(16 * 1024 - 1).map(<[u8]>::to_vec).collect()).await;
+            if taken {
+                post_ok(&http).await;
+            } else {
+                let refused = http.post("go", &[]).await.map(|_| ());
+                assert!(
+                    matches!(refused, Err(Error::ConnectionLost(_))),
+                    "{refused:?}"
+                );
+                assert_eq!(kept(&http), 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_in_the_same_read_as_a_continue_is_not_waited_for() {
+        let http = fed(vec![[b"HTTP/1.1 100 Continue\r\n\r\n", OK].concat()]).await;
+        tokio::time::timeout(Duration::from_secs(5), post_ok(&http))
             .await
-            .expect("the head was read without a bound");
-        assert!(matches!(endless, Err(Error::ConnectionLost(_))));
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        // Bytes of an answer came, so the statement may have run: not sent
-        // again.
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
+            .expect("waited for bytes that had come");
+    }
+
+    #[tokio::test]
+    async fn what_was_read_of_a_long_body_is_not_held() {
+        // Each read ends inside a chunk's framing, so some of it is always
+        // left for the next.
+        let data = "x".repeat(1000);
+        let mut reads = vec![b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r".to_vec()];
+        reads.resize(1001, format!("\n3e8\r\n{data}\r").into_bytes());
+        reads.push(b"\n0\r\n\r\n".to_vec());
+        let http = fed(reads).await;
+        let mut answer = http.post("go", &[]).await.unwrap();
+        let mut body = Vec::new();
+        answer.body.read_to_end(&mut body).await.unwrap();
+        assert_eq!(body.len(), 1_000_000);
+        let held = answer.body.input.buffer.capacity();
+        assert!(held <= 64 * 1024, "{held}");
+        assert_eq!(kept(&http), 1);
+    }
+
+    #[tokio::test]
+    async fn a_connection_with_bytes_after_an_empty_answer_is_not_kept() {
+        for head in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 204 No Content\r\n\r\n",
+        ] {
+            for (stray, pooled) in [("", 1), ("HTTP/1.1 200 OK\r\n", 0)] {
+                let http = fed(vec![format!("{head}{stray}").into_bytes()]).await;
+                if let Ok(mut answer) = http.post("go", &[]).await {
+                    answer.body.read_to_end(&mut Vec::new()).await.unwrap();
+                }
+                assert_eq!(kept(&http), pooled, "{head:?} then {stray:?}");
+            }
+        }
     }
 
     /// What a [`cutting_server`] saw.
