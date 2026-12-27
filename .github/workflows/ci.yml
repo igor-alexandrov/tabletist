@@ -36,9 +36,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev desktop-file-utils
-      - uses: Swatinem/rust-cache@v2
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          version: 2.6.1
+          cache-generation: quality-v1
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
@@ -60,8 +61,8 @@ jobs:
       - run: desktop-file-validate packaging/linux/dev.tabletist.Tabletist.desktop
       - run: ruby .github/test-packaging-triggers.rb
       - run: python3 .github/test_duckdb_config.py
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo doc --locked --workspace --no-deps
+      - run: mbx clippy --locked --workspace --all-targets -- -D warnings
+      - run: mbx doc --locked --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -87,18 +88,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev redis-server
+      # Keep the Linux writer on the same backend as its two readers.
       - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'Linux'
         with:
-          key: ${{ runner.os == 'macOS' && 'deps-v1' || '' }}
-          shared-key: ${{ runner.os == 'Linux' && 'linux-tests-v1' || 'test' }}
+          shared-key: linux-tests-v1
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
+        if: runner.os != 'Linux'
+        with:
+          version: 2.6.1
+          cache-generation: workspace-v1
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
-      - run: cargo test --locked --workspace --all-targets ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }}
+      - run: ${{ runner.os == 'Linux' && 'cargo' || 'mbx' }} test --locked --workspace --all-targets ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }}
         env:
           # The program built for tests/cli.rs, which the proposals' end to
           # end tests then run rather than building it again.
@@ -108,7 +115,7 @@ jobs:
       # `windows.rs`): this holds their SAFETY notes.
       - name: SAFETY notes in this platform's unsafe code
         if: runner.os == 'Windows' || runner.os == 'macOS'
-        run: cargo clippy --locked -p tabletist-appkit -p tabletist-menubar -p tabletist-sqlite-ffi --all-targets -- -D warnings
+        run: mbx clippy --locked -p tabletist-appkit -p tabletist-menubar -p tabletist-sqlite-ffi --all-targets -- -D warnings
       # The relay is the app's own program, which a release build on
       # Windows makes a GUI program: an agent must reach the app through
       # that one too. `release-check` is the release profile without its
@@ -122,9 +129,9 @@ jobs:
         run: |
           # Ask Cargo for the workspace build's link instructions, even on a
           # cache hit. Only this test invocation overrides DuckDB's build script.
-          cargo test --locked --workspace --all-targets --no-run --message-format=json-render-diagnostics |
+          mbx test --locked --workspace --all-targets --no-run --message-format=json-render-diagnostics |
             python .github/duckdb_config.py "$RUNNER_TEMP/duckdb.toml"
-          cargo test --locked --config "$RUNNER_TEMP/duckdb.toml" --profile release-check --features console --test cli -- \
+          mbx test --locked --config "$RUNNER_TEMP/duckdb.toml" --profile release-check --features console --test cli -- \
             "mcp::" "console" a_release_build_on_windows_is_a_gui_program
       - name: Native keyring round trip
         if: runner.os == 'Windows' || runner.os == 'macOS'
@@ -132,7 +139,7 @@ jobs:
         # --workspace reuses the build from the test step (same features):
         # without it the library is built again, which took past the limit
         # once the release build had run before it.
-        run: cargo test --locked ${{ runner.os == 'macOS' && '--config .github/ci-tests.toml' || '' }} --workspace --lib secrets::tests::native_store_round_trip -- --ignored --exact
+        run: mbx test --locked ${{ runner.os == 'macOS' && '--config .github/ci-tests.toml' || '' }} --workspace --lib secrets::tests::native_store_round_trip -- --ignored --exact
       - name: SSH agent (Windows OpenSSH)
         if: runner.os == 'Windows'
         timeout-minutes: 15
@@ -144,7 +151,7 @@ jobs:
           icacls $key /inheritance:r /grant:r "$($env:USERNAME):(R)"
           ssh-add $key
           # --workspace reuses the build from the test step (same features).
-          cargo test --locked --workspace --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
+          mbx test --locked --workspace --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
 
   # Standalone mode through both built programs, each from its own
   # package (`tabletist --standalone` and `tabletist-cli`), every command
