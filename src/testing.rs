@@ -844,6 +844,27 @@ pub fn answer_written(
     }));
 }
 
+/// `book_covers` with `created_at` as a `timestamptz`, open and pinned on
+/// a writable session that is PostgreSQL's, whose values these are, its
+/// structure and rows loaded.
+pub fn stamped_covers(app: &mut App) -> (ConnTabId, TabId) {
+    let tab = connect_fake_as(app, false);
+    app.workspace_mut(tab).expect("a workspace").driver = Driver::Postgres;
+    app.apply(Action::OpenObject {
+        tab,
+        object: tabletist_db::ObjectRef::new("main", "book_covers"),
+        kind: ObjectKind::Table,
+        pin: true,
+    });
+    answer_structure(app, stamped_covers_structure());
+    answer_rows(app, stamped_covers_page(3));
+    let id = app
+        .workspace(tab)
+        .and_then(|workspace| workspace.active_tab)
+        .expect("the table's tab is open");
+    (tab, id)
+}
+
 /// Answers the newest FetchRows command, or the page of the newest Open,
 /// with `page`.
 pub fn answer_rows(app: &mut App, page: RowPage) {
@@ -1160,22 +1181,7 @@ impl Harness {
     /// tab: [`Harness::book_covers`] over [`stamped_covers_page`], on a
     /// session that is PostgreSQL's, whose values these are.
     pub fn stamped_covers(&mut self) -> (ConnTabId, TabId) {
-        let tab = self.connect_fake_as(false);
-        self.app.workspace_mut(tab).expect("a workspace").driver = Driver::Postgres;
-        self.app.apply(Action::OpenObject {
-            tab,
-            object: tabletist_db::ObjectRef::new("main", "book_covers"),
-            kind: ObjectKind::Table,
-            pin: true,
-        });
-        self.answer_structure(stamped_covers_structure());
-        self.answer_rows(stamped_covers_page(3));
-        let id = self
-            .app
-            .workspace(tab)
-            .and_then(|workspace| workspace.active_tab)
-            .expect("the table's tab is open");
-        (tab, id)
+        stamped_covers(&mut self.app)
     }
 
     /// Answers the newest FetchRows command, or the page of the newest

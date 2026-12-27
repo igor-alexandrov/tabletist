@@ -3870,3 +3870,165 @@ mod duplicate_tests {
         assert!(matches!(blocked, Some(SaveBlock::ToFix)));
     }
 }
+
+/// What a moment typed into a cell comes to, without a frame, on the
+/// Bookshop's `book_covers.created_at`. How a moment is shown is tested in
+/// `src/ui/zone_tests.rs`.
+#[cfg(test)]
+mod zone_tests {
+    use tabletist_db::{Driver, NewValue, ObjectKind, ObjectRef, Value};
+
+    use super::App;
+    use crate::backend::Event;
+    use crate::model::{Action, Advance, CellPos, ConnTabId, EditStart, Pane, TabId};
+    use crate::settings::{Settings, Zone};
+    use crate::testing::{
+        COVERS_MADE, answer_rows, answer_structure, book_covers_page, book_covers_structure,
+        connect_fake_as, stamped_covers, zones_shared,
+    };
+    use crate::theme::Look;
+
+    /// `created_at`, by its place in the page.
+    const MADE: usize = 4;
+
+    /// An app in the standard look that has read the zone database.
+    fn app() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = crate::testing::app();
+        app.look = Look::standard();
+        app.apply(Action::Backend(Event::Zones(zones_shared())));
+        (app, dir)
+    }
+
+    /// Shows moments in New York's zone, as the setting does.
+    fn in_new_york(app: &mut App) {
+        let settings = Settings {
+            tz: Zone::Named("America/New_York".into()),
+            ..app.settings.clone()
+        };
+        app.apply_settings(settings);
+    }
+
+    /// The covers' tab with the cursor on the first row's `created_at`.
+    fn covers() -> (App, tempfile::TempDir, ConnTabId, TabId) {
+        let (mut app, dir) = app();
+        let (tab, id) = stamped_covers(&mut app);
+        app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+        app.apply(Action::SelectCell {
+            tab,
+            id,
+            cell: CellPos { row: 0, col: MADE },
+        });
+        (app, dir, tab, id)
+    }
+
+    /// Opens the editor on `created_at` of the first row, from its value.
+    fn open_editor(app: &mut App, tab: ConnTabId, id: TabId) {
+        app.apply(Action::EditCell {
+            tab,
+            id,
+            cell: CellPos { row: 0, col: MADE },
+            start: EditStart::Value,
+        });
+    }
+
+    fn editor_text(app: &App, tab: ConnTabId, id: TabId) -> String {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        let editor = object.edits.editor.as_ref().expect("an editor");
+        editor.text.clone()
+    }
+
+    /// Types `text` into the open editor and commits it.
+    fn commit(app: &mut App, tab: ConnTabId, id: TabId, text: &str) {
+        let workspace = app.workspace_mut(tab).unwrap();
+        let object = workspace.object_tab_mut(id).unwrap();
+        object.edits.editor.as_mut().expect("an editor").text = text.to_owned();
+        app.apply(Action::EditorTyped { tab, id });
+        app.apply(Action::CommitEdit {
+            tab,
+            id,
+            then: Advance::Stay,
+        });
+    }
+
+    /// The cell's pending text, where it has one.
+    fn pending(app: &App, tab: ConnTabId, id: TabId) -> Option<String> {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        match &object.edits.cells.get(&(0, MADE))?.new {
+            NewValue::Text(text) => Some(text.clone()),
+            other => panic!("not a text: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_editor_opens_on_the_moment_as_the_cell_shows_it() {
+        let (mut app, _dir, tab, id) = covers();
+        in_new_york(&mut app);
+        open_editor(&mut app, tab, id);
+        assert_eq!(editor_text(&app, tab, id), "2026-01-12 04:14:03.482915-05");
+        // Committed as it opened, or as the server wrote it: the moment
+        // that was loaded, and no change.
+        commit(&mut app, tab, id, "2026-01-12 04:14:03.482915-05");
+        assert_eq!(pending(&app, tab, id), None);
+        open_editor(&mut app, tab, id);
+        commit(&mut app, tab, id, COVERS_MADE);
+        assert_eq!(pending(&app, tab, id), None);
+    }
+
+    #[test]
+    fn a_moment_typed_without_an_offset_is_sent_with_the_zones() {
+        let (mut app, _dir, tab, id) = covers();
+        in_new_york(&mut app);
+        open_editor(&mut app, tab, id);
+        commit(&mut app, tab, id, "2026-01-12 06:00:00");
+        assert_eq!(
+            pending(&app, tab, id).as_deref(),
+            Some("2026-01-12 06:00:00-05")
+        );
+        // One typed with another offset is the same moment, sent as the
+        // zone shows it.
+        open_editor(&mut app, tab, id);
+        commit(&mut app, tab, id, "2026-01-12 06:00:00+01");
+        assert_eq!(
+            pending(&app, tab, id).as_deref(),
+            Some("2026-01-12 00:00:00-05")
+        );
+    }
+
+    #[test]
+    fn an_engine_that_keeps_no_offset_is_sent_what_was_typed() {
+        let (mut app, _dir, tab, id) = covers();
+        // SQLite keeps a date as the text it was given.
+        app.workspace_mut(tab).unwrap().driver = Driver::Sqlite;
+        in_new_york(&mut app);
+        open_editor(&mut app, tab, id);
+        commit(&mut app, tab, id, "2026-01-12 06:00:00");
+        assert_eq!(
+            pending(&app, tab, id).as_deref(),
+            Some("2026-01-12 06:00:00")
+        );
+    }
+
+    #[test]
+    fn a_text_column_takes_a_moment_written_another_way_as_a_change() {
+        // `created_at` is TEXT here: what it holds is text, not a moment.
+        let (mut app, _dir) = app();
+        let tab = connect_fake_as(&mut app, false);
+        app.apply(Action::OpenObject {
+            tab,
+            object: ObjectRef::new("main", "book_covers"),
+            kind: ObjectKind::Table,
+            pin: true,
+        });
+        answer_structure(&mut app, book_covers_structure());
+        let mut page = book_covers_page(1);
+        page.rows[0][MADE] = Value::Text(COVERS_MADE.into());
+        answer_rows(&mut app, page);
+        let id = app.workspace(tab).unwrap().active_tab.unwrap();
+        open_editor(&mut app, tab, id);
+        commit(&mut app, tab, id, "2026-01-12T09:14:03.482915Z");
+        assert_eq!(
+            pending(&app, tab, id).as_deref(),
+            Some("2026-01-12T09:14:03.482915Z")
+        );
+    }
+}
