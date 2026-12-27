@@ -5,11 +5,25 @@ require "yaml"
 jobs = YAML.safe_load_file(File.join(__dir__, "workflows/ci.yml")).fetch("jobs")
 platforms = jobs.dig("test", "strategy", "matrix", "os")
 abort "Missing platform tests" unless platforms.sort == %w[macos-latest ubuntu-latest windows-latest]
-abort "Expected six CI jobs" unless jobs.keys.sort == %w[integration-build quality standalone test]
+mac = jobs.dig("standalone-macos", "strategy", "matrix", "os")
+windows = jobs.dig("standalone-windows", "strategy", "matrix", "os")
+abort "Missing native macOS tests" unless mac.sort == %w[macos-15-intel macos-latest]
+abort "Missing native Windows tests" unless windows.sort == %w[windows-11-arm windows-latest]
+expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows test]
+abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
   abort "Missing #{command}" unless quality.include?(command)
+end
+
+# The matrix only gives native coverage when each runner executes its workload.
+{ "standalone-macos" => "standalone-macos.sh", "standalone-windows" => "standalone-windows.ps1" }.each do |name, script|
+  job = jobs.fetch(name)
+  abort "#{name} must run on its matrix OS" unless job["runs-on"] == '${{ matrix.os }}'
+  unless job.fetch("steps").any? { |step| step["run"]&.strip == "packaging/ci/#{script}" }
+    abort "#{name} must run #{script}"
+  end
 end
 
 # A missing URL makes the corresponding integration tests skip and pass.
@@ -40,3 +54,19 @@ expected = [
   ["mariadb", 53307], ["proposals", 53307, "root", false]
 ]
 abort "Unexpected integration suites #{suites.inspect}" unless suites == expected
+
+# Each native job must derive its override from its own restored target,
+# before any tests, Clippy or nested Cargo commands can compile DuckDB.
+jobs.each do |name, job|
+  steps = job.fetch("steps")
+  prepare = steps.index { |s| s["run"] == "bash .github/standalone-duckdb.sh" }
+  unless %w[standalone-macos standalone-windows].include?(name)
+    abort "Unexpected DuckDB override in #{name}" if prepare
+    next
+  end
+  restore = steps.index { |s| s["uses"]&.start_with?("Swatinem/rust-cache@") }
+  first_build = steps.index { |s| s["run"]&.match?(%r{cargo |packaging/ci/}) }
+  unless restore && prepare && first_build && restore < prepare && prepare < first_build
+    abort "#{name} must prepare DuckDB after restore and before the first build"
+  end
+end

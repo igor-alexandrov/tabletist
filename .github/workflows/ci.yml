@@ -230,9 +230,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
-      # and marks them complete with an empty file, which a restored cache
-      # can come without: the build script then cannot unpack them again.
+          prefix-key: native-v1
+      - name: Build bundled DuckDB once for this runner
+        run: bash .github/standalone-duckdb.sh
       - name: Drop DuckDB's cached sources
         run: rm -rf target/duckdb-sources
       - run: cargo test --locked -p tabletist-runtime --no-fail-fast
@@ -262,9 +262,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
-      # and marks them complete with an empty file, which a restored cache
-      # can come without: the build script then cannot unpack them again.
+          prefix-key: native-v1
+      - name: Build bundled DuckDB once for this runner
+        run: bash .github/standalone-duckdb.sh
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
