@@ -11,8 +11,12 @@
 
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 mod program;
 mod state;
+#[cfg(any(target_os = "linux", test))]
+mod unit;
 
 pub use program::{File, System, Unsuitable, program_for};
 pub use state::{
@@ -35,6 +39,12 @@ pub trait Provider {
     /// still ours. Turning off what is off is no failure. Why it could not,
     /// for the person.
     fn step(&self, step: Step<'_>) -> Result<(), String>;
+
+    /// Has the system take up what the steps changed, once, after the last
+    /// of them or the one that failed. Why it did not, for the person.
+    fn finish(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// What came of a command.
@@ -82,8 +92,9 @@ pub fn apply(
         };
     }
     let taken = steps.into_iter().try_for_each(|step| provider.step(step));
+    let finished = provider.finish();
     let after = provider.inspect(program.ok());
-    let result = match taken {
+    let result = match taken.and(finished) {
         Err(why) => Err(Refused::Incomplete(Some(why))),
         // Every step said it was done, and the system does not show it.
         Ok(()) if !command.reached(&after) => Err(Refused::Incomplete(None)),

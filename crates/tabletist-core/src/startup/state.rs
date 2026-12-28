@@ -45,6 +45,8 @@ pub enum Problem {
     TimedOut,
     /// This system has nothing that Tabletist can have start it.
     NotSupported,
+    /// It would start the service with other folders than this program's.
+    EnvironmentDiffers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,7 +233,12 @@ impl Command {
                     && state.program == Program::Ok
             }
             Self::Disable => off,
-            Self::Uninstall => state.definition == Definition::Absent && off,
+            // Ours is gone, also where another of its name shows now. With
+            // nothing there, a system that cannot be asked keeps nothing on.
+            Self::Uninstall => {
+                let gone = matches!(state.definition, Definition::Absent | Definition::Foreign);
+                gone && state.registration != Registration::On
+            }
         }
     }
 }

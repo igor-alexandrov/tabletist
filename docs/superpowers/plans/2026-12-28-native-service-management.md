@@ -58,8 +58,10 @@ Files: `startup/linux.rs`, `startup/unit.rs` (pure).
 - [ ] The unit's text and escaping, and reading it back.
 - [ ] The one wants link. Other links to the unit survive `disable`.
 - [ ] `systemctl --user show` read by property: mask, drop-in, another file in
-      front, reload needed, no manager.
-- [ ] Folder variables compared with the manager's. Lingering reported.
+      front, no manager. `is-enabled` read strictly.
+- [ ] Folder variables compared with the manager's.
+- [ ] `packaging/ci/startup-linux.sh`, run on a disposable runner alone. Its
+      job comes with those of the other systems, at the end of batch 5.
 
 Checked here with a stand-in for `systemctl` and folders of the test's own.
 If `systemd-analyze` is there, `systemd-analyze --user verify` reads the
@@ -118,6 +120,7 @@ Files: `tabletist-cli` (`commands.rs`, `help.rs`, `front.rs`,
       is either finished by a service that refused to stop, or refused before
       a database is reached.
 - [ ] `service restart` with each outcome of §6, a failed start among them.
+- [ ] Lingering in the reasons `service status` gives.
 - [ ] `service install`, `enable`, `disable` and `uninstall`, their JSON and
       codes. No `startup` command. Standalone and the demo refuse them.
 - [ ] `startup` in the JSON and the table of `service status` and `doctor`

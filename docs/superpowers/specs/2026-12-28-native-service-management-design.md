@@ -132,13 +132,16 @@ a start now, so this is a rule of its own:
 |---|---|
 | Package, archive, installer, app bundle | The program itself. On Windows `tabletist.exe`, never `tabletist.com` |
 | Homebrew formula | `<prefix>/opt/tabletist/bin/tabletist`, where it leads to this program |
-| AppImage | `$APPIMAGE`, where this program is inside it. The answer says that moving or renaming the file breaks login start |
+| AppImage | `$APPIMAGE`, where that file is an AppImage and this program is in the mount its runtime made. Neither variable is believed by itself. The answer says that moving or renaming the file breaks login start |
 | `Cellar` with no `opt` link, Nix store, a build's `target`, a temporary folder, an AppImage's own mount, a mounted disk image, a translocated app, a program deleted since | Refused: `program_unsuitable` |
 
 The path must be absolute, have no control character, and name a regular
 file that nobody but the user and the system can write. That is asked of the
-file, not of its folders: administrators can write to `/Applications` and to
-Homebrew's.
+file. On Linux it is asked of every folder on the way too, where whoever may
+write one can put another file there. A group is others, whatever its number,
+so a program or folder with group write (a umask of 002 makes them) is refused
+until that is taken away. On macOS administrators can write to `/Applications`
+and to Homebrew's folders, and that is accepted.
 
 ## 4. Providers
 
@@ -151,18 +154,26 @@ standard input.
 - **Definition:** `~/.config/systemd/user/dev.tabletist.Tabletist.service`.
   `Type=exec`, `ExecStart=:"<program>" serve --at-login`, `Restart=no`,
   `KillMode=process`, `TimeoutStopSec=20`. The `:` turns off `$` expansion. In
-  the path, `%`, `"` and `\` are escaped as systemd reads them.
+  the path `%` is written twice. A path with a quote or a backslash is
+  refused: systemd starts no such program, however it is written.
 - **On:** the one link `default.target.wants/<unit>` that leads to that file.
   Tabletist makes and removes that link itself. It never runs `systemctl
   disable`, which removes every link to the unit, the person's too.
 - **`KillMode=process`:** windows the service opened are in its control
   group, and would otherwise be ended with it, unsaved work included.
+- **Another link** to the unit, in any of systemd's folders, is never
+  removed. While one is there no unit is written, since it would turn it on,
+  and `disable` says that the service still starts.
 - **Inspect** also asks `systemctl --user show` for `LoadState`,
-  `UnitFileState`, `FragmentPath`, `DropInPaths` and `NeedDaemonReload`. A
-  mask, a drop-in, or another file in front of ours is `blocked`.
-- **Apply** ends with `daemon-reload`, which starts nothing. With no manager
-  to ask, the registration is `unknown` and `enable` is refused with
-  `startup_unavailable`: what it would do could not be checked.
+  `FragmentPath` and `DropInPaths`, and `is-enabled`. A mask for the session,
+  a drop-in, or another file in front of ours is `blocked`. A link in the
+  unit's own place, as `systemctl --user mask` makes, is `foreign`. An answer
+  that is not understood is `unknown`.
+- **Apply** ends with one `daemon-reload`, which starts nothing. Where that
+  fails the change is `startup_incomplete`. With no manager to ask, the
+  registration is `unknown`, and `install` and `enable` are refused with
+  `startup_unavailable`: what they would do could not be checked. `uninstall`
+  still takes the files away.
 - **Folders:** where `XDG_CONFIG_HOME` or `XDG_STATE_HOME` differ from the
   manager's own environment, the login service would read other settings:
   `enable` is refused with `environment_differs`. The entry sets no

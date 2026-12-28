@@ -15,7 +15,8 @@ pub enum System {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unsuitable {
     /// Its path is not absolute on a disk of this computer, is not Unicode,
-    /// has a control character, `.` or `..`, or is no `.exe` on Windows.
+    /// has a control character, `.`, `..` or an empty part, is no `.exe` on Windows, or has a
+    /// quote or a backslash on Linux, which systemd starts no program with.
     Path,
     /// There is no such file any more.
     Gone,
@@ -51,7 +52,8 @@ pub fn program_for(
     file: impl Fn(&Path) -> Option<File>,
 ) -> Result<PathBuf, Unsuitable> {
     let text = image.unwrap_or(exe).to_str().ok_or(Unsuitable::Path)?;
-    if text.chars().any(char::is_control) || !absolute(system, text) {
+    let quoted = system == System::Linux && text.contains(['"', '\'', '\\']);
+    if text.chars().any(char::is_control) || quoted || !absolute(system, text) {
         return Err(Unsuitable::Path);
     }
     let chosen = PathBuf::from(lasting(system, text, same)?);
@@ -97,11 +99,11 @@ fn lasting(system: System, text: &str, same: impl Fn(&Path) -> bool) -> Result<S
         System::Linux | System::MacOs => '/',
         System::Windows => '\\',
     };
-    let parts: Vec<&str> = text
-        .split(separator)
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.iter().any(|part| matches!(*part, "." | "..")) {
+    // From the root, or from the drive. As the system would name it, so that
+    // the folders are the ones they look like.
+    let from = text.strip_prefix('/').unwrap_or(text);
+    let parts: Vec<&str> = from.split(separator).collect();
+    if parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
         return Err(Unsuitable::Path);
     }
     // Case does not tell folders apart on macOS and Windows.
@@ -284,6 +286,12 @@ mod tests {
             (Windows, r"C:tabletist.exe", Unsuitable::Path),
             (Windows, r"C:\Apps/tabletist.exe", Unsuitable::Path),
             (Linux, "/usr/../tmp/tabletist", Unsuitable::Path),
+            (Linux, "//usr/bin/tabletist", Unsuitable::Path),
+            (Linux, "/usr/bin//tabletist", Unsuitable::Path),
+            (Linux, "/usr/bin/tabletist/", Unsuitable::Path),
+            (Linux, "/home/ann/it's/tabletist", Unsuitable::Path),
+            (Linux, r#"/home/ann/a"b/tabletist"#, Unsuitable::Path),
+            (Linux, r"/home/ann/a\b/tabletist", Unsuitable::Path),
         ] {
             assert_eq!(chosen(system, exe), Err(why), "{exe}");
         }
@@ -294,7 +302,6 @@ mod tests {
         use System::{Linux, MacOs, Windows};
         for (system, exe) in [
             (Linux, "/tmp/tabletist"),
-            (Linux, "//tmp//tabletist"),
             (Linux, "/var/tmp/x/tabletist"),
             (Linux, "/dev/shm/tabletist"),
             (Linux, "/run/user/1000/tabletist"),
