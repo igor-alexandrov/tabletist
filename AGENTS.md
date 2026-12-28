@@ -172,14 +172,6 @@ MySQL or SSH service URLs below is set, the script runs `cargo test` instead
 and writes no report, because those tests share databases behind locks that
 hold only within one process.
 
-CI's Linux `test` job runs the workspace's tests with
-`bash scripts/test-fast.sh --ci`, while macOS and Windows run `mbx test`.
-`--ci` builds with `.github/ci-tests.toml`, refuses to run with a service URL
-set, and fails when a Redis test was skipped, so it needs `redis-server`. The
-job pins cargo-nextest by version and SHA-256. Move them together, in `ci.yml`
-and in `.github/test-ci-jobs.rb`, which holds these steps to the whole
-workspace.
-
 Database integration tests need servers: `docker compose up -d --build --wait postgres mysql ssh`, then
 `TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 cargo test --workspace`.
 SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a running agent:

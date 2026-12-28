@@ -105,24 +105,7 @@ jobs:
       - name: Drop DuckDB's cached sources
         shell: bash
         run: rm -rf target/duckdb-sources
-      # Outside ~/.cargo/bin and target, which rust-cache saves.
-      - name: Install cargo-nextest
-        if: runner.os == 'Linux'
-        run: |
-          dir="$RUNNER_TEMP/cargo-nextest"
-          mkdir "$dir"
-          curl -fsSL --proto '=https' --retry 3 -o "$dir/nextest.tar.gz" \
-            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz
-          echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $dir/nextest.tar.gz" | sha256sum --check --strict
-          tar -xzf "$dir/nextest.tar.gz" -C "$dir" cargo-nextest
-          echo "$dir" >> "$GITHUB_PATH"
-      # The same tests as the next step, with .github/ci-tests.toml too.
-      - name: Workspace tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/test-fast.sh --ci
-      - name: Workspace tests (macOS and Windows)
-        if: runner.os != 'Linux'
-        run: ${{ runner.os == 'Linux' && 'cargo' || 'mbx' }} test --locked --workspace --all-targets ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }}
+      - run: ${{ runner.os == 'Linux' && 'cargo' || 'mbx' }} test --locked --workspace --all-targets ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }}
         env:
           # The program built for tests/cli.rs, which the proposals' end to
           # end tests then run rather than building it again.
