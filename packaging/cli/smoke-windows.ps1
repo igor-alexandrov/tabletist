@@ -111,7 +111,6 @@ try {
     $made = $true
     . (Get-Step 'New-LocalUser ci')
     $sid = (Get-LocalUser -Name $user).SID.Value
-    $credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", $secret)
     # Where the user writes what each command said.
     Invoke-Program icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' `
         '*S-1-5-32-544:(OI)(CI)F' "*${sid}:(OI)(CI)M" /Q
@@ -195,10 +194,20 @@ ca_file = 'ca\bookshop-ca.pem'
     function Confirm-Said([int] $code, [string] $text, [string] $arguments) {
         $script:asked += 1
         $said = "$dir\said $($script:asked).txt"
-        $ask = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $dir `
-            -ArgumentList "/d /s /c `"`"$cli`" $arguments > `"$said`" 2>&1 < nul`"" `
-            -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru
-        $null = $ask.Handle
+        # Started here and not by Start-Process, which looks the process up
+        # by its number after it started it: one that has ended by then has
+        # no exit code.
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = "$env:SystemRoot\System32\cmd.exe"
+        $start.Arguments = "/d /s /c `"`"$cli`" $arguments > `"$said`" 2>&1 < nul`""
+        $start.WorkingDirectory = $dir
+        $start.UserName = $user
+        $start.Domain = $env:COMPUTERNAME
+        $start.Password = $secret
+        $start.LoadUserProfile = $true
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $ask = [Diagnostics.Process]::Start($start)
         if (-not $ask.WaitForExit(60000)) { $ask.Kill(); throw "$arguments did not end" }
         $output = [IO.File]::ReadAllText($said)
         Write-Host "> tabletist-cli $arguments"
