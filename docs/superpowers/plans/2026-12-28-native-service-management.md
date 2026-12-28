@@ -29,9 +29,10 @@ cited as §n.
 | 1. Review and design | The architecture review, the design and this plan | |
 | 2. Shared model | State, the command table, ownership, path rules, the provider's two operations | 1 |
 | 3. Linux | systemd user unit and its link | 2 |
+| 3b. Readiness | The core of §12: a check that serves and writes nothing, and a read that may ask the person. Commands say it in 6, the window in 7 | #529 |
 | 4. macOS | LaunchAgent and what blocks it | 2 |
 | 5. Windows | Task Scheduler task | 2 |
-| 6. Command line and service | `service install`, `enable`, `disable`, `uninstall` and `restart`, `startup` in `service status` and `doctor`, `serve --at-login`, `StopIfIdle` | 3, 4, 5, and the draft's native CI |
+| 6. Command line and service | `service install`, `enable`, `disable`, `uninstall` and `restart`, `startup` in `service status` and `doctor`, `serve --at-login`, `StopIfIdle` | 3, 3b, 4, 5, and the draft's native CI |
 | 7. Desktop | Backend commands, roles, Settings › Agents, catalogs | 6 |
 | 8. Recovery, packaging, native CI | Interrupted changes, the Windows uninstaller, real registration on runners | 6, 7 |
 | 9. Documentation and validation | Website, skill, the whole suite, hand tests listed | all |
@@ -66,6 +67,27 @@ Files: `startup/linux.rs`, `startup/unit.rs` (pure).
 Checked here with a stand-in for `systemctl` and folders of the test's own.
 If `systemd-analyze` is there, `systemd-analyze --user verify` reads the
 unit from a temporary folder.
+
+### 3b. Readiness, the core
+
+Files: `secrets.rs`, `secrets/quiet.rs`, `approvals/store.rs`,
+`service/policy.rs`, `service/readiness.rs`, `service/commands.rs`,
+`tabletist-cli`'s `commands.rs`, `tests/service/`.
+
+- [ ] `SecretError::InteractionNotAllowed` for -25308 alone and for a locked
+      item on Linux.
+- [ ] `store::peek`, given nothing that can write.
+- [ ] The policy worked out from values, shared by a look and the check. The
+      look behaves as before.
+- [ ] `readiness::check`: `serve --check` from this program's own file on
+      macOS, and this process elsewhere. It says which.
+- [ ] `readiness::authorize`: one read that may ask, its text dropped where it
+      was read, then the check.
+- [ ] Process tests over the fixture's keyring: each verdict, the three
+      answers of a person, no prompt but the asked one, and a folder that is
+      the same afterwards.
+
+Nothing calls the two yet but the tests and `serve --check`.
 
 ### 4. macOS
 
@@ -121,6 +143,14 @@ Files: `tabletist-cli` (`commands.rs`, `help.rs`, `front.rs`,
       a database is reached.
 - [ ] `service restart` with each outcome of §6, a failed start among them.
 - [ ] Lingering in the reasons `service status` gives.
+- [ ] `readiness` in `doctor`, beside what a running service says and told
+      apart from it (§12). The older keys, `status` and exit codes stay. No
+      folder, log or lock is made. The control protocol is as it was.
+- [ ] `enable` says what the check of 3b found, and never runs the entry's
+      path. It stays on whatever that was.
+- [ ] The words of `Unapproved::Silent`, which name the button and claim no
+      cause.
+- [ ] `--at-login` waits paused for each of the three keyring details of §12.
 - [ ] `service install`, `enable`, `disable` and `uninstall`, their JSON and
       codes. No `startup` command. Standalone and the demo refuse them.
 - [ ] `startup` in the JSON and the table of `service status` and `doctor`
@@ -139,14 +169,20 @@ Files: `backend/agents/beside.rs`, `src/app/beside.rs`, `model.rs`,
 `keymap.rs`, `src/ui/settings/background.rs` and its neighbours,
 `assets/i18n`.
 
-- [ ] First, the row and its states on the design canvas in both looks,
-      approved before the interface is built.
 - [ ] Roles numbered: a test where the old link ends after the new service is
       found.
 - [ ] A window whose service is gone finds one that comes back.
 - [ ] `Restart` as one backend command. Attached becomes not attached, with
       **Open attached window**. A failure stays `Gone`.
-- [ ] #529's tests pass as they are.
+- [ ] The check before the server is stopped, numbered. The proposals looked
+      at again after it. #529's tests pass as they are, but where one needs
+      the check's answer first.
+- [ ] The check asked for by the person too, with the service stopped, gone or
+      paused.
+- [ ] **Authorize Keychain access…** on macOS and **Unlock keyring…** on
+      Linux, for `keyring_interaction_not_allowed` alone, `Own::Waiting`
+      included. No other path of a start asks.
+- [ ] What drops a verdict, and one notice for one refusal.
 - [ ] Login start read and changed off the UI thread, with the state shown sent
       along. Nothing drawn as on before it was read as on.
 - [ ] Keys through the keymap, `assets/i18n/update.sh`, both catalogs.
@@ -172,6 +208,10 @@ Files: `packaging/windows/tabletist.iss`, `packaging/service-check.sh`,
 
 ### 9. Documentation and validation
 
+- [ ] Readiness: `command-line.md`'s two lists of reasons, its
+      `approvals_unverified` rows and `doctor`. It says today to close and
+      open Tabletist. `SKILL.md`: an agent reads `readiness`, and the button is
+      the person's.
 - [ ] `command-line.md`, `settings-window.md`, `files-and-command-line.md`,
       `download.md` and `agents.md`: the commands, the files, the limits of
       §9, updates and removal. `command-line.md` says today that nothing
@@ -205,12 +245,26 @@ or a person's answer, so CI does not cover them:
 - Linux: a login where `default.target` comes before the display, then
   `service restart` from the desktop;
 - Windows: log in on battery, and log off with a call running;
+- macOS, readiness, on an account with a keychain of its own. Each with
+  `doctor`'s answer and `codesign -d -r-` of the program written down:
+  - signed with a Developer ID: approve, start the service, update to another
+    signed build, start again;
+  - built here and signed ad hoc: approve, start, build again with a change,
+    start again. The window must serve on. What the check says is written down;
+  - from there: **Allow**, then **Always Allow**, then **Deny**, then the
+    question closed with Escape;
+  - the program replaced on disk while the old window runs;
+  - the keychain locked, with a program it knows;
+  - a login with login start on, after each of the two builds;
+- Linux: the same button with a locked collection, and with no Secret Service;
 - a native reader's look at the Russian and Brazilian Portuguese text.
 
 ## Risks
 
 | Risk | What is done |
 |---|---|
+| The Mac's failure is not the one assumed | The codes are told apart first, and `doctor` on that Mac says which it is. No text claims a cause |
+| The check says yes and the service is refused | The service looks for itself, and #529's return stands |
 | Windows does not let an ordinary user register the task | The draft's native CI after batch 5 shows it before batch 6 builds on it. If refused, stop and return to the design |
 | macOS does not tell whether the item is allowed | `unknown`, with where to look. Never `starts` |
 | A call slips past the restart's check | The race test of batch 6, and one turn for the check and the stop |
