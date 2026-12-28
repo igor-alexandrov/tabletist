@@ -49,10 +49,71 @@ pub(super) struct Policy {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Look {
     pub policy: Result<Box<Policy>, Why>,
+    /// More of [`Why::ApprovalsUnverified`], where it is known.
+    pub unapproved: Option<Unapproved>,
     /// Something was taken away and is kept nowhere but here.
     pub unsaved: bool,
     /// The files are not those of the last look.
     pub changed: bool,
+}
+
+/// What [`Why::ApprovalsUnverified`] was: for the words of a start that is
+/// refused, and nowhere else. The code is the same for each, and no status
+/// carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unapproved {
+    /// The keyring did not give the anchor without asking the person.
+    Silent,
+    /// No anchor, or no record.
+    Missing,
+    /// The record is not the one the anchor names, or something of the two
+    /// or of what was denied does not read.
+    Invalid,
+    /// The record verified, and does not approve the switch.
+    Switch,
+}
+
+impl Unapproved {
+    /// What kept `loaded` from serving with everything else in order.
+    /// `None` where it does not say: the lock could not be had, what was
+    /// denied could not be read from the disk, or the look put aside a
+    /// record that had verified.
+    fn of(loaded: &Loaded) -> Option<Self> {
+        use crate::approvals::Why as Unread;
+        match (&loaded.record, loaded.why, &loaded.seen) {
+            (Some(record), _, _) => (!record.server).then_some(Self::Switch),
+            (None, Some(Unread::NoKeyring), _) => Some(Self::Silent),
+            (None, Some(Unread::NoAnchor | Unread::NoRecord), _) => Some(Self::Missing),
+            (None, Some(Unread::Changed), _) | (None, Some(Unread::Unreadable), Some(_)) => {
+                Some(Self::Invalid)
+            }
+            (None, Some(Unread::Unreadable), None) | (None, None, _) => None,
+        }
+    }
+
+    /// What it means, and what the person can do.
+    pub fn said(self) -> &'static str {
+        match self {
+            Self::Silent => {
+                "The system keyring is locked, or could not be read without asking you, so what \
+                 you approved could not be checked. Unlock the keyring and start the service \
+                 again. If it still cannot be read, open Tabletist, which can ask you for \
+                 access to it."
+            }
+            Self::Missing => {
+                "There is no saved approval of programmatic access: it was never approved, or \
+                 part of it is gone. Open Tabletist and review access."
+            }
+            Self::Invalid => {
+                "The saved approval of programmatic access does not match the system keyring, or \
+                 could not be read. Open Tabletist and review access."
+            }
+            Self::Switch => {
+                "Programmatic access is on in the settings, and its switch was not approved. \
+                 Open Tabletist and review access."
+            }
+        }
+    }
 }
 
 /// A file as the system describes it, without reading it.
@@ -237,8 +298,13 @@ impl Reader {
             }
             None => Err(Why::FilesUnreadable),
         };
+        let unapproved = match &policy {
+            Err(Why::ApprovalsUnverified) => Unapproved::of(&loaded),
+            Ok(_) | Err(_) => None,
+        };
         Look {
             policy,
+            unapproved,
             unsaved: self.unkept.is_some(),
             changed,
         }

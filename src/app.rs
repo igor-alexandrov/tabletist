@@ -65,6 +65,7 @@ mod startup_tests;
 mod updates;
 
 pub use assistant::{Assistant, Phase as AssistantPhase};
+pub(crate) use beside::{Now, Own};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
 pub use menu::ItemState;
@@ -380,6 +381,8 @@ pub struct App {
     pub supervision: crate::supervision::Supervision,
     /// What the person asked of the service, until it is done or is not.
     pub service_asked: Option<crate::model::ServiceAct>,
+    /// Whether this window's own server listens, as the backend last said.
+    pub(crate) listener: beside::Listener,
     pub(crate) beside: beside::Waits,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
@@ -652,6 +655,7 @@ impl App {
             told_keeps_values: false,
             supervision: Default::default(),
             service_asked: None,
+            listener: Default::default(),
             beside: Default::default(),
             agents: crate::model::AgentsState::default(),
             agents_shown,
@@ -6154,8 +6158,11 @@ impl App {
             Event::Agents(event) => match event {
                 // A server that stops has no session open. One that starts
                 // says its sessions itself, the first time as it starts.
-                AgentsEvent::Stopped => self.agents.sessions.clear(),
-                AgentsEvent::Started { kept_aside: None } => {}
+                AgentsEvent::Stopped => {
+                    self.agents.sessions.clear();
+                    self.server_stopped();
+                }
+                AgentsEvent::Started { kept_aside: None } => self.server_started(),
                 // What a server said as it stopped is not the server now.
                 AgentsEvent::Sessions(open) if self.agents_on() || self.supervision.attached() => {
                     self.tell_of_sessions(&open);
@@ -6205,6 +6212,7 @@ impl App {
                 AgentsEvent::Started {
                     kept_aside: Some(path),
                 } => {
+                    self.server_started();
                     self.notice = Some(format!(
                         "The log of agents' calls could not be read. It was kept aside as {}, and a new one begun.",
                         path.display()
@@ -6214,7 +6222,9 @@ impl App {
                 // ran: nobody is on it any more.
                 AgentsEvent::Failed(said) => {
                     self.agents.sessions.clear();
-                    self.notice = Some(format!("Agents could not be served: {said}."));
+                    if !self.server_failed(&said) {
+                        self.notice = Some(format!("Agents could not be served: {said}."));
+                    }
                 }
             },
             Event::KeysListOpened { path, error } => {
@@ -7192,7 +7202,7 @@ impl App {
         self.send_agents_policy();
         match (was_on, self.agents_on()) {
             (false, true) => self.start_agents(),
-            (true, false) => self.backend.send(Command::Agents(AgentsCommand::Stop)),
+            (true, false) => self.stop_agents(),
             _ => {}
         }
     }
@@ -7229,6 +7239,9 @@ impl App {
     }
 
     fn start_agents(&mut self) {
+        if self.start_held() {
+            return;
+        }
         if !crate::endpoint::AVAILABLE {
             log::warn!("agents are turned on, and cannot reach Tabletist on this system yet");
             self.notice = Some("Agents cannot reach Tabletist on this system yet.".into());
@@ -7245,6 +7258,12 @@ impl App {
             log_days: self.managed.log_days(self.settings.mcp_log_days),
             endpoint: Some(self.dirs.agents_dir()),
         }));
+        self.listener = beside::Listener::Starting;
+    }
+
+    fn stop_agents(&mut self) {
+        self.backend.send(Command::Agents(AgentsCommand::Stop));
+        self.server_told_to_stop();
     }
 
     /// Sends the settings to the backend to be written, `base` being the
@@ -7566,7 +7585,7 @@ impl App {
         if self.serves_agents {
             match (was_on, self.agents_on()) {
                 (false, true) => self.start_agents(),
-                (true, false) => self.backend.send(Command::Agents(AgentsCommand::Stop)),
+                (true, false) => self.stop_agents(),
                 (true, true) if old.mcp_log_days != self.settings.mcp_log_days => {
                     let days = self.managed.log_days(self.settings.mcp_log_days);
                     self.backend

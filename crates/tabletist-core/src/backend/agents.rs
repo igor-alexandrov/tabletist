@@ -1009,20 +1009,30 @@ impl Agents {
                 });
             }
             AgentsCommand::Stop => {
-                *lock(&self.turn) += 1;
-                let mut running = lock(&self.running);
-                // Revoked before the listener stops: no proposal is
-                // approved meanwhile.
-                self.gateway.set_serving(false);
-                self.gateway.proposals().set_log(None);
-                if let Some(running) = running.take() {
-                    running.stop();
+                if self.stop(outbox) {
+                    log::info!("the access service stopped");
                 }
-                self.gateway.close_all();
-                log::info!("the access service stopped");
-                outbox.tell(AgentsEvent::Stopped);
             }
         }
+    }
+
+    /// Stops the server, and calls off a start that is under way: whether
+    /// one ran. It is answered either way, whoever stopped waits for a word.
+    fn stop(&mut self, outbox: &impl Tell) -> bool {
+        *lock(&self.turn) += 1;
+        let mut running = lock(&self.running);
+        // Revoked before the listener stops: no proposal is approved
+        // meanwhile.
+        self.gateway.set_serving(false);
+        self.gateway.proposals().set_log(None);
+        let ran = running.take();
+        let stopped = ran.is_some();
+        if let Some(ran) = ran {
+            ran.stop();
+        }
+        self.gateway.close_all();
+        outbox.tell(AgentsEvent::Stopped);
+        stopped
     }
 }
 
@@ -4173,6 +4183,56 @@ mod tests {
             }
         }
         assert_eq!(sessions, Some(Vec::new()));
+    }
+
+    /// Every stop is answered, and calls off a start that is under way. Only
+    /// one that ended a server says that one stopped, which is what is
+    /// logged.
+    #[test]
+    fn a_stop_says_that_a_server_stopped_only_where_one_ran() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let mut agents = Agents::new(Keyring::memory());
+            let (sender, events) = std::sync::mpsc::channel();
+            let outbox = crate::backend::Outbox {
+                events: sender,
+                waker: Waker::default(),
+            };
+            let start = || AgentsCommand::Start {
+                log: dir.path().join("agents.sqlite3"),
+                log_days: 30,
+                endpoint: None,
+            };
+            let answered = async || {
+                let said = worker_said(&events, WAIT).await;
+                assert!(matches!(said, Some(AgentsEvent::Stopped)), "{said:?}");
+            };
+            // Nothing was ever started.
+            assert!(!agents.stop(&outbox));
+            answered().await;
+            agents.handle(start(), &outbox);
+            let said = worker_said(&events, WAIT).await;
+            assert!(matches!(said, Some(AgentsEvent::Started { .. })));
+            assert!(agents.stop(&outbox));
+            answered().await;
+            // Stopped already: answered, and none stopped.
+            for _ in 0..2 {
+                assert!(!agents.stop(&outbox));
+                answered().await;
+            }
+            // Before the start had its turn: none ran, and none does.
+            agents.handle(start(), &outbox);
+            assert!(!agents.stop(&outbox));
+            answered().await;
+            tokio::task::yield_now().await;
+            drop(agents.starting.lock().await);
+            assert!(lock(&agents.running).is_none());
+            assert!(worker_said(&events, Duration::ZERO).await.is_none());
+        });
     }
 
     /// The stop comes while the first start opens its log and the second

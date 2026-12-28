@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-26 15:43-0500\n"
+"POT-Creation-Date: 2026-12-27 23:27-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3369,6 +3369,27 @@ msgstr ""
 "de atender programas."
 
 #: src/app/beside.rs
+msgid "Nothing serves programs now"
+msgstr "Nada atende programas agora"
+
+#: src/app/beside.rs
+msgid ""
+"Nothing serves programs until the keyring answers. Unlock it, or close and "
+"open Tabletist, which can ask you for access to it"
+msgstr ""
+"Nada atende programas até o chaveiro responder. Desbloqueie-o ou feche e "
+"abra o Tabletist, que pode pedir acesso a ele"
+
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
+#: src/ui/settings/cli_test.rs
+msgid "Programmatic access is off"
+msgstr "O acesso programático está desativado"
+
+#: src/app/beside.rs
+msgid "Programs are served while this window is open"
+msgstr "Os programas são atendidos enquanto esta janela está aberta"
+
+#: src/app/beside.rs
 msgid "The background service could not open a window."
 msgstr "O serviço em segundo plano não conseguiu abrir uma janela."
 
@@ -3376,6 +3397,16 @@ msgstr "O serviço em segundo plano não conseguiu abrir uma janela."
 #, rust-format
 msgid "The background service did not start: {why}"
 msgstr "O serviço em segundo plano não iniciou: {why}"
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}"
+msgstr "O serviço em segundo plano não iniciou: {why}. {outcome}"
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}."
+msgstr "O serviço em segundo plano não iniciou: {why}. {outcome}."
 
 #: src/app/beside.rs
 msgid ""
@@ -3406,12 +3437,35 @@ msgstr ""
 "uma janela."
 
 #: src/app/beside.rs
+#, rust-format
+msgid "This window could not serve programs: {why}"
+msgstr "Esta janela não conseguiu atender programas: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"This window does not serve programs: another Tabletist holds programmatic "
+"access. Close it, or turn off its programmatic access, then press Serve from "
+"this window"
+msgstr ""
+"Esta janela não atende programas: outro Tabletist detém o acesso "
+"programático. Feche-o ou desative o acesso programático dele e depois "
+"pressione Atender a partir desta janela"
+
+#: src/app/beside.rs
+msgid "This window is starting to serve programs"
+msgstr "Esta janela está começando a atender programas"
+
+#: src/app/beside.rs
 msgid ""
 "This window lost its link to the background service, which still runs. Open "
 "an attached window to follow it."
 msgstr ""
 "Esta janela perdeu a ligação com o serviço em segundo plano, que continua em "
 "execução. Abra uma janela vinculada para acompanhá-lo."
+
+#: src/app/beside.rs
+msgid "What you approved is being checked before programs are served"
+msgstr "O que você aprovou está sendo verificado antes de atender programas"
 
 #: src/app/commands.rs
 #, rust-format
@@ -4286,7 +4340,7 @@ msgstr "Agentes: {level}"
 msgid "agents tab"
 msgstr "aba de agentes"
 
-#: src/ui/agent_access.rs src/ui/settings/mod.rs src/ui/settings/terminal.rs
+#: src/ui/agent_access.rs src/ui/settings/mod.rs
 msgid "off"
 msgstr "desativado"
 
@@ -4520,10 +4574,6 @@ msgstr "Abrir no editor SQL"
 #: src/ui/agents.rs
 msgid "Params"
 msgstr "Parâmetros"
-
-#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
-msgid "Programmatic access is off"
-msgstr "O acesso programático está desativado"
 
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
@@ -13380,6 +13430,11 @@ msgid "No agents connected"
 msgstr "Nenhum agente conectado"
 
 #: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Not running"
+msgstr "Parado"
+
+#: src/ui/settings/agents.rs
 msgid "Nothing can connect"
 msgstr "Nada pode se conectar"
 
@@ -13411,9 +13466,22 @@ msgstr "Em execução"
 msgid "Set for each connection, in Connections"
 msgstr "Definido para cada conexão, em Conexões"
 
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+msgid "Starting"
+msgstr "Iniciando"
+
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Test command line"
 msgstr "Testar a linha de comando"
+
+#: src/ui/settings/agents.rs
+msgid "The service does not say"
+msgstr "O serviço não informa"
+
+#: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Unknown"
+msgstr "Desconhecido"
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "this computer only"
@@ -13588,10 +13656,6 @@ msgid "Nothing is served until it can be"
 msgstr "Nada é atendido até que seja possível"
 
 #: src/ui/settings/background.rs
-msgid "Nothing serves programs now"
-msgstr "Nada atende programas agora"
-
-#: src/ui/settings/background.rs
 msgid "Open attached window"
 msgstr "Abrir janela vinculada"
 
@@ -13602,10 +13666,6 @@ msgstr "Pausado"
 #: src/ui/settings/background.rs
 msgid "Programs are served also with every window closed"
 msgstr "Os programas são atendidos mesmo com todas as janelas fechadas"
-
-#: src/ui/settings/background.rs
-msgid "Programs are served while this window is open"
-msgstr "Os programas são atendidos enquanto esta janela está aberta"
 
 #: src/ui/settings/background.rs
 msgid "Serve from this window"
@@ -13622,10 +13682,6 @@ msgstr ""
 #: src/ui/settings/background.rs
 msgid "Start service"
 msgstr "Iniciar serviço"
-
-#: src/ui/settings/background.rs
-msgid "Starting"
-msgstr "Iniciando"
 
 #: src/ui/settings/background.rs
 msgid "Stop service"
@@ -15052,6 +15108,10 @@ msgid "default;"
 msgstr "padrão;"
 
 #: src/ui/settings/terminal.rs
+msgid "does not serve programs"
+msgstr "não atende programas"
+
+#: src/ui/settings/terminal.rs
 msgid "encrypted, as long as the call"
 msgstr "criptografados, enquanto durar a chamada no log"
 
@@ -15128,10 +15188,6 @@ msgstr "nenhum agente"
 #: src/ui/settings/terminal.rs
 msgid "no ddl, no multiple statements, no copy, no secrets sent"
 msgstr "sem ddl, sem várias instruções, sem copy, nenhum segredo enviado"
-
-#: src/ui/settings/terminal.rs
-msgid "nothing can connect"
-msgstr "nada pode se conectar"
 
 #: src/ui/settings/terminal.rs
 msgid "now: dark, from the system"

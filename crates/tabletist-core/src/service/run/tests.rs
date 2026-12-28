@@ -258,7 +258,7 @@ fn a_start_that_ends_before_its_look_keeps_the_folder_until_the_look_ends() {
             let ended = run(setup, stop, |_| panic!("it is not ready")).await;
             let expected = match interrupted {
                 true => Ended::Interrupted,
-                false => Ended::Refused(Why::ApprovalsUnverified),
+                false => Ended::Refused(Why::ApprovalsUnverified, None),
             };
             assert_eq!(ended, expected);
             assert!(crate::ownership::is_held(&dir).unwrap(), "{interrupted}");

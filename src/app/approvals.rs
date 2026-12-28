@@ -52,7 +52,7 @@ pub struct State {
     /// waits until the person approves something (or the files take
     /// something more away), so a keyring that does not answer is not
     /// asked again in a loop.
-    paused: bool,
+    pub(super) paused: bool,
     /// Each held connection as it was when its change was first held, and
     /// what it asked then: what the bar and the review show, and all that
     /// Keep approves. A change after that is not kept until it is shown.
@@ -262,10 +262,14 @@ impl App {
             StoredEvent::Approvals { asked, loaded } => {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
+                    self.outdate_read();
                     self.approvals_read(*loaded);
                 }
             }
             StoredEvent::Approved { asked, approved } => {
+                // Also where it failed: another's write came first, or a
+                // part of this one was made.
+                self.outdate_read();
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
                     let lasted = approved.failure.is_none();

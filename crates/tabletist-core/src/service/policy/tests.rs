@@ -572,3 +572,57 @@ fn keys_are_served_as_confirmed_and_only_ever_fewer() {
     all.save(&kept.dirs.connections_file()).unwrap();
     assert_eq!(keys(&mut kept), None);
 }
+
+/// Why nothing is approved, for the words of a refused start: told apart
+/// only where the look knows it, and the same code for each.
+#[test]
+fn a_look_says_what_was_not_approved_only_where_it_knows() {
+    let runtime = runtime();
+    let not_approved = |kept: &mut Kept, expected: Option<Unapproved>| {
+        let look = kept.reader.look(&[]);
+        assert_eq!(look.policy, Err(Why::ApprovalsUnverified));
+        assert_eq!(look.unapproved, expected);
+    };
+    let mut kept = Kept::new(runtime.handle());
+    assert_eq!(kept.reader.look(&[]).unapproved, None);
+    kept.ring.locked.store(true, Ordering::SeqCst);
+    not_approved(&mut kept, Some(Unapproved::Silent));
+    // Another reason comes first: this one is not said beside it.
+    kept.settings("");
+    let look = kept.reader.look(&[]);
+    assert_eq!(look.policy, Err(Why::FilesUnreadable));
+    assert_eq!(look.unapproved, None);
+    kept.settings(ON);
+    kept.ring.locked.store(false, Ordering::SeqCst);
+    let file = kept.dirs.approvals_file();
+    std::fs::write(&file, "{}").unwrap();
+    not_approved(&mut kept, Some(Unapproved::Invalid));
+    std::fs::remove_file(&file).unwrap();
+    not_approved(&mut kept, Some(Unapproved::Missing));
+
+    // What no file and no keyring here can be made to say.
+    let loaded = |record, why, seen| Loaded {
+        record,
+        why,
+        seen,
+        base: Record::empty(),
+    };
+    let on = Record {
+        server: true,
+        ..Record::empty()
+    };
+    use crate::approvals::Why as Unread;
+    for (loaded, expected) in [
+        // The switch was not approved.
+        (
+            loaded(Some(Record::empty()), None, None),
+            Some(Unapproved::Switch),
+        ),
+        (loaded(Some(on), None, None), None),
+        // Put aside by the look, or the disk did not let it be read.
+        (loaded(None, None, None), None),
+        (loaded(None, Some(Unread::Unreadable), None), None),
+    ] {
+        assert_eq!(Unapproved::of(&loaded), expected, "{loaded:?}");
+    }
+}

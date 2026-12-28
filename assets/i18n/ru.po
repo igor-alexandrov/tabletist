@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-26 15:43-0500\n"
+"POT-Creation-Date: 2026-12-27 23:27-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3372,6 +3372,27 @@ msgstr ""
 "перестанет обслуживать программы."
 
 #: src/app/beside.rs
+msgid "Nothing serves programs now"
+msgstr "Сейчас программы никто не обслуживает"
+
+#: src/app/beside.rs
+msgid ""
+"Nothing serves programs until the keyring answers. Unlock it, or close and "
+"open Tabletist, which can ask you for access to it"
+msgstr ""
+"Программы никто не обслуживает, пока не ответит связка ключей. Разблокируйте "
+"её или закройте и снова откройте Tabletist: он сможет запросить к ней доступ"
+
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
+#: src/ui/settings/cli_test.rs
+msgid "Programmatic access is off"
+msgstr "Программный доступ выключен"
+
+#: src/app/beside.rs
+msgid "Programs are served while this window is open"
+msgstr "Программы обслуживаются, пока открыто это окно"
+
+#: src/app/beside.rs
 msgid "The background service could not open a window."
 msgstr "Фоновая служба не смогла открыть окно."
 
@@ -3379,6 +3400,16 @@ msgstr "Фоновая служба не смогла открыть окно."
 #, rust-format
 msgid "The background service did not start: {why}"
 msgstr "Фоновая служба не запустилась: {why}"
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}"
+msgstr "Фоновая служба не запустилась: {why}. {outcome}"
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}."
+msgstr "Фоновая служба не запустилась: {why}. {outcome}."
 
 #: src/app/beside.rs
 msgid ""
@@ -3406,12 +3437,35 @@ msgid ""
 msgstr "Фоновая служба запущена там, где нет экрана, и не может открыть окно."
 
 #: src/app/beside.rs
+#, rust-format
+msgid "This window could not serve programs: {why}"
+msgstr "Это окно не смогло обслуживать программы: {why}"
+
+#: src/app/beside.rs
+msgid ""
+"This window does not serve programs: another Tabletist holds programmatic "
+"access. Close it, or turn off its programmatic access, then press Serve from "
+"this window"
+msgstr ""
+"Это окно не обслуживает программы: программный доступ занят другим "
+"Tabletist. Закройте его или выключите в нём программный доступ, затем "
+"нажмите «Обслуживать из этого окна»"
+
+#: src/app/beside.rs
+msgid "This window is starting to serve programs"
+msgstr "Это окно начинает обслуживать программы"
+
+#: src/app/beside.rs
 msgid ""
 "This window lost its link to the background service, which still runs. Open "
 "an attached window to follow it."
 msgstr ""
 "Это окно потеряло связь с фоновой службой, которая ещё работает. Откройте "
 "подключённое окно, чтобы следить за ней."
+
+#: src/app/beside.rs
+msgid "What you approved is being checked before programs are served"
+msgstr "Перед обслуживанием программ проверяется то, что вы одобрили"
 
 #: src/app/commands.rs
 #, rust-format
@@ -4293,7 +4347,7 @@ msgstr "Агенты: {level}"
 msgid "agents tab"
 msgstr "вкладка агентов"
 
-#: src/ui/agent_access.rs src/ui/settings/mod.rs src/ui/settings/terminal.rs
+#: src/ui/agent_access.rs src/ui/settings/mod.rs
 msgid "off"
 msgstr "выкл."
 
@@ -4529,10 +4583,6 @@ msgstr "Открыть в редакторе SQL"
 #: src/ui/agents.rs
 msgid "Params"
 msgstr "Параметры"
-
-#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
-msgid "Programmatic access is off"
-msgstr "Программный доступ выключен"
 
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
@@ -13548,6 +13598,11 @@ msgid "No agents connected"
 msgstr "Нет подключённых агентов"
 
 #: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Not running"
+msgstr "Не работает"
+
+#: src/ui/settings/agents.rs
 msgid "Nothing can connect"
 msgstr "Подключиться нельзя"
 
@@ -13578,9 +13633,22 @@ msgstr "Работает"
 msgid "Set for each connection, in Connections"
 msgstr "Задаётся для каждого подключения в «Подключениях»"
 
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+msgid "Starting"
+msgstr "Запускается"
+
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Test command line"
 msgstr "Проверить командную строку"
+
+#: src/ui/settings/agents.rs
+msgid "The service does not say"
+msgstr "Служба не сообщает"
+
+#: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Unknown"
+msgstr "Неизвестно"
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "this computer only"
@@ -13756,10 +13824,6 @@ msgid "Nothing is served until it can be"
 msgstr "Пока это невозможно, программы не обслуживаются"
 
 #: src/ui/settings/background.rs
-msgid "Nothing serves programs now"
-msgstr "Сейчас программы никто не обслуживает"
-
-#: src/ui/settings/background.rs
 msgid "Open attached window"
 msgstr "Открыть подключённое окно"
 
@@ -13770,10 +13834,6 @@ msgstr "Приостановлена"
 #: src/ui/settings/background.rs
 msgid "Programs are served also with every window closed"
 msgstr "Программы обслуживаются и тогда, когда все окна закрыты"
-
-#: src/ui/settings/background.rs
-msgid "Programs are served while this window is open"
-msgstr "Программы обслуживаются, пока открыто это окно"
 
 #: src/ui/settings/background.rs
 msgid "Serve from this window"
@@ -13790,10 +13850,6 @@ msgstr ""
 #: src/ui/settings/background.rs
 msgid "Start service"
 msgstr "Запустить службу"
-
-#: src/ui/settings/background.rs
-msgid "Starting"
-msgstr "Запускается"
 
 #: src/ui/settings/background.rs
 msgid "Stop service"
@@ -15229,6 +15285,10 @@ msgid "default;"
 msgstr "по умолчанию;"
 
 #: src/ui/settings/terminal.rs
+msgid "does not serve programs"
+msgstr "не обслуживает программы"
+
+#: src/ui/settings/terminal.rs
 msgid "encrypted, as long as the call"
 msgstr "зашифрованы, пока хранится вызов"
 
@@ -15304,10 +15364,6 @@ msgstr "нет агентов"
 msgid "no ddl, no multiple statements, no copy, no secrets sent"
 msgstr ""
 "без ddl, без нескольких запросов сразу, без copy, секреты не отправляются"
-
-#: src/ui/settings/terminal.rs
-msgid "nothing can connect"
-msgstr "подключиться нельзя"
 
 #: src/ui/settings/terminal.rs
 msgid "now: dark, from the system"

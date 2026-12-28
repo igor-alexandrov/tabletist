@@ -143,7 +143,7 @@ fn unattached(
                 &gettext(locale, "Background service: {state}. {detail}."),
                 &[
                     ("{state}", &said.state.say(locale)),
-                    ("{detail}", &said.detail.say(locale)),
+                    ("{detail}", &said.detail),
                 ],
             );
             ui.horizontal_wrapped(|ui| {

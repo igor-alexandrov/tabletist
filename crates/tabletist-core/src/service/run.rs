@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::desktops::{Desktops, LoggedAt, Said};
-use super::policy::{Look, Policy, Reader};
+use super::policy::{Look, Policy, Reader, Unapproved};
 use crate::approvals::lowering::Lowering;
 use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
 use crate::backend::{AppGateway, CallSeal};
@@ -58,8 +58,8 @@ pub(super) enum Ended {
     Interrupted,
     /// Somebody else owns the directory.
     Owned,
-    /// Nothing may be served.
-    Refused(Why),
+    /// Nothing may be served; and more of why, where the look knew it.
+    Refused(Why, Option<Unapproved>),
     /// It could not start: why, in words for the person.
     Failed(String),
 }
@@ -216,9 +216,12 @@ impl Service {
         match &look {
             Some(Look { policy: Ok(_), .. }) => {}
             Some(Look {
-                policy: Err(why), ..
-            }) => return Err(Ended::Refused(*why)),
-            None => return Err(Ended::Refused(Why::ApprovalsUnverified)),
+                policy: Err(why),
+                unapproved,
+                ..
+            }) => return Err(Ended::Refused(*why, *unapproved)),
+            // It took too long, on the keyring or on the disk.
+            None => return Err(Ended::Refused(Why::ApprovalsUnverified, None)),
         }
         // The first look finds every file new, and nobody is there to hear.
         service.files_changed.store(false, Ordering::SeqCst);
@@ -237,7 +240,7 @@ impl Service {
         service.desktops.hub.status(service.status());
         match &service.serving {
             Ok(_) => Ok((service, heard)),
-            Err(why) => Err(Ended::Refused(*why)),
+            Err(why) => Err(Ended::Refused(*why, None)),
         }
     }
 

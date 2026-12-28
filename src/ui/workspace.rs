@@ -405,18 +405,27 @@ fn agents_asked(app: &App, tab: ConnTabId) -> Option<super::agents::Asked> {
 }
 
 /// What the Agents tab says of who serves programs: nothing where this
-/// window does, or is attached to a service that serves.
+/// window does, or starts to as it always has, or is attached to a service
+/// that serves.
 fn beside(app: &App) -> Option<super::settings::background::Said> {
+    use crate::app::Own;
     use crate::supervision::{State, Supervision};
-    match &app.supervision {
+    let now = app.serving_now();
+    let told = match now.own {
+        Own::Off | Own::Listening => false,
+        Own::Stopped | Own::Starting => now.why.is_some(),
+        Own::Checking | Own::Waiting | Own::Failed(_) => true,
+    };
+    match now.supervision {
+        Supervision::Embedded if told || now.asked.is_some() => {}
         Supervision::Embedded => return None,
         Supervision::Attached(status) if status.state == State::Serving => return None,
         Supervision::Attached(_) | Supervision::Beside(_) | Supervision::Gone => {}
     }
     Some(super::settings::background::said(
-        &app.supervision,
-        app.service_asked,
-        app.agents_on(),
+        now,
+        app.locale,
+        &str::to_owned,
     ))
 }
 
