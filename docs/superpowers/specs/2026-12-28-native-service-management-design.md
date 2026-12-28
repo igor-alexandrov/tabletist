@@ -353,9 +353,11 @@ the table. It is the same object in both. In `service status`:
   "version": null,
   "service": null,
   "startup": {
+    "provider": "systemd_user",
     "definition": "current",
     "registration": "on",
     "program": "ok",
+    "unsuitable": null,
     "path": "/usr/bin/tabletist",
     "next_login": "starts",
     "reasons": [],
@@ -364,6 +366,11 @@ the table. It is the same object in both. In `service status`:
 }
 ```
 
+- **`provider`** is what starts it on this system: `systemd_user`,
+  `launch_agent` or `task_scheduler`, said also where it does not answer.
+  `unsuitable` is why a `program` is that.
+- **A refusal** of the four commands on login start has `startup` beside its
+  `error`: the entry as it was left.
 - **Additive.** `schema_version` stays 1. Every key there is today keeps its
   name, place and meaning, and so do the exit codes.
 - **Independent.** Who serves is found first, and login start is inspected
@@ -644,7 +651,9 @@ approval, a withdrawal, the access switch or who serves has changed.
   the service's status, as `policy.rs` has it: a paused service's reason is
   looked for by a check of whoever asks, and called that.
 - **`service start`** and `serve` keep their code, `approvals_unverified`, and
-  their exit code. The words of a refusal name the button and where it is, and
+  their exit code. In JSON `readiness` stands beside the `error`, with the
+  verdict, the reason and the detail the service itself found; so it does for
+  a restart that could not start another. The words of a refusal name the button and where it is, and
   no longer say only to open Tabletist.
 - **`service enable`** turns login start on whatever the verdict. It has the
   check made afterwards, by this program and never by running the entry's

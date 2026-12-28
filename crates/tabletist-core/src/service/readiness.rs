@@ -52,7 +52,71 @@ pub enum Detail {
     SwitchNotApproved,
 }
 
+impl Readiness {
+    /// What it means, and what the person can do.
+    pub fn said(self) -> &'static str {
+        match self {
+            Self::Verified => "it could verify what you approved",
+            Self::Refused {
+                detail: Some(detail),
+                ..
+            } => detail.said(),
+            Self::Refused { why, detail: None } => why.said(),
+            Self::Unknown => "whether it could verify what you approved could not be told",
+        }
+    }
+}
+
 impl Detail {
+    /// What was seen, and what can help: never why, which is not known.
+    fn said(self) -> &'static str {
+        match self {
+            Self::KeyringInteractionNotAllowed if cfg!(target_os = "macos") => {
+                "The system keyring did not give what you approved without asking you, so it could \
+                 not be checked. It may be locked, or not let Tabletist read this whenever it \
+                 needs to. In Tabletist, Settings › Agents, Authorize Keychain access… has the \
+                 system ask you. Then try again."
+            }
+            Self::KeyringInteractionNotAllowed if cfg!(target_os = "linux") => {
+                "The system keyring did not give what you approved without asking you, so it could \
+                 not be checked. It may be locked. Unlock it, as with Unlock keyring… in \
+                 Tabletist, Settings › Agents. Then try again."
+            }
+            Self::KeyringInteractionNotAllowed => {
+                "The system keyring did not give what you approved without asking you, so it could \
+                 not be checked. Open Tabletist and review access. Then try again."
+            }
+            Self::KeyringUnavailable => {
+                "The system keyring could not be read: it is locked, or there is none. Unlock or \
+                 start it, then try again."
+            }
+            Self::KeyringNoAnswer => {
+                "The system keyring did not answer in time. See that it runs and is unlocked, then \
+                 try again."
+            }
+            Self::ApprovalMissing => {
+                "There is no saved approval of programmatic access: it was never approved, or \
+                 part of it is gone. Open Tabletist and review access."
+            }
+            Self::ApprovalInvalid => {
+                "The saved approval of programmatic access does not match the system keyring, or \
+                 could not be read. Open Tabletist and review access."
+            }
+            Self::SwitchNotApproved => {
+                "Programmatic access is on in the settings, and its switch was not approved. \
+                 Open Tabletist and review access."
+            }
+        }
+    }
+
+    /// Whether the keyring gave nothing, which can pass by itself.
+    pub(super) fn of_keyring(self) -> bool {
+        matches!(
+            self,
+            Self::KeyringInteractionNotAllowed | Self::KeyringUnavailable | Self::KeyringNoAnswer
+        )
+    }
+
     pub(super) fn of(error: &SecretError) -> Self {
         match error {
             SecretError::InteractionNotAllowed => Self::KeyringInteractionNotAllowed,

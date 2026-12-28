@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+use super::readiness::Readiness;
 use super::{Found, find};
 use crate::control::{self, Ask, Busy, Code, State, Status, Told, Untold};
 use crate::ownership;
@@ -44,8 +45,15 @@ const MAX_LINE: usize = 4 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "said", rename_all = "snake_case")]
 pub(super) enum Said {
-    Ready { instance: String },
-    NotReady { code: String, message: String },
+    Ready {
+        instance: String,
+    },
+    NotReady {
+        code: String,
+        message: String,
+        /// What the service found of the approvals, where that refused it.
+        readiness: Option<Readiness>,
+    },
 }
 
 /// What a start came to.
@@ -59,6 +67,7 @@ pub(super) enum Started {
     NotReady {
         code: String,
         message: String,
+        readiness: Option<Readiness>,
     },
     TimedOut,
 }
@@ -209,8 +218,16 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                 match said {
                     // Another start was first: it is found the next time.
                     Ok(Some(Said::NotReady { code, .. })) if code == super::commands::OWNED => {}
-                    Ok(Some(Said::NotReady { code, message })) => {
-                        return Ok(Started::NotReady { code, message });
+                    Ok(Some(Said::NotReady {
+                        code,
+                        message,
+                        readiness,
+                    })) => {
+                        return Ok(Started::NotReady {
+                            code,
+                            message,
+                            readiness,
+                        });
                     }
                     Ok(Some(Said::Ready { instance })) => {
                         if let Ok(Told::Status(status)) = control::ask(dir, Ask::Status {}).await
@@ -225,6 +242,7 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                             code: "not_proven".into(),
                             message: "The service said it was ready, and could not be asked."
                                 .into(),
+                            readiness: None,
                         });
                     }
                     Ok(None) => {
@@ -232,6 +250,7 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                         return Ok(Started::NotReady {
                             code: "internal".into(),
                             message: "The service ended before it was ready.".into(),
+                            readiness: None,
                         });
                     }
                     Err(_) => {
@@ -354,6 +373,7 @@ pub enum Restarted {
     NotStarted {
         code: String,
         message: String,
+        readiness: Option<Readiness>,
     },
 }
 
@@ -384,10 +404,20 @@ pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restart
     Ok(match start(dir).await? {
         Started::Anew(status) => Restarted::Anew { status, left },
         Started::AlreadyRunning(_) => Restarted::Replaced,
+        Started::NotReady {
+            code,
+            message,
+            readiness,
+        } => Restarted::NotStarted {
+            code,
+            message,
+            readiness,
+        },
         other => match super::commands::began(other) {
             Err(why) => Restarted::NotStarted {
                 code: why.code,
                 message: why.message,
+                readiness: None,
             },
             Ok((_, status)) => Restarted::Anew { status, left },
         },

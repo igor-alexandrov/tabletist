@@ -297,7 +297,8 @@ pub enum Sub {
         endpoint: Option<PathBuf>,
     },
     /// Start, look at or stop the background service, which serves the
-    /// connections you opened to programs with no window.
+    /// connections you opened to programs with no window, or have it start
+    /// at login.
     #[command(after_help = help::SERVICE_AFTER)]
     Service {
         #[command(subcommand)]
@@ -332,41 +333,54 @@ pub enum Sub {
 #[derive(Debug, Subcommand)]
 pub enum ServiceSub {
     /// Start the background service, and wait until it serves. Nothing where it runs already.
-    Start {
-        /// How to write the answer. Default: table on a terminal, json otherwise.
-        #[arg(long, value_enum)]
-        format: Option<ReportFormat>,
-        /// The folder of the app's socket and key, for tests.
-        #[arg(long, hide = true)]
-        endpoint: Option<PathBuf>,
-    },
+    Start(Served),
     /// Say who serves programs: the background service, an open Tabletist, or nothing.
-    Status {
-        /// How to write the answer. Default: table on a terminal, json otherwise.
-        #[arg(long, value_enum)]
-        format: Option<ReportFormat>,
-        /// The folder of the app's socket and key, for tests.
-        #[arg(long, hide = true)]
-        endpoint: Option<PathBuf>,
-    },
+    Status(Served),
     /// Stop the background service, never an open Tabletist. Nothing where none runs.
-    Stop {
-        /// How to write the answer. Default: table on a terminal, json otherwise.
-        #[arg(long, value_enum)]
-        format: Option<ReportFormat>,
-        /// The folder of the app's socket and key, for tests.
-        #[arg(long, hide = true)]
-        endpoint: Option<PathBuf>,
-    },
+    Stop(Served),
+    /// Stop the background service and start it again. Refused while a program's call is running or a proposed change waits for approval.
+    Restart(Served),
+    /// At login: prepare the system's entry that starts the service, turned off. Installs no program and starts nothing.
+    Install(AtLogin),
+    /// At login: have the system start the service from now on, preparing or repairing its entry. Starts nothing now.
+    Enable(AtLogin),
+    /// At login: no longer start the service. One that runs goes on, and the entry stays, turned off.
+    Disable(AtLogin),
+    /// At login: turn it off and remove the system's entry. One that runs goes on, and no program is removed.
+    Uninstall(AtLogin),
+}
+
+/// What a command to the service itself takes. Shared, and not written out in
+/// each: a debug build would hold every flag of all of them on the main
+/// thread's stack at once, which Windows makes small.
+#[derive(Debug, Clone, Args)]
+pub struct Served {
+    /// How to write the answer. Default: table on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    pub format: Option<ReportFormat>,
+    /// The folder of the app's socket and key, for tests.
+    #[arg(long, hide = true)]
+    pub endpoint: Option<PathBuf>,
+}
+
+/// What a command on start at login takes.
+#[derive(Debug, Clone, Args)]
+pub struct AtLogin {
+    /// How to write the answer. Default: table on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    pub format: Option<ReportFormat>,
 }
 
 impl ServiceSub {
     /// Its `--format` and its `--endpoint`.
     pub fn given(&self) -> (Option<ReportFormat>, Option<&std::path::Path>) {
         match self {
-            Self::Start { format, endpoint }
-            | Self::Status { format, endpoint }
-            | Self::Stop { format, endpoint } => (*format, endpoint.as_deref()),
+            Self::Start(of) | Self::Status(of) | Self::Stop(of) | Self::Restart(of) => {
+                (of.format, of.endpoint.as_deref())
+            }
+            Self::Install(of) | Self::Enable(of) | Self::Disable(of) | Self::Uninstall(of) => {
+                (of.format, None)
+            }
         }
     }
 }

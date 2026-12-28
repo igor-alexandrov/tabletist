@@ -29,3 +29,4 @@ mod replays;
 mod restart;
 #[cfg(target_os = "linux")]
 mod servers;
+mod startup;

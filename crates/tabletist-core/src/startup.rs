@@ -14,6 +14,7 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 pub mod linux;
 // Its tests are over folders, so they run on Linux as well.
+pub mod login;
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 pub mod macos;
 #[cfg(any(target_os = "macos", test))]
@@ -47,6 +48,15 @@ pub trait Provider {
     /// What cannot be read is unknown.
     fn inspect(&self, program: Option<&Path>) -> State;
 
+    /// Where the entry is, for the person to find one that is not ours.
+    fn place(&self) -> String;
+
+    /// Whether what starts at login starts at boot as well, with nobody
+    /// there (systemd's lingering).
+    fn lingers(&self) -> bool {
+        false
+    }
+
     /// Takes one step, whole or not at all, and only on an entry that is
     /// still ours. Turning off what is off is no failure. Why it could not,
     /// for the person.
@@ -73,7 +83,7 @@ pub struct Applied {
 /// shown as `shown`; with none it is the one found now. The lock is in the
 /// folder `state`. Blocks, so it runs off the interface's thread.
 pub fn apply(
-    provider: &impl Provider,
+    provider: &(impl Provider + ?Sized),
     state: &Path,
     command: Command,
     program: Result<&Path, Unsuitable>,

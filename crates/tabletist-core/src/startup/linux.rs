@@ -40,6 +40,9 @@ const SYSTEM_UNITS: [&str; 6] = [
     "/usr/lib/systemd/user",
 ];
 
+/// Where logind marks them, by the account's name.
+const LINGER: &str = "/var/lib/systemd/linger";
+
 /// Runs `systemctl --user` with these words.
 pub trait Manager {
     fn run(&self, words: &[&str]) -> Result<Ran, Problem>;
@@ -123,6 +126,8 @@ pub struct Linux<M> {
     user: u32,
     /// None where this system has no systemd for the user.
     manager: Option<M>,
+    /// logind's mark for an account whose manager runs from boot.
+    linger: Option<PathBuf>,
 }
 
 impl Linux<Systemctl> {
@@ -144,12 +149,13 @@ impl Linux<Systemctl> {
             .map(|home| home.join(".local/share/systemd/user"));
         let others = SYSTEM_UNITS.iter().map(PathBuf::from);
         let others = others.chain(runtime).chain(share).collect();
-        Self::new(
-            folders,
-            others,
-            rustix::process::geteuid().as_raw(),
-            manager,
-        )
+        let user = nix::unistd::geteuid();
+        let account = nix::unistd::User::from_uid(user).ok().flatten();
+        let linger = account.map(|account| Path::new(LINGER).join(account.name));
+        Self {
+            linger,
+            ..Self::new(folders, others, user.as_raw(), manager)
+        }
     }
 }
 
@@ -163,6 +169,7 @@ impl<M: Manager> Linux<M> {
             others,
             user,
             manager,
+            linger: None,
         }
     }
 
@@ -317,6 +324,14 @@ impl<M: Manager> Linux<M> {
 }
 
 impl<M: Manager> Provider for Linux<M> {
+    fn place(&self) -> String {
+        self.unit.display().to_string()
+    }
+
+    fn lingers(&self) -> bool {
+        self.linger.as_ref().is_some_and(|mark| mark.exists())
+    }
+
     fn inspect(&self, program: Option<&Path>) -> State {
         let (Ok(entry), Ok(link), Ok(also)) = (self.entry(), self.linked(), self.also()) else {
             return State::unknown(Problem::Unreadable);

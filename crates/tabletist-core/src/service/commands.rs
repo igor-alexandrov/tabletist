@@ -10,12 +10,15 @@ use std::process::ExitCode;
 use serde_json::{Value as Json, json};
 use tabletist_cli::commands::{ServiceSub, Sub};
 
-use super::launch::{self, Counts, Said, Started, Starter, Stopped};
-use super::policy::Unapproved;
+use super::launch::{self, Counts, Restarted, Said, Started, Starter, Stopped};
+use super::readiness::Readiness;
 use super::run::{Ended, Setup, run};
-use super::{Asked, Found, Owned, find};
+use super::{Asked, Found, Owned, find, readiness};
 use crate::cli::{Failed, Format, exit, failed};
-use crate::control::{ReviewCode, State, Status, Why};
+use crate::control::{Busy, ReviewCode, State, Status, Why};
+use crate::paths::AppDirs;
+use crate::startup::login::{Login, Startup, inspected};
+use crate::startup::{self, Problem};
 
 /// The version of the answers' shape: a key taken away or changed in
 /// meaning is a new one.
@@ -26,8 +29,10 @@ const SCHEMA_VERSION: u32 = 1;
 pub(super) const OWNED: &str = "owned";
 
 /// Runs `sub`, one of the service's commands, with `setup`'s directories
-/// and keyring. `--endpoint` is another directory, for tests.
-pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
+/// and keyring, and start at login as `login` has it for those directories.
+/// `--endpoint` is another directory, for tests: the system is not asked
+/// anything then.
+pub fn main(sub: Sub, setup: impl FnOnce() -> Setup, login: fn(&AppDirs) -> Login) -> ExitCode {
     let format = tabletist_cli::dispatch::format_of(&sub);
     match sub {
         // Before a folder is made or a terminal left: it changes nothing.
@@ -65,15 +70,30 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
             serve(format, starter.as_ref(), at_login, with(setup(), endpoint))
         }
         Sub::Service { command } => {
-            let dir = |endpoint: Option<PathBuf>| match endpoint {
-                Some(dir) => dir,
-                None => setup().endpoint,
-            };
-            match command {
-                ServiceSub::Start { endpoint, .. } => start_command(format, &dir(endpoint)),
-                ServiceSub::Status { endpoint, .. } => status(format, &dir(endpoint)),
-                ServiceSub::Stop { endpoint, .. } => stop_command(format, &dir(endpoint)),
+            fn dir(endpoint: Option<PathBuf>, setup: impl FnOnce() -> Setup) -> PathBuf {
+                endpoint.unwrap_or_else(|| setup().endpoint)
             }
+            let entry = match command {
+                ServiceSub::Start(of) => return start_command(format, &dir(of.endpoint, setup)),
+                ServiceSub::Status(of) => {
+                    if let Some(dir) = of.endpoint {
+                        let nothing = async { Startup::unknown(Problem::NotAsked) };
+                        return status(format, &dir, nothing);
+                    }
+                    let Setup { dirs, endpoint, .. } = setup();
+                    let startup = async { inspected(move || login(&dirs)).await.startup };
+                    return status(format, &endpoint, startup);
+                }
+                ServiceSub::Stop(of) => return stop_command(format, &dir(of.endpoint, setup)),
+                ServiceSub::Restart(of) => {
+                    return restart_command(format, &dir(of.endpoint, setup));
+                }
+                ServiceSub::Install(_) => startup::Command::Install,
+                ServiceSub::Enable(_) => startup::Command::Enable,
+                ServiceSub::Disable(_) => startup::Command::Disable,
+                ServiceSub::Uninstall(_) => startup::Command::Uninstall,
+            };
+            at_login(format, entry, &setup(), login)
         }
         _ => failed(
             format,
@@ -111,14 +131,34 @@ fn on_runtime<T>(format: Format, work: impl Future<Output = T>) -> Result<T, Exi
 /// Says why the service does not run: to the start that launched it, on its
 /// pipe, or on stderr.
 fn not_ready(format: Format, starter: Option<&Starter>, code: &str, message: &str) -> ExitCode {
+    refused(format, starter, code, message, None)
+}
+
+/// [`not_ready`], with what was found of the approvals where that is why.
+fn refused(
+    format: Format,
+    starter: Option<&Starter>,
+    code: &str,
+    message: &str,
+    readiness: Option<Readiness>,
+) -> ExitCode {
     if let Some(starter) = starter {
         starter.tell(&Said::NotReady {
             code: code.to_owned(),
             message: message.to_owned(),
+            readiness,
         });
         return ExitCode::from(crate::cli::exit_code(code));
     }
-    failed(format, &Failed::new(code, message))
+    failed(format, &found(Failed::new(code, message), readiness))
+}
+
+/// `failed`, with `readiness` beside it.
+fn found(failed: Failed, readiness: Option<Readiness>) -> Failed {
+    match readiness {
+        Some(readiness) => failed.with("readiness", json!(readiness)),
+        None => failed,
+    }
 }
 
 /// Writes `text` on stdout. Whoever read it may be gone, which is no
@@ -199,9 +239,10 @@ fn serve(format: Format, starter: Option<&Starter>, at_login: bool, setup: Setup
             }
             Err(_) => not_ready(format, starter, "inaccessible", INACCESSIBLE),
         },
-        Ended::Refused(why, unapproved) => {
-            let said = unapproved.map_or(why.said(), Unapproved::said);
-            not_ready(format, starter, why.code(), said)
+        Ended::Refused(why, detail) => {
+            let readiness = Readiness::Refused { why, detail };
+            let words = readiness.said();
+            refused(format, starter, why.code(), words, Some(readiness))
         }
         Ended::Failed(why) => {
             let message = format!("The service could not start: {why}.");
@@ -333,7 +374,11 @@ pub(super) fn began(started: Started) -> Result<(&'static str, Box<Status>), Fai
         Started::Anew(status) => Ok(("started", status)),
         Started::AlreadyRunning(status) => Ok(("already_running", status)),
         Started::Conflict(found) => Err(in_the_way(&found)),
-        Started::NotReady { code, message } => Err(Failed::new(&code, message)),
+        Started::NotReady {
+            code,
+            message,
+            readiness,
+        } => Err(found(Failed::new(&code, message), readiness)),
         Started::TimedOut => Err(Failed::new(
             "start_timeout",
             "The service was not ready in 15 seconds, and what was started is ended. \
@@ -352,13 +397,7 @@ fn start_command(format: Format, dir: &Path) -> ExitCode {
         Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
     };
-    if no_display() {
-        let _ = writeln!(
-            std::io::stderr(),
-            "tabletist: there is no display here, so this service cannot open a window to \
-             review proposed changes. Start it from the desktop session for that."
-        );
-    }
+    say_no_display();
     let mut text = match result {
         "started" => "The background service is started.",
         _ => "The background service is running already.",
@@ -374,21 +413,44 @@ fn start_command(format: Format, dir: &Path) -> ExitCode {
     )
 }
 
+/// Beside the answer of a command that started a service where it matters.
+fn say_no_display() {
+    if no_display() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "tabletist: there is no display here, so this service cannot open a window to \
+             review proposed changes. Start it from the desktop session for that."
+        );
+    }
+}
+
 /// Whether this session has no display to open a window on (Linux).
 pub(super) fn no_display() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     cfg!(target_os = "linux") && !set("WAYLAND_DISPLAY") && !set("DISPLAY")
 }
 
-/// `tabletist service status`.
-fn status(format: Format, dir: &Path) -> ExitCode {
-    let owned = match on_runtime(format, find(dir)) {
-        Ok(Ok(found)) => Owned::from(found),
+/// `tabletist service status`. Who serves is found first, and whatever
+/// `startup` comes to changes neither that nor the exit code.
+fn status(format: Format, dir: &Path, startup: impl Future<Output = Startup>) -> ExitCode {
+    let looked = on_runtime(format, async {
+        let found = find(dir).await?;
+        Ok((Owned::from(found), startup.await))
+    });
+    let (owned, startup) = match looked {
+        Ok(Ok(looked)) => looked,
         Ok(Err(error)) => return failed(format, &untold(&error)),
         Err(code) => return code,
     };
-    let text = text_of(&owned);
-    said(format, json!(owned), &text)
+    let text = [vec![text_of(&owned)], startup.lines()].concat().join("\n");
+    said(format, status_body(&owned, &startup), &text)
+}
+
+/// The keys there always were, and `startup` beside them.
+fn status_body(owned: &Owned, startup: &Startup) -> Json {
+    let mut body = json!(owned);
+    body["startup"] = json!(startup);
+    body
 }
 
 /// The owner, in lines for a person.
@@ -418,6 +480,9 @@ fn text_of(owned: &Owned) -> String {
         },
     };
     lines.push(format!("serving         {doing}"));
+    if service.why == Some(Why::ApprovalsUnverified) {
+        lines.push("more            `tabletist doctor` looks for the reason".to_owned());
+    }
     lines.push(format!("sessions        {}", service.sessions));
     lines.push(format!("calls           {}", service.calls));
     lines.push(format!("proposals       {}", service.proposals_pending));
@@ -502,6 +567,178 @@ fn stop_command(format: Format, dir: &Path) -> ExitCode {
         Ok((body, text)) => said(format, body, &text),
         Err(why) => failed(format, &why),
     }
+}
+
+/// How a restart went, as JSON and in words.
+fn renewed(restarted: Restarted) -> Result<(Json, String), Failed> {
+    let refused = |code, message: &str| Err(Failed::new(code, message));
+    match restarted {
+        Restarted::Anew { status, left } => {
+            let mut text = "The background service is started again.".to_owned();
+            if left.desktops > 0 {
+                text = format!(
+                    "{text} Windows that were attached to the old one, and stay open beside this \
+                     one: {}.",
+                    left.desktops
+                );
+            }
+            if let Some(why) = status.why {
+                text = format!("{text} It is paused: {}", why.said());
+            }
+            let body = json!({
+                "result": "restarted",
+                "service": status,
+                "sessions": left.sessions,
+                "desktops": left.desktops,
+            });
+            Ok((body, text))
+        }
+        Restarted::NotRunning => refused(
+            "not_running",
+            "The background service is not running. `tabletist service start` starts it.",
+        ),
+        Restarted::Busy(busy) => Err(Failed::new("service_busy", at_work(busy))),
+        Restarted::TooOld { version } => Err(Failed::new(
+            "app_too_old",
+            format!(
+                "The background service that runs is of version {version}, which cannot say \
+                 whether programs have work in it. It was left running. Run `tabletist service \
+                 stop` and then `tabletist service start`: the stop discards the proposals nobody \
+                 has approved."
+            ),
+        )),
+        Restarted::Conflict(found) => Err(in_the_way(&found)),
+        Restarted::NotAnswered => refused(
+            "no_answer",
+            "The service did not answer, and may have stopped since. No other was started. \
+             `tabletist service status` says how it is.",
+        ),
+        Restarted::EndedElsewhere => refused(
+            "service_stopping",
+            "Something else was stopping the service already. No other was started. `tabletist \
+             service status` says how it is.",
+        ),
+        Restarted::Replaced => refused(
+            "replaced",
+            "Another run of the service took its place meanwhile. That one was left running.",
+        ),
+        Restarted::StillEnding => refused(
+            "stop_timeout",
+            "The service stops, and still holds its folder after 15 seconds. No other was \
+             started, and nothing was ended by force. Run `tabletist service start` once \
+             `tabletist service status` says that nothing serves programs.",
+        ),
+        Restarted::NotStarted {
+            code,
+            message,
+            readiness,
+        } => {
+            let message =
+                format!("{message} The old service had stopped by then, so none runs now.");
+            Err(found(Failed::new(&code, message), readiness))
+        }
+    }
+}
+
+/// What holds a restart up, and what the person can do.
+fn at_work(busy: Busy) -> String {
+    let mut parts = vec!["The service was left running.".to_owned()];
+    if busy.calls > 0 {
+        parts.push(format!(
+            "Calls of programs that run: {}. Try again once they end.",
+            busy.calls
+        ));
+    }
+    if busy.pending > 0 {
+        parts.push(format!(
+            "Proposed changes that nobody has answered: {}. Approve or reject them in Tabletist \
+             first: a restart would lose them.",
+            busy.pending
+        ));
+    }
+    if busy.executing > 0 {
+        parts.push(format!(
+            "Approved writes under way: {}. Try again once they end.",
+            busy.executing
+        ));
+    }
+    if busy.withdrawal_unsaved {
+        parts.push(
+            "Access was taken away and that could not be saved yet: a new service would not know. \
+             Unlock the keyring, and check that Tabletist's folder can be written."
+                .to_owned(),
+        );
+    }
+    parts.join(" ")
+}
+
+/// `tabletist service restart`.
+fn restart_command(format: Format, dir: &Path) -> ExitCode {
+    let restarted = match on_runtime(format, launch::restart(dir, None)) {
+        Ok(Ok(restarted)) => restarted,
+        Ok(Err(error)) => return failed(format, &untold(&error)),
+        Err(code) => return code,
+    };
+    match renewed(restarted) {
+        Ok((body, text)) => {
+            say_no_display();
+            said(format, body, &text)
+        }
+        Err(why) => failed(format, &why),
+    }
+}
+
+/// `tabletist service install`, `enable`, `disable` and `uninstall`. None of
+/// them asks a service anything, and only a person's command comes here: no
+/// program has a request for it.
+fn at_login(
+    format: Format,
+    command: startup::Command,
+    setup: &Setup,
+    login: fn(&AppDirs) -> Login,
+) -> ExitCode {
+    let done = match login(&setup.dirs).does(command, None) {
+        Ok(done) => done,
+        Err(why) => {
+            let why = Failed::new(why.code, why.message).with("startup", json!(why.now.startup));
+            return failed(format, &why);
+        }
+    };
+    let first = match (done.result, done.entry) {
+        ("installed", "repaired") => {
+            "The entry for start at login is this Tabletist's now, turned off."
+        }
+        ("installed", _) => "Start at login is prepared, and turned off.",
+        ("enabled", "prepared") => "Start at login is prepared and turned on.",
+        ("enabled", "repaired") => {
+            "The entry for start at login is this Tabletist's now, turned on."
+        }
+        ("enabled", _) => "Start at login is turned on.",
+        ("disabled", _) => "Start at login is turned off. A service that runs goes on.",
+        ("uninstalled", _) => {
+            "Start at login is turned off and removed. A service that runs goes on."
+        }
+        _ => "Nothing had to be changed.",
+    };
+    let mut lines = vec![first.to_owned()];
+    lines.extend(done.now.startup.lines());
+    let mut body = json!({
+        "result": done.result,
+        "entry": done.entry,
+        "startup": done.now.startup,
+    });
+    // It is on by then, and stays so, whatever this finds. It is this
+    // program that looks, whose path the entry names: nothing is run by a
+    // path that was read.
+    if command == startup::Command::Enable {
+        let checked = match on_runtime(format, readiness::check(&setup.dirs, &setup.keyring)) {
+            Ok(checked) => checked,
+            Err(code) => return code,
+        };
+        lines.push(format!("a service now   {}", checked.readiness.said()));
+        body["readiness"] = json!(checked);
+    }
+    said(format, body, &lines.join("\n"))
 }
 
 #[cfg(test)]

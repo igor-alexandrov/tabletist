@@ -33,6 +33,10 @@ pub trait Scheduler {
     fn program(&self, path: &Path) -> Program;
 }
 
+/// The task's name, for good: a later version finds it by this. The user's
+/// SID follows it, since every user's tasks are in one folder.
+const NAME: &str = "dev.tabletist.Tabletist.service";
+
 pub struct Windows<S> {
     /// The person's SID.
     user: String,
@@ -74,6 +78,10 @@ impl<S: Scheduler> Windows<S> {
 }
 
 impl<S: Scheduler> Provider for Windows<S> {
+    fn place(&self) -> String {
+        format!("{NAME}.{} in Task Scheduler", self.user)
+    }
+
     fn inspect(&self, program: Option<&Path>) -> State {
         let read = match self.problem {
             Some(problem) => Err(problem),
@@ -156,11 +164,9 @@ mod native {
     use winsafe::{HrResult, ITaskFolder, ITaskService, co};
 
     use super::super::{File, System, Unsuitable, program_for};
-    use super::{Change, Duration, Path, Problem, Program, Scheduler, Windows, finished, within};
-
-    /// The task's name, for good: a later version finds it by this. The user's
-    /// SID follows it, since every user's tasks are in one folder.
-    const NAME: &str = "dev.tabletist.Tabletist.service";
+    use super::{
+        Change, Duration, NAME, Path, Problem, Program, Scheduler, Windows, finished, within,
+    };
 
     /// How long Task Scheduler may take to tell of the task.
     const TIME: Duration = Duration::from_secs(5);

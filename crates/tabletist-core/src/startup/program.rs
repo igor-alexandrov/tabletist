@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {
     Linux,
@@ -12,7 +14,8 @@ pub enum System {
 }
 
 /// Why this copy cannot be started at login.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unsuitable {
     /// Its path is not absolute on a disk of this computer, is not Unicode,
     /// has a control character, `.`, `..` or an empty part, is no `.exe` on Windows, or has a

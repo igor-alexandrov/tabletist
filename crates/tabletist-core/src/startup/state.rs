@@ -3,10 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::Unsuitable;
 
 /// The entry itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Definition {
     Absent,
     /// As this version writes it, for this copy.
@@ -19,7 +22,8 @@ pub enum Definition {
 }
 
 /// Whether the system is to start it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Registration {
     Off,
     On,
@@ -39,7 +43,8 @@ pub enum Program {
 }
 
 /// Why something is unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Problem {
     Unreadable,
     TimedOut,
@@ -52,6 +57,8 @@ pub enum Problem {
     Elevated,
     /// It is set up, and the system does not say whether it lets it start.
     ApprovalUnknown,
+    /// The command was given a folder of a test's, and looked no further.
+    NotAsked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +71,8 @@ pub struct State {
     pub problem: Option<Problem>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NextLogin {
     Starts,
     DoesNot,
@@ -72,7 +80,8 @@ pub enum NextLogin {
 }
 
 /// What keeps the next login from being [`NextLogin::Starts`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     NotInstalled,
     TurnedOff,
@@ -84,6 +93,8 @@ pub enum Reason {
     Unread,
     /// [`Problem::ApprovalUnknown`].
     ApprovalUnknown,
+    /// Nothing keeps it: it starts, and at boot already.
+    Lingers,
 }
 
 impl State {

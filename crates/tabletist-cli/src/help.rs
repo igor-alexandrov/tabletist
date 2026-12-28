@@ -140,16 +140,27 @@ Examples:
   tabletist serve
   tabletist serve --format json";
 
-pub const SERVICE_AFTER: &str = "Nothing but `tabletist service start` starts the service: no \
-other command does, nor a login. It goes on after the terminal is closed, until it is stopped \
-or you log out. Stopping it discards the proposals nobody has approved. An open Tabletist that \
-serves programs itself is never stopped. Exit codes: 0 done, or nothing to do; 1 the state \
-could not be told; 3 an open Tabletist serves, or the service is of another version or does not \
-answer; 5 programmatic access is off, forbidden, or cannot be verified; 7 not in 15 seconds.
+pub const SERVICE_AFTER: &str = "`tabletist service start` starts the service in the background, and \
+`tabletist service restart` starts one that runs again. `tabletist serve` runs it in the terminal. \
+Once you turned that on with `tabletist service enable`, the system starts it at login. Commands \
+that ask for data never start it. A service in the background goes on after the terminal is \
+closed, until it is stopped or you log out. Stopping it discards the proposals nobody has \
+approved. A restart is refused, and the service goes on as it was, while a program's call is \
+running, a proposal waits for approval or an approved write is under way. An open Tabletist that \
+serves programs itself is never stopped. Install, enable, disable and uninstall change start at login alone: they start, stop and ask no \
+service, and give no program access to anything. Exit codes: 0 done, or nothing to do; 1 the \
+state could not be told, or not everything was done; 3 an open Tabletist serves, the service is \
+of another version, does not answer or does not run, or the system does not say how start at \
+login is set; 5 refused: programs have work in the service, programmatic access is off, forbidden \
+or cannot be verified, or start at login is blocked or not Tabletist's to change; 7 not in 15 \
+seconds.
 
 Examples:
   tabletist service start
   tabletist service status --format json
+  tabletist service restart
+  tabletist service enable
+  tabletist service disable
   tabletist service stop";
 
 /// The program's help after its commands: what they read, and every exit

@@ -116,6 +116,8 @@ mod tests {
             access_enabled: Some(true),
             policy_allows: true,
             service: None,
+            startup: None,
+            readiness: None,
             app: App {
                 reached: connections.is_some(),
                 version: connections.map(|_| version.to_owned()),

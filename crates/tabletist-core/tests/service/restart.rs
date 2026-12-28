@@ -67,6 +67,12 @@ fn a_call_that_runs_is_not_cut_off() {
     place.until("ran the call", |status| status["service"]["calls"] == 1);
     let one = json!({ "calls": 1, "pending": 0, "executing": 0, "withdrawal_unsaved": false });
     busy(&place, &was, one);
+    let refused = place.run(&["service", "restart", "--format", "json"]);
+    assert_eq!(
+        (refused.refusal().as_str(), refused.code),
+        ("service_busy", 5)
+    );
+    assert!(refused.stderr.contains("that run: 1."), "{refused:?}");
     assert!(reading.try_wait().unwrap().is_none());
     reading.kill().unwrap();
     reading.wait().unwrap();

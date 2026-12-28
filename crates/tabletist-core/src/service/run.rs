@@ -16,7 +16,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::desktops::{Desktops, LoggedAt, Said};
-use super::policy::{Look, Policy, Reader, Unapproved};
+use super::policy::{Look, Policy, Reader};
+use super::readiness::Detail;
 use crate::approvals::lowering::Lowering;
 use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
 use crate::backend::{AppGateway, CallSeal};
@@ -59,7 +60,7 @@ pub(super) enum Ended {
     /// Somebody else owns the directory.
     Owned,
     /// Nothing may be served; and more of why, where the look knew it.
-    Refused(Why, Option<Unapproved>),
+    Refused(Why, Option<Detail>),
     /// It could not start: why, in words for the person.
     Failed(String),
 }
@@ -117,7 +118,7 @@ fn waits() -> std::io::Result<tokio::runtime::Handle> {
 /// here: the keyring gave nothing without asking, or something took too long.
 fn may_pass(look: Option<&Look>) -> bool {
     look.is_none_or(|look| {
-        look.policy == Err(Why::ApprovalsUnverified) && look.unapproved == Some(Unapproved::Silent)
+        look.policy == Err(Why::ApprovalsUnverified) && look.detail.is_some_and(Detail::of_keyring)
     })
 }
 
@@ -235,9 +236,9 @@ impl Service {
             _ if waits => {}
             Some(Look {
                 policy: Err(why),
-                unapproved,
+                detail,
                 ..
-            }) => return Err(Ended::Refused(*why, *unapproved)),
+            }) => return Err(Ended::Refused(*why, *detail)),
             // It took too long, on the keyring or on the disk.
             None => return Err(Ended::Refused(Why::ApprovalsUnverified, None)),
         }

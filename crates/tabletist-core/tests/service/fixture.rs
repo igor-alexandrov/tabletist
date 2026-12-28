@@ -18,6 +18,7 @@ use tabletist_core::service::Opening;
 
 mod desktop;
 mod store;
+mod system;
 
 #[derive(Debug, Parser)]
 #[command(name = "tabletist", version, disable_help_subcommand = true)]
@@ -78,11 +79,12 @@ fn main() -> ExitCode {
         }
         Built::Done(code) => code,
         Built::Own(sub @ (Sub::Serve { .. } | Sub::Service { .. })) => {
-            tabletist_core::service::main(sub, || tabletist_core::service::Setup {
+            let setup = || tabletist_core::service::Setup {
                 endpoint,
                 keyring: Keyring::start(store::FileStore::new(&root)),
                 dirs,
-            })
+            };
+            tabletist_core::service::main(sub, setup, system::login)
         }
         Built::Own(Sub::Doctor { format, .. }) => {
             let format = format.map_or(tabletist_core::cli::Format::Json, Into::into);
@@ -92,6 +94,11 @@ fn main() -> ExitCode {
                     settings: dirs.settings_file(),
                     managed: dirs.managed.clone(),
                     endpoint,
+                    own: Some(tabletist_core::cli::doctor::Own {
+                        dirs: dirs.clone(),
+                        keyring: |dirs| Keyring::start(store::FileStore::new(system::root(dirs))),
+                        login: system::login,
+                    }),
                 },
             )
         }

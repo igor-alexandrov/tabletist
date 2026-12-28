@@ -102,7 +102,7 @@ pub mod exit {
 /// The exit code of a refusal's or a failure's code.
 pub fn exit_code(code: &str) -> u8 {
     match code {
-        "transport" | "internal" => exit::INTERNAL,
+        "transport" | "internal" | "startup_incomplete" => exit::INTERNAL,
         "invalid_arguments" | "invalid_params" | "invalid_statement" | "too_large"
         | "not_supported" | "not_in_standalone" => exit::USAGE,
         "not_running"
@@ -121,6 +121,8 @@ pub fn exit_code(code: &str) -> u8 {
         | "incompatible"
         | "inaccessible"
         | "unavailable"
+        | "service_stopping"
+        | "startup_unavailable"
         | "audit_unavailable" => exit::UNAVAILABLE,
         "unknown_connection"
         | "unknown_schema"
@@ -278,13 +280,23 @@ pub struct Failed {
     /// Stable: see [`exit_code`].
     pub code: String,
     pub message: String,
+    /// More of it, by name: one key beside `error`, in JSON alone.
+    pub beside: Option<(&'static str, serde_json::Value)>,
 }
 
 impl Failed {
+    pub fn with(self, name: &'static str, more: serde_json::Value) -> Self {
+        Self {
+            beside: Some((name, more)),
+            ..self
+        }
+    }
+
     pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_owned(),
             message: message.into(),
+            beside: None,
         }
     }
 }
@@ -522,7 +534,7 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
             Outcome::Answered(response) => match told(*response) {
                 (Response::Refused { code, message }, told) => {
                     let call = say(invocation.tracking.as_ref(), told.as_ref());
-                    report_call(format, &Failed { code, message }, call)
+                    report_call(format, &Failed::new(&code, message), call)
                 }
                 // Written on a thread of its own, while Ctrl+C is still
                 // heard: a reader that stops reading holds the write, and
@@ -661,6 +673,9 @@ fn said(format: Format, failed: &Failed, call: Option<Called<'_>>) -> String {
             let mut json = serde_json::json!({
                 "error": { "code": failed.code, "message": message }
             });
+            if let Some((name, more)) = &failed.beside {
+                json[*name] = more.clone();
+            }
             if let Some(call) = call {
                 json["call"] = call.json();
             }

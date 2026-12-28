@@ -96,6 +96,10 @@ impl<A: Asked> Mac<A> {
 }
 
 impl<A: Asked> Provider for Mac<A> {
+    fn place(&self) -> String {
+        self.placed.display().to_string()
+    }
+
     fn inspect(&self, program: Option<&Path>) -> State {
         if let Some(problem) = self.problem {
             return State::unknown(problem);

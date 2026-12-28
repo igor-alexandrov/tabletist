@@ -15,11 +15,22 @@ use tabletist_access::wire::{self, Request, Response};
 
 use super::{Failed, Format, Outcome, exit};
 #[cfg(any(unix, windows))]
-use crate::service::Owned;
+use crate::{
+    paths::AppDirs,
+    secrets::Keyring,
+    service::Owned,
+    service::readiness::{self, Checked, Readiness},
+    startup::Problem,
+    startup::login::{Login, Startup, inspected},
+};
 
 /// Nothing serves programs on this system (`endpoint::AVAILABLE`).
 #[cfg(not(any(unix, windows)))]
 type Owned = String;
+#[cfg(not(any(unix, windows)))]
+type Startup = String;
+#[cfg(not(any(unix, windows)))]
+type Checked = String;
 
 /// The version of the report's shape: a field taken away or changed in
 /// meaning is a new one.
@@ -106,16 +117,37 @@ pub struct Report {
     /// nobody. None where that could not be told.
     #[serde(default)]
     pub service: Option<Owned>,
+    /// Whether the system starts the service at login. It changes nothing
+    /// else of the report.
+    #[serde(default)]
+    pub startup: Option<Startup>,
+    /// What a check finds now of what the person approved: whether a service
+    /// could verify it. Made where programs' access is on and no service
+    /// serves, and no word of a service that runs.
+    #[serde(default)]
+    pub readiness: Option<Checked>,
     /// What the person can do, in order.
     pub actions: Vec<String>,
 }
 
 /// What the doctor reads, apart from what it asks the app: for tests.
-#[derive(Debug, Clone)]
 pub struct Places {
     pub settings: PathBuf,
     pub managed: Option<PathBuf>,
     pub endpoint: PathBuf,
+    /// The person's own, to look at start at login and at the approvals.
+    /// With none neither is looked at.
+    #[cfg(any(unix, windows))]
+    pub own: Option<Own>,
+}
+
+/// Each is made only where it is to be asked.
+#[cfg(any(unix, windows))]
+#[derive(Clone)]
+pub struct Own {
+    pub dirs: AppDirs,
+    pub keyring: fn(&AppDirs) -> Keyring,
+    pub login: fn(&AppDirs) -> Login,
 }
 
 impl Places {
@@ -126,8 +158,32 @@ impl Places {
             settings: dirs.settings_file(),
             managed: dirs.managed.clone(),
             endpoint: dirs.agents_dir(),
+            #[cfg(any(unix, windows))]
+            own: Some(Own {
+                dirs,
+                keyring: |_| Keyring::native(),
+                login: Login::native,
+            }),
         }
     }
+}
+
+/// Start at login, and what a check of the approvals finds where it says
+/// anything: both at once, each within its own time.
+#[cfg(any(unix, windows))]
+async fn own(own: Option<&Own>, checks: bool) -> (Startup, Option<Checked>) {
+    let Some(own) = own else {
+        return (Startup::unknown(Problem::NotAsked), None);
+    };
+    let (login, dirs) = (own.login, own.dirs.clone());
+    let check = async {
+        match checks {
+            true => Some(readiness::check(&own.dirs, &(own.keyring)(&own.dirs)).await),
+            false => None,
+        }
+    };
+    let (seen, checked) = tokio::join!(inspected(move || login(&dirs)), check);
+    (seen.startup, checked)
 }
 
 /// Whether `settings.toml` turns programmatic access on: its `[mcp]
@@ -160,8 +216,18 @@ pub async fn examine(places: &Places) -> Report {
         .await
         .ok()
         .map(Owned::from);
+    #[cfg(any(unix, windows))]
+    let (startup, readiness) = {
+        let idle = service.as_ref().is_some_and(|owned| {
+            let paused = |service: &crate::control::Status| service.why.is_some();
+            owned.state == "stopped" || owned.service.as_ref().is_some_and(paused)
+        });
+        let checks = idle && access_enabled == Some(true) && policy_allows;
+        let (startup, readiness) = own(places.own.as_ref(), checks).await;
+        (Some(startup), readiness)
+    };
     #[cfg(not(any(unix, windows)))]
-    let service = None;
+    let (service, startup, readiness) = (None, None, None);
     let mut report = Report {
         schema_version: SCHEMA_VERSION,
         status,
@@ -176,9 +242,20 @@ pub async fn examine(places: &Places) -> Report {
         policy_allows,
         app,
         service,
+        startup,
+        readiness,
         actions: Vec::new(),
     };
     report.actions = actions(&report);
+    #[cfg(any(unix, windows))]
+    if let Some(Checked {
+        readiness: refused @ Readiness::Refused { .. },
+        ..
+    }) = &report.readiness
+        && !report.actions.iter().any(|action| action == refused.said())
+    {
+        report.actions.push(refused.said().to_owned());
+    }
     report
 }
 
@@ -358,6 +435,18 @@ pub fn text(report: &Report) -> String {
     if let Some(service) = &report.service {
         lines.push(format!("served by       {}", service.state));
     }
+    #[cfg(any(unix, windows))]
+    {
+        lines.extend(report.startup.iter().flat_map(Startup::lines));
+        if let Some(checked) = &report.readiness {
+            // The words of a refusal are the action's.
+            let found = match checked.readiness {
+                Readiness::Refused { why, .. } => format!("refused ({})", why.code()),
+                other => other.said().to_owned(),
+            };
+            lines.push(format!("a service now   {found}"));
+        }
+    }
     if let Some(version) = &report.app.version {
         lines.push(format!("app version     {version}"));
     }
@@ -470,6 +559,8 @@ mod tests {
             settings: dir.join("settings.toml"),
             managed: Some(dir.join("managed.toml")),
             endpoint: dir.join("agents"),
+            #[cfg(any(unix, windows))]
+            own: None,
         }
     }
 
@@ -600,6 +691,8 @@ mod tests {
             access_enabled: Some(true),
             policy_allows: true,
             service: None,
+            startup: None,
+            readiness: None,
             app: App {
                 reached: true,
                 version: Some("0.12.0".into()),

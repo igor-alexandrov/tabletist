@@ -83,6 +83,10 @@ impl Provider for Kept {
         }
     }
 
+    fn place(&self) -> String {
+        "memory".into()
+    }
+
     fn step(&self, step: Step<'_>) -> Result<(), String> {
         if self.fails_after.get() == Some(self.taken.get()) {
             return Err("the disk is full".into());
