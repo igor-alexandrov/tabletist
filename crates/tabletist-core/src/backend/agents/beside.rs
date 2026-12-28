@@ -435,7 +435,9 @@ impl Beside {
                             return;
                         }
                         Ok(Told::Refused { code }) => Some(code),
-                        Ok(Told::Status(_) | Told::Stopping { .. }) | Err(_) => None,
+                        Ok(Told::Status(_) | Told::Stopping { .. } | Told::Busy(_)) | Err(_) => {
+                            None
+                        }
                     };
                     outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotOpened(
                         match code {

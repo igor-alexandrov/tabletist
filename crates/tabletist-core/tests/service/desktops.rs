@@ -566,3 +566,28 @@ fn a_forged_service_gives_nothing() {
     assert_eq!(kept(), before);
     assert_eq!(place.start().refusal(), "approvals_unverified");
 }
+
+/// A window that hands over to a service which cannot read the keyring goes
+/// back to serving: what is started from it does not wait, paused, in its
+/// place, as one that the system starts at login does.
+#[test]
+fn a_window_serves_on_where_the_service_it_started_is_refused() {
+    let place = Place::new();
+    place.keyring("locked", true);
+    let mut child = place.command(&["open"]).spawn().unwrap();
+    let window = Desktop {
+        place: &place,
+        id: child.id(),
+        asked: Default::default(),
+    };
+    window.has(json!({ "do": "start_service" }));
+    window.until("told why not", |line| {
+        line["said"]
+            .as_str()
+            .is_some_and(|said| said.starts_with("NotStarted"))
+    });
+    window.until("serving again", |line| line["service"] == "embedded");
+    assert_eq!(place.status()["state"], "stopped");
+    window.has(json!({ "do": "quit" }));
+    child.wait().unwrap();
+}

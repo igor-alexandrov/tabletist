@@ -283,7 +283,9 @@ answers it in its own turn, in one step:
 
 - another instance: refused, as `Stop` is;
 - a call or replay running, or a proposal pending, executing or committing:
-  refused as busy, with the counts, and nothing is changed;
+  refused as busy, with the counts, and nothing is changed. So is a
+  withdrawal that could be saved nowhere (`withdrawal_unsaved`): it is in this
+  run's memory alone, and a new service would not know it;
 - else it begins its stop at once. A call that arrives meanwhile waits for a
   check in that same turn, and is refused before it reaches a database.
 
@@ -303,6 +305,11 @@ answers that it cannot read the question. The restart then says
 2. asks `StopIfIdle` for that instance;
 3. waits until the folder is let go, then starts as `service start` does,
    from the caller's session and program.
+
+Only that run's own answer, naming it, lets a new one be started. Where the
+answer is lost, the service may have stopped for this, for somebody who wants
+it stopped, or by a crash: that is `not_answered`, and nothing is started. One
+that somebody else was stopping already is left to them.
 
 If another service took the folder meanwhile, the answer is `replaced`. If
 the start fails, the answer is that failure, and says that the service is

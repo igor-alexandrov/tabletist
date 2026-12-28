@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::{Found, find};
-use crate::control::{self, Ask, State, Status, Told};
+use crate::control::{self, Ask, Busy, Code, State, Status, Told, Untold};
 use crate::ownership;
 
 #[cfg(not(windows))]
@@ -312,6 +312,159 @@ async fn stop_within(dir: &Path, meant: Option<&str>, time: Duration) -> std::io
         }
     }
     Ok(Stopped::Ended(counts))
+}
+
+/// What a restart ended that was no work: sessions with no call, and windows
+/// that were attached, which stay open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    pub sessions: u32,
+    pub desktops: u32,
+}
+
+/// What a restart came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restarted {
+    Anew {
+        status: Box<Status>,
+        left: Left,
+    },
+    // Nothing was stopped.
+    NotRunning,
+    Busy(Busy),
+    /// It cannot tell whether it is idle: a service from before the question.
+    TooOld {
+        version: String,
+    },
+    /// The folder's owner is no service to be restarted.
+    Conflict(Found),
+    /// Its answer did not come, or made no sense: it may have stopped, for
+    /// this or for somebody else. None was started.
+    NotAnswered,
+    /// Somebody else was stopping it: whether another is to follow is
+    /// theirs to say, and none was started.
+    EndedElsewhere,
+    /// Another run is there than the one that was meant, or took its place
+    /// before a new one could.
+    Replaced,
+    // The old one was stopped.
+    /// It still has the folder. None was started.
+    StillEnding,
+    /// There is no service now: why, in the code and words of a start.
+    NotStarted {
+        code: String,
+        message: String,
+    },
+}
+
+/// Ends the service in `dir` where nothing is under way in it, and starts
+/// another as [`start`] does, from this process's session and program. It is
+/// never told to stop in any other way. `meant` as for [`stop`].
+pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restarted> {
+    let (run, left) = match stop_idle(dir, meant).await? {
+        Ok(stopped) => stopped,
+        Err(why) => return Ok(why),
+    };
+    let deadline = Instant::now() + TIME;
+    loop {
+        match find(dir).await? {
+            Found::Background(status) if status.instance == run => {}
+            // It lets its endpoint go a moment before the lock.
+            Found::Inaccessible => {}
+            Found::Background(_)
+            | Found::Embedded { .. }
+            | Found::Incompatible { .. }
+            | Found::Stopped => break,
+        }
+        if Instant::now() >= deadline {
+            return Ok(Restarted::StillEnding);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(match start(dir).await? {
+        Started::Anew(status) => Restarted::Anew { status, left },
+        Started::AlreadyRunning(_) => Restarted::Replaced,
+        other => match super::commands::began(other) {
+            Err(why) => Restarted::NotStarted {
+                code: why.code,
+                message: why.message,
+            },
+            Ok((_, status)) => Restarted::Anew { status, left },
+        },
+    })
+}
+
+/// Has the service in `dir` stop where it is idle: the run that said it does,
+/// and what it left. `Err`: why none is known to have stopped for this. Only
+/// that run's own word counts. One that is gone, or stops, with its answer
+/// lost may have been stopped by somebody who wants it stopped.
+async fn stop_idle(
+    dir: &Path,
+    meant: Option<&str>,
+) -> std::io::Result<Result<(String, Left), Restarted>> {
+    let deadline = Instant::now() + TIME;
+    // The one run this is about, from when it was first seen: one that comes
+    // after it is not restarted again.
+    let mut run = meant.map(str::to_owned);
+    let mut seen = false;
+    loop {
+        match find(dir).await? {
+            Found::Background(status) => {
+                let instance = run.get_or_insert_with(|| status.instance.clone()).clone();
+                if status.instance != instance {
+                    return Ok(Err(Restarted::Replaced));
+                }
+                seen = true;
+                let ask = Ask::StopIfIdle {
+                    instance: instance.clone(),
+                };
+                let refused = match control::ask(dir, ask).await {
+                    Ok(Told::Stopping {
+                        instance: stops,
+                        sessions,
+                        desktops,
+                        ..
+                    }) if stops == instance => {
+                        return Ok(Ok((instance, Left { sessions, desktops })));
+                    }
+                    Ok(Told::Busy(busy)) => Restarted::Busy(busy),
+                    Ok(Told::Refused { code }) => match code {
+                        Code::Unreadable => Restarted::TooOld {
+                            version: status.version,
+                        },
+                        Code::OtherInstance => Restarted::Replaced,
+                        Code::Stopping => Restarted::EndedElsewhere,
+                        Code::NotProven
+                        | Code::DesktopUnavailable
+                        | Code::NoDisplay
+                        | Code::TooMany
+                        | Code::NotShown => Restarted::NotAnswered,
+                    },
+                    Ok(Told::Stopping { .. } | Told::Status(_) | Told::Shown)
+                    | Err(Untold::NoAnswer) => Restarted::NotAnswered,
+                    // Never asked: what is there is looked at again.
+                    Err(Untold::NotRunning | Untold::NotProven | Untold::Incompatible { .. })
+                        if Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                    Err(_) => Restarted::NotAnswered,
+                };
+                return Ok(Err(refused));
+            }
+            Found::Stopped if seen => return Ok(Err(Restarted::EndedElsewhere)),
+            Found::Stopped => return Ok(Err(Restarted::NotRunning)),
+            // On its way out, or slow to answer: which of them shows.
+            Found::Inaccessible if seen => {
+                if Instant::now() >= deadline {
+                    return Ok(Err(Restarted::NotAnswered));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            other => return Ok(Err(Restarted::Conflict(other))),
+        }
+    }
 }
 
 #[cfg(test)]

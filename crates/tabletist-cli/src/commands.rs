@@ -279,6 +279,10 @@ pub enum Sub {
         /// Leave the terminal, and say one line to the start that launched it.
         #[arg(long, hide = true)]
         detached: bool,
+        /// Started by the system at login: stay, paused, while the keyring
+        /// gives nothing without asking, and serve once it does.
+        #[arg(long, hide = true, conflicts_with_all = ["detached", "check"])]
+        at_login: bool,
         /// Say in one line whether a service could verify what was approved,
         /// and serve and write nothing.
         #[arg(long, hide = true, conflicts_with = "detached")]

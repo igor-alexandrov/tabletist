@@ -43,6 +43,7 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
         }
         Sub::Serve {
             detached,
+            at_login,
             endpoint,
             #[cfg(windows)]
                 line: token,
@@ -61,7 +62,7 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
                     &format!("The service could not leave the terminal: {error}"),
                 );
             }
-            serve(format, starter.as_ref(), with(setup(), endpoint))
+            serve(format, starter.as_ref(), at_login, with(setup(), endpoint))
         }
         Sub::Service { command } => {
             let dir = |endpoint: Option<PathBuf>| match endpoint {
@@ -128,7 +129,7 @@ pub(super) fn put(text: &str) {
 }
 
 /// `tabletist serve`.
-fn serve(format: Format, starter: Option<&Starter>, setup: Setup) -> ExitCode {
+fn serve(format: Format, starter: Option<&Starter>, at_login: bool, setup: Setup) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -163,17 +164,25 @@ fn serve(format: Format, starter: Option<&Starter>, setup: Setup) -> ExitCode {
                 });
                 return;
             }
-            match format {
-                Format::Json | Format::Jsonl => put(&answer(json!({
-                    "result": "serving",
-                    "service": status,
-                }))),
-                Format::Table | Format::Csv => {
-                    put("Tabletist serves programs, until this command is stopped.");
-                }
-            }
+            let (result, text) = match status.why {
+                None => (
+                    "serving",
+                    "Tabletist serves programs, until this command is stopped.".to_owned(),
+                ),
+                // Only where it was started at login.
+                Some(why) => (
+                    "paused",
+                    format!(
+                        "Tabletist is paused, and looks again by itself until this command is \
+                         stopped. {}",
+                        why.said()
+                    ),
+                ),
+            };
+            let body = json!({ "result": result, "service": status });
+            said(format, body, &text);
         };
-        run(setup, stop, ready).await
+        run(setup, at_login, stop, ready).await
     });
     let code = match ended {
         Ended::Stopped => ExitCode::SUCCESS,
@@ -319,7 +328,7 @@ pub async fn stop(dir: &Path, instance: Option<&str>) -> Asked {
 }
 
 /// How a start went, as the command says it.
-fn began(started: Started) -> Result<(&'static str, Box<Status>), Failed> {
+pub(super) fn began(started: Started) -> Result<(&'static str, Box<Status>), Failed> {
     match started {
         Started::Anew(status) => Ok(("started", status)),
         Started::AlreadyRunning(status) => Ok(("already_running", status)),

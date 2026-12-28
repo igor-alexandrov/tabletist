@@ -15,6 +15,7 @@ mod authority;
 mod desktops;
 mod freshness;
 mod lifecycle;
+mod login;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod processes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -25,5 +26,6 @@ mod redis;
 mod refusals;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod replays;
+mod restart;
 #[cfg(target_os = "linux")]
 mod servers;

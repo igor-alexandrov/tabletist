@@ -30,6 +30,7 @@ pub mod readiness;
 mod run;
 
 pub use commands::{main, start, stop};
+pub use launch::{Left, Restarted, restart};
 pub use run::Setup;
 
 /// What came of asking for a service to start or to stop.
@@ -154,7 +155,7 @@ async fn background(dir: &Path) -> Option<Found> {
         }
         // It says it stops, or broke off: asked again while the lock is
         // held.
-        Ok(Told::Stopping { .. } | Told::Shown | Told::Refused { .. })
+        Ok(Told::Stopping { .. } | Told::Busy(_) | Told::Shown | Told::Refused { .. })
         | Err(Untold::NotRunning | Untold::NotProven | Untold::NoAnswer) => None,
     }
 }

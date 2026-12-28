@@ -5,6 +5,7 @@
 //! - `keyring.locked`: it would have to ask the person to be unlocked;
 //! - `keyring.asks`: it gives nothing without asking, and the person answers
 //!   what the file says: `once`, `always` or `deny`;
+//! - `keyring.broken`: it says that it is not there;
 //! - `keyring.stuck`: it does not answer while the file is there;
 //! - `keyring.unwritable`: it reads, and takes nothing.
 //!
@@ -82,6 +83,9 @@ impl FileStore {
 
     fn asks_nothing(&self) -> Result<(), SecretError> {
         self.answers();
+        if self.is("broken") {
+            return Err(SecretError::Unavailable);
+        }
         match self.is("locked") || self.is("asks") {
             true => Err(SecretError::InteractionNotAllowed),
             false => Ok(()),

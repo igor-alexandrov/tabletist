@@ -33,13 +33,14 @@ fn play(dir: &Path, runs: &[&str]) -> Arc<Mutex<Vec<String>>> {
                             sessions: 2,
                             discarded: 1,
                             executing: 0,
+                            desktops: 0,
                         });
                         break;
                     }
                     let code = Code::OtherInstance;
                     let _ = question.answer.send(Told::Refused { code });
                 }
-                Ask::ShowDesktop {} => {}
+                Ask::ShowDesktop {} | Ask::StopIfIdle { .. } => {}
             }
         }
         listening.finish().await;
@@ -135,11 +136,130 @@ async fn a_stop_that_was_not_answered_says_no_counts() {
                 Ask::Status {} => {
                     let _ = question.answer.send(Told::Status(status("one")));
                 }
-                Ask::Stop { .. } | Ask::ShowDesktop {} => break,
+                Ask::Stop { .. } | Ask::StopIfIdle { .. } | Ask::ShowDesktop {} => break,
             }
         }
         drop(listening);
     });
     let stopped = stop(dir.path(), None).await.unwrap();
     assert_eq!(stopped, Stopped::Ended(None));
+}
+
+/// A service that is each of `runs` in turn, as [`play`]'s, and answers the
+/// guarded question with each of `answers` in turn: `None` breaks off. It is
+/// gone after the last. What it was asked, but how it is.
+fn guarded(dir: &Path, runs: &[&str], answers: Vec<Option<Told>>) -> Arc<Mutex<Vec<Ask>>> {
+    let owner = Arc::new(Owner::take(dir).unwrap());
+    let (questions, mut heard) = tokio::sync::mpsc::channel::<Question>(8);
+    let listening = control::listen(owner, questions).unwrap();
+    let mut runs: std::collections::VecDeque<String> =
+        runs.iter().map(|run| (*run).to_owned()).collect();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    tokio::spawn(async move {
+        let mut answers = answers.into_iter();
+        while let Some(Question { ask, answer }) = heard.recv().await {
+            if ask == (Ask::Status {}) {
+                let _ = answer.send(Told::Status(status(&runs[0])));
+                if runs.len() > 1 {
+                    runs.pop_front();
+                }
+                continue;
+            }
+            kept.lock().unwrap().push(ask);
+            match answers.next() {
+                Some(Some(told)) => {
+                    let _ = answer.send(told);
+                }
+                // `serve` answers for one whose question was dropped, so
+                // the connection itself has to go.
+                Some(None) => {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(control::TIME * 2).await;
+                        drop(answer);
+                    });
+                }
+                None => break,
+            }
+            if answers.len() == 0 {
+                break;
+            }
+        }
+        listening.finish().await;
+    });
+    asked
+}
+
+fn refuses(code: Code) -> Option<Told> {
+    Some(Told::Refused { code })
+}
+
+/// One from before the question: it is told so, and never stopped in the
+/// way it does know.
+#[tokio::test]
+async fn a_service_that_cannot_say_whether_it_is_idle_is_left_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = guarded(dir.path(), &["one"], vec![refuses(Code::Unreadable), None]);
+    let version = env!("CARGO_PKG_VERSION").to_owned();
+    let restarted = restart(dir.path(), None).await.unwrap();
+    assert_eq!(restarted, Restarted::TooOld { version });
+    let instance = "one".to_owned();
+    assert_eq!(*asked.lock().unwrap(), [Ask::StopIfIdle { instance }]);
+}
+
+#[tokio::test]
+async fn a_restart_that_is_refused_says_why_and_asks_nothing_else() {
+    let busy = Busy {
+        calls: 1,
+        pending: 2,
+        executing: 0,
+        withdrawal_unsaved: false,
+    };
+    for (told, came) in [
+        (Some(Told::Busy(busy)), Restarted::Busy(busy)),
+        (refuses(Code::OtherInstance), Restarted::Replaced),
+        (refuses(Code::Stopping), Restarted::EndedElsewhere),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = guarded(dir.path(), &["one"], vec![told, None]);
+        assert_eq!(restart(dir.path(), None).await.unwrap(), came);
+        assert_eq!(asked.lock().unwrap().len(), 1, "{came:?}");
+    }
+}
+
+/// The run that is there is not the one that was shown: it is not asked.
+#[tokio::test]
+async fn a_restart_of_a_run_that_is_gone_asks_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = guarded(dir.path(), &["two"], vec![None]);
+    let restarted = restart(dir.path(), Some("one")).await.unwrap();
+    assert_eq!(restarted, Restarted::Replaced);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// Whatever happened to a run whose answer was lost, somebody else may have
+/// stopped it: nothing is asked again and none is started. Nor is it where
+/// the answer names another run.
+#[tokio::test]
+async fn a_restart_whose_answer_was_lost_starts_nothing() {
+    let of_another = Told::Stopping {
+        instance: "two".into(),
+        sessions: 0,
+        discarded: 0,
+        executing: 0,
+        desktops: 0,
+    };
+    for (answers, came) in [
+        // It went with the question open, which it says as it ends.
+        (vec![], Restarted::EndedElsewhere),
+        // Nothing came, though it would say next that it stops.
+        (vec![None, refuses(Code::Stopping)], Restarted::NotAnswered),
+        (vec![Some(of_another)], Restarted::NotAnswered),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = guarded(dir.path(), &["one"], answers);
+        assert_eq!(restart(dir.path(), None).await.unwrap(), came);
+        let instance = "one".to_owned();
+        assert_eq!(*asked.lock().unwrap(), [Ask::StopIfIdle { instance }]);
+    }
 }
