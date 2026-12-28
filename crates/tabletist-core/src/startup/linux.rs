@@ -79,25 +79,30 @@ pub struct Folders {
 
 impl Folders {
     /// Those a program that the manager starts would have, out of what
-    /// `show-environment` says. Nothing else of it is kept.
-    fn of_manager(said: &str) -> Option<Self> {
+    /// `show-environment` says. Nothing else of it is kept. `home` is the
+    /// account's, which a program goes by where nothing names one. None where
+    /// one is named that is not understood: which folder the service would
+    /// have is not known then.
+    fn of_manager(said: &str, home: Option<&Path>) -> Option<Self> {
+        // Whether it is set, and the folder it names. One set to nothing
+        // counts as not set.
         let of = |name: &str| {
-            let value = said
-                .lines()
-                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))?;
+            let mut lines = said.lines();
+            let value = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix('='))?;
             let plain = match value.strip_prefix("$'") {
                 // As a shell would quote it. An escape in it is not read.
-                Some(quoted) => quoted.strip_suffix('\'').filter(|q| !q.contains('\\'))?,
-                None => value,
+                Some(quoted) => quoted.strip_suffix('\'').filter(|q| !q.contains('\\')),
+                None => Some(value),
             };
-            Some(PathBuf::from(plain)).filter(|path| path.is_absolute())
+            match plain {
+                Some("") => None,
+                plain => Some(plain.map(PathBuf::from).filter(|path| path.is_absolute())),
+            }
         };
-        let set = |name: &str| said.lines().any(|line| line.starts_with(name));
+        let home = of("HOME").unwrap_or_else(|| home.map(Path::to_owned));
         let or_home = |name: &str, usual: &str| match of(name) {
-            // Set, and not understood.
-            None if set(&format!("{name}=$'")) => None,
-            None => Some(of("HOME")?.join(usual)),
-            found => found,
+            Some(named) => named,
+            None => home.as_ref().map(|home| home.join(usual)),
         };
         Some(Self {
             config: or_home("XDG_CONFIG_HOME", ".config")?,
@@ -124,6 +129,8 @@ pub struct Linux<M> {
     /// Other folders of systemd's, where a link can have the unit start.
     others: Vec<PathBuf>,
     user: u32,
+    /// The account's own folder, as the system has it.
+    home: Option<PathBuf>,
     /// None where this system has no systemd for the user.
     manager: Option<M>,
     /// logind's mark for an account whose manager runs from boot.
@@ -151,9 +158,10 @@ impl Linux<Systemctl> {
         let others = others.chain(runtime).chain(share).collect();
         let user = nix::unistd::geteuid();
         let account = nix::unistd::User::from_uid(user).ok().flatten();
-        let linger = account.map(|account| Path::new(LINGER).join(account.name));
+        let linger = account.as_ref().map(|it| Path::new(LINGER).join(&it.name));
         Self {
             linger,
+            home: account.map(|account| account.dir),
             ..Self::new(folders, others, user.as_raw(), manager)
         }
     }
@@ -168,6 +176,7 @@ impl<M: Manager> Linux<M> {
             folders,
             others,
             user,
+            home: None,
             manager,
             linger: None,
         }
@@ -224,7 +233,8 @@ impl<M: Manager> Linux<M> {
         if !environment.ok {
             return Err(Problem::Unreadable);
         }
-        if Folders::of_manager(&environment.said).as_ref() != Some(&self.folders) {
+        let folders = Folders::of_manager(&environment.said, self.home.as_deref());
+        if folders.as_ref() != Some(&self.folders) {
             return Err(Problem::EnvironmentDiffers);
         }
         let shown = manager.run(&[

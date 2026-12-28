@@ -510,28 +510,75 @@ fn a_manager_with_other_folders_turns_nothing_on() {
     assert_eq!(place.files(), []);
 }
 
+/// A manager may name no home: a program it starts goes by the account's.
+/// One that names a folder nobody can understand is another matter.
+#[test]
+fn a_manager_with_no_home_is_held_against_the_accounts() {
+    let place = Place::new();
+    let root = place.dir.path();
+    let native = |environment: &'static str| {
+        *place.fake.says.borrow_mut() = Some(("show-environment", true, environment));
+        let user = rustix::process::geteuid().as_raw();
+        let folders = Folders {
+            config: root.join(".config"),
+            state: root.join(".local/state"),
+        };
+        let native = Linux {
+            home: Some(root.to_owned()),
+            ..Linux::new(folders, Vec::new(), user, Some(&place.fake))
+        };
+        let state = native.inspect(Some(Path::new(HERE)));
+        (state.registration, state.problem)
+    };
+    assert_eq!(native("PATH=/bin\n"), (Registration::Off, None));
+    let differs = (Registration::Unknown, Some(Problem::EnvironmentDiffers));
+    for environment in [
+        "HOME=/home/ann\n",
+        // As a runner of GitHub's has it: words that nothing expanded.
+        "XDG_CONFIG_HOME=$'$HOME/.config'\n",
+        "XDG_CONFIG_HOME=.config\n",
+    ] {
+        assert_eq!(native(environment), differs, "{environment}");
+    }
+}
+
 #[test]
 fn the_managers_folders_are_read_and_nothing_else_of_its_environment() {
-    let of = |said: &str| {
-        Folders::of_manager(said).map(|folders| {
+    let from = |said: &str, home: Option<&str>| {
+        Folders::of_manager(said, home.map(Path::new)).map(|folders| {
             let text = |path: PathBuf| path.to_str().unwrap().to_owned();
             (text(folders.config), text(folders.state))
         })
     };
+    let of = |said: &str| from(said, None);
     let pair = |config: &str, state: &str| Some((config.to_owned(), state.to_owned()));
     let usual = pair("/home/ann/.config", "/home/ann/.local/state");
     assert_eq!(of("HOME=/home/ann\nPATH=/bin\n"), usual);
-    // Neither set to nothing nor to a relative path counts, as for the app.
+    // Set to nothing is not set.
     assert_eq!(
-        of("HOME=/home/ann\nXDG_CONFIG_HOME=\nXDG_STATE_HOME=here\n"),
+        of("HOME=/home/ann\nXDG_CONFIG_HOME=\nXDG_STATE_HOME=\n"),
         usual
     );
+    // The account's home is for where none is named, and for that alone.
+    for said in ["PATH=/bin\n", "HOME=\n", "HOMEPAGE=/x\n"] {
+        assert_eq!(from(said, Some("/home/ann")), usual, "{said}");
+    }
+    assert_eq!(from("HOME=/home/ann\n", Some("/home/other")), usual);
     assert_eq!(
         of("XDG_CONFIG_HOME=$'/home/ann/my config'\nHOME=/home/ann\nXDG_STATE_HOME=/s\n"),
         pair("/home/ann/my config", "/s")
     );
     // Not understood, so not taken for the usual one.
-    assert_eq!(of("HOME=/home/ann\nXDG_CONFIG_HOME=$'/a\\tb'\n"), None);
+    for said in [
+        "XDG_CONFIG_HOME=$'/a\\tb'\n",
+        "XDG_CONFIG_HOME=$'$HOME/.config'\n",
+        "XDG_CONFIG_HOME=\"/a b\"\n",
+        "XDG_STATE_HOME=here\n",
+        "HOME=here\n",
+        "HOME=$'/a\\tb'\n",
+    ] {
+        assert_eq!(from(said, Some("/home/ann")), None, "{said}");
+    }
     assert_eq!(of("PATH=/bin\n"), None);
 }
 

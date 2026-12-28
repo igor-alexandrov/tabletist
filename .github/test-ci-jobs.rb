@@ -48,7 +48,7 @@ end
 # Login start is tried with each system's own service manager, and only by
 # the scripts that refuse a machine in use.
 startup = jobs.fetch("startup")
-abort "Missing native startup tests" unless startup.dig("strategy", "matrix", "os").sort == platforms.sort
+abort "Missing native startup tests" unless startup.dig("strategy", "matrix", "os").sort == (platforms + ["macos-15-intel"]).sort
 { "Linux" => "startup-linux.sh", "macOS" => "startup-macos.sh", "Windows" => "startup-windows.ps1" }.each do |os, script|
   step = startup.fetch("steps").find { |s| s["run"]&.start_with?("packaging/ci/#{script} ") }
   unless step && step["if"] == "runner.os == '#{os}'" && step.dig("env", "TABLETIST_STARTUP_DISPOSABLE") == "1"
