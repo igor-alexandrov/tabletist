@@ -19,6 +19,8 @@ type Case<T> = (&'static str, fn(&T));
 struct Fake {
     root: PathBuf,
     environment: String,
+    /// What it says of the folders it looks in.
+    paths: RefCell<String>,
     masked: Cell<bool>,
     drops: Cell<bool>,
     from: RefCell<Option<PathBuf>>,
@@ -32,6 +34,10 @@ impl Manager for &Fake {
     fn run(&self, words: &[&str]) -> Result<Ran, Problem> {
         if let Some(problem) = self.problem.get() {
             return Err(problem);
+        }
+        if words == ["show", "--property=UnitPath"] {
+            let said = self.paths.borrow().clone();
+            return Ok(Ran { ok: true, said });
         }
         if let Some((word, ok, said)) = *self.says.borrow()
             && word == words[0]
@@ -89,9 +95,14 @@ impl Place {
             "HOME=/home/ann\nSECRET=hunter2\nXDG_CONFIG_HOME={0}/config\nXDG_STATE_HOME={0}/state\n",
             root.display()
         );
+        let paths = format!(
+            "UnitPath={0}/config/systemd/user {0}/none {0}/data/systemd/user\n",
+            root.display()
+        );
         let fake = Fake {
             root,
             environment,
+            paths: paths.into(),
             masked: Cell::default(),
             drops: Cell::default(),
             from: RefCell::default(),
@@ -108,8 +119,7 @@ impl Place {
             state: self.dir.path().join("state"),
         };
         let user = rustix::process::geteuid().as_raw();
-        let others = vec![self.dir.path().join("others")];
-        Linux::new(folders, others, user, Some(&self.fake))
+        Linux::new(folders, user, Some(&self.fake))
     }
 
     fn unit(&self) -> PathBuf {
@@ -321,7 +331,10 @@ fn only_the_entrys_own_files_are_taken_away() {
 fn a_link_of_somebody_elses_turns_nothing_on_by_surprise() {
     for dir in [
         "config/systemd/user/work.target.wants",
-        "others/x.target.upholds",
+        // Of an XDG_DATA_HOME that the manager alone was started with.
+        "data/systemd/user/default.target.wants",
+        "data/systemd/user/x.target.requires",
+        "data/systemd/user/x.target.upholds",
     ] {
         let lay = |place: &Place| {
             let dir = place.dir.path().join(dir);
@@ -343,7 +356,12 @@ fn a_link_of_somebody_elses_turns_nothing_on_by_surprise() {
                     "{:?}",
                     refused.result
                 );
+                assert_eq!(refused.after.registration, Registration::Off);
                 assert!(std::fs::symlink_metadata(place.unit()).is_err());
+                if !lost && dir.starts_with("data") {
+                    // Not so much as a folder is made.
+                    assert!(!place.dir.path().join("config").exists());
+                }
             }
         }
         let place = Place::new();
@@ -353,6 +371,104 @@ fn a_link_of_somebody_elses_turns_nothing_on_by_surprise() {
         assert!(std::fs::symlink_metadata(place.link()).is_err());
         assert_eq!(off.after.registration, Registration::On);
         assert_eq!(off.result, Err(Refused::Incomplete(None)));
+    }
+}
+
+/// Where a link may be that cannot be seen, or systemd does not say where it
+/// looks, it is not known whether the unit is off, and nothing is written.
+#[test]
+fn a_folder_that_cannot_be_looked_in_is_not_an_empty_one() {
+    let unread = Problem::Unreadable;
+    let ways: [(Case<Place>, Problem); 7] = [
+        // A folder that leads to itself, which nobody can read, root neither.
+        (
+            ("links of a target", |place| {
+                let units = place.dir.path().join("data/systemd/user");
+                std::fs::create_dir_all(&units).unwrap();
+                symlink("x.target.wants", units.join("x.target.wants")).unwrap();
+            }),
+            unread,
+        ),
+        (
+            ("a folder of units", |place| {
+                std::fs::create_dir_all(place.dir.path().join("data/systemd")).unwrap();
+                symlink("user", place.dir.path().join("data/systemd/user")).unwrap();
+            }),
+            unread,
+        ),
+        (("nothing said", |place| says(place, "")), unread),
+        (("none", |place| says(place, "UnitPath=\n")), unread),
+        (
+            ("one with a space in it", |place| {
+                let known = place.fake.paths.borrow().trim_end().to_owned();
+                says(place, &format!("{known} [unprintable]\n"));
+            }),
+            unread,
+        ),
+        (
+            ("one that is not whole", |place| {
+                let known = place.fake.paths.borrow().trim_end().to_owned();
+                says(place, &format!("{known} $HOME/units\n"));
+            }),
+            unread,
+        ),
+        (
+            ("not ours", |place| {
+                says(place, "UnitPath=/etc/systemd/user\n");
+            }),
+            Problem::EnvironmentDiffers,
+        ),
+    ];
+    for ((what, lay), problem) in ways {
+        let place = Place::new();
+        lay(&place);
+        for asked in [Asked::Install, Asked::Enable] {
+            let refused = place.does(asked);
+            assert_eq!(refused.result, Err(Refused::Unavailable), "{what}");
+            assert_eq!(refused.after.problem, Some(problem), "{what}");
+        }
+        // It came between the look and the step.
+        let write = Step::Write(Path::new(HERE));
+        assert!(place.linux().step(write).is_err(), "{what}");
+        assert!(!place.dir.path().join("config").exists(), "{what}");
+        assert_eq!(place.fake.reloads.get(), 0, "{what}");
+
+        // One that is on is not told as off, and can be taken away.
+        let place = Place::new();
+        place.does(Asked::Enable);
+        lay(&place);
+        let state = (Definition::Current, Registration::Unknown);
+        assert_eq!(place.state(), state, "{what}");
+        place.does(Asked::Uninstall);
+        assert_eq!(place.files(), [], "{what}");
+    }
+}
+
+fn says(place: &Place, paths: &str) {
+    *place.fake.paths.borrow_mut() = paths.to_owned();
+}
+
+/// The same folder by another way, as where `~/.config` is a link: ours in
+/// it is no link of somebody else's.
+#[test]
+fn a_folder_named_twice_has_one_link_and_it_is_ours() {
+    let place = Place::new();
+    let root = place.dir.path();
+    symlink("config", root.join("again")).unwrap();
+    for first in ["config", "again"] {
+        says(
+            &place,
+            &format!(
+                "UnitPath={0}/{first}/systemd/user {0}/again/systemd/user\n",
+                root.display()
+            ),
+        );
+        // Where none is there yet, the two are not known to be one.
+        std::fs::create_dir_all(place.unit().parent().unwrap()).unwrap();
+        assert_eq!(place.does(Asked::Enable).result, Ok(()), "{first}");
+        assert_eq!(place.state(), (Definition::Current, Registration::On));
+        assert_eq!(place.does(Asked::Disable).result, Ok(()), "{first}");
+        assert_eq!(place.does(Asked::Uninstall).result, Ok(()), "{first}");
     }
 }
 
@@ -494,7 +610,7 @@ fn with_no_manager_to_ask_nothing_is_prepared_or_turned_on() {
         assert_eq!(place.files(), []);
     }
     let place = Place::new();
-    let linux = Linux::<&Fake>::new(place.linux().folders, Vec::new(), 0, None);
+    let linux = Linux::<&Fake>::new(place.linux().folders, 0, None);
     let state = linux.inspect(Some(Path::new(HERE)));
     assert_eq!(state.problem, Some(Problem::NotSupported));
     assert_eq!(state.registration, Registration::Unknown);
@@ -516,6 +632,10 @@ fn a_manager_with_other_folders_turns_nothing_on() {
 fn a_manager_with_no_home_is_held_against_the_accounts() {
     let place = Place::new();
     let root = place.dir.path();
+    says(
+        &place,
+        &format!("UnitPath={}/.config/systemd/user\n", root.display()),
+    );
     let native = |environment: &'static str| {
         *place.fake.says.borrow_mut() = Some(("show-environment", true, environment));
         let user = rustix::process::geteuid().as_raw();
@@ -525,7 +645,7 @@ fn a_manager_with_no_home_is_held_against_the_accounts() {
         };
         let native = Linux {
             home: Some(root.to_owned()),
-            ..Linux::new(folders, Vec::new(), user, Some(&place.fake))
+            ..Linux::new(folders, user, Some(&place.fake))
         };
         let state = native.inspect(Some(Path::new(HERE)));
         (state.registration, state.problem)

@@ -170,6 +170,11 @@ standard input.
 - **Another link** to the unit, in any of systemd's folders, is never
   removed. While one is there no unit is written, since it would turn it on,
   and `disable` says that the service still starts.
+  The folders are the manager's own `UnitPath`, never a list worked out here:
+  `XDG_DATA_HOME` and others can add to it. Where it is not said in full
+  (`systemctl` hides a folder that has a space in its path), or a folder
+  cannot be looked in, the registration is `unknown`. Where our own folder is
+  not among them it is `environment_differs`.
 - **Inspect** also asks `systemctl --user show` for `LoadState`,
   `FragmentPath` and `DropInPaths`, and `is-enabled`. A mask for the session,
   a drop-in, or another file in front of ours is `blocked`. A link in the

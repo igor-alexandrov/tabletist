@@ -30,16 +30,6 @@ const SYSTEMCTL: [&str; 3] = [
     "/run/current-system/sw/bin/systemctl",
 ];
 
-/// Where systemd looks for every user's units.
-const SYSTEM_UNITS: [&str; 6] = [
-    "/etc/systemd/user",
-    "/run/systemd/user",
-    "/usr/local/share/systemd/user",
-    "/usr/share/systemd/user",
-    "/usr/local/lib/systemd/user",
-    "/usr/lib/systemd/user",
-];
-
 /// Where logind marks them, by the account's name.
 const LINGER: &str = "/var/lib/systemd/linger";
 
@@ -111,6 +101,23 @@ impl Folders {
     }
 }
 
+/// The folders of `UnitPath`, as `show` writes them: with a space between
+/// two, and `[unprintable]` for one that has a space itself. None where not
+/// every one is known.
+fn unit_folders(said: &str) -> Option<Vec<PathBuf>> {
+    let paths = said
+        .lines()
+        .find_map(|line| line.strip_prefix("UnitPath="))?;
+    let known = |path: &str| path.starts_with('/').then(|| PathBuf::from(path));
+    paths.split(' ').map(known).collect()
+}
+
+/// Whether both are one folder, by whatever way each is named.
+fn same(one: &Path, other: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    one == other || real(one).is_some_and(|there| Some(there) == real(other))
+}
+
 /// What the manager says of the unit.
 struct Told {
     masked: bool,
@@ -120,14 +127,14 @@ struct Told {
     from: Option<PathBuf>,
     /// Some link has it start. None where it has no such unit to tell of.
     enabled: Option<bool>,
+    /// A link that is not ours has it start.
+    also: bool,
 }
 
 pub struct Linux<M> {
     folders: Folders,
     unit: PathBuf,
     link: PathBuf,
-    /// Other folders of systemd's, where a link can have the unit start.
-    others: Vec<PathBuf>,
     user: u32,
     /// The account's own folder, as the system has it.
     home: Option<PathBuf>,
@@ -149,32 +156,24 @@ impl Linux<Systemctl> {
             config: above(&dirs.config),
             state: above(&dirs.state),
         };
-        let runtime = dirs.runtime.iter().map(|dir| dir.join("systemd/user"));
-        let share = dirs
-            .home
-            .iter()
-            .map(|home| home.join(".local/share/systemd/user"));
-        let others = SYSTEM_UNITS.iter().map(PathBuf::from);
-        let others = others.chain(runtime).chain(share).collect();
         let user = nix::unistd::geteuid();
         let account = nix::unistd::User::from_uid(user).ok().flatten();
         let linger = account.as_ref().map(|it| Path::new(LINGER).join(&it.name));
         Self {
             linger,
             home: account.map(|account| account.dir),
-            ..Self::new(folders, others, user.as_raw(), manager)
+            ..Self::new(folders, user.as_raw(), manager)
         }
     }
 }
 
 impl<M: Manager> Linux<M> {
-    pub fn new(folders: Folders, others: Vec<PathBuf>, user: u32, manager: Option<M>) -> Self {
+    pub fn new(folders: Folders, user: u32, manager: Option<M>) -> Self {
         let units = folders.config.join("systemd/user");
         Self {
             unit: units.join(UNIT),
             link: units.join("default.target.wants").join(UNIT),
             folders,
-            others,
             user,
             home: None,
             manager,
@@ -203,11 +202,29 @@ impl<M: Manager> Linux<M> {
         }
     }
 
-    /// A link that is not ours and has systemd start whatever unit has the
-    /// entry's name, in any of its folders.
-    fn also(&self) -> std::io::Result<Option<PathBuf>> {
+    /// Every folder the manager looks for units in, as it says itself: a
+    /// variable that it was started with can add any. The entry's own has to
+    /// be one.
+    fn looked_in(&self) -> Result<Vec<PathBuf>, Problem> {
+        let manager = self.manager.as_ref().ok_or(Problem::NotSupported)?;
+        let shown = manager.run(&["show", "--property=UnitPath"])?;
+        if !shown.ok {
+            return Err(Problem::Unreadable);
+        }
+        let folders = unit_folders(&shown.said).ok_or(Problem::Unreadable)?;
         let own = crate::util::directory_of(&self.unit);
-        for dir in std::iter::once(own).chain(self.others.iter().map(PathBuf::as_path)) {
+        if !folders.iter().any(|folder| same(folder, own)) {
+            return Err(Problem::EnvironmentDiffers);
+        }
+        Ok(folders)
+    }
+
+    /// A link that is not ours and has systemd start whatever unit has the
+    /// entry's name, in any of these folders. It counts where it leads to
+    /// nothing too. One that cannot be looked for is an error.
+    fn also(&self, folders: &[PathBuf]) -> std::io::Result<Option<PathBuf>> {
+        let own = crate::util::directory_of(&self.link);
+        for dir in folders {
             let listed = match std::fs::read_dir(dir) {
                 Ok(listed) => listed,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -218,9 +235,18 @@ impl<M: Manager> Linux<M> {
                 let starts = of
                     .extension()
                     .is_some_and(|it| it == "wants" || it == "requires" || it == "upholds");
+                if !starts || same(&of, own) {
+                    continue;
+                }
                 let link = of.join(UNIT);
-                if starts && link != self.link && std::fs::symlink_metadata(&link).is_ok() {
-                    return Ok(Some(link));
+                match std::fs::symlink_metadata(&link) {
+                    Ok(_) => return Ok(Some(link)),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) => {}
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -237,6 +263,8 @@ impl<M: Manager> Linux<M> {
         if folders.as_ref() != Some(&self.folders) {
             return Err(Problem::EnvironmentDiffers);
         }
+        let also = self.also(&self.looked_in()?);
+        let also = also.map_err(|_| Problem::Unreadable)?.is_some();
         let shown = manager.run(&[
             "show",
             "--property=LoadState,FragmentPath,DropInPaths",
@@ -274,6 +302,7 @@ impl<M: Manager> Linux<M> {
             altered: !drops.is_empty() || !matches!(load, "loaded" | "not-found" | "masked"),
             from: Some(PathBuf::from(from)).filter(|from| !from.as_os_str().is_empty()),
             enabled,
+            also,
         })
     }
 
@@ -281,11 +310,16 @@ impl<M: Manager> Linux<M> {
     /// of one of ours. Whatever else has the name by then stays.
     fn write(&self, program: &Path) -> std::io::Result<()> {
         let text = unit::text(program).ok_or(ErrorKind::InvalidInput)?;
-        put(&self.unit, &text, 0o600, || match self.entry()? {
+        let replaces = || match self.entry()? {
             Found::Nothing => {
                 // The new unit would be turned on by being there.
                 let link = match self.linked()? {
-                    Found::Nothing => self.also()?,
+                    Found::Nothing => {
+                        let folders = self.looked_in().map_err(|_| {
+                            std::io::Error::other("systemd did not say where it looks for units")
+                        })?;
+                        self.also(&folders)?
+                    }
                     Found::Ours(()) | Found::Foreign => Some(self.link.clone()),
                 };
                 match link {
@@ -298,7 +332,10 @@ impl<M: Manager> Linux<M> {
             }
             Found::Ours(_) => Ok(true),
             Found::Foreign => Err(foreign()),
-        })
+        };
+        // Before a folder is made for it, and again just before it is there.
+        replaces()?;
+        put(&self.unit, &text, 0o600, replaces)
     }
 
     fn turn_on(&self) -> std::io::Result<()> {
@@ -343,7 +380,7 @@ impl<M: Manager> Provider for Linux<M> {
     }
 
     fn inspect(&self, program: Option<&Path>) -> State {
-        let (Ok(entry), Ok(link), Ok(also)) = (self.entry(), self.linked(), self.also()) else {
+        let (Ok(entry), Ok(link)) = (self.entry(), self.linked()) else {
             return State::unknown(Problem::Unreadable);
         };
         let told = self.ask();
@@ -371,13 +408,13 @@ impl<M: Manager> Provider for Linux<M> {
                 Found::Nothing => (Registration::Off, None),
                 Found::Ours(()) | Found::Foreign => (Registration::On, None),
             },
-            Ok(told) => match (told.enabled, &link, &also) {
-                (Some(true), _, _) | (_, Found::Ours(()), _) | (_, _, Some(_)) => {
+            Ok(told) => match (told.enabled, &link, told.also) {
+                (Some(true), _, _) | (_, Found::Ours(()), _) | (_, _, true) => {
                     (Registration::On, None)
                 }
-                (Some(false), _, None) => (Registration::Off, None),
+                (Some(false), _, false) => (Registration::Off, None),
                 // Ours is there, and it knows of none.
-                (None, _, None) => (Registration::Unknown, Some(Problem::Unreadable)),
+                (None, _, false) => (Registration::Unknown, Some(Problem::Unreadable)),
             },
         };
         State {
