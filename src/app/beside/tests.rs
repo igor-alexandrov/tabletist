@@ -1485,6 +1485,13 @@ fn a_start_that_failed_too_is_said_and_tried_again_by_hand() {
     assert_eq!(app.notice, None);
 }
 
+/// The whole notice, in each system's own words.
+const WAITS: &str = if cfg!(target_os = "macos") {
+    "The background service did not start: The service was not ready in 15 seconds. Nothing serves programs until Keychain answers. Tabletist keeps trying."
+} else {
+    "The background service did not start: The service was not ready in 15 seconds. Nothing serves programs until the keyring answers. Tabletist keeps trying."
+};
+
 /// The person has a silent keyring read again now: refused, nothing that
 /// was approved is lost and nothing is served; answered, it is.
 #[test]
@@ -1500,8 +1507,8 @@ fn a_silent_keyring_can_be_asked_by_hand() {
     returns(&mut app);
     for _ in 0..2 {
         assert_eq!(app.serving_now().own, Own::Waiting);
-        let notice = app.notice.clone().unwrap();
-        assert!(notice.contains("Nothing serves programs until the keyring answers"));
+        assert_eq!(app.notice.as_deref(), Some(WAITS));
+        assert!(app.retries_in().is_some());
         app.apply(Action::Service(ServiceAct::ServeHere));
         frame(&mut app);
         assert!(starts(&app).is_empty());
