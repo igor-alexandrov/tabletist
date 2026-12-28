@@ -564,6 +564,13 @@ pub enum AgentsEvent {
         given: Option<bool>,
         checked: crate::service::readiness::Checked,
     },
+    /// What the [`beside::ServiceCommand::Login`] that `asked` found, or why
+    /// its change was not made.
+    #[cfg(any(unix, windows))]
+    Login {
+        asked: u64,
+        result: Result<crate::startup::login::Seen, crate::startup::login::Undone>,
+    },
     /// The person is told of this once.
     #[cfg(any(unix, windows))]
     ServiceSaid(beside::ServiceSaid),

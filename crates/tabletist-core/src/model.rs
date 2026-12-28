@@ -5525,6 +5525,8 @@ impl SettingsPane {
                 SettingsRow::Option(OptionId::AgentsNotify),
                 SettingsRow::Service,
                 SettingsRow::ServiceWindow,
+                SettingsRow::ServiceRestart,
+                SettingsRow::ServiceLogin,
                 SettingsRow::ServiceCheck,
                 SettingsRow::ServiceKeyring,
             ],
@@ -5558,6 +5560,17 @@ pub enum ServiceAct {
     Check,
     /// Have the system ask the person for the keyring, and look again.
     Authorize,
+    /// End the service where it is idle, and start another in its place.
+    Restart,
+    /// Have the system start it at login, or not, or start this copy where
+    /// its entry is of another; and read how it is set.
+    LoginOn,
+    LoginOff,
+    LoginRepair,
+    /// Take the entry away, where the system blocks it: it would start
+    /// again by itself once that is lifted.
+    LoginRemove,
+    LoginLook,
 }
 
 /// A row of the terminal look's Settings screen that the cursor can be on.
@@ -5577,6 +5590,10 @@ pub enum SettingsRow {
     Service,
     /// This window beside it: Enter opens an attached one, or serves here.
     ServiceWindow,
+    /// The service's restart: Enter asks for it.
+    ServiceRestart,
+    /// Start at login: Enter turns it on or off, or repairs it.
+    ServiceLogin,
     /// Whether the service could read what was approved: Enter looks.
     ServiceCheck,
     /// The keyring it is kept against: Enter has the system ask for it.
@@ -5594,6 +5611,8 @@ impl SettingsRow {
             Self::Option(option) => Some(option),
             Self::Service
             | Self::ServiceWindow
+            | Self::ServiceRestart
+            | Self::ServiceLogin
             | Self::ServiceCheck
             | Self::ServiceKeyring
             | Self::AgentsStatus

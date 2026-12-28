@@ -237,6 +237,60 @@ async fn beside_a_service_no_command_serves_reviews_or_approves_here() {
     assert!(role.handle(policy(), &told).is_some());
 }
 
+/// What a link says after the window took another role is of no service
+/// that it has.
+#[tokio::test]
+async fn an_old_link_says_nothing_over_a_new_one() {
+    let (told, role) = (Told::default(), Beside::default());
+    let (mut old, stream) = tokio::io::duplex(1 << 16);
+    role.attach(stream, "none".into(), &told);
+    let (_new, stream) = tokio::io::duplex(1 << 16);
+    role.attach(stream, "none".into(), &told);
+    link::write(&mut old, &snapshot(1, &[]), MAX_TO_DESKTOP)
+        .await
+        .unwrap();
+    drop(old);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(told.take(), []);
+    assert!(role.say(ToService::Shown {}));
+}
+
+/// A press that comes as the service goes is answered, and one that finds
+/// nothing to restart leaves the link there is.
+#[tokio::test]
+async fn a_restart_is_always_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (told, role) = (Told::default(), Beside::default());
+    let not_running = AgentsEvent::ServiceSaid(ServiceSaid::Restarted(Box::new(
+        crate::service::Restarted::NotRunning,
+    )));
+    let restart = || {
+        let dir = dir.path().to_owned();
+        role.restart(dir, "one".into(), &told);
+    };
+    role.gone(None, dir.path().to_owned(), &told);
+    told.take();
+    restart();
+    assert_eq!(told.take(), std::slice::from_ref(&not_running));
+    let (service, stream) = tokio::io::duplex(1 << 16);
+    role.attach(stream, dir.path().to_owned(), &told);
+    restart();
+    restart();
+    let mut said = Vec::new();
+    while said.is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said = told.take();
+    }
+    assert_eq!(said, [not_running]);
+    assert!(role.say(ToService::Shown {}));
+    // Its end is told as ever.
+    drop(service);
+    while said.last() != Some(&AgentsEvent::Service(Supervision::Gone)) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said.extend(told.take());
+    }
+}
+
 fn review(id: &ProposalId) -> Review {
     use crate::proposals::review::{Column, Placeholders, Row, Target};
     use tabletist_access::proposals::Status as Step;

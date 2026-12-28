@@ -16,7 +16,7 @@ pub(crate) struct Said {
     pub detail: String,
     /// Whether programs are served.
     pub tone: Tone,
-    /// The most useful first; two at most.
+    /// The most useful first; three at most.
     pub acts: Vec<ServiceAct>,
 }
 
@@ -34,7 +34,7 @@ impl Said {
         self.acts.iter().copied().find(|act| match act {
             ServiceAct::Start | ServiceAct::Stop => !window,
             ServiceAct::Open | ServiceAct::ServeHere => window,
-            ServiceAct::Check | ServiceAct::Authorize => false,
+            _ => false,
         })
     }
 
@@ -60,6 +60,12 @@ pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String)
                 msgid("The background service is starting"),
             );
         }
+        Some(ServiceAct::Restart) => {
+            return under_way(
+                msgid("Restarting"),
+                msgid("The background service is restarted where nothing is under way in it"),
+            );
+        }
         Some(ServiceAct::Stop) => {
             return under_way(msgid("Stopping"), msgid("Calls under way are ending"));
         }
@@ -67,8 +73,12 @@ pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String)
     }
     let mut said = supervised(now, locale, label);
     // Pressed already, or it waits for what the person answers the system.
-    if matches!(now.check.under_way, Some(Looks::Start | Looks::Asking)) {
-        said.acts.retain(|act| *act != ServiceAct::Start);
+    if matches!(
+        now.check.under_way,
+        Some(Looks::Start | Looks::Restart | Looks::Asking)
+    ) {
+        said.acts
+            .retain(|act| !matches!(act, ServiceAct::Start | ServiceAct::Restart));
     }
     said
 }
@@ -118,7 +128,7 @@ fn supervised(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> S
                 msgid("Programs are served also with every window closed"),
             ),
             tone(status),
-            &[ServiceAct::Stop],
+            &[ServiceAct::Stop, ServiceAct::Restart],
         ),
         Supervision::Beside(Some(status)) => of(
             state(status),
@@ -129,9 +139,9 @@ fn supervised(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> S
             tone(status),
             // Windows of the service are not made on every system.
             if cfg!(unix) {
-                &[ServiceAct::Open, ServiceAct::Stop]
+                &[ServiceAct::Open, ServiceAct::Stop, ServiceAct::Restart]
             } else {
-                &[ServiceAct::Stop]
+                &[ServiceAct::Stop, ServiceAct::Restart]
             },
         ),
         Supervision::Beside(None) => of(
@@ -162,7 +172,7 @@ pub(crate) fn check(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String
             )],
             Tone::Quiet,
         ),
-        (Some(Looks::Only), _) => (
+        (Some(Looks::Only | Looks::Restart | Looks::AtLogin), _) => (
             msgid("Checking"),
             vec![msgid(
                 "Checking whether the service can read your approvals",
@@ -216,6 +226,11 @@ pub(crate) fn check(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String
             };
             if cfg!(target_os = "macos") && found.checked.checked_by == CheckedBy::ThisProcess {
                 words.push(msgid("Only this window was checked. The background service may have different permissions"));
+            }
+            if now.supervision.status().is_some() {
+                words.push(msgid(
+                    "This is about the service's next start: the one that runs now goes on",
+                ));
             }
             (state, words, tone)
         }
@@ -291,6 +306,12 @@ pub(crate) fn label(act: ServiceAct) -> Msgid {
         ServiceAct::Open => msgid("Open attached window"),
         ServiceAct::ServeHere => msgid("Serve from this window"),
         ServiceAct::Check => msgid("Check now"),
+        ServiceAct::Restart => msgid("Restart service"),
+        ServiceAct::LoginOn => msgid("Turn on start at login"),
+        ServiceAct::LoginOff => msgid("Turn off start at login"),
+        ServiceAct::LoginRepair => msgid("Repair start at login"),
+        ServiceAct::LoginRemove => msgid("Remove start at login"),
+        ServiceAct::LoginLook => msgid("Check start at login again"),
         ServiceAct::Authorize if cfg!(target_os = "macos") => msgid("Authorize Keychain access…"),
         ServiceAct::Authorize => msgid("Unlock keyring…"),
     }

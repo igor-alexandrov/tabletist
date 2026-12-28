@@ -639,3 +639,126 @@ fn a_window_looks_whether_a_service_could_start() {
     window.has(json!({ "do": "quit" }));
     child.wait().unwrap();
 }
+
+fn beside(line: &Json) -> bool {
+    line["service"] == "beside" && line["status"]["state"] == "serving"
+}
+
+/// The old link's end comes when it comes, and says nothing of the new one.
+#[test]
+fn a_window_that_restarts_its_service_stands_beside_the_new_one() {
+    let place = Place::new();
+    let old = place.start_on_a_display().json()["service"]["instance"].clone();
+    let window = opened(&place);
+    window.has(json!({ "do": "restart", "instance": old }));
+    let now = window.until("beside the new one", beside);
+    assert_ne!(now["status"]["instance"], old);
+    std::thread::sleep(Duration::from_millis(500));
+    let said = window.said();
+    assert!(
+        !said.iter().any(|line| line["service"] == "gone"),
+        "{said:#?}"
+    );
+    assert!(!said.iter().any(|line| line["service"] == "embedded"));
+    let anew = |line: &Json| {
+        line["said"]
+            .as_str()
+            .is_some_and(|said| said.contains("Anew"))
+    };
+    assert_eq!(said.iter().filter(|line| anew(line)).count(), 1);
+    let status = place.status();
+    assert_eq!(status["service"]["instance"], now["status"]["instance"]);
+    assert_eq!(status["service"]["desktops"], 0);
+    // The run it showed is over: the one there now is left alone.
+    window.has(json!({ "do": "restart", "instance": old }));
+    window.until("told so", |line| {
+        line["said"]
+            .as_str()
+            .is_some_and(|said| said.contains("Replaced"))
+    });
+    assert_eq!(
+        place.status()["service"]["instance"],
+        now["status"]["instance"]
+    );
+}
+
+#[test]
+fn a_restart_refused_as_busy_leaves_the_window_attached() {
+    let place = Place::new();
+    let old = place.start_on_a_display().json()["service"]["instance"].clone();
+    let window = opened(&place);
+    let mut reading = place
+        .command(&[
+            "query",
+            crate::place::SHOP,
+            crate::place::LONG,
+            "--format",
+            "json",
+        ])
+        .spawn()
+        .unwrap();
+    place.until("ran the call", |status| status["service"]["calls"] == 1);
+    window.has(json!({ "do": "restart", "instance": old }));
+    window.until("told so", |line| {
+        line["said"]
+            .as_str()
+            .is_some_and(|said| said.contains("Busy"))
+    });
+    assert!(reading.try_wait().unwrap().is_none());
+    reading.kill().unwrap();
+    reading.wait().unwrap();
+    place.until("let the call go", |status| status["service"]["calls"] == 0);
+    let status = place.status();
+    assert_eq!(
+        (
+            &status["service"]["instance"],
+            &status["service"]["desktops"]
+        ),
+        (&old, &json!(1))
+    );
+    // Its own stop still goes over the link it has.
+    window.has(json!({ "do": "stop_service" }));
+    window.until("told that it is gone", |line| line["service"] == "gone");
+    // One that somebody starts later is found.
+    place.start().json();
+    window.until("beside it", beside);
+}
+
+/// A window's change is made on what it was shown, and what was read after
+/// it is what it hears.
+#[test]
+fn a_window_changes_start_at_login_on_what_it_read() {
+    let place = Place::new();
+    let mut child = place.command(&["open"]).spawn().unwrap();
+    let window = Desktop {
+        place: &place,
+        id: child.id(),
+        asked: Default::default(),
+    };
+    let last = |many: usize| {
+        let of = |said: Vec<Json>| -> Vec<Json> {
+            said.into_iter()
+                .filter(|line| !line["login"].is_null())
+                .collect()
+        };
+        window.until("answered", |_| of(window.said()).len() >= many);
+        of(window.said())[many - 1].clone()
+    };
+    window.has(json!({ "do": "login" }));
+    assert_eq!(last(1)["login"]["next_login"], "does_not");
+    window.has(json!({ "do": "login", "change": "enable" }));
+    assert_eq!(last(2)["login"]["next_login"], "starts");
+    // Turned off from a terminal meanwhile: the window's own is not laid
+    // over that.
+    assert_eq!(place.run(&["service", "disable"]).code, 0);
+    window.has(json!({ "do": "login", "change": "disable" }));
+    let refused = last(3);
+    assert_eq!(refused["code"], "startup_changed");
+    assert_eq!(refused["login"]["registration"], "off");
+    window.has(json!({ "do": "login", "change": "enable" }));
+    assert_eq!(last(4)["login"]["next_login"], "starts");
+    // Nothing of it started a service.
+    assert_eq!(place.status()["state"], "stopped");
+    window.has(json!({ "do": "quit" }));
+    child.wait().unwrap();
+}

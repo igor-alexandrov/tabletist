@@ -122,14 +122,14 @@ fn a_command_is_done_on_what_was_shown_or_not_at_all() {
         .does(Command::Uninstall, Some(&shown))
         .unwrap_err();
     assert_eq!(undone.code, "startup_changed");
-    assert_eq!(*undone.now, Seen::new(now.clone(), false));
+    assert_eq!(*undone.now, Seen::made(now.clone()));
     // Shown that, it is tried: here it fails, and says how it was left.
     let undone = login(dir.path(), now.clone())
         .does(Command::Uninstall, Some(&*undone.now))
         .unwrap_err();
     assert_eq!(undone.code, "startup_incomplete");
     assert!(undone.message.contains("no room"), "{}", undone.message);
-    assert_eq!(*undone.now, Seen::new(now, false));
+    assert_eq!(*undone.now, Seen::made(now));
 }
 
 #[test]

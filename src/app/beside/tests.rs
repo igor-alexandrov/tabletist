@@ -1,6 +1,8 @@
 //! A window beside a service: what the person gives is written with the
 //! files that ask for it, and what another changes is read again quietly.
 
+mod startup;
+
 use std::path::Path;
 
 use crate::app::{App, Own};

@@ -559,3 +559,214 @@ fn the_pane_says_a_refusal_once() {
         assert_eq!(said.count(), 1, "{}", harness.app.look.name);
     }
 }
+
+/// Start at login as it was read, and what of it can be pressed first.
+fn login_states() -> Vec<(crate::startup::State, &'static str, &'static [ServiceAct])> {
+    use crate::startup::{Definition, Problem, Program, Registration, State as Entry};
+    use ServiceAct::{LoginLook, LoginOff, LoginOn, LoginRemove, LoginRepair};
+    let entry = |definition, registration, problem| Entry {
+        definition,
+        registration,
+        program: Program::Ok,
+        path: Some("/opt/other/tabletist".into()),
+        problem,
+    };
+    let asks = Some(Problem::ApprovalUnknown);
+    vec![
+        (
+            entry(Definition::Absent, Registration::Off, None),
+            "The service starts only when you start it",
+            &[LoginOn],
+        ),
+        (
+            entry(Definition::Current, Registration::On, None),
+            "The service starts when you log in",
+            &[LoginOff],
+        ),
+        (
+            entry(Definition::Stale, Registration::On, None),
+            "It is set up for another copy or version of Tabletist: /opt/other/tabletist",
+            &[LoginRepair, LoginOff],
+        ),
+        (
+            entry(Definition::Current, Registration::On, asks),
+            "macOS does not say whether it allows it",
+            &[LoginOff, LoginLook],
+        ),
+        (
+            entry(Definition::Stale, Registration::On, asks),
+            "macOS does not say whether it allows it",
+            &[LoginRepair, LoginOff],
+        ),
+        (
+            entry(Definition::Current, Registration::Blocked, None),
+            "It may start again by itself once that is lifted, unless you remove it",
+            &[LoginRemove, LoginLook],
+        ),
+        (
+            entry(Definition::Foreign, Registration::Unknown, None),
+            "An entry that Tabletist did not write, or that was edited, has its name: /its/place",
+            &[LoginLook],
+        ),
+    ]
+}
+
+/// What was asked of start at login: the number of each, and its change.
+fn logins(harness: &Harness) -> Vec<(u64, Option<crate::startup::Command>)> {
+    let sent = harness.app.backend.sent.iter();
+    sent.filter_map(|sent| match sent {
+        Command::Agents(AgentsCommand::Service(ServiceCommand::Login {
+            asked, change, ..
+        })) => Some((*asked, change.as_ref().map(|(change, _)| *change))),
+        _ => None,
+    })
+    .collect()
+}
+
+/// The pane open, with `entry` read: no system is asked for it.
+fn read_login(look: Look, entry: crate::startup::State) -> Harness {
+    let mut harness = serving(look);
+    harness
+        .app
+        .starts_at_login(|_| panic!("a test asked the system"));
+    harness.app.apply(Action::ShowAgentSettings);
+    harness.settle();
+    login_answers(&mut harness, entry);
+    harness
+}
+
+/// Answers the last of what was asked with `entry`.
+fn login_answers(harness: &mut Harness, entry: crate::startup::State) {
+    let asked = logins(harness).last().unwrap().0;
+    let result = Ok(crate::startup::login::Seen::made(entry));
+    told(harness, AgentsEvent::Login { asked, result });
+}
+
+#[test]
+fn start_at_login_is_said_as_it_is_and_offers_what_can_be_done() {
+    use crate::ui::settings::background::label;
+    let all = [
+        ServiceAct::LoginOn,
+        ServiceAct::LoginOff,
+        ServiceAct::LoginRepair,
+        ServiceAct::LoginRemove,
+        ServiceAct::LoginLook,
+    ];
+    for look in looks() {
+        for (entry, words, acts) in login_states() {
+            let mut harness = read_login(look, entry);
+            let name = harness.app.look.name;
+            let small = harness.app.look.label(words);
+            let said = labels(&harness.settle());
+            let has = |words: &str| said.iter().any(|label| label.contains(words));
+            assert!(has(words) || has(&small), "{name}: {words}: {said:#?}");
+            // The terminal look has a row, whose Enter is the first of them.
+            if look.name != Look::omarchy().name {
+                assert!(has("Start the background service when I log in"));
+                for act in all {
+                    let there = harness.has(&label(act).say(harness.app.locale));
+                    assert_eq!(there, acts.contains(&act), "{name}: {words}: {act:?}");
+                }
+            }
+        }
+    }
+    // A demo and a test show none.
+    let mut harness = serving(Look::macos());
+    harness.app.apply(Action::ShowAgentSettings);
+    harness.settle();
+    assert!(!harness.has("Start the background service when I log in"));
+}
+
+/// By a screen reader's press, and what it came to is read out.
+#[test]
+fn start_at_login_is_turned_on_once_and_what_the_check_found_is_said() {
+    let states = login_states();
+    for look in [Look::macos(), Look::standard()] {
+        let mut harness = read_login(look, states[0].0.clone());
+        supervised(
+            &mut harness,
+            Supervision::Beside(Some(status(State::Serving, None))),
+        );
+        harness.click("Turn on start at login");
+        harness.settle();
+        assert!(!harness.has("Turn on start at login"));
+        let asked: Vec<_> = logins(&harness).iter().map(|(_, change)| *change).collect();
+        assert_eq!(asked, [None, Some(crate::startup::Command::Enable)]);
+        login_answers(&mut harness, states[1].0.clone());
+        assert_eq!(checks(&harness).len(), 1);
+        found(&mut harness, None, SILENT);
+        // It is on, and the service runs: neither is said to be undone.
+        assert!(harness.has("Turn off start at login") && harness.has("Stop service"));
+        let said = labels(&harness.settle()).join("\n");
+        let next = "This is about the service's next start: the one that runs now goes on";
+        assert!(said.contains(next), "{said}");
+        assert!(said.contains("Needs attention"), "{said}");
+    }
+}
+
+/// The terminal look's rows: a key that is held asks once.
+#[test]
+fn the_terminal_looks_rows_restart_and_set_start_at_login() {
+    use crate::model::{SettingsPane, SettingsRow};
+    let states = login_states();
+    let rows = SettingsPane::Agents.rows();
+    let at = |row| rows.iter().position(|other| *other == row).unwrap();
+    let held = || crate::testing::key(egui::Key::Enter, egui::Modifiers::NONE);
+    let enter = |harness: &mut Harness| {
+        harness.frame(vec![held()]);
+        harness.frame(vec![held()]);
+        harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    };
+    let mut harness = read_login(Look::omarchy(), states[5].0.clone());
+    supervised(
+        &mut harness,
+        Supervision::Beside(Some(status(State::Serving, None))),
+    );
+    for _ in 0..at(SettingsRow::ServiceRestart) {
+        super::tests::type_key(&mut harness, egui::Key::J, "j");
+    }
+    enter(&mut harness);
+    assert_eq!(checks(&harness).len(), 1);
+    found(&mut harness, None, Readiness::Verified);
+    assert!(matches!(
+        asked(&harness),
+        Some(ServiceCommand::Restart { instance, .. }) if instance == "one"
+    ));
+    enter(&mut harness);
+    assert_eq!(checks(&harness).len(), 1);
+    super::tests::type_key(&mut harness, egui::Key::J, "j");
+    enter(&mut harness);
+    let changes: Vec<_> = logins(&harness).iter().map(|(_, change)| *change).collect();
+    assert_eq!(changes, [None, Some(crate::startup::Command::Uninstall)]);
+    login_answers(&mut harness, states[0].0.clone());
+    // Each is drawn as the row it is.
+    harness.click("Start at login");
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    let last = logins(&harness).last().unwrap().1;
+    assert_eq!(last, Some(crate::startup::Command::Enable));
+}
+
+/// A restart is offered beside a service that runs, by its name, and not
+/// while it is under way.
+#[test]
+fn a_service_that_runs_can_be_restarted_from_the_pane() {
+    for look in [Look::macos(), Look::standard()] {
+        let mut harness = serving(look);
+        harness.app.apply(Action::ShowAgentSettings);
+        harness.settle();
+        assert!(!harness.has("Restart service"));
+        supervised(
+            &mut harness,
+            Supervision::Attached(status(State::Serving, None)),
+        );
+        harness.click("Restart service");
+        harness.settle();
+        assert!(!harness.has("Restart service"));
+        found(&mut harness, None, Readiness::Verified);
+        assert!(harness.has("Restarting") && !harness.has("Stop service"));
+        let busy = crate::service::Restarted::NotRunning;
+        let said = ServiceSaid::Restarted(Box::new(busy));
+        told(&mut harness, AgentsEvent::ServiceSaid(said));
+        assert!(harness.has("Restart service"));
+    }
+}

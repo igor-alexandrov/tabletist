@@ -528,6 +528,8 @@ fn main_beside(
             // Not for a demo: its profile and its keyring are throwaway.
             if !demo {
                 app.serve_agents();
+                #[cfg(any(unix, windows))]
+                app.starts_at_login(crate::startup::login::Login::native);
             }
             if demo {
                 demo_setup(&mut app);

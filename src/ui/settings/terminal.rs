@@ -957,6 +957,24 @@ fn agent_rows(
                 let hint = service_hint(ui, server.background.act(true), skin);
                 (msgid("This window"), value, hint)
             }
+            8 => {
+                let act = server.background.has(ServiceAct::Restart);
+                let words = match act {
+                    Some(_) => skin.say(msgid("only while it is idle")),
+                    None => "–".into(),
+                };
+                let value = Text::one(look, role, &words, skin.palette.dim);
+                (msgid("Restart service"), value, service_hint(ui, act, skin))
+            }
+            9 => {
+                let login = server.login.as_ref();
+                let value = match login {
+                    Some(login) => status_mark(login.state, login.tone, skin),
+                    None => Text::one(look, role, "–", skin.palette.dim),
+                };
+                let act = login.and_then(|login| login.acts.first().copied());
+                (msgid("Start at login"), value, service_hint(ui, act, skin))
+            }
             6 | 7 => {
                 let check = server.check.as_ref();
                 let has = |act| check.and_then(|said| said.has(act));
@@ -988,7 +1006,7 @@ fn agent_rows(
     // Their labels and values with the options': all of the pane's columns
     // line up.
     let mut widest = widths(ui, &OptionId::AGENTS, settings, skin);
-    for which in 0..8 {
+    for which in 0..10 {
         let (name, value, hint) = text_of(ui, which);
         let label = role.width(ui.ctx(), look.faces, &format!("▌{}", skin.say(name)));
         widest.0 = widest.0.max(label);
@@ -1097,8 +1115,13 @@ fn agent_rows(
         widgets::announce_polite(ui, rect, detail.galley.text());
     };
     detail(ui, &server.background.detail);
-    text(ui, 10, 6, actions);
-    text(ui, 11, 7, actions);
+    text(ui, 10, 8, actions);
+    text(ui, 11, 9, actions);
+    if let Some(login) = &server.login {
+        detail(ui, &login.detail);
+    }
+    text(ui, 12, 6, actions);
+    text(ui, 13, 7, actions);
     if let Some(check) = &server.check {
         detail(ui, &check.detail);
     }
@@ -2310,6 +2333,13 @@ fn footer(
                 SettingsRow::ServiceWindow => (
                     msgid("serve or attach"),
                     msgid("Serve from this window or attach one"),
+                ),
+                SettingsRow::ServiceRestart => {
+                    (msgid("restart"), msgid("Restart the background service"))
+                }
+                SettingsRow::ServiceLogin => (
+                    msgid("start at login"),
+                    msgid("Start the background service when I log in"),
                 ),
                 SettingsRow::ServiceCheck => (
                     msgid("check"),

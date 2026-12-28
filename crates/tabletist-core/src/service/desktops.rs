@@ -376,6 +376,7 @@ impl Tell for Hub {
             | AgentsEvent::Quiet(_)
             | AgentsEvent::LinkOver
             | AgentsEvent::Readiness { .. }
+            | AgentsEvent::Login { .. }
             | AgentsEvent::ServiceSaid(_) => {}
         }
     }

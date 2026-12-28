@@ -67,7 +67,7 @@ impl Login {
             return Seen::unknown(Problem::NotSupported);
         };
         let state = provider.inspect(self.program.as_deref().ok());
-        Seen::new(state, provider.lingers())
+        Seen::new(state, provider.lingers()).at(provider.place())
     }
 
     /// Does `command`, and says what came of it. `shown`: what the person
@@ -78,7 +78,7 @@ impl Login {
     pub fn does(&self, command: Command, shown: Option<&Seen>) -> Result<Done, Undone> {
         let Some(provider) = &self.provider else {
             let now = Seen::unknown(Problem::NotSupported);
-            return Err(Undone::new(&Refused::Unavailable, now, ""));
+            return Err(Undone::new(&Refused::Unavailable, now));
         };
         let program = self.program.as_deref().map_err(|why| *why);
         let applied = apply(
@@ -93,9 +93,9 @@ impl Login {
             after,
             result,
         } = applied;
-        let now = Seen::new(after, provider.lingers());
+        let now = Seen::new(after, provider.lingers()).at(provider.place());
         match result {
-            Err(why) => Err(Undone::new(&why, now, &provider.place())),
+            Err(why) => Err(Undone::new(&why, now)),
             Ok(()) => Ok(Done {
                 result: match (command, before == now.state) {
                     (_, true) => "unchanged",
@@ -143,12 +143,29 @@ pub async fn inspected(login: impl FnOnce() -> Login + Send + 'static) -> Seen {
 pub struct Seen {
     state: State,
     pub startup: Startup,
+    /// Where the entry is, for the person to find one that is not ours.
+    /// Empty where the system was not asked.
+    pub place: String,
 }
 
 impl Seen {
     fn new(state: State, lingers: bool) -> Self {
         let startup = Startup::of(&state, lingers);
-        Self { state, startup }
+        Self {
+            state,
+            startup,
+            place: String::new(),
+        }
+    }
+
+    fn at(self, place: String) -> Self {
+        Self { place, ..self }
+    }
+
+    /// One a test makes: no system is asked.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn made(state: State) -> Self {
+        Self::new(state, false).at("/its/place".into())
     }
 
     fn unknown(problem: Problem) -> Self {
@@ -171,13 +188,17 @@ pub struct Done {
 pub struct Undone {
     pub code: &'static str,
     pub message: String,
+    /// What the step that failed said, where one did.
+    pub why: Option<String>,
+    /// What is wrong with this copy's program, where that is why.
+    pub unsuitable: Option<Unsuitable>,
     /// As it was left, which may be part of the way.
     pub now: Box<Seen>,
 }
 
 impl Undone {
-    /// `place`: where the entry is, to name one that is not ours to touch.
-    fn new(why: &Refused, now: Seen, place: &str) -> Self {
+    fn new(why: &Refused, now: Seen) -> Self {
+        let place = &now.place;
         let (code, message) = match why {
             Refused::Changed => (
                 "startup_changed",
@@ -230,6 +251,14 @@ impl Undone {
         Self {
             code,
             message,
+            why: match why {
+                Refused::Incomplete(why) => why.clone(),
+                _ => None,
+            },
+            unsuitable: match why {
+                Refused::Program(why) => Some(*why),
+                _ => None,
+            },
             now: Box::new(now),
         }
     }
