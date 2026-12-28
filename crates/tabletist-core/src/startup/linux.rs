@@ -5,28 +5,23 @@
 //! whether something else is in the way: it is asked, and told to read its
 //! files again, and never to start, stop, enable or disable anything.
 
-use std::io::{ErrorKind, Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::io::{ErrorKind, Read as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
+use super::unix::{Found, Ran, bounded, foreign, judged, lasting, own_text, put};
 use super::{
-    Definition, File, Problem, Program, Provider, Registration, State, Step, System, Unsuitable,
-    program_for, unit,
+    Definition, Problem, Program, Provider, Registration, State, Step, System, Unsuitable, unit,
 };
 use crate::paths::AppDirs;
 
 /// The entry's name, for good: a later version finds it by this.
 const UNIT: &str = "dev.tabletist.Tabletist.service";
 
-/// How long one question to systemd may take, and how much of its answer is
-/// read.
+/// How long one question to systemd may take.
 const TIME: Duration = Duration::from_secs(3);
-const MOST: u64 = 256 * 1024;
-
-/// The longest unit that can be ours: a path has 4096 bytes at most.
-const LONGEST: u64 = 16 * 1024;
 
 /// Where systemd's program is. Never looked for on the `PATH`.
 const SYSTEMCTL: [&str; 3] = [
@@ -44,14 +39,6 @@ const SYSTEM_UNITS: [&str; 6] = [
     "/usr/local/lib/systemd/user",
     "/usr/lib/systemd/user",
 ];
-
-/// What the user's systemd answered: whether it did what it was asked, and
-/// its words. They can hold the whole environment, so they are never shown
-/// or logged.
-pub struct Ran {
-    pub ok: bool,
-    pub said: String,
-}
 
 /// Runs `systemctl --user` with these words.
 pub trait Manager {
@@ -78,51 +65,6 @@ impl Manager for Systemctl {
             .env("LC_ALL", "C.UTF-8");
         bounded(&mut command, TIME)
     }
-}
-
-/// Runs `command` to its end, or ends it after `time`.
-fn bounded(command: &mut Command, time: Duration) -> Result<Ran, Problem> {
-    let deadline = Instant::now() + time;
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = {
-        let _alone = tabletist_db::starting::alone();
-        command.spawn().map_err(|_| Problem::Unreadable)?
-    };
-    let (says, said) = std::sync::mpsc::channel();
-    if let Some(pipe) = child.stdout.take() {
-        // Beside the wait: a full pipe would keep it from ending.
-        std::thread::spawn(move || {
-            let mut words = Vec::new();
-            let read = pipe.take(MOST).read_to_end(&mut words);
-            let _ = says.send(read.map(|_| words));
-        });
-    }
-    let left = || deadline.saturating_duration_since(Instant::now());
-    let said = said.recv_timeout(left());
-    let ended = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if !left().is_zero() => std::thread::sleep(Duration::from_millis(5)),
-            Ok(None) | Err(_) => break None,
-        }
-    };
-    let Some(status) = ended else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Problem::TimedOut);
-    };
-    let words = match said {
-        Ok(Ok(words)) if (words.len() as u64) < MOST => words,
-        Ok(_) => return Err(Problem::Unreadable),
-        Err(_) => return Err(Problem::TimedOut),
-    };
-    Ok(Ran {
-        ok: status.success(),
-        said: String::from_utf8(words).map_err(|_| Problem::Unreadable)?,
-    })
 }
 
 /// The folders that Tabletist's own are in, and systemd's units.
@@ -170,13 +112,6 @@ struct Told {
     from: Option<PathBuf>,
     /// Some link has it start. None where it has no such unit to tell of.
     enabled: Option<bool>,
-}
-
-/// What has the entry's name in one place.
-enum Found<T> {
-    Nothing,
-    Ours(T),
-    Foreign,
 }
 
 pub struct Linux<M> {
@@ -231,33 +166,13 @@ impl<M: Manager> Linux<M> {
         }
     }
 
-    /// The program the unit's file names. Its own name is never followed.
+    /// The program the unit's file names.
     fn entry(&self) -> std::io::Result<Found<PathBuf>> {
-        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
-        let opened = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(flags.bits().cast_signed())
-            .open(&self.unit);
-        let file = match opened {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Found::Nothing),
-            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {
-                return Ok(Found::Foreign);
-            }
-            Err(error) => return Err(error),
-        };
-        let about = file.metadata()?;
-        if !about.is_file() || about.uid() != self.user || about.len() > LONGEST {
-            return Ok(Found::Foreign);
-        }
-        let mut text = Vec::new();
-        // One byte more than any of ours: it may have grown since.
-        file.take(LONGEST + 1).read_to_end(&mut text)?;
-        let ours = String::from_utf8(text)
-            .ok()
-            .filter(|text| text.len() as u64 <= LONGEST)
-            .and_then(|text| unit::program(&text));
-        Ok(ours.map_or(Found::Foreign, Found::Ours))
+        Ok(match own_text(&self.unit, self.user)? {
+            Found::Nothing => Found::Nothing,
+            Found::Foreign => Found::Foreign,
+            Found::Ours(text) => unit::program(&text).map_or(Found::Foreign, Found::Ours),
+        })
     }
 
     /// Whether our link is there. `systemctl enable` makes the same one.
@@ -345,46 +260,28 @@ impl<M: Manager> Linux<M> {
         })
     }
 
-    /// The program an entry names, as it is now.
-    fn judged(&self, path: &Path) -> Program {
-        match lasting(path, None, self.user) {
-            Ok(there) if there == path => Program::Ok,
-            Ok(_) => Program::Unsuitable(Unsuitable::Versioned),
-            Err(Unsuitable::Gone) => Program::Missing,
-            Err(why) => Program::Unsuitable(why),
-        }
-    }
-
     /// The unit's file, whole: made where there is none, or put in the place
     /// of one of ours. Whatever else has the name by then stays.
     fn write(&self, program: &Path) -> std::io::Result<()> {
-        let dir = crate::util::directory_of(&self.unit);
-        crate::util::create_private_dir(dir)?;
         let text = unit::text(program).ok_or(ErrorKind::InvalidInput)?;
-        // Its own name ends in nothing that systemd reads.
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        file.write_all(text.as_bytes())?;
-        file.as_file().sync_all()?;
-        match self.entry()? {
+        put(&self.unit, &text, 0o600, || match self.entry()? {
             Found::Nothing => {
                 // The new unit would be turned on by being there.
                 let link = match self.linked()? {
                     Found::Nothing => self.also()?,
                     Found::Ours(()) | Found::Foreign => Some(self.link.clone()),
                 };
-                if let Some(link) = link {
-                    let why = format!(
+                match link {
+                    None => Ok(false),
+                    Some(link) => Err(std::io::Error::other(format!(
                         "{} would turn it on: remove that link first",
                         link.display()
-                    );
-                    return Err(std::io::Error::other(why));
+                    ))),
                 }
-                file.persist_noclobber(&self.unit)?
             }
-            Found::Ours(_) => file.persist(&self.unit)?,
-            Found::Foreign => return Err(foreign()),
-        };
-        Ok(())
+            Found::Ours(_) => Ok(true),
+            Found::Foreign => Err(foreign()),
+        })
     }
 
     fn turn_on(&self) -> std::io::Result<()> {
@@ -417,10 +314,6 @@ impl<M: Manager> Linux<M> {
             _ => Err(foreign()),
         }
     }
-}
-
-fn foreign() -> std::io::Error {
-    std::io::Error::other("the entry was changed by something else meanwhile")
 }
 
 impl<M: Manager> Provider for Linux<M> {
@@ -465,9 +358,9 @@ impl<M: Manager> Provider for Linux<M> {
         State {
             definition,
             registration,
-            program: named
-                .as_deref()
-                .map_or(Program::Unknown, |named| self.judged(named)),
+            program: named.as_deref().map_or(Program::Unknown, |named| {
+                judged(System::Linux, named, self.user)
+            }),
             path: named,
             problem,
         }
@@ -501,7 +394,12 @@ pub fn this_program() -> Result<PathBuf, Unsuitable> {
     let exe = std::env::current_exe().map_err(|_| Unsuitable::Gone)?;
     let of = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let image = image(&exe, of("APPIMAGE"), of("APPDIR"), mounted, is_image);
-    lasting(&exe, image.as_deref(), rustix::process::geteuid().as_raw())
+    lasting(
+        System::Linux,
+        &exe,
+        image.as_deref(),
+        rustix::process::geteuid().as_raw(),
+    )
 }
 
 /// The AppImage that `exe` runs from. The two variables are inherited by
@@ -538,39 +436,6 @@ fn is_image(path: &Path) -> bool {
     let mut head = [0; 11];
     let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head));
     read.is_ok() && head.starts_with(b"\x7fELF") && head.ends_with(b"AI\x02")
-}
-
-fn lasting(exe: &Path, image: Option<&Path>, user: u32) -> Result<PathBuf, Unsuitable> {
-    let real = |path: &Path| std::fs::canonicalize(path).ok();
-    let same = |path: &Path| real(path).is_some_and(|there| Some(there) == real(exe));
-    program_for(System::Linux, exe, image, same, |path| {
-        let about = std::fs::metadata(path).ok()?;
-        let (real, regular) = (real(path)?, about.is_file() && about.mode() & 0o111 != 0);
-        // Whoever may write a folder on the way can put another file there.
-        let folders = path
-            .ancestors()
-            .chain(real.ancestors())
-            .filter(|it| *it != path && *it != real);
-        let mut folders = folders.map(std::fs::metadata);
-        let others_write = others_write(&about, user)
-            || folders.any(|it| it.map_or(true, |it| others_write(&it, user)));
-        Some(File {
-            regular,
-            others_write,
-        })
-    })
-}
-
-fn others_write(about: &std::fs::Metadata, user: u32) -> bool {
-    let sticky = about.is_dir() && about.mode() & 0o1000 != 0;
-    may_others_write(about.uid(), about.mode(), sticky, user)
-}
-
-/// Whether anyone but `user` and root may write a file, or replace what is
-/// in a folder. A group is others, whatever its number: nothing here says
-/// who is in it. In a `sticky` folder each may replace only their own.
-fn may_others_write(owner: u32, mode: u32, sticky: bool, user: u32) -> bool {
-    (owner != user && owner != 0) || (mode & 0o022 != 0 && !sticky)
 }
 
 #[cfg(test)]

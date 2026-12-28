@@ -95,11 +95,14 @@ Files: `startup/macos.rs`, `startup/plist.rs` (pure), `tabletist-appkit` for
 the approval's status.
 
 - [ ] The plist's text and escaping, and reading it back.
-- [ ] Staged and turned on by rename, turned off with no `bootout`.
-- [ ] `print-disabled` parsed, and `unknown` where it does not parse.
-- [ ] `statusForLegacyURL` behind a safe call, `unknown` before macOS 13.
-      `objc2-service-management` is approved for this reading alone, and goes
-      again if native CI shows that it does not tell.
+- [ ] Staged, turned on by writing it in place, turned off with no `bootout`.
+- [ ] `print-disabled` parsed, and not known where it does not parse.
+- [ ] `statusForLegacyURL` behind a safe call, not known before macOS 13,
+      where the class is not there and nothing of it is linked. It goes again
+      if native CI shows that it does not tell.
+- [ ] `packaging/ci/startup-macos.sh`, run on a disposable runner alone. Its
+      login is `launchctl bootstrap`, run by the script: a runner cannot log
+      out. What a real login does stays a hand test.
 
 Pure parts are tested on Linux. The rest is type-checked here and run in CI.
 

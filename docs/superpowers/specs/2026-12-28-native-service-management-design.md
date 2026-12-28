@@ -187,21 +187,31 @@ standard input.
 ### macOS
 
 - **Definition:** a plist with `Label`, `ProgramArguments`, `RunAtLoad`,
-  `LimitLoadToSessionType` `Aqua` and `AbandonProcessGroup`. No `KeepAlive`.
+  `LimitLoadToSessionType` `Aqua`, `AbandonProcessGroup`, `ExitTimeOut` 20
+  and `AssociatedBundleIdentifiers`, by which Login Items names the app where
+  the signing teams match. No `KeepAlive`, and launchd's default limits.
+  One that differs from ours in a byte is somebody else's.
 - **Off:** the plist is staged in Tabletist's state folder, which launchd does
-  not read. **On:** the same plist is in `~/Library/LaunchAgents`.
+  not read. **On:** the same plist is in `~/Library/LaunchAgents`. Each is
+  written whole before the other is removed. With both there, the one that
+  launchd reads counts.
+- **Home:** launchd goes by the account's. Where `HOME` names another,
+  everything is `unknown` with `environment_differs`, and nothing is written.
 - **Turning it off** removes that file and does not run `bootout`, which
   would end a service that runs. launchd forgets the job at logout.
 - **Blocked:** `launchctl print-disabled gui/<uid>` names the label as
-  disabled. Its text is no stable interface: what does not parse is
-  `unknown`.
+  disabled. Its text is no stable interface: what does not parse is not
+  known. Tabletist never runs `launchctl enable` or `disable`.
 - **Approval:** from macOS 13 a person allows background items in System
-  Settings › General › Login Items. `SMAppService.statusForLegacyURL` may
-  say whether this one is allowed, and registers nothing (*to prove* for a
-  plist put there by hand). It would be read in `tabletist-appkit`, with one
-  new crate, `objc2-service-management`, approved for this reading alone:
-  nothing in it that registers is called. Where it is missing or does not
-  tell, `next_login` is `unknown` and the answer says where to look.
+  Settings › General › Login Items. `SMAppService.statusForLegacyURL` says
+  whether this one is allowed, and registers nothing (*to prove* for a plist
+  put there by hand). It is read in `tabletist-appkit` with no new crate: the
+  class is looked for as the program runs, since macOS 11 and 12 lack it.
+  *Requires approval* is `blocked`. Any answer but that and *enabled*, and
+  no answer in time, is not known.
+- **Not known** leaves the entry `on`, with `next_login` `unknown` and the
+  reason `approval_unknown`: a new agent may not have been seen yet, and
+  `enable` has done its part. The answer says where to look.
 
 ### Windows
 

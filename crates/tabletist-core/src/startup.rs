@@ -13,10 +13,17 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+// Its tests are over folders, so they run on Linux as well.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+pub mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod plist;
 mod program;
 mod state;
 #[cfg(any(target_os = "linux", test))]
 mod unit;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix;
 
 pub use program::{File, System, Unsuitable, program_for};
 pub use state::{

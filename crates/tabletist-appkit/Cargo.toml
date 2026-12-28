@@ -1,15 +1,16 @@
 [package]
 name = "tabletist-appkit"
 version = "0.1.0"
-description = "The CoreText calls Tabletist cannot make without unsafe code"
+description = "The calls to macOS Tabletist cannot make without unsafe code"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 # The workspace forbids unsafe code. Listing the installed fonts means
-# reading CoreText's C statics and untyped collections, so this crate carries
-# the workspace's lints with `unsafe_code` lowered to `deny`, allowed only in
-# `fonts.rs`, each use with a SAFETY note. The app and the database layer
+# reading CoreText's C statics and untyped collections, and asking about a
+# login item a class that older systems lack, so this crate carries the
+# workspace's lints with `unsafe_code` lowered to `deny`, allowed only in
+# `fonts.rs` and `login_item.rs`, each use with a SAFETY note. The app and the database layer
 # keep `forbid`.
 [lints.rust]
 unsafe_code = "deny"
@@ -20,8 +21,8 @@ unwrap_used = "warn"
 undocumented_unsafe_blocks = "deny"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The autorelease pool the font queries run in (`fonts.rs`): the version the
-# app's title bar code uses.
+# The autorelease pool the queries run in, and the class that is looked for
+# by name (`login_item.rs`): the version the app's title bar code uses.
 objc2 = "0.6"
 # CoreText's list of the installed fonts, for the data font's menu
 # (`fonts.rs`), and the CoreFoundation types it answers in. The versions the

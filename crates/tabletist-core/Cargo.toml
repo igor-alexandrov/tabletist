@@ -172,6 +172,10 @@ security-framework = "3.7"
 # The installed fonts CoreText lists for the data font: CoreText calls that
 # need unsafe code, kept in a crate of their own because this one forbids it.
 tabletist-appkit = { path = "../tabletist-appkit" }
+# The home folder of the user's account, which launchd starts an agent with
+# (`startup/macos.rs`). The version russh already brings in: nothing new is
+# built but its `user` module.
+nix = { version = "0.31", features = ["user"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }

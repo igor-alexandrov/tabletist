@@ -47,6 +47,8 @@ pub enum Problem {
     NotSupported,
     /// It would start the service with other folders than this program's.
     EnvironmentDiffers,
+    /// It is set up, and the system does not say whether it lets it start.
+    ApprovalUnknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,8 @@ pub enum Reason {
     ProgramUnsuitable,
     /// Part of it could not be read.
     Unread,
+    /// [`Problem::ApprovalUnknown`].
+    ApprovalUnknown,
 }
 
 impl State {
@@ -110,7 +114,10 @@ impl State {
             (Registration::On, Program::Unsuitable(_)) => {
                 (Unknown, Some(Reason::ProgramUnsuitable))
             }
-            (Registration::On, Program::Ok) => (Starts, None),
+            (Registration::On, Program::Ok) => match self.problem {
+                Some(Problem::ApprovalUnknown) => (Unknown, Some(Reason::ApprovalUnknown)),
+                _ => (Starts, None),
+            },
         }
     }
 }

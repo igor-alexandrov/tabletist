@@ -6966,6 +6966,7 @@ dependencies = [
  "jiff",
  "keyring-core",
  "log",
+ "nix",
  "notify 8.2.0",
  "num-bigint 0.4.8",
  "percent-encoding",
