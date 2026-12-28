@@ -1,8 +1,12 @@
 # Check the workflow steps so new caches follow the same rules.
 require "yaml"
+require "tmpdir"
 
 main = "github.ref == 'refs/heads/main'"
 readers = %w[standalone integration-build]
+duckdb = "./.github/actions/duckdb-cache"
+duckdb_jobs = []
+duckdb_saves = 0
 Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
   workflow = File.basename(path)
   YAML.safe_load_file(path).fetch("jobs").each do |job, config|
@@ -11,6 +15,12 @@ Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
       inputs = step.fetch("with", {})
       where = "#{workflow} / #{job} / #{action}"
       case action
+      when duckdb
+        condition = job == "test" ? "runner.os == 'Linux'" : nil
+        unless workflow == "ci.yml" && step["if"] == condition && step["id"] == "duckdb"
+          abort "#{where} must restore in Linux CI on PRs and main"
+        end
+        duckdb_jobs << job
       when "jdx/mr-boxington-action"
         abort "#{where} outside CI" unless workflow == "ci.yml"
         # The pinned action saves on default branch pushes. All other
@@ -23,7 +33,14 @@ Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
         abort "#{where} caches release inputs" if workflow == "release.yml"
         abort "#{where} must split cache restore and save" if action == "actions/cache"
         if action == "actions/cache/save"
-          unless step["if"] == "#{main} && steps.npm.outputs.cache-hit != 'true'"
+          if workflow == "ci.yml" && job == "test"
+            duckdb_saves += 1
+            expected = "runner.os == 'Linux' && #{main} && steps.duckdb.outputs.hit != 'true' && steps.objects.outputs.built == 'true'"
+            unless step["if"] == expected && inputs["key"] == '${{ steps.duckdb.outputs.key }}' &&
+                   inputs["path"] == '${{ runner.temp }}/duckdb-ccache'
+              abort "#{where} must save compiled objects only on main after a miss"
+            end
+          elsif step["if"] != "#{main} && steps.npm.outputs.cache-hit != 'true'"
             abort "#{where} must save only on main after a miss"
           end
         else
@@ -41,6 +58,36 @@ Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
       end
     end
   end
+end
+
+unless duckdb_jobs.sort == (readers + ["test"]).sort && duckdb_saves == 1
+  abort "All Linux test jobs must restore the C++ cache and only workspace tests may save it"
+end
+restore = YAML.safe_load_file(File.join(__dir__, "../", duckdb, "action.yml"))
+actions = restore.fetch("runs").fetch("steps").filter_map { |step| step["uses"] }
+abort "DuckDB readers may only restore" unless actions == ["actions/cache/restore@v4"]
+
+# Changing an unrelated dependency must leave the compiler cache reachable.
+compiler = restore.fetch("runs").fetch("steps").find { |s| s["id"] == "compiler" }
+Dir.mktmpdir do |dir|
+  output = File.join(dir, "output")
+  env = { "RUNNER_ARCH" => "X64", "RUNNER_TEMP" => dir, "GITHUB_OUTPUT" => output,
+          "GITHUB_ENV" => File.join(dir, "env") }
+  key_for = lambda do |other, duck|
+    File.write(File.join(dir, "Cargo.lock"), <<~TOML)
+      [[package]]
+      name = "other"
+      checksum = "#{other}"
+      [[package]]
+      name = "libduckdb-sys"
+      checksum = "#{duck}"
+    TOML
+    system(env, "python3", "-c", compiler.fetch("run"), chdir: dir, exception: true)
+    File.readlines(output).last
+  end
+  key = key_for.call("a", "b")
+  abort "A Rust dependency invalidated DuckDB" unless key == key_for.call("c", "b")
+  abort "DuckDB upgrade reused its old key" if key == key_for.call("a", "d")
 end
 
 # A shared cache key only helps if Cargo also sees the same build profile.

@@ -87,13 +87,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev redis-server
+          sudo apt-get install -y ccache libxkbcommon-dev libwayland-dev libgl1-mesa-dev redis-server
       # Keep the Linux writer on the same backend as its two readers.
       - uses: Swatinem/rust-cache@v2
         if: runner.os == 'Linux'
         with:
           shared-key: linux-tests-v1
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/duckdb-cache
+        id: duckdb
+        if: runner.os == 'Linux'
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         if: runner.os != 'Linux'
         with:
@@ -160,6 +163,21 @@ jobs:
           ssh-add $key
           # --workspace reuses the build from the test step (same features).
           mbx test --locked --workspace --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
+      - name: Check for compiled C++ objects
+        if: runner.os == 'Linux'
+        id: objects
+        run: |
+          ccache --show-stats
+          # Cargo can satisfy the entire build from its own cache. Avoid
+          # reserving the immutable key for an empty compiler cache.
+          if ccache --print-stats | awk '$1 == "cache_miss" && $2 > 0 { built=1 } END { exit !built }'; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@v4
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.duckdb.outputs.hit != 'true' && steps.objects.outputs.built == 'true'
+        with:
+          path: ${{ runner.temp }}/duckdb-ccache
+          key: ${{ steps.duckdb.outputs.key }}
 
   # Standalone mode through both built programs, each from its own
   # package (`tabletist --standalone` and `tabletist-cli`), every command
@@ -189,7 +207,9 @@ jobs:
       - name: GUI build dependencies, uidmap and Podman
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev uidmap podman
+          sudo apt-get install -y ccache libxkbcommon-dev libwayland-dev libgl1-mesa-dev uidmap podman
+      - uses: ./.github/actions/duckdb-cache
+        id: duckdb
       # Ubuntu 24.04 lets a program make an unprivileged user namespace only
       # under an AppArmor profile that allows it. Rather than lift that for
       # every program on the runner (the sysctl), a profile is loaded for
@@ -320,7 +340,9 @@ jobs:
       - name: GUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+          sudo apt-get install -y ccache libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: ./.github/actions/duckdb-cache
+        id: duckdb
       - run: bash .github/integration.sh build
       - name: Start PostgreSQL, MySQL, MariaDB and SSH
         id: servers
