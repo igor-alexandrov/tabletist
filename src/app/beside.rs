@@ -340,6 +340,14 @@ impl App {
         self.approvals.asking_now() || (self.approvals.writing() && !stuck)
     }
 
+    /// The record was written, or may have been, or was read anew: a read
+    /// under way may have come before that, and is made again.
+    pub(super) fn outdate_read(&mut self) {
+        if let Some((_, since)) = &mut self.beside.reading {
+            *since = true;
+        }
+    }
+
     /// The connections and the record as another left them.
     pub(crate) fn shared_read(
         &mut self,
@@ -403,9 +411,7 @@ impl App {
             return;
         };
         self.beside.retry = None;
-        if let Some((_, since)) = &mut self.beside.reading {
-            *since = true;
-        }
+        self.outdate_read();
         if kept == Kept::Nowhere {
             // The record gives it still: it stays taken away here, and is
             // written before anything that is given.

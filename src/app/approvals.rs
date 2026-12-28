@@ -262,10 +262,14 @@ impl App {
             StoredEvent::Approvals { asked, loaded } => {
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
+                    self.outdate_read();
                     self.approvals_read(*loaded);
                 }
             }
             StoredEvent::Approved { asked, approved } => {
+                // Also where it failed: another's write came first, or a
+                // part of this one was made.
+                self.outdate_read();
                 if self.approvals.asked == Some(asked) {
                     self.approvals.asked = None;
                     let lasted = approved.failure.is_none();

@@ -1531,3 +1531,164 @@ fn a_read_from_before_the_press_starts_nothing() {
     }
     assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
 }
+
+/// Publishes a query on the connection `id`, called `q`: what programs
+/// have of it is in the record alone, and no file is saved with it.
+fn published(app: &mut App, id: &crate::connections::ConnectionId) {
+    let granted = app.approvals.record.connections[&id.0].clone();
+    let publish = crate::approvals::ToPublish {
+        query: "q".into(),
+        connection: id.0.clone(),
+        name: "monthly_revenue".into(),
+        title: String::new(),
+        description: String::new(),
+        parameters: Vec::new(),
+        slots: Vec::new(),
+        sql: "SELECT count(*) AS orders FROM orders".into(),
+        dialect: "sqlite".into(),
+        columns: Vec::new(),
+        target: granted.target,
+        guards: granted.guards,
+        limits: granted.limits,
+        attached: Vec::new(),
+    };
+    let edit = crate::approvals::Edit::Publish(Box::new(publish));
+    app.approve(vec![edit], Vec::new());
+    frame(app);
+    assert_eq!(app.approvals.record.operations.len(), 1);
+}
+
+/// How many published queries the last policy that was sent offers.
+fn offers(app: &App) -> Option<usize> {
+    let sent = app.backend.sent.iter().rev();
+    sent.into_iter().find_map(|command| match command {
+        Command::Agents(AgentsCommand::Policy { offered, .. }) => {
+            Some(offered.iter().map(|on| on.operations.len()).sum())
+        }
+        _ => None,
+    })
+}
+
+/// The record was read before an approval was written, and that is heard of
+/// after it: it says what was approved before, so nothing is served on it,
+/// and it is read again. So it is where the write found that another's came
+/// first, which that read does not have either.
+#[test]
+fn a_read_from_before_an_approval_was_written_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    for moved in [false, true] {
+        let anchor = MemoryAnchor::default();
+        let mut app = embedded(&dir.path().join(moved.to_string()), &anchor);
+        let id = app.connections.connections[0].id.clone();
+        published(&mut app, &id);
+        assert_eq!(offers(&app), Some(1));
+        app.backend.sent.clear();
+        hand_over(&mut app);
+        app.backend.sent.clear();
+        app.backend.anchor = None;
+        not_started(&mut app);
+        frame(&mut app);
+        assert_eq!(record_reads(&app), (0, 1));
+        let old = app.backend.answer_stored(&mut anchor.clone());
+        assert_eq!(old.len(), 1);
+        if moved {
+            let connection = id.0.clone();
+            lowered_on_disk(&app, &anchor, &[Lowering::Forget { connection }]);
+        }
+        app.apply(Action::UnpublishPublication("q".into()));
+        assert!(app.approvals.asking_now());
+        // No file is saved with it that would mark the read.
+        assert!(matches!(app.beside.reading, Some((_, false))));
+        let written = app.backend.answer_stored(&mut anchor.clone());
+        assert_eq!(written.len(), 1);
+        for event in written.into_iter().chain(old) {
+            app.apply_event(event);
+        }
+        assert!(starts(&app).is_empty(), "served on the older read: {moved}");
+        assert_eq!(app.service_asked, Some(ServiceAct::Start));
+        frame(&mut app);
+        assert_eq!(record_reads(&app).1, 1, "not read again: {moved}");
+        for event in app.backend.answer_stored(&mut anchor.clone()) {
+            app.apply_event(event);
+        }
+        assert_eq!((starts(&app).len(), offers(&app)), (1, Some(0)));
+        assert_eq!(policies(&app).last(), Some(&usize::from(!moved)));
+        assert!(app.approvals.record == record(&app, &anchor));
+    }
+}
+
+/// Beside a service such a write is sent once more where what is read next
+/// still stands: a read from before it does not answer for that one.
+#[test]
+fn a_read_from_before_a_write_that_moved_does_not_end_its_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    let id = shop(&mut app);
+    published(&mut app, &id);
+    app.backend.anchor = None;
+    app.read_shared();
+    frame(&mut app);
+    let old = app.backend.answer_stored(&mut anchor.clone());
+    assert_eq!(old.len(), 1);
+    // The service took the same away itself.
+    let query = "q".to_owned();
+    lowered_on_disk(&app, &anchor, &[Lowering::Unpublish { query }]);
+    app.notice = None;
+    app.apply(Action::UnpublishPublication("q".into()));
+    frame(&mut app);
+    let written = app.backend.answer_stored(&mut anchor.clone());
+    assert_eq!(written.len(), 1);
+    for event in written.into_iter().chain(old) {
+        app.apply_event(event);
+    }
+    assert_eq!(app.notice, None, "the older read ended it");
+    for _ in 0..3 {
+        frame(&mut app);
+        for event in app.backend.answer_stored(&mut anchor.clone()) {
+            app.apply_event(event);
+        }
+    }
+    assert_eq!(app.notice, None);
+    assert!(app.approvals.record == record(&app, &anchor));
+    assert!(app.approvals.record.operations.is_empty() && !app.approvals.asking_now());
+}
+
+/// The record was read again in full while the quiet read was on its way,
+/// which may have come first: what it says is not laid over the newer one.
+/// An answer that is not waited for any more says nothing of it.
+#[test]
+fn a_read_from_before_a_newer_one_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let connection = app.connections.connections[0].id.0.clone();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    app.backend.anchor = None;
+    not_started(&mut app);
+    frame(&mut app);
+    assert_eq!(record_reads(&app), (0, 1));
+    let old = app.backend.answer_stored(&mut anchor.clone());
+    lowered_on_disk(&app, &anchor, &[Lowering::Forget { connection }]);
+    app.read_approvals();
+    let ignored = app.backend.answer_stored(&mut anchor.clone());
+    app.read_approvals();
+    for event in ignored {
+        app.apply_event(event);
+    }
+    assert!(matches!(app.beside.reading, Some((_, false))));
+    let newer = app.backend.answer_stored(&mut anchor.clone());
+    for event in newer.into_iter().chain(old) {
+        app.apply_event(event);
+    }
+    assert!(starts(&app).is_empty(), "served on the older read");
+    assert!(app.approvals.record == record(&app, &anchor));
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    frame(&mut app);
+    assert_eq!(record_reads(&app), (0, 1));
+    for event in app.backend.answer_stored(&mut anchor.clone()) {
+        app.apply_event(event);
+    }
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
+}
