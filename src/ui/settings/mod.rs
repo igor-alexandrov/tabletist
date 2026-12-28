@@ -526,15 +526,32 @@ fn update_status(app: &App) -> updates::Status<'_> {
     }
 }
 
+/// Whether programs can connect to whoever `now` says serves them.
+fn reach(now: &crate::app::Now<'_>) -> agents::Reach {
+    use crate::app::Own;
+    use crate::supervision::{State, Supervision};
+    use agents::Reach;
+    let on = now.own != Own::Off;
+    match (now.supervision, now.own) {
+        (Supervision::Attached(status) | Supervision::Beside(Some(status)), _)
+            if status.state == State::Serving =>
+        {
+            Reach::Running
+        }
+        (Supervision::Beside(None), _) => Reach::Unknown,
+        (Supervision::Embedded, Own::Listening) => Reach::Running,
+        (Supervision::Embedded, Own::Starting) => Reach::Starting,
+        _ if on => Reach::NotRunning,
+        _ => Reach::Off,
+    }
+}
+
 /// The server, as the Agents pane says it.
 fn server(app: &App) -> agents::Server {
     agents::Server {
-        on: match app.supervision.status() {
-            Some(status) => status.state == crate::supervision::State::Serving,
-            None => app.agents_on() && app.supervision != crate::supervision::Supervision::Gone,
-        },
+        reach: reach(&app.serving_now()),
         connected: app.agents.sessions.len(),
-        background: background::said(&app.supervision, app.service_asked, app.agents_on()),
+        background: background::said(app.serving_now(), app.locale, &|text| app.look.label(text)),
         by_service: !app.supervision.embedded(),
         attached: app.supervision.attached(),
         window: app.agents_window().is_some(),
@@ -990,7 +1007,7 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         // The guide is on the website: the screen's keys open it.
         SettingsRow::AgentsLegacy => Some(Vec::new()),
         SettingsRow::Service | SettingsRow::ServiceWindow => {
-            background::said(&app.supervision, app.service_asked, app.agents_on())
+            background::said(app.serving_now(), app.locale, &|text| app.look.label(text))
                 .act(row == SettingsRow::ServiceWindow)
                 .map(|act| vec![Action::Service(act)])
         }

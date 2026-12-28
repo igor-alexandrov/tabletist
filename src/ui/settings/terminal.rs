@@ -18,6 +18,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::value_tags::terminal_slots;
 use crate::ui::widgets::{self, ButtonSpec};
 
+use super::agents::Reach;
 use super::background::Tone;
 use super::{Said, choices, file_pane, sample_timestamp, terminal_label, terminal_name};
 
@@ -922,7 +923,7 @@ fn agent_rows(
     let text_of = |ui: &Ui, which: usize| -> (Msgid, Text, Text) {
         match which {
             0 => {
-                let (value, hint) = status_text(server.on, server.connected, skin);
+                let (value, hint) = status_text(server.reach, server.connected, skin);
                 (msgid("Status"), value, hint)
             }
             1 => {
@@ -946,10 +947,15 @@ fn agent_rows(
                 (msgid("Background service"), value, hint)
             }
             5 => {
-                let state = match (server.attached, server.by_service) {
-                    (true, _) => msgid("attached"),
-                    (false, true) => msgid("unattached"),
-                    (false, false) => msgid("serves programs itself"),
+                let state = match (server.attached, server.by_service, server.reach) {
+                    (true, _, _) => msgid("attached"),
+                    (false, true, _) => msgid("unattached"),
+                    (false, false, Reach::Running) => msgid("serves programs itself"),
+                    (
+                        false,
+                        false,
+                        Reach::Starting | Reach::NotRunning | Reach::Off | Reach::Unknown,
+                    ) => msgid("does not serve programs"),
                 };
                 let text = skin.say(state);
                 let value = Text::one(look, TextRole::OBody, &text, skin.palette.text);
@@ -975,8 +981,15 @@ fn agent_rows(
     // The status and the test as they may come to read, not only as they
     // do: the columns stay where they are when access is turned on or off,
     // agents come and go, or a test ends.
-    for (on, count) in [(false, 0), (true, 0), (true, 999)] {
-        let (value, hint) = status_text(on, count, skin);
+    for (reach, count) in [
+        (Reach::Off, 0),
+        (Reach::Starting, 0),
+        (Reach::NotRunning, 0),
+        (Reach::Unknown, 0),
+        (Reach::Running, 0),
+        (Reach::Running, 999),
+    ] {
+        let (value, hint) = status_text(reach, count, skin);
         widest.1 = widest.1.max(value.layout(ui.ctx()).width());
         widest.2 = widest.2.max(hint.layout(ui.ctx()).width());
     }
@@ -1055,8 +1068,7 @@ fn agent_rows(
     heading(ui, msgid("Background service"), 12.0, skin);
     text(ui, 8, 4, actions);
     text(ui, 9, 5, actions);
-    let detail = look.label(&skin.say(server.background.detail));
-    let detail = Text::one(look, role, &detail, skin.palette.dim)
+    let detail = Text::one(look, role, &server.background.detail, skin.palette.dim)
         .wrap(room)
         .layout(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(
@@ -1151,7 +1163,7 @@ fn dim(skin: &Skin, text: Msgid) -> Text {
 
 /// The status row's value and hint: whether the server runs, with how many
 /// agents are connected, and how they reach it.
-fn status_text(on: bool, count: usize, skin: &Skin) -> (Text, Text) {
+fn status_text(reach: Reach, count: usize, skin: &Skin) -> (Text, Text) {
     let Skin {
         look,
         palette,
@@ -1159,14 +1171,13 @@ fn status_text(on: bool, count: usize, skin: &Skin) -> (Text, Text) {
         ..
     } = *skin;
     let role = TextRole::OBody;
-    if !on {
-        let value = Text::one(
-            look,
-            role,
-            &format!("● {}", skin.say(msgid("off"))),
-            palette.dim,
+    if reach != Reach::Running {
+        let state = look.label(&skin.say(reach.state()));
+        let value = Text::one(look, role, &format!("● {state}"), palette.dim);
+        return (
+            value,
+            Text::one(look, role, &look.label(&skin.say(reach.how())), palette.dim),
         );
-        return (value, dim(skin, msgid("nothing can connect")));
     }
     let agents = match count {
         0 => skin.say(msgid("no agents")),

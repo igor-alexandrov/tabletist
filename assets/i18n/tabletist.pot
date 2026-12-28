@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-26 15:43-0500\n"
+"POT-Creation-Date: 2026-12-27 23:27-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3269,7 +3269,56 @@ msgid "Copied the request"
 msgstr ""
 
 #: src/app/beside.rs
+msgid "Nothing serves programs now"
+msgstr ""
+
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
+#: src/ui/settings/cli_test.rs
+msgid "Programmatic access is off"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "This window is starting to serve programs"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "Programs are served while this window is open"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "What you approved is being checked before programs are served"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"Nothing serves programs until the keyring answers. Unlock it, or close and "
+"open Tabletist, which can ask you for access to it"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"This window does not serve programs: another Tabletist holds programmatic "
+"access. Close it, or turn off its programmatic access, then press Serve from "
+"this window"
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "This window could not serve programs: {why}"
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}"
+msgstr ""
+
+#: src/app/beside.rs
 msgid "Answer the proposed changes first: they end with this window's serving."
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service did not start: {why}. {outcome}."
 msgstr ""
 
 #: src/app/beside.rs
@@ -4129,7 +4178,7 @@ msgstr ""
 msgid "Keep all"
 msgstr ""
 
-#: src/ui/agent_access.rs src/ui/settings/mod.rs src/ui/settings/terminal.rs
+#: src/ui/agent_access.rs src/ui/settings/mod.rs
 msgid "off"
 msgstr ""
 
@@ -4197,10 +4246,6 @@ msgstr ""
 #: src/ui/agents.rs
 #, rust-format
 msgid "Agents on {connection}"
-msgstr ""
-
-#: src/ui/agents.rs src/ui/settings/background.rs src/ui/settings/cli_test.rs
-msgid "Programmatic access is off"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -12730,6 +12775,37 @@ msgstr ""
 msgid "Click a value or press {key} to edit"
 msgstr ""
 
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+#: src/ui/sql_results.rs
+msgid "Running"
+msgstr ""
+
+#: src/ui/settings/agents.rs src/ui/settings/background.rs
+msgid "Starting"
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Not running"
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgctxt "programmatic access"
+msgid "Unknown"
+msgstr ""
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "this computer only"
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgid "Nothing can connect"
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgid "The service does not say"
+msgstr ""
+
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Command line"
 msgstr ""
@@ -12757,19 +12833,6 @@ msgid ""
 "Allow programmatic access: scripts and coding agents read the connections "
 "you open to them with the tabletist command line. They use your saved "
 "connections; passwords stay in the keyring."
-msgstr ""
-
-#: src/ui/settings/agents.rs src/ui/settings/background.rs
-#: src/ui/sql_results.rs
-msgid "Running"
-msgstr ""
-
-#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "this computer only"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid "Nothing can connect"
 msgstr ""
 
 #: src/ui/settings/agents.rs
@@ -12985,10 +13048,6 @@ msgid "previous"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid "Starting"
-msgstr ""
-
-#: src/ui/settings/background.rs
 msgid "The background service is starting"
 msgstr ""
 
@@ -13005,10 +13064,6 @@ msgid "Not running"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid "Programs are served while this window is open"
-msgstr ""
-
-#: src/ui/settings/background.rs
 msgid "Programs are served also with every window closed"
 msgstr ""
 
@@ -13022,10 +13077,6 @@ msgstr ""
 
 #: src/ui/settings/background.rs
 msgid "Stopped"
-msgstr ""
-
-#: src/ui/settings/background.rs
-msgid "Nothing serves programs now"
 msgstr ""
 
 #: src/ui/settings/background.rs
@@ -14400,6 +14451,10 @@ msgid "serves programs itself"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "does not serve programs"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "This window"
 msgstr ""
 
@@ -14425,10 +14480,6 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "opens the migration guide"
-msgstr ""
-
-#: src/ui/settings/terminal.rs
-msgid "nothing can connect"
 msgstr ""
 
 #: src/ui/settings/terminal.rs

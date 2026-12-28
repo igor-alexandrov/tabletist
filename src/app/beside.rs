@@ -26,21 +26,102 @@ use crate::backend::{
     StoredCommand,
 };
 use crate::connections::SavedConnection;
-use crate::i18n::{gettext, msgid};
+use crate::i18n::{Locale, fill, gettext, msgid};
 use crate::model::ServiceAct;
 use crate::supervision::Supervision;
 
 /// This window's own server. [`Supervision::Embedded`] says whose part it
 /// is to serve, not that anything listens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum Listener {
-    /// Never started, stopped, or a start failed.
+    /// Never started, or stopped.
     #[default]
     Stopped,
     /// Asked for, and not answered.
     Starting,
     /// It said it listens.
     Listening,
+    /// It could not start: why, in the backend's words.
+    Failed(String),
+}
+
+/// What this window's own server does, as it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Own<'a> {
+    /// Access is off, or not approved.
+    Off,
+    Stopped,
+    Starting,
+    Listening,
+    /// The record is read before it starts.
+    Checking,
+    /// The keyring did not answer that read, which is tried again.
+    Waiting,
+    Failed(&'a str),
+}
+
+/// Who serves programs now, as Settings and the Agents tab say it.
+#[derive(Clone, Copy)]
+pub(crate) struct Now<'a> {
+    pub supervision: &'a Supervision,
+    /// What the person pressed, under way still.
+    pub asked: Option<ServiceAct>,
+    pub own: Own<'a>,
+    /// Why the service that was last asked for did not start.
+    pub why: Option<&'a str>,
+}
+
+impl Now<'_> {
+    /// What programs have where no service serves them: one sentence,
+    /// without its full stop. `label` writes the app's words as the look
+    /// does, and leaves a reason as it was said.
+    pub fn outcome(&self, locale: Locale, label: &dyn Fn(&str) -> String) -> String {
+        let nobody = msgid("Nothing serves programs now");
+        if !self.supervision.embedded() {
+            return label(&nobody.say(locale));
+        }
+        let said = match self.own {
+            Own::Off => msgid("Programmatic access is off"),
+            Own::Stopped => nobody,
+            Own::Starting => msgid("This window is starting to serve programs"),
+            Own::Listening => msgid("Programs are served while this window is open"),
+            Own::Checking => msgid("What you approved is being checked before programs are served"),
+            Own::Waiting => msgid(
+                "Nothing serves programs until the keyring answers. Unlock it, or close and open Tabletist, which can ask you for access to it",
+            ),
+            Own::Failed(why) if why == crate::endpoint::ANOTHER_SERVES => msgid(
+                "This window does not serve programs: another Tabletist holds programmatic access. Close it, or turn off its programmatic access, then press Serve from this window",
+            ),
+            Own::Failed(why) => {
+                let said = gettext(locale, "This window could not serve programs: {why}");
+                return label(&said).replace("{why}", why.trim_end_matches('.'));
+            }
+        };
+        label(&said.say(locale))
+    }
+
+    /// The outcome, after why the service did not start where one did not.
+    pub fn detail(&self, locale: Locale, label: &dyn Fn(&str) -> String) -> String {
+        let outcome = self.outcome(locale, label);
+        let Some(why) = self.why else {
+            return outcome;
+        };
+        let said = gettext(
+            locale,
+            "The background service did not start: {why}. {outcome}",
+        );
+        fill(&label(&said), &[("{why}", why), ("{outcome}", &outcome)])
+    }
+}
+
+/// A service that did not start.
+#[derive(Debug)]
+struct NotStarted {
+    /// Why, without its full stop.
+    why: String,
+    /// The notice that says so, which later says what came of it: not where
+    /// the person closed it, or another took its place.
+    told: String,
 }
 
 /// What waits here beside a service.
@@ -76,6 +157,8 @@ pub(crate) struct Waits {
     /// The service did not start, and this window serves again once the
     /// record is read ([`App::start_held`]).
     returning: bool,
+    /// Kept until the person asks for something else.
+    not_started: Option<NotStarted>,
     /// When the record is read again, where the keyring did not answer.
     reread_at: Option<Instant>,
 }
@@ -403,6 +486,11 @@ impl App {
         }
         let dir = self.dirs.agents_dir();
         match act {
+            // Its own server, which stopped or could not start.
+            ServiceAct::ServeHere if self.supervision.embedded() => {
+                self.serve_here();
+                return;
+            }
             ServiceAct::Start => {
                 // A stop of this window's server would throw them away.
                 let held = self.agents.proposals.iter().any(|card| {
@@ -423,10 +511,11 @@ impl App {
                     // that does not either; one that still waits to serve
                     // again is.
                     let waits = std::mem::take(&mut self.beside.returning);
-                    self.beside.resumes =
-                        self.listener != Listener::Stopped || (waits && self.beside.resumes);
+                    let served = matches!(self.listener, Listener::Starting | Listener::Listening);
+                    self.beside.resumes = served || (waits && self.beside.resumes);
                     self.stop_agents();
                 }
+                self.beside.not_started = None;
                 self.ask_service(ServiceCommand::Start { dir });
             }
             // The one this window shows, and no other that came since.
@@ -481,6 +570,12 @@ impl App {
             self.beside.resumes = false;
             self.beside.returning = false;
         }
+        if self.supervision.served_elsewhere() {
+            self.beside.not_started = None;
+        }
+        if self.supervision == Supervision::Gone {
+            self.tell_outcome(false);
+        }
         if before.embedded() && self.supervision.served_elsewhere() {
             self.read_shared();
         }
@@ -534,6 +629,7 @@ impl App {
         if silent && starts {
             self.beside.reread = true;
             self.beside.reread_at = Some(Instant::now() + RETRY);
+            self.tell_outcome(false);
             return;
         }
         self.beside.returning = false;
@@ -541,14 +637,91 @@ impl App {
         // The backend took none while the service was starting: what was
         // changed since is said first.
         self.send_agents_policy();
-        if starts {
-            self.start_agents();
+        match starts {
+            // Told once it listens, or does not.
+            true => self.start_agents(),
+            false => {
+                self.tell_outcome(false);
+            }
+        }
+    }
+
+    /// The person has this window serve, whose own server stopped, could
+    /// not start or waits for the keyring: as after a service that did not
+    /// start, once the record is read again. What a read before this one
+    /// answers is not taken.
+    fn serve_here(&mut self) {
+        let serves = matches!(self.listener, Listener::Starting | Listener::Listening);
+        if serves || !self.agents_on() {
+            return;
+        }
+        self.service_asked = Some(ServiceAct::ServeHere);
+        self.beside.returning = true;
+        self.beside.resumes = true;
+        self.beside.reading = None;
+        self.read_shared();
+    }
+
+    /// Who serves programs now, as it is shown.
+    pub(crate) fn serving_now(&self) -> Now<'_> {
+        let asked = self.service_asked;
+        let own = match &self.listener {
+            _ if !self.agents_on() => Own::Off,
+            // Pressed, and not answered yet: the keyring was not silent.
+            _ if self.beside.returning && asked.is_some() => Own::Checking,
+            _ if self.beside.returning => Own::Waiting,
+            Listener::Stopped => Own::Stopped,
+            Listener::Starting => Own::Starting,
+            Listener::Listening => Own::Listening,
+            Listener::Failed(why) => Own::Failed(why),
+        };
+        Now {
+            supervision: &self.supervision,
+            asked,
+            own,
+            why: self.beside.not_started.as_ref().map(|not| &*not.why),
+        }
+    }
+
+    /// Says in the notice what came of a service that did not start: in the
+    /// place of the one that said so, or with `always` of any. Whether it is
+    /// said there.
+    fn tell_outcome(&mut self, always: bool) -> bool {
+        let Some(not_started) = &self.beside.not_started else {
+            return false;
+        };
+        if !always && self.notice.as_ref() != Some(&not_started.told) {
+            return false;
+        }
+        let said = gettext(
+            self.locale,
+            "The background service did not start: {why}. {outcome}.",
+        );
+        let outcome = self.serving_now().outcome(self.locale, &str::to_owned);
+        let told = fill(
+            &said,
+            &[("{why}", &not_started.why), ("{outcome}", &outcome)],
+        );
+        self.notice = Some(told.clone());
+        if let Some(not_started) = &mut self.beside.not_started {
+            not_started.told = told;
+        }
+        true
+    }
+
+    /// Access was turned off: that a service did not start is over with it,
+    /// but not while this window is still to serve in its place.
+    pub(super) fn server_told_to_stop(&mut self) {
+        self.listener = Listener::Stopped;
+        if !self.beside.returning {
+            self.beside.not_started = None;
         }
     }
 
     /// This window's server listens.
     pub(crate) fn server_started(&mut self) {
         self.listener = Listener::Listening;
+        self.tell_outcome(false);
     }
 
     /// It stopped. Where it is on and not stopped for a service, a start
@@ -563,10 +736,12 @@ impl App {
         }
     }
 
-    /// It could not start, and none is started for it.
-    pub(crate) fn server_failed(&mut self) {
-        self.listener = Listener::Stopped;
+    /// It could not start, and none is started for it. Whether the person
+    /// is told with why the service did not.
+    pub(crate) fn server_failed(&mut self, why: &str) -> bool {
+        self.listener = Listener::Failed(why.to_owned());
         self.beside.resumes = false;
+        self.tell_outcome(true)
     }
 
     /// Something about the service the person is told once.
@@ -581,7 +756,12 @@ impl App {
                 // Still asked: who serves instead is said next, and a start
                 // pressed before that would be undone by it.
                 let said = gettext(locale, "The background service did not start: {why}");
-                said.replace("{why}", &why)
+                let told = said.replace("{why}", &why);
+                self.beside.not_started = Some(NotStarted {
+                    why: why.trim_end_matches('.').to_owned(),
+                    told: told.clone(),
+                });
+                told
             }
             ServiceSaid::NotStopped(why) => {
                 self.service_asked = None;

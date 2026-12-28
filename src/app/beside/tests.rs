@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::app::App;
+use crate::app::{App, Own};
 use crate::approvals::Record;
 use crate::approvals::lowering::Lowering;
 use crate::approvals::standing;
@@ -872,10 +872,12 @@ fn a_window_serves_again_where_the_service_did_not_start() {
             if connections.len() == 1)
     });
     assert!(policy.is_some_and(|at| at < started[0]), "{policy:?}");
-    // It listens: the person still reads why, and nothing starts twice.
+    // It listens, which is said only now, with why; and nothing starts
+    // twice.
     tell(&mut app, AgentsEvent::Started { kept_aside: None });
     frame(&mut app);
-    assert_eq!(app.notice.as_deref(), Some(said));
+    let came = format!("{said}. Programs are served while this window is open.");
+    assert_eq!(app.notice, Some(came));
     assert_eq!(starts(&app).len(), 1);
 }
 
@@ -1429,4 +1431,103 @@ fn proposals_do_not_pass_from_one_server_to_the_next() {
         command,
         Command::Agents(AgentsCommand::ApproveProposal { .. })
     )));
+}
+
+/// Another Tabletist took the folder meanwhile: why the service did not
+/// start is said with that, and the person has this window try again, which
+/// reads what is approved first.
+#[test]
+fn a_start_that_failed_too_is_said_and_tried_again_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let id = app.connections.connections[0].id.clone();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    returns(&mut app);
+    // Closed by the person: a failure is said all the same.
+    app.notice = None;
+    let refused = AgentsEvent::Failed(crate::endpoint::ANOTHER_SERVES.into());
+    tell(&mut app, refused);
+    let notice = app.notice.clone().unwrap();
+    assert!(notice.contains(
+        "not ready in 15 seconds. This window does not serve programs: another Tabletist holds"
+    ));
+    let forget = Lowering::Forget {
+        connection: id.0.clone(),
+    };
+    lowered_on_disk(&app, &anchor, &[forget]);
+    app.backend.sent.clear();
+    // Pressed twice: one start, and none before the record is read.
+    for _ in 0..2 {
+        app.apply(Action::Service(ServiceAct::ServeHere));
+        assert_eq!(app.serving_now().own, Own::Checking);
+        assert!(starts(&app).is_empty());
+    }
+    frame(&mut app);
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
+    assert_eq!(app.serving_now().own, Own::Starting);
+    assert_eq!(app.service_asked, None);
+    app.notice = None;
+    tell(&mut app, AgentsEvent::Started { kept_aside: None });
+    assert_eq!(app.serving_now().own, Own::Listening);
+    // Good news does not bring back what was closed.
+    assert_eq!(app.notice, None);
+}
+
+/// The person has a silent keyring read again now: refused, nothing that
+/// was approved is lost and nothing is served; answered, it is.
+#[test]
+fn a_silent_keyring_can_be_asked_by_hand() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let before = app.programs();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    anchor.refuses.store(true, Ordering::SeqCst);
+    returns(&mut app);
+    for _ in 0..2 {
+        assert_eq!(app.serving_now().own, Own::Waiting);
+        let notice = app.notice.clone().unwrap();
+        assert!(notice.contains("Nothing serves programs until the keyring answers"));
+        app.apply(Action::Service(ServiceAct::ServeHere));
+        frame(&mut app);
+        assert!(starts(&app).is_empty());
+        assert!(app.programs() == before);
+    }
+    anchor.refuses.store(false, Ordering::SeqCst);
+    app.apply(Action::Service(ServiceAct::ServeHere));
+    frame(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    assert_eq!(app.retries_in(), None);
+}
+
+/// A read that was on its way when the person pressed says what was
+/// approved before: it is not taken, whichever answer comes first.
+#[test]
+fn a_read_from_before_the_press_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let id = app.connections.connections[0].id.clone();
+    tell(&mut app, AgentsEvent::Failed("no space".into()));
+    app.backend.anchor = None;
+    app.read_shared();
+    frame(&mut app);
+    let old = app.backend.answer_stored(&mut anchor.clone());
+    assert!(!old.is_empty());
+    lowered_on_disk(&app, &anchor, &[Lowering::Forget { connection: id.0 }]);
+    app.apply(Action::Service(ServiceAct::ServeHere));
+    for event in old {
+        app.apply_event(event);
+    }
+    assert!(starts(&app).is_empty());
+    assert_eq!(app.serving_now().own, Own::Checking);
+    frame(&mut app);
+    for event in app.backend.answer_stored(&mut anchor.clone()) {
+        app.apply_event(event);
+    }
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
 }

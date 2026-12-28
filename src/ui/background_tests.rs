@@ -2,7 +2,7 @@
 //! every look: how it is, why it is paused, that this window is not
 //! attached, and what can be pressed, each by its name to a screen reader.
 
-use crate::backend::{AgentsCommand, AgentsEvent, Command, Event, ServiceCommand};
+use crate::backend::{AgentsCommand, AgentsEvent, Command, Event, ServiceCommand, ServiceSaid};
 use crate::model::{Action, ServiceAct};
 use crate::supervision::{State, Status, Supervision, Why};
 use crate::testing::{Harness, labels};
@@ -70,11 +70,9 @@ fn the_pane_says_how_the_service_is() {
         harness.set_look(look);
         harness.app.apply(Action::ShowAgentSettings);
         harness.settle();
+        // Nothing is said to be served that is not.
         assert!(
-            has(
-                &mut harness,
-                "Programs are served while this window is open"
-            ),
+            has(&mut harness, "Programmatic access is off"),
             "{}",
             harness.app.look.name
         );
@@ -241,4 +239,156 @@ fn nothing_is_pressed_twice() {
     harness.app.apply(Action::Service(ServiceAct::Start));
     harness.app.apply(Action::Service(ServiceAct::ServeHere));
     assert_eq!(harness.app.backend.sent.len(), sent);
+}
+
+fn told(harness: &mut Harness, event: AgentsEvent) {
+    harness.app.apply(Action::Backend(Event::Agents(event)));
+    harness.settle();
+}
+
+/// A window whose own server listens.
+fn serving(look: Look) -> Harness {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    harness.app.serve_agents();
+    let on = crate::settings::OptionValue::AgentsOn(true);
+    harness.app.apply(Action::SetOption(on));
+    assert!(harness.app.agents_on());
+    told(&mut harness, AgentsEvent::Started { kept_aside: None });
+    harness
+}
+
+/// Answers the reads of the record a frame asked for, with `anchor`.
+fn answered(harness: &mut Harness, anchor: &crate::approvals::store::MemoryAnchor) {
+    harness.app.settle();
+    for event in harness.app.backend.answer_stored(&mut anchor.clone()) {
+        harness.app.apply(Action::Backend(event));
+    }
+    harness.settle();
+}
+
+const SERVED: &str = "Programs are served while this window is open";
+
+/// Each step of a start that fails is said as it is: that this window
+/// serves only once its server listens, and why the service does not run
+/// all along.
+#[test]
+fn the_pane_says_what_came_of_a_service_that_did_not_start() {
+    for look in looks() {
+        let mut harness = serving(look);
+        let anchor = harness.app.backend.anchor.take().unwrap();
+        harness.app.apply(Action::ShowAgentSettings);
+        harness.settle();
+        let name = harness.app.look.name;
+        assert!(has(&mut harness, SERVED), "{name}");
+        let says = |harness: &mut Harness, outcome: &str| {
+            // The reason as it was said, in the terminal look too.
+            let label = |words: &str| harness.app.look.label(words);
+            let words = format!(
+                "{} No room. {}",
+                label("The background service did not start:"),
+                label(outcome)
+            );
+            assert!(harness.has(&words), "{name}: {words}");
+        };
+        let start = Action::Service(ServiceAct::Start);
+        harness.app.apply(start);
+        told(&mut harness, AgentsEvent::Stopped);
+        assert!(has(&mut harness, "The background service is starting"));
+        assert!(!has(&mut harness, SERVED), "{name}");
+        let why = ServiceSaid::NotStarted("No room.".into());
+        told(&mut harness, AgentsEvent::ServiceSaid(why));
+        supervised(&mut harness, Supervision::Embedded);
+        says(
+            &mut harness,
+            "What you approved is being checked before programs are served",
+        );
+        answered(&mut harness, &anchor);
+        says(&mut harness, "This window is starting to serve programs");
+        let refused = crate::endpoint::ANOTHER_SERVES.to_owned();
+        told(&mut harness, AgentsEvent::Failed(refused));
+        says(
+            &mut harness,
+            "This window does not serve programs: another Tabletist holds programmatic access. Close it, or turn off its programmatic access, then press Serve from this window",
+        );
+        told(&mut harness, AgentsEvent::Failed("no space".into()));
+        says(
+            &mut harness,
+            "This window could not serve programs: no space",
+        );
+        harness.app.apply(Action::Service(ServiceAct::ServeHere));
+        answered(&mut harness, &anchor);
+        told(&mut harness, AgentsEvent::Started { kept_aside: None });
+        says(&mut harness, SERVED);
+        // Gone, the window claims nothing for itself.
+        supervised(&mut harness, Supervision::Gone);
+        says(&mut harness, "Nothing serves programs now");
+        // A service that serves ends it.
+        let serving = Supervision::Attached(status(State::Serving, None));
+        supervised(&mut harness, serving);
+        assert!(has(
+            &mut harness,
+            "Programs are served also with every window closed"
+        ));
+    }
+}
+
+/// The status over it, and what can be pressed.
+#[test]
+fn the_status_and_the_buttons_follow_what_listens() {
+    for look in [Look::macos(), Look::standard()] {
+        let mut harness = serving(look);
+        harness.app.apply(Action::ShowAgentSettings);
+        harness.settle();
+        assert!(harness.has("this computer only"));
+        assert!(!harness.has("Serve from this window"));
+        told(&mut harness, AgentsEvent::Failed("no space".into()));
+        assert!(!harness.has("this computer only") && harness.has("Nothing can connect"));
+        // What programs may do is still set and reviewed here.
+        assert!(harness.has("Review programmatic access"));
+        let starts = |harness: &Harness| {
+            let sent = harness.app.backend.sent.iter();
+            sent.filter(|sent| matches!(sent, Command::Agents(AgentsCommand::Start { .. })))
+                .count()
+        };
+        let before = starts(&harness);
+        harness.click("Serve from this window");
+        harness.settle();
+        assert_eq!(starts(&harness), before + 1);
+        assert!(harness.has("Nothing can connect"));
+        assert!(!harness.has("Serve from this window"));
+        told(&mut harness, AgentsEvent::Started { kept_aside: None });
+        assert!(harness.has("this computer only"));
+        // A service that says nothing is not said to be reached.
+        supervised(&mut harness, Supervision::Beside(None));
+        assert!(!harness.has("this computer only") && harness.has("The service does not say"));
+    }
+}
+
+/// The tab says it while nobody is served here, and not once this window
+/// serves.
+#[test]
+fn the_agents_tab_says_why_this_window_does_not_serve() {
+    for look in looks() {
+        let mut harness = serving(look);
+        let tab = harness.connect_fake();
+        harness.app.apply(Action::ShowAgents(tab));
+        harness.settle();
+        let line = |harness: &mut Harness| {
+            let labels = labels(&harness.settle());
+            let mut labels = labels.into_iter();
+            labels.find(|label| label.starts_with("Background service: "))
+        };
+        assert_eq!(line(&mut harness), None);
+        told(&mut harness, AgentsEvent::Failed("no space".into()));
+        assert_eq!(
+            line(&mut harness).as_deref(),
+            Some(
+                "Background service: Not running. This window could not serve programs: no space."
+            )
+        );
+        assert!(harness.has("Serve from this window"));
+        told(&mut harness, AgentsEvent::Started { kept_aside: None });
+        assert_eq!(line(&mut harness), None);
+    }
 }

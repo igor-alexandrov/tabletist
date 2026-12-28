@@ -6,7 +6,7 @@
 
 use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::i18n::{Msgid, gettext, msgid, ngettext};
+use crate::i18n::{Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::Command;
 use crate::model::{Action, AgentsView, CliTest};
 use crate::settings::{OptionId, Settings};
@@ -30,6 +30,38 @@ const GROUP_GAP: f32 = 16.0;
 const SWITCH: f32 = 30.0;
 const SWITCH_GAP: f32 = 16.0;
 
+/// Whether programs can connect now, whoever serves them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    Running,
+    Starting,
+    /// Access is on, and nothing listens.
+    NotRunning,
+    Off,
+    /// A service runs, and does not say whether it serves.
+    Unknown,
+}
+
+impl Reach {
+    pub(super) fn state(self) -> Msgid {
+        match self {
+            Self::Running => msgid("Running"),
+            Self::Starting => msgid("Starting"),
+            Self::NotRunning => pmsgid("programmatic access", "Not running"),
+            Self::Off => msgid("Off"),
+            Self::Unknown => pmsgid("programmatic access", "Unknown"),
+        }
+    }
+
+    pub(super) fn how(self) -> Msgid {
+        match self {
+            Self::Running => msgid("this computer only"),
+            Self::Starting | Self::NotRunning | Self::Off => msgid("Nothing can connect"),
+            Self::Unknown => msgid("The service does not say"),
+        }
+    }
+}
+
 /// What the pane says of the server beside the settings: whether it runs,
 /// how many agents are connected to it, whether a connection window is
 /// open, whose Agents tab and log the pane's buttons show, and the first
@@ -37,7 +69,7 @@ const SWITCH_GAP: f32 = 16.0;
 /// which the commands shown use.
 #[derive(Clone)]
 pub(super) struct Server {
-    pub(super) on: bool,
+    pub(super) reach: Reach,
     pub(super) connected: usize,
     /// Who serves programs, and what can be done about it.
     pub(super) background: Said,
@@ -211,7 +243,7 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
         ..
     } = *skin;
     let role = TextRole::UiBody;
-    let on = server.on;
+    let on = server.reach == Reach::Running;
     let height = look.control_height + 2.0 * 10.0;
     let rect = boxed(ui, height, true, skin);
     let y = rect.center().y;
@@ -219,11 +251,8 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
     let dot = if on { palette.success } else { palette.dim };
     ui.painter().circle_filled(pos2(x + 4.0, y), 4.0, dot);
     x += 8.0 + 10.0;
-    let (state, how) = if on {
-        (msgid("Running"), msgid("this computer only"))
-    } else {
-        (msgid("Off"), msgid("Nothing can connect"))
-    };
+    let state = server.reach.state();
+    let how = server.reach.how();
     x += widgets::paint_label(
         ui,
         x,
@@ -311,8 +340,7 @@ fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
     let strong = Text::one(look, TextRole::UiBodyStrong, &state, palette.text)
         .wrap(words)
         .layout(ui.ctx());
-    let detail = skin.say(said.detail);
-    let detail = Text::one(look, TextRole::Secondary, &detail, palette.dim)
+    let detail = Text::one(look, TextRole::Secondary, &said.detail, palette.dim)
         .wrap(words)
         .layout(ui.ctx());
     let text = strong.height() + 2.0 + detail.height();

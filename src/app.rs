@@ -65,6 +65,7 @@ mod startup_tests;
 mod updates;
 
 pub use assistant::{Assistant, Phase as AssistantPhase};
+pub(crate) use beside::{Now, Own};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
 pub use menu::ItemState;
@@ -6221,8 +6222,9 @@ impl App {
                 // ran: nobody is on it any more.
                 AgentsEvent::Failed(said) => {
                     self.agents.sessions.clear();
-                    self.server_failed();
-                    self.notice = Some(format!("Agents could not be served: {said}."));
+                    if !self.server_failed(&said) {
+                        self.notice = Some(format!("Agents could not be served: {said}."));
+                    }
                 }
             },
             Event::KeysListOpened { path, error } => {
@@ -7261,7 +7263,7 @@ impl App {
 
     fn stop_agents(&mut self) {
         self.backend.send(Command::Agents(AgentsCommand::Stop));
-        self.listener = beside::Listener::Stopped;
+        self.server_told_to_stop();
     }
 
     /// Sends the settings to the backend to be written, `base` being the

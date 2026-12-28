@@ -2,7 +2,8 @@
 //! both looks: how the background service is, whether this window follows
 //! it, and what the person can do about either.
 
-use crate::i18n::{Msgid, msgid};
+use crate::app::{Now, Own};
+use crate::i18n::{Locale, Msgid, msgid};
 use crate::model::ServiceAct;
 use crate::supervision::{State, Status, Supervision, Why};
 
@@ -10,8 +11,8 @@ use crate::supervision::{State, Status, Supervision, Why};
 #[derive(Clone)]
 pub(crate) struct Said {
     pub state: Msgid,
-    /// What it means, or why it is so.
-    pub detail: Msgid,
+    /// What it means, or why it is so: without its last full stop.
+    pub detail: String,
     /// Whether programs are served.
     pub tone: Tone,
     /// The most useful first; two at most.
@@ -36,17 +37,17 @@ impl Said {
     }
 }
 
-/// `asked`: what the person pressed, under way still. `on`: this window's
-/// own serving is on.
-pub(crate) fn said(supervision: &Supervision, asked: Option<ServiceAct>, on: bool) -> Said {
-    let of = |state, detail, tone, acts: &[ServiceAct]| Said {
+/// `label` writes the app's words as the look does, and no reason.
+pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Said {
+    let of = |state, detail: Msgid, tone, acts: &[ServiceAct]| Said {
         state,
-        detail,
+        detail: label(&detail.say(locale)),
         tone,
         acts: acts.to_vec(),
     };
-    match asked {
-        Some(ServiceAct::Start) => {
+    match now.asked {
+        // Not once it did not start, and this window is to serve again.
+        Some(ServiceAct::Start) if now.own != Own::Checking => {
             return of(
                 msgid("Starting"),
                 msgid("The background service is starting"),
@@ -62,20 +63,28 @@ pub(crate) fn said(supervision: &Supervision, asked: Option<ServiceAct>, on: boo
                 &[],
             );
         }
-        Some(ServiceAct::Open | ServiceAct::ServeHere) | None => {}
+        Some(ServiceAct::Start | ServiceAct::Open | ServiceAct::ServeHere) | None => {}
     }
-    match supervision {
-        Supervision::Embedded => of(
-            msgid("Not running"),
-            msgid("Programs are served while this window is open"),
-            Tone::Quiet,
+    match now.supervision {
+        Supervision::Embedded => {
             // It needs what this window needs: access allowed and approved.
-            if on && crate::endpoint::AVAILABLE {
-                &[ServiceAct::Start]
-            } else {
-                &[]
-            },
-        ),
+            let (tone, acts): (_, &[ServiceAct]) = match now.own {
+                Own::Off | Own::Checking => (Tone::Quiet, &[]),
+                Own::Starting | Own::Listening => (Tone::Quiet, &[ServiceAct::Start]),
+                Own::Stopped | Own::Waiting | Own::Failed(_) => {
+                    (Tone::Warning, &[ServiceAct::ServeHere, ServiceAct::Start])
+                }
+            };
+            Said {
+                state: msgid("Not running"),
+                detail: now.detail(locale, label),
+                tone,
+                acts: match crate::endpoint::AVAILABLE {
+                    true => acts.to_vec(),
+                    false => Vec::new(),
+                },
+            }
+        }
         Supervision::Attached(status) => of(
             state(status),
             detail(
@@ -105,12 +114,12 @@ pub(crate) fn said(supervision: &Supervision, asked: Option<ServiceAct>, on: boo
             Tone::Warning,
             &[],
         ),
-        Supervision::Gone => of(
-            msgid("Stopped"),
-            msgid("Nothing serves programs now"),
-            Tone::Warning,
-            &[ServiceAct::ServeHere, ServiceAct::Start],
-        ),
+        Supervision::Gone => Said {
+            state: msgid("Stopped"),
+            detail: now.detail(locale, label),
+            tone: Tone::Warning,
+            acts: vec![ServiceAct::ServeHere, ServiceAct::Start],
+        },
     }
 }
 
