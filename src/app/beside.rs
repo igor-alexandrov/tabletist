@@ -294,6 +294,9 @@ pub(crate) struct Waits {
     /// The refusal the person was told of, for as long as what it was found
     /// against holds: the same is not told again.
     told: Option<(Readiness, Basis)>,
+    /// The run whose proposals this window shows, from when it was attached
+    /// to it until that one is known to be gone.
+    linked: Option<String>,
 }
 
 /// How long until what could be kept nowhere is tried again.
@@ -960,11 +963,7 @@ impl App {
         if stops && self.service_asked != Some(ServiceAct::Restart) {
             self.service_asked = Some(ServiceAct::Stop);
         }
-        if before.attached() && !self.supervision.attached() {
-            // Its link's end may be told no more, once there is another
-            // service.
-            self.link_over();
-        }
+        self.settle_link(before.attached());
         if !self.supervision.attached() && (before.attached() || !self.supervision.embedded()) {
             self.agents.sessions.clear();
         }
@@ -1308,6 +1307,30 @@ impl App {
         self.proposals_told(proposals);
         for (call, keeps) in calls {
             self.call_told(call, keeps);
+        }
+    }
+
+    /// What was shown of a service that is gone, or that another took the
+    /// place of, goes with it: the end of its link may be told no more then.
+    /// One that this window is only detached from may hold it still. What it
+    /// showed of a proposal gives no right to answer it all the same.
+    fn settle_link(&mut self, was_attached: bool) {
+        let run = self.supervision.status().map(|now| &now.instance);
+        let over = match &self.supervision {
+            Supervision::Embedded | Supervision::Gone => true,
+            Supervision::Attached(_) | Supervision::Beside(_) => {
+                run.is_some() && run != self.beside.linked.as_ref()
+            }
+        };
+        let now = run.cloned().filter(|_| self.supervision.attached());
+        if self.beside.linked.is_some() && over {
+            self.beside.linked = None;
+            self.link_over();
+        } else if was_attached && !self.supervision.attached() {
+            self.agents.reviews.clear();
+        }
+        if now.is_some() {
+            self.beside.linked = now;
         }
     }
 
