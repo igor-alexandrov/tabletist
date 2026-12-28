@@ -31,6 +31,55 @@ unless profile&.start_with?("${{") && processes["run"].start_with?("#{driver} te
   abort "Service processes must use the workspace tests' driver and profile"
 end
 
+# Each platform runs the whole workspace once: Linux through nextest, the
+# others through mbx test. The steps are compared whole, so neither can
+# gain a filter, a looser condition or continue-on-error.
+profile = "${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }}"
+linux = {
+  "name" => "Workspace tests (Linux)",
+  "if" => "runner.os == 'Linux'",
+  "run" => "bash scripts/test-fast.sh --ci"
+}
+native = {
+  "name" => "Workspace tests (macOS and Windows)",
+  "if" => "runner.os != 'Linux'",
+  "run" => "#{prefix}#{profile}",
+  "env" => {
+    "TABLETIST_TEST_PROGRAM" =>
+      "${{ github.workspace }}/target/debug/tabletist${{ runner.os == 'Windows' && '.exe' || '' }}"
+  }
+}
+steps = jobs.dig("test", "steps")
+abort "Unexpected Linux workspace tests" unless steps.count(linux) == 1
+abort "Unexpected macOS and Windows workspace tests" unless steps.count(native) == 1
+abort "The test job must run and fail on its own" if %w[if env defaults continue-on-error].any? { |key| jobs["test"].key?(key) }
+abort "Service processes must use the workspace tests' profile" unless processes["run"].include?(profile)
+
+install = steps.index { |step| step["name"] == "Install cargo-nextest" }
+abort "Linux must install nextest before its tests" unless install && install < steps.index(linux) && steps[install]["if"] == linux["if"]
+[
+  'dir="$RUNNER_TEMP/cargo-nextest"',
+  "/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz",
+  "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $dir/nextest.tar.gz\" | sha256sum --check --strict"
+].each do |text|
+  abort "The nextest install lacks #{text}" unless steps[install]["run"].include?(text)
+end
+
+# What --ci stands for: the shared profile, and every test unfiltered.
+script = File.readlines(File.join(__dir__, "../scripts/test-fast.sh")).map(&:strip)
+[
+  "tests=(--locked --workspace --all-targets)",
+  "tests+=(--config .github/ci-tests.toml)",
+  'program=$(cargo test "${tests[@]}" --no-run --message-format=json-render-diagnostics |',
+  'cargo nextest run "${tests[@]}" --config-file scripts/test-fast.toml --profile fast --no-tests=fail'
+].each do |line|
+  abort "scripts/test-fast.sh lacks #{line}" unless script.count(line) == 1
+end
+abort "scripts/test-fast.sh must run nextest once" unless script.count { |line| line.start_with?("cargo nextest") } == 1
+if File.read(File.join(__dir__, "../scripts/test-fast.toml")).match?(/^\s*default-filter\b/)
+  abort "scripts/test-fast.toml must leave no test out"
+end
+
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
   abort "Missing #{command}" unless quality.include?(command)

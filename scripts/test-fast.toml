@@ -1,6 +1,7 @@
-# Nextest's settings for scripts/test-fast.sh, which is opt-in and Linux
-# only. No filter here leaves a test out and none is retried: an override
-# says only when its tests run.
+# Nextest's settings for scripts/test-fast.sh, which is Linux only: opt-in
+# while working, and what CI's Linux test job runs with --ci. No filter here
+# leaves a test out and none is retried: an override says only when its
+# tests run.
 
 nextest-version = { required = "0.9.154" }
 
