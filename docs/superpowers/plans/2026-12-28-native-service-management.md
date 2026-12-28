@@ -111,10 +111,11 @@ Pure parts are tested on Linux. The rest is type-checked here and run in CI.
 Files: `startup/windows.rs`, `startup/task.rs` (pure), `winsafe`'s `taskschd`.
 
 - [ ] The task's XML, and a comparison by meaning with what Windows returns.
-- [ ] Registered turned off, without overwriting a task that is there.
-- [ ] Turned on and off through `winsafe`. Absent told from unreadable.
-- [ ] `schtasks.exe` by its full path, the XML in a private file that is
-      removed afterwards.
+- [ ] Registered turned off, without overwriting a task that came since.
+- [ ] Turned on and off, and removed, through `winsafe` alone. Absent told
+      from unreadable. The whole task checked before each change.
+- [ ] The user's SID in the name. Nothing where the program is elevated.
+- [ ] `packaging/ci/startup-windows.ps1`, run on a disposable runner alone.
 
 Pure parts are tested on Linux. The rest is type-checked here and run in CI.
 

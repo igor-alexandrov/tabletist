@@ -150,7 +150,8 @@ and to Homebrew's folders, and that is accepted.
 
 ## 4. Providers
 
-All use the name `dev.tabletist.Tabletist.service`. A system's program is
+All use the name `dev.tabletist.Tabletist.service`, with the user's SID after
+it on Windows. A system's program is
 run by its full path, without a shell, with a time limit and nothing on its
 standard input.
 
@@ -215,23 +216,43 @@ standard input.
 
 ### Windows
 
-- **Definition:** a task `\dev.tabletist.Tabletist.service`, registered from
-  XML with `Enabled` false. The trigger is the logon of the current user's
-  SID alone. The principal is that SID, `InteractiveToken` and
-  `LeastPrivilege`. The action's `Command` is `tabletist.exe` and its
-  `Arguments` are `serve --at-login`.
+- **Definition:** a task `\dev.tabletist.Tabletist.service.<SID>`, turned off
+  as it is registered. Every user's tasks are in one folder, so the name
+  holds the user's SID. The trigger is the logon of that SID alone. The
+  principal is the same SID, `InteractiveToken` and `LeastPrivilege`. The
+  action's `Command` is `tabletist.exe`, in quotes, and its `Arguments` are
+  `serve --at-login`. That program has no console.
 - **Settings:** no time limit (Windows ends a task after three days by
-  itself), no stop or refusal on battery, `IgnoreNew`, normal priority, no
-  restart, no wake, no network or idle condition.
-- **How:** `winsafe`'s `taskschd`, which the workspace has already without
-  that feature, says whether the task is there and on, and turns it on and
-  off. It cannot set a time limit, a SID or a logon type, or read a task's
-  XML, so `schtasks.exe /Create /XML` and `/Query /XML` do that. No answer
-  is read from `schtasks`' translated text.
+  itself), no stop or refusal on battery or at the end of idling,
+  `IgnoreNew`, normal priority, no restart, no wake, no expiry.
+- **How:** `winsafe`'s `taskschd`, with no program run and no file written.
+  The calls used, read in 0.0.29: `CoInitializeEx`, `CoCreateInstance`,
+  `ITaskService` `Connect`, `GetFolder` and `NewTask`, `ITaskFolder`
+  `GetTask`, `RegisterTaskDefinition` and `DeleteTask`, `ITaskDefinition`
+  `put_XmlText`, `IRegisteredTask` `get_Xml` and `put_Enabled`. Each runs on
+  a thread of its own, since the guard of `CoInitializeEx` is right only
+  there. A task is never run or stopped.
+- **Time:** a reading is given up after 5 seconds. A change is not: it is
+  waited for while the entry's lock is held, since one given up on could
+  still come over a newer one. Another command is refused meanwhile. A change
+  whose outcome is lost is told as not known, with what is read afterwards.
 - **Ownership** compares the XML's meaning, since Windows writes it back in
-  its own form.
-- *To prove* as an ordinary user: that such a task can be registered, and
-  that turning it off or deleting it leaves a running service alone.
+  its own form: a part left out counts as its default, and one that is not
+  known, is there twice or says something else makes the task somebody
+  else's. It is read again before each change, and the change is made only
+  where it is still the same.
+- **Paths:** Task Scheduler puts variables in place of `%NAME%` and `$(NAME)`
+  and has no way to write the signs, so a path with `%` or `$(` is refused.
+  Only `tabletist.exe` is named, never the standalone command line. The
+  program, its folder and the folders above are held to their owners and
+  access control lists: the user, the system and administrators alone may
+  change them.
+- **Elevated:** a program that UAC gave an administrator's rights gets
+  `unknown` with `elevated`, and changes nothing. Its task might not be the
+  person's to change, or be that of another who typed a password.
+- *To prove* as an ordinary user: that such a task can be registered, turned
+  on and removed, and comes back with the same meaning. *To prove* too: that
+  no change ends a running service. A real logon is a hand test.
 
 ## 5. `serve --at-login`
 

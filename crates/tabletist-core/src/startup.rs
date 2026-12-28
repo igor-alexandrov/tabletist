@@ -20,10 +20,15 @@ pub mod macos;
 mod plist;
 mod program;
 mod state;
+#[cfg(any(windows, test))]
+mod task;
 #[cfg(any(target_os = "linux", test))]
 mod unit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
+// Its tests are over a stand-in, so they run everywhere.
+#[cfg(any(windows, test))]
+pub mod windows;
 
 pub use program::{File, System, Unsuitable, program_for};
 pub use state::{

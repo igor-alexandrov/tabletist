@@ -47,6 +47,9 @@ pub enum Problem {
     NotSupported,
     /// It would start the service with other folders than this program's.
     EnvironmentDiffers,
+    /// This process has an administrator's rights that Windows asked for.
+    /// The entry is made and read without them.
+    Elevated,
     /// It is set up, and the system does not say whether it lets it start.
     ApprovalUnknown,
 }

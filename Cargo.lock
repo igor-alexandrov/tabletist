@@ -6972,6 +6972,7 @@ dependencies = [
  "percent-encoding",
  "rfd",
  "ring",
+ "roxmltree",
  "rusqlite",
  "rustix 1.1.5",
  "secret-service",

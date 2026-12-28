@@ -316,6 +316,33 @@ impl Trust {
     }
 }
 
+/// Whether nobody but `user` and those who administer the computer may
+/// change the program at `path`, or put another in its place: for one the
+/// desktop has Windows start as that user. No link on the way but one that
+/// leads to a drive of this computer, where the same holds.
+pub fn held_by(user: Sid, path: &Path) -> bool {
+    let trusted: Vec<Sid> = TRUSTED.into_iter().chain([user]).collect();
+    let held = |path: &Path| {
+        path.ancestors().enumerate().all(|(above, at)| {
+            // The file, and its folder, out of which it loads others.
+            let role = match above {
+                0 | 1 => Role::Held,
+                _ => Role::Ancestor,
+            };
+            open_itself(at, LOOKING, share::READ | share::WRITE | share::DELETE)
+                .ok()
+                .and_then(|open| described(&open).ok())
+                .is_some_and(|of| problem(&of, role, &trusted).is_none())
+        })
+    };
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let real = real.to_str().and_then(|real| real.strip_prefix(r"\\?\"));
+    let real = real.filter(|real| crate::standalone::acl::windows::plain(real));
+    real.is_some_and(|real| held(path) && held(Path::new(real)))
+}
+
 /// Opens `real` itself, whatever it is, for `access`, letting others open
 /// it as `share` says.
 pub(in crate::standalone) fn open_itself(

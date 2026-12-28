@@ -16,7 +16,9 @@ pub enum System {
 pub enum Unsuitable {
     /// Its path is not absolute on a disk of this computer, is not Unicode,
     /// has a control character, `.`, `..` or an empty part, is no `.exe` on Windows, or has a
-    /// quote or a backslash on Linux, which systemd starts no program with.
+    /// quote or a backslash on Linux, which systemd starts no program with,
+    /// or on Windows a `%` or `$(`, which Task Scheduler reads as a
+    /// variable.
     Path,
     /// There is no such file any more.
     Gone,
@@ -31,6 +33,9 @@ pub enum Unsuitable {
     Temporary,
     /// Somebody else may write it.
     Writable,
+    /// It is not the desktop's program, by its name: the standalone command
+    /// line has no service.
+    NotDesktop,
 }
 
 /// What a file is, its links followed.
@@ -52,8 +57,12 @@ pub fn program_for(
     file: impl Fn(&Path) -> Option<File>,
 ) -> Result<PathBuf, Unsuitable> {
     let text = image.unwrap_or(exe).to_str().ok_or(Unsuitable::Path)?;
-    let quoted = system == System::Linux && text.contains(['"', '\'', '\\']);
-    if text.chars().any(char::is_control) || quoted || !absolute(system, text) {
+    let read_as_more = match system {
+        System::Linux => text.contains(['"', '\'', '\\']),
+        System::MacOs => false,
+        System::Windows => text.contains('%') || text.contains("$("),
+    };
+    if text.chars().any(char::is_control) || read_as_more || !absolute(system, text) {
         return Err(Unsuitable::Path);
     }
     let chosen = PathBuf::from(lasting(system, text, same)?);
@@ -142,11 +151,15 @@ fn lasting(system: System, text: &str, same: impl Fn(&Path) -> bool) -> Result<S
     }
     if system == System::Windows {
         let (name, ending) = text.rsplit_once('.').ok_or(Unsuitable::Path)?;
-        return match ending.to_ascii_lowercase().as_str() {
-            "exe" => Ok(text.to_owned()),
+        let program = match ending.to_ascii_lowercase().as_str() {
+            "exe" => text.to_owned(),
             // The console program: the service is the one with no console.
-            "com" => Ok(format!("{name}.exe")),
-            _ => Err(Unsuitable::Path),
+            "com" => format!("{name}.exe"),
+            _ => return Err(Unsuitable::Path),
+        };
+        return match name.rsplit('\\').next() {
+            Some(name) if name.eq_ignore_ascii_case("tabletist") => Ok(program),
+            _ => Err(Unsuitable::NotDesktop),
         };
     }
     if system == System::MacOs && starts(&parts, &["Volumes"]) {
@@ -225,6 +238,19 @@ mod tests {
                 Err(Unsuitable::Path),
                 "{other}"
             );
+        }
+    }
+
+    #[test]
+    fn on_windows_only_the_desktops_program_is_named_and_as_it_is_written() {
+        for (path, why) in [
+            (r"C:\Apps\tabletist-cli.exe", Unsuitable::NotDesktop),
+            (r"C:\Apps\tabletist-console.exe", Unsuitable::NotDesktop),
+            (r"C:\Apps\other.com", Unsuitable::NotDesktop),
+            (r"C:\%TEMP%\tabletist.exe", Unsuitable::Path),
+            (r"C:\$(Arg0)\tabletist.exe", Unsuitable::Path),
+        ] {
+            assert_eq!(chosen(System::Windows, path), Err(why), "{path}");
         }
     }
 

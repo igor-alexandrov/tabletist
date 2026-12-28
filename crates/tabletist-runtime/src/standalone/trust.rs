@@ -25,7 +25,7 @@ pub use linux::Trust;
 #[cfg(target_os = "macos")]
 pub use macos::Trust;
 #[cfg(windows)]
-pub use windows::{Pins, Trust};
+pub use windows::{Pins, Trust, held_by};
 
 #[cfg(not(windows))]
 use std::path::Component;
