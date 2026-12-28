@@ -1,0 +1,59 @@
+# Nextest's settings for scripts/test-fast.sh, which is opt-in and Linux
+# only. No filter here leaves a test out and none is retried: an override
+# says only when its tests run.
+
+nextest-version = { required = "0.9.154" }
+
+[test-groups]
+# tabletist-db's fixtures/redis_server.rs keeps the ports it gave in a
+# static, which guards nothing between processes: two tests could pick one
+# port, and the one whose server cannot bind it says "skipped" and passes.
+redis = { max-threads = 1 }
+
+[profile.fast]
+retries = 0
+fail-fast = false
+
+# A test without what it needs (a server, a program, a namespace) says
+# "skipped" or "SKIPPED" and passes: keep the output of those that pass, so
+# the report shows it. Nextest keeps a failure's by default.
+[profile.fast.junit]
+path = "junit.xml"
+store-success-output = true
+
+# The tests that start a Redis server, by the binary or module they are in.
+# They run one at a time, so they start first. A new place that starts one
+# has to be added here.
+[[profile.fast.overrides]]
+filter = '''
+binary_id(=tabletist-db::redis)
+or binary_id(=tabletist-db::redis_restricted)
+or binary_id(=tabletist::redis_access)
+or (binary_id(=tabletist-db) and test(/^fixtures::redis_server::tests::/))
+or (binary_id(=tabletist-core) and test(/^backend::(redis|keys)::tests::/))
+or (binary_id(=tabletist) and test(/^ui::redis_programs_live_tests::/))
+'''
+test-group = "redis"
+priority = 100
+
+# Both programs' standalone tests against servers in Podman containers of
+# their own, which need no service URL.
+[[profile.fast.overrides]]
+filter = '''
+(binary_id(=tabletist::standalone) or binary_id(=tabletist-cli::standalone))
+and test(/^servers::/)
+'''
+priority = 90
+
+# Layout tests that draw many frames: windows at their largest scale, and
+# status bars over a range of widths.
+[[profile.fast.overrides]]
+filter = '''
+binary_id(=tabletist) and (
+    test(/^ui::scale_layout_tests::/)
+    or test(=ui::keyboard_pane_tests::nothing_in_the_other_bars_overlaps)
+    or test(=ui::keyboard_pane_tests::nothing_in_the_tables_footer_overlaps)
+    or test(=ui::keyboard_pane_tests::a_running_count_keeps_the_selection_where_it_fits_beside_its_cancel)
+)
+'''
+priority = 80

@@ -13,6 +13,9 @@
 //! The person's changes from `settings.toml` are laid over these defaults
 //! (`overrides.rs`): the keymap in force is [`Keymap::with`] them.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use egui::Key;
 
 use crate::i18n::{Msgid, msgid};
@@ -1664,6 +1667,7 @@ impl Command {
 /// One line of the keymap: a command, where it holds, and its keys in the
 /// Mac's layout and in Omarchy's. Windows has the Mac's with Ctrl for Cmd.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct Binding {
     pub command: Command,
     pub scopes: &'static [Scope],
@@ -4097,6 +4101,23 @@ pub fn written(layout: Layout, keys: &'static str) -> String {
     }
 }
 
+/// `keys` as `layout` writes it, where [`BINDINGS`] has it in that layout:
+/// each default is written once. None for any other spelling, which is not
+/// kept, so a person's key is never held here.
+fn default_written(layout: Layout, keys: &str) -> Option<&'static str> {
+    // By the layout's place in `Layout::ALL`, which is its declared order.
+    static WRITTEN: LazyLock<[HashMap<&'static str, String>; 3]> = LazyLock::new(|| {
+        Layout::ALL.map(|layout| {
+            BINDINGS
+                .iter()
+                .flat_map(|binding| binding.bound(layout).chords)
+                .map(|chord| (chord.keys, written(layout, chord.keys)))
+                .collect()
+        })
+    });
+    WRITTEN[layout as usize].get(keys).map(String::as_str)
+}
+
 /// A key as a layout writes it. Only the keymap makes one, so what paints
 /// a key beside a word (a hint, a button's shortcut) can take nothing
 /// written by hand.
@@ -4186,7 +4207,30 @@ pub enum Typed {
 /// over them here.
 #[derive(Clone, Debug)]
 pub struct Keymap {
+    /// The lines of [`BINDINGS`], each in its place there: an override
+    /// changes a line's keys, never its command or its place, so
+    /// [`command_lines`] finds a command's lines in any keymap.
     bindings: Vec<Binding>,
+}
+
+/// The lines of `command` in `bindings` (the defaults, or a keymap's), in
+/// their order. Where each command's lines are is found once.
+fn command_lines(bindings: &[Binding], command: Command) -> impl Iterator<Item = &Binding> {
+    static PLACES: LazyLock<Vec<Vec<usize>>> = LazyLock::new(|| {
+        let mut places = vec![Vec::new(); Command::ALL.len()];
+        for (place, binding) in BINDINGS.iter().enumerate() {
+            places[binding.command as usize].push(place);
+        }
+        places
+    });
+    PLACES[command as usize]
+        .iter()
+        .map(move |place| &bindings[*place])
+}
+
+/// The lines of `bindings` that `row` is, in their order.
+fn row_lines(bindings: &[Binding], row: Row) -> impl Iterator<Item = &Binding> {
+    command_lines(bindings, row.command).filter(move |binding| Row::of(binding) == row)
 }
 
 impl Default for Keymap {
@@ -4262,9 +4306,7 @@ impl Keymap {
 
     /// The lines of `command`, in the keymap's order.
     pub fn of(&self, command: Command) -> impl Iterator<Item = &Binding> {
-        self.bindings
-            .iter()
-            .filter(move |binding| binding.command == command)
+        command_lines(&self.bindings, command)
     }
 
     /// The chord a menu shows for `command` in `layout`: the one its own
@@ -4373,6 +4415,18 @@ impl Keymap {
     /// [`Keymap::label`]'s keys one by one, as `layout` writes each: what
     /// a key typed in a search is compared with.
     pub fn caps(&self, layout: Layout, command: Command) -> Vec<Written> {
+        self.caps_as(layout, command, |layout, keys| {
+            default_written(layout, keys).map_or_else(|| written(layout, keys), str::to_owned)
+        })
+    }
+
+    /// [`Keymap::caps`], with `write` writing each spelling.
+    fn caps_as(
+        &self,
+        layout: Layout,
+        command: Command,
+        write: impl Fn(Layout, &'static str) -> String,
+    ) -> Vec<Written> {
         let built = command.info().built;
         let mut all: Vec<String> = Vec::new();
         for binding in self.of(command) {
@@ -4383,7 +4437,7 @@ impl Keymap {
                     // A claimed key of a command that answers its others is
                     // written nowhere: it would be offered and do nothing.
                     if chord.kind != Kind::Claimed || !built {
-                        line.push(written(layout, chord.keys));
+                        line.push(write(layout, chord.keys));
                     }
                 }
             } else {
@@ -4979,9 +5033,7 @@ pub fn reserved_by(layout: Layout, spelled: &Spelled) -> Option<Owner> {
 
 /// The keymap's lines a row is, as the defaults have them.
 fn default_lines(row: Row) -> impl Iterator<Item = &'static Binding> {
-    BINDINGS
-        .iter()
-        .filter(move |binding| Row::of(binding) == row)
+    row_lines(BINDINGS, row)
 }
 
 /// A row's keys by default in `layout`: its own and those it claims, not
@@ -5091,32 +5143,39 @@ impl Group {
     }
 }
 
+/// [`Keymap::rows`], read from [`BINDINGS`].
+fn listed_rows(layout: Layout) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for group in Group::LISTED {
+        for binding in BINDINGS {
+            let row = Row::of(binding);
+            if row.command.info().group != group || rows.contains(&row) {
+                continue;
+            }
+            let has = default_lines(row).any(|line| !line.bound(layout).chords.is_empty());
+            if has || !takes(layout, row).is_empty() {
+                rows.push(row);
+            }
+        }
+    }
+    rows
+}
+
 impl Keymap {
     /// The rows of the Keyboard settings in `layout`, by their groups in
     /// [`Group::LISTED`] order, each in the keymap's order. A row is
-    /// listed where it has a key in the look, or can be given one.
+    /// listed where it has a key in the look, or can be given one. They
+    /// are the defaults' whatever the person changed, so each layout's are
+    /// found once.
     pub fn rows(&self, layout: Layout) -> Vec<Row> {
-        let mut rows: Vec<Row> = Vec::new();
-        for group in Group::LISTED {
-            for binding in BINDINGS {
-                let row = Row::of(binding);
-                if row.command.info().group != group || rows.contains(&row) {
-                    continue;
-                }
-                let has = default_lines(row).any(|line| !line.bound(layout).chords.is_empty());
-                if has || !takes(layout, row).is_empty() {
-                    rows.push(row);
-                }
-            }
-        }
-        rows
+        // By the layout's place in `Layout::ALL`, which is its declared order.
+        static ROWS: LazyLock<[Vec<Row>; 3]> = LazyLock::new(|| Layout::ALL.map(listed_rows));
+        ROWS[layout as usize].clone()
     }
 
     /// The lines of the keymap a row is.
     pub fn lines_of(&self, row: Row) -> impl Iterator<Item = &Binding> {
-        self.bindings
-            .iter()
-            .filter(move |binding| Row::of(binding) == row)
+        row_lines(&self.bindings, row)
     }
 
     /// A row's keys as they are now in `layout`: its own and those it
@@ -6770,6 +6829,145 @@ mod tests {
             }
             // Omarchy keeps none: Super is Hyprland's.
             assert_eq!(keymap.edit_key(item, Layout::Omarchy), None);
+        }
+    }
+
+    /// Whether both are the very same lines of one keymap, in one order.
+    fn same_lines<'a>(
+        found: impl Iterator<Item = &'a Binding>,
+        scanned: impl Iterator<Item = &'a Binding>,
+    ) -> bool {
+        found
+            .map(std::ptr::from_ref)
+            .eq(scanned.map(std::ptr::from_ref))
+    }
+
+    /// Asserts that `keymap` finds the lines of every command and of every
+    /// row as a scan of all its lines does.
+    fn assert_finds_what_a_scan_does(keymap: &Keymap) {
+        let all = keymap.bindings();
+        for command in Command::ALL {
+            let scanned = all.iter().filter(|line| line.command == *command);
+            assert!(same_lines(keymap.of(*command), scanned), "{command:?}");
+        }
+        for row in all.iter().map(Row::of) {
+            let scanned = all.iter().filter(|line| Row::of(line) == row);
+            assert!(same_lines(keymap.lines_of(row), scanned), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn the_defaults_lines_are_found_as_a_scan_finds_them() {
+        assert_finds_what_a_scan_does(&Keymap::default());
+        for row in BINDINGS.iter().map(Row::of) {
+            // By value: `BINDINGS` is a `const`, whose address may differ
+            // between uses.
+            let scanned = BINDINGS.iter().filter(|line| Row::of(line) == row);
+            assert!(default_lines(row).eq(scanned), "{row:?}");
+        }
+        // A command's row in a scope it has no line in is no line.
+        let none = Row {
+            command: Command::RunAll,
+            scope: Scope::Connections,
+            when: When::Always,
+        };
+        assert_eq!(default_lines(none).count(), 0);
+        assert_eq!(Keymap::default().lines_of(none).count(), 0);
+    }
+
+    #[test]
+    fn a_changed_keymaps_lines_are_found_as_a_scan_finds_them() {
+        let row = |command, scope| Row {
+            command,
+            scope,
+            when: When::Always,
+        };
+        let format = row(Command::Format, Scope::SqlEditor);
+        let sidebar = row(Command::ToggleSidebar, Scope::Global);
+        let delete = row(Command::DeleteRow, Scope::Grid);
+        let default = row(Command::SetDefault, Scope::Grid);
+        let follow = row(Command::OpenReferencedRow, Scope::Grid);
+        let none = Overrides::default();
+        for (layout, overrides, changed) in [
+            (
+                Layout::Mac,
+                none.record(Layout::Mac, format, "cmd+alt+f")
+                    .unbind(Layout::Mac, sidebar),
+                vec![format, sidebar],
+            ),
+            (
+                Layout::Omarchy,
+                none.swap(Layout::Omarchy, delete, "D", default)
+                    .unbind(Layout::Omarchy, follow),
+                vec![delete, default, follow],
+            ),
+        ] {
+            let (keymap, refused) = Keymap::with(layout, &overrides);
+            assert!(refused.is_empty(), "{refused:?}");
+            for row in changed {
+                assert!(keymap.changed(layout, row), "{row:?}");
+            }
+            assert_finds_what_a_scan_does(&keymap);
+        }
+    }
+
+    /// Asserts that `keymap`'s rows and caps in `layout` are what reading
+    /// [`BINDINGS`] and writing each key anew gives.
+    fn assert_lists_as_written_anew(keymap: &Keymap, layout: Layout) {
+        assert_eq!(keymap.rows(layout), listed_rows(layout), "{layout:?}");
+        for command in Command::ALL {
+            assert_eq!(
+                keymap.caps(layout, *command),
+                keymap.caps_as(layout, *command, written),
+                "{layout:?} {command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_defaults_rows_and_caps_are_what_writing_them_anew_gives() {
+        let keymap = Keymap::default();
+        for layout in Layout::ALL {
+            assert_lists_as_written_anew(&keymap, layout);
+            for chord in BINDINGS
+                .iter()
+                .flat_map(|binding| binding.bound(layout).chords)
+            {
+                assert_eq!(
+                    default_written(layout, chord.keys),
+                    Some(written(layout, chord.keys).as_str()),
+                    "{layout:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_keymaps_rows_and_caps_are_what_writing_them_anew_gives() {
+        let row = |command, scope| Row {
+            command,
+            scope,
+            when: When::Always,
+        };
+        let save = row(Command::SaveChanges, Scope::Grid);
+        let sidebar = row(Command::ToggleSidebar, Scope::Global);
+        for layout in Layout::ALL {
+            // A key no default has, and one that was another command's.
+            for keys in ["f13", defaults(layout, sidebar)[0]] {
+                let overrides = Overrides::default()
+                    .unbind(layout, sidebar)
+                    .record(layout, save, keys);
+                let (keymap, refused) = Keymap::with(layout, &overrides);
+                assert!(refused.is_empty(), "{layout:?} {keys}: {refused:?}");
+                assert!(keymap.caps(layout, Command::ToggleSidebar).is_empty());
+                let caps = keymap.caps(layout, Command::SaveChanges);
+                assert!(caps.contains(&key_written(layout, keys)), "{caps:?}");
+                assert_lists_as_written_anew(&keymap, layout);
+            }
+            // The person's key was written, and not kept.
+            assert_eq!(default_written(layout, "f13"), None);
+            // Nothing of theirs is left in the defaults.
+            assert_lists_as_written_anew(&Keymap::default(), layout);
         }
     }
 }

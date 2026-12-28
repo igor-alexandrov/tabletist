@@ -161,6 +161,17 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
     cargo test --locked --workspace --all-targets
     RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
 
+On Linux, `bash scripts/test-fast.sh` is an opt-in, faster way to run the
+whole workspace's tests while working. It needs `jq` and `cargo-nextest`
+0.9.154 or later, and it does not replace the checks above. A run writes its
+report to `target/nextest/fast/junit.xml`. A test that lacks a server or a
+program it needs still passes, so look for skips after each run with
+`grep -i skipped target/nextest/fast/junit.xml`, read which tests were
+skipped and why, and do not count them as covered. If any of the PostgreSQL,
+MySQL or SSH service URLs below is set, the script runs `cargo test` instead
+and writes no report, because those tests share databases behind locks that
+hold only within one process.
+
 Database integration tests need servers: `docker compose up -d --build --wait postgres mysql ssh`, then
 `TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 cargo test --workspace`.
 SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a running agent:
