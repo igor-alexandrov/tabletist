@@ -35,6 +35,13 @@ end
   abort "Ordinary CI covers #{file}" if watched?(paths, file)
 end
 
+# Login start is tried only by the script that refuses a machine in use.
+steps = workflow.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
+marked = steps.select { |step| step.fetch("env", {}).key?("TABLETIST_STARTUP_DISPOSABLE") }
+abort "Try login start through the Windows installer" unless marked.size == 1 &&
+  marked.first["if"] == "matrix.target == 'x86_64-pc-windows-msvc'" &&
+  marked.first["run"].start_with?("packaging/ci/installer-startup-windows.ps1 ")
+
 group = 'packaging-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}'
 abort "Keep packaging cancellation scoped to one PR or ref per event" unless
   workflow.dig("concurrency", "group") == group && workflow.dig("concurrency", "cancel-in-progress") == true

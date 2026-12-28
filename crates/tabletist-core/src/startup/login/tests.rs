@@ -154,3 +154,32 @@ fn an_entry_of_something_else_is_named_by_its_place() {
     assert_eq!(undone.code, "startup_foreign");
     assert!(undone.message.contains("/its/place"));
 }
+
+/// An uninstaller takes away what starts its own copy, on that very state,
+/// and of anything else it does not even take the lock.
+#[test]
+fn a_copy_removes_no_entry_but_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("state");
+    for (definition, code) in [
+        (Definition::Absent, None),
+        (Definition::Stale, None),
+        (Definition::Foreign, Some("startup_foreign")),
+        (Definition::Unknown, Some("startup_unavailable")),
+    ] {
+        let state = state(definition, Registration::On, Program::Ok);
+        match (login(&kept, state.clone()).removes_own(), code) {
+            (Ok(done), None) => assert_eq!(
+                (done.result, done.entry, done.now),
+                ("unchanged", "unchanged", Seen::made(state))
+            ),
+            (Err(undone), Some(code)) => assert_eq!(undone.code, code),
+            (other, _) => panic!("{definition:?}: {other:?}"),
+        }
+        assert!(!kept.exists(), "{definition:?}");
+    }
+    // Its own is tried, and here it fails.
+    let own = state(Definition::Current, Registration::On, Program::Ok);
+    let undone = login(&kept, own).removes_own().unwrap_err();
+    assert_eq!(undone.code, "startup_incomplete");
+}

@@ -169,3 +169,34 @@ function InitializeUninstall(): Boolean;
 begin
   Result := not ServiceRefuses();
 end;
+
+{ Start at login goes with the copy that it starts. The installed copy itself
+  looks: only a task that is wholly Tabletist's, of this user, and that names
+  this very program is removed. Whatever it answers, and also where it cannot
+  be started, the uninstall goes on: a task that is left finds no program. }
+procedure RemoveStartAtLogin();
+var
+  Console: String;
+  Code: Integer;
+  Output: TExecOutput;
+begin
+  Console := ExpandConstant('{app}\tabletist.com');
+  if not FileExists(Console) then
+    Exit;
+  try
+    if ExecAndCaptureOutput(Console, 'service uninstall --of-this-copy --format json', '',
+      SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+      Log(Format('Start at login: the program exited %d.', [Code]))
+    else
+      Log('Start at login: the program did not start.');
+  except
+    Log(GetExceptionMessage);
+  end;
+end;
+
+{ usUninstall comes after the person confirmed, and before a file goes. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RemoveStartAtLogin();
+end;

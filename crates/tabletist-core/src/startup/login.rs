@@ -114,6 +114,24 @@ impl Login {
             }),
         }
     }
+
+    /// Removes the entry where it starts this very program, for the
+    /// uninstaller of this copy. Another copy's stays, and that is no
+    /// failure. One that is not ours, or cannot be read, stays as well.
+    /// Where nothing is removed, nothing is written: no lock either.
+    pub fn removes_own(&self) -> Result<Done, Undone> {
+        let seen = self.inspect();
+        match seen.state.definition {
+            Definition::Current => self.does(Command::Uninstall, Some(&seen)),
+            Definition::Absent | Definition::Stale => Ok(Done {
+                result: "unchanged",
+                entry: "unchanged",
+                now: seen,
+            }),
+            Definition::Foreign => Err(Undone::new(&Refused::Foreign, seen)),
+            Definition::Unknown => Err(Undone::new(&Refused::Unavailable, seen)),
+        }
+    }
 }
 
 /// `login`'s entry as it is now, within four seconds, made and asked on a

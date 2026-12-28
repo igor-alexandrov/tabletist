@@ -347,7 +347,7 @@ pub enum ServiceSub {
     /// At login: no longer start the service. One that runs goes on, and the entry stays, turned off.
     Disable(AtLogin),
     /// At login: turn it off and remove the system's entry. One that runs goes on, and no program is removed.
-    Uninstall(AtLogin),
+    Uninstall(Removed),
 }
 
 /// What a command to the service itself takes. Shared, and not written out in
@@ -371,6 +371,17 @@ pub struct AtLogin {
     pub format: Option<ReportFormat>,
 }
 
+/// What `tabletist service uninstall` takes.
+#[derive(Debug, Clone, Args)]
+pub struct Removed {
+    #[command(flatten)]
+    pub of: AtLogin,
+    /// Only an entry that starts this very program, for its uninstaller.
+    /// Another copy's is no failure, and stays.
+    #[arg(long, hide = true)]
+    pub of_this_copy: bool,
+}
+
 impl ServiceSub {
     /// Its `--format` and its `--endpoint`.
     pub fn given(&self) -> (Option<ReportFormat>, Option<&std::path::Path>) {
@@ -378,9 +389,10 @@ impl ServiceSub {
             Self::Start(of) | Self::Status(of) | Self::Stop(of) | Self::Restart(of) => {
                 (of.format, of.endpoint.as_deref())
             }
-            Self::Install(of) | Self::Enable(of) | Self::Disable(of) | Self::Uninstall(of) => {
-                (of.format, None)
-            }
+            Self::Install(of)
+            | Self::Enable(of)
+            | Self::Disable(of)
+            | Self::Uninstall(Removed { of, .. }) => (of.format, None),
         }
     }
 }

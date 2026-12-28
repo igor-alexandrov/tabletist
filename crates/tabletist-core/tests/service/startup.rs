@@ -170,6 +170,118 @@ fn what_cannot_be_done_is_refused_with_nothing_changed() {
     assert_eq!(error["startup"]["definition"], "current");
 }
 
+/// What the Windows uninstaller runs, in its script's own words.
+fn uninstaller(place: &Place) -> Said {
+    let script = include_str!("../../../../packaging/windows/tabletist.iss");
+    let words = "service uninstall --of-this-copy --format json";
+    assert_eq!(script.matches(&format!("'{words}'")).count(), 1);
+    place.run(&words.split(' ').collect::<Vec<_>>())
+}
+
+/// A copy that is uninstalled takes the entry that starts it, on or off,
+/// and leaves every other as it was. A service that runs goes on.
+#[test]
+fn an_uninstalled_copy_takes_its_own_entry_and_no_other() {
+    let place = Place::new();
+    place.start().json();
+    for word in ["install", "enable"] {
+        service(&place, word).json();
+        let said = uninstaller(&place).json();
+        assert_eq!(
+            (&said["result"], &said["entry"]),
+            (&json!("uninstalled"), &json!("removed"))
+        );
+        assert_eq!(entry(&place), (None, false));
+        // Nothing is left to do, which is no failure.
+        assert_eq!(uninstaller(&place).json()["result"], "unchanged");
+    }
+    assert_eq!(place.status()["state"], "background");
+    service(&place, "enable").json();
+    let other = "/old/tabletist";
+    std::fs::write(place.root().join("system.entry"), other).unwrap();
+    let theirs = (Some(other.to_owned()), true);
+    let said = uninstaller(&place).json();
+    assert_eq!(
+        (&said["result"], &said["startup"]["path"]),
+        (&json!("unchanged"), &json!(other))
+    );
+    assert_eq!(entry(&place), theirs);
+    for (is, code) in [
+        ("foreign", "startup_foreign"),
+        ("fails", "startup_unavailable"),
+        ("differs", "environment_differs"),
+    ] {
+        way(&place, is);
+        assert_eq!(refused(&uninstaller(&place))["error"]["code"], code);
+        assert_eq!(entry(&place), theirs, "{is}");
+    }
+    assert_eq!(place.prompts(), 0);
+}
+
+/// A command that is ended between two steps leaves an entry that is off,
+/// and nothing in the way of the next one. Until then another waits, and
+/// changes nothing.
+#[test]
+fn a_command_ended_halfway_is_put_right_by_the_next() {
+    let here = Some("/usr/bin/tabletist".to_owned());
+    for (next, now) in [
+        ("enable", (here.clone(), true)),
+        ("uninstall", (None, false)),
+    ] {
+        let place = Place::new();
+        way(&place, "stalls");
+        let mut halfway = place.command(&["service", "enable"]).spawn().unwrap();
+        let deadline = Instant::now() + crate::place::WAIT;
+        while entry(&place).0 != here {
+            assert!(Instant::now() < deadline, "nothing was written");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let meanwhile = refused(&service(&place, next));
+        assert_eq!(meanwhile["error"]["code"], "startup_unavailable");
+        assert_eq!(entry(&place), (here.clone(), false));
+        halfway.kill().unwrap();
+        halfway.wait().unwrap();
+        way(&place, "");
+        service(&place, next).json();
+        assert_eq!(entry(&place), now, "{next}");
+    }
+}
+
+/// Commands at once are done one after another: each says how the entry was
+/// right after its own change, and none is left half done.
+#[test]
+fn changes_at_once_are_done_one_by_one() {
+    let place = Place::new();
+    let words = ["enable", "disable", "uninstall"];
+    let asked: Vec<_> = (0..9)
+        .map(|at| {
+            let word = words[at % words.len()];
+            let command = &["service", word, "--format", "json"];
+            (word, place.command(command).spawn().unwrap())
+        })
+        .collect();
+    for (word, child) in asked {
+        let said = place.finished(child);
+        if said.code != 0 {
+            // It waited for as long as a command does.
+            assert_eq!(refused(&said)["error"]["code"], "startup_unavailable");
+            continue;
+        }
+        let startup = &said.json()["startup"];
+        let is = (&startup["definition"], &startup["registration"]);
+        match word {
+            "enable" => assert_eq!(is, (&json!("current"), &json!("on"))),
+            "disable" => assert_eq!(is.1, "off"),
+            _ => assert_eq!(is, (&json!("absent"), &json!("off"))),
+        }
+    }
+    let (named, on) = entry(&place);
+    assert!(named.is_some() || !on, "on with nothing there");
+    service(&place, "uninstall").json();
+    assert_eq!(entry(&place), (None, false));
+    assert_eq!(place.status()["state"], "stopped");
+}
+
 /// Whatever becomes of looking at the entry, the answer there was before is
 /// there: the same keys, the same exit code, in time.
 #[track_caller]

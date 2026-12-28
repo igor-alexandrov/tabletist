@@ -451,8 +451,10 @@ decide, as `service start` and `service stop` are now.
 - The Windows uninstaller, once no service runs, removes the task only where
   it is ours and names the program being uninstalled. Another copy's task, a
   foreign one and one that cannot be read are left, and do not hold the
-  uninstall up. It asks the installed `tabletist.com` for that, with a hidden
-  option of `service uninstall` that makes this comparison.
+  uninstall up. It asks the installed `tabletist.com` for that, once the
+  person confirmed and before a file goes, with a hidden option of `service
+  uninstall`, `--of-this-copy`, that makes this comparison. An uninstaller run
+  as an administrator is told nothing of the task (§4), and leaves it.
 - Homebrew, rpm, the AUR and archives cannot clean up in a person's home: the
   pages say to run `tabletist service uninstall` first. An entry left behind
   starts nothing.

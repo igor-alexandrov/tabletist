@@ -450,17 +450,24 @@ jobs:
                   System.IO.File.AppendAllText(
                       System.Environment.GetEnvironmentVariable("RUNNER_TEMP") + "\\asked.txt", said + "\n");
                   if (said != "service status --format json") return 9;
-                  System.Console.WriteLine("{\"schema_version\":1,\"service\":{},\"state\":\"STATE\"}");
+                  System.Console.WriteLine("{\"schema_version\":1,\"service\":{},\"state\":\"STATE\","
+                      + "\"startup\":{\"definition\":\"current\",\"registration\":\"LOGIN\"}}");
                   return 0;
               }
           }
           '@
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          foreach ($state in 'background', 'inaccessible', 'incompatible') {
-            (Get-Content $source -Raw).Replace('STATE', $state) | Set-Content "$env:RUNNER_TEMP\$state.cs"
-            & $csc /nologo "/out:$env:RUNNER_TEMP\$state.exe" "$env:RUNNER_TEMP\$state.cs"
+          function Install-StandIn($state, $login) {
+            $to = "$env:RUNNER_TEMP\$state-$login"
+            (Get-Content $source -Raw).Replace('STATE', $state).Replace('LOGIN', $login) | Set-Content "$to.cs"
+            & $csc /nologo "/out:$to.exe" "$to.cs"
             if ($LASTEXITCODE -ne 0) { throw "the stand-in for $state did not build" }
-            Copy-Item "$env:RUNNER_TEMP\$state.exe" "$app\tabletist.com" -Force
+            Copy-Item "$to.exe" "$app\tabletist.com" -Force
+          }
+          # Whether it starts at login, on or off, changes nothing of that.
+          foreach ($how in @('background', 'on'), @('background', 'off'), @('inaccessible', 'on'), @('incompatible', 'off')) {
+            $state = $how[0]
+            Install-StandIn $state $how[1]
             $sum = (Get-FileHash "$app\tabletist.com").Hash
             $refused = Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
             # Preparing to Install said that it cannot go on.
@@ -470,10 +477,15 @@ jobs:
           $refused = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
           Start-Sleep -Seconds 5
           if (-not (Test-Path "$app\tabletist.exe")) { throw "uninstalled while a service runs" }
+          foreach ($login in 'on', 'off') {
+            Install-StandIn 'stopped' $login
+            $goes = Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+            if ($goes.ExitCode -ne 0) { throw "Setup with login start $login exited $($goes.ExitCode)" }
+            if ((Get-FileHash "$app\tabletist.com").Hash -ne (Get-FileHash $real).Hash) { throw 'Setup left the old program' }
+          }
           foreach ($asked in Get-Content "$env:RUNNER_TEMP\asked.txt") {
             if ($asked -ne 'service status --format json') { throw "Setup ran the program with $asked" }
           }
-          Copy-Item $real "$app\tabletist.com" -Force
           # The step ends with the last native command's exit code: that 5
           # was the one asked for.
           $global:LASTEXITCODE = 0
@@ -485,6 +497,10 @@ jobs:
           $staging = "$app\.tabletist-update-0123456789abcdef"
           New-Item -ItemType Directory $staging | Out-Null
           Set-Content "$staging\result.txt" 'ok'
+          # The uninstaller asks for its own copy's login start to go, once,
+          # after the service. This one refuses, which holds nothing up.
+          Install-StandIn 'stopped' 'on'
+          Remove-Item "$env:RUNNER_TEMP\asked.txt"
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
           # The uninstaller starts a copy of itself from %TEMP% and returns,
           # so -Wait does not cover its work: wait for the folder to go.
@@ -495,6 +511,17 @@ jobs:
           # A staging folder left behind would keep the folder too.
           if (Test-Path $app) { throw "$app is left after uninstall" }
           if (Test-Path $key) { throw "the Apps list entry is left after uninstall" }
+          $asked = (Get-Content "$env:RUNNER_TEMP\asked.txt") -join '; '
+          if ($asked -ne 'service status --format json; service uninstall --of-this-copy --format json') {
+            throw "the uninstaller ran the program with $asked"
+          }
+          $global:LASTEXITCODE = 0
+      - name: Login start through an update and an uninstall
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: powershell
+        env:
+          TABLETIST_STARTUP_DISPOSABLE: "1"
+        run: packaging/ci/installer-startup-windows.ps1 (Get-ChildItem dist\*-setup.exe | Select-Object -First 1).FullName
 
   appimage:
     name: Linux AppImage (${{ matrix.target }})

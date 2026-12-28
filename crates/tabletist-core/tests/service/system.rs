@@ -87,6 +87,11 @@ impl Provider for Kept {
     fn step(&self, step: Step<'_>) -> Result<(), String> {
         let done = match step {
             Step::TurnOn if self.way() == "stuck" => return Err("the disk is full".into()),
+            // Until the test ends the program, between two steps.
+            Step::TurnOn if self.way() == "stalls" => {
+                std::thread::sleep(Duration::from_secs(600));
+                Ok(())
+            }
             Step::Write(program) => std::fs::write(self.entry(), program.display().to_string()),
             Step::TurnOn => std::fs::write(self.on(), ""),
             Step::TurnOff if !self.on().exists() => Ok(()),

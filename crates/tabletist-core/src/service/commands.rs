@@ -17,7 +17,7 @@ use super::{Asked, Found, Owned, find, readiness};
 use crate::cli::{Failed, Format, exit, failed};
 use crate::control::{Busy, ReviewCode, State, Status, Why};
 use crate::paths::AppDirs;
-use crate::startup::login::{Login, Startup, inspected};
+use crate::startup::login::{Done, Login, Startup, Undone, inspected};
 use crate::startup::{self, Problem};
 
 /// The version of the answers' shape: a key taken away or changed in
@@ -91,9 +91,21 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup, login: fn(&AppDirs) -> Logi
                 ServiceSub::Install(_) => startup::Command::Install,
                 ServiceSub::Enable(_) => startup::Command::Enable,
                 ServiceSub::Disable(_) => startup::Command::Disable,
-                ServiceSub::Uninstall(_) => startup::Command::Uninstall,
+                ServiceSub::Uninstall(removed) => {
+                    let setup = setup();
+                    let login = login(&setup.dirs);
+                    let done = match removed.of_this_copy {
+                        true => login.removes_own(),
+                        false => login.does(startup::Command::Uninstall, None),
+                    };
+                    return at_login(format, done, None);
+                }
             };
-            at_login(format, entry, &setup(), login)
+            let setup = setup();
+            let done = login(&setup.dirs).does(entry, None);
+            // What a service would find now, once it is turned on.
+            let starts = entry == startup::Command::Enable;
+            at_login(format, done, starts.then_some(&setup))
         }
         _ => failed(
             format,
@@ -695,14 +707,10 @@ fn restart_command(format: Format, dir: &Path) -> ExitCode {
 
 /// `tabletist service install`, `enable`, `disable` and `uninstall`. None of
 /// them asks a service anything, and only a person's command comes here: no
-/// program has a request for it.
-fn at_login(
-    format: Format,
-    command: startup::Command,
-    setup: &Setup,
-    login: fn(&AppDirs) -> Login,
-) -> ExitCode {
-    let done = match login(&setup.dirs).does(command, None) {
+/// program has a request for it. `check`: whether a service could start is
+/// looked at and told as well.
+fn at_login(format: Format, done: Result<Done, Undone>, check: Option<&Setup>) -> ExitCode {
+    let done = match done {
         Ok(done) => done,
         Err(why) => {
             let why = Failed::new(why.code, why.message).with("startup", json!(why.now.startup));
@@ -735,7 +743,7 @@ fn at_login(
     // It is on by then, and stays so, whatever this finds. It is this
     // program that looks, whose path the entry names: nothing is run by a
     // path that was read.
-    if command == startup::Command::Enable {
+    if let Some(setup) = check {
         let checked = match on_runtime(format, readiness::check(&setup.dirs, &setup.keyring)) {
             Ok(checked) => checked,
             Err(code) => return code,
