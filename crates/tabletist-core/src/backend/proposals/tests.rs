@@ -346,6 +346,25 @@ async fn two_approved_proposals_of_one_row_write_one_and_find_the_other_stale() 
     assert!(ended.contains(&Status::Stale), "{ended:?}");
 }
 
+/// A program that sends its proposal again has made another: each waits for
+/// an approval of its own, and what one wrote is not written twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_proposal_sent_twice_is_two_to_approve() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let gateway = gateway(&served(&path));
+    let first = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let second = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    assert_ne!(first, second);
+    let digest = digest_of(&gateway, &first);
+    gateway.approve_proposal(&first, &digest).unwrap();
+    assert_eq!(finished(&gateway, &first).await, Status::Committed);
+    assert_eq!(gateway.proposal(&second).unwrap().status, "pending");
+    let digest = digest_of(&gateway, &second);
+    gateway.approve_proposal(&second, &digest).unwrap();
+    assert_eq!(finished(&gateway, &second).await, Status::Stale);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn status_is_told_only_while_the_connection_is_served_as_it_was() {
     let dir = tempfile::tempdir().unwrap();

@@ -116,6 +116,21 @@ have not, the answer is `proposals_off`.
    connection changed. Never take that for a rejection, and never send
    the change again because of it: ask the person.
 
+If `propose` ends without its answer, the proposal may already be waiting,
+under an id you were never told. The error says so where it can. A
+command that was killed or timed out says nothing, and the same holds.
+Do not send it again, because each one sent is another proposal and the
+person could approve both. Tell the person what happened, and ask them to
+look at the proposed changes in Tabletist's Agents tab. Whether to send it
+again is theirs to say.
+
+This is not `uncertain`. That one was approved and may have been saved. A
+proposal whose answer was lost writes nothing until the person approves it.
+
+If `tabletist proposal <id>` ends without its answer, nothing changed. Do
+not repeat it on your own. Tell the person, and ask again when they want
+to know.
+
 Refusals, all with nothing written: `proposals_off` (exit 5) means the
 person has not let programs propose this change here: ask them, never
 look for another way to write. `invalid_statement` (exit 2) means the
@@ -449,6 +464,8 @@ Tabletist's limits.
   written until they approve it in Tabletist.
 - `tabletist proposal <id> --format json` says where a proposal stands.
   Never send one again that is `uncertain` or unknown: ask the person.
+- If `propose` ends without an answer, the proposal may already be waiting.
+  Do not send it again. Ask the person to check in Tabletist.
 
 A refused command (exit code 5) is the answer: do not work around it.
 `operations_only` means only the published queries are allowed: ask the

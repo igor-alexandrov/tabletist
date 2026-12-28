@@ -481,9 +481,15 @@ impl Place {
 
     /// Has a program propose `changes` on the first connection.
     pub fn proposes_all(&self, changes: &Json) -> Said {
+        self.proposes_into(changes, Stdio::piped())
+    }
+
+    /// The same, with the program's answer going to `stdout`.
+    pub fn proposes_into(&self, changes: &Json, stdout: Stdio) -> Said {
         use std::io::Write;
         let mut command = self.command(&["propose", SHOP, "--json-stdin", "--format", "json"]);
-        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+        command.stdin(Stdio::piped()).stdout(stdout);
+        let mut child = command.spawn().unwrap();
         let proposed = serde_json::json!({ "reason": "Its other title", "changes": changes });
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(proposed.to_string().as_bytes()).unwrap();

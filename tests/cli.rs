@@ -1577,6 +1577,114 @@ mod command_line {
         }
     }
 
+    /// Ctrl+C before the answer: the command cannot know whether the
+    /// proposal is held by then, and says so rather than that it stopped.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_proposal_is_not_said_to_be_stopped() {
+        let (mut served, database) = proposing();
+        // The preview waits for the file.
+        let holder = rusqlite::Connection::open(&database).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let mut child = served
+            .command(&[
+                "propose",
+                "Bookshop · dev",
+                "--json-stdin",
+                "--format",
+                "json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(PHONE.as_bytes()).unwrap();
+        drop(stdin);
+        served.wait_for_a_call();
+        let interrupted = std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupted.success());
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(130), "{said}");
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(error["error"]["code"], "cancelled");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("may already be waiting"), "{message}");
+        assert!(message.contains("Do not send it again"), "{message}");
+        assert!(!message.contains("stopped the call"), "{message}");
+        assert!(!said.contains("phone"), "{said}");
+    }
+
+    /// An answer the disk has no room for: the proposal it was of is held,
+    /// under an id nobody read. A look at one says only that it was not
+    /// written, and a reader that went away is no failure.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_proposal_whose_answer_was_not_written_may_be_waiting() {
+        let (served, _database) = proposing();
+        let told = json_of(&propose(&served, PHONE, "json"));
+        let id = told["proposal"].as_str().unwrap();
+        for (words, proposes) in [
+            (&["propose", "Bookshop · dev", "--json-stdin"][..], true),
+            (&["proposal", id], false),
+        ] {
+            let mut child = served
+                .command(words)
+                .args(["--format", "json"])
+                .stdin(Stdio::piped())
+                .stdout(std::fs::File::create("/dev/full").unwrap())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            if proposes {
+                stdin.write_all(PHONE.as_bytes()).unwrap();
+            }
+            drop(stdin);
+            let output = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{said}");
+            // Below what a pending proposal's answer always notes.
+            let error: Value = serde_json::from_str(said.lines().last().unwrap()).unwrap();
+            assert_eq!(error["error"]["code"], "internal");
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with("could not write the answer: "));
+            for warning in ["may already be waiting", "Do not send it again."] {
+                assert_eq!(message.contains(warning), proposes, "{message}");
+            }
+            assert!(!said.contains("phone"), "{said}");
+        }
+
+        let mut child = served
+            .command(&[
+                "propose",
+                "Bookshop · dev",
+                "--json-stdin",
+                "--format",
+                "json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Gone before there is an answer to write.
+        drop(child.stdout.take());
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(PHONE.as_bytes()).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{said}");
+        assert!(!said.contains("may already be waiting"), "{said}");
+    }
+
     /// Each refusal ends with its code: a mistake in the proposal before
     /// anything is sent, the app's refusals as it says them.
     #[test]

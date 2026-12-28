@@ -259,14 +259,12 @@ async fn ask_app(dir: &Path, request: &Request, tracked: bool) -> Outcome {
         }
     }
     let (reader, mut writer) = tokio::io::split(stream);
-    let lost = |what: &str| {
-        Outcome::Broke(Failed::new(
-            "transport",
-            format!("The connection to Tabletist {what}."),
-        ))
-    };
+    // From the first byte on, the app may have the request.
+    let proposes = matches!(request, Request::Propose(_));
+    let broke = |why: &str| Outcome::Broke(Failed::new("transport", unanswered(proposes, why)));
+    let lost = |what: &str| broke(&format!("The connection to Tabletist {what}."));
     if writer.write_all(&line).await.is_err() || writer.flush().await.is_err() {
-        return lost("closed before the request was sent");
+        return lost("broke while the request was sent");
     }
     // The writing half stays open: its end would tell the app that the
     // command is gone, which stops the call.
@@ -281,10 +279,9 @@ async fn ask_app(dir: &Path, request: &Request, tracked: bool) -> Outcome {
     drop(writer);
     match serde_json::from_slice::<Response>(&answer) {
         Ok(response) => Outcome::Answered(Box::new(response)),
-        Err(_) => Outcome::Broke(Failed::new(
-            "transport",
-            "Tabletist's answer could not be read. Run the tabletist that came with the app.",
-        )),
+        Err(_) => {
+            broke("Tabletist's answer could not be read. Run the tabletist that came with the app.")
+        }
     }
 }
 
@@ -530,6 +527,129 @@ mod tests {
                     matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old"),
                     "{outcome:?}"
                 );
+            }
+        }
+    }
+
+    /// Tracked calls came before keys, and are a feature, not a revision.
+    /// An app of revision 4 that says it reads them is sent a tracked
+    /// statement whole, and still no key.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_of_revision_four_is_sent_tracked_sql_and_no_key() {
+        let query = Request::Query {
+            connection: "Bookshop · dev".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+            asked: tabletist_access::Asked::default(),
+        };
+        let key = Request::KeyTtl(wire::KeyTtlAsked {
+            connection: "Cache".into(),
+            key: tabletist_db::redis::bytes::KeyBytes::of(b"session:PRIVATE"),
+            timeout_ms: None,
+        });
+        let tracking = tabletist_cli::called::Tracking {
+            investigation: tabletist_access::Investigation::parse("renewal-check"),
+            reference: true,
+        };
+        let whole = tracking.of(query.clone());
+        // The app hangs up once it has a request: what was sent is
+        // `transport`, never an answer.
+        for (request, tracking, sends, code) in [
+            (query, Some(tracking), Some(whole), "transport"),
+            (key, None, None, "app_too_old"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let features = [wire::TRACKED_CALLS];
+            let app = crate::endpoint::reach::testing::app_with_features(&at, 4, &features).await;
+            let asker = DesktopAsker {
+                dir: at.clone(),
+                tracked: tracking.is_some(),
+            };
+            let invocation = Invocation {
+                request,
+                format: Some(Format::Json),
+                endpoint: Some(at),
+                pins: Pins::default(),
+                compact: false,
+                tracking,
+            };
+            let outcome = asked(&asker, &invocation).await;
+            let (said, sent) = app.await.unwrap();
+            assert_eq!(said, Some(wire::REVISION));
+            let sent = sent.map(|line| serde_json::from_slice::<Request>(&line).unwrap());
+            assert_eq!(sent, sends);
+            assert!(
+                matches!(&outcome, Outcome::Broke(failed) if failed.code == code),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    /// The app went away before it answered. A proposal may have been held
+    /// by then, and its command says so; it does not where nothing was
+    /// sent. What reads is told as ever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_proposal_whose_answer_was_lost_may_be_waiting() {
+        const MARKER: &str = "PRIVATE-7f3a";
+        let proposed = Request::Propose(tabletist_access::proposed::ProposeAsked {
+            connection: MARKER.into(),
+            proposal: tabletist_access::proposed::Proposed {
+                reason: MARKER.into(),
+                changes: None,
+                sql: Some(format!("DELETE FROM {MARKER} WHERE id = ?")),
+                params: Some(vec![MARKER.into()]),
+            },
+        });
+        let asked = Request::Proposal(tabletist_access::proposed::ProposalAsked {
+            id: "prop_0123456789abcdef0123456789abcdef".into(),
+        });
+        let closed = "The connection to Tabletist closed before it answered.";
+        for (request, revision, code, warned) in [
+            (&proposed, Some(wire::REVISION), "transport", true),
+            (&asked, Some(wire::REVISION), "transport", false),
+            (
+                &Request::Connections,
+                Some(wire::REVISION),
+                "transport",
+                false,
+            ),
+            (&proposed, Some(3), "app_too_old", false),
+            (&proposed, None, "not_running", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = match revision {
+                Some(revision) => {
+                    Some(crate::endpoint::reach::testing::app_of_revision(&at, revision).await)
+                }
+                None => None,
+            };
+            let (Outcome::Broke(failed) | Outcome::Failed(failed)) = ask(&at, request).await else {
+                panic!("answered by an app that says nothing");
+            };
+            if let Some(app) = app {
+                assert_eq!(app.await.unwrap().1, code == "transport");
+            }
+            assert_eq!(failed.code, code);
+            let message = &failed.message;
+            assert_eq!(
+                message.contains("may already be waiting"),
+                warned,
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("Do not send it again"),
+                warned,
+                "{message}"
+            );
+            assert!(!message.contains(MARKER), "{message}");
+            if code == "transport" {
+                assert_eq!(exit_code(&failed.code), exit::INTERNAL);
+                assert!(message.starts_with(closed), "{message}");
+                assert_eq!(message == closed, !warned, "{message}");
             }
         }
     }

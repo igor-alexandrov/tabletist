@@ -513,6 +513,16 @@ async fn the_log_keeps_no_key() {
     );
 }
 
+fn sql(connection: &str) -> Json {
+    json!({ "op": "query", "connection": connection, "sql": "SELECT 1" })
+}
+
+/// `request` under a label, its reference asked for.
+fn tracked(request: Json) -> Json {
+    json!({ "op": "tracked", "investigation": "cache-check", "reference": true,
+            "request": request })
+}
+
 /// A reference is for the person to run a call again, and the log keeps no
 /// key: a request for keys inside a tracked one is a line that cannot be
 /// read, and reaches neither Redis nor the log. SQL is tracked beside it,
@@ -521,10 +531,6 @@ async fn the_log_keeps_no_key() {
 async fn no_request_for_keys_is_tracked() {
     let shop = cached(true);
     let (server, log) = service(&shop);
-    let tracked = |request: Json| {
-        json!({ "op": "tracked", "investigation": "cache-check", "reference": true,
-                "request": request })
-    };
     for asked in requests_for_keys() {
         let told = raw(&server, &tracked(asked).to_string(), 5).await;
         assert!(!told.contains(MARKER), "{told}");
@@ -538,8 +544,6 @@ async fn no_request_for_keys_is_tracked() {
         let told = line(&server, &asked, 5).await;
         assert!(told["code"].is_null() && told["call"].is_null(), "{told}");
     }
-    let sql =
-        |connection: &str| json!({ "op": "query", "connection": connection, "sql": "SELECT 1" });
     let told = line(&server, &tracked(sql(SHOP)), 5).await;
     assert_eq!(told["answer"], "tracked");
     assert!(told["call"]["reference"].is_string(), "{told}");
@@ -552,4 +556,47 @@ async fn no_request_for_keys_is_tracked() {
         assert!(entry.tracking.is_empty(), "{entry:?}");
     }
     assert!(kept[3].tracking.reference.is_some());
+}
+
+/// Tracking is no revision: SQL is tracked for each. It tells an older
+/// session no more of a Redis connection than there being none, and one of
+/// revision 5, which may know of it, has a reference to its refused call.
+#[tokio::test]
+async fn a_tracked_call_tells_an_older_session_nothing_of_redis() {
+    let without = Shop::new();
+    let (without, _log) = service(&without);
+    let shop = cached(true);
+    let (server, log) = service(&shop);
+
+    for revision in 1..=5 {
+        let told = line(&server, &tracked(sql(SHOP)), revision).await;
+        assert_eq!(told["response"]["answer"], "rows", "{revision}: {told}");
+        assert!(told["call"]["reference"].is_string(), "{revision}: {told}");
+    }
+    let asked = tracked(sql(CACHE));
+    for revision in 1..=4 {
+        let told = line(&server, &asked, revision).await;
+        assert_eq!(told, line(&without, &asked, revision).await, "{revision}");
+        assert_eq!(told["response"]["code"], code::UNKNOWN_CONNECTION);
+        assert_eq!(
+            told["call"],
+            json!({ "reference": null, "investigation": "cache-check", "recorded": true,
+                    "replayable": false })
+        );
+    }
+    let told = line(&server, &asked, 5).await;
+    assert_eq!(told["response"]["code"], code::KEYS_ONLY);
+    let reference = told["call"]["reference"].as_str().unwrap();
+    assert_eq!(shop.cache_reads(), 0);
+
+    // The log has each refusal, and only the last on the connection.
+    let kept = entries(&log).await;
+    assert_eq!(kept.len(), 10);
+    for entry in &kept[5..9] {
+        assert_eq!((&entry.connection_id, &entry.connection), (&None, &None));
+        assert_eq!(entry.tracking.reference, None);
+    }
+    assert_eq!(kept[9].connection.as_deref(), Some(CACHE));
+    assert_eq!(kept[9].tracking.reference.as_deref(), Some(reference));
+    assert!(kept[5..].iter().all(|entry| entry.sql.is_none()));
 }

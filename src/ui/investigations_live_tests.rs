@@ -257,13 +257,14 @@ fn until_log(
     assert!(reached, "{:?}", log(&harness.app));
 }
 
-/// Changes what programs may do on the connection, as the person does.
+/// Changes what programs may do on the connection, as the person does. The
+/// server goes on: started again, it would serve no replay for a moment.
 fn change(harness: &mut Harness, id: &ConnectionId, change: impl FnOnce(&mut Agents)) {
     let mut saved = harness.app.connections.get(id).unwrap().clone();
     change(&mut saved.agents);
     harness.app.connections.upsert(saved);
     harness.app.check_agents();
-    harness.app.serve_agents();
+    harness.app.send_agents_policy();
     harness.settle();
     assert!(harness.app.agents_held.is_empty(), "less is never held");
 }

@@ -678,7 +678,9 @@ With `--format json`:
 ```
 
 Closing the command leaves the proposal waiting. Exit 0 means it was
-submitted: the status is in the answer.
+submitted: the status is in the answer. If `propose` ends without its
+answer, the proposal may still be waiting. Do not send it again before you
+read [When the answer is lost](/proposed-changes/#when-the-answer-is-lost).
 
 ### Where it stands
 
@@ -1141,6 +1143,8 @@ Tabletist's limits.
   written until they approve it in Tabletist.
 - `tabletist proposal <id> --format json` says where a proposal stands.
   Never send one again that is `uncertain` or unknown: ask the person.
+- If `propose` ends without an answer, the proposal may already be waiting.
+  Do not send it again. Ask the person to check in Tabletist.
 
 A refused command (exit code 5) is the answer: do not work around it.
 `operations_only` means only the published queries are allowed: ask the

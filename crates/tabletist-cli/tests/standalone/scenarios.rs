@@ -395,6 +395,51 @@ fn each_call_is_in_the_audit_log_and_refusals_before_a_database_are_not() {
     assert!(jail.mode(&format!("{folder}/audit.sqlite3")).is_some());
 }
 
+/// What the app alone does is refused with a profile that serves too:
+/// nothing given is said back, and the audit log, which has the calls
+/// before and after, has none of it.
+#[test]
+fn what_needs_the_app_is_refused_with_a_profile_and_leaves_no_audit() {
+    jailed!();
+    let jail = bookshop();
+    let read = args("bookshop", &["query", "shop", "SELECT 1 AS one"]);
+    json(&jail.run(PROGRAM, &read));
+    let before = jail.logged("bookshop");
+    assert_eq!(before.len(), 1, "{before:?}");
+    let sql = format!("SELECT '{SENTINEL}'");
+    let value = format!("author={SENTINEL}");
+    for ask in [
+        &["keys", "shop", "--pattern", SENTINEL][..],
+        &["inspect", "shop", SENTINEL],
+        &["ttl", "shop", SENTINEL],
+        &["propose", SENTINEL, "--json-stdin"],
+        &["proposal", SENTINEL],
+        &["query", "shop", &sql, "--reference"],
+        &["describe", "shop", "books", "--investigation", SENTINEL],
+        &[
+            "run",
+            "shop",
+            "books_by_author",
+            "--param",
+            &value,
+            "--reference",
+        ],
+    ] {
+        let ask = [ask, &["--format", "json"]].concat();
+        // `run` finds the sentinel in neither stream.
+        let output = jail.run(PROGRAM, &args("bookshop", &ask));
+        assert_eq!(
+            refused(&output),
+            (Some(2), "not_in_standalone".into()),
+            "{ask:?}"
+        );
+        assert!(output.stdout.is_empty(), "{ask:?}");
+        assert_eq!(jail.logged("bookshop"), before, "{ask:?}");
+    }
+    json(&jail.run(PROGRAM, &read));
+    assert_eq!(jail.logged("bookshop").len(), 2);
+}
+
 #[test]
 fn a_required_audit_log_that_cannot_be_used_refuses_before_anything_runs() {
     jailed!();
@@ -1214,6 +1259,7 @@ fn commands_that_need_the_app_are_refused_before_anything_is_read() {
         // The app's background service serves no profile.
         &["serve"],
         &["service", "start"],
+        &["service", "status"],
         &["service", "stop"],
         // The app's activity log has them, and a profile's audit log is
         // its own.

@@ -5,7 +5,8 @@
 use serde_json::{Value as Json, json};
 
 use crate::desktops::{Desktop, opened};
-use crate::place::{Place, SHOP};
+use crate::place::{COUNTER, Place, SHOP};
+use crate::proposals::ends;
 
 const READ: &str = "SELECT title FROM books WHERE id = 2";
 
@@ -144,4 +145,68 @@ fn many_replays_at_once_leave_the_window_its_link() {
     assert_eq!(checked["unavailable"], "None", "{checked}");
     window.quits();
     runs(&place, 0);
+}
+
+/// One agent's work and its person's, end to end over one service: what
+/// each step is told is what the next one asks with, and what was done
+/// before there was a window is there for the one opened after.
+#[test]
+fn an_agents_work_goes_on_from_its_first_read_to_an_approved_write() {
+    let place = Place::proposing();
+    let started = place.start_on_a_display().json();
+    let served_by = started["service"]["instance"].as_str().unwrap();
+    let told = |words: &[&str]| place.run(&[words, &["--format", "json"]].concat()).json();
+
+    let doctor = told(&["doctor"]);
+    assert_eq!(doctor["status"], "ready", "{doctor}");
+    let listed = told(&["connections"]);
+    let of = |access: &str| {
+        let mut all = listed["connections"].as_array().unwrap().iter();
+        let found = all.find(|entry| entry["access"] == access);
+        found.unwrap_or_else(|| panic!("{listed}"))["name"]
+            .as_str()
+            .unwrap()
+    };
+    let (shop, counter) = (of("read"), of("published"));
+    assert_eq!((shop, counter), (SHOP, COUNTER));
+    let books = told(&["describe", shop, "books"]);
+    assert_eq!(books["columns"][1]["name"], "title", "{books}");
+    let queries = told(&["queries", counter]);
+    let query = &queries["queries"][0];
+    let name = query["name"].as_str().unwrap();
+    let publication = query["publication"].as_str().unwrap();
+    let pinned = ["--param", "id=2", "--publication", publication];
+    let ran = told(&[&["run", counter, name][..], &pinned].concat());
+    assert_eq!(ran["rows"], json!([["Emma"]]), "{ran}");
+    assert_eq!(place.query(counter, READ).refusal(), "operations_only");
+    let reference = place.tracked(&["query", shop, READ]);
+    assert_eq!(place.status()["service"]["desktops"], 0);
+
+    let window = opened(&place);
+    asks(&window, "replay", &reference);
+    let before = &answers(&window, "replayed", 1)[0];
+    assert!(before["replayed"].to_string().contains("Emma"), "{before}");
+    let id = place.propose("Emma, 1815");
+    let digest = window.reviews(&id);
+    let waits = place.proposal(&id);
+    assert_eq!(waits["status"], "pending", "{waits}");
+    assert_eq!(waits["connection"], shop);
+    assert_eq!(place.title(), "Emma");
+    window.answers("approve", &id, &digest);
+    assert_eq!(window.answered(&id), "Approved");
+    let ended = ends(&place, &id);
+    assert_eq!(ended["status"], "committed", "{ended}");
+    assert_eq!(ended["proposal"], *id);
+    assert_eq!(ended["created_at"], waits["created_at"]);
+    assert_eq!(place.title(), "Emma, 1815");
+
+    // The call made before the window was there reads the row as it is now,
+    // from the service that answered it first.
+    asks(&window, "replay", &reference);
+    let after = &answers(&window, "replayed", 2)[1];
+    assert!(
+        after["replayed"].to_string().contains("Emma, 1815"),
+        "{after}"
+    );
+    assert_eq!(place.status()["service"]["instance"], served_by);
 }

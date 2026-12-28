@@ -262,6 +262,35 @@ nothing is sent again. A program is told of a proposal only while the
 connection is as it was when the proposal was made, and its table can
 still be seen.
 
+### When the answer is lost
+
+`tabletist propose` can end without its answer. The connection to
+Tabletist can break, someone can press Ctrl+C, or the answer cannot be
+written. The proposal may already be waiting by then, under an id the
+program was never told. The command says so where it can, and asks for a
+person to check. A command that was killed says nothing.
+
+Do not send it again to find out. Tabletist does not compare proposals, so
+the same change sent twice is two proposals, and you could approve both.
+
+Open the list with **Show the changes programs proposed**, from any
+connection. It holds the proposals of all of them. If the proposal is
+there, approve or reject it like any other.
+
+If it is not there, that does not prove it never arrived. Tabletist
+forgets a finished proposal after an hour, and every proposal when it
+restarts. An entry in the [log of calls](/agents/#the-log) shows that a
+proposal was taken, but a missing entry proves nothing. An entry can fail
+to be written, and old ones are deleted. Read the rows, then decide
+whether the program should propose the change again.
+
+This is not `uncertain`. An `uncertain` proposal was approved and may have
+been saved. One whose answer was lost writes nothing until you approve it.
+
+A lost answer to `tabletist proposal <id>` changes nothing, because that
+command only reads. A program should not repeat it by itself. Run it again
+when you want to know.
+
 ## Privacy and history
 
 The review shows you the SQL, the values, the rows and the program's

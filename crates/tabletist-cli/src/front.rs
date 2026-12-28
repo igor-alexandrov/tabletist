@@ -452,6 +452,20 @@ pub enum Outcome {
     Interrupted,
 }
 
+/// `why`, of a request whose answer did not reach its caller. One that
+/// `proposes` may be held by then, under an id its caller was never told:
+/// sent again it would be another.
+pub fn unanswered(proposes: bool, why: &str) -> String {
+    match proposes {
+        true => format!(
+            "{}. The proposal may already be waiting in Tabletist. Do not send it again. Ask \
+             a person to check in Tabletist.",
+            why.trim_end_matches('.')
+        ),
+        false => why.to_owned(),
+    }
+}
+
 /// How a command's request is asked: of the running app through its
 /// endpoint, or, standalone, of a service in this process.
 pub trait Asker {
@@ -495,6 +509,7 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
             return ExitCode::from(report(format, &failed));
         }
     };
+    let proposes = matches!(invocation.request, Request::Propose(_));
     let code = runtime.block_on(async {
         let outcome = tokio::select! {
             outcome = asked(&asker, &invocation) => outcome,
@@ -522,8 +537,9 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                     let note = asker.note(&response).await;
                     let writing = tokio::task::spawn_blocking(move || {
                         let call = say(tracking.as_ref(), told.as_ref());
-                        let code = written(&response, call, format, style);
-                        if let Some(note) = note {
+                        let code = written(proposes, &response, call, format, style);
+                        // An answer that was not written ends with its error.
+                        if let Some(note) = note.filter(|_| code == exit::OK) {
                             let _ = writeln!(std::io::stderr(), "{note}");
                         }
                         code
@@ -533,7 +549,7 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
                         _ = tokio::signal::ctrl_c() => {
                             let failed = Failed::new(
                                 "cancelled",
-                                "Interrupted while the answer was written.",
+                                unanswered(proposes, "Interrupted while the answer was written."),
                             );
                             report(format, &failed);
                             exit::INTERRUPTED
@@ -544,7 +560,12 @@ pub fn main(invocation: Invocation, asker: impl Asker) -> ExitCode {
             Outcome::Failed(failed) | Outcome::Broke(failed) => report(format, &failed),
             Outcome::Interrupted => {
                 asker.interrupted().await;
-                let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
+                let why = match proposes {
+                    // Whether it was stopped in time is not known.
+                    true => "Interrupted before the answer came.",
+                    false => "Cancelled. Tabletist stopped the call.",
+                };
+                let failed = Failed::new("cancelled", unanswered(proposes, why));
                 report(format, &failed);
                 exit::INTERRUPTED
             }
@@ -569,9 +590,11 @@ fn say<'a>(tracking: Option<&'a Tracking>, told: Option<&'a wire::CallTold>) -> 
     tracking?.say(told?)
 }
 
-/// Writes `response` to stdout, its notes to stderr. A reader that went
-/// away (`| head`) is no failure: what it read was the answer.
+/// Writes `response`, to a request that `proposes` or not, to stdout, its
+/// notes to stderr. A reader that went away (`| head`) is no failure: what
+/// it read was the answer.
 fn written(
+    proposes: bool,
     response: &Response,
     call: Option<Called<'_>>,
     format: Format,
@@ -585,10 +608,11 @@ fn written(
     match done {
         Ok(()) => exit::OK,
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => exit::OK,
-        Err(error) => report(
-            format,
-            &Failed::new("internal", format!("could not write the answer: {error}")),
-        ),
+        Err(error) => {
+            let why = format!("could not write the answer: {error}");
+            let why = unanswered(proposes, &why);
+            report(format, &Failed::new("internal", why))
+        }
     }
 }
 

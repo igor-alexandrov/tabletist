@@ -463,7 +463,7 @@ fn connection(
                     .into(),
             );
         }
-        "redis" => return Err("Redis is never served to programs".into()),
+        "redis" => return Err("Redis is not supported in standalone profiles".into()),
         _ => return Err("engine is none of sqlite, postgres and mysql".into()),
     };
     let root = Path::new(root());

@@ -89,6 +89,42 @@ fn a_service_with_no_display_says_that_nobody_can_review() {
     assert_eq!(status["service"]["review_why"], "no_display");
 }
 
+/// The proposal is held, and its answer cannot be written: the error is
+/// the last a program reads, whatever there is to say of no window.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_not_written_with_no_window_ends_with_its_error() {
+    let place = Place::proposing();
+    place.start_on_a_display().json();
+    let changes = json!([{
+        "op": "update", "table": "books", "key": { "id": 2 },
+        "set": { "title": "Emma, 1815" },
+    }]);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let said = place.proposes_into(&changes, full.into());
+    assert_eq!(said.code, 1, "{said:?}");
+    let last = said.stderr.lines().last().unwrap_or_default();
+    let told: Json = serde_json::from_str(last)
+        .unwrap_or_else(|_| panic!("the last line is not the error: {said:?}"));
+    assert_eq!(told["error"]["code"], "internal", "{said:?}");
+    let message = told["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("could not write the answer: "),
+        "{message}"
+    );
+    for warning in ["may already be waiting", "Do not send it again."] {
+        assert!(message.contains(warning), "{message}");
+    }
+    let status = place.status();
+    assert_eq!(status["service"]["desktops"], 0);
+    assert_eq!(status["service"]["proposals_pending"], 1);
+    assert_eq!(status["service"]["proposals_executing"], 0);
+    assert_eq!(place.title(), "Emma");
+}
+
 #[test]
 fn two_windows_that_approve_together_write_once() {
     let place = Place::proposing();
@@ -318,6 +354,52 @@ fn a_service_stopped_before_the_commit_writes_nothing() {
     window.until("let go", |line| line["link"] == "over");
     held.goes();
     assert_eq!(place.title(), "Emma");
+}
+
+/// A proposal ends with the service that held it: the next one does not
+/// know its id, holds nothing and writes nothing. What the person approved
+/// stays, and what they approve anew is taken too.
+#[test]
+fn a_proposal_that_waited_is_unknown_after_a_restart() {
+    let place = Place::proposing();
+    place.start_on_a_display().json();
+    let old = place.propose("Emma, 1815");
+    let stopped = place.stop().json();
+    assert_eq!(stopped["discarded"], 1, "{stopped}");
+    assert_eq!(stopped["executing"], 0, "{stopped}");
+    assert_eq!(place.start_on_a_display().json()["result"], "started");
+    let status = place.status();
+    assert_eq!(status["service"]["proposals_pending"], 0);
+    assert_eq!(status["service"]["proposals_executing"], 0);
+    let forgotten = || {
+        let said = place.run(&["proposal", &old, "--format", "json"]);
+        assert_eq!(said.code, 4, "{said:?}");
+        assert_eq!(said.refusal(), "unknown_proposal");
+        assert_eq!(place.title(), "Emma");
+    };
+    forgotten();
+    // The grant outlives the service: the same connection takes another,
+    // which is known where the old one is not.
+    let kept = place.propose("Emma, 1816");
+    assert_ne!(kept, old);
+    assert_eq!(place.proposal(&kept)["status"], "pending");
+    forgotten();
+    // Taken away, and given again by the person.
+    place.save(&place.connections());
+    assert_eq!(place.proposes("Emma, 1817").refusal(), "proposals_off");
+    let connections = place.with_proposals();
+    place.save(&connections);
+    place.approve_all(&connections);
+    let id = place.propose("Emma, 1817");
+    forgotten();
+    let window = opened(&place);
+    let digest = window.reviews(&id);
+    window.answers("approve", &id, &digest);
+    assert_eq!(window.answered(&id), "Approved");
+    let told = ends(&place, &id);
+    assert_eq!(told["status"], "committed");
+    assert_eq!(told["outcome"]["rows_written"], 1);
+    assert_eq!(place.title(), "Emma, 1817");
 }
 
 /// The service killed with an approval on its way: the window does not say
