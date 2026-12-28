@@ -252,11 +252,7 @@ impl App {
         }
         // Also with the service gone: what it was to take away is owed
         // still.
-        if !self.beside.lowering.is_empty()
-            && self.beside.lowers.is_none()
-            && self.beside.retry.is_none_or(|at| at <= Instant::now())
-            && !self.approvals.asking_now()
-        {
+        if self.may_lower() && self.beside.retry.is_none_or(|at| at <= Instant::now()) {
             let asked = self.next_id();
             let lowerings = std::mem::take(&mut self.beside.lowering);
             self.beside.lowers = Some((asked, lowerings.clone()));
@@ -280,11 +276,7 @@ impl App {
         // Also with the service gone: other windows write the files still.
         // And where this window is to serve again after one that did not
         // start.
-        if self.beside.reread
-            && self.beside.reread_at.is_none_or(|at| at <= Instant::now())
-            && !self.read_waits()
-            && self.beside.lowers.is_none()
-        {
+        if self.may_reread() && self.beside.reread_at.is_none_or(|at| at <= Instant::now()) {
             self.beside.reread = false;
             let asked = self.next_id();
             self.beside.reading = Some((asked, false));
@@ -300,13 +292,23 @@ impl App {
         }
     }
 
-    /// How long until something kept nowhere is to be tried again: the
-    /// window draws a frame then.
-    pub(crate) fn retries_in(&self) -> Option<Duration> {
+    /// Whether what was taken away here can be written, once it is time.
+    fn may_lower(&self) -> bool {
         let waits = &self.beside;
-        let lowers = !waits.lowering.is_empty() && waits.lowers.is_none();
-        let retry = waits.retry.filter(|_| lowers);
-        let reread = waits.reread_at.filter(|_| waits.reread);
+        !waits.lowering.is_empty() && waits.lowers.is_none() && !self.approvals.asking_now()
+    }
+
+    /// Whether the record can be read again, once it is time.
+    fn may_reread(&self) -> bool {
+        self.beside.reread && self.beside.lowers.is_none() && !self.read_waits()
+    }
+
+    /// How long until something kept nowhere is to be tried again: the
+    /// window draws a frame then. Not while it waits for an answer, which
+    /// draws one itself.
+    pub(crate) fn retries_in(&self) -> Option<Duration> {
+        let retry = self.beside.retry.filter(|_| self.may_lower());
+        let reread = self.beside.reread_at.filter(|_| self.may_reread());
         let at = retry.into_iter().chain(reread).min()?;
         Some(at.saturating_duration_since(Instant::now()))
     }

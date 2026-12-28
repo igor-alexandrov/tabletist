@@ -1692,3 +1692,48 @@ fn a_read_from_before_a_newer_one_is_not_served() {
     }
     assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
 }
+
+/// What is due and waits for an answer draws no frames meanwhile: neither
+/// what was taken away nor the read, each of which goes once it may.
+#[test]
+fn what_is_due_and_waits_for_an_answer_draws_no_frames() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let id = app.connections.connections[0].id.clone();
+    published(&mut app, &id);
+    app.backend.sent.clear();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    anchor.refuses.store(true, Ordering::SeqCst);
+    returns(&mut app);
+    anchor.refuses.store(false, Ordering::SeqCst);
+    app.backend.anchor = None;
+    let answer = |app: &mut App| {
+        let answers = app.backend.answer_stored(&mut anchor.clone());
+        assert_eq!(answers.len(), 1);
+        for event in answers {
+            app.apply_event(event);
+        }
+        assert_eq!(app.retries_in(), Some(std::time::Duration::ZERO));
+    };
+    app.apply(Action::UnpublishPublication("q".into()));
+    assert!(app.approvals.asking_now());
+    let due = std::time::Instant::now();
+    app.beside.reread_at = Some(due);
+    app.beside.lowering = vec![Lowering::KeepValues];
+    app.beside.retry = Some(due);
+    // Both wait for the approval.
+    frame(&mut app);
+    assert!(app.beside.lowers.is_none());
+    assert_eq!((record_reads(&app), app.retries_in()), ((0, 0), None));
+    // The read waits for what was taken away.
+    answer(&mut app);
+    frame(&mut app);
+    assert!(app.beside.lowers.is_some());
+    assert_eq!((record_reads(&app), app.retries_in()), ((0, 0), None));
+    answer(&mut app);
+    frame(&mut app);
+    assert_eq!((record_reads(&app), app.retries_in()), ((0, 1), None));
+}
