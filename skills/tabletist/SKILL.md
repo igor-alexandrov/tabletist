@@ -151,9 +151,33 @@ rephrase it to get past a refusal.
 
    Exit code 0 means ready. Otherwise its `actions` say what the person
    has to do (open Tabletist, allow programmatic access, open a
-   connection to it). Tell them; do not try to do it yourself. The
-   background service is theirs to decide too: never run `serve`,
-   `service start` or `service stop` on your own, and never change to
+   connection to it). Tell them; do not try to do it yourself.
+
+   `doctor` and `tabletist service status --format json` only read, so you
+   may run them:
+
+   - Who serves now is `state` in `service status`, and `service.state` in
+     `doctor`.
+   - What the person's next login does is `startup`, in both.
+   - Whether a background service could read what they approved is
+     `readiness`, in `doctor` alone. It is checked only where access is on,
+     the administrator's policy allows it, and the service is stopped or
+     paused. `null` means that it was not checked. It is no proof that the
+     service could, or could not.
+
+   `unknown` means it could not be told, not that something is wrong. Pass on
+   what `actions` and `readiness.detail` say was seen, and do not name a cause
+   they do not give.
+
+   The background service and its start at login are the person's to decide.
+   Never run `serve`, or `service` with `start`, `stop`, `restart`,
+   `install`, `enable`, `disable` or `uninstall`, unless the person asked for
+   that very action. A refusal, a paused service or `doctor`'s advice is not
+   that request, and turning on start at login needs a yes of its own.
+   A question of the Keychain or keyring is the system's own dialog, which
+   the person has Tabletist's window open, and answers there. Never answer
+   it, ask for the password, unlock the keyring, or change who may read it.
+   Never change to
    `--standalone` or edit Tabletist's files to get past a refusal.
 
 2. List the connections you may use, and what each allows:

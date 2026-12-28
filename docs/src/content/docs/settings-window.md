@@ -167,6 +167,13 @@ doctor` and says what it found; **Legacy integrations** has the
 The status at the top is **Running** only when programs can connect. The
 **Background service** section shows what serves them. If nothing does, it
 shows the reason and [what you can do](/command-line/#its-windows).
+There you can start, stop and [restart](/command-line/#restart-it) the
+service, and **Check now** whether it
+[can read your approvals](/command-line/#whether-it-can-read-your-approvals).
+**Start the background service when I log in** says what your next login
+does: **On**, **Off**, **Needs repair**, **Blocked**, **Not confirmed** or
+**Not known**. Its button changes that alone, and starts or stops no service:
+see [Start at login](/command-line/#start-at-login).
 [Agents](/agents/#connect-an-agent) is the guide.
 
 | Option | Choices | Default |

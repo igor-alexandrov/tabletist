@@ -41,6 +41,10 @@ It installs the program, not the app in **Applications**.
 `brew upgrade tabletist` updates it, and **Settings › Updates** shows that
 command.
 
+If you turned on [start at login](/command-line/#start-at-login), run
+`tabletist service uninstall` before you remove Tabletist, however you
+installed it.
+
 ## Windows
 
 Download and run `tabletist-v<version>-x86_64-pc-windows-msvc-setup.exe`, or
@@ -65,8 +69,18 @@ one updates a copy the other installed), or extract the new `.zip` in place
 of the old folder. Before either, stop a
 [background service](/command-line/#updating-while-it-runs) with
 `tabletist service stop`: the setup program does not go on while it runs.
+An update keeps [start at login](/command-line/#start-at-login) as you set it.
+
+To remove Tabletist, stop the service, then uninstall it in Windows'
+**Settings › Apps**. That removes the entry for start at login of this copy
+too. If you used the `.zip`, run `tabletist service uninstall` before you
+delete the folder.
 
 ## Linux
+
+If you turned on [start at login](/command-line/#start-at-login), run
+`tabletist service uninstall` before you remove Tabletist, however you
+installed it: a package manager does not remove that entry.
 
 To try Tabletist before installing it, [run the Linux demo and compare
 the two interfaces](/linux-database-client/).

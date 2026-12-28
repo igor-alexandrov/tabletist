@@ -263,7 +263,9 @@ standard input.
   `unknown` with `elevated`, and changes nothing. Its task might not be the
   person's to change, or be that of another who typed a password.
 - *To prove* as an ordinary user: that such a task can be registered, turned
-  on and removed, and comes back with the same meaning. *To prove* too: that
+  on and removed, and comes back with the same meaning. The first run in CI,
+  on 2026-12-28, registered one and then took it for somebody else's, which
+  is where the trigger's name above was seen. *To prove* too: that
   no change ends a running service. A real logon is a hand test.
 
 ## 5. `serve --at-login`
@@ -400,8 +402,11 @@ the table. It is the same object in both. In `service status`:
   `problem` is `not_asked`.
 
 **Settings › Agents**, in both looks, has a row **Start at login** under the
-background service: the state, what is wrong if anything, and one button to
-turn it on or off. The service's row gets **Restart service**. A window asks
+background service: the state, what is wrong if anything, and what can be done.
+That is **Turn on** or **Turn off start at login**, **Repair start at login**
+for an entry of another copy, **Remove start at login** for one that is blocked,
+which could start again by itself later, and **Check start at login again**. The
+service's row gets **Restart service**. A window asks
 the backend and draws what was read, never what was hoped for. It reads again
 when the pane opens and after each change. Every message is in the catalogs,
 Russian and Brazilian Portuguese included.
@@ -579,8 +584,9 @@ It is a forecast. The service still looks for itself at its start and for
 every call, and only that look lets anything be served. A program that does
 not know `--check`, as one replaced by an older version, is `unknown`.
 
-A window can ask for it at any time, also with the service stopped or gone and
-nothing about to start.
+A window can ask for it at any time (**Check now**), also with the service
+stopped or gone and nothing about to start. Beside a service that runs, the
+answer says that it is about the next start.
 
 ### Start service, in a window that serves
 

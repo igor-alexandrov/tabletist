@@ -88,6 +88,18 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   fixture program with a keyring in a file, which no release has: `cargo
   test --locked -p tabletist-core --features service-fixture --test
   service`.
+- Start at login is `crates/tabletist-core/src/startup.rs` and the modules
+  under it: `state.rs` has the pure table of what each command does, and
+  `linux.rs`, `macos.rs` and `windows.rs` each keep one entry of the
+  system's, which is the only record of it. It never starts, stops or asks a
+  service, and never changes an entry that is not wholly ours. A form that a
+  release wrote stays recognised. No key in `service status`'s `startup` or
+  `readiness` may be named `state`: installers that are out look for it.
+  `service/readiness.rs` checks what a service could read, and writes
+  nothing. Only a window's button may have the system ask
+  (`readiness::authorize`). Tests use stand-ins: never register an entry or
+  read a keychain on a developer's computer. `packaging/ci/startup-*` and
+  `installer-startup-windows.ps1` do so on disposable runners alone.
 - The command line's commands are clap definitions in
   `crates/tabletist-cli/src/commands.rs`, which both programs take: the
   desktop's top level is in `src/entrypoint.rs`, `tabletist-cli`'s in

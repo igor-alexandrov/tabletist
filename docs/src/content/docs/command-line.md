@@ -773,6 +773,7 @@ access          yes
 policy allows   yes
 app reached     yes
 served by       embedded
+at login        no: it is not set up. `tabletist service enable` sets it up
 app version     0.12.0
 connections     2
 proposals       1
@@ -782,7 +783,9 @@ With `--format json` it writes the same as an object, with
 `schema_version`, `status`, `version`, `platform`, `executable`,
 `protocol`, `revision`, `access_enabled`, `policy_allows`, `app` (with
 `reached`, `version`, `connections`, `proposals` and `problem`), `service`
-(who serves programs, as `tabletist service status` says it) and
+(who serves programs, as `tabletist service status` says it), `startup`
+([start at login](#start-at-login)), `readiness`
+([what a service could read](#whether-it-can-read-your-approvals)) and
 `actions`, the things to do in words. `proposals` is how many of the
 connections take proposals now, and is left out by an app older than
 proposals. It never writes the key the app and the command line share,
@@ -830,8 +833,9 @@ first, then quit it. One of the two serves at a time.
 changes nothing where it runs already. The service goes on after the
 terminal is closed, until you stop it or the computer shuts down. Logging
 out ends it on some systems and not on others: run `tabletist service stop`
-first where that matters. Nothing else starts it: not another command, not a
-login, not an update. `tabletist serve` runs the same service in the
+first where that matters. Nothing else starts it: not another command, not an
+update, and not a login unless you turn on
+[start at login](#start-at-login). `tabletist serve` runs the same service in the
 foreground, until `Ctrl+C`.
 
 `stop` ends its calls and discards the proposals nobody has approved. It
@@ -840,15 +844,16 @@ turn **Allow programmatic access** off.
 
 | | An open Tabletist | The background service | [Standalone](/standalone-command-line/) |
 | --- | --- | --- | --- |
-| Started by | Opening the app | `tabletist service start`, or **Settings › Agents** | Each command, with `--profile` |
+| Started by | Opening the app | `tabletist service start`, **Settings › Agents**, or your login if you turn that on | Each command, with `--profile` |
 | Runs until | You quit it | You stop it, with every window closed too | The command ends |
 | Serves | What you approved in Tabletist | The same | What an administrator's profile grants |
 | Needs | The keyring, or your review at every start | The keyring, unlocked, and access approved before | Neither |
 | Changes programs propose | Reviewed in its window | Reviewed in a window attached to it, on Linux and macOS | None |
 
 No command moves from one to another by itself. A coding agent should not
-start the service, or change to another mode, because a command was refused:
-that is yours to decide.
+start, stop or restart the service, change start at login, or change to
+another mode, because a command was refused: that is yours to decide. It may
+read `service status` and `doctor`, which change nothing.
 
 ### Its windows
 
@@ -881,7 +886,10 @@ service** or **Serve from this window**. Calls made while no attached
 window was open are in the Agents log, and not in the History view.
 
 If you press **Start service** in a window that serves programs, the window
-stops serving first. If the service then does not start, the window reads
+first [checks](#whether-it-can-read-your-approvals) whether the service could
+read your approvals. If it could not, nothing is stopped: the window goes on
+serving, and **Settings › Agents** says why. Otherwise the window stops
+serving and starts the service. If the service then does not start, the window reads
 your approvals again. It goes back to serving only if it was serving before
 and programmatic access is still approved. **Settings › Agents** shows why
 the service did not start and what the window does now. The status is
@@ -893,8 +901,8 @@ reasons:
 - **The keyring does not answer.** The window cannot check your approvals, so
   it serves nothing. It tries again every few seconds without asking you.
   Unlock the keyring and wait, or press **Serve from this window** to try at
-  once. If the keyring still does not answer, close Tabletist and open it
-  again. It can then ask you for access to the keyring.
+  once. Where **Authorize Keychain access…** (macOS) or **Unlock keyring…**
+  (Linux) is shown, it has your system ask you.
 - **Another Tabletist holds programmatic access.** Close the other Tabletist
   or turn off its programmatic access. Then press **Serve from this window**.
 - **The window could not start its server.** The reason is shown. Press
@@ -927,7 +935,8 @@ an unlocked keyring. Asking for its status changes nothing.
 | `incompatible` | A service of another version runs. Stop it with the `tabletist` that started it |
 | `inaccessible` | Something holds Tabletist's folder and does not answer. It is left alone |
 
-`status` opens no database, and starts, changes and stops nothing. With
+`status` opens no database, and starts, changes and stops nothing. It also
+says what your next login does, in [`startup`](#start-at-login). With
 `--format json` each command writes one object with `schema_version`, and
 `start` and `stop` say what they did in `result`: `started`,
 `already_running`, `stopped` or `not_running`, each with exit code 0.
@@ -954,33 +963,237 @@ A refusal goes to standard error:
 | `withdrawal_unsaved` | 5 | What was taken away could not be written down: free some space, or look at the state folder's permissions |
 | `start_timeout`, `stop_timeout` | 7 | Not within 15 seconds. What `start` had started is ended; `stop` ends nothing by force |
 
+### Restart it
+
+```sh
+tabletist service restart
+```
+
+`restart` stops the service and starts it again, from the program you run it
+with. Use it after an update. **Restart service** in **Settings › Agents**
+does the same.
+
+It never cuts off work. The service itself decides, in one step, that nothing
+is under way. Otherwise it goes on, and `restart` is refused as `service_busy`
+while a program's call runs, a proposed change waits for your answer, an
+approved change is being saved, or access you took away could not be saved yet.
+Answer the proposals in Tabletist, or wait for the calls to end, then try
+again.
+
+Windows attached to the old service stay open with their tabs, and are not
+attached to the new one. Use **Open attached window** for one that is.
+
+With `--format json` the answer has `result`, `restarted`, the new `service`,
+and how many `sessions` and `desktops` (attached windows) the old one had.
+Every other end is a refusal on standard error:
+
+| Code | Exit | What it means |
+| --- | --- | --- |
+| `service_busy` | 5 | Something is under way. The service goes on |
+| `not_running` | 3 | No service runs, and none is started. Use `start` |
+| `app_too_old` | 3 | The service is older than `restart` and goes on. Use `stop`, which discards the proposals nobody approved, then `start` |
+| `replaced` | 5 | Another service took its place meanwhile, and goes on |
+| `service_stopping`, `no_answer` | 3 | Something else was stopping it, or its answer was lost. No other is started: look at `status` |
+| `stop_timeout` | 7 | It is still ending after 15 seconds. No other is started |
+
+If the old service stopped and the new one could not start, the code is that
+of [`start`](#the-background-service), and the message says that no service
+runs now.
+
+### Start at login
+
+Your system can start the service each time you log in. This is off until you
+turn it on, with **Turn on start at login** in **Settings › Agents** or:
+
+```sh
+tabletist service enable
+```
+
+These commands change what your next login does. None of them starts, stops or
+restarts a service:
+
+| Command | What it does |
+| --- | --- |
+| `tabletist service install` | Prepares the entry, turned off. You do not need it before `enable` |
+| `tabletist service enable` | Turns it on. Makes a missing entry, and repairs one that names another copy of Tabletist |
+| `tabletist service disable` | Turns it off. The entry stays |
+| `tabletist service uninstall` | Turns it off and removes the entry. Removes no program and none of your data |
+
+To stop a service that runs as well, use `tabletist service stop`. That does
+not turn start at login off.
+
+The entry is your system's own, and Tabletist keeps no other record of it:
+
+| System | The entry |
+| --- | --- |
+| Linux | A systemd user unit, `dev.tabletist.Tabletist.service`. Needs systemd |
+| macOS | A launch agent in `~/Library/LaunchAgents` |
+| Windows | A task in Task Scheduler, `dev.tabletist.Tabletist.service.` and your account's SID |
+
+It holds the program's path, and no password or connection. It gives programs
+nothing: the service still checks your approvals, your files and the
+administrator's policy, as it does when you start it. It can be on while
+**Allow programmatic access** is off. The service then ends at login.
+
+**When you log in**, nobody may be there to unlock the keyring. The service
+then waits, paused, and serves nothing. It looks again every 30 seconds or
+sooner, and never asks you. If something else is wrong, such as access that is
+off or not approved, it ends and is not tried again until your next login. It
+also ends if an open Tabletist serves programs already. Your system does not
+start it again after a crash.
+
+`tabletist service status` and `tabletist doctor` say what your next login
+does. They write nothing and repair nothing. In JSON it is `startup`:
+
+```json
+{
+  "startup": {
+    "provider": "systemd_user",
+    "definition": "current",
+    "registration": "on",
+    "program": "ok",
+    "unsuitable": null,
+    "path": "/usr/bin/tabletist",
+    "next_login": "starts",
+    "reasons": [],
+    "problem": null
+  }
+}
+```
+
+| Field | Values |
+| --- | --- |
+| `next_login` | `starts`, `does_not` or `unknown`. What cannot be told is `unknown`, never off |
+| `reasons` | Why: `not_installed`, `turned_off`, `foreign`, `blocked`, `program_missing`, `program_unsuitable`, `unread` or `approval_unknown`. With `starts`, `lingers` means that it starts with the computer too |
+| `definition` | `absent`, `current`, `stale` (of another copy or version of Tabletist), `foreign` (not written by Tabletist, or edited since) or `unknown` |
+| `registration` | `off`, `on`, `blocked` (your system or another tool keeps it from starting) or `unknown` |
+| `program` | Whether the program at `path` can be started: `ok`, `missing`, `unsuitable` or `unknown`. `unsuitable` then says why |
+| `provider` | `systemd_user`, `launch_agent` or `task_scheduler` |
+| `problem` | Why something is unknown: `unreadable`, `timed_out`, `not_supported`, `environment_differs`, `elevated`, `approval_unknown` or `not_asked` |
+
+`startup` is about your next login, and `state` about now. Neither changes the
+exit code of the other.
+
+The four commands answer with `result` (`installed`, `enabled`, `disabled`,
+`uninstalled` or `unchanged`), `entry` (`prepared`, `repaired`, `removed` or
+`unchanged`) and `startup`, read afterwards. `enable` adds
+[`readiness`](#whether-it-can-read-your-approvals). A refusal has `startup`
+beside its `error`:
+
+| Code | Exit | What to do |
+| --- | --- | --- |
+| `startup_foreign` | 5 | Something that Tabletist did not write, or that was edited, has the entry's name. It is left alone. Remove it yourself if you do not need it |
+| `startup_blocked` | 5 | Your system or another tool keeps it from starting. Tabletist does not lift that. On macOS, look at **System Settings › General › Login Items & Extensions** |
+| `program_unsuitable` | 5 | This copy is not in a place to start from at login: a mounted disk image, a temporary folder, a build in a source tree, or a folder others may write to. Install it first |
+| `environment_differs` | 5 | `HOME` or an XDG folder is set differently here than at login, so the service would read other settings |
+| `startup_unavailable` | 3 | The system did not answer, or another Tabletist is changing the entry. On Windows, also said in a terminal with an administrator's rights: use an ordinary one |
+| `startup_incomplete` | 1 | Not every step was done. `startup` says how it is now. The same command can be run again |
+
+Before you rely on it:
+
+- On Linux the service can start before your desktop does. It then serves
+  reads, and cannot open a window for you to review a proposed change. Run
+  `tabletist service restart` from your desktop.
+- A [password command](/connections/#a-password-from-a-command) that your
+  terminal finds may not be found at login. Write its full path.
+- If you move Tabletist, or move or rename its AppImage, the entry names a
+  program that is not there. Run `tabletist service enable` with the copy to
+  keep, or press **Repair start at login**.
+
+### Whether it can read your approvals
+
+The service reads [the approval record](/agents/#the-approval-record) with the
+system keyring, and may never ask you anything. A window may ask you. So an
+open Tabletist can serve programs while the service cannot.
+
+Tabletist can check this without starting a service. **Settings › Agents** has
+**Check now**. `doctor` checks where access is on, the administrator's policy
+allows it, and the service is stopped or paused. It calls the result `a
+service now`, and in JSON `readiness`, which is `null` where it did not check:
+
+```json
+{
+  "readiness": {
+    "verdict": "refused",
+    "why": "approvals_unverified",
+    "detail": "keyring_interaction_not_allowed",
+    "checked_by": "own_file"
+  }
+}
+```
+
+`verdict` is `verified`, `refused` or `unknown`. With `refused`, `why` is the
+code that `start` would give, and `detail` says more where it is known:
+
+| `detail` | What was seen | What can help |
+| --- | --- | --- |
+| `keyring_interaction_not_allowed` | The keyring did not give the approval without asking you. It may be locked, or not let Tabletist read it whenever it needs to: this does not say which | **Authorize Keychain access…** on macOS or **Unlock keyring…** on Linux, in **Settings › Agents** |
+| `keyring_unavailable` | The keyring could not be read: it is locked, or there is none | Unlock or start it |
+| `keyring_no_answer` | The keyring did not answer in time | See that it runs and is unlocked |
+| `approval_missing`, `approval_invalid`, `switch_not_approved` | The approval is not there, does not match, or does not cover the switch | Review programmatic access in Tabletist. Unlocking the keyring is not enough |
+
+`checked_by` is `own_file` where Tabletist's program on disk was asked, as on
+macOS, and `this_process` elsewhere.
+
+The check approves nothing, changes nothing and shows no question. It holds
+for that moment only, and the service looks for itself when it starts. It is
+about your approvals and not about each saved password: a service that is
+ready may still answer `connection_unavailable` for a connection. `service
+status` does not make the check.
+
+**Authorize Keychain access…** and **Unlock keyring…** read the approval once,
+in a way that lets your system ask you in its own dialog. Then the check runs
+again. They do not
+start the service, approve anything, or change who may read the entry. If you
+cancel, nothing changes. No command has this: run it from a window.
+
+On macOS, an answer that holds for one time gives the approval to that one
+read, and the check may still be refused. Choosing **Always Allow** when macOS
+asks may help. What it changes is macOS' own. If you build Tabletist yourself,
+macOS may ask again after each build, since the program is a different one.
+
 ### Updating while it runs
 
-The service goes on running the version it was started from. Stop it and
-start it again after an update.
+The service goes on running the version it was started from. Run `tabletist
+service restart` after an update. If the service that runs is too old for
+that, stop it and start it. An update leaves start at login as you set it.
 
 - **Settings › Updates** does not restart to install while the service runs.
   It lists the service under what a restart would interrupt, with how many
   proposals would be discarded: stop it in **Settings › Agents**. The new
-  version does not start it for you.
+  version does not start it for you, unless your next login does.
 - The Windows setup program and its uninstaller do not stop the service.
   They ask you to run `tabletist service stop`, and go on once you have.
   Run silently, as winget does, they change nothing and end with an error
-  while it runs.
+  while it runs. With start at login on that is most of the time, so stop it
+  before each update.
 - A package manager replaces the program and leaves the service running. On
   Linux it still opens attached windows, of its own version. On macOS it
   opens none until you start it again.
+
+### Removing Tabletist
+
+Run `tabletist service uninstall` and `tabletist service stop` before you
+remove Tabletist. Homebrew, a package manager or deleting the files does not
+remove the entry for start at login. One that is left starts nothing, since
+its program is gone.
+
+The Windows uninstaller removes the entry itself, on or off, where it starts
+the copy being removed. It leaves the entry of another copy, one that
+Tabletist did not write, and one it cannot read, as when it runs with an
+administrator's rights.
 
 ### If it does not work
 
 | What you see | What to do |
 | --- | --- |
-| `start` says `approvals_unverified` and that the keyring is locked or could not be read | No service runs. Unlock the keyring, then run `start` again. The service never asks you for access to the keyring. If it still cannot be read, open Tabletist, which can ask you. The service cannot run on a computer without a keyring |
+| `start` says `approvals_unverified` and that the keyring did not give the approval, or could not be read | No service runs. Unlock the keyring, then run `start` again. The service never asks you for access to it. If it is still refused, use **Authorize Keychain access…** or **Unlock keyring…** in **Settings › Agents** ([what they do](#whether-it-can-read-your-approvals)). The service cannot run on a computer without a keyring |
 | `start` says `approvals_unverified` and that the approval is missing, does not match or was not given | Open Tabletist and review programmatic access. Then run `start` again. Unlocking the keyring is not enough |
-| The service is paused with `approvals_unverified` | The service could not verify your approvals while it ran. The status does not say why. Unlock the keyring if it is locked. The service tries again within 30 seconds, and serves only if the approvals are valid. If it stays paused, open Tabletist and review programmatic access |
+| The service is paused with `approvals_unverified` | The service could not verify your approvals while it ran. The status does not say why: run `tabletist doctor`, which checks what it could read now. Unlock the keyring if it is locked. The service tries again within 30 seconds, and serves only if the approvals are valid. If it stays paused, open Tabletist and review programmatic access |
 | **Start service** in Settings did not start the service | Open **Settings › Agents** for the reason. It also shows whether [the window serves programs](#its-windows) |
 | A command says `connection_unavailable` | The connection needs an answer from you, such as a password asked for each time or a new SSH host. Open it in Tabletist, and save the password or trust the host |
-| No attached window opens | The service was started with no display. Run `stop`, then `start` in a terminal on your desktop. Proposals that wait are discarded |
+| No attached window opens | The service was started with no display, as it can be at login. Run `restart` in a terminal on your desktop. If proposals wait it is refused: `stop`, then `start`, discards them |
+| The service did not start at login | Run `tabletist service status`: `at login` says whether it is set up, and what keeps it from starting. If it says that the service starts, run `tabletist doctor`, which says whether a service could read your approvals now |
 | `state` is `inaccessible` | Something holds the lock and does not answer. Tabletist ends no process for you: quit Tabletist, or end the service in your system's process list |
 | The service crashed, or was ended by force | Run `start` again. What it left behind is cleared. Proposals are gone, and one that was being saved may have been: read the rows |
 
