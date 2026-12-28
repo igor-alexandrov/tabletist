@@ -33,15 +33,18 @@ Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
         abort "#{where} caches release inputs" if workflow == "release.yml"
         abort "#{where} must split cache restore and save" if action == "actions/cache"
         if action == "actions/cache/save"
-          if workflow == "ci.yml" && job == "test"
+          if inputs["key"] == '${{ steps.duckdb.outputs.key }}' || inputs["path"] == '${{ runner.temp }}/duckdb-ccache'
+            abort "#{where} must only restore DuckDB" unless workflow == "ci.yml" && job == "test"
             duckdb_saves += 1
             expected = "runner.os == 'Linux' && #{main} && steps.duckdb.outputs.hit != 'true' && steps.objects.outputs.built == 'true'"
             unless step["if"] == expected && inputs["key"] == '${{ steps.duckdb.outputs.key }}' &&
                    inputs["path"] == '${{ runner.temp }}/duckdb-ccache'
               abort "#{where} must save compiled objects only on main after a miss"
             end
-          elsif step["if"] != "#{main} && steps.npm.outputs.cache-hit != 'true'"
-            abort "#{where} must save only on main after a miss"
+          elsif workflow != "docs.yml" || job != "build" || inputs["path"] != "~/.npm" ||
+                inputs["key"] != '${{ steps.npm.outputs.cache-primary-key }}' ||
+                step["if"] != "#{main} && steps.npm.outputs.cache-hit != 'true'"
+            abort "#{where} must save only the docs npm cache on main after a miss"
           end
         else
           linux_writer = workflow == "ci.yml" && job == "test" && action == "swatinem/rust-cache"
