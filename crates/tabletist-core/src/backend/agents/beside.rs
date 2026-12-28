@@ -27,8 +27,11 @@ use crate::approvals::lowering::Lowering;
 use crate::control::{self, Ask, Code, Told, Untold};
 use crate::link::carried::{CardLine, FilterLine, ReviewLine, SessionLine};
 use crate::link::{self, Change, Inherited, MAX_TO_DESKTOP, MAX_TO_SERVICE, ToDesktop, ToService};
+use crate::paths::AppDirs;
 use crate::proposals::review::{Card, Review};
+use crate::secrets::Keyring;
 use crate::service::Asked;
+use crate::service::readiness::{self, Readiness};
 use crate::supervision::{State, Status, Supervision};
 
 /// What the window asks about the background service.
@@ -52,6 +55,15 @@ pub enum ServiceCommand {
     Lower(Vec<Lowering>),
     /// The window's first frame is painted.
     Shown,
+    /// Look whether a service could verify what was approved, whoever serves
+    /// now and with nothing changed. With `asks` the person pressed for the
+    /// system to ask them for the keyring first. Answered with
+    /// [`AgentsEvent::Readiness`], which carries `asked`.
+    Check {
+        dirs: AppDirs,
+        asks: bool,
+        asked: u64,
+    },
 }
 
 /// Where a window finds itself as it starts.
@@ -376,13 +388,16 @@ impl Beside {
         }
     }
 
+    /// Serves programs from here on.
+    fn embeds(&self, outbox: &impl Tell) {
+        self.set(Role::Embedded);
+        outbox.tell(AgentsEvent::Service(Supervision::Embedded));
+    }
+
     fn asked(&self, command: ServiceCommand, outbox: &impl Tell) {
         let (role, outbox) = (self.clone(), outbox.clone());
         match command {
-            ServiceCommand::ServeHere => {
-                self.set(Role::Embedded);
-                outbox.tell(AgentsEvent::Service(Supervision::Embedded));
-            }
+            ServiceCommand::ServeHere => self.embeds(&outbox),
             // Said to nobody where there is no link.
             ServiceCommand::LookAgain => {
                 self.say(ToService::LookAgain {});
@@ -393,17 +408,24 @@ impl Beside {
             ServiceCommand::Shown => {
                 self.say(ToService::Shown {});
             }
+            // The agents' own, who have the keyring ([`check`]).
+            ServiceCommand::Check { .. } => {}
             ServiceCommand::Start { dir } => {
                 let embedded = matches!(*lock(&self.0), Role::Embedded);
                 self.set(Role::Gone);
                 tokio::spawn(async move {
                     match crate::service::start(&dir).await {
                         Asked::Done => role.watch(dir, &outbox),
-                        Asked::Not(why) => {
+                        Asked::Not(why, readiness) => {
+                            if let Some(readiness) = readiness {
+                                outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::Unready(
+                                    readiness,
+                                )));
+                            }
                             outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotStarted(why)));
                             // As it was: a window that served goes on.
                             match embedded {
-                                true => role.asked(ServiceCommand::ServeHere, &outbox),
+                                true => role.embeds(&outbox),
                                 false => role.gone(&outbox),
                             }
                         }
@@ -421,7 +443,7 @@ impl Beside {
                             role.set(Role::Gone);
                             outbox.tell(AgentsEvent::Service(Supervision::Gone));
                         }
-                        Asked::Not(why) => {
+                        Asked::Not(why, _) => {
                             outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotStopped(why)));
                         }
                     }
@@ -460,9 +482,37 @@ impl Beside {
     }
 }
 
+/// Makes the check of a [`ServiceCommand::Check`], and tells what it found.
+/// Neither who serves nor this window's server hears of it.
+pub(super) fn check(
+    (dirs, keyring): (AppDirs, Keyring),
+    asks: bool,
+    asked: u64,
+    outbox: &impl Tell,
+) {
+    let outbox = outbox.clone();
+    tokio::spawn(async move {
+        let (given, checked) = match asks {
+            true => {
+                let found = readiness::authorize(&dirs, &keyring).await;
+                (Some(found.given), found.checked)
+            }
+            false => (None, readiness::check(&dirs, &keyring).await),
+        };
+        outbox.tell(AgentsEvent::Readiness {
+            asked,
+            given,
+            checked,
+        });
+    });
+}
+
 /// Something the person is told about the service, once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceSaid {
+    /// What the service that did not start found of the approvals: said just
+    /// before [`Self::NotStarted`], where that is why.
+    Unready(Readiness),
     /// Why it did not start, in the service's words.
     NotStarted(String),
     NotStopped(String),

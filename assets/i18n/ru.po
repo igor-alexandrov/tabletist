@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-27 23:27-0500\n"
+"POT-Creation-Date: 2026-12-28 10:17-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3372,25 +3372,65 @@ msgstr ""
 "перестанет обслуживать программы."
 
 #: src/app/beside.rs
+msgid ""
+"Keychain could not be read. Make sure it is available and unlocked, then "
+"check again"
+msgstr ""
+"Не удалось прочитать Связку ключей. Убедитесь, что она доступна и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"Keychain did not answer in time. Make sure it is unlocked, then check again"
+msgstr ""
+"Связка ключей не ответила вовремя. Убедитесь, что она разблокирована, и "
+"проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"No saved approval of programmatic access was found. Review programmatic "
+"access"
+msgstr ""
+"Сохранённое одобрение программного доступа не найдено. Проверьте программный "
+"доступ"
+
+#: src/app/beside.rs
 msgid "Nothing serves programs now"
 msgstr "Сейчас программы никто не обслуживает"
 
 #: src/app/beside.rs
-msgid ""
-"Nothing serves programs until the keyring answers. Unlock it, or close and "
-"open Tabletist, which can ask you for access to it"
+msgid "Nothing serves programs until Keychain answers. Tabletist keeps trying"
 msgstr ""
-"Программы никто не обслуживает, пока не ответит связка ключей. Разблокируйте "
-"её или закройте и снова откройте Tabletist: он сможет запросить к ней доступ"
+"Программы не обслуживаются, пока не ответит Связка ключей. Tabletist "
+"продолжает попытки"
 
-#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
-#: src/ui/settings/cli_test.rs
+#: src/app/beside.rs
+msgid ""
+"Nothing serves programs until the keyring answers. Tabletist keeps trying"
+msgstr ""
+"Программы не обслуживаются, пока не ответит связка ключей. Tabletist "
+"продолжает попытки"
+
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr "Программный доступ выключен"
 
 #: src/app/beside.rs
+msgid "Programmatic access is on but not approved. Review programmatic access"
+msgstr ""
+"Программный доступ включён, но не одобрен. Проверьте программный доступ"
+
+#: src/app/beside.rs
 msgid "Programs are served while this window is open"
 msgstr "Программы обслуживаются, пока открыто это окно"
+
+#: src/app/beside.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+"Часть доступа отозвана, но сохранить это не удалось. Доступ закрыт, попытка "
+"повторится"
 
 #: src/app/beside.rs
 msgid "The background service could not open a window."
@@ -3427,6 +3467,11 @@ msgstr ""
 
 #: src/app/beside.rs
 #, rust-format
+msgid "The background service was not started: {why}. {outcome}."
+msgstr "Фоновая служба не была запущена: {why}. {outcome}."
+
+#: src/app/beside.rs
+#, rust-format
 msgid "The background service was not stopped: {why}"
 msgstr "Фоновая служба не остановлена: {why}"
 
@@ -3435,6 +3480,46 @@ msgid ""
 "The background service was started where there is no display, and cannot "
 "open a window."
 msgstr "Фоновая служба запущена там, где нет экрана, и не может открыть окно."
+
+#: src/app/beside.rs
+msgid ""
+"The keyring could not be read. Make sure it is running and unlocked, then "
+"check again"
+msgstr ""
+"Не удалось прочитать связку ключей. Убедитесь, что она запущена и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"The keyring did not answer in time. Make sure it is running and unlocked, "
+"then check again"
+msgstr ""
+"Связка ключей не ответила вовремя. Убедитесь, что она запущена и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid "The service cannot listen, or cannot write the log of calls"
+msgstr "Служба не может принимать подключения или писать журнал вызовов"
+
+#: src/app/beside.rs
+msgid ""
+"The service could not read your approvals from the keyring without "
+"prompting. The keyring may be locked"
+msgstr ""
+"Служба не смогла прочитать ваши одобрения из связки ключей без запроса. "
+"Возможно, связка заблокирована"
+
+#: src/app/beside.rs
+msgid ""
+"The service needs permission to read your approvals from Keychain without "
+"prompting. Keychain may also be locked"
+msgstr ""
+"Службе нужно разрешение читать ваши одобрения из Связки ключей без запроса. "
+"Возможно также, что Связка ключей заблокирована"
+
+#: src/app/beside.rs
+msgid "The settings or the connections could not be read"
+msgstr "Не удалось прочитать настройки или подключения"
 
 #: src/app/beside.rs
 #, rust-format
@@ -3464,8 +3549,29 @@ msgstr ""
 "подключённое окно, чтобы следить за ней."
 
 #: src/app/beside.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+"Не удалось сверить права программ со связкой ключей. Разблокируйте её и "
+"проверьте программный доступ"
+
+#: src/app/beside.rs
 msgid "What you approved is being checked before programs are served"
 msgstr "Перед обслуживанием программ проверяется то, что вы одобрили"
+
+#: src/app/beside.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+"Политика администратора отключает программный доступ, или её не удалось "
+"прочитать"
+
+#: src/app/beside.rs
+msgid "Your saved approvals could not be verified. Review programmatic access"
+msgstr ""
+"Не удалось подтвердить сохранённые одобрения. Проверьте программный доступ"
 
 #: src/app/commands.rs
 #, rust-format
@@ -6580,7 +6686,7 @@ msgstr ""
 msgid "Hosts from ~/.ssh/config"
 msgstr "Хосты из ~/.ssh/config"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keychain"
 msgstr "Связка ключей"
 
@@ -6588,7 +6694,7 @@ msgstr "Связка ключей"
 msgid "Keychain for the SSH secret"
 msgstr "Связка ключей для секрета SSH"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keyring"
 msgstr "Связка ключей"
 
@@ -13812,8 +13918,60 @@ msgid "test the key to list its models"
 msgstr "проверьте ключ, чтобы получить список его моделей"
 
 #: src/ui/settings/background.rs
+msgid "Access was not given. Nothing changed"
+msgstr "Доступ не предоставлен. Ничего не изменилось"
+
+#: src/ui/settings/background.rs
+msgid "Authorize Keychain access…"
+msgstr "Разрешить доступ к Связке ключей…"
+
+#: src/ui/settings/background.rs
 msgid "Calls under way are ending"
 msgstr "Текущие вызовы завершаются"
+
+#: src/ui/settings/background.rs src/ui/settings/updates.rs
+msgid "Check now"
+msgstr "Проверить сейчас"
+
+#: src/ui/settings/background.rs
+msgid "Check whether the service can read your approvals without prompting"
+msgstr "Проверьте, может ли служба прочитать ваши одобрения без запроса"
+
+#: src/ui/settings/background.rs
+msgid "Checking"
+msgstr "Проверка"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Checking that the service can read your approvals. This window keeps serving "
+"programs meanwhile"
+msgstr ""
+"Проверяется, может ли служба прочитать ваши одобрения. Тем временем "
+"программы обслуживает это окно"
+
+#: src/ui/settings/background.rs
+msgid "Checking whether the service can read your approvals"
+msgstr "Проверяется, может ли служба прочитать ваши одобрения"
+
+#: src/ui/settings/background.rs
+msgid "Choosing Always Allow when macOS asks may help"
+msgstr "Может помочь ответ «Всегда разрешать» на запрос macOS"
+
+#: src/ui/settings/background.rs
+msgid "Could not tell whether the service can read your approvals"
+msgstr "Не удалось выяснить, может ли служба прочитать ваши одобрения"
+
+#: src/ui/settings/background.rs
+msgid "Needs attention"
+msgstr "Требует внимания"
+
+#: src/ui/settings/background.rs
+msgid "Not checked"
+msgstr "Не проверено"
+
+#: src/ui/settings/background.rs
+msgid "Not known"
+msgstr "Неизвестно"
 
 #: src/ui/settings/background.rs
 msgid "Not running"
@@ -13822,6 +13980,13 @@ msgstr "Не запущена"
 #: src/ui/settings/background.rs
 msgid "Nothing is served until it can be"
 msgstr "Пока это невозможно, программы не обслуживаются"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Only this window was checked. The background service may have different "
+"permissions"
+msgstr ""
+"Проверено только это окно. У фоновой службы могут быть другие разрешения"
 
 #: src/ui/settings/background.rs
 msgid "Open attached window"
@@ -13836,16 +14001,12 @@ msgid "Programs are served also with every window closed"
 msgstr "Программы обслуживаются и тогда, когда все окна закрыты"
 
 #: src/ui/settings/background.rs
-msgid "Serve from this window"
-msgstr "Обслуживать из этого окна"
+msgid "Readable now"
+msgstr "Сейчас читается"
 
 #: src/ui/settings/background.rs
-msgid ""
-"Something was taken away and could not be saved. It is off, and is tried "
-"again"
-msgstr ""
-"Часть доступа отозвана, но сохранить это не удалось. Доступ закрыт, попытка "
-"повторится"
+msgid "Serve from this window"
+msgstr "Обслуживать из этого окна"
 
 #: src/ui/settings/background.rs
 msgid "Start service"
@@ -13868,36 +14029,40 @@ msgid "The background service is starting"
 msgstr "Фоновая служба запускается"
 
 #: src/ui/settings/background.rs
-msgid "The service cannot listen, or cannot write the log of calls"
-msgstr "Служба не может принимать подключения или писать журнал вызовов"
+msgid ""
+"The service can read your approvals now. That can change before it starts"
+msgstr ""
+"Сейчас служба может прочитать ваши одобрения. До её запуска это может "
+"измениться"
 
 #: src/ui/settings/background.rs
 msgid "The service does not say how it is. It may be of another version"
 msgstr "Служба не сообщает о своём состоянии. Возможно, это другая версия"
 
 #: src/ui/settings/background.rs
-msgid "The settings or the connections could not be read"
-msgstr "Не удалось прочитать настройки или подключения"
+msgid ""
+"The service still needs permission to read your approvals without prompting"
+msgstr "Службе всё ещё нужно разрешение читать ваши одобрения без запроса"
 
 #: src/ui/settings/background.rs
 msgid "This window is not attached: it does not show the service's agents"
 msgstr "Это окно не подключено к службе и не показывает её агентов"
 
 #: src/ui/settings/background.rs
-msgid ""
-"What programs may do could not be verified against the keyring. Unlock it, "
-"and review programmatic access"
-msgstr ""
-"Не удалось сверить права программ со связкой ключей. Разблокируйте её и "
-"проверьте программный доступ"
+msgid "Unlock keyring…"
+msgstr "Разблокировать связку ключей…"
 
 #: src/ui/settings/background.rs
-msgid ""
-"Your administrator's policy turns programmatic access off, or could not be "
-"read"
-msgstr ""
-"Политика администратора отключает программный доступ, или её не удалось "
-"прочитать"
+msgid "Waiting for your answer"
+msgstr "Ожидается ваш ответ"
+
+#: src/ui/settings/background.rs
+msgid "Your system may be asking you to unlock the keyring"
+msgstr "Возможно, система просит вас разблокировать связку ключей"
+
+#: src/ui/settings/background.rs
+msgid "macOS may be asking you for access to Keychain"
+msgstr "Возможно, macOS запрашивает у вас доступ к Связке ключей"
 
 #: src/ui/settings/changed_sheet.rs
 #, rust-format
@@ -15156,8 +15321,16 @@ msgid "1 · 1.5 · 2 lines"
 msgstr "1 · 1,5 · 2 строки"
 
 #: src/ui/settings/terminal.rs
+msgid "Authorize Keychain access"
+msgstr "Разрешить доступ к Связке ключей"
+
+#: src/ui/settings/terminal.rs
 msgid "Changes apply right away"
 msgstr "Изменения применяются сразу"
+
+#: src/ui/settings/terminal.rs
+msgid "Check whether the service can read your approvals"
+msgstr "Проверить, может ли служба прочитать ваши одобрения"
 
 #: src/ui/settings/terminal.rs
 #, rust-format
@@ -15197,6 +15370,10 @@ msgid "Serve from this window or attach one"
 msgstr "Обслуживать из этого окна или открыть подключённое"
 
 #: src/ui/settings/terminal.rs
+msgid "Service check"
+msgstr "Проверка службы"
+
+#: src/ui/settings/terminal.rs
 msgid "Set for each connection"
 msgstr "Задаётся для каждого подключения"
 
@@ -15222,6 +15399,10 @@ msgid "Type an API key"
 msgstr "Ввести ключ API"
 
 #: src/ui/settings/terminal.rs
+msgid "Unlock the keyring"
+msgstr "Разблокировать связку ключей"
+
+#: src/ui/settings/terminal.rs
 msgid "a desktop notification"
 msgstr "уведомление на рабочем столе"
 
@@ -15242,6 +15423,10 @@ msgid "anywhere"
 msgstr "везде"
 
 #: src/ui/settings/terminal.rs
+msgid "ask for access"
+msgstr "запросить доступ"
+
+#: src/ui/settings/terminal.rs
 msgid "attached"
 msgstr "подключено"
 
@@ -15255,6 +15440,10 @@ msgstr ""
 msgctxt "key hint"
 msgid "change"
 msgstr "изменить"
+
+#: src/ui/settings/terminal.rs
+msgid "check"
+msgstr "проверить"
 
 #: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
 msgid "check now"
@@ -15613,10 +15802,6 @@ msgstr "«{name}» не найден · как в системе"
 #, rust-format
 msgid "“{name}” not found · now: {family}"
 msgstr "«{name}» не найден · сейчас: {family}"
-
-#: src/ui/settings/updates.rs
-msgid "Check now"
-msgstr "Проверить сейчас"
 
 #: src/ui/settings/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format

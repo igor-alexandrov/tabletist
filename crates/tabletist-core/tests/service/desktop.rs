@@ -108,6 +108,11 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                     instance: None,
                 })),
                 "start_service" => backend.send(service(ServiceCommand::Start { dir })),
+                "look" => backend.send(service(ServiceCommand::Check {
+                    dirs: dirs.clone(),
+                    asks: asked["asks"] == true,
+                    asked: asked["asked"].as_u64().unwrap_or_default(),
+                })),
                 // What a password command or a tunnel has, for the test to
                 // look at: it ends once this desktop does.
                 "child" => {
@@ -165,6 +170,11 @@ fn line(event: &AgentsEvent, keeps: bool) -> Json {
         AgentsEvent::LogRead { asked, page } => json!({
             "log": page.as_ref().map(|page| page.total).ok(), "asked": asked,
         }),
+        AgentsEvent::Readiness {
+            asked,
+            given,
+            checked,
+        } => json!({ "looked": asked, "given": given, "found": checked }),
         AgentsEvent::ServiceSaid(said) => json!({ "said": format!("{said:?}") }),
         AgentsEvent::Proposals(cards) => json!({
             "cards": cards.iter().map(|card| json!([card.id.as_str(), card.status.key()]))

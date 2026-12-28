@@ -26,8 +26,9 @@ use crate::backend::{
     StoredCommand,
 };
 use crate::connections::SavedConnection;
-use crate::i18n::{Locale, fill, gettext, msgid};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid};
 use crate::model::ServiceAct;
+use crate::service::readiness::{Checked, CheckedBy, Detail, Readiness};
 use crate::supervision::Supervision;
 
 /// This window's own server. [`Supervision::Embedded`] says whose part it
@@ -69,6 +70,58 @@ pub(crate) struct Now<'a> {
     pub own: Own<'a>,
     /// Why the service that was last asked for did not start.
     pub why: Option<&'a str>,
+    pub check: Check<'a>,
+}
+
+/// Whether the service could read what was approved, as far as it is known.
+#[derive(Clone, Copy)]
+pub(crate) struct Check<'a> {
+    pub under_way: Option<Looks>,
+    pub found: Option<&'a Found>,
+    /// Whether looking says anything now: access is on, and no service
+    /// serves.
+    pub offered: bool,
+    /// Whether the system can be had to ask the person, and that may help.
+    pub authorizes: bool,
+}
+
+/// What a check is made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Looks {
+    /// To start the service where it finds nothing in the way: this window
+    /// serves on until then.
+    Start,
+    /// The person wants to know.
+    Only,
+    /// The system asks the person for the keyring first.
+    Asking,
+}
+
+/// What a check found.
+#[derive(Debug)]
+pub(crate) struct Found {
+    pub checked: Checked,
+    /// Where the system was to ask the person first: whether the keyring
+    /// was read then.
+    pub given: Option<bool>,
+    /// It is of this and nothing else ([`App::basis`]).
+    basis: Basis,
+}
+
+/// What a check is made against: one is of no use once any of it changed.
+#[derive(Debug, Clone, PartialEq)]
+struct Basis {
+    /// With its generation: what was taken away and given back since is not
+    /// what was looked at, though it reads the same.
+    record: Record,
+    /// Access is on: the settings and the policy allow it, and it is
+    /// approved.
+    on: bool,
+    /// Who serves: the role, and the run of a service with how it is.
+    serves: (
+        std::mem::Discriminant<Supervision>,
+        Option<(String, crate::supervision::State)>,
+    ),
 }
 
 impl Now<'_> {
@@ -86,8 +139,9 @@ impl Now<'_> {
             Own::Starting => msgid("This window is starting to serve programs"),
             Own::Listening => msgid("Programs are served while this window is open"),
             Own::Checking => msgid("What you approved is being checked before programs are served"),
-            Own::Waiting => msgid(
-                "Nothing serves programs until the keyring answers. Unlock it, or close and open Tabletist, which can ask you for access to it",
+            Own::Waiting => keyring(
+                msgid("Nothing serves programs until Keychain answers. Tabletist keeps trying"),
+                msgid("Nothing serves programs until the keyring answers. Tabletist keeps trying"),
             ),
             Own::Failed(why) if why == crate::endpoint::ANOTHER_SERVES => msgid(
                 "This window does not serve programs: another Tabletist holds programmatic access. Close it, or turn off its programmatic access, then press Serve from this window",
@@ -122,6 +176,73 @@ struct NotStarted {
     /// The notice that says so, which later says what came of it: not where
     /// the person closed it, or another took its place.
     told: String,
+}
+
+/// Why nothing is served, in the window's words: the command says the same
+/// in its own ([`Why::said`](crate::control::Why::said)).
+pub(crate) fn paused(why: crate::control::Why) -> Msgid {
+    use crate::control::Why;
+    match why {
+        Why::AccessOff => msgid("Programmatic access is off"),
+        Why::ForbiddenByPolicy => {
+            msgid("Your administrator's policy turns programmatic access off, or could not be read")
+        }
+        Why::ApprovalsUnverified => msgid(
+            "What programs may do could not be verified against the keyring. Unlock it, and review programmatic access",
+        ),
+        Why::FilesUnreadable => msgid("The settings or the connections could not be read"),
+        Why::WithdrawalUnsaved => {
+            msgid("Something was taken away and could not be saved. It is off, and is tried again")
+        }
+        Why::Unavailable => msgid("The service cannot listen, or cannot write the log of calls"),
+    }
+}
+
+/// Words for the system's keyring: macOS has a name for its own.
+pub(crate) fn keyring(keychain: Msgid, keyring: Msgid) -> Msgid {
+    match cfg!(target_os = "macos") {
+        true => keychain,
+        false => keyring,
+    }
+}
+
+/// Why a service could not serve, in the window's words. The person has the
+/// window open, and is not told to open it. No cause is claimed.
+pub(crate) fn refused(why: crate::control::Why, detail: Option<Detail>) -> Msgid {
+    match detail {
+        None => paused(why),
+        Some(Detail::KeyringInteractionNotAllowed) => keyring(
+            msgid(
+                "The service needs permission to read your approvals from Keychain without prompting. Keychain may also be locked",
+            ),
+            msgid(
+                "The service could not read your approvals from the keyring without prompting. The keyring may be locked",
+            ),
+        ),
+        Some(Detail::KeyringUnavailable) => keyring(
+            msgid(
+                "Keychain could not be read. Make sure it is available and unlocked, then check again",
+            ),
+            msgid(
+                "The keyring could not be read. Make sure it is running and unlocked, then check again",
+            ),
+        ),
+        Some(Detail::KeyringNoAnswer) => keyring(
+            msgid("Keychain did not answer in time. Make sure it is unlocked, then check again"),
+            msgid(
+                "The keyring did not answer in time. Make sure it is running and unlocked, then check again",
+            ),
+        ),
+        Some(Detail::ApprovalMissing) => {
+            msgid("No saved approval of programmatic access was found. Review programmatic access")
+        }
+        Some(Detail::ApprovalInvalid) => {
+            msgid("Your saved approvals could not be verified. Review programmatic access")
+        }
+        Some(Detail::SwitchNotApproved) => {
+            msgid("Programmatic access is on but not approved. Review programmatic access")
+        }
+    }
 }
 
 /// What waits here beside a service.
@@ -161,6 +282,13 @@ pub(crate) struct Waits {
     not_started: Option<NotStarted>,
     /// When the record is read again, where the keyring did not answer.
     reread_at: Option<Instant>,
+    /// The check under way: no other's answer is taken.
+    checking: Option<(u64, Looks, Basis)>,
+    /// What the last one found, for as long as it holds.
+    found: Option<Found>,
+    /// The refusal the person was told of, for as long as what it was found
+    /// against holds: the same is not told again.
+    told: Option<(Readiness, Basis)>,
 }
 
 /// How long until what could be kept nowhere is tried again.
@@ -240,6 +368,7 @@ impl App {
 
     /// Sends what the last actions left: once a frame, and at quit.
     pub fn settle(&mut self) {
+        self.outdate_checks();
         let lowered = std::mem::take(&mut self.beside.lowered);
         let acted = std::mem::take(&mut self.beside.acted);
         let elsewhere = self.supervision.served_elsewhere();
@@ -500,31 +629,31 @@ impl App {
                 return;
             }
             ServiceAct::Start => {
-                // A stop of this window's server would throw them away.
-                let held = self.agents.proposals.iter().any(|card| {
-                    use tabletist_access::proposals::Status;
-                    matches!(
-                        card.status,
-                        Status::Pending | Status::Executing | Status::Committing
-                    )
-                });
-                if self.supervision.embedded() && held {
-                    self.say_service(msgid(
-                        "Answer the proposed changes first: they end with this window's serving.",
-                    ));
+                // The system's question may be open: what it comes to is what
+                // the start would go by.
+                if self.looks(&[Looks::Start, Looks::Asking]) || self.proposals_hold() {
                     return;
                 }
-                if self.supervision.embedded() {
-                    // One that did not serve is not started by a service
-                    // that does not either; one that still waits to serve
-                    // again is.
-                    let waits = std::mem::take(&mut self.beside.returning);
-                    let served = matches!(self.listener, Listener::Starting | Listener::Listening);
-                    self.beside.resumes = served || (waits && self.beside.resumes);
-                    self.stop_agents();
+                // Nothing is stopped for a service that is known not to
+                // start. A window that does not serve has nothing to lose.
+                match self.serves_itself() {
+                    true => self.look(Looks::Start),
+                    false => self.start_service(),
                 }
-                self.beside.not_started = None;
-                self.ask_service(ServiceCommand::Start { dir });
+                return;
+            }
+            // Nothing else waits for either, and neither changes who serves.
+            ServiceAct::Check => {
+                if self.beside.checking.is_none() && self.check_now().offered {
+                    self.look(Looks::Only);
+                }
+                return;
+            }
+            ServiceAct::Authorize => {
+                if !self.looks(&[Looks::Start, Looks::Asking]) && self.check_now().authorizes {
+                    self.look(Looks::Asking);
+                }
+                return;
             }
             // The one this window shows, and no other that came since.
             ServiceAct::Stop => {
@@ -544,7 +673,180 @@ impl App {
         self.service_asked = Some(act);
     }
 
-    fn say_service(&mut self, said: crate::i18n::Msgid) {
+    /// Whether proposals keep this window serving, which is said: a stop of
+    /// its server would throw them away.
+    fn proposals_hold(&mut self) -> bool {
+        use tabletist_access::proposals::Status;
+        let held = self.agents.proposals.iter().any(|card| {
+            matches!(
+                card.status,
+                Status::Pending | Status::Executing | Status::Committing
+            )
+        });
+        let holds = self.supervision.embedded() && held;
+        if holds {
+            self.say_service(msgid(
+                "Answer the proposed changes first: they end with this window's serving.",
+            ));
+        }
+        holds
+    }
+
+    /// Whether programs are served by this window's own server, or are about
+    /// to be.
+    fn serves_itself(&self) -> bool {
+        self.supervision.embedded()
+            && self.agents_on()
+            && matches!(self.listener, Listener::Starting | Listener::Listening)
+    }
+
+    /// Stops this window's server, and has a service started in its place.
+    fn start_service(&mut self) {
+        self.beside.checking = None;
+        self.beside.found = None;
+        if self.supervision.embedded() {
+            // One that did not serve is not started by a service that does
+            // not either; one that still waits to serve again is.
+            let waits = std::mem::take(&mut self.beside.returning);
+            let served = matches!(self.listener, Listener::Starting | Listener::Listening);
+            self.beside.resumes = served || (waits && self.beside.resumes);
+            self.stop_agents();
+        }
+        self.beside.not_started = None;
+        let dir = self.dirs.agents_dir();
+        self.ask_service(ServiceCommand::Start { dir });
+        self.service_asked = Some(ServiceAct::Start);
+    }
+
+    fn looks(&self, at: &[Looks]) -> bool {
+        let under_way = self.beside.checking.as_ref();
+        under_way.is_some_and(|(_, looks, _)| at.contains(looks))
+    }
+
+    /// What a check now is made against.
+    fn basis(&self) -> Basis {
+        let status = self.supervision.status();
+        Basis {
+            record: self.approvals.record.clone(),
+            on: self.agents_on(),
+            serves: (
+                std::mem::discriminant(&self.supervision),
+                status.map(|status| (status.instance.clone(), status.state)),
+            ),
+        }
+    }
+
+    /// Has the check made. One that is under way is given up for it.
+    fn look(&mut self, looks: Looks) {
+        let asked = self.next_id();
+        self.beside.checking = Some((asked, looks, self.basis()));
+        let (dirs, asks) = (self.dirs.clone(), looks == Looks::Asking);
+        self.ask_service(ServiceCommand::Check { dirs, asks, asked });
+    }
+
+    /// What was found of something that is not so any more is dropped, and
+    /// so is a check of it: the press ends with nothing changed.
+    fn outdate_checks(&mut self) {
+        let waits = &self.beside;
+        if waits.checking.is_none() && waits.found.is_none() && waits.told.is_none() {
+            return;
+        }
+        let now = self.basis();
+        // The system's question cannot be taken back, and nobody is asked
+        // twice at once: that one ends by its answer.
+        self.beside
+            .checking
+            .take_if(|(_, looks, basis)| *looks != Looks::Asking && *basis != now);
+        self.beside.found.take_if(|found| found.basis != now);
+        self.beside.told.take_if(|(_, basis)| *basis != now);
+    }
+
+    /// What the check that `asked` found.
+    pub(crate) fn readiness_found(&mut self, asked: u64, given: Option<bool>, checked: Checked) {
+        let Some((_, looks, basis)) = self.beside.checking.take_if(|(id, ..)| *id == asked) else {
+            return;
+        };
+        if self.beside.returning && looks != Looks::Start {
+            // The keyring may answer now: the window need not wait until it
+            // tries again.
+            self.beside.reread_at = None;
+        }
+        // Approved or taken away since, or about to be.
+        let moved = basis != self.basis() || self.approvals.writing() || self.beside.takes();
+        if moved || (looks == Looks::Start && !self.serves_itself()) {
+            return;
+        }
+        let refused = match checked.readiness {
+            Readiness::Refused { why, detail } => Some((why, detail)),
+            Readiness::Verified | Readiness::Unknown => None,
+        };
+        if looks == Looks::Start && refused.is_none() {
+            // A proposal may have come meanwhile.
+            if self.service_asked.is_none() && !self.proposals_hold() {
+                self.start_service();
+            }
+            return;
+        }
+        self.beside.found = Some(Found {
+            checked,
+            given,
+            basis: basis.clone(),
+        });
+        let (Looks::Start, Some((why, detail))) = (looks, refused) else {
+            return;
+        };
+        let told = Some((checked.readiness, basis));
+        if self.beside.told != told {
+            self.beside.told = told;
+            let said = gettext(
+                self.locale,
+                "The background service was not started: {why}. {outcome}.",
+            );
+            let why = self::refused(why, detail).say(self.locale);
+            let outcome = self.serving_now().outcome(self.locale, &str::to_owned);
+            self.notice = Some(fill(&said, &[("{why}", &why), ("{outcome}", &outcome)]));
+        }
+    }
+
+    /// What is known of a check, and what can be asked of one.
+    fn check_now(&self) -> Check<'_> {
+        use crate::supervision::State;
+        let waits = &self.beside;
+        let idle = match &self.supervision {
+            Supervision::Embedded | Supervision::Gone => true,
+            Supervision::Attached(status) | Supervision::Beside(Some(status)) => {
+                status.state == State::Paused
+            }
+            Supervision::Beside(None) => false,
+        };
+        let offered = crate::endpoint::AVAILABLE
+            && idle
+            && self.agents_on()
+            && !matches!(
+                self.service_asked,
+                Some(ServiceAct::Start | ServiceAct::Stop)
+            );
+        let silent = match &waits.found {
+            Some(found) => matches!(
+                found.checked.readiness,
+                Readiness::Refused {
+                    detail: Some(Detail::KeyringInteractionNotAllowed),
+                    ..
+                }
+            ),
+            // It waits for the keyring, which gave nothing without asking.
+            None => waits.returning && self.service_asked.is_none(),
+        };
+        Check {
+            under_way: waits.checking.as_ref().map(|(_, looks, _)| *looks),
+            found: waits.found.as_ref(),
+            offered,
+            // Windows does not ask.
+            authorizes: offered && silent && !cfg!(windows),
+        }
+    }
+
+    fn say_service(&mut self, said: Msgid) {
         self.notice = Some(said.say(self.locale).into_owned());
     }
 
@@ -605,6 +907,8 @@ impl App {
                 lowering: std::mem::take(&mut self.beside.lowering),
                 lowers: self.beside.lowers.take(),
                 opening: self.beside.opening,
+                // The system's question may be open still: it is not put twice.
+                checking: self.beside.checking.take(),
                 ..Waits::default()
             };
             self.serve_agents();
@@ -688,6 +992,7 @@ impl App {
             asked,
             own,
             why: self.beside.not_started.as_ref().map(|not| &*not.why),
+            check: self.check_now(),
         }
     }
 
@@ -760,7 +1065,28 @@ impl App {
                 self.read_shared();
                 return;
             }
+            ServiceSaid::Unready(readiness) => {
+                let basis = self.basis();
+                self.beside.told = Some((readiness, basis.clone()));
+                self.beside.found = Some(Found {
+                    checked: Checked {
+                        readiness,
+                        checked_by: CheckedBy::OwnFile,
+                    },
+                    given: None,
+                    basis,
+                });
+                return;
+            }
             ServiceSaid::NotStarted(why) => {
+                // In this window's words where it has them: the command's
+                // send the person to the window that is open.
+                let why = match self.beside.found.as_ref().map(|found| found.checked.readiness) {
+                    Some(Readiness::Refused { why, detail }) => {
+                        refused(why, detail).say(locale).into_owned()
+                    }
+                    _ => why,
+                };
                 // Still asked: who serves instead is said next, and a start
                 // pressed before that would be undone by it.
                 let said = gettext(locale, "The background service did not start: {why}");

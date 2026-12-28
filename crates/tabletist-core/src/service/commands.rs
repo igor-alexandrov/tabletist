@@ -352,10 +352,15 @@ fn untold(error: &std::io::Error) -> Failed {
 
 /// Starts the service in `dir` for a window, or finds it running.
 pub async fn start(dir: &Path) -> Asked {
-    match launch::start(dir).await.map(began) {
+    let started = launch::start(dir).await;
+    let readiness = match &started {
+        Ok(Started::NotReady { readiness, .. }) => *readiness,
+        Ok(_) | Err(_) => None,
+    };
+    match started.map(began) {
         Ok(Ok(_)) => Asked::Done,
-        Ok(Err(failed)) => Asked::Not(failed.message),
-        Err(error) => Asked::Not(untold(&error).message),
+        Ok(Err(failed)) => Asked::Not(failed.message, readiness),
+        Err(error) => Asked::Not(untold(&error).message, None),
     }
 }
 
@@ -363,8 +368,8 @@ pub async fn start(dir: &Path) -> Asked {
 pub async fn stop(dir: &Path, instance: Option<&str>) -> Asked {
     match launch::stop(dir, instance).await.map(ended) {
         Ok(Ok(_)) => Asked::Done,
-        Ok(Err(failed)) => Asked::Not(failed.message),
-        Err(error) => Asked::Not(untold(&error).message),
+        Ok(Err(failed)) => Asked::Not(failed.message, None),
+        Err(error) => Asked::Not(untold(&error).message, None),
     }
 }
 

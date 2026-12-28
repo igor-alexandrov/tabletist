@@ -37,8 +37,9 @@ pub use run::Setup;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     Done,
-    /// Why not, in the words the command says it in.
-    Not(String),
+    /// Why not, in the words the command says it in, and what the service
+    /// that was to start found of the approvals where that is why.
+    Not(String, Option<readiness::Readiness>),
 }
 
 /// Who owns the agents' directory, and serves programs or would.

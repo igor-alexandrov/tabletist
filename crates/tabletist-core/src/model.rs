@@ -5525,6 +5525,8 @@ impl SettingsPane {
                 SettingsRow::Option(OptionId::AgentsNotify),
                 SettingsRow::Service,
                 SettingsRow::ServiceWindow,
+                SettingsRow::ServiceCheck,
+                SettingsRow::ServiceKeyring,
             ],
             // The status over it is no row: its keys are the pane's.
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
@@ -5552,6 +5554,10 @@ pub enum ServiceAct {
     Open,
     /// This window serves programs from now on.
     ServeHere,
+    /// Look whether the service could read what was approved.
+    Check,
+    /// Have the system ask the person for the keyring, and look again.
+    Authorize,
 }
 
 /// A row of the terminal look's Settings screen that the cursor can be on.
@@ -5571,6 +5577,10 @@ pub enum SettingsRow {
     Service,
     /// This window beside it: Enter opens an attached one, or serves here.
     ServiceWindow,
+    /// Whether the service could read what was approved: Enter looks.
+    ServiceCheck,
+    /// The keyring it is kept against: Enter has the system ask for it.
+    ServiceKeyring,
     /// The provider's API key: kept, tested.
     AiKey,
     /// The model asked.
@@ -5584,6 +5594,8 @@ impl SettingsRow {
             Self::Option(option) => Some(option),
             Self::Service
             | Self::ServiceWindow
+            | Self::ServiceCheck
+            | Self::ServiceKeyring
             | Self::AgentsStatus
             | Self::AgentsAccess
             | Self::AgentsTest

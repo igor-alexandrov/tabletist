@@ -15,6 +15,7 @@ use crate::backend::{
 use crate::connections::{AgentAccess, SavedConnections};
 use crate::model::{Action, ServiceAct};
 use crate::paths::AppDirs;
+use crate::service::readiness::{Checked, CheckedBy, Detail, Readiness};
 use crate::settings::{OptionValue, Settings};
 use crate::supervision::{State, Status, Supervision};
 
@@ -807,10 +808,17 @@ fn policies(app: &App) -> Vec<usize> {
     .collect()
 }
 
-/// Presses Start in Settings: this window's server is stopped, and then
-/// the service is asked for.
+/// Presses Start in Settings: where this window serves, once the check found
+/// nothing in the way, its server is stopped, and then the service is asked
+/// for.
 fn hand_over(app: &mut App) {
     app.apply(Action::Service(ServiceAct::Start));
+    if let [Command::Agents(AgentsCommand::Service(ServiceCommand::Check { asked, .. }))] =
+        app.backend.sent[..]
+    {
+        app.backend.sent.clear();
+        found(app, asked, None, Readiness::Verified);
+    }
     let dir = app.dirs.agents_dir();
     assert!(matches!(
         &app.backend.sent[..],
@@ -1067,7 +1075,7 @@ fn no_other_start_comes_before_the_record_is_read() {
 fn a_start_heard_of_late_is_not_taken_for_one_that_listens() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = embedded(dir.path(), &MemoryAnchor::default());
-    app.apply(Action::Service(ServiceAct::Start));
+    hand_over_unheard(&mut app);
     tell(&mut app, AgentsEvent::Started { kept_aside: None });
     tell(&mut app, AgentsEvent::Stopped);
     assert_eq!(app.listener, super::Listener::Stopped);
@@ -1736,4 +1744,426 @@ fn what_is_due_and_waits_for_an_answer_draws_no_frames() {
     answer(&mut app);
     frame(&mut app);
     assert_eq!((record_reads(&app), app.retries_in()), ((0, 1), None));
+}
+
+/// What the check that `asked` found.
+fn found(app: &mut App, asked: u64, given: Option<bool>, readiness: Readiness) {
+    let checked = Checked {
+        readiness,
+        checked_by: CheckedBy::ThisProcess,
+    };
+    let event = AgentsEvent::Readiness {
+        asked,
+        given,
+        checked,
+    };
+    tell(app, event);
+}
+
+/// The checks that were sent: each one's number, and whether the system may
+/// ask the person for it.
+fn checks(app: &App) -> Vec<(u64, bool)> {
+    let sent = app.backend.sent.iter();
+    sent.filter_map(|command| match command {
+        Command::Agents(AgentsCommand::Service(ServiceCommand::Check { asked, asks, .. })) => {
+            Some((*asked, *asks))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+/// Presses `act` and gives the number of the check it asked for.
+fn pressed(app: &mut App, act: ServiceAct) -> u64 {
+    let before = checks(app).len();
+    app.apply(Action::Service(act));
+    let checks = checks(app);
+    assert_eq!(checks.len(), before + 1, "{act:?}");
+    checks[before].0
+}
+
+/// Presses Start, and the check finds nothing in the way.
+fn hand_over_unheard(app: &mut App) {
+    let asked = pressed(app, ServiceAct::Start);
+    found(app, asked, None, Readiness::Verified);
+}
+
+const SILENT: Readiness = refused(Detail::KeyringInteractionNotAllowed);
+
+const fn refused(detail: Detail) -> Readiness {
+    Readiness::Refused {
+        why: crate::supervision::Why::ApprovalsUnverified,
+        detail: Some(detail),
+    }
+}
+
+/// Nothing was stopped or started, and this window serves on.
+#[track_caller]
+fn serves_on(app: &App) {
+    assert_eq!(
+        (app.supervision.clone(), app.service_asked),
+        (Supervision::Embedded, None)
+    );
+    assert_eq!(app.listener, super::Listener::Listening);
+    assert_eq!(asks_for_a_service(app), 0);
+    assert!(starts(app).is_empty());
+    let stops = app.backend.sent.iter();
+    let stops = stops.filter(|sent| matches!(sent, Command::Agents(AgentsCommand::Stop)));
+    assert_eq!(stops.count(), 0);
+}
+
+fn listening() -> (tempfile::TempDir, MemoryAnchor, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let app = embedded(dir.path(), &anchor);
+    (dir, anchor, app)
+}
+
+/// Known not to start: programs lose nothing, and the person reads why once.
+#[test]
+fn a_service_that_could_not_start_stops_nothing() {
+    for detail in [
+        Detail::KeyringInteractionNotAllowed,
+        Detail::KeyringUnavailable,
+        Detail::KeyringNoAnswer,
+        Detail::ApprovalMissing,
+        Detail::ApprovalInvalid,
+        Detail::SwitchNotApproved,
+    ] {
+        let (_dir, _anchor, mut app) = listening();
+        let asked = pressed(&mut app, ServiceAct::Start);
+        serves_on(&app);
+        found(&mut app, asked, None, refused(detail));
+        frame(&mut app);
+        serves_on(&app);
+        let notice = app.notice.take().unwrap();
+        assert!(notice.starts_with("The background service was not started: "));
+        assert!(notice.ends_with("Programs are served while this window is open."));
+        assert!(
+            !notice.to_lowercase().contains("open tabletist"),
+            "{notice}"
+        );
+        // The system asks only where that may help.
+        let authorizes = app.serving_now().check.authorizes;
+        let silent = detail == Detail::KeyringInteractionNotAllowed && !cfg!(windows);
+        assert_eq!(authorizes, silent, "{detail:?}");
+        // The same again is no news; another is.
+        let again = pressed(&mut app, ServiceAct::Start);
+        found(&mut app, again, None, refused(detail));
+        assert_eq!(app.notice, None, "{detail:?}");
+        let other = match detail {
+            Detail::KeyringNoAnswer => Detail::ApprovalMissing,
+            _ => Detail::KeyringNoAnswer,
+        };
+        let asked = pressed(&mut app, ServiceAct::Start);
+        found(&mut app, asked, None, refused(other));
+        assert!(app.notice.is_some());
+        serves_on(&app);
+    }
+}
+
+/// What could not be told holds no start back.
+#[test]
+fn a_check_that_cannot_tell_starts_the_service() {
+    for readiness in [Readiness::Unknown, Readiness::Verified] {
+        let (_dir, _anchor, mut app) = listening();
+        let asked = pressed(&mut app, ServiceAct::Start);
+        found(&mut app, asked, None, readiness);
+        assert_eq!(asks_for_a_service(&app), 1);
+        assert_eq!(app.service_asked, Some(ServiceAct::Start));
+        // Answered twice, it starts one.
+        found(&mut app, asked, None, readiness);
+        assert_eq!(asks_for_a_service(&app), 1);
+    }
+}
+
+/// Pressed as often as one likes, there is one check and one question.
+#[test]
+fn a_press_while_it_is_looked_at_asks_for_nothing_more() {
+    let (_dir, _anchor, mut app) = listening();
+    let asked = pressed(&mut app, ServiceAct::Start);
+    for act in [ServiceAct::Start, ServiceAct::Check, ServiceAct::Authorize] {
+        app.apply(Action::Service(act));
+    }
+    assert_eq!(checks(&app), [(asked, false)]);
+    found(&mut app, asked, None, SILENT);
+    if cfg!(windows) {
+        return;
+    }
+    let asking = pressed(&mut app, ServiceAct::Authorize);
+    for act in [ServiceAct::Start, ServiceAct::Check, ServiceAct::Authorize] {
+        app.apply(Action::Service(act));
+    }
+    assert_eq!(checks(&app), [(asked, false), (asking, true)]);
+    // An answer to the earlier press is none to this one.
+    found(&mut app, asked, None, Readiness::Verified);
+    assert_eq!(
+        app.serving_now().check.under_way,
+        Some(super::Looks::Asking)
+    );
+    serves_on(&app);
+}
+
+/// A look the person only wanted to see gives way to a start.
+#[test]
+fn a_start_is_not_held_up_by_a_look() {
+    let (_dir, _anchor, mut app) = listening();
+    let look = pressed(&mut app, ServiceAct::Check);
+    let start = pressed(&mut app, ServiceAct::Start);
+    found(&mut app, look, None, Readiness::Verified);
+    serves_on(&app);
+    found(&mut app, start, None, Readiness::Verified);
+    assert_eq!(asks_for_a_service(&app), 1);
+}
+
+/// Whatever the person did while it was looked at stands, and the start they
+/// pressed before it is not made on what was so then.
+#[test]
+fn what_changed_during_the_check_ends_the_press() {
+    type Change = (&'static str, fn(&mut App));
+    let changes: [Change; 5] = [
+        ("withdrawn", |app| {
+            let id = app.connections.connections[0].id.clone();
+            app.set_agent_access(&id, AgentAccess::Off);
+        }),
+        // The same is approved as before, and not by the same approval.
+        ("withdrawn and given back", |app| {
+            let id = app.connections.connections[0].id.clone();
+            let before = app.approvals.record.clone();
+            for access in [AgentAccess::Off, AgentAccess::Read] {
+                app.set_agent_access(&id, access);
+                frame(app);
+            }
+            assert!(super::same(&before, &app.approvals.record));
+            assert!(!app.approvals.writing());
+        }),
+        ("given, and on its way", |app| {
+            app.backend.anchor = None;
+            let mut saved = crate::testing::fixture_connection();
+            saved.id = crate::connections::ConnectionId::new();
+            saved.name = "Second".into();
+            let id = saved.id.clone();
+            app.connections.upsert(saved);
+            app.save_connections();
+            app.set_agent_access(&id, AgentAccess::Read);
+        }),
+        ("turned off", |app| {
+            app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+        }),
+        ("failed", |app| {
+            tell(app, AgentsEvent::Failed("no space".into()))
+        }),
+    ];
+    for (what, change) in changes {
+        for readiness in [Readiness::Verified, SILENT] {
+            let (_dir, _anchor, mut app) = listening();
+            let asked = pressed(&mut app, ServiceAct::Start);
+            change(&mut app);
+            app.notice = None;
+            found(&mut app, asked, None, readiness);
+            frame(&mut app);
+            assert_eq!(asks_for_a_service(&app), 0, "{what}");
+            assert_eq!((app.service_asked, &app.notice), (None, &None), "{what}");
+            assert!(app.serving_now().check.found.is_none(), "{what}");
+        }
+    }
+    // What was taken away is off the record this window serves from.
+    let (_dir, anchor, mut app) = listening();
+    let id = app.connections.connections[0].id.clone();
+    let asked = pressed(&mut app, ServiceAct::Start);
+    app.set_agent_access(&id, AgentAccess::Off);
+    found(&mut app, asked, None, Readiness::Verified);
+    frame(&mut app);
+    assert!(!standing::granted(&record(&app, &anchor), &id));
+    assert_eq!(policies(&app).last(), Some(&0));
+}
+
+/// A proposal, or a write the person approved, that came while it was looked
+/// at keeps this window serving.
+#[test]
+fn a_proposal_that_comes_during_the_check_is_not_thrown_away() {
+    use tabletist_access::proposals::{ProposalId, Status as Stands};
+    for stands in [Stands::Pending, Stands::Executing, Stands::Committing] {
+        let (_dir, _anchor, mut app) = listening();
+        let asked = pressed(&mut app, ServiceAct::Start);
+        let now = std::time::SystemTime::now();
+        app.agents.proposals = vec![crate::proposals::review::Card {
+            id: ProposalId::new(),
+            digest: "4f1c0d9e".into(),
+            connection: "conn-shop".into(),
+            connection_name: "Bookshop".into(),
+            environment: None,
+            table: tabletist_db::ObjectRef::new("main", "orders"),
+            operations: Vec::new(),
+            rows: 1,
+            status: stands,
+            outcome: None,
+            rows_written: None,
+            created: now,
+            expires: now + std::time::Duration::from_secs(600),
+            by: None,
+        }];
+        found(&mut app, asked, None, Readiness::Verified);
+        serves_on(&app);
+        assert_eq!(app.agents.proposals.len(), 1, "{stands:?}");
+        let said = app.notice.as_deref().unwrap();
+        assert!(said.starts_with("Answer the proposed changes first"));
+    }
+}
+
+/// Asking starts nothing, whatever came of it: what the quiet look finds
+/// afterwards is what is said.
+#[cfg(not(windows))]
+#[test]
+fn what_the_person_answers_the_system_starts_nothing() {
+    for (given, after, authorizes) in [
+        (true, Readiness::Verified, false),
+        // Allowed once: the service would still be refused.
+        (true, SILENT, true),
+        // Not given, or the question was closed.
+        (false, SILENT, true),
+        (false, refused(Detail::KeyringUnavailable), false),
+        (false, refused(Detail::ApprovalMissing), false),
+    ] {
+        let (_dir, _anchor, mut app) = listening();
+        let asked = pressed(&mut app, ServiceAct::Start);
+        found(&mut app, asked, None, SILENT);
+        app.notice = None;
+        let asked = pressed(&mut app, ServiceAct::Authorize);
+        found(&mut app, asked, Some(given), after);
+        frame(&mut app);
+        serves_on(&app);
+        assert_eq!(app.notice, None);
+        let check = app.serving_now().check;
+        let seen = check.found.unwrap();
+        assert_eq!((seen.checked.readiness, seen.given), (after, Some(given)));
+        assert_eq!(check.authorizes, authorizes, "{given} {after:?}");
+    }
+}
+
+/// What was found holds for as long as what it was found of does.
+#[test]
+fn a_verdict_goes_with_what_it_was_of() {
+    let (_dir, _anchor, mut app) = listening();
+    let look = |app: &mut App| {
+        let asked = pressed(app, ServiceAct::Check);
+        found(app, asked, None, Readiness::Verified);
+        frame(app);
+        assert!(app.serving_now().check.found.is_some());
+    };
+    let gone = |app: &mut App| {
+        frame(app);
+        assert!(app.serving_now().check.found.is_none());
+    };
+    look(&mut app);
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    gone(&mut app);
+    look(&mut app);
+    let id = app.connections.connections[0].id.clone();
+    app.set_agent_access(&id, AgentAccess::Off);
+    gone(&mut app);
+    look(&mut app);
+    app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+    gone(&mut app);
+    // With access off there is nothing to look at.
+    app.apply(Action::Service(ServiceAct::Check));
+    assert!(app.serving_now().check.under_way.is_none());
+}
+
+/// Refused all the same: #529's return is as it is, and says why in this
+/// window's words, with the button where it may help.
+#[test]
+fn a_service_refused_after_the_check_returns_with_its_reason() {
+    let (_dir, _anchor, mut app) = listening();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    tell(
+        &mut app,
+        AgentsEvent::ServiceSaid(ServiceSaid::Unready(SILENT)),
+    );
+    returns(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    let said = app.notice.clone().unwrap();
+    assert!(said.contains("without prompting"), "{said}");
+    assert!(
+        !said.contains("15 seconds") && !said.contains("Settings"),
+        "{said}"
+    );
+    assert_eq!(app.serving_now().check.authorizes, !cfg!(windows));
+    tell(&mut app, AgentsEvent::Started { kept_aside: None });
+    frame(&mut app);
+    // Pressed again, the check finds the same: nothing is stopped, and
+    // nothing said anew.
+    app.backend.sent.clear();
+    app.notice = None;
+    let asked = pressed(&mut app, ServiceAct::Start);
+    found(&mut app, asked, None, SILENT);
+    serves_on(&app);
+    assert_eq!(app.notice, None);
+}
+
+/// A window that waits for the keyring has the button too, and reads again
+/// at once after it. A question that is open is not put twice.
+#[cfg(not(windows))]
+#[test]
+fn a_window_that_waits_for_the_keyring_can_have_it_asked_for() {
+    let (_dir, anchor, mut app) = listening();
+    hand_over(&mut app);
+    anchor
+        .refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    app.backend.sent.clear();
+    not_started(&mut app);
+    frame(&mut app);
+    assert_eq!(app.serving_now().own, Own::Waiting);
+    assert!(app.serving_now().check.authorizes);
+    let asked = pressed(&mut app, ServiceAct::Authorize);
+    app.apply(Action::Service(ServiceAct::Authorize));
+    assert_eq!(checks(&app).len(), 1);
+    assert!(starts(&app).is_empty());
+    anchor
+        .refuses
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    found(&mut app, asked, Some(true), Readiness::Verified);
+    frame(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    assert_eq!(asks_for_a_service(&app), 0);
+}
+
+/// A keyring that cannot be asked about leaves something to press all the
+/// same, and one line that says what became of the service.
+#[test]
+fn a_window_that_waits_always_has_something_to_press() {
+    for detail in [Detail::KeyringUnavailable, Detail::KeyringNoAnswer] {
+        let (_dir, anchor, mut app) = listening();
+        hand_over(&mut app);
+        anchor
+            .refuses
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.backend.sent.clear();
+        tell(
+            &mut app,
+            AgentsEvent::ServiceSaid(ServiceSaid::Unready(refused(detail))),
+        );
+        not_started(&mut app);
+        frame(&mut app);
+        assert_eq!(app.serving_now().own, Own::Waiting);
+        let check = app.serving_now().check;
+        assert!(check.offered && !check.authorizes, "{detail:?}");
+        let said = app.notice.clone().unwrap();
+        assert_eq!(said.matches("did not start").count(), 1, "{said}");
+        let asked = pressed(&mut app, ServiceAct::Check);
+        found(&mut app, asked, None, refused(detail));
+        frame(&mut app);
+        assert_eq!(app.serving_now().own, Own::Waiting);
+        assert_eq!(app.notice.as_ref(), Some(&said));
+        // It answers again: looked at now, and not at the next try.
+        anchor
+            .refuses
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let asked = pressed(&mut app, ServiceAct::Check);
+        found(&mut app, asked, None, Readiness::Verified);
+        frame(&mut app);
+        assert_eq!(starts(&app).len(), 1, "{detail:?}");
+    }
 }

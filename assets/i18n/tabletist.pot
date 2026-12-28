@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-27 23:27-0500\n"
+"POT-Creation-Date: 2026-12-28 10:17-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3272,8 +3272,7 @@ msgstr ""
 msgid "Nothing serves programs now"
 msgstr ""
 
-#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
-#: src/ui/settings/cli_test.rs
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr ""
 
@@ -3290,9 +3289,12 @@ msgid "What you approved is being checked before programs are served"
 msgstr ""
 
 #: src/app/beside.rs
+msgid "Nothing serves programs until Keychain answers. Tabletist keeps trying"
+msgstr ""
+
+#: src/app/beside.rs
 msgid ""
-"Nothing serves programs until the keyring answers. Unlock it, or close and "
-"open Tabletist, which can ask you for access to it"
+"Nothing serves programs until the keyring answers. Tabletist keeps trying"
 msgstr ""
 
 #: src/app/beside.rs
@@ -3313,7 +3315,87 @@ msgid "The background service did not start: {why}. {outcome}"
 msgstr ""
 
 #: src/app/beside.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "The settings or the connections could not be read"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "The service cannot listen, or cannot write the log of calls"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The service needs permission to read your approvals from Keychain without "
+"prompting. Keychain may also be locked"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The service could not read your approvals from the keyring without "
+"prompting. The keyring may be locked"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"Keychain could not be read. Make sure it is available and unlocked, then "
+"check again"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The keyring could not be read. Make sure it is running and unlocked, then "
+"check again"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"Keychain did not answer in time. Make sure it is unlocked, then check again"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"The keyring did not answer in time. Make sure it is running and unlocked, "
+"then check again"
+msgstr ""
+
+#: src/app/beside.rs
+msgid ""
+"No saved approval of programmatic access was found. Review programmatic "
+"access"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "Your saved approvals could not be verified. Review programmatic access"
+msgstr ""
+
+#: src/app/beside.rs
+msgid "Programmatic access is on but not approved. Review programmatic access"
+msgstr ""
+
+#: src/app/beside.rs
 msgid "Answer the proposed changes first: they end with this window's serving."
+msgstr ""
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not started: {why}. {outcome}."
 msgstr ""
 
 #: src/app/beside.rs
@@ -6291,11 +6373,11 @@ msgstr ""
 msgid "opens"
 msgstr ""
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keychain"
 msgstr ""
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keyring"
 msgstr ""
 
@@ -13052,11 +13134,11 @@ msgid "The background service is starting"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid "Stopping"
+msgid "Calls under way are ending"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid "Calls under way are ending"
+msgid "Stopping"
 msgstr ""
 
 #: src/ui/settings/background.rs
@@ -13077,6 +13159,80 @@ msgstr ""
 
 #: src/ui/settings/background.rs
 msgid "Stopped"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Checking"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"Checking that the service can read your approvals. This window keeps serving "
+"programs meanwhile"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Checking whether the service can read your approvals"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Waiting for your answer"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "macOS may be asking you for access to Keychain"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Your system may be asking you to unlock the keyring"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Not checked"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Check whether the service can read your approvals without prompting"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Readable now"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"The service can read your approvals now. That can change before it starts"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Not known"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Could not tell whether the service can read your approvals"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Needs attention"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"Only this window was checked. The background service may have different "
+"permissions"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Access was not given. Nothing changed"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid ""
+"The service still needs permission to read your approvals without prompting"
+msgstr ""
+
+#: src/ui/settings/background.rs
+msgid "Choosing Always Allow when macOS asks may help"
 msgstr ""
 
 #: src/ui/settings/background.rs
@@ -13103,30 +13259,16 @@ msgstr ""
 msgid "Serve from this window"
 msgstr ""
 
-#: src/ui/settings/background.rs
-msgid ""
-"Your administrator's policy turns programmatic access off, or could not be "
-"read"
+#: src/ui/settings/background.rs src/ui/settings/updates.rs
+msgid "Check now"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid ""
-"What programs may do could not be verified against the keyring. Unlock it, "
-"and review programmatic access"
+msgid "Authorize Keychain access…"
 msgstr ""
 
 #: src/ui/settings/background.rs
-msgid "The settings or the connections could not be read"
-msgstr ""
-
-#: src/ui/settings/background.rs
-msgid ""
-"Something was taken away and could not be saved. It is off, and is tried "
-"again"
-msgstr ""
-
-#: src/ui/settings/background.rs
-msgid "The service cannot listen, or cannot write the log of calls"
+msgid "Unlock keyring…"
 msgstr ""
 
 #: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
@@ -14459,6 +14601,10 @@ msgid "This window"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "Service check"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "MCP (deprecated)"
 msgstr ""
 
@@ -14746,6 +14892,26 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "Serve from this window or attach one"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "check"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Check whether the service can read your approvals"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "ask for access"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Authorize Keychain access"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Unlock the keyring"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15063,10 +15229,6 @@ msgstr ""
 
 #: src/ui/settings/updates.rs
 msgid "Release notes on GitHub"
-msgstr ""
-
-#: src/ui/settings/updates.rs
-msgid "Check now"
 msgstr ""
 
 #: src/ui/settings/updates.rs

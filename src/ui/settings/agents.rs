@@ -73,6 +73,9 @@ pub(super) struct Server {
     pub(super) connected: usize,
     /// Who serves programs, and what can be done about it.
     pub(super) background: Said,
+    /// Whether the service could read what was approved, where that says
+    /// anything.
+    pub(super) check: Option<Said>,
     /// Whether that is not this window, and whether this one is attached.
     pub(super) by_service: bool,
     pub(super) attached: bool,
@@ -105,6 +108,10 @@ pub(super) fn content(
             status(ui, server, skin, actions);
             heading(ui, msgid("Background service"), skin);
             service(ui, &server.background, skin, actions);
+            if let Some(check) = &server.check {
+                ui.add_space(8.0);
+                service(ui, check, skin, actions);
+            }
             heading(ui, msgid("Command line"), skin);
             let example = server.example.as_ref();
             let example = (
@@ -312,8 +319,8 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
     }
 }
 
-/// The background service: how it is and what that means, with what can be
-/// done about it at the right.
+/// The background service, or whether it could read what was approved: how it
+/// is and what that means, with what can be done about it at the right.
 fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin {
         look,

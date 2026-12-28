@@ -65,7 +65,7 @@ mod startup_tests;
 mod updates;
 
 pub use assistant::{Assistant, Phase as AssistantPhase};
-pub(crate) use beside::{Now, Own};
+pub(crate) use beside::{Looks, Now, Own, keyring, paused, refused};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
 pub use menu::ItemState;
@@ -6178,6 +6178,11 @@ impl App {
                 } => self.snapshot_told(sessions, proposals, calls),
                 AgentsEvent::LinkOver => self.link_over(),
                 AgentsEvent::Service(now) => self.supervised(now),
+                AgentsEvent::Readiness {
+                    asked,
+                    given,
+                    checked,
+                } => self.readiness_found(asked, given, checked),
                 AgentsEvent::ServiceSaid(said) => self.service_said(said),
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::InvestigationsRead { asked, groups } => {

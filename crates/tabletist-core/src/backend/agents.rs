@@ -556,6 +556,14 @@ pub enum AgentsEvent {
     /// Another window tells the person of this, and keeps it in the
     /// history: it is shown here and no more.
     Quiet(Box<AgentsEvent>),
+    /// What the check that `asked` found, and where the person had the
+    /// system ask them first, whether the keyring was read then.
+    #[cfg(any(unix, windows))]
+    Readiness {
+        asked: u64,
+        given: Option<bool>,
+        checked: crate::service::readiness::Checked,
+    },
     /// The person is told of this once.
     #[cfg(any(unix, windows))]
     ServiceSaid(beside::ServiceSaid),
@@ -705,6 +713,12 @@ impl Agents {
 
     /// Handles `command`, once [`Agents::before`] is done.
     pub fn handle(&mut self, command: AgentsCommand, outbox: &impl Tell) {
+        #[cfg(any(unix, windows))]
+        if let AgentsCommand::Service(beside::ServiceCommand::Check { dirs, asks, asked }) = command
+        {
+            beside::check((dirs, self.keyring.clone()), asks, asked, outbox);
+            return;
+        }
         #[cfg(any(unix, windows))]
         let Some(command) = self.beside.handle(command, outbox) else {
             return;

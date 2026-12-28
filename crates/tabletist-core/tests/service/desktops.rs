@@ -581,12 +581,60 @@ fn a_window_serves_on_where_the_service_it_started_is_refused() {
         asked: Default::default(),
     };
     window.has(json!({ "do": "start_service" }));
+    window.until("told what it found", |line| {
+        line["said"].as_str().is_some_and(|said| {
+            said.starts_with("Unready") && said.contains("KeyringInteractionNotAllowed")
+        })
+    });
     window.until("told why not", |line| {
         line["said"]
             .as_str()
             .is_some_and(|said| said.starts_with("NotStarted"))
     });
     window.until("serving again", |line| line["service"] == "embedded");
+    assert_eq!(place.status()["state"], "stopped");
+    window.has(json!({ "do": "quit" }));
+    child.wait().unwrap();
+}
+
+/// What a window looks at before it gives its serving up: quietly, or with
+/// the system's question, which is put once. No service is started by it.
+#[test]
+fn a_window_looks_whether_a_service_could_start() {
+    let place = Place::new();
+    let mut child = place.command(&["open"]).spawn().unwrap();
+    let window = Desktop {
+        place: &place,
+        id: child.id(),
+        asked: Default::default(),
+    };
+    let looks = |asked: u64, asks: bool, answer: Option<&str>| {
+        if let Some(answer) = answer {
+            place.write(&place.root().join("keyring.asks"), answer);
+        }
+        let prompts = place.prompts();
+        window.has(json!({ "do": "look", "asked": asked, "asks": asks }));
+        let line = window.until("told what it found", |line| line["looked"] == asked);
+        let found = line["found"].clone();
+        (line["given"].clone(), found, place.prompts() - prompts)
+    };
+    let refused = "keyring_interaction_not_allowed";
+    let (given, found, prompts) = looks(1, false, None);
+    assert_eq!((given, prompts), (Json::Null, 0));
+    assert_eq!(found["verdict"], "verified");
+    let (given, found, prompts) = looks(2, false, Some("once"));
+    assert_eq!((given, prompts), (Json::Null, 0));
+    assert_eq!(found["detail"], refused);
+    // Let once, closed, and let always.
+    for (asked, answer, given, detail) in [
+        (3, "once", true, json!(refused)),
+        (4, "no", false, json!(refused)),
+        (5, "always", true, Json::Null),
+    ] {
+        let (gave, found, prompts) = looks(asked, true, Some(answer));
+        assert_eq!((gave, prompts), (json!(given), 1), "{answer}");
+        assert_eq!(found["detail"], detail, "{answer}");
+    }
     assert_eq!(place.status()["state"], "stopped");
     window.has(json!({ "do": "quit" }));
     child.wait().unwrap();

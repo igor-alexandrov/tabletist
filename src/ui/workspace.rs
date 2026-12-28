@@ -422,11 +422,12 @@ fn beside(app: &App) -> Option<super::settings::background::Said> {
         Supervision::Attached(status) if status.state == State::Serving => return None,
         Supervision::Attached(_) | Supervision::Beside(_) | Supervision::Gone => {}
     }
-    Some(super::settings::background::said(
-        now,
-        app.locale,
-        &str::to_owned,
-    ))
+    let asks = now.check.authorizes && now.check.under_way.is_none();
+    let mut said = super::settings::background::said(now, app.locale, &str::to_owned);
+    if asks {
+        said.acts.push(crate::model::ServiceAct::Authorize);
+    }
+    Some(said)
 }
 
 /// The strip of tabs, handed its workspace and the keymap.

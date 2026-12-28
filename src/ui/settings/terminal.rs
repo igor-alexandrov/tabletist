@@ -7,10 +7,11 @@
 use egui::emath::GuiRounding as _;
 use egui::{CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
+use crate::app::keyring;
 use crate::app::{PinState, Work};
 use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Bind, Command, Keymap, Layout};
-use crate::model::{Action, CliTest, SettingsDialog, SettingsPane, SettingsRow};
+use crate::model::{Action, CliTest, ServiceAct, SettingsDialog, SettingsPane, SettingsRow};
 use crate::settings::{Idle, OptionId, OptionValue, Settings, SettingsFile};
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -936,13 +937,7 @@ fn agent_rows(
             }
             4 => {
                 let said = &server.background;
-                let color = match said.tone {
-                    Tone::Quiet => skin.palette.dim,
-                    Tone::Good => skin.palette.success,
-                    Tone::Warning => skin.palette.warning,
-                };
-                let state = look.label(&skin.say(said.state));
-                let value = Text::one(look, TextRole::OBody, &format!("● {state}"), color);
+                let value = status_mark(said.state, said.tone, skin);
                 let hint = service_hint(ui, said.act(false), skin);
                 (msgid("Background service"), value, hint)
             }
@@ -962,6 +957,28 @@ fn agent_rows(
                 let hint = service_hint(ui, server.background.act(true), skin);
                 (msgid("This window"), value, hint)
             }
+            6 | 7 => {
+                let check = server.check.as_ref();
+                let has = |act| check.and_then(|said| said.has(act));
+                let (name, act, state) = match which {
+                    6 => (
+                        msgid("Service check"),
+                        has(ServiceAct::Check),
+                        check.map(|said| (said.state, said.tone)),
+                    ),
+                    // Only where it may help, so the row says no state.
+                    _ => (
+                        keyring(msgid("Keychain"), msgid("Keyring")),
+                        has(ServiceAct::Authorize),
+                        None,
+                    ),
+                };
+                let value = match state {
+                    Some((state, tone)) => status_mark(state, tone, skin),
+                    None => Text::one(look, role, "–", skin.palette.dim),
+                };
+                (name, value, service_hint(ui, act, skin))
+            }
             _ => {
                 let (value, hint) = legacy_text(ui, skin);
                 (msgid("MCP (deprecated)"), value, hint)
@@ -971,7 +988,7 @@ fn agent_rows(
     // Their labels and values with the options': all of the pane's columns
     // line up.
     let mut widest = widths(ui, &OptionId::AGENTS, settings, skin);
-    for which in 0..6 {
+    for which in 0..8 {
         let (name, value, hint) = text_of(ui, which);
         let label = role.width(ui.ctx(), look.faces, &format!("▌{}", skin.say(name)));
         widest.0 = widest.0.max(label);
@@ -1068,23 +1085,42 @@ fn agent_rows(
     heading(ui, msgid("Background service"), 12.0, skin);
     text(ui, 8, 4, actions);
     text(ui, 9, 5, actions);
-    let detail = Text::one(look, role, &server.background.detail, skin.palette.dim)
-        .wrap(room)
-        .layout(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), detail.height()),
-        egui::Sense::hover(),
-    );
-    detail.paint(ui.painter(), pos2(rect.left() + ROW_SIDE, rect.top()));
-    widgets::announce_polite(ui, rect, detail.galley.text());
+    let detail = |ui: &mut Ui, words: &str| {
+        let detail = Text::one(look, role, words, skin.palette.dim)
+            .wrap(room)
+            .layout(ui.ctx());
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), detail.height()),
+            egui::Sense::hover(),
+        );
+        detail.paint(ui.painter(), pos2(rect.left() + ROW_SIDE, rect.top()));
+        widgets::announce_polite(ui, rect, detail.galley.text());
+    };
+    detail(ui, &server.background.detail);
+    text(ui, 10, 6, actions);
+    text(ui, 11, 7, actions);
+    if let Some(check) = &server.check {
+        detail(ui, &check.detail);
+    }
 
     ui.add_space(14.0);
     note(ui, skin);
 }
 
+/// A state of the service, after its mark.
+fn status_mark(state: crate::i18n::Msgid, tone: Tone, skin: &Skin) -> Text {
+    let color = match tone {
+        Tone::Quiet => skin.palette.dim,
+        Tone::Good => skin.palette.success,
+        Tone::Warning => skin.palette.warning,
+    };
+    let state = skin.look.label(&skin.say(state));
+    Text::one(skin.look, TextRole::OBody, &format!("● {state}"), color)
+}
+
 /// The hint of a row of the service: the key and what it does, or nothing
 /// where nothing can be done.
-fn service_hint(ui: &Ui, act: Option<crate::model::ServiceAct>, skin: &Skin) -> Text {
+fn service_hint(ui: &Ui, act: Option<ServiceAct>, skin: &Skin) -> Text {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let Some(act) = act else {
@@ -2274,6 +2310,17 @@ fn footer(
                 SettingsRow::ServiceWindow => (
                     msgid("serve or attach"),
                     msgid("Serve from this window or attach one"),
+                ),
+                SettingsRow::ServiceCheck => (
+                    msgid("check"),
+                    msgid("Check whether the service can read your approvals"),
+                ),
+                SettingsRow::ServiceKeyring => (
+                    msgid("ask for access"),
+                    keyring(
+                        msgid("Authorize Keychain access"),
+                        msgid("Unlock the keyring"),
+                    ),
                 ),
                 _ => (msgid("show agents tab"), msgid("Show Agents tab")),
             };

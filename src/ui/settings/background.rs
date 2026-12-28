@@ -2,9 +2,10 @@
 //! both looks: how the background service is, whether this window follows
 //! it, and what the person can do about either.
 
-use crate::app::{Now, Own};
+use crate::app::{Looks, Now, Own, keyring, paused, refused};
 use crate::i18n::{Locale, Msgid, msgid};
 use crate::model::ServiceAct;
+use crate::service::readiness::{CheckedBy, Detail, Readiness};
 use crate::supervision::{State, Status, Supervision, Why};
 
 /// What is said, and what can be pressed.
@@ -33,38 +34,63 @@ impl Said {
         self.acts.iter().copied().find(|act| match act {
             ServiceAct::Start | ServiceAct::Stop => !window,
             ServiceAct::Open | ServiceAct::ServeHere => window,
+            ServiceAct::Check | ServiceAct::Authorize => false,
         })
+    }
+
+    /// `act`, where it can be pressed.
+    pub fn has(&self, act: ServiceAct) -> Option<ServiceAct> {
+        self.acts.contains(&act).then_some(act)
     }
 }
 
 /// `label` writes the app's words as the look does, and no reason.
 pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Said {
+    let under_way = |state, detail: Msgid| Said {
+        state,
+        detail: label(&detail.say(locale)),
+        tone: Tone::Quiet,
+        acts: Vec::new(),
+    };
+    match now.asked {
+        // Not once it did not start, and this window is to serve again.
+        Some(ServiceAct::Start) if now.own != Own::Checking => {
+            return under_way(
+                msgid("Starting"),
+                msgid("The background service is starting"),
+            );
+        }
+        Some(ServiceAct::Stop) => {
+            return under_way(msgid("Stopping"), msgid("Calls under way are ending"));
+        }
+        Some(_) | None => {}
+    }
+    let mut said = supervised(now, locale, label);
+    // Pressed already, or it waits for what the person answers the system.
+    if matches!(now.check.under_way, Some(Looks::Start | Looks::Asking)) {
+        said.acts.retain(|act| *act != ServiceAct::Start);
+    }
+    said
+}
+
+/// [`said`], over what [`check`] says: why the service did not start is not
+/// said twice.
+pub(super) fn over_check(mut now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Said {
+    let found = now.check.found.map(|found| found.checked.readiness);
+    if matches!(found, Some(Readiness::Refused { .. })) && now.check.under_way.is_none() {
+        now.why = None;
+    }
+    said(now, locale, label)
+}
+
+/// [`said`], with nothing asked of the service.
+fn supervised(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Said {
     let of = |state, detail: Msgid, tone, acts: &[ServiceAct]| Said {
         state,
         detail: label(&detail.say(locale)),
         tone,
         acts: acts.to_vec(),
     };
-    match now.asked {
-        // Not once it did not start, and this window is to serve again.
-        Some(ServiceAct::Start) if now.own != Own::Checking => {
-            return of(
-                msgid("Starting"),
-                msgid("The background service is starting"),
-                Tone::Quiet,
-                &[],
-            );
-        }
-        Some(ServiceAct::Stop) => {
-            return of(
-                msgid("Stopping"),
-                msgid("Calls under way are ending"),
-                Tone::Quiet,
-                &[],
-            );
-        }
-        Some(ServiceAct::Start | ServiceAct::Open | ServiceAct::ServeHere) | None => {}
-    }
     match now.supervision {
         Supervision::Embedded => {
             // It needs what this window needs: access allowed and approved.
@@ -123,6 +149,114 @@ pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String)
     }
 }
 
+/// Whether the service could read what was approved, and what can be done
+/// about it. `None` where there is nothing to say of it: access is off, or a
+/// service serves, which reads it itself.
+pub(crate) fn check(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Option<Said> {
+    let check = now.check;
+    let (state, words, tone) = match (check.under_way, check.found) {
+        (Some(Looks::Start), _) => (
+            msgid("Checking"),
+            vec![msgid(
+                "Checking that the service can read your approvals. This window keeps serving programs meanwhile",
+            )],
+            Tone::Quiet,
+        ),
+        (Some(Looks::Only), _) => (
+            msgid("Checking"),
+            vec![msgid(
+                "Checking whether the service can read your approvals",
+            )],
+            Tone::Quiet,
+        ),
+        (Some(Looks::Asking), _) => (
+            msgid("Waiting for your answer"),
+            vec![keyring(
+                msgid("macOS may be asking you for access to Keychain"),
+                msgid("Your system may be asking you to unlock the keyring"),
+            )],
+            Tone::Quiet,
+        ),
+        _ if !check.offered => return None,
+        (None, None) => (
+            msgid("Not checked"),
+            vec![msgid(
+                "Check whether the service can read your approvals without prompting",
+            )],
+            Tone::Quiet,
+        ),
+        (None, Some(found)) => {
+            let (state, mut words, tone) = match (found.checked.readiness, found.given) {
+                (Readiness::Verified, _) => (
+                    msgid("Readable now"),
+                    vec![msgid(
+                        "The service can read your approvals now. That can change before it starts",
+                    )],
+                    Tone::Good,
+                ),
+                (Readiness::Unknown, _) => (
+                    msgid("Not known"),
+                    vec![msgid(
+                        "Could not tell whether the service can read your approvals",
+                    )],
+                    Tone::Warning,
+                ),
+                (
+                    Readiness::Refused {
+                        detail: Some(Detail::KeyringInteractionNotAllowed),
+                        ..
+                    },
+                    Some(given),
+                ) => (msgid("Needs attention"), after_asking(given), Tone::Warning),
+                (Readiness::Refused { why, detail }, _) => (
+                    msgid("Needs attention"),
+                    vec![refused(why, detail)],
+                    Tone::Warning,
+                ),
+            };
+            if cfg!(target_os = "macos") && found.checked.checked_by == CheckedBy::ThisProcess {
+                words.push(msgid("Only this window was checked. The background service may have different permissions"));
+            }
+            (state, words, tone)
+        }
+    };
+    let words: Vec<_> = words.iter().map(|words| words.say(locale)).collect();
+    let mut acts = Vec::new();
+    // One that is under way is answered first; the system's question is
+    // asked once.
+    if check.under_way.is_none() {
+        if check.authorizes {
+            acts.push(ServiceAct::Authorize);
+        }
+        if check.offered {
+            acts.push(ServiceAct::Check);
+        }
+    }
+    Some(Said {
+        state,
+        detail: label(&words.join(". ")),
+        tone,
+        acts,
+    })
+}
+
+/// The keyring gives nothing without asking still, after the person had the
+/// system ask them. `given`: whether it was read then.
+fn after_asking(given: bool) -> Vec<Msgid> {
+    match given {
+        false => vec![msgid("Access was not given. Nothing changed")],
+        true => {
+            let mut words = vec![msgid(
+                "The service still needs permission to read your approvals without prompting",
+            )];
+            if cfg!(target_os = "macos") {
+                words.push(msgid("Choosing Always Allow when macOS asks may help"));
+            }
+            words
+        }
+    }
+}
+
 fn state(status: &Status) -> Msgid {
     match status.state {
         State::Serving => msgid("Running"),
@@ -156,24 +290,8 @@ pub(crate) fn label(act: ServiceAct) -> Msgid {
         ServiceAct::Stop => msgid("Stop service"),
         ServiceAct::Open => msgid("Open attached window"),
         ServiceAct::ServeHere => msgid("Serve from this window"),
-    }
-}
-
-/// Why nothing is served, in the window's words: the command says the same
-/// in its own ([`Why::said`]).
-fn paused(why: Why) -> Msgid {
-    match why {
-        Why::AccessOff => msgid("Programmatic access is off"),
-        Why::ForbiddenByPolicy => {
-            msgid("Your administrator's policy turns programmatic access off, or could not be read")
-        }
-        Why::ApprovalsUnverified => msgid(
-            "What programs may do could not be verified against the keyring. Unlock it, and review programmatic access",
-        ),
-        Why::FilesUnreadable => msgid("The settings or the connections could not be read"),
-        Why::WithdrawalUnsaved => {
-            msgid("Something was taken away and could not be saved. It is off, and is tried again")
-        }
-        Why::Unavailable => msgid("The service cannot listen, or cannot write the log of calls"),
+        ServiceAct::Check => msgid("Check now"),
+        ServiceAct::Authorize if cfg!(target_os = "macos") => msgid("Authorize Keychain access…"),
+        ServiceAct::Authorize => msgid("Unlock keyring…"),
     }
 }
