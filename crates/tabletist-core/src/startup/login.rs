@@ -116,7 +116,7 @@ impl Login {
     }
 }
 
-/// `login`'s entry as it is now, within [`INSPECT`], made and asked on a
+/// `login`'s entry as it is now, within four seconds, made and asked on a
 /// thread of its own. One that never answers keeps the thread, and whoever
 /// asks goes on. Changes nothing.
 pub async fn inspected(login: impl FnOnce() -> Login + Send + 'static) -> Seen {

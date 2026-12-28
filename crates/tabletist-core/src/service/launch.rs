@@ -378,8 +378,8 @@ pub enum Restarted {
 }
 
 /// Ends the service in `dir` where nothing is under way in it, and starts
-/// another as [`start`] does, from this process's session and program. It is
-/// never told to stop in any other way. `meant` as for [`stop`].
+/// another as `start` does, from this process's session and program. It is
+/// never told to stop in any other way. `meant` as for `stop`.
 pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restarted> {
     let (run, left) = match stop_idle(dir, meant).await? {
         Ok(stopped) => stopped,
