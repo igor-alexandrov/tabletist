@@ -2,8 +2,8 @@
   <!-- Tabletist: a table in a rounded square. Sources for every icon size. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3b82f6"/>
-      <stop offset="1" stop-color="#1d4ed8"/>
+      <stop offset="0" stop-color="#53bdff"/>
+      <stop offset="1" stop-color="#182eb7"/>
     </linearGradient>
     <clipPath id="table">
       <rect x="208" y="248" width="608" height="528" rx="72"/>
