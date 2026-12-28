@@ -42,6 +42,21 @@ fn main() -> ExitCode {
                 None => ExitCode::FAILURE,
             };
         }
+        // What a window asks of the check, with the person there or not.
+        if word == "check" || word == "authorize" {
+            use tabletist_core::service::readiness::{authorize, check};
+            let keyring = Keyring::start(store::FileStore::new(&root));
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            let said = runtime.block_on(async {
+                match word == "check" {
+                    true => serde_json::to_string(&check(&dirs, &keyring).await),
+                    false => serde_json::to_string(&authorize(&dirs, &keyring).await),
+                }
+            });
+            println!("{}", said.expect("an answer is JSON"));
+            runtime.shutdown_background();
+            return ExitCode::SUCCESS;
+        }
         if word == "open" {
             return match tabletist_core::service::opening(endpoint, true) {
                 Opening::There => ExitCode::SUCCESS,

@@ -510,8 +510,8 @@ A quiet snapshot, by one function. It says who made it:
   before and after, as `Reader` does, and all is read again where one changed
   or the record does not match its anchor. After three times a change is
   `unknown`, and a record that does not match is refused.
-- An interrupted write whose record did land is `unknown`: a service serves it
-  only once it could finish the anchor quietly, and the check does not try.
+- An interrupted write whose record did land is `unknown`: a service would try
+  to finish its anchor, and the check cannot say whether it could.
   What the files take away is taken off in memory.
 - The keyring has the service's own 2 seconds, and the process 6. After that
   it is ended, by the handle held.

@@ -19,6 +19,7 @@ mod lifecycle;
 mod processes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod proposals;
+mod readiness;
 mod reads;
 mod redis;
 mod refusals;

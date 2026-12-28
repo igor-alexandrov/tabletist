@@ -26,6 +26,7 @@ mod commands;
 mod desktops;
 mod launch;
 mod policy;
+pub mod readiness;
 mod run;
 
 pub use commands::{main, start, stop};

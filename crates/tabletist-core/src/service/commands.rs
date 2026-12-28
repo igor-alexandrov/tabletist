@@ -30,6 +30,17 @@ pub(super) const OWNED: &str = "owned";
 pub fn main(sub: Sub, setup: impl FnOnce() -> Setup) -> ExitCode {
     let format = tabletist_cli::dispatch::format_of(&sub);
     match sub {
+        // Before a folder is made or a terminal left: it changes nothing.
+        Sub::Serve { check: true, .. } => {
+            let Setup { dirs, keyring, .. } = setup();
+            match on_runtime(format, super::readiness::snapshot(&dirs, &keyring)) {
+                Ok(readiness) => {
+                    put(&json!(readiness).to_string());
+                    ExitCode::SUCCESS
+                }
+                Err(code) => code,
+            }
+        }
         Sub::Serve {
             detached,
             endpoint,

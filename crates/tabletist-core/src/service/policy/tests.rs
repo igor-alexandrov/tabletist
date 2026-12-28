@@ -120,7 +120,7 @@ impl Kept {
 
     /// The person's own Tabletist reads the record, and approves over what
     /// it read.
-    fn window<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
+    pub fn window<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
         let mut anchor = KeyringAnchor {
             keyring: self.keyring.clone(),
             asking: Asking::Person,
@@ -133,13 +133,13 @@ impl Kept {
         work(&mut anchor, &mut file)
     }
 
-    fn window_reads(&self) -> Loaded {
+    pub fn window_reads(&self) -> Loaded {
         self.window(|anchor, file| store::load(anchor, file))
     }
 
     /// The person approves the switch and the connection's reads, over
     /// `loaded`.
-    fn window_approves(&self, loaded: &Loaded) -> Approved {
+    pub fn window_approves(&self, loaded: &Loaded) -> Approved {
         let edits = asked_of(&self.saved);
         self.window(|anchor, file| {
             store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 2)

@@ -238,7 +238,36 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
         Ok(text) => text,
         Err(_) => return unverified(Why::NoKeyring, None, None),
     };
-    let denied = match file.read_denied() {
+    let (denied, bytes) = (file.read_denied(), file.read());
+    judged(text, denied, bytes, &mut |finished| {
+        anchor.write(finished).is_ok()
+    })
+}
+
+/// [`load`] over what was read already, by a reader that writes nothing and
+/// has no lock: it is of one moment only where nothing changed meanwhile. A
+/// write left under way stays so, and [`Loaded::seen`] is `None` then.
+pub(crate) fn peek(
+    anchor: Result<Option<String>, SecretError>,
+    denied: std::io::Result<Option<Vec<u8>>>,
+    bytes: std::io::Result<Option<Vec<u8>>>,
+) -> Loaded {
+    match anchor {
+        Ok(text) => judged(text, denied, bytes, &mut |_| false),
+        Err(_) => unverified(Why::NoKeyring, None, None),
+    }
+}
+
+/// What the anchor's `text`, the denials and the record's `bytes` come to.
+/// `finish` writes the anchor of a write that reached the file, and says
+/// whether it did.
+fn judged(
+    text: Option<String>,
+    denied: std::io::Result<Option<Vec<u8>>>,
+    bytes: std::io::Result<Option<Vec<u8>>>,
+    finish: &mut dyn FnMut(&str) -> bool,
+) -> Loaded {
+    let denied = match denied {
         Ok(denied) => denied,
         Err(error) => {
             // What was taken away cannot be said: nothing is approved.
@@ -250,7 +279,7 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
         anchor: text.clone(),
         denied: denied.clone(),
     };
-    let bytes = match file.read() {
+    let bytes = match bytes {
         Ok(bytes) => bytes,
         Err(error) => {
             log::warn!("could not read the approvals: {error}");
@@ -285,7 +314,7 @@ fn load_locked(anchor: &mut dyn AnchorStore, file: &mut dyn RecordFile) -> Loade
             .write();
             // Unfinished, the next start finds the same and finishes it;
             // until then this app writes nothing.
-            let seen = anchor.write(&finished).ok().map(|()| Seen {
+            let seen = finish(&finished).then_some(Seen {
                 anchor: Some(finished),
                 denied,
             });

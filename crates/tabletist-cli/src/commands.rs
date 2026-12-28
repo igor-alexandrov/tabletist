@@ -279,6 +279,10 @@ pub enum Sub {
         /// Leave the terminal, and say one line to the start that launched it.
         #[arg(long, hide = true)]
         detached: bool,
+        /// Say in one line whether a service could verify what was approved,
+        /// and serve and write nothing.
+        #[arg(long, hide = true, conflicts_with = "detached")]
+        check: bool,
         /// Where that start waits for the line: Windows hands a detached
         /// program no output to write it on.
         #[cfg(windows)]
