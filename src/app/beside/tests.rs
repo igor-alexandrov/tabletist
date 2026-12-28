@@ -763,3 +763,670 @@ fn a_read_from_before_the_service_went_undoes_nothing_changed_since() {
     }
     assert_eq!((app.settings.page_size, app.settings.sql_limit), (777, 55));
 }
+
+/// A window with no service that serves what the person approved in it.
+fn embedded(dir: &Path, anchor: &MemoryAnchor) -> App {
+    let mut backend = crate::backend::Backend::recording();
+    backend.anchor = Some(anchor.clone());
+    let dirs = AppDirs::at(dir);
+    let loaded = Settings::load(&dirs);
+    let mut app = App::new(dirs, loaded, backend);
+    app.serve_agents();
+    let id = shop(&mut app);
+    save_since(&app, 0);
+    tell(&mut app, AgentsEvent::Started { kept_aside: None });
+    assert_eq!(app.supervision, Supervision::Embedded);
+    assert!(app.agents_on());
+    assert!(standing::granted(&record(&app, anchor), &id));
+    assert_eq!((starts(&app).len(), policies(&app).last()), (1, Some(&1)));
+    app.backend.sent.clear();
+    app
+}
+
+/// Where each start of this window's own server is among what was sent.
+fn starts(app: &App) -> Vec<usize> {
+    let sent = app.backend.sent.iter().enumerate();
+    sent.filter_map(|(at, command)| match command {
+        Command::Agents(AgentsCommand::Start { endpoint, log, .. }) => {
+            assert_eq!(endpoint.as_ref(), Some(&app.dirs.agents_dir()));
+            assert_eq!(*log, app.dirs.agents_log_file());
+            Some(at)
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+/// How many connections each policy that was sent serves.
+fn policies(app: &App) -> Vec<usize> {
+    let sent = app.backend.sent.iter();
+    sent.filter_map(|command| match command {
+        Command::Agents(AgentsCommand::Policy { connections, .. }) => Some(connections.len()),
+        _ => None,
+    })
+    .collect()
+}
+
+/// Presses Start in Settings: this window's server is stopped, and then
+/// the service is asked for.
+fn hand_over(app: &mut App) {
+    app.apply(Action::Service(ServiceAct::Start));
+    let dir = app.dirs.agents_dir();
+    assert!(matches!(
+        &app.backend.sent[..],
+        [
+            Command::Agents(AgentsCommand::Stop),
+            Command::Agents(AgentsCommand::Service(ServiceCommand::Start { dir: asked })),
+        ] if *asked == dir
+    ));
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    tell(app, AgentsEvent::Stopped);
+    // Not in the service's way while it starts.
+    frame(app);
+    assert!(starts(app).is_empty());
+}
+
+/// What the backend says where the service did not start. That nothing was
+/// served meanwhile (its `Role::Gone`) it told nobody, so the window hears
+/// that it serves without having heard that it did not.
+fn not_started(app: &mut App) {
+    let why = "The service was not ready in 15 seconds".to_owned();
+    tell(app, AgentsEvent::ServiceSaid(ServiceSaid::NotStarted(why)));
+    tell(app, AgentsEvent::Service(Supervision::Embedded));
+}
+
+/// [`not_started`], and the frame after it: the record is read, and only
+/// then may this window serve. Until then a start is still under way.
+fn returns(app: &mut App) {
+    not_started(app);
+    assert!(starts(app).is_empty(), "started before the record was read");
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    frame(app);
+    assert_eq!(app.service_asked, None);
+}
+
+/// Its own server was stopped for a service that did not start: it is
+/// started again, with what programs may do before it, and the person reads
+/// why the service is not there.
+#[test]
+fn a_window_serves_again_where_the_service_did_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    returns(&mut app);
+    let said = "The background service did not start: The service was not ready in 15 seconds";
+    assert_eq!(app.notice.as_deref(), Some(said));
+    assert_eq!(app.supervision, Supervision::Embedded);
+    assert_eq!(app.service_asked, None);
+    assert!(app.agents_on());
+    let started = starts(&app);
+    assert_eq!(
+        started.len(),
+        1,
+        "this window's server was not started again"
+    );
+    // The backend took no policy while the service was starting.
+    let policy = app.backend.sent.iter().position(|command| {
+        matches!(command, Command::Agents(AgentsCommand::Policy { connections, .. })
+            if connections.len() == 1)
+    });
+    assert!(policy.is_some_and(|at| at < started[0]), "{policy:?}");
+    // It listens: the person still reads why, and nothing starts twice.
+    tell(&mut app, AgentsEvent::Started { kept_aside: None });
+    frame(&mut app);
+    assert_eq!(app.notice.as_deref(), Some(said));
+    assert_eq!(starts(&app).len(), 1);
+}
+
+/// Turned off while the service was starting: the backend dropped what it
+/// was told then, so it is told again, and nothing is served.
+#[test]
+fn a_window_told_to_serve_nothing_meanwhile_does_not_serve_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    hand_over(&mut app);
+    let id = app.connections.connections[0].id.clone();
+    app.set_agent_access(&id, AgentAccess::Off);
+    app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+    frame(&mut app);
+    assert!(!app.agents_on());
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert!(app.notice.is_some());
+    assert_eq!(app.service_asked, None);
+    assert!(starts(&app).is_empty());
+    assert_eq!(policies(&app).last(), Some(&0));
+}
+
+fn asks_for_a_service(app: &App) -> usize {
+    let sent = app.backend.sent.iter();
+    sent.filter(|command| {
+        matches!(
+            command,
+            Command::Agents(AgentsCommand::Service(ServiceCommand::Start { .. }))
+        )
+    })
+    .count()
+}
+
+/// The reads of the record that were sent and not answered: those that may
+/// ask the person for the keyring, and the quiet ones.
+fn record_reads(app: &App) -> (usize, usize) {
+    let sent = app.backend.sent.iter();
+    sent.fold((0, 0), |(asking, quiet), command| match command {
+        Command::Stored(StoredCommand::ReadApprovals { .. }) => (asking + 1, quiet),
+        Command::Stored(StoredCommand::ReadShared { .. }) => (asking, quiet + 1),
+        _ => (asking, quiet),
+    })
+}
+
+/// The service starts: it serves, this window reads what it left on disk
+/// and starts nothing, then or when that service ends.
+#[test]
+fn a_service_that_starts_serves_in_the_windows_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    app.backend.anchor = None;
+    let serving = Supervision::Beside(Some(status(State::Serving)));
+    tell(&mut app, AgentsEvent::Service(serving));
+    assert_eq!(app.service_asked, None);
+    frame(&mut app);
+    assert_eq!(record_reads(&app), (0, 1));
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    frame(&mut app);
+    assert!(starts(&app).is_empty());
+    // Only the person's word starts this window's, once.
+    app.apply(Action::Service(ServiceAct::ServeHere));
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    assert_eq!(starts(&app).len(), 1);
+    assert_eq!(app.service_asked, None);
+}
+
+/// A window whose own server could not start did not serve: a service that
+/// does not start either is no reason to try it again.
+#[test]
+fn a_window_that_did_not_serve_does_not_start_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    tell(
+        &mut app,
+        AgentsEvent::Failed(crate::endpoint::ANOTHER_SERVES.into()),
+    );
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert!(app.agents_on());
+    assert!(starts(&app).is_empty());
+    assert_eq!(policies(&app).last(), Some(&1));
+    // Turned off and on while the next is starting: that is asked for here.
+    app.backend.sent.clear();
+    hand_over(&mut app);
+    app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+    app.apply(Action::SetOption(OptionValue::AgentsOn(true)));
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+}
+
+/// Nothing served before the service was asked for, and nothing does after:
+/// the person says who should.
+#[test]
+fn a_service_that_does_not_start_again_leaves_nobody_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = attached(dir.path(), &MemoryAnchor::default());
+    shop(&mut app);
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    app.backend.sent.clear();
+    app.apply(Action::Service(ServiceAct::Start));
+    assert_eq!(asks_for_a_service(&app), 1);
+    let why = ServiceSaid::NotStarted("No keyring".into());
+    tell(&mut app, AgentsEvent::ServiceSaid(why));
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    frame(&mut app);
+    assert_eq!(app.service_asked, None);
+    assert!(starts(&app).is_empty());
+    app.apply(Action::Service(ServiceAct::Start));
+    assert_eq!(asks_for_a_service(&app), 2);
+}
+
+/// The backend serves again before the window hears so. A press in between
+/// asks for nothing: the word on its way would undo it.
+#[test]
+fn a_press_before_the_last_word_asks_for_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    let press = |app: &mut App| {
+        for act in [ServiceAct::Start, ServiceAct::ServeHere, ServiceAct::Stop] {
+            app.apply(Action::Service(act));
+        }
+        assert!(app.backend.sent.is_empty());
+    };
+    press(&mut app);
+    let why = ServiceSaid::NotStarted("Not ready".into());
+    tell(&mut app, AgentsEvent::ServiceSaid(why));
+    press(&mut app);
+    // Nor before the record is read.
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    press(&mut app);
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    press(&mut app);
+    frame(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    // Said once more, it starts nothing.
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    frame(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    // And now it can be asked for: also before this window's listens, which
+    // then serves again after that one too.
+    app.backend.sent.clear();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+}
+
+/// Turned off and on while the service starts, or before the record is
+/// read: that start waits for the read as well, and is one. A server whose
+/// log was kept aside served all the same.
+#[test]
+fn no_other_start_comes_before_the_record_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    let kept_aside = Some(dir.path().join("aside"));
+    tell(&mut app, AgentsEvent::Started { kept_aside });
+    let toggle = |app: &mut App| {
+        app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+        app.apply(Action::SetOption(OptionValue::AgentsOn(true)));
+        assert!(app.agents_on());
+        assert!(starts(app).is_empty());
+    };
+    hand_over(&mut app);
+    toggle(&mut app);
+    not_started(&mut app);
+    toggle(&mut app);
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    frame(&mut app);
+    assert_eq!((starts(&app).len(), app.service_asked), (1, None));
+    // Turned off and on after it, it starts as ever.
+    app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+    app.apply(Action::SetOption(OptionValue::AgentsOn(true)));
+    assert_eq!(starts(&app).len(), 2);
+}
+
+/// The window hears late that its server listened, and of its stop: it
+/// does not listen now.
+#[test]
+fn a_start_heard_of_late_is_not_taken_for_one_that_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    app.apply(Action::Service(ServiceAct::Start));
+    tell(&mut app, AgentsEvent::Started { kept_aside: None });
+    tell(&mut app, AgentsEvent::Stopped);
+    assert_eq!(app.listener, super::Listener::Stopped);
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+}
+
+/// An approval is being written when the window serves again: its answer is
+/// taken, it lasts, and the record is read only after it. Until then it is
+/// not served.
+#[test]
+fn an_approval_on_its_way_lasts_when_the_window_serves_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    hand_over(&mut app);
+    app.backend.anchor = None;
+    let mut saved = crate::testing::fixture_connection();
+    saved.id = crate::connections::ConnectionId::new();
+    saved.name = "Second".into();
+    let second = saved.id.clone();
+    app.connections.upsert(saved);
+    let before = app.backend.sent.len();
+    app.save_connections();
+    app.set_agent_access(&second, AgentAccess::Read);
+    save_since(&app, before);
+    assert!(app.approvals.asking_now());
+    app.backend
+        .sent
+        .retain(|command| matches!(command, Command::Stored(StoredCommand::Approve { .. })));
+    assert_eq!(app.backend.sent.len(), 1);
+    not_started(&mut app);
+    frame(&mut app);
+    assert!(app.approvals.asking_now());
+    assert_eq!(record_reads(&app), (0, 0));
+    assert!(starts(&app).is_empty());
+    let answers = app.backend.answer_stored(&mut anchor.clone());
+    assert_eq!(answers.len(), 1);
+    for event in answers {
+        app.apply_event(event);
+    }
+    assert!(!app.approvals.asking_now());
+    assert!(standing::granted(&record(&app, &anchor), &second));
+    assert!(standing::granted(&app.approvals.record, &second));
+    // Neither does the answer start it.
+    assert!(starts(&app).is_empty());
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    frame(&mut app);
+    assert_eq!(record_reads(&app), (0, 1));
+    assert!(starts(&app).is_empty());
+    for event in app.backend.answer_stored(&mut anchor.clone()) {
+        app.apply_event(event);
+    }
+    assert_eq!(app.connections.connections.len(), 2);
+    assert!(standing::granted(&app.approvals.record, &second));
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&2), 1));
+    assert_eq!(app.service_asked, None);
+}
+
+/// So it is where the service went and the person has this window serve.
+#[test]
+fn an_approval_on_its_way_lasts_in_the_services_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = attached(dir.path(), &anchor);
+    app.backend.anchor = None;
+    let id = shop(&mut app);
+    assert!(app.approvals.asking_now());
+    tell(&mut app, AgentsEvent::Service(Supervision::Gone));
+    app.apply(Action::Service(ServiceAct::ServeHere));
+    tell(&mut app, AgentsEvent::Service(Supervision::Embedded));
+    assert_eq!(record_reads(&app), (0, 0));
+    for _ in 0..4 {
+        for event in app.backend.answer_stored(&mut anchor.clone()) {
+            app.apply_event(event);
+        }
+        frame(&mut app);
+    }
+    assert!(standing::granted(&record(&app, &anchor), &id));
+    assert!(app.agents_on());
+}
+
+/// Takes `lowerings` off the record on disk, as a service does or another
+/// window.
+fn lowered_on_disk(app: &App, anchor: &MemoryAnchor, lowerings: &[Lowering]) {
+    let file = &mut DiskRecord {
+        path: app.dirs.approvals_file(),
+    };
+    store::lower(&mut anchor.clone(), file, lowerings);
+}
+
+/// What was taken off the record while the service was starting is never
+/// served by the window that serves again.
+#[test]
+fn what_was_taken_away_meanwhile_is_not_served_again() {
+    let dir = tempfile::tempdir().unwrap();
+    for server in [false, true] {
+        let anchor = MemoryAnchor::default();
+        let mut app = embedded(&dir.path().join(server.to_string()), &anchor);
+        let id = app.connections.connections[0].id.clone();
+        hand_over(&mut app);
+        let taken = match server {
+            true => Lowering::Server,
+            false => Lowering::Forget {
+                connection: id.0.clone(),
+            },
+        };
+        lowered_on_disk(&app, &anchor, &[taken]);
+        app.backend.sent.clear();
+        // The read is answered later than it is asked for.
+        app.backend.anchor = None;
+        not_started(&mut app);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        assert_eq!(record_reads(&app), (0, 1));
+        assert_eq!(app.service_asked, Some(ServiceAct::Start));
+        assert!(starts(&app).is_empty());
+        app.backend
+            .sent
+            .retain(|command| matches!(command, Command::Stored(_)));
+        for event in app.backend.answer_stored(&mut anchor.clone()) {
+            app.apply_event(event);
+        }
+        assert_eq!(app.service_asked, None);
+        assert_eq!(app.agents_on(), !server);
+        assert_eq!(starts(&app).len(), usize::from(!server));
+        if !server {
+            assert!(!standing::granted(&app.approvals.record, &id));
+            // Not in any policy since the read.
+            assert!(policies(&app).iter().all(|served| *served == 0));
+            assert!(!policies(&app).is_empty());
+        }
+    }
+}
+
+/// An approval made against the record as it was, answered after another
+/// took something off it, starts nothing and gives nothing.
+#[test]
+fn a_stale_approval_starts_nothing_before_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let id = app.connections.connections[0].id.clone();
+    hand_over(&mut app);
+    app.backend.anchor = None;
+    app.set_agent_access(&id, AgentAccess::Published);
+    app.set_agent_access(&id, AgentAccess::Read);
+    save_since(&app, 0);
+    assert!(app.approvals.asking_now());
+    let forget = Lowering::Forget {
+        connection: id.0.clone(),
+    };
+    lowered_on_disk(&app, &anchor, &[forget]);
+    not_started(&mut app);
+    for _ in 0..6 {
+        let asking = app.approvals.asking_now();
+        for event in app.backend.answer_stored(&mut anchor.clone()) {
+            app.apply_event(event);
+        }
+        if asking {
+            assert!(starts(&app).is_empty());
+        }
+        frame(&mut app);
+    }
+    // What the backend has as it starts, and all it is told after.
+    let started = starts(&app)[0];
+    let served = |sent: &[Command]| -> Vec<usize> {
+        let sent = sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Agents(AgentsCommand::Policy { connections, .. }) => Some(connections.len()),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(served(&app.backend.sent[..started]).last(), Some(&0));
+    let after = served(&app.backend.sent[started..]);
+    assert!(after.iter().all(|connections| *connections == 0));
+    assert!(!standing::granted(&record(&app, &anchor), &id));
+    assert!(!standing::granted(&app.approvals.record, &id));
+    assert_eq!((starts(&app).len(), app.service_asked), (1, None));
+}
+
+/// Where the keyring does not answer, what was taken away is not known:
+/// nothing is served, nobody is asked, and nothing that was approved is
+/// lost. Once it answers this window serves, and a service can be asked for
+/// before that.
+#[test]
+fn a_silent_keyring_is_waited_for() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let before = app.programs();
+    for again in [false, true] {
+        hand_over(&mut app);
+        anchor.refuses.store(true, Ordering::SeqCst);
+        app.backend.sent.clear();
+        returns(&mut app);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        assert!(starts(&app).is_empty());
+        assert!(app.programs() == before);
+        assert!(app.dialog.is_none());
+        // Not at every frame, and the window wakes up for it.
+        assert!(app.retries_in().is_some());
+        if again {
+            app.backend.sent.clear();
+            hand_over(&mut app);
+            returns(&mut app);
+            assert!(starts(&app).is_empty());
+        }
+        anchor.refuses.store(false, Ordering::SeqCst);
+        app.retry_now();
+        frame(&mut app);
+        assert_eq!(starts(&app).len(), 1);
+        assert_eq!(app.retries_in(), None);
+        tell(&mut app, AgentsEvent::Started { kept_aside: None });
+        app.backend.sent.clear();
+    }
+}
+
+/// Where there is no start to make, a silent keyring is not asked again:
+/// this window did not serve, or was told to serve nothing since.
+#[test]
+fn a_silent_keyring_is_not_waited_for_without_a_start_to_make() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    for failed in [true, false] {
+        let anchor = MemoryAnchor::default();
+        let mut app = embedded(&dir.path().join(failed.to_string()), &anchor);
+        if failed {
+            let why = crate::endpoint::ANOTHER_SERVES.into();
+            tell(&mut app, AgentsEvent::Failed(why));
+        }
+        hand_over(&mut app);
+        if !failed {
+            app.apply(Action::SetOption(OptionValue::AgentsOn(false)));
+        }
+        anchor.refuses.store(true, Ordering::SeqCst);
+        app.backend.sent.clear();
+        returns(&mut app);
+        assert_eq!(app.retries_in(), None);
+        anchor.refuses.store(false, Ordering::SeqCst);
+        app.retry_now();
+        frame(&mut app);
+        assert!(starts(&app).is_empty());
+        assert_eq!(app.agents_on(), failed);
+    }
+}
+
+/// A read from before the service was asked for again says nothing of what
+/// that one took away: it starts nothing, however late it is answered.
+#[test]
+fn a_read_from_before_the_last_try_is_not_the_one_waited_for() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    let mut app = embedded(dir.path(), &anchor);
+    let id = app.connections.connections[0].id.clone();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    anchor.refuses.store(true, Ordering::SeqCst);
+    returns(&mut app);
+    anchor.refuses.store(false, Ordering::SeqCst);
+    app.backend.anchor = None;
+    app.retry_now();
+    frame(&mut app);
+    let old = app.backend.answer_stored(&mut anchor.clone());
+    assert_eq!(old.len(), 1);
+    app.backend.sent.clear();
+    hand_over(&mut app);
+    let forget = Lowering::Forget {
+        connection: id.0.clone(),
+    };
+    lowered_on_disk(&app, &anchor, &[forget]);
+    not_started(&mut app);
+    for event in old {
+        app.apply_event(event);
+    }
+    assert!(starts(&app).is_empty());
+    assert_eq!(app.service_asked, Some(ServiceAct::Start));
+    frame(&mut app);
+    for event in app.backend.answer_stored(&mut anchor.clone()) {
+        app.apply_event(event);
+    }
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&0), 1));
+}
+
+/// With no keyring at all what was approved is this session's alone, which
+/// no other can take from: it is served again at once.
+#[test]
+fn a_session_without_a_keyring_serves_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let anchor = MemoryAnchor::default();
+    anchor
+        .refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut backend = crate::backend::Backend::recording();
+    backend.anchor = Some(anchor);
+    let mut app = App::new(AppDirs::at(dir.path()), Settings::default().into(), backend);
+    app.serve_agents();
+    app.read_approvals();
+    shop(&mut app);
+    save_since(&app, 0);
+    assert!(app.approvals.session_only && app.agents_on());
+    app.backend.sent.clear();
+    hand_over(&mut app);
+    app.backend.sent.clear();
+    returns(&mut app);
+    assert_eq!((policies(&app).last(), starts(&app).len()), (Some(&1), 1));
+}
+
+/// A proposal that waits is not ended by a press, and one that was ended
+/// with the server is not answered by the one started after it.
+#[test]
+fn proposals_do_not_pass_from_one_server_to_the_next() {
+    use tabletist_access::proposals::{ProposalId, Status as Stands};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = embedded(dir.path(), &MemoryAnchor::default());
+    let now = std::time::SystemTime::now();
+    let card = |status| crate::proposals::review::Card {
+        id: ProposalId::new(),
+        digest: "4f1c0d9e".into(),
+        connection: "conn-shop".into(),
+        connection_name: "Bookshop".into(),
+        environment: None,
+        table: tabletist_db::ObjectRef::new("main", "orders"),
+        operations: Vec::new(),
+        rows: 1,
+        status,
+        outcome: None,
+        rows_written: None,
+        created: now,
+        expires: now + std::time::Duration::from_secs(600),
+        by: None,
+    };
+    let waits = card(Stands::Pending);
+    tell(&mut app, AgentsEvent::Proposals(vec![waits.clone()]));
+    app.apply(Action::Service(ServiceAct::Start));
+    assert!(app.backend.sent.is_empty());
+    assert_eq!(app.service_asked, None);
+    assert_eq!(app.listener, super::Listener::Listening);
+    assert_eq!(app.agents.proposals, [waits]);
+    let ended = card(Stands::Revoked);
+    tell(&mut app, AgentsEvent::Proposals(vec![ended.clone()]));
+    hand_over(&mut app);
+    returns(&mut app);
+    frame(&mut app);
+    assert_eq!(starts(&app).len(), 1);
+    assert_eq!(app.agents.proposals, [ended]);
+    assert!(
+        app.programs()
+            .readable
+            .iter()
+            .all(|on| on.proposals.is_none())
+    );
+    assert!(!app.backend.sent.iter().any(|command| matches!(
+        command,
+        Command::Agents(AgentsCommand::ApproveProposal { .. })
+    )));
+}

@@ -52,7 +52,7 @@ pub struct State {
     /// waits until the person approves something (or the files take
     /// something more away), so a keyring that does not answer is not
     /// asked again in a loop.
-    paused: bool,
+    pub(super) paused: bool,
     /// Each held connection as it was when its change was first held, and
     /// what it asked then: what the bar and the review show, and all that
     /// Keep approves. A change after that is not kept until it is shown.

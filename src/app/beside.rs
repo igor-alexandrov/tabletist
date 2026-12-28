@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::app::App;
+use crate::approvals::Why;
 use crate::approvals::lowering::Lowering;
 use crate::approvals::store::{Kept, Loaded};
 use crate::approvals::{Edit, Record};
@@ -28,6 +29,19 @@ use crate::connections::SavedConnection;
 use crate::i18n::{gettext, msgid};
 use crate::model::ServiceAct;
 use crate::supervision::Supervision;
+
+/// This window's own server. [`Supervision::Embedded`] says whose part it
+/// is to serve, not that anything listens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Listener {
+    /// Never started, stopped, or a start failed.
+    #[default]
+    Stopped,
+    /// Asked for, and not answered.
+    Starting,
+    /// It said it listens.
+    Listening,
+}
 
 /// What waits here beside a service.
 #[derive(Debug, Default)]
@@ -56,6 +70,14 @@ pub(crate) struct Waits {
     settling: bool,
     /// A window was asked of the service, and it has not answered.
     opening: bool,
+    /// This window's server was stopped for a service that is starting, or
+    /// was turned on since: it serves where that one does not start.
+    resumes: bool,
+    /// The service did not start, and this window serves again once the
+    /// record is read ([`App::start_held`]).
+    returning: bool,
+    /// When the record is read again, where the keyring did not answer.
+    reread_at: Option<Instant>,
 }
 
 /// How long until what could be kept nowhere is tried again.
@@ -173,9 +195,11 @@ impl App {
             }
         }
         // Also with the service gone: other windows write the files still.
-        if !self.supervision.embedded()
-            && self.beside.reread
-            && !self.approvals.writing()
+        // And where this window is to serve again after one that did not
+        // start.
+        if self.beside.reread
+            && self.beside.reread_at.is_none_or(|at| at <= Instant::now())
+            && !self.read_waits()
             && self.beside.lowers.is_none()
         {
             self.beside.reread = false;
@@ -196,14 +220,18 @@ impl App {
     /// How long until something kept nowhere is to be tried again: the
     /// window draws a frame then.
     pub(crate) fn retries_in(&self) -> Option<Duration> {
-        let at = self.beside.retry?;
-        (!self.beside.lowering.is_empty() && self.beside.lowers.is_none())
-            .then(|| at.saturating_duration_since(Instant::now()))
+        let waits = &self.beside;
+        let lowers = !waits.lowering.is_empty() && waits.lowers.is_none();
+        let retry = waits.retry.filter(|_| lowers);
+        let reread = waits.reread_at.filter(|_| waits.reread);
+        let at = retry.into_iter().chain(reread).min()?;
+        Some(at.saturating_duration_since(Instant::now()))
     }
 
     /// At the quit it is tried once more, whenever it was last.
     pub(crate) fn retry_now(&mut self) {
         self.beside.retry = None;
+        self.beside.reread_at = None;
     }
 
     /// At quit nothing waits any more: what is not written with an
@@ -218,6 +246,15 @@ impl App {
     /// writes is written.
     pub(crate) fn read_shared(&mut self) {
         self.beside.reread = true;
+        self.beside.reread_at = None;
+    }
+
+    /// Whether a read of the record waits for what is written here. What
+    /// takes away stays queued while the keyring does not answer: this
+    /// window's return does not wait for that, which is laid over the read.
+    fn read_waits(&self) -> bool {
+        let stuck = self.beside.returning && self.approvals.paused;
+        self.approvals.asking_now() || (self.approvals.writing() && !stuck)
     }
 
     /// The connections and the record as another left them.
@@ -233,7 +270,7 @@ impl App {
         };
         // Written here meanwhile: what was read may be older.
         if since
-            || self.approvals.writing()
+            || self.read_waits()
             || !self.beside.files.is_empty()
             || self.beside.lowers.is_some()
         {
@@ -256,12 +293,16 @@ impl App {
         let stands = again
             .as_ref()
             .is_some_and(|(_, base)| loaded.record.as_ref().is_some_and(|now| same(base, now)));
+        let silent = loaded.why == Some(Why::NoKeyring) && !self.approvals.session_only;
         self.approvals.take_shared(loaded);
         self.approvals.record = self.approvals.record.lowered_by(&self.beside.unwritten());
         self.check_agents();
         // Read from the files, not done here.
         self.beside.lowered.clear();
         self.served_changed(before);
+        if self.beside.returning {
+            self.serve_again(silent);
+        }
         if let Some((edits, _)) = again {
             if stands {
                 self.beside.tried = true;
@@ -378,7 +419,13 @@ impl App {
                     return;
                 }
                 if self.supervision.embedded() {
-                    self.backend.send(Command::Agents(AgentsCommand::Stop));
+                    // One that did not serve is not started by a service
+                    // that does not either; one that still waits to serve
+                    // again is.
+                    let waits = std::mem::take(&mut self.beside.returning);
+                    self.beside.resumes =
+                        self.listener != Listener::Stopped || (waits && self.beside.resumes);
+                    self.stop_agents();
                 }
                 self.ask_service(ServiceCommand::Start { dir });
             }
@@ -407,6 +454,11 @@ impl App {
     /// Who serves programs from now on.
     pub(crate) fn supervised(&mut self, now: Supervision) {
         let before = std::mem::replace(&mut self.supervision, now);
+        // The service did not start. The backend served nothing meanwhile,
+        // and did not say so: this window never heard that it does not.
+        let returned = before.embedded()
+            && self.supervision.embedded()
+            && self.service_asked == Some(ServiceAct::Start);
         let stops = self
             .supervision
             .status()
@@ -424,7 +476,21 @@ impl App {
         if !self.supervision.attached() && (before.attached() || !self.supervision.embedded()) {
             self.agents.sessions.clear();
         }
+        if !self.supervision.embedded() {
+            self.listener = Listener::Stopped;
+            self.beside.resumes = false;
+            self.beside.returning = false;
+        }
         if before.embedded() && self.supervision.served_elsewhere() {
+            self.read_shared();
+        }
+        if returned && !self.beside.returning {
+            // The service may have taken something off the record before it
+            // ended: nothing is served until it is read, and nothing else
+            // is asked of the service ([`Self::serve_again`]). One read
+            // before is not that read.
+            self.beside.returning = true;
+            self.beside.reading = None;
             self.read_shared();
         }
         if !before.embedded() && self.supervision.embedded() {
@@ -439,8 +505,68 @@ impl App {
                 ..Waits::default()
             };
             self.serve_agents();
-            self.read_approvals();
+            // The answer to an approval on its way is not given up for a
+            // read: the record is read after it.
+            match self.approvals.asking_now() {
+                true => self.read_shared(),
+                false => self.read_approvals(),
+            }
         }
+    }
+
+    /// Whether a start of this window's server waits: a service is starting,
+    /// or did not and the record is not read since. Kept for
+    /// [`Self::serve_again`].
+    pub(super) fn start_held(&mut self) -> bool {
+        let held = self.beside.returning || self.service_asked == Some(ServiceAct::Start);
+        self.beside.resumes |= held;
+        held
+    }
+
+    /// The record is read after a service that did not start: this window
+    /// serves programs again, where it did before or was turned on since,
+    /// what is approved now. `silent`: the keyring did not answer, so what
+    /// was taken away meanwhile is not known. Nothing is served then, and
+    /// it is read again later, asking nobody, where there is a start to make.
+    fn serve_again(&mut self, silent: bool) {
+        self.service_asked = None;
+        let starts = self.beside.resumes && self.serves_agents && self.agents_on();
+        if silent && starts {
+            self.beside.reread = true;
+            self.beside.reread_at = Some(Instant::now() + RETRY);
+            return;
+        }
+        self.beside.returning = false;
+        self.beside.resumes = false;
+        // The backend took none while the service was starting: what was
+        // changed since is said first.
+        self.send_agents_policy();
+        if starts {
+            self.start_agents();
+        }
+    }
+
+    /// This window's server listens.
+    pub(crate) fn server_started(&mut self) {
+        self.listener = Listener::Listening;
+    }
+
+    /// It stopped. Where it is on and not stopped for a service, a start
+    /// was sent after that stop, and is not answered yet.
+    pub(crate) fn server_stopped(&mut self) {
+        let held = self.beside.returning || self.service_asked == Some(ServiceAct::Start);
+        if self.listener == Listener::Listening {
+            self.listener = match self.agents_on() && !held {
+                true => Listener::Starting,
+                false => Listener::Stopped,
+            };
+        }
+    }
+
+    /// It could not start, and none is started for it.
+    pub(crate) fn server_failed(&mut self) {
+        self.listener = Listener::Stopped;
+        self.beside.resumes = false;
     }
 
     /// Something about the service the person is told once.
@@ -452,7 +578,8 @@ impl App {
                 return;
             }
             ServiceSaid::NotStarted(why) => {
-                self.service_asked = None;
+                // Still asked: who serves instead is said next, and a start
+                // pressed before that would be undone by it.
                 let said = gettext(locale, "The background service did not start: {why}");
                 said.replace("{why}", &why)
             }
