@@ -239,7 +239,19 @@ standard input.
 - **Ownership** compares the XML's meaning, since Windows writes it back in
   its own form: a part left out counts as its default, and one that is not
   known, is there twice or says something else makes the task somebody
-  else's. It is read again before each change, and the change is made only
+  else's. Windows gives the trigger's `UserId` back as `COMPUTER\user` where
+  the SID was written (seen on Server 2025; its documentation promises no
+  form), and leaves the principal's. So the trigger may name the SID, or the
+  user that Task Scheduler itself says is connected: `ITaskService`
+  `get_ConnectedDomain` and `get_ConnectedUser`, read in the same `winsafe`,
+  over the local connection that a reading makes anyway with this process's
+  token. The principal has to be the SID. No name in a task is looked up, and
+  the user's own is asked for only where all the rest is ours. Where it is
+  not said in 5 seconds, whose the task is is not known, and nothing is
+  changed. `LookupAccountSid` is not used: it asks a domain's controller, and
+  `doctor` reads the task too. *To prove* on a domain's computer, with and
+  without its controller: that both names are written the same way there.
+  The task is read again before each change, and the change is made only
   where it is still the same.
 - **Paths:** Task Scheduler puts variables in place of `%NAME%` and `$(NAME)`
   and has no way to write the signs, so a path with `%` or `$(` is refused.

@@ -125,7 +125,30 @@ const LET_BY: [&str; 11] = [
 /// The task in `xml`, where it does what one of ours for `user` does and
 /// nothing more. A part that is not known here, or is there twice, makes it
 /// somebody else's.
-pub(super) fn read(xml: &str, user: &str) -> Option<Task> {
+///
+/// Windows may give the trigger's user back by name, `COMPUTER\user`, where
+/// the SID was written; the principal's it leaves. `account` has Windows say
+/// that name of `user`. It is asked for one that is ours but for that, and
+/// no name in the task is ever looked up. Its error is that Windows does not
+/// say: whose the task is is not known then.
+pub(super) fn read<E>(
+    xml: &str,
+    user: &str,
+    account: impl FnOnce() -> Result<String, E>,
+) -> Result<Option<Task>, E> {
+    let Some((task, starts_for)) = but_for_the_trigger(xml, user) else {
+        return Ok(None);
+    };
+    // Windows tells no case apart in a name. Outside ASCII it has to be the
+    // same.
+    let ours = starts_for == user
+        || starts_for.contains('\\') && starts_for.eq_ignore_ascii_case(&account()?);
+    Ok(ours.then_some(task))
+}
+
+/// The task in `xml`, where it is one of ours for `user` in all but whose
+/// logon starts it, and whose that is as it is written.
+fn but_for_the_trigger(xml: &str, user: &str) -> Option<(Task, String)> {
     if xml.len() > LONGEST {
         return None;
     }
@@ -146,14 +169,10 @@ pub(super) fn read(xml: &str, user: &str) -> Option<Task> {
             return None;
         }
     }
-    for name in [
-        "Triggers/LogonTrigger/UserId",
-        "Principals/Principal/UserId",
-    ] {
-        if take(name)?.trim() != user {
-            return None;
-        }
+    if take("Principals/Principal/UserId")?.trim() != user {
+        return None;
     }
+    let starts_for = take("Triggers/LogonTrigger/UserId")?.trim().to_owned();
     let on = match take("Settings/Enabled").as_deref().map(str::trim) {
         None | Some("true") => true,
         Some("false") => false,
@@ -166,7 +185,7 @@ pub(super) fn read(xml: &str, user: &str) -> Option<Task> {
     parts
         .into_iter()
         .all(|(name, said)| said.is_none() && HOLDS.contains(&&*name))
-        .then_some(Task { program, on })
+        .then_some((Task { program, on }, starts_for))
 }
 
 /// The parts that hold others.
@@ -233,6 +252,25 @@ mod tests {
 
     const ANN: &str = "S-1-5-21-1-2-3-1001";
     const PROGRAM: &str = r"C:\Users\Ann\R&D <é>\it's (1)\tabletist.exe";
+    const ACCOUNT: &str = r"ANNS-PC\ann";
+
+    /// Of one whose trigger names a SID: no name is asked for.
+    fn read(xml: &str, user: &str) -> Option<Task> {
+        super::read(xml, user, || Err("a name was asked for")).unwrap()
+    }
+
+    /// With the name Windows says, or its failure to.
+    fn named(xml: &str, account: Result<&str, ()>) -> Result<Option<Task>, ()> {
+        super::read(xml, ANN, || account.map(str::to_owned))
+    }
+
+    /// A task of ours whose logon is of `user`, however that is written.
+    fn starts_for(user: &str) -> String {
+        let written = ours().replacen(ANN, user, 1);
+        let (trigger, principal) = written.split_once("</LogonTrigger>").unwrap();
+        assert!(trigger.contains(user) && principal.contains(ANN));
+        written
+    }
 
     fn ours() -> String {
         text(Path::new(PROGRAM), ANN).unwrap()
@@ -292,6 +330,81 @@ mod tests {
 </t:Task>"#
         );
         assert_eq!(read(&theirs, ANN), off());
+    }
+
+    /// As Task Scheduler of Windows Server 2025 gave one of ours back, with
+    /// the names changed: the trigger's user by name, the principal's as it
+    /// was written, and what goes without saying left out.
+    #[test]
+    fn a_task_whose_trigger_windows_wrote_by_name_is_ours() {
+        let theirs = format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="{NAMESPACE}">
+  <RegistrationInfo>
+    <Description>Starts Tabletist's background service when you log on. Turn it off in Tabletist.</Description>
+    <URI>\dev.tabletist.Tabletist.service.{ANN}</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{ANN}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <Enabled>false</Enabled>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <Priority>5</Priority>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+  </Settings>
+  <Triggers>
+    <LogonTrigger>
+      <UserId>{ACCOUNT}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"C:\Users\Ann\R&amp;D &lt;é&gt;\it's (1)\tabletist.exe"</Command>
+      <Arguments>serve --at-login</Arguments>
+    </Exec>
+  </Actions>
+</Task>"#
+        );
+        assert_eq!(named(&theirs, Ok(ACCOUNT)), Ok(off()));
+        assert_eq!(named(&theirs, Ok(r"Anns-PC\Ann")), Ok(off()));
+        assert_eq!(named(&theirs, Ok(r"ANNS-PC\bob")), Ok(None));
+        // Windows does not say: neither ours nor somebody else's.
+        assert_eq!(named(&theirs, Err(())), Err(()));
+    }
+
+    #[test]
+    fn a_logon_of_anybody_else_is_not_ours() {
+        for other in [
+            r"ANNS-PC\bob",
+            r"OTHER\ann",
+            r"ANNS-PC\ann2",
+            r".\ann",
+            r"ANNS-PC\\ann",
+            r"\ann",
+        ] {
+            assert_eq!(named(&starts_for(other), Ok(ACCOUNT)), Ok(None), "{other}");
+        }
+        // No name with its computer or domain, so no name is asked for.
+        for other in ["ann", "S-1-5-21-1-2-3-1002", "S-1-5-32-545"] {
+            assert_eq!(read(&starts_for(other), ANN), None, "{other}");
+        }
+        // The principal is whose rights it runs with: its SID and nothing
+        // else, whatever the name is.
+        let by_name = ours().replace(ANN, ACCOUNT);
+        assert_eq!(read(&by_name, ANN), None);
+        // Nor is a name asked for where it is not ours anyway.
+        let more = starts_for(ACCOUNT).replace("LeastPrivilege", "HighestAvailable");
+        assert_eq!(read(&more, ANN), None);
     }
 
     #[test]

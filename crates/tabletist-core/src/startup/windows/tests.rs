@@ -18,6 +18,8 @@ struct Place {
     made: RefCell<Vec<Change>>,
     fails: Cell<bool>,
     silent: Cell<bool>,
+    /// The user's name, where Windows says it.
+    account: Cell<Option<&'static str>>,
 }
 
 impl Scheduler for &Place {
@@ -41,6 +43,11 @@ impl Scheduler for &Place {
         };
         self.made.borrow_mut().push(change);
         Ok(())
+    }
+
+    fn account(&self) -> Result<String, Problem> {
+        let said = self.account.get().ok_or(Problem::TimedOut);
+        said.map(str::to_owned)
     }
 
     fn program(&self, _: &Path) -> Program {
@@ -67,6 +74,7 @@ impl Place {
             made: RefCell::default(),
             fails: Cell::new(false),
             silent: Cell::new(false),
+            account: Cell::new(None),
         }
     }
 
@@ -153,6 +161,38 @@ fn nothing_is_done_to_a_task_that_is_not_wholly_ours() {
         ] {
             assert!(windows.step(step).is_err());
         }
+        assert_eq!(place.made.take(), []);
+    }
+}
+
+/// Windows gives the trigger's user back by name. The entry is ours all the
+/// same, and everything can be done with it.
+#[test]
+fn a_task_that_windows_wrote_by_name_is_handled_as_ours() {
+    let named = |on| ours(HERE, on).replacen(ANN, r"ANNS-PC\ann", 1);
+    let place = Place::with(Some(named(false)));
+    place.account.set(Some(r"ANNS-PC\ann"));
+    assert_eq!(place.state(), (Definition::Current, Registration::Off));
+    assert_eq!(place.does(Command::Install).result, Ok(()));
+    assert_eq!(place.does(Command::Enable).result, Ok(()));
+    assert_eq!(place.task.borrow().as_deref(), Some(&*named(true)));
+    assert_eq!(place.does(Command::Disable).result, Ok(()));
+    assert_eq!(place.does(Command::Uninstall).result, Ok(()));
+    let steps = [Change::Turn(true), Change::Turn(false), Change::Delete];
+    assert_eq!(place.made.take(), steps);
+    // Another user of this computer, and a name that Windows does not say:
+    // nothing is touched, and only the first is somebody else's.
+    let left = (Definition::Foreign, Refused::Foreign);
+    let untold = (Definition::Unknown, Refused::Unavailable);
+    for (account, (definition, why)) in [(Some(r"ANNS-PC\bob"), left), (None, untold)] {
+        let place = Place::with(Some(named(true)));
+        place.account.set(account);
+        assert_eq!(place.state(), (definition, Registration::Unknown));
+        for command in COMMANDS {
+            assert_eq!(place.does(command).result, Err(why.clone()));
+        }
+        let windows = Windows::new(ANN.to_owned(), &place);
+        assert!(windows.step(Step::TurnOff).is_err());
         assert_eq!(place.made.take(), []);
     }
 }
@@ -244,6 +284,10 @@ impl Scheduler for &Slow {
         made.ok_or_else(|| "lost".to_owned())
     }
 
+    fn account(&self) -> Result<String, Problem> {
+        panic!("a name was asked for")
+    }
+
     fn program(&self, _: &Path) -> Program {
         Program::Ok
     }
@@ -295,6 +339,10 @@ fn an_unknown_outcome_is_not_a_success() {
         fn change(&self, _: Option<&str>, _: Change) -> Result<(), String> {
             *self.0.lock().unwrap() = true;
             Err("not known".to_owned())
+        }
+
+        fn account(&self) -> Result<String, Problem> {
+            panic!("a name was asked for")
         }
 
         fn program(&self, _: &Path) -> Program {

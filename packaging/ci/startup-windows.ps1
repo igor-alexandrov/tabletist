@@ -91,6 +91,9 @@ static class Program {
         $start.CreateNoWindow = $true
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
+        # Who the user is comes from their token, whatever these say.
+        $start.EnvironmentVariables['USERNAME'] = 'nobody'
+        $start.EnvironmentVariables['USERDOMAIN'] = 'NOWHERE'
         $start.EnvironmentVariables['TABLETIST_STARTUP_PHASE'] = $phase
         $start.EnvironmentVariables['TABLETIST_STARTUP_PROGRAM'] = $program
         $process = [Diagnostics.Process]::Start($start)
@@ -112,6 +115,12 @@ static class Program {
     # In quotes, as it was written: the path has spaces.
     $command = ([xml] $xml).Task.Actions.Exec.Command
     if ($command -ne "`"$program`"") { throw "the task's command is $command" }
+    # Whose rights it has is by SID. Whose logon starts it Windows may give
+    # back by name.
+    $runs = ([xml] $xml).Task.Principals.Principal.UserId
+    $starts = ([xml] $xml).Task.Triggers.LogonTrigger.UserId
+    if ($runs -ne $sid) { throw "the task runs as $runs" }
+    if ($starts -notin $sid, "$env:COMPUTERNAME\$user") { throw "a logon of $starts starts it" }
     $task = Get-ScheduledTask -TaskPath '\' -TaskName "$name.$sid"
     $is = "$($task.State) $($task.Principal.LogonType) $($task.Principal.RunLevel)"
     if ($is -ne 'Ready Interactive Limited') { throw "the task is $is" }
@@ -126,7 +135,16 @@ static class Program {
 
     Write-Host '--- The same task for the runner''s user, started'
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $copy = $xml.Replace($sid, $me) -replace '<URI>[^<]*</URI>', ''
+    # Both users by their place, however each is written.
+    $other = [xml] $xml
+    $other.Task.Principals.Principal.UserId = $me
+    $other.Task.Triggers.LogonTrigger.UserId = $me
+    $about = $other.Task.RegistrationInfo
+    foreach ($uri in @($about.ChildNodes | Where-Object { $_.LocalName -eq 'URI' })) {
+        $null = $about.RemoveChild($uri)
+    }
+    $copy = $other.OuterXml
+    if ($copy.Contains($sid) -or $copy.Contains("\$user<")) { throw 'the copy still names the user' }
     $null = Register-ScheduledTask -TaskPath '\' -TaskName "$name.run" -Xml $copy
     Start-Sleep -Seconds 3
     if (Test-Path -LiteralPath $started) { throw 'registering it started it' }

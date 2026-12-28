@@ -29,6 +29,10 @@ pub trait Scheduler {
     /// not known to have, for the person.
     fn change(&self, seen: Option<&str>, change: Change) -> Result<(), String>;
 
+    /// The name the scheduler has for this process's user, with its computer
+    /// or domain. Of nobody else, and of nothing a task says.
+    fn account(&self) -> Result<String, Problem>;
+
     /// The program at a path, as it is now.
     fn program(&self, path: &Path) -> Program;
 }
@@ -54,13 +58,22 @@ impl<S: Scheduler> Windows<S> {
         }
     }
 
+    /// The task there is, and what it is where it is ours.
+    fn found(&self) -> Result<Option<(String, Option<task::Task>)>, Problem> {
+        let Some(xml) = self.scheduler.task()? else {
+            return Ok(None);
+        };
+        let ours = task::read(&xml, &self.user, || self.scheduler.account())?;
+        Ok(Some((xml, ours)))
+    }
+
     fn take(&self, step: Step<'_>) -> Result<(), String> {
         let foreign = || "the task was changed by something else meanwhile".to_owned();
-        let read = self.scheduler.task();
-        let seen = read.map_err(|_| "Task Scheduler does not tell of the task".to_owned())?;
-        let on = match &seen {
-            None => None,
-            Some(xml) => Some(task::read(xml, &self.user).ok_or_else(foreign)?.on),
+        let found = self.found();
+        let found = found.map_err(|_| "Windows does not tell of the task".to_owned())?;
+        let (seen, on) = match found {
+            None => (None, None),
+            Some((xml, ours)) => (Some(xml), Some(ours.ok_or_else(foreign)?.on)),
         };
         let change = match (step, on) {
             (Step::Write(program), None | Some(false)) => {
@@ -85,11 +98,11 @@ impl<S: Scheduler> Provider for Windows<S> {
     fn inspect(&self, program: Option<&Path>) -> State {
         let read = match self.problem {
             Some(problem) => Err(problem),
-            None => self.scheduler.task(),
+            None => self.found(),
         };
         let found = match read {
             Err(problem) => return State::unknown(problem),
-            Ok(found) => found.map(|xml| task::read(&xml, &self.user)),
+            Ok(found) => found.map(|(_, ours)| ours),
         };
         let (definition, registration, named) = match found {
             None => (
@@ -274,6 +287,24 @@ mod native {
                     why.raw()
                 )),
                 None => Err("it is not known whether the task was changed".into()),
+            }
+        }
+
+        fn account(&self) -> Result<String, Problem> {
+            // Its own word for who asks, over the connection that a reading
+            // has anyway. Not `LookupAccountSid`, which asks a domain's
+            // controller: this is read by `doctor` too.
+            let ask = || {
+                with(|service, _| {
+                    Ok((service.get_ConnectedDomain()?, service.get_ConnectedUser()?))
+                })
+            };
+            match within(TIME, ask) {
+                Some(Ok((domain, user))) if !domain.is_empty() && !user.is_empty() => {
+                    Ok(format!("{domain}\\{user}"))
+                }
+                Some(_) => Err(Problem::Unreadable),
+                None => Err(Problem::TimedOut),
             }
         }
 
