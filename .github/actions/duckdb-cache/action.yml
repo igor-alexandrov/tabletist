@@ -1,0 +1,38 @@
+name: Restore the DuckDB compiler cache
+description: Reuse bundled C++ objects across Linux test builds, independently of Cargo's cache.
+outputs:
+  key:
+    description: The exact key to save after a successful workspace test.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  hit:
+    description: Whether the matching cache was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: compiler
+      shell: python3 {0}
+      run: |
+        import os
+        import subprocess
+        import tomllib
+
+        # Rotate the snapshot for a new DuckDB source package or compiler.
+        # ccache checks the actual flags, sources and headers for each object.
+        with open("Cargo.lock", "rb") as lock:
+            packages = tomllib.load(lock)["package"]
+        duckdb, = [p for p in packages if p["name"] == "libduckdb-sys"]
+        compiler = subprocess.check_output(["c++", "-dumpfullversion"], text=True).strip()
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"key=duckdb-v1-{os.environ['RUNNER_ARCH']}-{compiler}-{duckdb['checksum']}", file=output)
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            print("CXX=ccache c++", file=env)
+            print(f"CCACHE_DIR={os.environ['RUNNER_TEMP']}/duckdb-ccache", file=env)
+            print("CCACHE_COMPILERCHECK=content", file=env)
+    - uses: actions/cache/restore@v4
+      id: restore
+      with:
+        path: ${{ runner.temp }}/duckdb-ccache
+        key: ${{ steps.compiler.outputs.key }}
+    - shell: bash
+      run: ccache --zero-stats
