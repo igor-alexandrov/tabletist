@@ -794,9 +794,18 @@ or anything of a connection's but how many there are.
 | `no_connections` | They reach Tabletist, but no connection is open to them | 4 |
 | `access_off` | Programmatic access is off in Settings | 3 |
 | `policy_off` | An [administrator's policy](/administrator-policy/) turns it off | 3 |
-| `not_running` | Tabletist is not running | 3 |
-| `incompatible` | The running Tabletist is another version, too old for this program | 3 |
+| `not_running` | Nothing serves programs. Tabletist may be closed, or open without serving them | 3 |
+| `incompatible` | The running Tabletist and this command do not speak the same protocol | 3 |
 | `unreachable` | Tabletist is running, but did not answer | 3 |
+
+`doctor` checks whether something serves programs. It does not check whether
+a window is open. If Tabletist is open but its server stopped or could not
+start, `doctor` still says `not_running`. Open **Settings › Agents** to see
+the reason.
+
+`incompatible` means that the command and the running Tabletist could not
+agree on a protocol. It does not tell you which versions are installed, and
+it says nothing about your approvals or the keyring.
 
 ## The background service
 
@@ -871,6 +880,30 @@ windows stay open and nothing serves programs until you choose **Start
 service** or **Serve from this window**. Calls made while no attached
 window was open are in the Agents log, and not in the History view.
 
+If you press **Start service** in a window that serves programs, the window
+stops serving first. If the service then does not start, the window reads
+your approvals again. It goes back to serving only if it was serving before
+and programmatic access is still approved. **Settings › Agents** shows why
+the service did not start and what the window does now. The status is
+**Running** only when programs can connect.
+
+If the window does not serve again, **Settings › Agents** shows one of these
+reasons:
+
+- **The keyring does not answer.** The window cannot check your approvals, so
+  it serves nothing. It tries again every few seconds without asking you.
+  Unlock the keyring and wait, or press **Serve from this window** to try at
+  once. If the keyring still does not answer, close Tabletist and open it
+  again. It can then ask you for access to the keyring.
+- **Another Tabletist holds programmatic access.** Close the other Tabletist
+  or turn off its programmatic access. Then press **Serve from this window**.
+- **The window could not start its server.** The reason is shown. Press
+  **Serve from this window** to try again.
+
+If Tabletist started [without a keyring](/agents/#without-a-keyring), it does
+not wait for one. It uses what you kept in the review, which lasts until
+Tabletist quits and is not saved.
+
 What you take away in `connections.toml` or `settings.toml` holds from the
 next call on, and ends the calls it forbids within a few seconds. The
 service takes it off [the approval record](/agents/#the-approval-record) as
@@ -916,7 +949,7 @@ A refusal goes to standard error:
 | `already_running` | 3 | Said by `serve`: the service runs already |
 | `incompatible`, `inaccessible` | 3 | See the table above |
 | `access_off`, `forbidden_by_policy` | 5 | Turn on **Allow programmatic access**, or ask your administrator |
-| `approvals_unverified` | 5 | Unlock the keyring, then open Tabletist and review access |
+| `approvals_unverified` | 5 | What you approved could not be verified. The message gives the cause if it is known. See [If it does not work](#if-it-does-not-work) |
 | `files_unreadable` | 5 | The settings or the saved connections do not read: open Tabletist to see why |
 | `withdrawal_unsaved` | 5 | What was taken away could not be written down: free some space, or look at the state folder's permissions |
 | `start_timeout`, `stop_timeout` | 7 | Not within 15 seconds. What `start` had started is ended; `stop` ends nothing by force |
@@ -942,8 +975,10 @@ start it again after an update.
 
 | What you see | What to do |
 | --- | --- |
-| `start` says `approvals_unverified` | The keyring is locked, or does not answer. No service runs. Unlock the keyring, then run `start` again. The service never asks for the password itself. Where a computer has no keyring, it cannot run |
-| The service is paused with `approvals_unverified` | The keyring was locked, or stopped answering, while the service ran. Unlock it: the service serves again within 30 seconds |
+| `start` says `approvals_unverified` and that the keyring is locked or could not be read | No service runs. Unlock the keyring, then run `start` again. The service never asks you for access to the keyring. If it still cannot be read, open Tabletist, which can ask you. The service cannot run on a computer without a keyring |
+| `start` says `approvals_unverified` and that the approval is missing, does not match or was not given | Open Tabletist and review programmatic access. Then run `start` again. Unlocking the keyring is not enough |
+| The service is paused with `approvals_unverified` | The service could not verify your approvals while it ran. The status does not say why. Unlock the keyring if it is locked. The service tries again within 30 seconds, and serves only if the approvals are valid. If it stays paused, open Tabletist and review programmatic access |
+| **Start service** in Settings did not start the service | Open **Settings › Agents** for the reason. It also shows whether [the window serves programs](#its-windows) |
 | A command says `connection_unavailable` | The connection needs an answer from you, such as a password asked for each time or a new SSH host. Open it in Tabletist, and save the password or trust the host |
 | No attached window opens | The service was started with no display. Run `stop`, then `start` in a terminal on your desktop. Proposals that wait are discarded |
 | `state` is `inaccessible` | Something holds the lock and does not answer. Tabletist ends no process for you: quit Tabletist, or end the service in your system's process list |
@@ -1257,8 +1292,8 @@ Run `tabletist doctor` first: it says what is wrong, and what to do.
 
 | It says | Do this |
 | --- | --- |
-| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents**. Or start [the background service](#the-background-service); where it runs and is paused, the message says why |
-| `app_too_old` | The Tabletist running is older than this `tabletist`: quit it and open it again, after an update |
+| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents**. Or start [the background service](#the-background-service). If the service is paused, the message gives the reason. If Tabletist is already open, check the status in **Settings › Agents** |
+| `app_too_old` | The running Tabletist or background service does not support what this command needs. If you updated Tabletist, restart the one that is running. This code says nothing about your approvals |
 | `unknown_connection` | Run `tabletist connections` for the names, and quote one with spaces. A connection whose access is **Off** is not listed |
 | `connection_unavailable` | Tabletist could not open the connection without you: a password asked for each time, a locked keyring, or an SSH host not trusted yet. Open it in Tabletist to see why |
 | `busy` | Another call was using the connection for as long as this one could wait: try again |

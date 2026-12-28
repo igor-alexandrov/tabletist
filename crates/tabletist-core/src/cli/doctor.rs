@@ -292,6 +292,12 @@ fn actions(report: &Report) -> Vec<String> {
                 "Or, to serve programs with no window, run `tabletist service start` yourself."
                     .to_owned(),
             );
+            // An open window may serve nothing, which is not seen from here.
+            actions.push(
+                "If Tabletist is already open, check the status and any recovery instructions in \
+                 Settings › Agents."
+                    .to_owned(),
+            );
         }
         Status::Incompatible => actions.push(
             "Run the tabletist program that came with the app that is running, or update \
@@ -504,7 +510,9 @@ mod tests {
         assert_eq!(report.actions[0], "Open Tabletist, and keep it open.");
         // The other way is the person's to take, and nothing took it.
         assert!(report.actions[1].contains("`tabletist service start` yourself"));
-        assert_eq!(report.actions.len(), 2);
+        // It cannot tell a closed app from an open one that serves nothing.
+        assert!(report.actions[2].starts_with("If Tabletist is already open, check the status"));
+        assert_eq!(report.actions.len(), 3);
         assert_eq!(report.service.unwrap().state, "stopped");
         assert!(!places.endpoint.exists());
 

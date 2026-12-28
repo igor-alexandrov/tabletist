@@ -164,6 +164,9 @@ hold (their name is from before the command line, and stays). Its
 agent instructions** and **Test command line**, which runs `tabletist
 doctor` and says what it found; **Legacy integrations** has the
 [migration guide](/mcp-migration/) for agents set up with MCP.
+The status at the top is **Running** only when programs can connect. The
+**Background service** section shows what serves them. If nothing does, it
+shows the reason and [what you can do](/command-line/#its-windows).
 [Agents](/agents/#connect-an-agent) is the guide.
 
 | Option | Choices | Default |
