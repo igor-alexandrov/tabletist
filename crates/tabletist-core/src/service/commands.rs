@@ -11,6 +11,7 @@ use serde_json::{Value as Json, json};
 use tabletist_cli::commands::{ServiceSub, Sub};
 
 use super::launch::{self, Counts, Said, Started, Starter, Stopped};
+use super::policy::Unapproved;
 use super::run::{Ended, Setup, run};
 use super::{Asked, Found, Owned, find};
 use crate::cli::{Failed, Format, exit, failed};
@@ -178,7 +179,10 @@ fn serve(format: Format, starter: Option<&Starter>, setup: Setup) -> ExitCode {
             }
             Err(_) => not_ready(format, starter, "inaccessible", INACCESSIBLE),
         },
-        Ended::Refused(why) => not_ready(format, starter, why.code(), why.said()),
+        Ended::Refused(why, unapproved) => {
+            let said = unapproved.map_or(why.said(), Unapproved::said);
+            not_ready(format, starter, why.code(), said)
+        }
         Ended::Failed(why) => {
             let message = format!("The service could not start: {why}.");
             not_ready(format, starter, "unavailable", &message)
