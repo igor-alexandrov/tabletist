@@ -182,7 +182,7 @@ stays).
   Tabletist waits for your approval, it is said here, with **Review**.
 
 Where your [administrator's policy](/administrator-policy/) turns
-programmatic access off, the pane has no switch and says so.
+programmatic access off, the pane says so:look[, and has no switch in the macOS, Windows and Linux classic looks. The Omarchy look says it under the switch, which does nothing]{all}:look[, and has no switch]{mac win linux}:look[ under the switch, which does nothing]{omarchy}.
 [Agents](/agents/#connect-an-agent) is the guide.
 
 | Option | Choices | Default |

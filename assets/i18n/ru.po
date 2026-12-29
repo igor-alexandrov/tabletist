@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 15:17-0500\n"
+"POT-Creation-Date: 2026-12-29 16:16-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -15489,6 +15489,11 @@ msgid ""
 msgstr ""
 "Задайте подключению «Чтение» или «Опубликованные запросы» в подключениях. "
 "Новые подключения выключены"
+
+#: src/ui/settings/programs.rs
+msgctxt "programmatic access"
+msgid "Unknown"
+msgstr "Неизвестно"
 
 #: src/ui/settings/programs.rs
 #, rust-format

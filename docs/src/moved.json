@@ -190,6 +190,7 @@
 		"files": "your-look/#files-on-macos"
 	},
 	"settings-window": {
-		"let-agents-use-tabletist": "settings-window/#allow-programmatic-access"
+		"let-agents-use-tabletist": "settings-window/#allow-programmatic-access",
+		"notify-when-an-agent-connects": "settings-window/#notify-when-an-mcp-agent-connects-omarchy-notify-when-mcp-connects"
 	}
 }

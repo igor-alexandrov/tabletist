@@ -49,6 +49,7 @@ The tasks are done, but for two steps of Task 9: the run by hand with a real com
 - "off by your administrator's policy" stands under Omarchy's switch, not beside it, where a narrow window would leave it out.
 - The change that waits says the same sentence as the window's bar.
 - What a check found keeps its own title ("Needs attention"), as it can be about more than reading the approvals.
+- A service that does not say how it is reads "Unknown", not "Running in the background service" as on the boards: nothing is said to serve that may not.
 - `src/shots.rs` renders the pane in every look (`agents_and_cli_shots`).
 
 ## File structure

@@ -984,7 +984,7 @@ fn agent_rows(
         let Some(said) = agent_row(ui, row, server, test, skin) else {
             continue;
         };
-        text_row(
+        let place = text_row(
             ui,
             (index, said.name),
             on,
@@ -993,12 +993,28 @@ fn agent_rows(
             skin,
             actions,
         );
+        if let Some(switch) = said.switch
+            && login_mark(ui, place, switch.on, skin).clicked()
+        {
+            actions.push(Action::SelectSettingsRow(index));
+            actions.push(Action::Service(switch.press));
+        }
         if !said.detail.is_empty() {
             detail(ui, &said.detail, room, skin);
         }
     }
     ui.add_space(14.0);
     note(ui, skin);
+}
+
+/// Start at login's mark at `place`, which a click presses, as an option's
+/// is.
+fn login_mark(ui: &Ui, place: Rect, on: bool, skin: &Skin) -> egui::Response {
+    let name = super::login::TITLE.say(skin.locale);
+    let mark = ui.interact(place, ui.scope_id().with("start-at-login"), Sense::click());
+    mark.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &*name));
+    focus::hint(ui, &mark, place, Ring::Inset { radius: 0 });
+    mark
 }
 
 /// What one of the Agents pane's rows that is no option says.
@@ -1008,6 +1024,8 @@ struct AgentRow {
     hint: Text,
     /// Under the row, where its value has more to say.
     detail: String,
+    /// The switch its value is, for the pointer to press as Enter does.
+    switch: Option<super::login::Switch>,
 }
 
 /// `row`, where it is there and is no option.
@@ -1035,6 +1053,7 @@ fn agent_row(
             value,
             hint,
             detail: detail.to_owned(),
+            switch: None,
         })
     };
     match row {
@@ -1043,7 +1062,7 @@ fn agent_row(
             // Shorter than the sheet's: the value's column is narrow.
             let title = match server.who {
                 Who::Service { .. } => msgid("Running in the service"),
-                Who::Window | Who::Paused | Who::Nobody | Who::Off => line.title,
+                Who::Window | Who::Paused | Who::Unknown | Who::Nobody | Who::Off => line.title,
             };
             let value = status_mark(title, line.tone, skin);
             let hint = match line.acts.first() {
@@ -1063,7 +1082,7 @@ fn agent_row(
                 Who::Window if matches!(line.tone, Tone::Warning) => {
                     (msgid("Off"), line.detail.as_str())
                 }
-                Who::Window | Who::Nobody | Who::Off => (msgid("Off"), ""),
+                Who::Window | Who::Unknown | Who::Nobody | Who::Off => (msgid("Off"), ""),
             };
             let value = status_mark(state, line.tone, skin);
             let hint = act(line.acts.first().copied());
@@ -1093,7 +1112,10 @@ fn agent_row(
                 false => ("[ ]", palette.dim, msgid("only when you start it")),
             };
             let value = Text::one(look, role, mark, color);
-            said(name, value, dim(skin, hint), "")
+            said(name, value, dim(skin, hint), "").map(|row| AgentRow {
+                switch: Some(switch),
+                ..row
+            })
         }
         SettingsRow::ServiceCheck => {
             let check = server.check.as_ref()?;
@@ -1637,7 +1659,7 @@ fn row_frame_called(
 }
 
 /// A row that is no option: its label, what it says, and a hint, whole or
-/// left out.
+/// left out. Where what it says stands.
 fn text_row(
     ui: &mut Ui,
     (index, name): (usize, Msgid),
@@ -1646,7 +1668,7 @@ fn text_row(
     (value, hint): (Text, Text),
     skin: &Skin,
     actions: &mut Vec<Action>,
-) {
+) -> Rect {
     let hint = hint.layout(ui.ctx());
     let (row, left, right, button) = row_frame(ui, (index, name), on_cursor, skin, actions);
     if let Some(button) = &button {
@@ -1658,11 +1680,8 @@ fn text_row(
     let value = value.layout(ui.ctx());
     let at = left + label_width;
     value.paint_left(ui.painter(), at, y);
-    widgets::announce(
-        ui,
-        Rect::from_min_size(pos2(at, row.top()), vec2(value.width(), ROW)),
-        value.galley.text(),
-    );
+    let place = Rect::from_min_size(pos2(at, row.top()), vec2(value.width(), ROW));
+    widgets::announce(ui, place, value.galley.text());
     let hint_left = at + value_width.max(value.width());
     if hint_left + hint.width() <= right {
         hint.paint_left(ui.painter(), hint_left, y);
@@ -1680,6 +1699,7 @@ fn text_row(
             said,
         );
     }
+    place
 }
 
 /// One option's row: its label, its value where a click sets it, and the

@@ -802,6 +802,9 @@ fn the_status_says_the_last_call_where_this_window_serves() {
             &mut harness,
             &format!("{} Fixture · dev", label("Last call just now, on")),
         );
+        // Drawn again as the words go stale, with nothing else going on.
+        let minute = std::time::Duration::from_secs(60);
+        assert!(harness.repaint_after <= minute, "{}", look.name);
     }
 }
 

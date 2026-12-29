@@ -2,7 +2,7 @@
 //! connections they can use: the same in every look, drawn by neither.
 
 use super::background::{Said, Tone};
-use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, number};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, number, pmsgid};
 use crate::model::ServiceAct;
 
 /// How the look writes the app's words: the terminal's in small letters.
@@ -96,6 +96,8 @@ pub(super) enum Who {
     },
     /// A service runs and serves nothing.
     Paused,
+    /// A service runs, and does not say whether it serves.
+    Unknown,
     /// Nothing serves: while a server starts or stops too.
     Nobody,
     /// Access is off.
@@ -107,7 +109,11 @@ impl Who {
     pub(super) fn tells_calls(self) -> bool {
         match self {
             Self::Window | Self::Service { attached: true } => true,
-            Self::Service { attached: false } | Self::Paused | Self::Nobody | Self::Off => false,
+            Self::Service { attached: false }
+            | Self::Paused
+            | Self::Unknown
+            | Self::Nobody
+            | Self::Off => false,
         }
     }
 }
@@ -184,6 +190,14 @@ pub(super) fn serving(
                 words(msgid("On, but nothing is served until it can be")),
                 Tone::Warning,
             )),
+        ),
+        Who::Unknown => (
+            status(
+                pmsgid("programmatic access", "Unknown"),
+                &said.detail,
+                said.tone,
+            ),
+            None,
         ),
         Who::Nobody => (
             status(said.state, &said.detail, said.tone),
@@ -362,8 +376,10 @@ mod tests {
         assert_eq!(status.acts, [ServiceAct::Open]);
         assert_eq!(status.detail, "Nothing serves programs now");
         assert_eq!(keep.unwrap().acts, [ServiceAct::Stop, ServiceAct::Restart]);
-        // Nothing can be done of a service that says nothing.
-        assert!(lines(&[], beside).1.is_none());
+        // A service that does not say how it is is not said to run.
+        let (status, keep) = lines(&[], Who::Unknown);
+        assert_eq!(status.title, "Unknown");
+        assert!(keep.is_none());
         // Off: the two lines never disagree.
         let (status, keep) = lines(&[], Who::Off);
         assert_eq!(status.title, "Off");

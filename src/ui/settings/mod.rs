@@ -550,7 +550,7 @@ fn who(now: &crate::app::Now<'_>) -> programs::Who {
         (Supervision::Beside(Some(status)), _) if status.state == State::Serving => {
             Who::Service { attached: false }
         }
-        (Supervision::Beside(None), _) => Who::Service { attached: false },
+        (Supervision::Beside(None), _) => Who::Unknown,
         (Supervision::Attached(status) | Supervision::Beside(Some(status)), _) => {
             match status.state {
                 State::Paused => Who::Paused,
@@ -563,12 +563,30 @@ fn who(now: &crate::app::Now<'_>) -> programs::Who {
     }
 }
 
-/// What the Agents pane says beside the settings.
-fn server(app: &App) -> programs::Server {
-    let locale = app.locale;
+/// Who serves programs: the pane's lines, with `calls` where this window is
+/// told of them, and whether a review is what a paused service waits for.
+fn serving(
+    app: &App,
+    calls: &str,
+) -> (programs::Who, programs::Line, Option<programs::Line>, bool) {
     let label = |text: &str| app.look.label(text);
     let now = background::over_check(app.serving_now());
     let who = who(&now);
+    let failed = now.why.is_some();
+    let why = now.supervision.status().and_then(|status| status.why);
+    let unverified = why == Some(crate::supervision::Why::ApprovalsUnverified);
+    let said = background::said(now, app.locale, &label);
+    let words = (app.locale, &label as programs::Label<'_>);
+    let (status, keep) = programs::serving(&said, who, (calls, failed), words);
+    let review = who == programs::Who::Paused && unverified;
+    (who, status, keep, review)
+}
+
+/// What the Agents pane says beside the settings: made once a frame, as it
+/// reads what was approved of every connection.
+fn server(app: &App) -> programs::Server {
+    let locale = app.locale;
+    let label = |text: &str| app.look.label(text);
     let last = app.agents.last_call().and_then(|call| {
         let zone = app.zone().unwrap_or_else(jiff::tz::TimeZone::system);
         let ago = crate::ui::id_time::since(call.at, &zone, locale)?;
@@ -583,17 +601,13 @@ fn server(app: &App) -> programs::Server {
     });
     let mcp = app.agents.mcp_sessions();
     let calls = programs::calls_said(mcp, last, (locale, &label));
-    let failed = now.why.is_some();
-    let said = background::said(now, locale, &label);
-    let (status, keep) = programs::serving(&said, who, (&calls, failed), (locale, &label));
-    let unverified = crate::supervision::Why::ApprovalsUnverified;
-    let why = now.supervision.status().and_then(|status| status.why);
+    let (who, status, keep, review) = serving(app, &calls);
     let open = app.programs_inputs().open();
     programs::Server {
         who,
         status,
         keep,
-        review: who == programs::Who::Paused && why == Some(unverified),
+        review,
         check: background::check(app.serving_now(), locale, &label),
         login: login::said(&app.at_login, app.look, locale),
         off: saved.len() - open.len(),
@@ -601,6 +615,18 @@ fn server(app: &App) -> programs::Server {
         held: held(app),
         forbidden: !app.managed.server_allowed(),
     }
+}
+
+/// How long the last call's "2 min ago" stays right, where the pane says
+/// it: to the end of its minute.
+fn call_ages_in(app: &App) -> Option<std::time::Duration> {
+    if !serving(app, "").0.tells_calls() {
+        return None;
+    }
+    let at = app.agents.last_call()?.at;
+    let at = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let age = crate::util::now_secs().saturating_sub(at);
+    Some(std::time::Duration::from_secs(60 - age % 60))
 }
 
 /// The changes that wait for the person's approval: what Review
@@ -624,23 +650,31 @@ fn held(app: &App) -> Option<programs::Held> {
     })
 }
 
-/// Whether the terminal look's screen has `row` now: some of the Agents
-/// pane's come and go with what they are of. The cursor steps over one that
-/// is not there.
-pub(crate) fn there(app: &App, row: SettingsRow) -> bool {
+/// The row of `pane` the cursor is on, `by` rows from where it was left at
+/// `at`. Some of the Agents pane's rows come and go with what they are of:
+/// the cursor steps over one that is not there.
+pub(crate) fn cursor_at(app: &App, pane: SettingsPane, at: usize, by: isize) -> usize {
+    if pane != SettingsPane::Agents {
+        return crate::model::stepped_row(pane.rows(), at, by, |_| true);
+    }
+    // Each worked out once for all of the rows.
     let label = |text: &str| app.look.label(text);
-    let check = || background::check(app.serving_now(), app.locale, &label);
-    match row {
-        SettingsRow::Service => server(app).keep.is_some(),
-        SettingsRow::ServiceRestart => background::said(app.serving_now(), app.locale, &label)
-            .has(ServiceAct::Restart)
-            .is_some(),
-        SettingsRow::ServiceLogin => login::said(&app.at_login, app.look, app.locale).is_some(),
-        SettingsRow::ServiceCheck => check().is_some(),
-        SettingsRow::ServiceKeyring => {
-            check().is_some_and(|said| said.has(ServiceAct::Authorize).is_some())
-        }
-        SettingsRow::AgentsReview => held(app).is_some(),
+    let (_, _, keep, _) = serving(app, "");
+    let has = |act| keep.as_ref().is_some_and(|keep| keep.acts.contains(&act));
+    let restarts = has(ServiceAct::Restart);
+    let logs_in = login::said(&app.at_login, app.look, app.locale).is_some();
+    let check = background::check(app.serving_now(), app.locale, &label);
+    let asks = check
+        .as_ref()
+        .is_some_and(|check| check.has(ServiceAct::Authorize).is_some());
+    let waits = held(app).is_some();
+    crate::model::stepped_row(pane.rows(), at, by, |row| match row {
+        SettingsRow::Service => keep.is_some(),
+        SettingsRow::ServiceRestart => restarts,
+        SettingsRow::ServiceLogin => logs_in,
+        SettingsRow::ServiceCheck => check.is_some(),
+        SettingsRow::ServiceKeyring => asks,
+        SettingsRow::AgentsReview => waits,
         SettingsRow::Option(_)
         | SettingsRow::AgentsStatus
         | SettingsRow::AgentsTest
@@ -650,12 +684,7 @@ pub(crate) fn there(app: &App, row: SettingsRow) -> bool {
         | SettingsRow::AgentsAccess
         | SettingsRow::AiKey
         | SettingsRow::AiModel => true,
-    }
-}
-
-/// The row of `pane` the cursor is on, where it was left at `at`.
-pub(crate) fn cursor_at(app: &App, pane: SettingsPane, at: usize, by: isize) -> usize {
-    crate::model::stepped_row(pane.rows(), at, by, |row| there(app, row))
+    })
 }
 
 /// How the sheet draws for `dialog`: the look, the palette and the
@@ -1093,10 +1122,10 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
     match row {
         // What the row says can be done of it, else the calls.
         SettingsRow::AgentsStatus => {
-            let server = server(app);
-            match server.status.acts.first() {
+            let (_, status, _, review) = serving(app, "");
+            match status.acts.first() {
                 Some(act) => Some(vec![Action::Service(*act)]),
-                None if server.review => Some(vec![Action::ReviewAccess]),
+                None if review => Some(vec![Action::ReviewAccess]),
                 None => show(AgentsView::Activity),
             }
         }
@@ -1110,7 +1139,7 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
             Some(Vec::new())
         }
         SettingsRow::Service => {
-            let act = server(app).keep?.acts.first().copied()?;
+            let act = serving(app, "").2?.acts.first().copied()?;
             Some(vec![Action::Service(act)])
         }
         SettingsRow::ServiceRestart => {
@@ -1578,6 +1607,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(Dialog::Settings(dialog)) = &app.dialog else {
         return;
     };
+    if dialog.pane == SettingsPane::Agents
+        && let Some(ages) = call_ages_in(app)
+    {
+        ctx.request_repaint_after(ages);
+    }
     let mut actions = Vec::new();
     // A row being recorded has the frame's keys before anything else: the
     // key is the row's, whatever it would do otherwise. A button of the

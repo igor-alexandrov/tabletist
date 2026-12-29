@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 15:17-0500\n"
+"POT-Creation-Date: 2026-12-29 16:16-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14588,6 +14588,11 @@ msgstr ""
 
 #: src/ui/settings/programs.rs
 msgid "On, but nothing is served until it can be"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgctxt "programmatic access"
+msgid "Unknown"
 msgstr ""
 
 #: src/ui/settings/programs.rs

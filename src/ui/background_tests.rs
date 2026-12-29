@@ -376,7 +376,7 @@ fn the_status_and_the_buttons_follow_what_listens() {
         assert!(harness.has(HERE));
         // A service that says nothing is not said to be reached.
         supervised(&mut harness, Supervision::Beside(None));
-        assert!(!harness.has(HERE) && harness.has("Running in the background service"));
+        assert!(!harness.has(HERE) && harness.has("Unknown"));
     }
 }
 
@@ -776,6 +776,12 @@ fn the_terminal_looks_rows_restart_and_set_start_at_login() {
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     let last = logins(&harness).last().unwrap().1;
     assert_eq!(last, Some(crate::startup::Command::Enable));
+    // The mark is pressed too, as an option's is, wherever the cursor is.
+    login_answers(&mut harness, states[1].0.clone());
+    harness.app.apply(Action::SelectSettingsRow(0));
+    harness.click_as(LOGIN, egui::accesskit::Role::CheckBox);
+    let last = logins(&harness).last().unwrap().1;
+    assert_eq!(last, Some(crate::startup::Command::Disable));
 }
 
 /// A restart is offered beside a service that runs, by its name, and not
