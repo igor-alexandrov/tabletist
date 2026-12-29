@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -339,6 +340,83 @@ async fn a_restart_tells_of_an_owner_that_does_not_stay() {
         };
         assert_eq!(restarted, told);
     }
+}
+
+/// An owner of `dir` that does not say how it is, and how often it was asked.
+/// One look asks twice. `goes`: it lets the folder go before its second
+/// answer, and is gone by the time that is read. Its task ends then, and
+/// fails where the folder stays held.
+fn mute(dir: &Path, goes: bool) -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    let owner = Arc::new(Owner::take(dir).unwrap());
+    let (questions, mut heard) = tokio::sync::mpsc::channel::<Question>(8);
+    let mut listening = Some(control::listen(owner, questions).unwrap());
+    let (asked, dir) = (Arc::new(AtomicUsize::new(0)), dir.to_owned());
+    let count = Arc::clone(&asked);
+    let task = tokio::spawn(async move {
+        while let Some(question) = heard.recv().await {
+            if count.fetch_add(1, Ordering::SeqCst) == 1 && goes {
+                listening = None;
+                let free = async {
+                    while ownership::is_held(&dir).unwrap() {
+                        tokio::task::yield_now().await;
+                    }
+                };
+                let freed = tokio::time::timeout(TIME, free).await;
+                freed.expect("the owner that went still holds the folder");
+            }
+            let code = Code::Stopping;
+            let _ = question.answer.send(Told::Refused { code });
+        }
+        drop(listening);
+    });
+    (asked, task)
+}
+
+/// The folder is free by the end of the first look. Only a look with time to
+/// spare takes another, and finds it so.
+#[tokio::test]
+async fn a_look_without_grace_keeps_to_the_owner_it_saw() {
+    for (grace, found) in [
+        (Duration::ZERO, Found::Inaccessible),
+        (STARTING, Found::Stopped),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (asked, task) = mute(dir.path(), true);
+        let looked = find_within(dir.path(), grace).await.unwrap();
+        let ended = tokio::time::timeout(TIME, task).await;
+        ended.expect("the owner did not go").unwrap();
+        assert_eq!(looked, found);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert!(!ownership::is_held(dir.path()).unwrap());
+    }
+}
+
+/// Whoever has the folder and says nothing once the old service let it go is
+/// somebody else: one that starts, or ends. It is looked at once, and no
+/// service is started after it. A start of its own asks it again.
+#[tokio::test]
+async fn a_restart_does_not_wait_for_another_that_says_nothing() {
+    // Held to the end: neither start may find the folder free.
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let ((once, _), (again, _)) = (mute(dir.path(), false), mute(other.path(), false));
+    let (replacing, plain) = tokio::join!(
+        start_within(dir.path(), TIME, true),
+        start_within(other.path(), Duration::ZERO, false)
+    );
+    let replacing = replacing.unwrap();
+    assert_eq!(replacing, Started::Conflict(Found::Inaccessible));
+    assert_eq!(once.load(Ordering::SeqCst), 2);
+    assert_eq!(plain.unwrap(), Started::TimedOut);
+    assert!(again.load(Ordering::SeqCst) > 2);
+    let left = Left {
+        sessions: 0,
+        desktops: 0,
+    };
+    let told = came(replacing, left);
+    assert!(
+        matches!(&told, Restarted::NotStarted { code, .. } if code == "inaccessible"),
+        "{told:?}"
+    );
 }
 
 #[tokio::test]

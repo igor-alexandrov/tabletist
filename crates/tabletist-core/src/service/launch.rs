@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::readiness::Readiness;
-use super::{Found, find};
+use super::{Found, STARTING, find, find_within};
 use crate::control::{self, Ask, Busy, Code, State, Status, Told, Untold};
 use crate::ownership;
 
@@ -200,15 +200,18 @@ async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Re
     let deadline = begun + time;
     // Another had the place when a service was started here.
     let mut owned = false;
+    // The directory was found free before a restart's start: whoever says
+    // nothing there is not waited for, since their end would look the same.
+    let grace = if replaces { Duration::ZERO } else { STARTING };
     loop {
-        match find(dir).await? {
+        match find_within(dir, grace).await? {
             Found::Background(status) => match status.state {
                 State::Serving | State::Paused => return Ok(Started::AlreadyRunning(status)),
                 State::Stopping if replaces => return Ok(Started::AlreadyRunning(status)),
                 // Its place is free in a moment.
                 State::Stopping => {}
             },
-            Found::Inaccessible if begun.elapsed() < SILENT => {}
+            Found::Inaccessible if !replaces && begun.elapsed() < SILENT => {}
             other @ (Found::Incompatible { .. } | Found::Embedded { .. } | Found::Inaccessible) => {
                 return Ok(Started::Conflict(other));
             }

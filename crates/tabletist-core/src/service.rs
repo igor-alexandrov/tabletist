@@ -116,7 +116,14 @@ const STARTING: Duration = ownership::LOCK_GRACE;
 /// Who owns `dir`. Makes and removes nothing there, opens no database, and
 /// asks nothing but the two endpoints in it.
 pub async fn find(dir: &Path) -> std::io::Result<Found> {
-    let deadline = tokio::time::Instant::now() + STARTING;
+    find_within(dir, STARTING).await
+}
+
+/// The same, asking an owner that says nothing again for as long as `grace`.
+/// With none it is asked once, and is `Inaccessible` though it lets the
+/// directory go right after.
+async fn find_within(dir: &Path, grace: Duration) -> std::io::Result<Found> {
+    let deadline = tokio::time::Instant::now() + grace;
     loop {
         if let Some(service) = background(dir).await {
             return Ok(service);
