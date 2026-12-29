@@ -354,7 +354,8 @@ fn publications(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let button = super::widgets::button(ui, &unpublish, &look);
+                                    let button =
+                                        super::widgets::button(ui, &look.label(&unpublish), &look);
                                     // Each button is named for its query, for a
                                     // screen reader and for the tests.
                                     let named = crate::i18n::gettext(locale, "Unpublish {query}")

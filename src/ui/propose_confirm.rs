@@ -11,7 +11,7 @@
 use egui::Id;
 
 use crate::format::review_text;
-use crate::i18n::{Locale, msgid};
+use crate::i18n::{Locale, gettext, msgid};
 use crate::keymap::{Command, Layout, Scope};
 use crate::model::{Action, ProposalsConfirm, ProposalsRefused};
 use crate::proposals::{Operation, Proposals};
@@ -62,16 +62,13 @@ pub(crate) fn table_lines(locale: Locale, proposals: &Proposals) -> Vec<String> 
 
 /// The limits in words, each exactly as granted: in KB and minutes where
 /// they are whole, otherwise in bytes and seconds, never rounded.
-pub(crate) fn limits_line(locale: Locale, proposals: &Proposals) -> String {
+pub(crate) fn limits_line(skin: Skin<'_>, proposals: &Proposals) -> String {
     let limits = proposals.limits;
     let (rows, pending) = (limits.rows.to_string(), limits.pending.to_string());
     let whole = limits.bytes.is_multiple_of(1024) && limits.expiry_secs.is_multiple_of(60);
     match whole {
         true => crate::i18n::fill(
-            &msgid(
-                "At most {rows} rows and {size} KB a proposal, {pending} waiting at once, each expiring after {minutes} min",
-            )
-            .say(locale),
+            &skin.say(msgid("At most {rows} rows and {size} KB a proposal, {pending} waiting at once, each expiring after {minutes} min")),
             &[
                 ("{rows}", &rows),
                 ("{size}", &(limits.bytes / 1024).to_string()),
@@ -80,10 +77,7 @@ pub(crate) fn limits_line(locale: Locale, proposals: &Proposals) -> String {
             ],
         ),
         false => crate::i18n::fill(
-            &msgid(
-                "At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, each expiring after {seconds} s",
-            )
-            .say(locale),
+            &skin.say(msgid("At most {rows} rows and {bytes} bytes a proposal, {pending} waiting at once, each expiring after {seconds} s")),
             &[
                 ("{rows}", &rows),
                 ("{bytes}", &limits.bytes.to_string()),
@@ -98,10 +92,10 @@ pub(crate) fn limits_line(locale: Locale, proposals: &Proposals) -> String {
 /// that goes on the one above) and its words.
 fn facts(
     confirm: &ProposalsConfirm,
-    locale: Locale,
+    skin: Skin<'_>,
     platform: crate::env::Platform,
 ) -> Vec<(String, String)> {
-    let say = |text| crate::i18n::Msgid::say(text, locale).into_owned();
+    let say = |text| skin.say(text);
     let environment = confirm
         .environment
         .named(platform)
@@ -123,7 +117,7 @@ fn facts(
         (say(msgid("Hidden")), or_none(&confirm.hidden)),
         (say(msgid("Masked")), or_none(&confirm.masked)),
     ];
-    for (at, line) in table_lines(locale, &confirm.proposals)
+    for (at, line) in table_lines(skin.locale, &confirm.proposals)
         .into_iter()
         .enumerate()
     {
@@ -133,10 +127,7 @@ fn facts(
         };
         lines.push((label, line));
     }
-    lines.push((
-        say(msgid("Limits")),
-        limits_line(locale, &confirm.proposals),
-    ));
+    lines.push((say(msgid("Limits")), limits_line(skin, &confirm.proposals)));
     lines
 }
 
@@ -152,7 +143,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
         palette: &palette,
         locale,
     };
-    let say = |text| crate::i18n::Msgid::say(text, locale).into_owned();
+    let say = |text| skin.say(text);
     let mut actions = Vec::new();
     let platform = crate::env::Platform::of(&look);
     let modal = widgets::modal(Id::unique("propose-confirm"), &look, &palette).show(ctx, |ui| {
@@ -192,7 +183,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
             .max_height((ui.ctx().content_rect().height() - 300.0).max(96.0))
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for (label, value) in facts(confirm, locale, platform) {
+                for (label, value) in facts(confirm, skin, platform) {
                     ui.horizontal_top(|ui| {
                         let (label_at, _) = ui
                             .allocate_exact_size(egui::vec2(110.0, 0.0), egui::Sense::hover());
@@ -227,10 +218,17 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &ProposalsConfirm) -> Ve
                 .label(ui);
         }
         ui.add_space(12.0);
-        let (cancel, keep) = (say(msgid("Cancel")), say(msgid("Let programs propose")));
+        // Named for a screen reader as in every look.
+        let (cancel_named, keep_named) = (
+            gettext(locale, "Cancel"),
+            gettext(locale, "Let programs propose"),
+        );
+        let (cancel, keep) = (look.label(&cancel_named), look.label(&keep_named));
+        let cancel = ButtonSpec::new(&cancel).label(&cancel_named);
+        let keep = ButtonSpec::new(&keep).label(&keep_named);
         let buttons = match confirm.refused {
-            Some(_) => vec![ButtonSpec::new(&cancel).primary()],
-            None => vec![ButtonSpec::new(&cancel), ButtonSpec::new(&keep).primary()],
+            Some(_) => vec![cancel.primary()],
+            None => vec![cancel, keep.primary()],
         };
         match button_row(ui, buttons, skin).1 {
             Some(0) => actions.push(Action::CloseDialog),

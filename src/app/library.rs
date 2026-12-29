@@ -191,7 +191,10 @@ impl App {
                         crate::i18n::gettext(locale, "{name} · revision {n}")
                     }
                 };
-                let line = line
+                // The query's name keeps its own case.
+                let line = self
+                    .look
+                    .label(&line)
                     .replace("{name}", &publication.name)
                     .replace("{n}", &publication.revision.to_string());
                 (publication.query.clone(), line)

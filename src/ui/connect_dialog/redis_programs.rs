@@ -190,7 +190,7 @@ fn prefixes(ui: &mut Ui, edit: &mut KeysEdit, separator: &str, skin: &Skin) {
         ui.add_space(4.0);
         sentence(ui, &error.say(skin.locale), palette.danger, skin);
     }
-    if let Some(loose) = loose_line(skin.locale, &edit.prefixes, separator) {
+    if let Some(loose) = loose_line((skin.look, skin.locale), &edit.prefixes, separator) {
         ui.add_space(4.0);
         sentence(ui, &loose, palette.warning, skin);
     }
@@ -287,7 +287,7 @@ fn standing_lines(edit: &KeysEdit, standing: &KeysStanding, skin: &Skin) -> Vec<
             &[
                 ("{access}", &skin.say(level_word(left.access))),
                 ("{prefixes}", &prefixes_line(left)),
-                ("{limits}", &limits_line(skin.locale, left)),
+                ("{limits}", &limits_line((skin.look, skin.locale), left)),
             ],
         )),
     }

@@ -439,12 +439,22 @@ fn the_held_bar_says_what_changed_and_its_buttons_answer_it() {
         let bar = harness.painted_rect("Fixture").expect("the connection bar");
         changed_outside(&mut harness, tab);
         let said = crate::ui::agents_held_said(
-            harness.app.locale,
+            (&look, harness.app.locale),
             &harness.app.agents_held,
             &harness.app.connections.connections,
         )
         .unwrap();
         assert!(said.contains("agents may read Fixture · dev"), "{said}");
+        let asks = look.label("Keep it, or put it back?");
+        assert!(said.ends_with(&asks), "{}: {said}", look.name);
+        for button in ["Keep", "Put back"] {
+            let shown = look.label(button);
+            assert!(
+                harness.painted_rect(&shown).is_some(),
+                "{}: {shown}",
+                look.name
+            );
+        }
         assert!(harness.has(&said), "{}", look.name);
         // Under the connection bar, which stays at the window's top.
         assert_eq!(harness.painted_rect("Fixture"), Some(bar), "{}", look.name);
@@ -2859,7 +2869,7 @@ fn the_held_bar_writes_a_braced_connection_name_as_it_is() {
         },
     ];
     let said = crate::ui::agents_held_said(
-        harness.app.locale,
+        (&harness.app.look, harness.app.locale),
         &harness.app.agents_held,
         &harness.app.connections.connections,
     )

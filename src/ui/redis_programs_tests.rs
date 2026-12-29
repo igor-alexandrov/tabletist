@@ -263,9 +263,9 @@ fn a_wider_grant_asks_first_and_cancel_changes_nothing() {
         for said in [
             CONFIRM,
             NAME,
-            "Programs read key names, types, lengths and expiry, never a value.",
+            &look.label("Programs read key names, types, lengths and expiry, never a value."),
             "\"session:\"",
-            LIMITS,
+            &look.label(LIMITS),
         ] {
             assert!(harness.has(said), "{name}: {said}");
         }
@@ -369,11 +369,11 @@ fn an_edit_of_the_file_is_held() {
         harness.app.check_agents();
         harness.app.apply(Action::ReviewAccess);
         for said in [
-            "Bookshop cache · dev · Redis keys",
-            "Programs also read what the keys hold, a bounded preview at a time.",
-            "Prefixes: \"cart:\", \"session:\"",
-            "Programs read less than this until you confirm it.",
-            "Needs its own confirmation: Keep all does not keep it.",
+            &*format!("Bookshop cache · dev · {}", look.label("Redis keys")),
+            &look.label("Programs also read what the keys hold, a bounded preview at a time."),
+            &look.label("Prefixes: \"cart:\", \"session:\""),
+            &look.label("Programs read less than this until you confirm it."),
+            &look.label("Needs its own confirmation: Keep all does not keep it."),
         ] {
             assert!(harness.has(said), "{name}: {said}");
         }
@@ -474,7 +474,7 @@ fn an_administrators_limit_is_said() {
             format!(
                 "{} {}.",
                 look.label("Administrator: at most Names, under \"session:a\"."),
-                LIMITS.replacen("100", "7", 1)
+                look.label(LIMITS).replacen("100", "7", 1)
             ),
             "{name}"
         );
@@ -483,9 +483,9 @@ fn an_administrators_limit_is_said() {
         harness.app.apply(Action::ConfirmKeys(id.clone()));
         harness.settle();
         assert!(confirm(&harness).lowered, "{name}");
-        assert!(harness.has(
+        assert!(harness.has(&look.label(
             "The administrator's policy lowers what the connection asks for: this is what is left."
-        ));
+        )));
         harness.click(CONFIRM);
         harness.settle();
         let mut left = asks("names", json!(["session:a"]));
@@ -501,15 +501,19 @@ fn an_administrators_limit_is_said() {
         harness.app.send_agents_policy();
         assert_eq!(served_keys(&harness), None, "{name}");
         harness.app.apply(Action::ReviewAccess);
-        assert!(
-            harness.has("Not in force: the administrator's policy lets programs read none of it.")
-        );
+        assert!(harness.has(
+            &look.label("Not in force: the administrator's policy lets programs read none of it.")
+        ));
         assert!(
             !harness.has("Review the keys of Bookshop cache · dev…"),
             "{name}"
         );
         harness.app.apply(Action::ConfirmKeys(id.clone()));
-        assert!(harness.has("The administrator's policy lets programs read none of these keys."));
+        assert!(
+            harness.has(
+                &look.label("The administrator's policy lets programs read none of these keys.")
+            )
+        );
         assert!(!harness.has(CONFIRM) || confirm(&harness).refused.is_some());
         harness.app.apply(Action::CloseDialog);
         edit(&mut harness, &id);
@@ -532,9 +536,9 @@ fn without_the_keyring_nothing_is_kept() {
         );
         harness.app.apply(Action::ConfirmKeys(id.clone()));
         assert!(
-            harness.has(
+            harness.has(&look.label(
                 "Letting programs read keys needs the system keyring, which did not answer. Nothing is kept."
-            ),
+            )),
             "{name}"
         );
         let tree = harness.settle();
@@ -637,9 +641,9 @@ fn the_confirmations_facts_have_their_names_and_limits_of_one_read_well() {
         for (fact, value) in [
             ("Environment", "dev"),
             ("Key prefixes", "\"cart:\""),
-            ("Limits", limits),
+            ("Limits", &*look.label(limits)),
         ] {
-            assert_eq!(at(fact) + 1, at(value), "{name}: {fact}");
+            assert_eq!(at(&look.label(fact)) + 1, at(value), "{name}: {fact}");
         }
         assert!(!said.iter().any(String::is_empty), "{name}");
     }
@@ -652,6 +656,7 @@ fn a_prefix_that_covers_more_than_its_group_is_said() {
                 the same way: session";
     for look in Look::ALL {
         let name = look.name;
+        let said = &look.label(said);
         let (mut harness, id) = cache(look, Some(asks("names", json!(["cart:", "session"]))));
         edit(&mut harness, &id);
         assert!(harness.has(said), "{name}: editor");
@@ -665,7 +670,7 @@ fn a_prefix_that_covers_more_than_its_group_is_said() {
         assert!(
             !labels(&tree)
                 .iter()
-                .any(|label| label.starts_with("Without")),
+                .any(|label| label.starts_with(&look.label("Without"))),
             "{name}"
         );
     }

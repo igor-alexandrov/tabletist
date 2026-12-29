@@ -681,7 +681,7 @@ fn agents_held(
         palette,
         look,
     } = paint;
-    let Some(said) = agents_held_said(locale, held, saved) else {
+    let Some(said) = agents_held_said((&look, locale), held, saved) else {
         return 0.0;
     };
     // The buttons answer what the bar says, not what a later change holds.
@@ -700,21 +700,29 @@ fn agents_held(
                     crate::i18n::gettext(locale, "Keep"),
                     crate::i18n::gettext(locale, "Put back"),
                 );
+                // Drawn in the look's case, and named as in every look.
+                let shown = (look.label(&keep), look.label(&back));
+                let named = |ui: &mut egui::Ui, shown: &str, name: &str| {
+                    let button = widgets::button(ui, shown, &look);
+                    button
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                    button.clicked()
+                };
                 // The buttons' room, then the words wrap in the rest.
                 let pad = 2.0 * ui.spacing().button_padding.x;
                 let width =
                     |text: &str| widgets::body(&look).width(ui.ctx(), look.faces, text) + pad;
-                let buttons = width(&keep) + width(&back) + 24.0;
+                let buttons = width(&shown.0) + width(&shown.1) + 24.0;
                 let room = (ui.available_width() - buttons).max(0.0);
                 crate::typography::Text::one(&look, widgets::body(&look), &said, palette.text)
                     .wrap(room)
                     .layout(ui.ctx())
                     .label(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, &keep, &look).clicked() {
+                    if named(ui, &shown.0, &keep) {
                         actions.push(Action::KeepAgentChangesFromBar(held.clone()));
                     }
-                    if widgets::button(ui, &back, &look).clicked() {
+                    if named(ui, &shown.1, &back) {
                         actions.push(Action::PutBackAgentChanges(held.clone()));
                     }
                 });
@@ -727,7 +735,7 @@ fn agents_held(
 /// with the saved connections' names, and the question. `None` with
 /// nothing held.
 pub fn agents_held_said(
-    locale: crate::i18n::Locale,
+    (look, locale): (&crate::theme::Look, crate::i18n::Locale),
     held: &[crate::agents_shown::Raised],
     saved: &[crate::connections::SavedConnection],
 ) -> Option<String> {
@@ -808,18 +816,12 @@ pub fn agents_held_said(
     // Nothing agents may do: what the log keeps of what they did.
     if held.contains(&Raised::KeepValues) {
         return Some(
-            crate::i18n::gettext(
-                locale,
-                "Changed outside Tabletist: {changes}. Until you answer, none of it is in force. Keep it, or put it back?",
-            )
+            look.label(&crate::i18n::gettext(locale, "Changed outside Tabletist: {changes}. Until you answer, none of it is in force. Keep it, or put it back?"))
             .replace("{changes}", &changes),
         );
     }
     Some(
-        crate::i18n::gettext(
-            locale,
-            "Agent access was changed outside Tabletist: {changes}. Until you answer, agents may not. Keep it, or put it back?",
-        )
+        look.label(&crate::i18n::gettext(locale, "Agent access was changed outside Tabletist: {changes}. Until you answer, agents may not. Keep it, or put it back?"))
         .replace("{changes}", &changes),
     )
 }

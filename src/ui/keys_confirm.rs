@@ -9,9 +9,10 @@ use egui::Id;
 
 use crate::approvals::keys::{KeysAccess, KeysAllowed, Prefixes, WhyNoKeys};
 use crate::format::{review_ident, review_text};
-use crate::i18n::{Locale, Msgid, fill, msgid};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid};
 use crate::keymap::{Command, Layout, Scope};
 use crate::model::{Action, KeysConfirm, KeysRefused, prefix_words};
+use crate::theme::Look;
 use crate::typography::Text;
 use crate::ui::Paint;
 use crate::ui::widgets::{self, ButtonSpec};
@@ -54,7 +55,11 @@ pub(crate) fn prefixes_line(keys: &KeysAllowed) -> String {
 
 /// What a prefix with no `separator` at its end also covers, where one of
 /// `prefixes` has none: `session` begins `sessions-admin:1` too.
-pub(crate) fn loose_line(locale: Locale, prefixes: &Prefixes, separator: &str) -> Option<String> {
+pub(crate) fn loose_line(
+    (look, locale): (&Look, Locale),
+    prefixes: &Prefixes,
+    separator: &str,
+) -> Option<String> {
     let loose: Vec<String> = prefixes
         .iter()
         .filter(|prefix| !separator.is_empty() && !prefix.bytes().ends_with(separator.as_bytes()))
@@ -62,10 +67,7 @@ pub(crate) fn loose_line(locale: Locale, prefixes: &Prefixes, separator: &str) -
         .collect();
     (!loose.is_empty()).then(|| {
         fill(
-            &msgid(
-                "Without {separator} at the end, a prefix also covers every longer name that begins the same way: {prefixes}",
-            )
-            .say(locale),
+            &look.label(&msgid("Without {separator} at the end, a prefix also covers every longer name that begins the same way: {prefixes}").say(locale)),
             &[
                 ("{separator}", &review_ident(separator)),
                 ("{prefixes}", &loose.join(", ")),
@@ -77,7 +79,7 @@ pub(crate) fn loose_line(locale: Locale, prefixes: &Prefixes, separator: &str) -
 /// The limits, each exactly as granted: the preview's size in KB where that
 /// is whole, otherwise in bytes. Each number stands after what it counts,
 /// so that 1 of it needs no words of its own in any language.
-pub(crate) fn limits_line(locale: Locale, keys: &KeysAllowed) -> String {
+pub(crate) fn limits_line((look, locale): (&Look, Locale), keys: &KeysAllowed) -> String {
     let limits = keys.limits;
     let (words, size) = match limits.bytes.is_multiple_of(1024) {
         true => (
@@ -94,7 +96,7 @@ pub(crate) fn limits_line(locale: Locale, keys: &KeysAllowed) -> String {
         ),
     };
     fill(
-        &words.say(locale),
+        &look.label(&words.say(locale)),
         &[
             ("{keys}", &limits.keys.to_string()),
             ("{steps}", &limits.steps.to_string()),
@@ -127,10 +129,11 @@ pub(crate) fn why_words(why: WhyNoKeys, administrator: bool) -> Msgid {
 /// that goes on the one above) and its words.
 fn facts(
     confirm: &KeysConfirm,
-    locale: Locale,
+    skin: Skin<'_>,
     platform: crate::env::Platform,
 ) -> Vec<(String, String)> {
-    let say = |text: Msgid| text.say(locale).into_owned();
+    let say = |text: Msgid| skin.say(text);
+    let words = (skin.look, skin.locale);
     let environment = confirm
         .environment
         .named(platform)
@@ -149,10 +152,10 @@ fn facts(
             };
             lines.push((label, prefix_words(prefix)));
         }
-        if let Some(loose) = loose_line(locale, &keys.prefixes, &confirm.separator) {
+        if let Some(loose) = loose_line(words, &keys.prefixes, &confirm.separator) {
             lines.push((String::new(), loose));
         }
-        lines.push((say(msgid("Limits")), limits_line(locale, keys)));
+        lines.push((say(msgid("Limits")), limits_line(words, keys)));
     }
     lines
 }
@@ -169,7 +172,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &KeysConfirm) -> Vec<Act
         palette: &palette,
         locale,
     };
-    let say = |text: Msgid| text.say(locale).into_owned();
+    let say = |text: Msgid| skin.say(text);
     let mut actions = Vec::new();
     let platform = crate::env::Platform::of(&look);
     let modal = widgets::modal(Id::unique("keys-confirm"), &look, &palette).show(ctx, |ui| {
@@ -217,7 +220,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &KeysConfirm) -> Vec<Act
             .max_height((ui.ctx().content_rect().height() - 340.0).max(96.0))
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for (label, value) in facts(confirm, locale, platform) {
+                for (label, value) in facts(confirm, skin, platform) {
                     ui.horizontal_top(|ui| {
                         let laid = Text::one(&look, small, &label, palette.secondary)
                             .wrap(110.0)
@@ -252,14 +255,18 @@ pub fn show(ctx: &egui::Context, paint: Paint, confirm: &KeysConfirm) -> Vec<Act
             sentence(ui, &say(said), palette.warning);
         }
         ui.add_space(12.0);
-        let (cancel, keep) = (
-            say(msgid("Cancel")),
-            say(msgid("Let programs read these keys")),
+        // Named for a screen reader as in every look.
+        let (cancel_named, keep_named) = (
+            gettext(locale, "Cancel"),
+            gettext(locale, "Let programs read these keys"),
         );
+        let (cancel, keep) = (look.label(&cancel_named), look.label(&keep_named));
+        let cancel = ButtonSpec::new(&cancel).label(&cancel_named).primary();
+        let keep = ButtonSpec::new(&keep).label(&keep_named);
         // Cancel is the default: letting programs in is a choice of its own.
         let buttons = match confirm.refused {
-            Some(_) => vec![ButtonSpec::new(&cancel).primary()],
-            None => vec![ButtonSpec::new(&cancel).primary(), ButtonSpec::new(&keep)],
+            Some(_) => vec![cancel],
+            None => vec![cancel, keep],
         };
         match button_row(ui, buttons, skin).1 {
             Some(0) => actions.push(Action::CloseDialog),

@@ -10,7 +10,7 @@ use egui::{Id, Key, Modifiers};
 use crate::agents_shown::Raised;
 use crate::app::redis_keys::KeysHeld;
 use crate::connections::{AgentAccess, ConnectionId, SavedConnection};
-use crate::i18n::gettext;
+use crate::i18n::{gettext, msgid};
 use crate::model::Action;
 use crate::typography::Text;
 use crate::ui::widgets::{self, ButtonSpec};
@@ -327,35 +327,33 @@ fn proposals_rows(
         };
         ui.horizontal(|ui| {
             let room = (ui.available_width() - KEEP_ROOM).max(80.0);
-            let title = gettext(locale, "{name} · Proposed changes").replace("{name}", name);
+            let title = skin
+                .say(msgid("{name} · Proposed changes"))
+                .replace("{name}", name);
             Text::one(look, widgets::body(look), &title, palette.text)
                 .wrap(room)
                 .layout(ui.ctx())
                 .label(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let review = gettext(locale, "Review…");
-                if widgets::button(ui, &review, look)
-                    .on_hover_text(gettext(
-                        locale,
+                let named = gettext(locale, "Review…");
+                let response =
+                    widgets::button(ui, &look.label(&named), look).on_hover_text(skin.say(msgid(
                         "Programs may propose changes only once you confirm them here.",
-                    ))
-                    .clicked()
-                {
+                    )));
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
+                if response.clicked() {
                     actions.push(Action::ConfirmProposals(id.clone()));
                 }
             });
         });
         let small = widgets::secondary(look);
         let mut lines = crate::ui::propose_confirm::table_lines(locale, asked);
-        lines.push(crate::ui::propose_confirm::limits_line(locale, asked));
+        lines.push(crate::ui::propose_confirm::limits_line(skin, asked));
         if keep_all {
-            lines.push(
-                gettext(
-                    locale,
-                    "Needs its own confirmation: Keep all does not keep it.",
-                )
-                .into_owned(),
-            );
+            lines.push(skin.say(msgid(
+                "Needs its own confirmation: Keep all does not keep it.",
+            )));
         }
         for line in lines {
             Text::one(look, small, &line, palette.secondary)
@@ -391,7 +389,7 @@ fn keys_rows(
         ui.horizontal(|ui| {
             let room = (ui.available_width() - KEEP_ROOM).max(80.0);
             let title = crate::i18n::fill(
-                &gettext(locale, "{name} · Redis keys"),
+                &skin.say(msgid("{name} · Redis keys")),
                 &[("{name}", &name)],
             );
             Text::one(look, widgets::body(look), &title, palette.text)
@@ -402,11 +400,10 @@ fn keys_rows(
                 return;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let review = gettext(locale, "Review…");
-                let response = widgets::button(ui, &review, look).on_hover_text(gettext(
-                    locale,
+                let review = skin.say(msgid("Review…"));
+                let response = widgets::button(ui, &review, look).on_hover_text(skin.say(msgid(
                     "Programs may read these keys only once you confirm them here.",
-                ));
+                )));
                 // Named with its connection, for a screen reader.
                 let named = crate::i18n::fill(
                     &gettext(locale, "Review the keys of {name}…"),
@@ -422,32 +419,24 @@ fn keys_rows(
         let asked = each.asked.as_ref().unwrap_or(&each.file);
         let mut lines = vec![
             review_text(&target_words(locale, &each.target), &[]),
-            level_words(asked.access).say(locale).into_owned(),
+            skin.say(level_words(asked.access)),
             crate::i18n::fill(
-                &gettext(locale, "Prefixes: {prefixes}"),
+                &skin.say(msgid("Prefixes: {prefixes}")),
                 &[("{prefixes}", &prefixes_line(asked))],
             ),
-            limits_line(locale, asked),
+            limits_line((look, locale), asked),
         ];
-        lines.extend(loose_line(locale, &asked.prefixes, &each.separator));
+        lines.extend(loose_line((look, locale), &asked.prefixes, &each.separator));
         match &each.now.allowed {
-            Ok(_) => lines.push(
-                gettext(locale, "Programs read less than this until you confirm it.").into_owned(),
-            ),
-            Err(why) => lines.push(
-                why_words(*why, each.asked.is_none())
-                    .say(locale)
-                    .into_owned(),
-            ),
+            Ok(_) => {
+                lines.push(skin.say(msgid("Programs read less than this until you confirm it.")))
+            }
+            Err(why) => lines.push(skin.say(why_words(*why, each.asked.is_none()))),
         }
         if keep_all {
-            lines.push(
-                gettext(
-                    locale,
-                    "Needs its own confirmation: Keep all does not keep it.",
-                )
-                .into_owned(),
-            );
+            lines.push(skin.say(msgid(
+                "Needs its own confirmation: Keep all does not keep it.",
+            )));
         }
         for line in lines {
             Text::one(look, small, &line, palette.secondary)
@@ -489,23 +478,17 @@ pub fn show(
     let log_alone = values && held.len() == 1 && proposals.is_empty();
     let modal = widgets::modal(Id::unique("access-review"), &look, &palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), 560.0));
-        let title = gettext(locale, "Review programmatic access");
+        let title = skin.say(msgid("Review programmatic access"));
         widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
         ui.add_space(8.0);
         let width = ui.available_width();
         let nothing = held.is_empty() && proposals.is_empty() && keys.is_empty();
         let lead = if nothing {
-            gettext(locale, "Nothing is waiting for your approval.")
+            skin.say(msgid("Nothing is waiting for your approval."))
         } else if log_alone {
-            gettext(
-                locale,
-                "Tabletist's settings file has the log keep more than this computer approved. Until you keep it, the log keeps none of it.",
-            )
+            skin.say(msgid("Tabletist's settings file has the log keep more than this computer approved. Until you keep it, the log keeps none of it."))
         } else {
-            gettext(
-                locale,
-                "Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.",
-            )
+            skin.say(msgid("Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it."))
         };
         Text::one(&look, widgets::body(&look), &lead, palette.secondary)
             .wrap(width)
@@ -513,7 +496,7 @@ pub fn show(
             .label(ui);
         ui.add_space(12.0);
         if server {
-            let said = gettext(locale, "Programmatic access is turned on.");
+            let said = skin.say(msgid("Programmatic access is turned on."));
             Text::one(&look, widgets::body(&look), &said, palette.text)
                 .wrap(width)
                 .layout(ui.ctx())
@@ -521,10 +504,7 @@ pub fn show(
             ui.add_space(8.0);
         }
         if values {
-            let said = gettext(
-                locale,
-                "The log keeps the values given to published queries, encrypted.",
-            );
+            let said = skin.say(msgid("The log keeps the values given to published queries, encrypted."));
             Text::one(&look, widgets::body(&look), &said, palette.text)
                 .wrap(width)
                 .layout(ui.ctx())
@@ -547,24 +527,29 @@ pub fn show(
                             Some(AgentAccess::Read) => format!(
                                 "{} · {}",
                                 row.name,
-                                gettext(locale, "Read")
+                                skin.say(msgid("Read"))
                             ),
                             Some(AgentAccess::Published) => format!(
                                 "{} · {}",
                                 row.name,
-                                gettext(locale, "Published queries")
+                                skin.say(msgid("Published queries"))
                             ),
                             _ => row.name.clone(),
                         };
                         // The name wraps beside Keep: never cut.
                         let keep = gettext(locale, "Keep");
+                        let shown = look.label(&keep);
                         let room = (ui.available_width() - KEEP_ROOM).max(80.0);
                         Text::one(&look, widgets::body(&look), &name, palette.text)
                             .wrap(room)
                             .layout(ui.ctx())
                             .label(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::button(ui, &keep, &look).clicked() {
+                            let button = widgets::button(ui, &shown, &look);
+                            button.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, &keep)
+                            });
+                            if button.clicked() {
                                 actions.push(Action::KeepAgentChanges(row.held.clone()));
                             }
                         });
@@ -572,24 +557,24 @@ pub fn show(
                     let small = widgets::secondary(&look);
                     let mut lines = match &row.approved {
                         Some(approved) => vec![
-                            gettext(locale, "Approved: {target}").replace("{target}", approved),
-                            gettext(locale, "Now: {target}").replace("{target}", &row.reaches),
+                            skin.say(msgid("Approved: {target}")).replace("{target}", approved),
+                            skin.say(msgid("Now: {target}")).replace("{target}", &row.reaches),
                         ],
                         None => vec![row.reaches.clone()],
                     };
                     if !row.hidden.is_empty() {
                         lines.push(
-                            gettext(locale, "Hidden: {tables}").replace("{tables}", &row.hidden),
+                            skin.say(msgid("Hidden: {tables}")).replace("{tables}", &row.hidden),
                         );
                     }
                     if !row.masked.is_empty() {
                         lines.push(
-                            gettext(locale, "Masked: {columns}")
+                            skin.say(msgid("Masked: {columns}"))
                                 .replace("{columns}", &row.masked),
                         );
                     }
                     lines.push(row.limits.clone());
-                    if let Some(said) = agents_held_said(locale, &row.held, saved) {
+                    if let Some(said) = agents_held_said((&look, locale), &row.held, saved) {
                         lines.push(said);
                     }
                     for line in lines {
@@ -609,16 +594,21 @@ pub fn show(
             gettext(locale, "Turn off"),
             gettext(locale, "Keep all"),
         );
+        // Named for a screen reader as in every look.
+        let shown = [&later, &off, &all].map(|named| look.label(named));
+        let later = ButtonSpec::new(&shown[0]).label(&later);
+        let off = ButtonSpec::new(&shown[1]).label(&off);
+        let all = ButtonSpec::new(&shown[2]).label(&all);
         // Turn off and Keep all act on what is held alone: where only
         // proposals or keys wait, each kept by its own Review…, Later is all there
         // is to say here.
         let buttons = if held.is_empty() {
-            vec![ButtonSpec::new(&later).primary()]
+            vec![later.primary()]
         } else {
             vec![
-                ButtonSpec::new(&later),
-                ButtonSpec::new(&off),
-                ButtonSpec::new(&all).primary(),
+                later,
+                off,
+                all.primary(),
             ]
         };
         match button_row(ui, buttons, skin).1 {

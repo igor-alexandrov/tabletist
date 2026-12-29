@@ -499,8 +499,9 @@ fn a_publication_is_withdrawn_from_the_agents_tab_when_its_draft_is_gone() {
         harness.settle();
         // The connection is Off for programs: the record still holds it,
         // and says so.
-        let line = "order_count · revision 1 · not offered: the connection is Off for programs";
-        assert!(harness.has(line), "{}", look.name);
+        let line = look
+            .label("order_count · revision 1 · not offered: the connection is Off for programs");
+        assert!(harness.has(&line), "{}", look.name);
         harness.click(&format!("Unpublish {line}"));
         harness.settle();
         assert!(
@@ -508,7 +509,7 @@ fn a_publication_is_withdrawn_from_the_agents_tab_when_its_draft_is_gone() {
             "{}",
             look.name
         );
-        assert!(!harness.has(line), "{}", look.name);
+        assert!(!harness.has(&line), "{}", look.name);
     }
 }
 
@@ -1513,7 +1514,10 @@ fn a_long_publication_line_never_pushes_its_unpublish_off_a_narrow_window() {
         harness.app.approvals.record.operations[0].name = long.into();
         harness.app.apply(Action::ShowAgents(tab));
         let tree = harness.settle();
-        let line = format!("{long} · revision 1 · not offered: the connection is Off for programs");
+        let line = format!(
+            "{long} · {}",
+            look.label("revision 1 · not offered: the connection is Off for programs")
+        );
         let named = format!("Unpublish {line}");
         let screen = harness.ctx.content_rect();
         let button = crate::testing::bounds(&tree, &named, egui::accesskit::Role::Button)
@@ -1563,9 +1567,9 @@ fn many_publications_scroll_and_leave_the_agents_tab_its_room() {
         assert!(state, "{}", look.name);
         let at = harness.painted_rect(&off).unwrap();
         let heading = harness
-            .painted_rect(
+            .painted_rect(&look.label(
                 "order_count · revision 1 · not offered: the connection is Off for programs",
-            )
+            ))
             .unwrap();
         assert!(screen.contains_rect(at), "{} {at:?}", look.name);
         // The list takes at most about a third of the window, under the
@@ -1581,21 +1585,25 @@ fn many_publications_scroll_and_leave_the_agents_tab_its_room() {
             look.name
         );
         // The last is past the list's bottom until scrolled to.
-        let last = "query_40 · revision 40 · not offered: the connection is Off for programs";
-        let shown = harness.painted_rect(last);
+        let last =
+            look.label("query_40 · revision 40 · not offered: the connection is Off for programs");
+        let shown = harness.painted_rect(&last);
         assert!(
             shown.is_none_or(|rect| !screen.contains_rect(rect)),
             "{}",
             look.name
         );
-        let over = harness
-            .painted_rect("query_2 · revision 2 · not offered: the connection is Off for programs")
-            .unwrap()
-            .center();
+        let over =
+            harness
+                .painted_rect(&look.label(
+                    "query_2 · revision 2 · not offered: the connection is Off for programs",
+                ))
+                .unwrap()
+                .center();
         for _ in 0..40 {
             harness.wheel_at(over, -400.0);
             if harness
-                .painted_rect(last)
+                .painted_rect(&last)
                 .is_some_and(|rect| screen.contains_rect(rect))
             {
                 break;

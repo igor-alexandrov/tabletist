@@ -635,14 +635,13 @@ fn held(app: &App) -> Option<programs::Held> {
     let raised = app.held_shown();
     let count = raised.len() + app.proposals_held().len() + app.keys_held().len();
     let said = || {
-        crate::ui::agents_held_said(app.locale, &raised, &app.connections.connections)
-            .unwrap_or_else(|| {
-                gettext(
-                    app.locale,
-                    "Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.",
-                )
-                .into_owned()
-            })
+        let saved = &app.connections.connections;
+        crate::ui::agents_held_said((&app.look, app.locale), &raised, saved).unwrap_or_else(|| {
+            app.look.label(&gettext(
+                app.locale,
+                "Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.",
+            ))
+        })
     };
     (count > 0).then(|| programs::Held {
         count,
@@ -1659,4 +1658,35 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         sheet::show(ctx, &sheet_skin(app, dialog), dialog, &asked, &mut actions);
     }
     app.actions.extend(actions);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::Look;
+
+    /// The row that says what waits speaks in the look's case, with a
+    /// connection's name as the person wrote it.
+    #[test]
+    fn what_waits_is_said_in_the_looks_case() {
+        for look in [Look::macos(), Look::omarchy()] {
+            let (harness, _) = crate::ui::access_review_tests::changed_outside(look);
+            let said = super::held(&harness.app).unwrap().said;
+            let starts = look.label("Agent access was changed outside Tabletist: ");
+            assert!(said.starts_with(&starts), "{}: {said}", look.name);
+            assert!(said.contains(" Bookshop"), "{}: {said}", look.name);
+        }
+    }
+
+    /// Only what programs may propose waits: the sentence names no change.
+    #[test]
+    fn what_waits_without_a_named_change_is_said_in_the_looks_case() {
+        for look in [Look::macos(), Look::omarchy()] {
+            let (mut harness, id) = crate::ui::propose_grant_tests::readable(look);
+            crate::ui::propose_grant_tests::asked_outside(&mut harness, &id);
+            assert!(harness.app.held_shown().is_empty(), "{}", look.name);
+            let said = super::held(&harness.app).unwrap().said;
+            let says = look.label("Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.");
+            assert_eq!(said, says, "{}", look.name);
+        }
+    }
 }

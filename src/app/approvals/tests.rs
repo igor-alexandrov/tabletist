@@ -709,7 +709,7 @@ fn an_edit_of_the_file_that_keeps_published_values_is_held_until_kept() {
     assert_eq!(told_values(&app), Vec::<bool>::new());
     // The settings' controls show it Off, as it is.
     assert!(!app.changed_settings().mcp_keep_published_values);
-    let said = crate::ui::agents_held_said(app.locale, &app.agents_held, &[]).unwrap();
+    let said = crate::ui::agents_held_said((&app.look, app.locale), &app.agents_held, &[]).unwrap();
     assert_eq!(
         said,
         "Changed outside Tabletist: the log may keep the values given to published queries. \
