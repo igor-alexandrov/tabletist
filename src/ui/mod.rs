@@ -35,7 +35,7 @@ mod propose_grant_tests;
 mod redis_programs_live_tests;
 #[cfg(test)]
 mod redis_programs_tests;
-// Settings › Agents, which is listed where agents can reach the app.
+// Settings › Agents & CLI, which is listed where agents can reach the app.
 #[cfg(test)]
 mod access_review_tests;
 #[cfg(test)]
@@ -827,7 +827,7 @@ pub fn agents_held_said(
 /// What a notice stands on: the warning colour, faint, laid on the
 /// window's. Solid, so that nothing under it shows through: at the top of
 /// a macOS window that is the dark that stands behind the whole window.
-fn notice_fill(palette: &crate::theme::Palette) -> egui::Color32 {
+pub(crate) fn notice_fill(palette: &crate::theme::Palette) -> egui::Color32 {
     palette.window.blend(palette.warning.gamma_multiply(0.15))
 }
 
@@ -2559,7 +2559,7 @@ value_tags   = true
         for look in SHEET_LOOKS {
             let mut harness = settings_sheet(look());
             let general = harness.painted_rect("Stored in").expect("the footer");
-            harness.click("Agents");
+            harness.click("Agents & CLI");
             harness.settle();
             let shown = match &harness.app.dialog {
                 Some(crate::model::Dialog::Settings(dialog)) => Some(dialog.pane),

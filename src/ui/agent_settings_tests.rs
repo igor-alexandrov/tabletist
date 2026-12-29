@@ -1,11 +1,12 @@
-//! Settings › Agents, in every look: the pane switch, programmatic
-//! access's switch and the log's options, the command line with Copy
-//! agent instructions and Test command line, MCP as a legacy integration,
-//! and the ways from it to the Agents tab and Connections, and back from
-//! the tab.
+//! Settings › Agents & CLI, in every look: the pane switch, programmatic
+//! access's switch and the log's options, the command line with Test
+//! command line, Copy agent instructions, MCP, the connections that are
+//! open, and the ways from it to the Agents tab and Connections, and back
+//! from the tab.
 
 use crate::connections::AgentAccess;
-use crate::model::{Action, AgentsView, ConnTabId, Dialog, SettingsPane, Tab};
+use crate::model::{Action, AgentsView, ConnTabId, Dialog, SettingsPane, SettingsRow, Tab};
+use crate::settings::OptionId;
 use crate::testing::Harness;
 use crate::theme::Look;
 
@@ -56,14 +57,28 @@ fn agents_view(harness: &Harness, tab: ConnTabId) -> Option<AgentsView> {
     })
 }
 
-/// Settings on its Agents pane, the cursor moved down `rows` rows in the
-/// terminal look.
-fn on_the_pane(harness: &mut Harness, rows: usize) {
+/// Settings on its Agents pane, the terminal look's cursor on `row`.
+fn on_the_row(harness: &mut Harness, row: SettingsRow) {
     harness.app.apply(Action::ShowAgentSettings);
     harness.settle();
-    for _ in 0..rows {
-        super::tests::type_key(harness, egui::Key::J, "j");
-    }
+    to_the_row(harness, row);
+}
+
+/// The terminal look's cursor to `row`, of the pane that is open.
+fn to_the_row(harness: &mut Harness, row: SettingsRow) {
+    let rows = SettingsPane::Agents.rows();
+    let at = rows.iter().position(|at| *at == row).unwrap();
+    harness.app.apply(Action::SelectSettingsRow(at));
+    harness.settle();
+}
+
+/// Programmatic access on, and this window's server listening.
+fn listening(harness: &mut Harness) {
+    use crate::backend::{AgentsEvent, Event};
+    harness.app.apply(Action::TurnAgentsOn);
+    let started = AgentsEvent::Started { kept_aside: None };
+    harness.app.apply(Action::Backend(Event::Agents(started)));
+    harness.settle();
 }
 
 #[test]
@@ -82,7 +97,7 @@ fn settings_lists_an_agents_pane_after_appearance() {
                 harness.press(egui::Key::L, egui::Modifiers::CTRL);
             }
         } else {
-            harness.click("Agents");
+            harness.click("Agents & CLI");
         }
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::Agents), "{}", look.name);
@@ -107,7 +122,7 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
     for look in looks() {
         let mut harness = Harness::new();
         harness.set_look(look);
-        on_the_pane(&mut harness, 0);
+        on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
         assert!(!harness.app.settings.mcp_enabled);
         if look.terminal {
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
@@ -119,9 +134,7 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         assert!(harness.app.agents_on(), "{}", look.name);
         // The log's days, from 30 to 90.
         if look.terminal {
-            for _ in 0..5 {
-                super::tests::type_key(&mut harness, egui::Key::J, "j");
-            }
+            to_the_row(&mut harness, SettingsRow::Option(OptionId::LogDays));
             super::tests::type_key(&mut harness, egui::Key::L, "l");
         } else {
             harness.click("Keep the activity log");
@@ -131,20 +144,16 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         assert_eq!(harness.app.settings.mcp_log_days, 90, "{}", look.name);
         // The notification, off.
         if look.terminal {
-            for _ in 0..2 {
-                super::tests::type_key(&mut harness, egui::Key::J, "j");
-            }
+            to_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsNotify));
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
-            harness.click("Notify when an agent connects");
+            harness.click("Notify when an MCP agent connects");
         }
         harness.settle();
         assert!(!harness.app.settings.mcp_notify, "{}", look.name);
         // Off again: what Stop all agents was.
         if look.terminal {
-            for _ in 0..7 {
-                super::tests::type_key(&mut harness, egui::Key::K, "k");
-            }
+            to_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
             harness.click("Allow programmatic access");
@@ -161,7 +170,7 @@ fn the_servers_switch_shows_what_is_in_force_and_keeps_a_change_held_from_outsid
     harness.app.settings.mcp_enabled = true;
     harness.app.check_agents();
     assert!(!harness.app.agents_on());
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     // The switch says off, as the server is.
     assert!(harness.has("Off"));
     harness.click("Allow programmatic access");
@@ -188,7 +197,7 @@ fn reset_option_on_the_servers_switch_leaves_it_on() {
     let mut harness = Harness::new();
     harness.set_look(Look::omarchy());
     harness.app.apply(Action::TurnAgentsOn);
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     harness.press(egui::Key::R, egui::Modifiers::SHIFT);
     assert!(harness.app.agents_on());
     // Nor does the footer offer it there.
@@ -199,9 +208,7 @@ fn reset_option_on_the_servers_switch_leaves_it_on() {
     harness
         .app
         .apply(Action::SetOption(crate::settings::OptionValue::LogDays(90)));
-    for _ in 0..5 {
-        super::tests::type_key(&mut harness, egui::Key::J, "j");
-    }
+    to_the_row(&mut harness, SettingsRow::Option(OptionId::LogDays));
     harness.press(egui::Key::R, egui::Modifiers::SHIFT);
     assert_eq!(harness.app.settings.mcp_log_days, 30);
 }
@@ -215,7 +222,7 @@ fn reset_on_the_agents_pane_puts_back_its_own_options() {
         settings.mcp_notify = false;
     });
     harness.app.apply(Action::TurnAgentsOn);
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     harness.app.apply(Action::ResetSettings);
     harness.app.apply(Action::ConfirmResetSettings(true));
     assert_eq!(harness.app.settings.mcp_log_days, 30);
@@ -241,7 +248,7 @@ fn the_agents_pane_shows_the_command_line_and_copies_the_agent_instructions() {
     let instructions = crate::cli::agent_instructions(&line.word);
     for look in looks() {
         let (mut harness, _) = connected(look);
-        on_the_pane(&mut harness, 0);
+        on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
         let name = look.name;
         // The commands, on the connection open to programmatic access: a
         // long path gives way in its middle, and the line's end is there.
@@ -281,7 +288,7 @@ fn the_agents_pane_shows_the_command_line_and_copies_the_agent_instructions() {
     }
     // On General `y` is nothing.
     let (mut harness, _) = connected(Look::omarchy());
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     harness
         .app
         .apply(Action::ShowSettingsPane(SettingsPane::General));
@@ -313,8 +320,7 @@ fn test_command_line_asks_the_backend_and_says_what_it_found() {
     for look in looks() {
         let (mut harness, _) = connected(look);
         harness.app.apply(Action::TurnAgentsOn);
-        // The test row, in the terminal look.
-        on_the_pane(&mut harness, 2);
+        on_the_row(&mut harness, SettingsRow::AgentsTest);
         harness.app.backend.sent.clear();
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
@@ -354,10 +360,8 @@ fn test_command_line_asks_the_backend_and_says_what_it_found() {
         harness.app.apply(answer);
         harness.settle();
         if look.terminal {
-            assert!(
-                harness.has("program not found · name it by its path"),
-                "{name}"
-            );
+            assert!(harness.has("program not found"), "{name}");
+            assert!(harness.has("name it by its path"), "{name}");
         } else {
             assert!(harness.has("The tabletist program was not found"), "{name}");
             assert!(
@@ -383,7 +387,7 @@ fn test_command_line_asks_the_backend_and_says_what_it_found() {
 fn the_backend_answer_reaches_only_a_settings_window_that_waits() {
     use crate::backend::{AgentsEvent, CliTested, Event};
     let mut harness = Harness::new();
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     let answer = |harness: &mut Harness, tested, asked| {
         harness
             .app
@@ -470,7 +474,7 @@ fn the_migration_guide_opens_on_the_website() {
         let mut harness = Harness::new();
         harness.set_look(look);
         // MCP's row, in the terminal look.
-        on_the_pane(&mut harness, 4);
+        on_the_row(&mut harness, SettingsRow::AgentsLegacy);
         if look.terminal {
             assert!(harness.has("tabletist mcp keeps working"));
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
@@ -480,7 +484,7 @@ fn the_migration_guide_opens_on_the_website() {
         harness.settle();
         assert_eq!(
             harness.opened.as_deref(),
-            Some("https://igor.works/tabletist/mcp-migration/"),
+            Some("https://tabletist.com/mcp-migration/"),
             "{}",
             look.name
         );
@@ -491,12 +495,12 @@ fn the_migration_guide_opens_on_the_website() {
 fn settings_shows_the_agents_tab_and_its_log_of_the_window_in_front() {
     for look in looks() {
         let (mut harness, tab) = connected(look);
-        // The status row, in the terminal look.
-        on_the_pane(&mut harness, 1);
+        listening(&mut harness);
+        on_the_row(&mut harness, SettingsRow::AgentsStatus);
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
-            harness.click("Show Agents tab");
+            harness.click("Show activity");
         }
         harness.settle();
         assert!(harness.app.dialog.is_none(), "{}", look.name);
@@ -506,8 +510,9 @@ fn settings_shows_the_agents_tab_and_its_log_of_the_window_in_front() {
             "{}",
             look.name
         );
-        // The log's row.
-        on_the_pane(&mut harness, 5);
+        // The Agents tab behind the sheet has a Show log of its own.
+        let (mut harness, tab) = connected(look);
+        on_the_row(&mut harness, SettingsRow::Option(OptionId::LogDays));
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
@@ -529,12 +534,13 @@ fn with_no_window_open_settings_has_no_agents_tab_to_show() {
     for look in looks() {
         let mut harness = Harness::new();
         harness.set_look(look);
-        on_the_pane(&mut harness, 1);
+        listening(&mut harness);
+        on_the_row(&mut harness, SettingsRow::AgentsStatus);
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
             // Disabled: a click is nothing.
-            harness.click("Show Agents tab");
+            harness.click("Show activity");
         }
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::Agents), "{}", look.name);
@@ -549,8 +555,7 @@ fn with_no_window_open_settings_has_no_agents_tab_to_show() {
 fn settings_opens_connections_where_access_is_set() {
     for look in looks() {
         let (mut harness, tab) = connected(look);
-        // The access row, in the terminal look.
-        on_the_pane(&mut harness, 3);
+        on_the_row(&mut harness, SettingsRow::AgentsAccess);
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
@@ -617,7 +622,7 @@ fn an_enter_held_on_the_status_row_shows_the_agents_tab_and_goes_no_further() {
             connections: vec!["ledger".into()],
             last_call_at: None,
         });
-    on_the_pane(&mut harness, 1);
+    on_the_row(&mut harness, SettingsRow::AgentsStatus);
     // Enter held: its press, then what the window repeats of it.
     for _ in 0..4 {
         harness.frame(vec![crate::testing::key(
@@ -651,7 +656,7 @@ fn the_log_row_says_enter_shows_the_log_only_where_there_is_a_window() {
         harness
     };
     let mut harness = wide();
-    on_the_pane(&mut harness, 5);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::LogDays));
     assert!(!shows(&harness));
     assert!(
         harness
@@ -661,7 +666,7 @@ fn the_log_row_says_enter_shows_the_log_only_where_there_is_a_window() {
     );
     let mut harness = wide();
     harness.connect_fake();
-    on_the_pane(&mut harness, 5);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::LogDays));
     assert!(shows(&harness));
 }
 
@@ -669,12 +674,12 @@ fn the_log_row_says_enter_shows_the_log_only_where_there_is_a_window() {
 fn the_agents_panes_columns_stay_where_they_are_when_the_server_turns_on() {
     let mut harness = Harness::with_size(egui::vec2(1440.0, 900.0));
     harness.set_look(Look::omarchy());
-    on_the_pane(&mut harness, 0);
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
     let column = |harness: &Harness| {
         let found = harness
             .text_rects
             .iter()
-            .find(|(text, _)| text == "in connections");
+            .find(|(text, _)| text == "for AGENTS.md or CLAUDE.md");
         found.map(|(_, rect)| rect.left())
     };
     let off = column(&harness);
@@ -691,7 +696,7 @@ fn the_settings_footer_keeps_close_in_the_narrowest_window() {
     harness.set_look(Look::omarchy());
     harness.connect_fake();
     // The status row: the most hints the Agents pane has.
-    on_the_pane(&mut harness, 1);
+    on_the_row(&mut harness, SettingsRow::AgentsStatus);
     let close = harness
         .text_rects
         .iter()
@@ -700,40 +705,178 @@ fn the_settings_footer_keeps_close_in_the_narrowest_window() {
     assert!(close.is_some_and(|rect| rect.right() <= 720.0), "{close:?}");
 }
 
-/// Settings › Agents names every level a connection may be set to,
-/// Published queries among them.
+/// With none open, the pane names the levels that open one.
 #[test]
-fn the_agents_pane_names_every_level_of_a_connection() {
+fn with_no_connection_open_the_pane_says_how_one_is_opened() {
     for look in looks() {
         let mut harness = Harness::new();
         harness.set_look(look);
-        on_the_pane(&mut harness, 0);
-        let tree = harness.settle();
-        // Omarchy says it in its own words, in the band under the rows.
-        let (starts, levels) = match look.terminal {
-            true => (
-                "every connection has an agents section",
-                "off, published queries or read",
-            ),
-            false => (
-                "Every connection has an Agents section",
-                "Off, Published queries or Read",
-            ),
+        on_the_row(&mut harness, SettingsRow::AgentsAccess);
+        let none = match look.terminal {
+            true => "no connection",
+            false => "No connection is open",
         };
-        let said: Vec<String> = crate::testing::labels(&tree)
-            .into_iter()
-            .filter(|label| label.starts_with(starts))
-            .collect();
-        assert_eq!(said.len(), 1, "{}: {said:?}", look.name);
-        assert!(said[0].contains(levels), "{}: {}", look.name, said[0]);
+        assert!(harness.has(none), "{}", look.name);
+        let levels = "Set a connection to Read or Published queries in Connections. New connections start off";
+        assert!(harness.has(&look.label(levels)), "{}", look.name);
     }
+}
+
+/// One line says what is open, and none lists the connections.
+#[cfg(any(unix, windows))]
+#[test]
+fn many_open_connections_take_no_more_room_than_one() {
+    let taken = |look: Look, more: usize| {
+        let (mut harness, _) = connected(look);
+        harness.size = egui::vec2(1440.0, 1400.0);
+        for n in 0..more {
+            let mut saved = crate::testing::fixture_connection();
+            saved.id = crate::connections::ConnectionId(format!("more-{n}"));
+            saved.name = format!("More {n}");
+            saved.agents.access = AgentAccess::Read;
+            harness.app.connections.upsert(saved);
+        }
+        harness.app.check_agents();
+        let held = harness.app.agents_held.clone();
+        harness.app.apply(Action::KeepAgentChanges(held));
+        on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
+        let said = match (look.terminal, more + 1) {
+            (true, 1) => "1 connection".to_owned(),
+            (true, open) => format!("{open} connections"),
+            (false, 1) => "1 connection is open".to_owned(),
+            (false, open) => format!("{open} connections are open"),
+        };
+        assert!(harness.has(&said), "{}: {said}", look.name);
+        let top = |harness: &Harness, text: &str| {
+            let found = harness.text_rects.iter().find(|(said, _)| said == text);
+            found.map(|(_, rect)| rect.top()).expect(text)
+        };
+        let (from, to) = match look.terminal {
+            true => ("coding agents", "keep the activity log"),
+            false => ("Agent instructions", "Keep the activity log"),
+        };
+        top(&harness, to) - top(&harness, from)
+    };
+    for look in looks() {
+        assert_eq!(taken(look, 0), taken(look, 20), "{}", look.name);
+    }
+}
+
+/// The last call, by a program: when it was, and on which connection.
+#[test]
+fn the_status_says_the_last_call_where_this_window_serves() {
+    use crate::backend::{AgentsEvent, Event};
+    for look in looks() {
+        let (mut harness, tab) = connected(look);
+        listening(&mut harness);
+        on_the_row(&mut harness, SettingsRow::AgentsStatus);
+        let says = |harness: &mut Harness, calls: &str| {
+            let words = match look.terminal {
+                true => calls.to_owned(),
+                false => format!("This computer only. {calls}"),
+            };
+            assert!(harness.has(&words), "{}: {words}", look.name);
+        };
+        let label = |text: &str| look.label(text);
+        says(&mut harness, &label("No calls since Tabletist opened"));
+        let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
+        let now = std::time::Duration::from_secs(crate::util::now_secs());
+        let call = tabletist_access::Call {
+            at: std::time::SystemTime::UNIX_EPOCH + now,
+            session: "one".into(),
+            agent: tabletist_access::CLI_AGENT.into(),
+            connection: Some(conn.0.clone()),
+            tool: "run_query".into(),
+            statement: true,
+            logged: Some(1),
+            request: Some("SELECT 1".into()),
+            result: "ok".into(),
+            message: None,
+            rows: Some(1),
+            columns: Some(1),
+            took: std::time::Duration::from_millis(2),
+        };
+        let called = Event::Agents(AgentsEvent::Called(call));
+        harness.app.apply(Action::Backend(called));
+        says(
+            &mut harness,
+            &format!("{} Fixture · dev", label("Last call just now, on")),
+        );
+    }
+}
+
+/// The switch cannot be turned on, and the pane says why.
+#[test]
+fn a_policy_that_forbids_access_leaves_no_switch() {
+    for look in looks() {
+        let (mut harness, _) = connected(look);
+        harness.app.managed = crate::managed::Managed::parse(
+            std::path::Path::new("/etc/tabletist/managed.toml"),
+            "version = 1\n[agents]\nallowed = false\n",
+            true,
+        );
+        harness.size = egui::vec2(1440.0, 1400.0);
+        on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
+        if look.terminal {
+            let why = "off by your administrator's policy";
+            assert!(harness.painted.iter().any(|(text, _)| text == why));
+            continue;
+        }
+        let tree = harness.settle();
+        let role = egui::accesskit::Role::CheckBox;
+        let switch = crate::testing::node(&tree, "Allow programmatic access", role);
+        assert!(switch.is_none(), "{}", look.name);
+        assert!(harness.has(
+            "Your administrator's policy turns programmatic access off. Ask your administrator."
+        ));
+    }
+}
+
+/// `j` goes down every row that is there, and stops on no other.
+#[test]
+fn the_terminal_looks_cursor_stops_on_no_row_that_is_not_there() {
+    let (mut harness, _) = connected(Look::omarchy());
+    on_the_row(&mut harness, SettingsRow::Option(OptionId::AgentsOn));
+    let at = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => SettingsPane::Agents.rows()[dialog.row],
+        _ => panic!("Settings is open"),
+    };
+    let mut seen = vec![at(&harness)];
+    for _ in 0..SettingsPane::Agents.rows().len() {
+        super::tests::type_key(&mut harness, egui::Key::J, "j");
+        if seen.last() != Some(&at(&harness)) {
+            seen.push(at(&harness));
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            SettingsRow::Option(OptionId::AgentsOn),
+            SettingsRow::AgentsStatus,
+            SettingsRow::AgentsTest,
+            SettingsRow::AgentsGuide,
+            SettingsRow::AgentsInstructions,
+            SettingsRow::AgentsLegacy,
+            SettingsRow::Option(OptionId::AgentsNotify),
+            SettingsRow::AgentsAccess,
+            SettingsRow::Option(OptionId::LogDays),
+            SettingsRow::Option(OptionId::KeepPublishedValues),
+        ]
+    );
+    // Enter on the instructions copies them, as `y` does.
+    crate::endpoint::command_line();
+    to_the_row(&mut harness, SettingsRow::AgentsInstructions);
+    harness.copied = None;
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(harness.copied.is_some());
 }
 
 #[cfg(any(unix, windows))]
 #[test]
 fn the_values_switch_is_off_and_says_what_it_keeps_and_is_the_persons_own_yes() {
     use crate::agents_shown::Raised;
-    use crate::settings::{OptionId, OptionValue};
+    use crate::settings::OptionValue;
     for look in looks() {
         let (mut harness, _tab) = connected(look);
         // Tall enough for the whole pane, its notes with it.
@@ -771,12 +914,12 @@ fn the_values_switch_is_off_and_says_what_it_keeps_and_is_the_persons_own_yes() 
             shown.value(OptionId::KeepPublishedValues),
             OptionValue::KeepPublishedValues(false)
         );
-        // Turned on here, by the control that shows it: the seventh row of
-        // the terminal look's.
+        // Turned on here, by the control that shows it.
         if look.terminal {
-            for _ in 0..6 {
-                super::tests::type_key(&mut harness, egui::Key::J, "j");
-            }
+            to_the_row(
+                &mut harness,
+                SettingsRow::Option(OptionId::KeepPublishedValues),
+            );
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
             harness.click("Keep published queries' values");

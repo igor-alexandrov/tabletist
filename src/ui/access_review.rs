@@ -3,7 +3,7 @@
 //! reaches in words, what it hides and masks, and its limits. Keep one,
 //! Keep all, or Turn off, which writes the files back. Shown at the start
 //! where the record did not verify and anything is held, and from
-//! Settings › Agents.
+//! Settings › Agents & CLI.
 
 use egui::{Id, Key, Modifiers};
 

@@ -74,13 +74,13 @@ impl Detail {
             Self::KeyringInteractionNotAllowed if cfg!(target_os = "macos") => {
                 "The system keyring did not give what you approved without asking you, so it could \
                  not be checked. It may be locked, or not let Tabletist read this whenever it \
-                 needs to. In Tabletist, Settings › Agents, Authorize Keychain access… has the \
+                 needs to. In Tabletist, Settings › Agents & CLI, Authorize Keychain access… has the \
                  system ask you. Then try again."
             }
             Self::KeyringInteractionNotAllowed if cfg!(target_os = "linux") => {
                 "The system keyring did not give what you approved without asking you, so it could \
                  not be checked. It may be locked. Unlock it, as with Unlock keyring… in \
-                 Tabletist, Settings › Agents. Then try again."
+                 Tabletist, Settings › Agents & CLI. Then try again."
             }
             Self::KeyringInteractionNotAllowed => {
                 "The system keyring did not give what you approved without asking you, so it could \

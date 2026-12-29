@@ -307,7 +307,7 @@ fn a_query_lists_tables_then_views_three_of_each_and_more() {
             "publishers_billing_status",
             // The one command with "pub" in its name.
             "# Commands",
-            "> Settings › Agents › Keep published queries' values",
+            "> Settings › Agents & CLI › Keep published queries' values",
         ]
     );
     // The "more" row is the fourth result: Enter on it shows the group.

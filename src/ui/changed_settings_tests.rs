@@ -1105,7 +1105,7 @@ fn a_server_turned_on_in_the_file_and_held_is_not_counted() {
     harness.app.apply(Action::ShowSettings);
     assert_eq!(shown_pane(&harness), SettingsPane::Changed);
     assert!(harness.has("Changed, 1"));
-    assert!(harness.has("Open Agents"));
+    assert!(harness.has("Open Agents & CLI"));
 }
 
 #[test]

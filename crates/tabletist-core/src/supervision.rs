@@ -52,7 +52,7 @@ impl Why {
         match self {
             Self::AccessOff => {
                 "Programmatic access is off. Open Tabletist and turn on Allow programmatic \
-                 access in Settings › Agents."
+                 access in Settings › Agents & CLI."
             }
             Self::ForbiddenByPolicy => {
                 "Your administrator's policy turns programmatic access off, or could not be \

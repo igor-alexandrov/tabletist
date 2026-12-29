@@ -1,4 +1,4 @@
-//! Who serves programs, as Settings › Agents and the Agents tab say it in
+//! Who serves programs, as Settings › Agents & CLI and the Agents tab say it in
 //! both looks: how the background service is, whether this window follows
 //! it, and what the person can do about either.
 
@@ -28,16 +28,6 @@ pub(crate) enum Tone {
 }
 
 impl Said {
-    /// What the row of the service does, or with `window` that of this
-    /// window.
-    pub fn act(&self, window: bool) -> Option<ServiceAct> {
-        self.acts.iter().copied().find(|act| match act {
-            ServiceAct::Start | ServiceAct::Stop => !window,
-            ServiceAct::Open | ServiceAct::ServeHere => window,
-            _ => false,
-        })
-    }
-
     /// `act`, where it can be pressed.
     pub fn has(&self, act: ServiceAct) -> Option<ServiceAct> {
         self.acts.contains(&act).then_some(act)
@@ -83,14 +73,14 @@ pub(crate) fn said(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String)
     said
 }
 
-/// [`said`], over what [`check`] says: why the service did not start is not
-/// said twice.
-pub(super) fn over_check(mut now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Said {
+/// `now`, for [`said`] over what [`check`] says: why the service did not
+/// start is not said twice.
+pub(super) fn over_check(mut now: Now<'_>) -> Now<'_> {
     let found = now.check.found.map(|found| found.checked.readiness);
     if matches!(found, Some(Readiness::Refused { .. })) && now.check.under_way.is_none() {
         now.why = None;
     }
-    said(now, locale, label)
+    now
 }
 
 /// [`said`], with nothing asked of the service.
@@ -160,8 +150,8 @@ fn supervised(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> S
 }
 
 /// Whether the service could read what was approved, and what can be done
-/// about it. `None` where there is nothing to say of it: access is off, or a
-/// service serves, which reads it itself.
+/// about it. `None` where there is nothing to say of it: access is off, a
+/// service serves, which reads it itself, or nothing has looked yet.
 pub(crate) fn check(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String) -> Option<Said> {
     let check = now.check;
     let (state, words, tone) = match (check.under_way, check.found) {
@@ -188,13 +178,9 @@ pub(crate) fn check(now: Now<'_>, locale: Locale, label: &dyn Fn(&str) -> String
             Tone::Quiet,
         ),
         _ if !check.offered => return None,
-        (None, None) => (
-            msgid("Not checked"),
-            vec![msgid(
-                "Check whether the service can read your approvals without prompting",
-            )],
-            Tone::Quiet,
-        ),
+        // It is looked at before the service starts or restarts, and as
+        // start at login is turned on: until then nothing is said of it.
+        (None, None) => return None,
         (None, Some(found)) => {
             let (state, mut words, tone) = match (found.checked.readiness, found.given) {
                 (Readiness::Verified, _) => (

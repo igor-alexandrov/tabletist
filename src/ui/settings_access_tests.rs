@@ -457,7 +457,10 @@ fn the_terminal_agents_rows_are_described_by_their_hints() {
         &mut harness,
         SettingsPane::Agents,
         &[
-            (OptionId::AgentsOn, Some("while tabletist is open")),
+            (
+                OptionId::AgentsOn,
+                Some("scripts and coding agents, this computer only"),
+            ),
             // No connection window is open: nothing to show the log in.
             (OptionId::LogDays, Some("on this computer")),
             (
@@ -469,15 +472,24 @@ fn the_terminal_agents_rows_are_described_by_their_hints() {
     );
     // The rows that are no option's: their buttons, each described by its
     // hint, whether the window leaves the room to paint it or not.
-    let access = format!("{} on a row", key(&harness, Command::ChangeAgentAccess));
     let enter = key(&harness, Command::SettingsOpenRow);
     let test = format!("{enter} tests · no query runs");
     let guide = format!("{enter} opens the migration guide");
+    let access = format!(
+        "{enter} opens connections · {} on a row there sets it",
+        key(&harness, Command::ChangeAgentAccess)
+    );
+    let page = format!("{enter} opens it");
+    let copies = format!(
+        "{} copy agent instructions",
+        key(&harness, Command::SettingsCopyCommand)
+    );
     let tree = harness.settle();
     for (row, said) in [
-        ("Status", "nothing can connect"),
         ("Test command line", test.as_str()),
-        ("Set for each connection", access.as_str()),
+        ("Command guide", page.as_str()),
+        ("Agent instructions", copies.as_str()),
+        ("Open", access.as_str()),
         ("MCP (deprecated)", guide.as_str()),
     ] {
         let id = crate::testing::node(&tree, row, Role::Button)

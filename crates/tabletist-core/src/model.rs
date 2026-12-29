@@ -1537,7 +1537,7 @@ pub enum Action {
     /// The sheet has scrolled to the row it was asked for and given its
     /// control the keyboard.
     SettingShown,
-    /// Settings › Agents' Test command line: runs the command line's
+    /// Settings › Agents & CLI' Test command line: runs the command line's
     /// doctor in the background, and shows what it found.
     TestCli,
     /// Ask GitHub for a newer release now: Check now, Try again, the
@@ -5367,7 +5367,7 @@ pub struct SettingsDialog {
     /// `:update` asks whether to install this version and restart: the
     /// Updates pane's footer asks it, as it asks the history's.
     pub update_question: Option<String>,
-    /// What Settings › Agents' Test command line found, or that it runs.
+    /// What Settings › Agents & CLI' Test command line found, or that it runs.
     pub cli_test: CliTest,
     /// The id of the last test asked: only its answer is shown.
     pub cli_test_asked: u64,
@@ -5573,7 +5573,7 @@ impl SettingsPane {
             Self::Editor => crate::i18n::msgid("Editor"),
             Self::Keyboard => crate::i18n::msgid("Keyboard"),
             Self::Assistant => crate::i18n::msgid("AI assistant"),
-            Self::Agents => crate::i18n::msgid("Agents"),
+            Self::Agents => crate::i18n::msgid("Agents & CLI"),
             Self::Updates => crate::i18n::msgid("Updates"),
         }
     }
@@ -5752,18 +5752,20 @@ impl SettingsPane {
             Self::Agents => &[
                 SettingsRow::Option(OptionId::AgentsOn),
                 SettingsRow::AgentsStatus,
-                SettingsRow::AgentsTest,
-                SettingsRow::AgentsAccess,
-                SettingsRow::AgentsLegacy,
-                SettingsRow::Option(OptionId::LogDays),
-                SettingsRow::Option(OptionId::KeepPublishedValues),
-                SettingsRow::Option(OptionId::AgentsNotify),
                 SettingsRow::Service,
-                SettingsRow::ServiceWindow,
                 SettingsRow::ServiceRestart,
                 SettingsRow::ServiceLogin,
                 SettingsRow::ServiceCheck,
                 SettingsRow::ServiceKeyring,
+                SettingsRow::AgentsTest,
+                SettingsRow::AgentsGuide,
+                SettingsRow::AgentsInstructions,
+                SettingsRow::AgentsLegacy,
+                SettingsRow::Option(OptionId::AgentsNotify),
+                SettingsRow::AgentsReview,
+                SettingsRow::AgentsAccess,
+                SettingsRow::Option(OptionId::LogDays),
+                SettingsRow::Option(OptionId::KeepPublishedValues),
             ],
             // The status over it is no row: its keys are the pane's.
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
@@ -5771,7 +5773,7 @@ impl SettingsPane {
     }
 }
 
-/// Settings › Agents' Test command line.
+/// Settings › Agents & CLI' Test command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum CliTest {
     /// Not asked while the window is open.
@@ -5813,18 +5815,24 @@ pub enum ServiceAct {
 pub enum SettingsRow {
     /// An option, which the keys change.
     Option(crate::settings::OptionId),
-    /// Whether agents can connect, and who has: Enter shows the Agents tab.
+    /// Who serves programs, and the last call: Enter shows the calls, or
+    /// does what the row says can be done.
     AgentsStatus,
-    /// What agents may do, which is set in Connections: Enter opens them.
+    /// The changes that wait for the person's approval: Enter reviews them.
+    AgentsReview,
+    /// The connections open to programs, which are set in Connections:
+    /// Enter opens them.
     AgentsAccess,
+    /// The command line's page on the website: Enter opens it.
+    AgentsGuide,
+    /// What a coding agent is told: Enter copies it.
+    AgentsInstructions,
     /// Test command line: Enter tests.
     AgentsTest,
     /// MCP, deprecated: Enter opens the migration guide.
     AgentsLegacy,
     /// The background service: Enter starts it, or stops it.
     Service,
-    /// This window beside it: Enter opens an attached one, or serves here.
-    ServiceWindow,
     /// The service's restart: Enter asks for it.
     ServiceRestart,
     /// Start at login: Enter turns it on or off, or repairs it.
@@ -5845,19 +5853,36 @@ impl SettingsRow {
         match self {
             Self::Option(option) => Some(option),
             Self::Service
-            | Self::ServiceWindow
             | Self::ServiceRestart
             | Self::ServiceLogin
             | Self::ServiceCheck
             | Self::ServiceKeyring
             | Self::AgentsStatus
+            | Self::AgentsReview
             | Self::AgentsAccess
+            | Self::AgentsGuide
+            | Self::AgentsInstructions
             | Self::AgentsTest
             | Self::AgentsLegacy
             | Self::AiKey
             | Self::AiModel => None,
         }
     }
+}
+
+/// Where a cursor at `at` goes `by` rows from there, of the `rows` that are
+/// `there`. One whose own row went is on the nearest above it.
+pub fn stepped_row(
+    rows: &[SettingsRow],
+    at: usize,
+    by: isize,
+    there: impl Fn(SettingsRow) -> bool,
+) -> usize {
+    let present: Vec<usize> = (0..rows.len()).filter(|&row| there(rows[row])).collect();
+    let on = present.iter().rposition(|&row| row <= at).unwrap_or(0);
+    let last = present.len().saturating_sub(1);
+    let to = on.saturating_add_signed(by).min(last);
+    present.get(to).copied().unwrap_or(0)
 }
 
 /// Asks whether to trust an SSH host seen for the first time.
@@ -7706,6 +7731,25 @@ impl AgentsState {
     pub fn called(&mut self, call: tabletist_access::Call) {
         self.feed.push_front(call);
         self.feed.truncate(FEED_KEPT);
+    }
+
+    /// The newest call a program made since the app started, on any
+    /// connection. The app's own are left out by the name it gives them: a
+    /// replay ([`tabletist_access::Service::replay`]) is in the feed too.
+    pub fn last_call(&self) -> Option<&tabletist_access::Call> {
+        self.feed
+            .iter()
+            .filter(|call| call.agent != tabletist_access::APP_AGENT)
+            .max_by_key(|call| call.at)
+    }
+
+    /// The sessions open over MCP: the only ones that last. A command
+    /// line's session is one command.
+    pub fn mcp_sessions(&self) -> usize {
+        self.sessions
+            .iter()
+            .filter(|open| matches!(open.transport, tabletist_access::Transport::Mcp))
+            .count()
     }
 
     /// The feed's calls on `conn`, the newest first.
@@ -13243,5 +13287,52 @@ mod tests {
                 overrides: spec.csv.overrides[1..].to_vec(),
             }
         );
+    }
+
+    #[test]
+    fn the_last_call_is_the_newest_a_program_made() {
+        use std::time::{Duration, SystemTime};
+        let call = |connection: &str, at: u64| tabletist_access::Call {
+            at: SystemTime::UNIX_EPOCH + Duration::from_secs(at),
+            session: "one".into(),
+            agent: tabletist_access::CLI_AGENT.into(),
+            connection: Some(connection.into()),
+            tool: "run_query".into(),
+            statement: true,
+            logged: None,
+            request: None,
+            result: "ok".into(),
+            message: None,
+            rows: Some(1),
+            columns: Some(1),
+            took: Duration::from_millis(2),
+        };
+        let mut agents = AgentsState::default();
+        // The person's own replay is no program's call.
+        let mut replayed = call("shop", 30);
+        replayed.agent = tabletist_access::APP_AGENT.into();
+        agents.called(replayed);
+        assert!(agents.last_call().is_none());
+        // A long call ends after a short one that arrived later.
+        agents.called(call("shop", 20));
+        agents.called(call("reports", 10));
+        let last = agents
+            .last_call()
+            .and_then(|call| call.connection.as_deref());
+        assert_eq!(last, Some("shop"));
+    }
+
+    #[test]
+    fn the_cursor_steps_over_rows_that_are_not_there() {
+        use SettingsRow::{AgentsReview, AgentsStatus, Service, ServiceRestart};
+        let rows = [AgentsStatus, Service, ServiceRestart, AgentsReview];
+        let there = |row| row != ServiceRestart && row != AgentsReview;
+        assert_eq!(stepped_row(&rows, 0, 1, there), 1);
+        // Nothing below is there: it stays.
+        assert_eq!(stepped_row(&rows, 1, 1, there), 1);
+        assert_eq!(stepped_row(&rows, 1, -1, there), 0);
+        // The row it was on went: the nearest one above has it.
+        assert_eq!(stepped_row(&rows, 3, 0, there), 1);
+        assert_eq!(stepped_row(&rows, 2, 1, |_| true), 3);
     }
 }

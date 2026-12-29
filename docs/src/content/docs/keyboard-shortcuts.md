@@ -529,7 +529,7 @@ With the search open, the matches replace the start lists:
 | --- | --- |
 | `y` | Copy the command that tries the command line on this connection |
 | `o` | Turn programmatic access on, while it is off |
-| `s` | Settings › Agents, while access is off or no agent is here |
+| `s` | Settings › Agents & CLI, while access is off or no agent is here |
 | `e` | Allow agents on this connection, while their access is off |
 | `j` / `k` | Move among the agents' sessions: those here, then those elsewhere |
 | `p` | Show the changes programs proposed |
@@ -761,10 +761,10 @@ stopped a run, `t` runs it again without one. Times read "45s", "1m" and
 | --- | --- |
 | `j` `k` | Move |
 | `h` `l` | Change the option; on the AI assistant pane's model row, the model before or after. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
-| Space | Toggle the option |
-| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, AI assistant, Agents, Updates |
-| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row; test the command line from its row, and open the migration guide from the legacy row. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
-| `y` | On the Agents pane: copy the agent instructions. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
+| Space | Toggle the option, or start at login on the Agents & CLI pane |
+| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, AI assistant, Agents & CLI, Updates |
+| Enter | On the Agents & CLI pane, what the row's hint says: show the calls or the log, open Connections, test the command line, copy the agent instructions, open a guide, review what waits for you, or start, stop and restart the background service. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
+| `y` | On the Agents & CLI pane: copy the agent instructions. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
 | `t` | On the AI assistant pane: test the API key |
 | `x` | On the AI assistant pane: forget the key the keyring keeps |
 | `c` | On the Updates pane: check for a newer version now |

@@ -28,7 +28,7 @@ The server is off by default and runs locally while the app is open.
 2. Review **Agents** on your saved connections **before** enabling the
    server. Set **Returns** to **Read** and everything else to **Off** for
    this exercise. New non-production Files connections default to **Read**.
-3. In **Settings › Agents**, turn on **Allow programmatic access**. Set
+3. In **Settings › Agents & CLI**, turn on **Allow programmatic access**. Set
    up your client as [MCP, the legacy integration](/agents/#mcp-the-legacy-integration)
    says. For Claude Code, when `tabletist` is on your path, run this in
    the project directory.

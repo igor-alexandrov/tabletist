@@ -126,7 +126,7 @@ connection.
 
 Programmatic access is off until you turn it on, in either place:
 
-- **Settings › Agents**: the **Allow programmatic access** switch.
+- **Settings › Agents & CLI**: the **Allow programmatic access** switch.
 - A connection's Agents tab, while access is off: **Turn on**.
 
 It runs only while Tabletist is open, or while the
@@ -144,7 +144,8 @@ separately for each connection.
 
 ## Connect an agent
 
-**Settings › Agents** has a **Command line** section:
+**Settings › Agents & CLI** has what an agent needs, under **Command line**
+and **Coding agents**:
 
 - The commands an agent runs, with the program named as your shell finds
   it: `tabletist`, or its whole path where `tabletist` on your `PATH` is
@@ -166,14 +167,14 @@ quotes where the path has a space. Copy gives the one your Tabletist
 needs. [Where the program is](/command-line/#where-the-program-is)
 has the rest.
 
-:look[In the Omarchy look, `y` on the Agents pane copies the agent instructions, and :key[Enter] on **test command line** tests it.]{omarchy all}
+:look[In the Omarchy look, `y` on the Agents & CLI pane copies the agent instructions, and :key[Enter] on **test command line** tests it.]{omarchy all}
 
 ### MCP, the legacy integration
 
 Tabletist's MCP server is deprecated. An agent set up with it keeps
 working, with the same access: it runs `tabletist mcp`, which talks to
-the running app as a command does. **Settings › Agents › Legacy
-integrations** has the [migration guide](/mcp-migration/),
+the running app as a command does. **Settings › Agents & CLI**, under
+**Coding agents**, has the [migration guide](/mcp-migration/),
 which says how to move an agent to the command line.
 
 Over MCP an agent has three tools: `list_connections` (as `tabletist
@@ -318,7 +319,7 @@ waits for your answer: see [below](#changes-made-outside-tabletist).
 
 Each connection window has an Agents tab for its connection. It opens
 from the **Agents** entry at the bottom of the sidebar, from :look[Cmd+Option+A on macOS, Ctrl+Alt+A on Windows, or `ga` and `:agents` in the Omarchy look, from quick open on macOS and Windows]{all}:look[:key[Mod+Alt+A], from quick open]{mac win linux}:look[`ga` and `:agents`]{omarchy}, from Connections, and from
-**Show Agents tab** in **Settings › Agents**. Nothing an agent does opens
+**Show activity** in **Settings › Agents & CLI**. Nothing an agent does opens
 it for you.
 
 The tab shows:
@@ -334,10 +335,12 @@ access to **Off**, so that an agent that connects again does not see it.
 
 The tab's **Log** view keeps every call: see [below](#the-log).
 
-When an agent connects, Tabletist tells you: a notification on Linux,
+When an agent connects over MCP, Tabletist tells you: a notification on Linux,
 whose **Review** shows the Agents tab, the Dock icon bouncing on macOS,
 and the taskbar button flashing on Windows.
-**Notify when an agent connects** turns it off.
+**Notify when an MCP agent connects** turns it off. Tabletist does not tell
+you of the command line, whose session lasts one command: **Settings › Agents
+& CLI** says when the last call came.
 
 ## The log
 
@@ -347,7 +350,7 @@ connection or on all of them, the newest first: the time, the agent, the
 tool, the statement or the tables asked for, how many rows it returned,
 how long it took, and how it ended. Rows themselves are never logged. The
 log is read from its file, so it shows past calls with the server off and
-with agents' access off. **Settings › Agents › Keep the activity log**
+with agents' access off. **Settings › Agents & CLI › Keep the activity log**
 says for how many days a call is kept. Open it with **Show log** or the
 switch at the tab's top:look[, or `l` in the Omarchy look, and `:agents log` from anywhere in the window]{all}:look[, or `l`, and `:agents log` from anywhere in the window]{omarchy}.
 
@@ -383,7 +386,7 @@ its code alone.
 #### Values of published queries
 
 Without its values a published query's run cannot be
-[replayed](#replay-a-call). **Settings › Agents › Keep published queries'
+[replayed](#replay-a-call). **Settings › Agents & CLI › Keep published queries'
 values** lets the log keep them, for a run whose caller asked for a
 reference: encrypted, with a key in the system's keyring, for as long as
 the log keeps the call. It is off until you turn it on. The values show in
@@ -482,7 +485,7 @@ has. Where a call cannot be replayed, Tabletist says why:
   written or changed by another program is never run;
 - the window is open beside a [background
   service](/command-line/#the-background-service) without being connected to
-  it, or that service is paused. **Settings › Agents** says which.
+  it, or that service is paused. **Settings › Agents & CLI** says which.
 
 With a background service running, the service runs the replay, from a window
 it opened itself. On Linux it cannot make that key without asking you, so the
@@ -580,7 +583,7 @@ words (engine, host or file, database, user, the SSH route with its user,
 port and key file's path, and where each password comes from), its hidden tables,
 masked columns and limits, and its publications; and the switch. Keep one,
 **Keep all**, or **Turn off**. It opens by itself at a start that finds
-something waiting for it, and from **Settings › Agents**:look[ (Cmd+Option+Shift+A on macOS, Ctrl+Alt+Shift+A on Windows and Linux, `:review` in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+A])]{mac win linux}:look[ (`:review`)]{omarchy}.
+something waiting for it, and from **Settings › Agents & CLI**:look[ (Cmd+Option+Shift+A on macOS, Ctrl+Alt+Shift+A on Windows and Linux, `:review` in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+A])]{mac win linux}:look[ (`:review`)]{omarchy}.
 
 A connection's grants are held, and programs get none of them, where:
 

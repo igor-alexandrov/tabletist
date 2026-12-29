@@ -42,7 +42,7 @@
 		"keep-query-history-omarchy-keep": "settings-window/#keep-query-history-omarchy-keep",
 		"let-agents-use-tabletist": "settings-window/#allow-programmatic-access",
 		"keep-the-activity-log": "settings-window/#keep-the-activity-log",
-		"notify-when-an-agent-connects": "settings-window/#notify-when-an-agent-connects",
+		"notify-when-an-agent-connects": "settings-window/#notify-when-an-mcp-agent-connects-omarchy-notify-when-mcp-connects",
 		"check-for-updates": "settings-window/#check-for-updates",
 		"the-settings-file": "settings-file/",
 		"interface-language": "settings-file/#interface-language",

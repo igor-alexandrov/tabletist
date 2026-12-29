@@ -1,4 +1,4 @@
-//! What Settings › Agents says of start at login, and what can be pressed:
+//! What Settings › Agents & CLI says of start at login, and what can be pressed:
 //! the same in every look. Drawn from what was read of the system's entry,
 //! and never from what was asked of it.
 
@@ -86,6 +86,22 @@ pub(crate) fn undone_said(undone: &Undone, locale: Locale) -> String {
         ),
     };
     words.say(locale).into_owned()
+}
+
+/// Start at login where it is plainly on or off, which a switch shows, and
+/// what a press of it asks for. Every other state has buttons.
+#[derive(Clone, Copy)]
+pub(super) struct Switch {
+    pub(super) on: bool,
+    pub(super) press: ServiceAct,
+}
+
+pub(super) fn switch(said: &Said) -> Option<Switch> {
+    match said.acts[..] {
+        [press @ ServiceAct::LoginOn] => Some(Switch { on: false, press }),
+        [press @ ServiceAct::LoginOff] => Some(Switch { on: true, press }),
+        _ => None,
+    }
 }
 
 type Read = (Msgid, Vec<Msgid>, Tone, Vec<ServiceAct>);

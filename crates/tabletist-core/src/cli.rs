@@ -163,7 +163,7 @@ fn unreached(unreached: Unreached) -> Failed {
         Unreached::NotRunning => Failed::new(
             "not_running",
             "Tabletist is not running, or programmatic access is off in it. Open Tabletist \
-             and turn on Allow programmatic access in Settings › Agents, then try again. To \
+             and turn on Allow programmatic access in Settings › Agents & CLI, then try again. To \
              serve programs with no window, the person can run `tabletist service start`.",
         ),
         Unreached::Busy => Failed::new("endpoint_busy", crate::endpoint::BUSY),

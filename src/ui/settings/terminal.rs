@@ -19,8 +19,8 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::value_tags::terminal_slots;
 use crate::ui::widgets::{self, ButtonSpec};
 
-use super::agents::Reach;
 use super::background::Tone;
+use super::programs::{Server, Who};
 use super::{Said, choices, file_pane, sample_timestamp, terminal_label, terminal_name};
 
 /// The header's and the footer's heights, each without its rule.
@@ -119,8 +119,10 @@ pub(super) struct Asked<'a> {
     pub(super) binds: &'a [Bind],
     /// The settings as the window shows them (`settings::shown`).
     pub(super) shown: Settings,
-    /// The server, as the Agents pane's status says it.
-    pub(super) server: super::agents::Server,
+    /// What the Agents pane says beside the settings, while it is the pane.
+    pub(super) server: Option<Server>,
+    /// The row the cursor is on, of those that are there.
+    pub(super) row: usize,
     /// What is known of the provider's key, as the AI assistant pane's
     /// rows say it.
     pub(super) assistant: &'a crate::app::Assistant,
@@ -185,7 +187,7 @@ pub(super) fn show(
     asked: Asked,
     actions: &mut Vec<Action>,
 ) {
-    let (pane, row) = (dialog.pane, dialog.row);
+    let (pane, row) = (dialog.pane, asked.row);
     let settings = &asked.shown;
     let screen = ctx.content_rect();
     let id = egui::Id::unique("settings");
@@ -260,8 +262,10 @@ pub(super) fn show(
                         );
                     }
                     SettingsPane::Agents => {
-                        let state = (&asked.server, &dialog.cli_test);
-                        agent_rows(ui, state, settings, row, skin, actions);
+                        if let Some(server) = &asked.server {
+                            let state = (server, &dialog.cli_test);
+                            agent_rows(ui, state, settings, row, skin, actions);
+                        }
                     }
                     SettingsPane::Updates => {
                         super::updates_terminal::rows(
@@ -903,231 +907,291 @@ fn font_value(settings: &Settings, skin: &Skin) -> String {
     }
 }
 
-/// The Agents pane: programmatic access's switch and its status, the
-/// command line with Test command line, where access is set, MCP as a
-/// legacy integration, and the log. Its rows are [`SettingsPane::rows`]'s,
-/// in order; the commands and the note are no rows of the cursor's.
-/// `server` is what the status row says, and `test` what the test found.
+/// The Agents pane: who serves programs, the command line with Test command
+/// line, what a coding agent needs, the connections open to programs, and
+/// the log. Its rows are [`SettingsPane::rows`]'s, in order, but for those
+/// that are not there (`settings::there`); the commands and the note are no
+/// rows of the cursor's. `server` is what `programs.rs` says of it, and
+/// `test` what the test found.
 fn agent_rows(
     ui: &mut Ui,
-    (server, test): (&super::agents::Server, &CliTest),
+    (server, test): (&Server, &CliTest),
     settings: &Settings,
     cursor: usize,
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let Skin { look, locale, .. } = *skin;
-    let role = TextRole::OBody;
+    let look = skin.look;
     let room = ui.available_width() - 2.0 * ROW_SIDE;
-    // The rows that are no options', each its label, value and hint: made
-    // again for each use, as a text is laid out once.
-    let text_of = |ui: &Ui, which: usize| -> (Msgid, Text, Text) {
-        match which {
-            0 => {
-                let (value, hint) = status_text(server.reach, server.connected, skin);
-                (msgid("Status"), value, hint)
-            }
-            1 => {
-                let (value, hint) = access_text(ui, skin);
-                (msgid("Set for each connection"), value, hint)
-            }
-            2 => {
-                let (value, hint) = test_text(ui, test, skin);
-                (msgid("Test command line"), value, hint)
-            }
-            4 => {
-                let said = &server.background;
-                let value = status_mark(said.state, said.tone, skin);
-                let hint = service_hint(ui, said.act(false), skin);
-                (msgid("Background service"), value, hint)
-            }
-            5 => {
-                let state = match (server.attached, server.by_service, server.reach) {
-                    (true, _, _) => msgid("attached"),
-                    (false, true, _) => msgid("unattached"),
-                    (false, false, Reach::Running) => msgid("serves programs itself"),
-                    (
-                        false,
-                        false,
-                        Reach::Starting | Reach::NotRunning | Reach::Off | Reach::Unknown,
-                    ) => msgid("does not serve programs"),
-                };
-                let text = skin.say(state);
-                let value = Text::one(look, TextRole::OBody, &text, skin.palette.text);
-                let hint = service_hint(ui, server.background.act(true), skin);
-                (msgid("This window"), value, hint)
-            }
-            8 => {
-                let act = server.background.has(ServiceAct::Restart);
-                let words = match act {
-                    Some(_) => skin.say(msgid("only while it is idle")),
-                    None => "–".into(),
-                };
-                let value = Text::one(look, role, &words, skin.palette.dim);
-                (msgid("Restart service"), value, service_hint(ui, act, skin))
-            }
-            9 => {
-                let login = server.login.as_ref();
-                let value = match login {
-                    Some(login) => status_mark(login.state, login.tone, skin),
-                    None => Text::one(look, role, "–", skin.palette.dim),
-                };
-                let act = login.and_then(|login| login.acts.first().copied());
-                (msgid("Start at login"), value, service_hint(ui, act, skin))
-            }
-            6 | 7 => {
-                let check = server.check.as_ref();
-                let has = |act| check.and_then(|said| said.has(act));
-                let (name, act, state) = match which {
-                    6 => (
-                        msgid("Service check"),
-                        has(ServiceAct::Check),
-                        check.map(|said| (said.state, said.tone)),
-                    ),
-                    // Only where it may help, so the row says no state.
-                    _ => (
-                        keyring(msgid("Keychain"), msgid("Keyring")),
-                        has(ServiceAct::Authorize),
-                        None,
-                    ),
-                };
-                let value = match state {
-                    Some((state, tone)) => status_mark(state, tone, skin),
-                    None => Text::one(look, role, "–", skin.palette.dim),
-                };
-                (name, value, service_hint(ui, act, skin))
-            }
-            _ => {
-                let (value, hint) = legacy_text(ui, skin);
-                (msgid("MCP (deprecated)"), value, hint)
-            }
-        }
-    };
-    // Their labels and values with the options': all of the pane's columns
-    // line up.
+    let rows: Vec<(usize, SettingsRow)> = SettingsPane::Agents
+        .rows()
+        .iter()
+        .copied()
+        .enumerate()
+        .collect();
+    // The columns of all of the pane's rows line up, and stay where they
+    // are as access is turned on or off, a service comes, or a test ends:
+    // they are as wide as what each may come to read.
     let mut widest = widths(ui, &OptionId::AGENTS, settings, skin);
-    for which in 0..10 {
-        let (name, value, hint) = text_of(ui, which);
-        let label = role.width(ui.ctx(), look.faces, &format!("▌{}", skin.say(name)));
-        widest.0 = widest.0.max(label);
-        widest.1 = widest.1.max(value.layout(ui.ctx()).width());
-        widest.2 = widest.2.max(hint.layout(ui.ctx()).width());
+    for (_, row) in &rows {
+        if let Some(said) = agent_row(ui, *row, server, test, skin) {
+            let label = format!("▌{}", skin.say(said.name));
+            let label = TextRole::OBody.width(ui.ctx(), look.faces, &label);
+            widest.0 = widest.0.max(label);
+            widest.1 = widest.1.max(said.value.layout(ui.ctx()).width());
+            widest.2 = widest.2.max(said.hint.layout(ui.ctx()).width());
+        }
     }
-    // The status and the test as they may come to read, not only as they
-    // do: the columns stay where they are when access is turned on or off,
-    // agents come and go, or a test ends.
-    for (reach, count) in [
-        (Reach::Off, 0),
-        (Reach::Starting, 0),
-        (Reach::NotRunning, 0),
-        (Reach::Unknown, 0),
-        (Reach::Running, 0),
-        (Reach::Running, 999),
+    for state in [
+        msgid("Running in the service"),
+        msgid("Waiting for your answer"),
     ] {
-        let (value, hint) = status_text(reach, count, skin);
+        let value = status_mark(state, Tone::Quiet, skin);
         widest.1 = widest.1.max(value.layout(ui.ctx()).width());
-        widest.2 = widest.2.max(hint.layout(ui.ctx()).width());
     }
     for asked in [CliTest::Untested, CliTest::Testing] {
-        let (value, _) = test_text(ui, &asked, skin);
+        let (value, _, _) = test_text(ui, &asked, skin);
         widest.1 = widest.1.max(value.layout(ui.ctx()).width());
     }
     let columns = columns(ui, room, widest, skin);
-    let on = |index: usize| index == cursor;
-    let text = |ui: &mut Ui, index: usize, which: usize, actions: &mut Vec<Action>| {
-        let (name, value, hint) = text_of(ui, which);
+    for (index, row) in rows {
+        // The heading before the first row of each group.
+        match row {
+            SettingsRow::Option(OptionId::AgentsOn) => {
+                heading(ui, msgid("Programmatic access"), 8.0, skin);
+            }
+            SettingsRow::AgentsTest => {
+                heading(ui, msgid("Command line"), 12.0, skin);
+                command_box(ui, server.example(), skin);
+            }
+            SettingsRow::AgentsInstructions => heading(ui, msgid("Coding agents"), 12.0, skin),
+            SettingsRow::AgentsReview => {
+                heading(ui, msgid("Connections they can use"), 12.0, skin);
+            }
+            SettingsRow::Option(OptionId::LogDays) => heading(ui, msgid("Log"), 12.0, skin),
+            _ => {}
+        }
+        let on = index == cursor;
+        if let SettingsRow::Option(option) = row {
+            option_row(ui, (index, option), on, columns, settings, skin, actions);
+            // Under the row, where a narrow window cannot leave it out.
+            if option == OptionId::AgentsOn && server.forbidden {
+                let why = skin.say(msgid("off by your administrator's policy"));
+                detail(ui, &why, room, skin);
+            }
+            continue;
+        }
+        let Some(said) = agent_row(ui, row, server, test, skin) else {
+            continue;
+        };
         text_row(
             ui,
-            (index, name),
-            on(index),
+            (index, said.name),
+            on,
             columns,
-            (value, hint),
+            (said.value, said.hint),
             skin,
             actions,
         );
-    };
-    heading(ui, msgid("Programmatic access"), 8.0, skin);
-    option_row(
-        ui,
-        (0, OptionId::AgentsOn),
-        on(0),
-        columns,
-        settings,
-        skin,
-        actions,
-    );
-    text(ui, 1, 0, actions);
-
-    heading(ui, msgid("Command line"), 12.0, skin);
-    let example = server.example.as_ref();
-    let example = (
-        example.map(|(name, _)| name.as_str()),
-        example.is_some_and(|(_, published)| *published),
-    );
-    command_box(ui, example, skin, locale);
-    text(ui, 2, 2, actions);
-    text(ui, 3, 1, actions);
-
-    heading(ui, msgid("Legacy integrations"), 12.0, skin);
-    text(ui, 4, 3, actions);
-
-    heading(ui, msgid("Log"), 12.0, skin);
-    option_row(
-        ui,
-        (5, OptionId::LogDays),
-        on(5),
-        columns,
-        settings,
-        skin,
-        actions,
-    );
-    option_row(
-        ui,
-        (6, OptionId::KeepPublishedValues),
-        on(6),
-        columns,
-        settings,
-        skin,
-        actions,
-    );
-    option_row(
-        ui,
-        (7, OptionId::AgentsNotify),
-        on(7),
-        columns,
-        settings,
-        skin,
-        actions,
-    );
-
-    heading(ui, msgid("Background service"), 12.0, skin);
-    text(ui, 8, 4, actions);
-    text(ui, 9, 5, actions);
-    let detail = |ui: &mut Ui, words: &str| {
-        let detail = Text::one(look, role, words, skin.palette.dim)
-            .wrap(room)
-            .layout(ui.ctx());
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), detail.height()),
-            egui::Sense::hover(),
-        );
-        detail.paint(ui.painter(), pos2(rect.left() + ROW_SIDE, rect.top()));
-        widgets::announce_polite(ui, rect, detail.galley.text());
-    };
-    detail(ui, &server.background.detail);
-    text(ui, 10, 8, actions);
-    text(ui, 11, 9, actions);
-    if let Some(login) = &server.login {
-        detail(ui, &login.detail);
+        if !said.detail.is_empty() {
+            detail(ui, &said.detail, room, skin);
+        }
     }
-    text(ui, 12, 6, actions);
-    text(ui, 13, 7, actions);
-    if let Some(check) = &server.check {
-        detail(ui, &check.detail);
-    }
-
     ui.add_space(14.0);
     note(ui, skin);
+}
+
+/// What one of the Agents pane's rows that is no option says.
+struct AgentRow {
+    name: Msgid,
+    value: Text,
+    hint: Text,
+    /// Under the row, where its value has more to say.
+    detail: String,
+}
+
+/// `row`, where it is there and is no option.
+fn agent_row(
+    ui: &Ui,
+    row: SettingsRow,
+    server: &Server,
+    test: &CliTest,
+    skin: &Skin,
+) -> Option<AgentRow> {
+    let Skin {
+        look,
+        palette,
+        locale,
+        ..
+    } = *skin;
+    let role = TextRole::OBody;
+    let none = || Text::new(look);
+    let words = |text: Msgid, color| Text::one(look, role, &skin.say(text), color);
+    let enter = |what: Msgid| key_hint(ui, Command::SettingsOpenRow, what, skin);
+    let act = |act: Option<ServiceAct>| service_hint(ui, act, skin);
+    let said = |name, value, hint, detail: &str| {
+        Some(AgentRow {
+            name,
+            value,
+            hint,
+            detail: detail.to_owned(),
+        })
+    };
+    match row {
+        SettingsRow::AgentsStatus => {
+            let line = &server.status;
+            // Shorter than the sheet's: the value's column is narrow.
+            let title = match server.who {
+                Who::Service { .. } => msgid("Running in the service"),
+                Who::Window | Who::Paused | Who::Nobody | Who::Off => line.title,
+            };
+            let value = status_mark(title, line.tone, skin);
+            let hint = match line.acts.first() {
+                Some(first) => act(Some(*first)),
+                None if server.review => enter(msgid("review programmatic access")),
+                None if server.who.tells_calls() && skin.window => enter(msgid("shows activity")),
+                None if server.who.tells_calls() => dim(skin, msgid("this computer only")),
+                None => none(),
+            };
+            said(msgid("Status"), value, hint, &line.detail)
+        }
+        SettingsRow::Service => {
+            let line = server.keep.as_ref()?;
+            let (state, detail) = match server.who {
+                Who::Service { .. } | Who::Paused => (msgid("On"), ""),
+                // Why one did not start, which the status does not say.
+                Who::Window if matches!(line.tone, Tone::Warning) => {
+                    (msgid("Off"), line.detail.as_str())
+                }
+                Who::Window | Who::Nobody | Who::Off => (msgid("Off"), ""),
+            };
+            let value = status_mark(state, line.tone, skin);
+            let hint = act(line.acts.first().copied());
+            said(msgid("Keep running, windows closed"), value, hint, detail)
+        }
+        SettingsRow::ServiceRestart => {
+            let restart = ServiceAct::Restart;
+            let keep = server.keep.as_ref()?;
+            let restart = keep.acts.contains(&restart).then_some(restart)?;
+            let value = words(msgid("only while it is idle"), palette.dim);
+            said(msgid("Restart service"), value, act(Some(restart)), "")
+        }
+        SettingsRow::ServiceLogin => {
+            let login = server.login.as_ref()?;
+            let name = msgid("Start at login");
+            let Some(switch) = super::login::switch(login) else {
+                let value = status_mark(login.state, login.tone, skin);
+                let hint = act(login.acts.first().copied());
+                return said(name, value, hint, &login.detail);
+            };
+            let (mark, color, hint) = match switch.on {
+                true => (
+                    "[x]",
+                    palette.success,
+                    msgid("the service starts when you log in"),
+                ),
+                false => ("[ ]", palette.dim, msgid("only when you start it")),
+            };
+            let value = Text::one(look, role, mark, color);
+            said(name, value, dim(skin, hint), "")
+        }
+        SettingsRow::ServiceCheck => {
+            let check = server.check.as_ref()?;
+            let value = status_mark(check.state, check.tone, skin);
+            let hint = act(check.has(ServiceAct::Check));
+            said(msgid("Service check"), value, hint, &check.detail)
+        }
+        SettingsRow::ServiceKeyring => {
+            let asks = server.check.as_ref()?.has(ServiceAct::Authorize)?;
+            let name = keyring(msgid("Keychain"), msgid("Keyring"));
+            said(name, none(), act(Some(asks)), "")
+        }
+        SettingsRow::AgentsTest => {
+            let (value, hint, detail) = test_text(ui, test, skin);
+            said(msgid("Test command line"), value, hint, &detail)
+        }
+        SettingsRow::AgentsGuide => {
+            let value = words(msgid("on the website"), palette.text);
+            said(msgid("Command guide"), value, enter(msgid("opens it")), "")
+        }
+        SettingsRow::AgentsInstructions => {
+            // The files' names as they are written.
+            let into = gettext(locale, "for AGENTS.md or CLAUDE.md");
+            let value = Text::one(look, role, &into, palette.text);
+            let copies = msgid("copy agent instructions");
+            let hint = key_hint(ui, Command::SettingsCopyCommand, copies, skin);
+            said(msgid("Agent instructions"), value, hint, "")
+        }
+        SettingsRow::AgentsLegacy => {
+            let value = words(msgid("tabletist mcp keeps working"), palette.text);
+            let hint = enter(msgid("opens the migration guide"));
+            said(msgid("MCP (deprecated)"), value, hint, "")
+        }
+        SettingsRow::AgentsReview => {
+            let held = server.held.as_ref()?;
+            let count = ngettext(locale, "{n} change", "{n} changes", held.count)
+                .replace("{n}", &crate::i18n::number(locale, held.count));
+            let value = Text::one(look, role, &look.label(&count), palette.warning);
+            let hint = enter(msgid("review programmatic access"));
+            said(msgid("Waits for your approval"), value, hint, &held.said)
+        }
+        SettingsRow::AgentsAccess => {
+            let open = server.open.len();
+            let (count, color) = match open {
+                0 => (skin.say(msgid("no connection")), palette.warning),
+                open => (
+                    look.label(
+                        &ngettext(locale, "{n} connection", "{n} connections", open)
+                            .replace("{n}", &crate::i18n::number(locale, open)),
+                    ),
+                    palette.text,
+                ),
+            };
+            let value = Text::one(look, role, &count, color);
+            let change = key(ui, look, Command::ChangeAgentAccess);
+            let hint = enter(msgid("opens connections"))
+                .add(role, " · ", palette.dim)
+                .add(role, &change, palette.accent)
+                .add(
+                    role,
+                    &format!(" {}", skin.say(msgid("on a row there sets it"))),
+                    palette.dim,
+                );
+            let ctx = ui.ctx().clone();
+            let width = |text: &str| role.width(&ctx, look.faces, text);
+            let room = (ui.available_width() - 2.0 * ROW_SIDE).max(0.0);
+            let label = |text: &str| look.label(text);
+            let which = server.open_detail(room, &width, (locale, &label));
+            said(
+                pmsgid("connections programs can use", "Open"),
+                value,
+                hint,
+                &which,
+            )
+        }
+        SettingsRow::Option(_) | SettingsRow::AiKey | SettingsRow::AiModel => None,
+    }
+}
+
+/// More of what a row says, under it.
+fn detail(ui: &mut Ui, words: &str, room: f32, skin: &Skin) {
+    let detail = Text::one(skin.look, TextRole::OBody, words, skin.palette.dim)
+        .wrap(room)
+        .layout(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), detail.height()),
+        egui::Sense::hover(),
+    );
+    detail.paint(ui.painter(), pos2(rect.left() + ROW_SIDE, rect.top()));
+    widgets::announce_polite(ui, rect, detail.galley.text());
+}
+
+/// A hint: `command`'s key and what it does.
+fn key_hint(ui: &Ui, command: Command, what: Msgid, skin: &Skin) -> Text {
+    let role = TextRole::OBody;
+    Text::new(skin.look)
+        .add(role, &key(ui, skin.look, command), skin.palette.accent)
+        .add(role, &format!(" {}", skin.say(what)), skin.palette.dim)
 }
 
 /// A state of the service, after its mark.
@@ -1144,70 +1208,38 @@ fn status_mark(state: crate::i18n::Msgid, tone: Tone, skin: &Skin) -> Text {
 /// The hint of a row of the service: the key and what it does, or nothing
 /// where nothing can be done.
 fn service_hint(ui: &Ui, act: Option<ServiceAct>, skin: &Skin) -> Text {
-    let Skin { look, palette, .. } = *skin;
-    let role = TextRole::OBody;
-    let Some(act) = act else {
-        return Text::one(look, role, "", palette.dim);
-    };
-    let what = look.label(&skin.say(super::background::label(act)));
-    Text::new(look)
-        .add(
-            role,
-            &key(ui, look, Command::SettingsOpenRow),
-            palette.accent,
-        )
-        .add(role, &format!(" {what}"), palette.dim)
+    match act {
+        Some(act) => {
+            let what = super::background::label(act);
+            key_hint(ui, Command::SettingsOpenRow, what, skin)
+        }
+        None => Text::new(skin.look),
+    }
 }
 
-/// The test row's value and hint: what Test command line found, and the
-/// key that tests.
-fn test_text(ui: &Ui, test: &CliTest, skin: &Skin) -> (Text, Text) {
+/// The test row's value and hint, and what stands under it: what Test
+/// command line found, the key that tests, and what to do about it.
+fn test_text(ui: &Ui, test: &CliTest, skin: &Skin) -> (Text, Text, String) {
     let Skin {
         look,
         palette,
         locale,
         ..
     } = *skin;
-    let role = TextRole::OBody;
-    let (said, _, tone) = super::cli_test::said(test, true, locale);
+    let (said, more, tone) = super::cli_test::said(test, true, locale);
     let color = match tone {
         super::cli_test::Tone::Quiet => palette.dim,
         super::cli_test::Tone::Good => palette.success,
         super::cli_test::Tone::Warning => palette.warning,
         super::cli_test::Tone::Bad => palette.danger,
     };
-    let value = Text::one(look, role, &said, color);
-    let enter = key(ui, look, Command::SettingsOpenRow);
+    let value = Text::one(look, TextRole::OBody, &said, color);
     let what = match test {
         CliTest::Tested(_) => msgid("tests again · no query runs"),
         CliTest::Untested | CliTest::Testing => msgid("tests · no query runs"),
     };
-    let hint = Text::new(look).add(role, &enter, palette.accent).add(
-        role,
-        &format!(" {}", skin.say(what)),
-        palette.dim,
-    );
-    (value, hint)
-}
-
-/// The legacy row's value and hint: MCP keeps working, and the key that
-/// opens the migration guide.
-fn legacy_text(ui: &Ui, skin: &Skin) -> (Text, Text) {
-    let Skin { look, palette, .. } = *skin;
-    let role = TextRole::OBody;
-    let value = Text::one(
-        look,
-        role,
-        &skin.say(msgid("tabletist mcp keeps working")),
-        palette.text,
-    );
-    let enter = key(ui, look, Command::SettingsOpenRow);
-    let hint = Text::new(look).add(role, &enter, palette.accent).add(
-        role,
-        &format!(" {}", skin.say(msgid("opens the migration guide"))),
-        palette.dim,
-    );
-    (value, hint)
+    let hint = key_hint(ui, Command::SettingsOpenRow, what, skin);
+    (value, hint, more.unwrap_or_default())
 }
 
 /// A dim hint.
@@ -1220,64 +1252,8 @@ fn dim(skin: &Skin, text: Msgid) -> Text {
     )
 }
 
-/// The status row's value and hint: whether the server runs, with how many
-/// agents are connected, and how they reach it.
-fn status_text(reach: Reach, count: usize, skin: &Skin) -> (Text, Text) {
-    let Skin {
-        look,
-        palette,
-        locale,
-        ..
-    } = *skin;
-    let role = TextRole::OBody;
-    if reach != Reach::Running {
-        let state = look.label(&skin.say(reach.state()));
-        let value = Text::one(look, role, &format!("● {state}"), palette.dim);
-        return (
-            value,
-            Text::one(look, role, &look.label(&skin.say(reach.how())), palette.dim),
-        );
-    }
-    let agents = match count {
-        0 => skin.say(msgid("no agents")),
-        count => look.label(
-            &ngettext(locale, "{n} agent", "{n} agents", count)
-                .replace("{n}", &crate::i18n::number(locale, count)),
-        ),
-    };
-    let value = Text::new(look)
-        .add(
-            role,
-            &format!("● {}", skin.say(msgid("running"))),
-            palette.success,
-        )
-        .add(role, &format!(" · {agents}"), palette.text);
-    (value, dim(skin, msgid("this computer only")))
-}
-
-/// The access row's value and hint: where access is set, and the key
-/// that sets it on a row of Connections.
-fn access_text(ui: &Ui, skin: &Skin) -> (Text, Text) {
-    let Skin { look, palette, .. } = *skin;
-    let role = TextRole::OBody;
-    let change = key(ui, look, Command::ChangeAgentAccess);
-    let value = Text::one(look, role, &skin.say(msgid("in connections")), palette.text);
-    let hint = Text::new(look).add(role, &change, palette.accent).add(
-        role,
-        &format!(" {}", skin.say(msgid("on a row"))),
-        palette.dim,
-    );
-    (value, hint)
-}
-
-/// The commands to run, boxed, a line at a time, with the key that copies
-/// the agent instructions at the box's right.
-fn command_box(
-    ui: &mut Ui,
-    (example, published): (Option<&str>, bool),
-    skin: &Skin,
-    locale: Locale,
-) {
+/// The commands to run, boxed, a line at a time.
+fn command_box(ui: &mut Ui, (example, published): (Option<&str>, bool), skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let line = role.row_height(ui.ctx(), look.faces);
@@ -1302,21 +1278,9 @@ fn command_box(
         Stroke::new(1.0, palette.outline),
         StrokeKind::Inside,
     );
-    let copy = key(ui, look, Command::SettingsCopyCommand);
-    let hint = Text::new(look)
-        .add(role, &copy, palette.accent)
-        .space(role, " ")
-        .add(
-            role,
-            &skin.say(msgid("copy agent instructions")),
-            palette.dim,
-        )
-        .layout(ui.ctx());
-    let right = boxed.right() - 12.0;
     let first = boxed.top() + 9.0 + line / 2.0;
-    hint.paint_right(ui.painter(), right, first);
     // A line gives way in its middle to a pane too narrow for it.
-    let fits = (right - hint.width() - 16.0 - boxed.left() - 12.0).max(0.0);
+    let fits = (boxed.width() - 24.0).max(0.0);
     let ctx = ui.ctx().clone();
     for (index, text) in shown.lines().enumerate() {
         let cut =
@@ -1329,13 +1293,6 @@ fn command_box(
         );
     }
     widgets::announce(ui, boxed, &shown);
-    let name = gettext(locale, "Copy agent instructions");
-    if ButtonSpec::new(&name)
-        .hidden_at(ui, boxed.with_min_x(right - hint.width()))
-        .clicked()
-    {
-        super::cli_test::copy_instructions(ui.ctx(), locale);
-    }
 }
 
 /// What keeps agents within bounds, in a band with the accent at its left.
@@ -1343,13 +1300,9 @@ fn note(ui: &mut Ui, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let lines = [
-        // The levels a connection may be set to, as the other looks'
-        // Access paragraph names them.
-        msgid(
-            "every connection has an agents section: off, published queries or read, with limits on rows and time; new connections start off",
-        ),
         msgid("reads run in a read-only transaction with each connection's limits"),
         msgid("no ddl, no multiple statements, no copy, no secrets sent"),
+        // The values' row has no room for what the sheet says under it.
         msgid(
             "values given to published queries are kept only if you say so: encrypted, for as long as the log keeps the call; while off, none is kept, and none kept before is used",
         ),
@@ -2070,7 +2023,9 @@ fn hint(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> Text {
         // As drawn: nothing to add.
         OptionId::ConfirmCloseEdits => Text::new(look),
         OptionId::IdleDisconnect => dim(&skin.say(msgid("tabs reconnect on use"))),
-        OptionId::AgentsOn => dim(&skin.say(msgid("while tabletist is open"))),
+        OptionId::AgentsOn => {
+            dim(&skin.say(msgid("scripts and coding agents, this computer only")))
+        }
         OptionId::AiEnabled => dim(&skin.say(msgid("your own account"))),
         OptionId::AiProvider => dim(&skin.say(msgid("openai and local models: coming soon"))),
         // The key that shows the log, from this row, where there is a
@@ -2318,8 +2273,9 @@ fn footer(
         }
         keys.splice(0..0, own);
     }
-    // Enter on MCP's row opens the migration guide, which is no action's.
-    let mut guide = false;
+    // Enter on a guide's row opens it, and on the instructions' row copies
+    // them: neither is an action's.
+    let mut row_opens = None;
     if pane == SettingsPane::Agents {
         if let Some((row, opens)) = opens {
             let (what, name) = match row {
@@ -2327,13 +2283,13 @@ fn footer(
                 SettingsRow::Option(OptionId::LogDays) => (msgid("show log"), msgid("Show log")),
                 SettingsRow::AgentsTest => (msgid("test"), msgid("Test command line")),
                 SettingsRow::AgentsLegacy => (msgid("open guide"), msgid("Migration guide")),
+                SettingsRow::AgentsGuide => (msgid("open guide"), msgid("Command guide")),
+                SettingsRow::AgentsReview => (msgid("review"), msgid("Review programmatic access")),
+                // `y` stands beside it, from every row.
+                SettingsRow::AgentsInstructions => (msgid("copy"), msgid("Copy")),
                 SettingsRow::Service => {
                     (msgid("start or stop"), msgid("Start or stop the service"))
                 }
-                SettingsRow::ServiceWindow => (
-                    msgid("serve or attach"),
-                    msgid("Serve from this window or attach one"),
-                ),
                 SettingsRow::ServiceRestart => {
                     (msgid("restart"), msgid("Restart the background service"))
                 }
@@ -2352,9 +2308,18 @@ fn footer(
                         msgid("Unlock the keyring"),
                     ),
                 ),
-                _ => (msgid("show agents tab"), msgid("Show Agents tab")),
+                _ => match opens.first() {
+                    Some(Action::Service(_)) => (
+                        msgid("serve or attach"),
+                        msgid("Serve from this window or attach one"),
+                    ),
+                    Some(Action::ReviewAccess) => {
+                        (msgid("review"), msgid("Review programmatic access"))
+                    }
+                    _ => (msgid("show activity"), msgid("Show activity")),
+                },
             };
-            guide = row == SettingsRow::AgentsLegacy;
+            row_opens = Some(row);
             keys.push((
                 Command::SettingsOpenRow,
                 skin.say(what),
@@ -2418,9 +2383,17 @@ fn footer(
                 if command == Command::SettingsCopyCommand {
                     super::cli_test::copy_instructions(ui.ctx(), locale);
                 }
-                if command == Command::SettingsOpenRow && guide {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab(super::cli_test::MIGRATION));
+                if command == Command::SettingsOpenRow {
+                    use super::cli_test::{GUIDE, MIGRATION, copy_instructions};
+                    let open = |url: &str| ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    match row_opens {
+                        Some(SettingsRow::AgentsLegacy) => open(MIGRATION),
+                        Some(SettingsRow::AgentsGuide) => open(GUIDE),
+                        Some(SettingsRow::AgentsInstructions) => {
+                            copy_instructions(ui.ctx(), locale);
+                        }
+                        _ => {}
+                    }
                 }
                 actions.extend(action.into_iter().flatten());
             }

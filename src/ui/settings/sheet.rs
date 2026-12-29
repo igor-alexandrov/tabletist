@@ -50,15 +50,15 @@ const SIDE: f32 = 28.0;
 /// A row: its label's column, the gap after it, and the space over and
 /// under what it holds.
 const LABEL: f32 = 300.0;
-const GAP: f32 = 16.0;
+pub(super) const GAP: f32 = 16.0;
 const ROW_PAD: f32 = 9.0;
 /// What a narrow sheet keeps for the controls: the label's column gives
 /// way to them.
 const CONTROLS: f32 = 210.0;
 /// Between a control and its hint.
-const HINT_GAP: f32 = 12.0;
+pub(super) const HINT_GAP: f32 = 12.0;
 /// The page size menu's button.
-const MENU: f32 = 120.0;
+pub(super) const MENU: f32 = 120.0;
 /// What a dropdown's words leave of its width: its insets, its mark and
 /// the gap before the mark.
 const MENU_CHROME: f32 = 38.0;
@@ -147,9 +147,11 @@ pub(super) struct Asked<'a> {
     pub(super) ignored: &'a [usize],
     /// The settings as the window shows them (`settings::shown`).
     pub(super) shown: Settings,
-    /// The server, as the Agents pane says it; whether a connection window
-    /// is open, which Show History needs too.
-    pub(super) server: super::agents::Server,
+    /// What the Agents pane says beside the settings, while it is the pane.
+    pub(super) server: Option<super::programs::Server>,
+    /// Whether a connection window is open, which Show History, Show
+    /// activity and Show log need.
+    pub(super) window: bool,
     /// What is known of the AI assistant's key, which its pane says.
     pub(super) assistant: &'a crate::app::Assistant,
     /// Where updates stand, which the nav's dot and the Updates pane read.
@@ -273,7 +275,7 @@ pub(super) fn show(
                             OptionId::HistoryKeep,
                             After {
                                 text: &show_history,
-                                disabled: (!asked.server.window).then_some(&*no_window),
+                                disabled: (!asked.window).then_some(&*no_window),
                                 action: Action::ShowHistoryFromSettings,
                             },
                         )),
@@ -302,15 +304,19 @@ pub(super) fn show(
                     skin,
                     actions,
                 ),
-                SettingsPane::Agents => super::agents::content(
-                    &mut pane,
-                    &asked.shown,
-                    &asked.server,
-                    &dialog.cli_test,
-                    limit,
-                    skin,
-                    actions,
-                ),
+                SettingsPane::Agents => {
+                    if let Some(server) = &asked.server {
+                        super::agents::content(
+                            &mut pane,
+                            &asked.shown,
+                            (server, asked.window),
+                            &dialog.cli_test,
+                            limit,
+                            skin,
+                            actions,
+                        );
+                    }
+                }
                 SettingsPane::Updates => super::updates::content(
                     &mut pane,
                     asked.status,
@@ -327,9 +333,13 @@ pub(super) fn show(
             let bottom = limit.max(rows) + foot;
             // The last row leaves its rule to the footer's: where there is
             // room between them, it has one of its own. The preview, which
-            // ends the Appearance and Editor panes, has its border.
-            let previewed = matches!(dialog.pane, SettingsPane::Appearance | SettingsPane::Editor);
-            if rows < limit - 0.5 && !previewed {
+            // ends the Appearance and Editor panes, has its border, and so
+            // has the last group of Agents & CLI.
+            let bordered = matches!(
+                dialog.pane,
+                SettingsPane::Appearance | SettingsPane::Editor | SettingsPane::Agents
+            );
+            if rows < limit - 0.5 && !bordered {
                 let across = egui::Rangef::new(room.left() + NAV + SIDE, room.right() - SIDE);
                 widgets::hline(ui, across, rows - 0.5, skin.palette.surface);
             }

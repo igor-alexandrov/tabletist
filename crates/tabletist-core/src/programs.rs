@@ -65,6 +65,19 @@ pub struct Effective {
     pub agentable: Agentable,
 }
 
+/// A connection open to programs now, as Settings names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Open {
+    pub id: ConnectionId,
+    /// As programs name it: "Bookshop · dev".
+    pub name: String,
+    /// Open for its published queries alone.
+    pub published: bool,
+    /// Open for Redis keys: no table and no query of it is offered.
+    pub keys: bool,
+    pub production: bool,
+}
+
 /// What the files, the administrator and the person ask, before the record
 /// is looked at.
 #[derive(Debug, Clone, Copy)]
@@ -400,6 +413,34 @@ impl<'a> Inputs<'a> {
             notes,
             redis: self.redis_served(),
         }
+    }
+
+    /// The connections open to programs now, those of production first and
+    /// each group in the saved order. What is held, or above the
+    /// administrator's policy, is not open.
+    pub fn open(&self) -> Vec<Open> {
+        let (shown, _) = self.connections();
+        let redis = self.redis_served();
+        let names = crate::backend::agent_names(self.files.connections);
+        let mut open: Vec<Open> = shown
+            .iter()
+            .zip(names)
+            .filter_map(|(saved, name)| {
+                let access = saved.agents.access;
+                let keys = redis.iter().any(|served| served.id == saved.id);
+                let sql = access.offers() && saved.spec.driver.agent_support().is_some();
+                (keys || sql).then(|| Open {
+                    id: saved.id.clone(),
+                    name,
+                    published: sql && !access.reads(),
+                    keys,
+                    production: matches!(saved.environment, crate::env::Environment::Production),
+                })
+            })
+            .collect();
+        // Stable: the saved order stays within each group.
+        open.sort_by_key(|open| !open.production);
+        open
     }
 
     /// How what `saved`'s file asks of its keys stands now: what is

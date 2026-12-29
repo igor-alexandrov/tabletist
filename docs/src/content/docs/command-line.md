@@ -49,7 +49,7 @@ is running.
 
 ## Get started
 
-1. Turn programmatic access on: **Settings › Agents**, **Allow
+1. Turn programmatic access on: **Settings › Agents & CLI**, **Allow
    programmatic access**.
 2. Allow a connection: its Agents tab, access **Read**, or **Published
    queries** for the queries you published there and nothing else. See
@@ -61,7 +61,7 @@ is running.
    tabletist doctor
    ```
 
-   **Settings › Agents › Test command line** runs the same check. Then:
+   **Settings › Agents & CLI › Test command line** runs the same check. Then:
 
    ```sh
    tabletist connections
@@ -803,7 +803,7 @@ or anything of a connection's but how many there are.
 
 `doctor` checks whether something serves programs. It does not check whether
 a window is open. If Tabletist is open but its server stopped or could not
-start, `doctor` still says `not_running`. Open **Settings › Agents** to see
+start, `doctor` still says `not_running`. Open **Settings › Agents & CLI** to see
 the reason.
 
 `incompatible` means that the command and the running Tabletist could not
@@ -844,7 +844,7 @@ turn **Allow programmatic access** off.
 
 | | An open Tabletist | The background service | [Standalone](/standalone-command-line/) |
 | --- | --- | --- | --- |
-| Started by | Opening the app | `tabletist service start`, **Settings › Agents**, or your login if you turn that on | Each command, with `--profile` |
+| Started by | Opening the app | `tabletist service start`, **Settings › Agents & CLI**, or your login if you turn that on | Each command, with `--profile` |
 | Runs until | You quit it | You stop it, with every window closed too | The command ends |
 | Serves | What you approved in Tabletist | The same | What an administrator's profile grants |
 | Needs | The keyring, or your review at every start | The keyring, unlocked, and access approved before | Neither |
@@ -878,9 +878,9 @@ started with no display, as over SSH. It works as ever, and what you
 approve in it is served, but it does not show the service's programs or
 their proposed changes. Where the service can open no window, stop it and
 serve from Tabletist to have changes proposed.
-**Settings › Agents** says which it is, and has **Open attached window**.
+**Settings › Agents & CLI** says which it is, and has **Open attached window**.
 
-**Settings › Agents** also starts and stops the service. When it stops, the
+**Settings › Agents & CLI** also starts and stops the service. When it stops, the
 windows stay open and nothing serves programs until you choose **Start
 service** or **Serve from this window**. Calls made while no attached
 window was open are in the Agents log, and not in the History view.
@@ -888,14 +888,14 @@ window was open are in the Agents log, and not in the History view.
 If you press **Start service** in a window that serves programs, the window
 first [checks](#whether-it-can-read-your-approvals) whether the service could
 read your approvals. If it could not, nothing is stopped: the window goes on
-serving, and **Settings › Agents** says why. Otherwise the window stops
+serving, and **Settings › Agents & CLI** says why. Otherwise the window stops
 serving and starts the service. If the service then does not start, the window reads
 your approvals again. It goes back to serving only if it was serving before
-and programmatic access is still approved. **Settings › Agents** shows why
-the service did not start and what the window does now. The status is
-**Running** only when programs can connect.
+and programmatic access is still approved. **Settings › Agents & CLI** shows why
+the service did not start and what the window does now. The status
+starts with **Running** only when programs can connect.
 
-If the window does not serve again, **Settings › Agents** shows one of these
+If the window does not serve again, **Settings › Agents & CLI** shows one of these
 reasons:
 
 - **The keyring does not answer.** The window cannot check your approvals, so
@@ -970,7 +970,7 @@ tabletist service restart
 ```
 
 `restart` stops the service and starts it again, from the program you run it
-with. Use it after an update. **Restart service** in **Settings › Agents**
+with. Use it after an update. **Restart service** in **Settings › Agents & CLI**
 does the same.
 
 It never cuts off work. The service itself decides, in one step, that nothing
@@ -1003,7 +1003,8 @@ runs now.
 ### Start at login
 
 Your system can start the service each time you log in. This is off until you
-turn it on, with **Turn on start at login** in **Settings › Agents** or:
+turn it on, with **Start the background service when I log in** in
+**Settings › Agents & CLI** or:
 
 ```sh
 tabletist service enable
@@ -1109,8 +1110,10 @@ The service reads [the approval record](/agents/#the-approval-record) with the
 system keyring, and may never ask you anything. A window may ask you. So an
 open Tabletist can serve programs while the service cannot.
 
-Tabletist can check this without starting a service. **Settings › Agents** has
-**Check now**. `doctor` checks where access is on, the administrator's policy
+Tabletist can check this without starting a service. A window checks it before
+it starts or restarts the service, and once you turn on start at login.
+**Settings › Agents & CLI** says what it found, with **Check now** to look
+again. `doctor` checks where access is on, the administrator's policy
 allows it, and the service is stopped or paused. It calls the result `a
 service now`, and in JSON `readiness`, which is `null` where it did not check:
 
@@ -1130,7 +1133,7 @@ code that `start` would give, and `detail` says more where it is known:
 
 | `detail` | What was seen | What can help |
 | --- | --- | --- |
-| `keyring_interaction_not_allowed` | The keyring did not give the approval without asking you. It may be locked, or not let Tabletist read it whenever it needs to: this does not say which | **Authorize Keychain access…** on macOS or **Unlock keyring…** on Linux, in **Settings › Agents** |
+| `keyring_interaction_not_allowed` | The keyring did not give the approval without asking you. It may be locked, or not let Tabletist read it whenever it needs to: this does not say which | **Authorize Keychain access…** on macOS or **Unlock keyring…** on Linux, in **Settings › Agents & CLI** |
 | `keyring_unavailable` | The keyring could not be read: it is locked, or there is none | Unlock or start it |
 | `keyring_no_answer` | The keyring did not answer in time | See that it runs and is unlocked |
 | `approval_missing`, `approval_invalid`, `switch_not_approved` | The approval is not there, does not match, or does not cover the switch | Review programmatic access in Tabletist. Unlocking the keyring is not enough |
@@ -1163,7 +1166,7 @@ that, stop it and start it. An update leaves start at login as you set it.
 
 - **Settings › Updates** does not restart to install while the service runs.
   It lists the service under what a restart would interrupt, with how many
-  proposals would be discarded: stop it in **Settings › Agents**. The new
+  proposals would be discarded: stop it in **Settings › Agents & CLI**. The new
   version does not start it for you, unless your next login does.
 - The Windows setup program and its uninstaller do not stop the service.
   They ask you to run `tabletist service stop`, and go on once you have.
@@ -1190,10 +1193,10 @@ administrator's rights.
 
 | What you see | What to do |
 | --- | --- |
-| `start` says `approvals_unverified` and that the keyring did not give the approval, or could not be read | No service runs. Unlock the keyring, then run `start` again. The service never asks you for access to it. If it is still refused, use **Authorize Keychain access…** or **Unlock keyring…** in **Settings › Agents** ([what they do](#whether-it-can-read-your-approvals)). The service cannot run on a computer without a keyring |
+| `start` says `approvals_unverified` and that the keyring did not give the approval, or could not be read | No service runs. Unlock the keyring, then run `start` again. The service never asks you for access to it. If it is still refused, use **Authorize Keychain access…** or **Unlock keyring…** in **Settings › Agents & CLI** ([what they do](#whether-it-can-read-your-approvals)). The service cannot run on a computer without a keyring |
 | `start` says `approvals_unverified` and that the approval is missing, does not match or was not given | Open Tabletist and review programmatic access. Then run `start` again. Unlocking the keyring is not enough |
 | The service is paused with `approvals_unverified` | The service could not verify your approvals while it ran. The status does not say why: run `tabletist doctor`, which checks what it could read now. Unlock the keyring if it is locked. The service tries again within 30 seconds, and serves only if the approvals are valid. If it stays paused, open Tabletist and review programmatic access |
-| **Start service** in Settings did not start the service | Open **Settings › Agents** for the reason. It also shows whether [the window serves programs](#its-windows) |
+| **Start service** in Settings did not start the service | Open **Settings › Agents & CLI** for the reason. It also shows whether [the window serves programs](#its-windows) |
 | A command says `connection_unavailable` | The connection needs an answer from you, such as a password asked for each time or a new SSH host. Open it in Tabletist, and save the password or trust the host |
 | No attached window opens | The service was started with no display, as it can be at login. Run `restart` in a terminal on your desktop. If proposals wait it is refused: `stop`, then `start`, discards them |
 | The service did not start at login | Run `tabletist service status`: `at login` says whether it is set up, and what keeps it from starting. If it says that the service starts, run `tabletist doctor`, which says whether a service could read your approvals now |
@@ -1358,7 +1361,7 @@ status 0.
 
 An agent that runs shell commands, such as Claude Code, Codex or Cursor,
 uses the command line with nothing set up for it. Tell it how, in your
-project's instructions: **Settings › Agents › Copy agent instructions**
+project's instructions: **Settings › Agents & CLI › Copy agent instructions**
 copies the lines to paste, with the program named as your shell finds
 it. They read:
 
@@ -1500,7 +1503,7 @@ and again as its status changes, with counts and codes only, never its
 SQL, values, keys, rows, reason, or table and column names. `doctor` is
 not logged. A command's session lasts one command, so calls that belong
 together share a [label](#hand-a-call-to-a-person), not a session,
-and Tabletist does not notify you of it as it does of an agent.
+and Tabletist does not notify you of it as it does of an MCP agent.
 
 ## Troubleshooting
 
@@ -1508,7 +1511,7 @@ Run `tabletist doctor` first: it says what is wrong, and what to do.
 
 | It says | Do this |
 | --- | --- |
-| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents**. Or start [the background service](#the-background-service). If the service is paused, the message gives the reason. If Tabletist is already open, check the status in **Settings › Agents** |
+| `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents & CLI**. Or start [the background service](#the-background-service). If the service is paused, the message gives the reason. If Tabletist is already open, check the status in **Settings › Agents & CLI** |
 | `app_too_old` | The running Tabletist or background service does not support what this command needs. If you updated Tabletist, restart the one that is running. This code says nothing about your approvals |
 | `unknown_connection` | Run `tabletist connections` for the names, and quote one with spaces. A connection whose access is **Off** is not listed |
 | `connection_unavailable` | Tabletist could not open the connection without you: a password asked for each time, a locked keyring, or an SSH host not trusted yet. Open it in Tabletist to see why |
