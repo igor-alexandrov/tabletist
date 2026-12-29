@@ -16,6 +16,9 @@ use crate::typography::{Text, TextRole};
 use crate::ui::propose_confirm::operation_word;
 use crate::ui::widgets;
 
+/// Between the field that names another table and its button.
+const ADD_GAP: f32 = 8.0;
+
 /// Whether the part shows: programs may read, on an engine that takes
 /// proposals.
 pub(super) fn shows(form: &ConnectionForm) -> bool {
@@ -86,10 +89,20 @@ pub(super) fn rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     if let Some(at) = removed {
         edit.tables.remove(at);
     }
+    if !edit.tables.is_empty() {
+        ui.add_space(6.0);
+    }
     let (role, height) = (skin.value_role(), skin.field_height());
     ui.horizontal(|ui| {
+        // The dialog puts no space between its pieces: the button stands
+        // off the field, and ends where the fields under it do.
+        ui.spacing_mut().item_spacing.x = ADD_GAP;
         let add = skin.say(msgid("Add table"));
-        let width = ui.available_width() - 120.0;
+        let button = Text::one(look, widgets::body(look), &add, palette.text)
+            .layout(ui.ctx())
+            .width()
+            + 2.0 * ui.spacing().button_padding.x;
+        let width = ui.available_width() - ADD_GAP - button;
         let field = ui.add_sized(
             vec2(width.max(120.0), height),
             input(ui, &mut edit.typed, role, height, skin)

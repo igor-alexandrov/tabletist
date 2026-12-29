@@ -366,7 +366,7 @@ fn the_terminal_names_the_key_of_the_proposals_that_wait_for_nobody_connected() 
     assert!(
         labels(&tree)
             .iter()
-            .any(|said| said.contains("Update 2 rows")),
+            .any(|said| said.contains(&harness.app.look.label("Update 2 rows"))),
         "{:?}",
         labels(&tree)
     );
@@ -388,12 +388,18 @@ fn the_review_shows_where_who_why_the_rows_and_what_will_run() {
         let (mut harness, _tab, _id) = reviewing(look);
         let tree = harness.settle();
         let said = labels(&tree).join("\n");
+        let itself = format!(
+            "{} “Claude Code”, {} “bookshop”: {}",
+            look.label("It calls itself"),
+            look.label("in the project"),
+            look.label("Tabletist cannot check either."),
+        );
         for part in [
-            "Update 2 rows in main.orders",
+            &*look.label("Update 2 rows in main.orders"),
             "Bookshop · dev",
             "SQLite",
             "/home/me/bookshop.sqlite3",
-            "It calls itself “Claude Code”, in the project “bookshop”: Tabletist cannot check either.",
+            &itself,
             // The override written out, never obeyed.
             "billing\\u{202E}gnillib",
             "'pending'  →  changes to  'cancelled'",
@@ -572,9 +578,9 @@ fn a_change_of_the_proposal_unticks_and_ends_the_controls() {
         assert!(!said.contains("Approve and save"), "{name}");
         assert!(!said.contains(BOX), "{name}");
         assert!(
-            said.contains(
+            said.contains(&*look.label(
                 "Revoked: what programs may do on this connection changed. Nothing was written."
-            ),
+            )),
             "{name}: {said}"
         );
         assert!(
@@ -634,9 +640,12 @@ fn an_approved_proposal_that_expired_or_failed_says_nothing_was_saved() {
             executing.outcome = outcome;
             told(&mut harness, vec![executing]);
             let said = labels(&harness.settle()).join("\n");
-            assert!(said.contains(says), "{name}: {said}");
-            for never in ["before it was approved", "rolled back", "Saved:"] {
-                assert!(!said.contains(never), "{name}: {never}: {said}");
+            assert!(said.contains(&look.label(says)), "{name}: {said}");
+            for never in ["before it was approved", "rolled back", "rows written"] {
+                assert!(
+                    !said.contains(&look.label(never)),
+                    "{name}: {never}: {said}"
+                );
             }
         }
     }
@@ -673,7 +682,7 @@ fn reject_sends_the_proposal_shown_and_nothing_else() {
         let tree = harness.settle();
         let said = labels(&tree).join("\n");
         assert!(
-            said.contains("It expired before it was approved."),
+            said.contains(&look.label("It expired before it was approved.")),
             "{name}: {said}"
         );
     }
@@ -751,7 +760,7 @@ fn the_view_shows_in_the_agents_tab_and_back_to_the_list() {
         let tree = harness.settle();
         let said = labels(&tree).join("\n");
         assert!(
-            said.contains("Update 2 rows in main.orders"),
+            said.contains(&look.label("Update 2 rows in main.orders")),
             "{name}: {said}"
         );
         assert!(shown(&harness, tab).open.is_none(), "{name}");
@@ -954,7 +963,7 @@ fn a_narrow_footer_puts_nothing_over_anything() {
         let reject = bounds(&tree, "Reject", Role::Button).unwrap_or_else(|| panic!("{name}"));
         let said = rect_of(
             &tree,
-            "Too many writes are under way. Approve it again in a moment.",
+            &look.label("Too many writes are under way. Approve it again in a moment."),
         )
         .unwrap_or_else(|| panic!("{name}: words"));
         let all = [ticked_box, approve, reject, said];
@@ -1211,12 +1220,12 @@ fn a_statement_is_shown_exactly_as_sent_with_each_value_and_its_column() {
         assert!(lower.contains("as sent: one statement"), "{name}");
         assert!(!lower.contains("as sent: a structured change"), "{name}");
         for part in [
-            "It never runs",
+            &*look.label("It never runs"),
             "UPDATE orders SET status = $1 WHERE status = $2 AND (note IS NULL OR note <> $3)",
-            "Value 1: 'cancelled', for status",
-            "Value 2: 'pending', for status",
+            &*look.label("Value 1: 'cancelled', for status"),
+            &*look.label("Value 2: 'pending', for status"),
             // A hidden character in a value is written out, never obeyed.
-            "Value 3: 'x\\u{202E}y', for note",
+            &format!("{} 'x\\u{{202E}}y', for note", look.label("Value 3:")),
             // What runs is still each row by its key.
             "UPDATE \"main\".\"orders\" SET \"status\" = ? WHERE \"id\" = ?",
         ] {
@@ -1275,11 +1284,11 @@ fn inserted_and_deleted_rows_are_shown_whole_and_said_as_such() {
         let tree = harness.settle();
         let said = labels(&tree).join("\n");
         for part in [
-            "Change 3 rows in main.orders",
-            "Insert 1 row, Update 1 row, Delete 1 row",
-            "Row 1, updated",
-            "Row 2, deleted",
-            "Row 3, inserted",
+            &*look.label("Change 3 rows in main.orders"),
+            &*look.label("Insert 1 row, Update 1 row, Delete 1 row"),
+            &*look.label("Row 1, updated"),
+            &*look.label("Row 2, deleted"),
+            &*look.label("Row 3, inserted"),
             "status:  'void'  (deleted)",
             "note:  NULL  (deleted)",
             "status:  'new'  (new)",
@@ -1352,7 +1361,7 @@ fn names_are_shown_as_they_are_never_filled_nor_passed_for_others() {
         });
         told(&mut harness, vec![card.clone()]);
         harness.settle();
-        let lookalike = "Update 2 rows in main.\"p\\u{0430}yments\"";
+        let lookalike = look.label("Update 2 rows in main.\"p\\u{0430}yments\"");
         harness.app.apply(Action::OpenProposal {
             tab,
             id: Some(id.clone()),
@@ -1366,15 +1375,15 @@ fn names_are_shown_as_they_are_never_filled_nor_passed_for_others() {
         harness.settle();
         let said = labels(&harness.settle()).join("\n");
         for part in [
-            lookalike,
-            "It calls itself “{project}”, in the project “bookshop”: Tabletist cannot check either.",
+            lookalike.as_str(),
+            &look.label("It calls itself “{project}”, in the project “bookshop”: Tabletist cannot check either."),
         ] {
             assert!(said.contains(part), "{name}: {part:?} in {said}");
         }
         assert!(!said.contains('\u{0430}'), "{name}");
         harness.click_as("All proposals", Role::Button);
         let said = labels(&harness.settle()).join("\n");
-        assert!(said.contains(lookalike), "{name}: the inbox: {said}");
+        assert!(said.contains(&lookalike), "{name}: the inbox: {said}");
         assert!(!said.contains('\u{0430}'), "{name}");
     }
 }
@@ -1462,7 +1471,7 @@ fn a_services_proposal_is_approved_once_and_recorded_when_it_is_taken() {
         assert!(
             says(
                 &mut harness,
-                "Approved here. Checking that it is still allowed"
+                &look.label("Approved here. Checking that it is still allowed")
             ),
             "{name}"
         );
@@ -1573,7 +1582,10 @@ fn a_lost_link_leaves_an_approval_unknown_and_the_rest_unanswered() {
             says(&mut harness, "the change may have been written"),
             "{name}"
         );
-        assert!(!says(&mut harness, "Nothing was written"), "{name}");
+        assert!(
+            !says(&mut harness, &look.label("Nothing was written")),
+            "{name}"
+        );
         assert!(!says(&mut harness, "Approve and save"), "{name}");
         assert_eq!(recorded(&harness), 0, "{name}");
         assert!(harness.app.agents.reviews.is_empty(), "{name}");
@@ -1693,6 +1705,65 @@ fn a_detached_window_keeps_the_proposal_and_not_its_review() {
             told_of_service(&mut harness, AgentsEvent::Service(serving()));
             assert!(harness.app.agents.reviews.is_empty(), "{name}");
             assert!(!says(&mut harness, "Approve and save"), "{name}");
+        }
+    }
+}
+
+/// The terminal look writes the app's words in small letters, and what a
+/// program or a database named as it is; the controls keep their names for
+/// a screen reader.
+#[test]
+fn the_view_speaks_in_the_looks_case_and_keeps_names() {
+    for look in looks() {
+        let name = look.name;
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake();
+        let id = ProposalId::new();
+        let mut card = card(&harness, tab, &id, Status::Pending);
+        card.table = ObjectRef::new("main", "Orders");
+        let view = AgentsView::Proposals;
+        harness.app.apply(Action::ShowAgentsView { tab, view });
+        harness.settle();
+        let empty = look.label("No proposed changes");
+        assert!(harness.painted_rect(&empty).is_some(), "{name}");
+        told(&mut harness, vec![card.clone()]);
+        let title = format!("{} main.Orders", look.label("Update 2 rows in"));
+        let listed = labels(&harness.settle()).join("\n");
+        let waits = look.label("Waits for you · 10 min left");
+        for part in [&title, &waits, "“Claude Code”"] {
+            assert!(listed.contains(part), "{name}: {part:?} in {listed}");
+        }
+        harness.app.apply(Action::OpenProposal {
+            tab,
+            id: Some(id.clone()),
+        });
+        harness.app.apply(Action::Backend(Event::Agents(
+            AgentsEvent::ProposalReview {
+                id,
+                review: Some(Box::new(review(&card))),
+            },
+        )));
+        let said = labels(&harness.settle()).join("\n");
+        for part in [
+            title.as_str(),
+            &format!("{}  Bookshop · dev", look.label("Connection")),
+            &format!("{}  SQLite", look.label("Engine")),
+            &look.label("Row 1, updated"),
+            &look.label("Opens the transaction"),
+            "BEGIN IMMEDIATE",
+        ] {
+            assert!(said.contains(part), "{name}: {part:?} in {said}");
+        }
+        for control in ["All proposals", "Reject", "Approve and save", BOX] {
+            let shown = look.label(control);
+            assert!(
+                harness.painted_rect(&shown).is_some(),
+                "{name}: {shown:?} is not painted"
+            );
+        }
+        for control in ["All proposals", "Reject", BOX] {
+            assert!(harness.has(control), "{name}: {control}");
         }
     }
 }

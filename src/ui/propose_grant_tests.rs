@@ -3,6 +3,8 @@
 //! Review programmatic access never does, and turning it off takes it
 //! from programs at once (spec §2, §3 and §12). In both looks.
 
+use egui::accesskit::Role;
+
 use crate::backend::{AgentsCommand, Command};
 use crate::connections::{AgentAccess, ConnectionId};
 use crate::model::{Action, Dialog};
@@ -868,6 +870,53 @@ fn a_review_of_proposals_alone_offers_later_and_its_review() {
         assert!(
             !harness.has("Needs its own confirmation: Keep all does not keep it."),
             "{name}: no Keep all to speak of"
+        );
+    }
+}
+
+/// The row that adds a table: the field, a gap, then its button, which
+/// ends where the fields under it do; and nothing touches the row over it.
+#[test]
+fn the_add_table_button_stands_apart_from_its_field() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        let mut saved = harness.app.connections.get(&id).unwrap().clone();
+        saved.agents.proposals = Some(orders());
+        harness.app.connections.upsert(saved);
+        harness.app.apply(Action::EditAgents {
+            conn: id,
+            allow: false,
+        });
+        for _ in 0..20 {
+            harness.settle();
+        }
+        let tree = harness.settle();
+        let at = |label: &str, role| {
+            crate::testing::bounds(&tree, label, role).unwrap_or_else(|| panic!("{name}: {label}"))
+        };
+        let field = at(
+            &look.label("Table programs may propose changes to"),
+            Role::TextInput,
+        );
+        let add = at(&look.label("Add table"), Role::Button);
+        let remove = at("Remove main.orders", Role::Button);
+        // The limits' fields, under it: the last ends where the part does.
+        let end = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::TextInput)
+            .filter_map(|(_, node)| node.bounds())
+            .filter(|under| under.y0 as f32 >= field.bottom())
+            .fold(0.0_f32, |end, under| end.max(under.x1 as f32));
+        assert!(
+            (add.left() - field.right() - 8.0).abs() < 1.0,
+            "{name}: {field:?} {add:?}"
+        );
+        assert!((add.right() - end).abs() < 1.0, "{name}: {add:?} {end}");
+        assert!(
+            field.top() - remove.bottom() >= 4.0,
+            "{name}: {remove:?} {field:?}"
         );
     }
 }

@@ -1556,11 +1556,12 @@ fn many_publications_scroll_and_leave_the_agents_tab_its_room() {
         let tree = harness.settle();
         let screen = harness.ctx.content_rect();
         // The state of the tab is still there, on screen.
+        let off = look.label("Programmatic access is off");
         let state = crate::testing::labels(&tree)
             .into_iter()
-            .any(|label| label == "Programmatic access is off");
+            .any(|label| label == off);
         assert!(state, "{}", look.name);
-        let at = harness.painted_rect("Programmatic access is off").unwrap();
+        let at = harness.painted_rect(&off).unwrap();
         let heading = harness
             .painted_rect(
                 "order_count · revision 1 · not offered: the connection is Off for programs",

@@ -228,7 +228,11 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         harness.app.apply(Action::ShowAgents(tab));
         harness.settle();
         // The server off: Turn on, which changes no connection's access.
-        assert!(harness.has("Programmatic access is off"), "{}", look.name);
+        assert!(
+            harness.has(&look.label("Programmatic access is off")),
+            "{}",
+            look.name
+        );
         harness.click("Turn on");
         harness.settle();
         assert!(harness.app.settings.mcp_enabled, "{}", look.name);
@@ -1703,7 +1707,7 @@ fn the_list_says_what_agents_may_do_and_its_menu_changes_it() {
         harness.app.dialog,
         Some(crate::model::Dialog::Connection(_))
     ));
-    assert!(harness.has("Access through Tabletist (MCP)"));
+    assert!(harness.has("Programmatic access"));
 }
 
 #[cfg(any(unix, windows))]
@@ -2671,7 +2675,7 @@ fn the_editor_opens_at_its_agents_part() {
         let heading = if look.terminal {
             look.label("Agents")
         } else {
-            "Access through Tabletist (MCP)".to_owned()
+            "Programmatic access".to_owned()
         };
         let seen = |harness: &Harness| {
             harness
@@ -3404,5 +3408,48 @@ fn the_new_controls_are_reached_by_the_keyboard() {
         }
         harness.settle();
         assert_eq!(log_filter(&harness).investigation, None, "{}", look.name);
+    }
+}
+
+/// What an empty tab says is in the terminal look's small letters, a
+/// connection's name as it is saved; its buttons keep their names for a
+/// screen reader.
+#[test]
+fn an_empty_tab_speaks_in_the_looks_case_and_keeps_names() {
+    for look in looks() {
+        let (mut harness, tab) = connected(look);
+        harness.app.apply(Action::ShowAgents(tab));
+        harness.settle();
+        let paints = |harness: &Harness, words: &str| {
+            assert!(
+                harness.painted_rect(words).is_some(),
+                "{}: {words:?} in {:?}",
+                look.name,
+                harness.painted
+            );
+        };
+        paints(&harness, &look.label("Programmatic access is off"));
+        paints(&harness, &look.label("Turn on"));
+        harness.app.settings.mcp_enabled = true;
+        harness.settle();
+        paints(
+            &harness,
+            &format!("{} Fixture · dev", look.label("Agents can't use")),
+        );
+        paints(&harness, &look.label("Allow agents…"));
+        assert!(harness.has("Allow agents…"), "{}", look.name);
+        allow(&mut harness, tab, AgentAccess::Read);
+        harness.settle();
+        paints(
+            &harness,
+            &format!("{} Fixture · dev", look.label("No agents connected to")),
+        );
+        let said = crate::testing::labels(&harness.settle()).join("\n");
+        let asks = format!("{} Fixture.", look.label("then ask your agent about"));
+        assert!(said.contains(&asks), "{}: {said}", look.name);
+        for button in ["Copy", "Agent instructions…", "Show log"] {
+            paints(&harness, &look.label(button));
+            assert!(harness.has(button), "{}: {button}", look.name);
+        }
     }
 }

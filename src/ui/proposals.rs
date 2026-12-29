@@ -80,8 +80,10 @@ struct Style<'a> {
 }
 
 impl Style<'_> {
+    /// `text` translated, in the look's case. What a program or a
+    /// database named goes in after, and keeps its own.
     fn t(&self, text: Msgid) -> String {
-        text.say(self.locale).into_owned()
+        self.look.label(&text.say(self.locale))
     }
 }
 
@@ -91,7 +93,7 @@ fn operation_words(card: &Card, style: &Style<'_>) -> String {
     // In one pass: a table named `{n}` is shown as named.
     let filled = |said: std::borrow::Cow<'_, str>| {
         crate::i18n::fill(
-            &said,
+            &style.look.label(&said),
             &[("{n}", &card.rows.to_string()), ("{table}", &table)],
         )
     };
@@ -139,8 +141,8 @@ fn status_words(card: &Card, style: &Style<'_>, now: SystemTime) -> (String, Col
                 "Waits for you · {n} min left",
                 "Waits for you · {n} min left",
                 minutes,
-            )
-            .replace("{n}", &minutes.to_string());
+            );
+            let said = style.look.label(&said).replace("{n}", &minutes.to_string());
             (said, palette.warning)
         }
         Status::Executing => (style.t(msgid("Saving…")), palette.secondary),
@@ -199,19 +201,14 @@ fn list(
     style: &Style<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let Style {
-        look,
-        palette,
-        locale,
-    } = *style;
+    let Style { look, palette, .. } = *style;
     if cards.is_empty() {
         let notice = states::Notice {
             icon: crate::style::Icon::SquareTerminal,
-            title: &gettext(locale, "No proposed changes"),
-            text: &gettext(
-                locale,
+            title: &style.t(msgid("No proposed changes")),
+            text: &style.t(msgid(
                 "When a program proposes a change with tabletist propose, it waits here for you. Nothing is written until you approve it here.",
-            ),
+            )),
         };
         let _ = states::empty(ui, rect, &notice, Vec::new(), look, palette);
         return;
@@ -284,7 +281,8 @@ fn gone(
         )),
     };
     let back = style.t(msgid("All proposals"));
-    let buttons = vec![states::button(&back, style.look)];
+    let named = gettext(style.locale, "All proposals");
+    let buttons = vec![states::button(&back, style.look).label(&named)];
     if states::empty(ui, rect, &notice, buttons, style.look, style.palette).is_some() {
         actions.push(Action::OpenProposal { tab, id: None });
     }
@@ -321,7 +319,10 @@ fn review_view(
     // The header: back to the list, and what it does.
     let header = Rect::from_min_size(rect.min, vec2(rect.width(), 44.0));
     let back = style.t(msgid("All proposals"));
-    let button = states::button(&back, look).icon(crate::style::Icon::ChevronLeft);
+    let named = gettext(style.locale, "All proposals");
+    let button = states::button(&back, look)
+        .label(&named)
+        .icon(crate::style::Icon::ChevronLeft);
     let width = button.width(ui, look);
     let at = Rect::from_min_size(
         pos2(header.left() + 16.0, header.center().y - 14.0),
@@ -619,7 +620,7 @@ fn build_blocks(
                     ngettext(locale, "Delete {n} row", "Delete {n} rows", *rows)
                 }
             };
-            words.replace("{n}", &rows.to_string())
+            look.label(&words).replace("{n}", &rows.to_string())
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -710,7 +711,9 @@ fn build_blocks(
     )
     .replace("{n}", &count.to_string());
     let changed = review.changed_cells();
-    let changed_words = ngettext(locale, "{n} value changes.", "{n} values change.", changed)
+    let changed_words = ngettext(locale, "{n} value changes.", "{n} values change.", changed);
+    let changed_words = look
+        .label(&changed_words)
         .replace("{n}", &changed.to_string());
     push_text(&mut blocks, ctx, width, heading(&rows_heading), 0.0, 4.0);
     push_text(
@@ -1035,11 +1038,13 @@ fn value_into(
     let mark = |color: Color32| {
         move |format: &mut egui::TextFormat| {
             format.color = color;
-            format.background = palette.faint;
+            // The ground of the grid's NULL. `faint` is a text colour: a
+            // word on it cannot be read.
+            format.background = palette.surface;
         }
     };
     match value {
-        Value::Null => line.add_with(role, "NULL", 0.0, mark(palette.dim)),
+        Value::Null => line.add_with(role, "NULL", 0.0, mark(palette.secondary)),
         Value::Bool(value) => line.add(role, if *value { "true" } else { "false" }, palette.text),
         Value::Int(number) => line.add(role, &number.to_string(), palette.text),
         Value::Float(number) => line.add(role, &number.to_string(), palette.text),
@@ -1132,34 +1137,40 @@ fn footer_view(
     }
     // What it holds, measured first.
     let rows = review.rows.len();
-    let words = ngettext(
+    // The controls are named in a screen reader's words in every look.
+    let box_named = ngettext(
         locale,
         "I have checked the {n} row above",
         "I have checked the {n} rows above",
         rows,
     )
     .replace("{n}", &rows.to_string());
+    let words = look.label(&box_named);
     let box_width = Text::one(look, widgets::body(look), &words, palette.text)
         .layout(ui.ctx())
         .width()
         + 32.0;
-    let approve_words = gettext(locale, "Approve and save");
+    let approve_named = gettext(locale, "Approve and save");
+    let approve_words = look.label(&approve_named);
     let reason = if !ticked {
-        style.t(msgid("Tick the box first"))
+        gettext(locale, "Tick the box first")
     } else {
-        style.t(msgid("Approve waits a moment after the review changes"))
+        gettext(locale, "Approve waits a moment after the review changes")
     };
     // Always a Tab stop, so that the keys after the box reach it and not
     // Reject; until it is armed it looks unready, says why, and a press
     // does nothing.
-    let unready = format!("{approve_words}. {reason}");
+    let unready = format!("{approve_named}. {reason}");
     let approve = match armed {
-        true => states::button(&approve_words, look).primary(),
+        true => states::button(&approve_words, look)
+            .label(&approve_named)
+            .primary(),
         false => states::button(&approve_words, look).quiet().label(&unready),
     };
     let approve_width = approve.width(ui, look);
-    let reject_words = gettext(locale, "Reject");
-    let reject = states::button(&reject_words, look);
+    let reject_named = gettext(locale, "Reject");
+    let reject_words = look.label(&reject_named);
+    let reject = states::button(&reject_words, look).label(&reject_named);
     let reject_width = reject.width(ui, look);
     let buttons_width = approve_width + 8.0 + reject_width;
     let not_taken = state.not_taken.map(|why| not_taken_words(why, style));
@@ -1212,6 +1223,9 @@ fn footer_view(
         false => rect.width() - 32.0,
     };
     let response = widgets::checkbox_within(&mut child, &mut shown, &words, wrap, look, palette);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), ticked, &box_named)
+    });
     if focus::deliberate(ui, &response) {
         actions.push(Action::CheckProposal {
             tab,
@@ -1285,7 +1299,14 @@ fn outcome_words(card: &Card, state: &ProposalsShown, style: &Style<'_>) -> (Str
         Status::Committed => {
             let rows = card.rows_written.unwrap_or(card.rows);
             (
-                ngettext(style.locale, "Saved: {n} row written.", "Saved: {n} rows written.", rows)
+                style
+                    .look
+                    .label(&ngettext(
+                        style.locale,
+                        "Saved: {n} row written.",
+                        "Saved: {n} rows written.",
+                        rows,
+                    ))
                     .replace("{n}", &rows.to_string()),
                 palette.success,
             )
@@ -1375,4 +1396,41 @@ fn phrase_into(
         rest = &rest[at + length..];
     }
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NULL and an escape are read before a change is approved: each on
+    /// the ground the grid's NULL has, and legible on it.
+    #[test]
+    fn a_marked_word_is_legible_on_its_mark() {
+        for (theme, palette) in [("light", Palette::light()), ("dark", Palette::dark())] {
+            for (value, word) in [
+                (Value::Null, "NULL"),
+                (Value::Text("a\u{202E}b".into()), "\\u{202E}"),
+            ] {
+                let mut text = value_text(
+                    &Look::macos(),
+                    &palette,
+                    TextRole::MonoSecondary,
+                    &value,
+                    true,
+                );
+                let job = text.job_mut();
+                let marked = job
+                    .sections
+                    .iter()
+                    .find(|section| {
+                        job.text[section.byte_range.start.0..section.byte_range.end.0] == *word
+                    })
+                    .unwrap_or_else(|| panic!("{theme}: {word} in {:?}", job.text));
+                let (words, ground) = (marked.format.color, marked.format.background);
+                assert_eq!(ground, palette.surface, "{theme}: {word}");
+                let ratio = crate::theme::contrast(words, ground);
+                assert!(ratio >= 4.5, "{theme}: {word}: {ratio:.2}");
+            }
+        }
+    }
 }

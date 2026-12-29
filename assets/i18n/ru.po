@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 16:16-0500\n"
+"POT-Creation-Date: 2026-12-29 19:51-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6505,10 +6505,6 @@ msgid "{at} of {count}"
 msgstr "{at} из {count}"
 
 #: src/ui/connect_dialog/agents.rs
-msgid "Access through Tabletist (MCP)"
-msgstr "Доступ через Tabletist (MCP)"
-
-#: src/ui/connect_dialog/agents.rs
 msgid "Add column…"
 msgstr "Добавить столбец…"
 
@@ -6617,6 +6613,10 @@ msgstr "Выкл. · агенты не могут обратиться к это
 #: src/ui/connect_dialog/agents.rs
 msgid "Only"
 msgstr "Только"
+
+#: src/ui/connect_dialog/agents.rs src/ui/settings/terminal.rs
+msgid "Programmatic access"
+msgstr "Программный доступ"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Published queries · programs run only the queries you published"
@@ -15930,10 +15930,6 @@ msgstr "Открыть файл в редакторе"
 #: src/ui/settings/terminal.rs
 msgid "Palette"
 msgstr "Палитра"
-
-#: src/ui/settings/terminal.rs
-msgid "Programmatic access"
-msgstr "Программный доступ"
 
 #: src/ui/settings/terminal.rs
 msgid "Record"

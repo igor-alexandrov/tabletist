@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 16:16-0500\n"
+"POT-Creation-Date: 2026-12-29 19:51-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6360,8 +6360,8 @@ msgstr ""
 msgid "Off · agents can't reach this connection"
 msgstr ""
 
-#: src/ui/connect_dialog/agents.rs
-msgid "Access through Tabletist (MCP)"
+#: src/ui/connect_dialog/agents.rs src/ui/settings/terminal.rs
+msgid "Programmatic access"
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
@@ -15077,10 +15077,6 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "Running in the service"
-msgstr ""
-
-#: src/ui/settings/terminal.rs
-msgid "Programmatic access"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
