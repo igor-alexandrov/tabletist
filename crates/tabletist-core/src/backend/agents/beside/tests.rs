@@ -1,8 +1,11 @@
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, UNIX_EPOCH};
 
 use super::*;
 use crate::link::carried::CallLine;
 use crate::link::{BUILD, Past};
+
+/// How long anything here may take.
+const WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Default)]
 struct Told(Arc<Mutex<Vec<AgentsEvent>>>);
@@ -142,6 +145,22 @@ fn a_change_before_the_snapshot_or_a_second_welcome_ends_the_link() {
     assert!(!heard.take(welcome, &Mutex::default(), &told));
 }
 
+/// Waits for what a task beside the test does, and fails where it never does.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "not in time: {what}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// The next that the window says to the service at the link's other end.
+async fn heard(service: &mut tokio::io::DuplexStream) -> ToService {
+    let said = link::read::<ToService>(service, MAX_TO_SERVICE);
+    let said = tokio::time::timeout(WAIT, said).await;
+    said.expect("the window said nothing").unwrap()
+}
+
 /// The last a window hears of its service, by the link's other end.
 async fn after(last: State) -> Vec<Supervision> {
     let dir = tempfile::tempdir().unwrap();
@@ -163,14 +182,15 @@ async fn after(last: State) -> Vec<Supervision> {
         .unwrap();
     drop(service);
     let mut seen = Vec::new();
-    while seen.last() != Some(&Supervision::Gone) {
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    until("the service is gone", || {
         for event in told.take() {
             if let AgentsEvent::Service(now) = event {
                 seen.push(now);
             }
         }
-    }
+        seen.last() == Some(&Supervision::Gone)
+    })
+    .await;
     seen
 }
 
@@ -244,15 +264,23 @@ async fn an_old_link_says_nothing_over_a_new_one() {
     let (told, role) = (Told::default(), Beside::default());
     let (mut old, stream) = tokio::io::duplex(1 << 16);
     role.attach(stream, "none".into(), &told);
-    let (_new, stream) = tokio::io::duplex(1 << 16);
+    // The role is held by what serves a link for as long as it does.
+    let with_one = Arc::strong_count(&role.0);
+    let (mut new, stream) = tokio::io::duplex(1 << 16);
     role.attach(stream, "none".into(), &told);
+    assert!(Arc::strong_count(&role.0) > with_one);
     link::write(&mut old, &snapshot(1, &[]), MAX_TO_DESKTOP)
         .await
         .unwrap();
     drop(old);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // It read all of that, and its end, and did what it does after one.
+    until("the old link is over", || {
+        Arc::strong_count(&role.0) == with_one
+    })
+    .await;
     assert_eq!(told.take(), []);
     assert!(role.say(ToService::Shown {}));
+    assert!(matches!(heard(&mut new).await, ToService::Shown {}));
 }
 
 /// A press that comes as the service goes is answered, and one that finds
@@ -272,23 +300,26 @@ async fn a_restart_is_always_answered() {
     told.take();
     restart();
     assert_eq!(told.take(), std::slice::from_ref(&not_running));
-    let (service, stream) = tokio::io::duplex(1 << 16);
+    let (mut service, stream) = tokio::io::duplex(1 << 16);
     role.attach(stream, dir.path().to_owned(), &told);
     restart();
     restart();
     let mut said = Vec::new();
-    while said.is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        said = told.take();
-    }
+    until("the restart is answered", || {
+        said.extend(told.take());
+        !said.is_empty()
+    })
+    .await;
     assert_eq!(said, [not_running]);
     assert!(role.say(ToService::Shown {}));
+    assert!(matches!(heard(&mut service).await, ToService::Shown {}));
     // Its end is told as ever.
     drop(service);
-    while said.last() != Some(&AgentsEvent::Service(Supervision::Gone)) {
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    until("the service is gone", || {
         said.extend(told.take());
-    }
+        said.last() == Some(&AgentsEvent::Service(Supervision::Gone))
+    })
+    .await;
 }
 
 fn review(id: &ProposalId) -> Review {
@@ -474,10 +505,11 @@ async fn an_approval_whose_answer_is_lost_is_not_known() {
     } = window;
     drop(service);
     let mut seen = Vec::new();
-    while !seen.contains(&AgentsEvent::LinkOver) {
-        tokio::time::sleep(Duration::from_millis(2)).await;
+    until("the link is over", || {
         seen.extend(told.take());
-    }
+        seen.contains(&AgentsEvent::LinkOver)
+    })
+    .await;
     let answers: Vec<_> = seen
         .iter()
         .filter(|event| matches!(event, AgentsEvent::ProposalAnswered { .. }))
