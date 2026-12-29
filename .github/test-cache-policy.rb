@@ -27,6 +27,7 @@ Dir.glob(File.join(__dir__, "workflows", "*.yml")).each do |path|
         # events require explicit opt-in, including same-repository PRs.
         abort "#{where} overrides save policy" if inputs.keys.any? { |k| k.start_with?("save-on-") }
         abort "#{where} unexpected backend" unless inputs.fetch("backend", "github") == "github"
+        abort "#{where} must disable incremental caching" unless inputs["incremental"].to_s == "false"
       when "actions/setup-node"
         abort "#{where} must split cache restore and save" if inputs.key?("cache")
       when "actions/cache", "actions/cache/restore", "actions/cache/save", "swatinem/rust-cache"
