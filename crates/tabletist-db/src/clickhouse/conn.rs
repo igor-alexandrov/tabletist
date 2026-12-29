@@ -245,7 +245,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
-    use crate::TlsMode;
+    use crate::{Access, Connection, TlsMode, Value};
 
     const ONE: &str = "bfe604b9-c12a-49aa-9bc1-73c64d3921bf";
     const TWO: &str = "11111111-c12a-49aa-9bc1-73c64d3921bf";
@@ -269,14 +269,21 @@ mod tests {
     /// nothing, and the count after it is that connection's server's. Gives
     /// its port, and each statement heard with its connection's number.
     async fn server(says: Vec<Says>) -> (u16, Heard) {
+        let (port, heard, _) = counting(says).await;
+        (port, heard)
+    }
+
+    /// [`server`], with how many connections were opened to it.
+    async fn counting(says: Vec<Says>) -> (u16, Heard, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let heard = Heard::default();
         let told = Arc::clone(&heard);
-        let opened = AtomicUsize::new(0);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&opened);
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let at = opened.fetch_add(1, Ordering::Relaxed);
+                let at = count.fetch_add(1, Ordering::SeqCst);
                 let says = says[at.min(says.len() - 1)];
                 let heard = Arc::clone(&told);
                 tokio::spawn(async move {
@@ -316,7 +323,7 @@ mod tests {
                 });
             }
         });
-        (port, heard)
+        (port, heard, opened)
     }
 
     /// The next request's body; `None` once the connection closed.
@@ -383,6 +390,217 @@ mod tests {
         assert_eq!(conn.server_version().await.unwrap(), "ClickHouse 25.8.1.1");
         assert_eq!(conn.session_zone().await.unwrap().as_deref(), Some("UTC"));
         assert_eq!(heard.lock().unwrap().len(), 3, "the zone asks nothing");
+    }
+
+    /// Everything a connection may be asked but who its server is: refused
+    /// with no request and no connection more, on a session forced to write
+    /// too, which no open gives.
+    #[tokio::test]
+    async fn what_it_does_not_do_is_refused_with_nothing_sent() {
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (port, heard, opened) = counting(vec![Says::Is(ONE)]).await;
+            let connection = Connection {
+                inner: crate::Inner::ClickHouse(Box::new(connect(port, SOON).await.unwrap())),
+                access,
+                tunnel: None,
+                _tunnels: Vec::new(),
+            };
+            let sent = || (heard.lock().unwrap().len(), opened.load(Ordering::SeqCst));
+            let before = sent();
+            assert_eq!(before, (2, 2));
+
+            refuses_the_catalog(&connection).await;
+            refuses_rows(&connection).await;
+            refuses_statements(&connection).await;
+            refuses_changes(&connection).await;
+            // Not this engine's at all: nothing to say, and nothing asked.
+            assert!(connection.redis().is_none());
+            assert!(connection.database_probe().is_none());
+            assert!(connection.read_files().await.is_none());
+            assert_eq!(connection.check_file("one").await, Ok(None));
+            assert_eq!(connection.schema_context().await, Ok(None));
+            // Nothing runs, so a cancel has nothing to stop.
+            connection.cancel_handle().cancel().await.unwrap();
+
+            // What a task of its own would send has its time too.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(sent(), before, "{access:?}: something was sent");
+            // The count does count: who the server is takes one request.
+            connection.server_version().await.unwrap();
+            assert_eq!(sent(), (3, 2));
+            connection.close().await.unwrap();
+        }
+    }
+
+    #[track_caller]
+    fn unsupported<T>(answer: Result<T>) {
+        match answer {
+            Err(Error::Unsupported(_)) => {}
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => panic!("it was answered"),
+        }
+    }
+
+    fn table() -> ObjectRef {
+        ObjectRef {
+            schema: "system".into(),
+            name: "one".into(),
+        }
+    }
+
+    async fn refuses_the_catalog(connection: &Connection) {
+        unsupported(connection.list_databases().await);
+        unsupported(connection.catalog_databases().await);
+        unsupported(connection.list_schemas().await);
+        unsupported(connection.list_objects("system").await);
+        unsupported(connection.list_columns("system").await);
+        let (schemas, objects) = connection.list_tree("system").await;
+        unsupported(schemas);
+        unsupported(objects);
+        unsupported(connection.describe(&table()).await);
+        unsupported(connection.ddl(&table()).await);
+        let origin = crate::TableOrigin::Named(table());
+        assert!(connection.result_table(&origin).await.is_err());
+        // Whether anything is hidden or not.
+        let hiding: crate::agent::Tables =
+            crate::agent::Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        unsupported(connection.agent_hidden(&Sources::default()).await);
+        unsupported(
+            connection
+                .agent_hidden(&Sources::person(hiding, Vec::new()))
+                .await,
+        );
+    }
+
+    async fn refuses_rows(connection: &Connection) {
+        let mut query = RowQuery::new(table(), 10);
+        query.raw_where = Some("1 = 1".into());
+        let stop = StopFlag::new();
+        unsupported(connection.fetch_rows(&query).await);
+        let (structure, page) = connection.open(&table(), &query, &stop).await;
+        unsupported(structure);
+        unsupported(page);
+        unsupported(connection.count_rows(&query).await);
+        unsupported(connection.count_up_to(&query, 5).await);
+        unsupported(connection.export_statement(&query, &[]).await);
+        let (to, mut from) = tokio::sync::mpsc::channel(1);
+        unsupported(connection.stream_rows(&query, &[], 10, &to, &stop).await);
+        assert!(from.try_recv().is_err(), "rows came");
+        let lookup = Lookup {
+            object: table(),
+            key: "dummy".into(),
+            label: None,
+            part: crate::LookupPart::Pinned(Value::Int(0)),
+            limit: 1,
+        };
+        unsupported(connection.lookup(&lookup).await);
+    }
+
+    async fn refuses_statements(connection: &Connection) {
+        let stop = StopFlag::new();
+        let (to, _from) = tokio::sync::mpsc::channel(1);
+        for text in ["SELECT 1", "DROP TABLE one", ""] {
+            // As another engine's rules cut it: ClickHouse's are not here.
+            let statements = crate::sql::statements(crate::Dialect::Sqlite, text);
+            unsupported(
+                connection
+                    .run_script(&statements, 10, ScriptMode::ReadOnly, &stop)
+                    .await,
+            );
+            for mode in [ScriptMode::Write, ScriptMode::WriteRolledBack] {
+                assert!(
+                    matches!(
+                        connection.run_script(&statements, 10, mode, &stop).await,
+                        Err(Error::ReadOnly | Error::Unsupported(_))
+                    ),
+                    "{mode:?} {text}"
+                );
+            }
+            for statement in &statements {
+                unsupported(connection.stream_statement(statement, 10, &to, &stop).await);
+            }
+        }
+        // A read checked for another engine, as none is for this one: by
+        // the connection, and by the adapter under it.
+        let read = crate::agent::check_read(crate::Dialect::Sqlite, "SELECT 1", &[]).unwrap();
+        let limits = Limits {
+            rows: 1,
+            timeout: Duration::from_secs(1),
+        };
+        let sources = Sources::default();
+        assert!(
+            connection
+                .run_agent_read(&read, limits, &sources, &stop)
+                .await
+                .is_err()
+        );
+        let crate::Inner::ClickHouse(conn) = &connection.inner else {
+            panic!("not ClickHouse's");
+        };
+        unsupported(conn.run_read(&read, limits, &sources, &stop).await);
+        let mode = ScriptMode::Write;
+        unsupported(
+            conn.run_script(vec!["SELECT 1".into()], 1, mode, &stop)
+                .await,
+        );
+        unsupported(conn.stream_statement("SELECT 1", 1, &to, &stop).await);
+    }
+
+    async fn refuses_changes(connection: &Connection) {
+        use crate::proposal::{self, Applied, Bounds, Hooks, Proposal, Refused, SqlRequest};
+        let changes = ChangeSet {
+            object: table(),
+            inserts: Vec::new(),
+            rows: Vec::new(),
+            deletes: vec![crate::RowDelete {
+                key: vec![("dummy".into(), Value::Int(0))],
+                expected: None,
+            }],
+        };
+        let written = connection.write(&changes, &StopFlag::new()).await;
+        assert_eq!(written.err(), Some(Error::ReadOnly));
+
+        let proposal = Proposal::Sql(SqlRequest {
+            text: "UPDATE books SET title = ? WHERE id = ?".into(),
+            params: vec![
+                crate::proposal::Scalar::Text("Emma, 1815".into()),
+                crate::proposal::Scalar::Int(2),
+            ],
+        });
+        let bounds = Bounds {
+            rows: 10,
+            bytes: 10_000,
+        };
+        let hidden = crate::agent::Hidden::new(
+            crate::Dialect::Sqlite,
+            &Catalog::default(),
+            &crate::agent::Tables::All,
+        );
+        let refused = proposal::preview(connection, &proposal, &hidden, &|_, _| true, bounds).await;
+        assert!(matches!(refused, Err(Refused::NotSupported(_))));
+
+        // A plan another engine's preview made, as it is and called this
+        // one's.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bookshop.db");
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT);
+                 INSERT INTO books VALUES (1, 'Dune'), (2, 'Emma');",
+            )
+            .unwrap();
+        let books = Connection::connect(&ConnectSpec::sqlite(file), &Secrets::default())
+            .await
+            .unwrap();
+        let mut plan = proposal::preview(&books, &proposal, &hidden, &|_, _| true, bounds)
+            .await
+            .unwrap();
+        for dialect in [plan.dialect, crate::Dialect::ClickHouse] {
+            plan.dialect = dialect;
+            let applied = proposal::apply(connection, &plan, &|_| true, &Hooks::default()).await;
+            assert!(matches!(applied, Applied::Failed(_)), "{applied:?}");
+        }
     }
 
     #[tokio::test]

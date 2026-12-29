@@ -25,6 +25,7 @@ mod agents;
 mod ask;
 mod assistant;
 pub mod attach;
+mod clickhouse_gate;
 pub mod export;
 mod history;
 mod keys;

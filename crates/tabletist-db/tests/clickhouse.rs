@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
 use tabletist_db::{
-    Access, ChangeSet, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectRef, Secrets,
-    SshAuth, SshSpec, SshStage, StopFlag, TlsMode, Value,
+    Access, ConnectSpec, Connection, Driver, Error, HostKeys, Secrets, SshAuth, SshSpec, SshStage,
+    TlsMode, Value,
 };
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
@@ -102,8 +102,9 @@ fn spec((endpoint, login): (Endpoint, Login)) -> (ConnectSpec, Secrets) {
     (spec, secrets)
 }
 
-/// What a connection says of its server, and all it refuses to do.
-async fn says_its_server_and_nothing_else(connection: Connection, encrypted: bool) {
+/// What a connection says of its server. What it refuses is counted
+/// against a server of the unit tests' own (`clickhouse/conn.rs`).
+async fn says_its_server(connection: Connection, encrypted: bool) {
     assert_eq!(connection.driver(), Driver::ClickHouse);
     assert_eq!(connection.is_encrypted(), encrypted);
     let version = connection.server_version().await.unwrap();
@@ -111,31 +112,6 @@ async fn says_its_server_and_nothing_else(connection: Connection, encrypted: boo
     let zone = connection.session_zone().await.unwrap();
     assert_eq!(zone.as_deref(), Some("UTC"));
 
-    let unsupported = |error: Option<Error>| {
-        assert!(matches!(error, Some(Error::Unsupported(_))), "{error:?}");
-    };
-    let table = ObjectRef {
-        schema: "system".into(),
-        name: "one".into(),
-    };
-    unsupported(connection.list_databases().await.err());
-    unsupported(connection.catalog_databases().await.err());
-    unsupported(connection.list_schemas().await.err());
-    unsupported(connection.list_objects("system").await.err());
-    unsupported(connection.list_columns("system").await.err());
-    let (schemas, objects) = connection.list_tree("system").await;
-    unsupported(schemas.err());
-    unsupported(objects.err());
-    unsupported(connection.describe(&table).await.err());
-    unsupported(connection.ddl(&table).await.err());
-    let changes = ChangeSet {
-        object: table,
-        inserts: Vec::new(),
-        rows: Vec::new(),
-        deletes: Vec::new(),
-    };
-    let written = connection.write(&changes, &StopFlag::new()).await;
-    assert_eq!(written.unwrap_err(), Error::ReadOnly);
     // Nothing runs: there is nothing to cancel, and that is no error.
     connection.cancel_handle().cancel().await.unwrap();
     connection.close().await.unwrap();
@@ -146,13 +122,14 @@ async fn a_connection_opens_over_http_and_https() {
     if let Some(plain) = plain() {
         let (spec, secrets) = spec(plain);
         let connection = Connection::connect(&spec, &secrets).await.unwrap();
-        says_its_server_and_nothing_else(connection, false).await;
-        // Asked to write, it is refused all the same.
+        says_its_server(connection, false).await;
+        // Asked to write, it opens read-only.
         let hosts = HostKeys::default();
         let connection = Connection::connect_with(&spec, &secrets, &hosts, Access::Writable)
             .await
             .unwrap();
-        says_its_server_and_nothing_else(connection, false).await;
+        assert_eq!(connection.access(), Access::ReadOnly);
+        says_its_server(connection, false).await;
     }
     for tls in [
         TlsMode::Prefer,
@@ -173,7 +150,7 @@ async fn a_connection_opens_over_http_and_https() {
         }
         let (spec, secrets) = spec((endpoint, login));
         let connection = Connection::connect(&spec, &secrets).await.unwrap();
-        says_its_server_and_nothing_else(connection, true).await;
+        says_its_server(connection, true).await;
     }
 }
 
@@ -226,7 +203,7 @@ async fn a_connection_opens_through_ssh() {
                 let error = opened.err().unwrap();
                 assert!(!matches!(error, Error::Timeout), "{error:?}");
             }
-            _ => says_its_server_and_nothing_else(opened.unwrap(), port == 8443).await,
+            _ => says_its_server(opened.unwrap(), port == 8443).await,
         }
     }
 }

@@ -482,6 +482,10 @@ fn a_profile_out_of_its_schema_is_refused_whole() {
             "Redis is not supported in standalone profiles",
         ),
         (
+            good.replace("engine = \"sqlite\"", "engine = \"clickhouse\""),
+            "ClickHouse is not supported in standalone profiles",
+        ),
+        (
             good.replace("path = \"/srv/shop/shop.db\"", "path = \"shop.db\""),
             "absolute",
         ),

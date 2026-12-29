@@ -46,6 +46,11 @@ async fn open(
     open: &Opener,
     keyring: &crate::secrets::Keyring,
 ) -> tabletist_db::Result<Connection> {
+    // Refused before its password's command runs or its server is asked
+    // anything: there is no statement to read its rows by.
+    if open.spec.driver.sql_dialect().is_none() {
+        return Err(Error::Unsupported("this connection has no SQL"));
+    }
     if open.attach.is_empty() {
         let mut secrets = open.secrets.clone();
         crate::password_command::fill(&mut secrets, open.password_command.as_deref()).await?;
@@ -910,6 +915,32 @@ mod tests {
                 "the password command ended with exit status 1: ERROR: log in".into()
             ))
         );
+    }
+
+    /// Nothing of ClickHouse is exported: its server hears nothing, and the
+    /// password's command, which here would leave a file, is not run.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_of_clickhouse_is_refused_before_anything_opens() {
+        let (dir, mut job) = bookshop(0);
+        let command_ran = dir.path().join("ran");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        job.open.spec = ConnectSpec {
+            driver: tabletist_db::Driver::ClickHouse,
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            tls: tabletist_db::TlsMode::Disable,
+            ..ConnectSpec::default()
+        };
+        job.open.password_command = Some(vec!["touch".into(), command_ran.display().to_string()]);
+        let (last, _) = ran(job).await;
+        assert!(
+            matches!(&last, ExportState::Failed(ExportFailure::Other(why)) if why.contains("no SQL")),
+            "{last:?}"
+        );
+        assert!(!command_ran.exists(), "the command ran");
+        assert!(listener.accept().is_err(), "the server was asked");
     }
 
     /// A Cancel while the export opened ends it as cancelled, though the
