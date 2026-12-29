@@ -1,6 +1,6 @@
 ---
 title: Connections
-description: Every field of a connection, importing connections from other apps, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
+description: Every field of a connection, importing connections from other apps, connection URLs, Redis, ClickHouse, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
 A connection is what Tabletist needs to reach one database, or a folder
@@ -193,15 +193,15 @@ editors where
 | Field | Notes |
 | --- | --- |
 | **Name** | Left empty, it becomes `user@host:port/database`, the file's name or the BigQuery project |
-| **Type** | SQLite, PostgreSQL, MySQL, BigQuery, Files or Redis, as radio buttons in rows above the name. :look[In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose.]{all}:look[The type is one Tab stop and the arrow keys choose.]{mac win linux}:look[Each type is a Tab stop and :key[Enter] or :key[Space] picks it.]{omarchy} MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Saving a connection you have used under another type asks first |
+| **Type** | SQLite, PostgreSQL, MySQL, BigQuery, Files, Redis or ClickHouse, as radio buttons in rows above the name. :look[In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose.]{all}:look[The type is one Tab stop and the arrow keys choose.]{mac win linux}:look[Each type is a Tab stop and :key[Enter] or :key[Space] picks it.]{omarchy} MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Saving a connection you have used under another type asks first |
 | **Group** | The group the picker lists it under: one the picker shows, or **New group…**, which turns the box into a field for a new group's name (Esc goes back). A connection put in the group it would be in anyway, the name it shares, Local or Remote, has none of its own, and follows its name and server. See [The picker](#the-picker) |
 | **Environment** | local, dev, staging, production or none. Sets the connection's color |
 | **File** | SQLite only |
 | **Project**, **Key file** | BigQuery only. See [BigQuery](#bigquery) |
 | **Source** | Files only. See [Files](#files) |
-| **Host**, **Port** | The port defaults to 5432 for PostgreSQL, 3306 for MySQL and 6379 for Redis |
+| **Host**, **Port** | The port defaults to 5432 for PostgreSQL, 3306 for MySQL and 6379 for Redis, and for ClickHouse [follows the SSL mode](#clickhouse) |
 | **Database**, **Username**, **Use TLS**, **Browsing** | Redis only. See [Redis](#redis) |
-| **Database** | Left empty, PostgreSQL uses the user's name and MySQL selects no database |
+| **Database** | Left empty, PostgreSQL uses the user's name, MySQL selects no database and ClickHouse uses the user's default one |
 | **User**, **Password** | See [Passwords](#passwords) |
 | **SSL mode**, **CA certificate** | See [TLS](#tls) |
 | **Connect through SSH tunnel** | See [SSH tunnels](#ssh-tunnels) |
@@ -371,16 +371,20 @@ mysql://app@127.0.0.1:3306/shop
 sqlite:///home/me/data/shop.db
 bigquery:my-project?credentials=/home/me/keys/reader.json
 rediss://reader@cache.example.com:6380/2
+clickhouse://reader@ch.example.com:8443/shop
 redis-cli -h cache.example.com -p 6380 -n 2 --user reader --tls
 ```
 
 - The schemes are `postgres://`, `postgresql://`, `mysql://`, `mariadb://`,
-  `sqlite:`, `bigquery:`, `redis://` and `rediss://`. A `redis-cli` line
+  `sqlite:`, `bigquery:`, `redis://`, `rediss://` and `clickhouse://`. An
+  `http://` or `https://` address is read as [ClickHouse](#clickhouse) in
+  this field only. A `redis-cli` line
   is read too: its `-h`, `-p`, `-n`, `-a`, `--user`, `--pass`, `--tls`,
   `--cacert`, `--cert`, `--key` and `-u`.
 - `sslmode` (also `ssl-mode` or `ssl_mode`) sets the SSL mode, and
   `sslrootcert` (also `ssl-ca`) the CA certificate. For BigQuery,
-  `credentials` sets the key file. Other parameters are ignored.
+  `credentials` sets the key file. Other parameters are ignored, but a
+  ClickHouse URL with one Tabletist does not know is refused.
 - A URL cannot be given on the command line.
 
 ## BigQuery
@@ -538,6 +542,31 @@ The browser in the window needs more: the list under
 whoever may run it, whatever keys the user is limited to, which is why
 Tabletist checks each name too. A right that is missing is said to the
 program as `denied_by_server`.
+
+## ClickHouse
+
+This version checks a ClickHouse server and nothing more. The window shows
+the server's version and time zone, whether the session is encrypted, and
+when it was last checked. It lists no databases or tables, runs no SQL,
+and gives [agents](/agents/) and scripts nothing.
+
+- **Port:** Tabletist speaks ClickHouse's HTTP interface. The port is 8123
+  without TLS and with `prefer`, and 8443 with the other
+  [SSL modes](#tls). Changing the mode moves a port left at its default,
+  and leaves one of your own.
+- **Database**, **User:** left empty, the user's default database and the
+  user `default`.
+- **Open read-only** is always on.
+- **A single server:** use a single server. If two servers answer,
+  Tabletist refuses the connection.
+- **URL:** `clickhouse://` means no TLS and port 8123, or `verify-full`
+  with port 8443. `http://` means no TLS, and `https://` means
+  `verify-full`. A URL that changes the server, the user, TLS or the CA
+  certificate drops the password already in the form, unless it has one
+  of its own.
+
+**Check again** asks the server for its version and time zone once more
+(:key[Mod+R]{omarchy="`R`"}).
 
 ## TLS
 

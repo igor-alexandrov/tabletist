@@ -134,7 +134,7 @@ impl App {
     /// What running `command` in `tab`'s window does: the actions its key
     /// pushes there ([`RUNNABLE`] says where not). None where it does not
     /// apply now.
-    pub(super) fn command_actions(&self, tab: ConnTabId, command: Command) -> Option<Vec<Action>> {
+    pub(crate) fn command_actions(&self, tab: ConnTabId, command: Command) -> Option<Vec<Action>> {
         self.run_of(tab, command).map(|(_, actions)| actions)
     }
 
@@ -152,6 +152,21 @@ impl App {
             ));
         }
         let workspace = self.workspace(tab)?;
+        // A window that shows only its server has no tables, editors,
+        // history or agents for the others to act on.
+        if workspace.server_only() {
+            let offered = matches!(
+                command,
+                Command::Reload
+                    | Command::EditConnection
+                    | Command::CloseConnection
+                    | Command::NextConnection
+                    | Command::PreviousConnection
+            );
+            if !offered {
+                return None;
+            }
+        }
         // The tab in front, and the object or SQL editor it is.
         let front = workspace.active_tab.and_then(|id| workspace.tab(id));
         let object = front.and_then(Tab::as_object);
@@ -199,6 +214,11 @@ impl App {
                 msgid("History"),
                 About::Connection,
                 vec![Action::ShowHistory(tab)],
+            ),
+            Command::Reload if workspace.server_only() => (
+                msgid("Check the server again"),
+                About::Connection,
+                vec![Action::CheckServer(tab)],
             ),
             Command::Reload => (
                 msgid("Reload schema"),

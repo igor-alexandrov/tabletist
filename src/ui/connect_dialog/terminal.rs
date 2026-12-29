@@ -410,8 +410,6 @@ pub(super) fn terminal_body(
                     terminal_section(ui, &skin.say(msgid("Database")), skin);
                     file_field(ui, form, skin, actions);
                 }
-                // Not a type the dialog offers yet: no fields.
-                Driver::ClickHouse => {}
                 Driver::BigQuery => {
                     terminal_section(ui, &skin.say(msgid("BigQuery")), skin);
                     terminal_bigquery(ui, form, skin);
@@ -421,7 +419,7 @@ pub(super) fn terminal_body(
                     super::reading::section(ui, form, skin, actions);
                     super::join::section(ui, form, skin, actions);
                 }
-                Driver::Postgres | Driver::MySql => {
+                Driver::Postgres | Driver::MySql | Driver::ClickHouse => {
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
                     terminal_server(ui, form, skin, actions);
                     terminal_section(ui, &skin.say(msgid("Security")), skin);
@@ -443,16 +441,22 @@ pub(super) fn terminal_body(
                 let name = gettext(skin.locale, "Open read-only");
                 // A Files connection's says what a save does to its files,
                 // and while it edits, in the warning's colour.
-                // Redis's is fixed on: this version sends it only reads.
+                // Redis's and ClickHouse's are fixed on: this version sends
+                // Redis only reads, and ClickHouse only its own checks.
                 let fixed = super::read_only_fixed(form);
-                let (promise, note, tone) = match (super::is_files(form), form.read_only()) {
-                    _ if fixed => (
+                let (promise, note, tone) = match (form.driver, form.read_only()) {
+                    (Driver::ClickHouse, _) => (
+                        skin.say(msgid("Only the server is checked")),
+                        format!("· {}", skin.say(msgid("Always on"))),
+                        palette.dim,
+                    ),
+                    (Driver::Redis, _) => (
                         skin.say(msgid("Only read commands run")),
                         String::new(),
                         palette.dim,
                     ),
                     // In the look's own case, as its board writes them.
-                    (true, true) => (
+                    (Driver::Files, true) => (
                         look.label(&skin.say(msgid("Files open read-only"))),
                         format!(
                             "· {}",
@@ -463,7 +467,7 @@ pub(super) fn terminal_body(
                         ),
                         palette.dim,
                     ),
-                    (true, false) => (
+                    (Driver::Files, false) => (
                         look.label(&skin.say(msgid("Editing on"))),
                         format!(
                             "· {}",
@@ -481,7 +485,7 @@ pub(super) fn terminal_body(
                         ),
                         palette.warning,
                     ),
-                    (false, _) => (
+                    (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, _) => (
                         skin.say(msgid("Block every write from this app")),
                         format!("· {}", skin.say(msgid("Default for production"))),
                         palette.dim,
@@ -568,12 +572,13 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
         named(&field, msgid("Port"), skin);
     });
     terminal_row(ui, &skin.say(msgid("Database")), skin, |ui, label| {
-        let hint = hint(ui, &skin.say(msgid("Same as the user")), role, skin);
+        let hint = hint(ui, &skin.say(super::database_hint(form.driver)), role, skin);
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
             .labelled_by(label);
     });
     terminal_row(ui, &skin.say(msgid("User")), skin, |ui, label| {
-        ui.add(input(ui, &mut form.user, role, height, skin))
+        let hint = hint(ui, &skin.say(super::user_hint(form.driver)), role, skin);
+        ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             .labelled_by(label);
     });
     if form.runs_command() {
@@ -655,7 +660,7 @@ fn terminal_security(
             skin,
         );
         if let Some(mode) = clicked {
-            form.tls = mode;
+            form.set_tls(mode);
         }
     });
     terminal_row(ui, &skin.say(msgid("CA cert")), skin, |ui, label| {

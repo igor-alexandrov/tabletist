@@ -78,6 +78,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     // strip that says its connection was lost, with Reconnect.
     let stale = !workspace.takes_commands();
     let paint = super::Paint::of(app);
+    if workspace.server_only() {
+        let mut asked = banner(ui, paint, tab, workspace);
+        let saved = app.connections.get(&workspace.conn_id).is_some();
+        asked.extend(super::clickhouse::show(
+            ui,
+            paint,
+            tab,
+            workspace,
+            saved,
+            &app.keymap,
+        ));
+        app.actions.extend(asked);
+        return;
+    }
     if workspace.redis.is_some() {
         let asked = banner(ui, paint, tab, workspace);
         app.actions.extend(asked);
@@ -767,6 +781,12 @@ fn connecting(
             detail: "",
         },
     ];
+    // A window that shows its server alone has no schema to load.
+    let list = if workspace.server_only() {
+        &list[..1]
+    } else {
+        &list[..]
+    };
     let body = ui.max_rect();
     let height = states::steps_height(list.len(), &look);
     let button_height = states::button_height(&look);
@@ -796,7 +816,7 @@ fn connecting(
         // The design's 300 wide list with the button 14 under it. A step
         // that needs more (a long host, a tunnel) widens it, up to the
         // room there is.
-        let block = states::steps_width(ui, &list, &look).max(300.0).min(room);
+        let block = states::steps_width(ui, list, &look).max(300.0).min(room);
         let total = height + 14.0 + button_height;
         let top = (body.center().y - total / 2.0).max(body.top() + states::INSET);
         let center = body.center().x;
@@ -808,7 +828,7 @@ fn connecting(
             ),
         )
     };
-    states::steps(ui, steps, &list, &look, &palette);
+    states::steps(ui, steps, list, &look, &palette);
     let mut actions = Vec::new();
     if let Some(cancel) = cancel
         && cancel.show_at(ui, button, &look, &palette).clicked()
@@ -1442,16 +1462,16 @@ pub fn target(workspace: &crate::model::Workspace) -> String {
             spec.port,
             workspace.redis_database()
         ),
-        Driver::Sqlite
-        | Driver::Postgres
-        | Driver::MySql
-        | Driver::BigQuery
-        | Driver::Files
-        | Driver::ClickHouse => match (&spec.sqlite_path, &spec.files) {
-            (Some(path), _) => crate::model::file_name(&path.display().to_string()),
-            (None, Some(source)) => source.title(),
-            (None, None) => spec.database.clone(),
-        },
+        // The server's, where the database is the one the user has there.
+        Driver::ClickHouse if spec.database.is_empty() => spec.host.clone(),
+        Driver::ClickHouse => spec.database.clone(),
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
+            match (&spec.sqlite_path, &spec.files) {
+                (Some(path), _) => crate::model::file_name(&path.display().to_string()),
+                (None, Some(source)) => source.title(),
+                (None, None) => spec.database.clone(),
+            }
+        }
     }
 }
 
@@ -4701,7 +4721,7 @@ fn status_line(
 /// `encrypted` is what the session negotiated, once it has connected.
 /// `prefer` and `require` do not check the certificate (as in libpq), so
 /// anyone on the network path could be the server.
-fn tls_status(mode: TlsMode, encrypted: Option<bool>) -> (Msgid, bool) {
+pub(super) fn tls_status(mode: TlsMode, encrypted: Option<bool>) -> (Msgid, bool) {
     match (mode, encrypted) {
         (TlsMode::Disable, _) | (_, Some(false)) => (msgid("Not encrypted"), true),
         (TlsMode::Prefer | TlsMode::Require, _) => (msgid("TLS, not verified"), true),

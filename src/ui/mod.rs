@@ -64,6 +64,7 @@ pub mod cancel_export;
 pub mod cell_editor;
 #[cfg(test)]
 mod changed_settings_tests;
+mod clickhouse;
 #[cfg(test)]
 mod clickhouse_tests;
 #[cfg(test)]

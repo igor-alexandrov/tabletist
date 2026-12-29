@@ -279,8 +279,6 @@ pub(super) fn body(
                             file_field(ui, form, skin, actions);
                         });
                     }
-                    // Not a type the dialog offers yet: no fields.
-                    Driver::ClickHouse => {}
                     Driver::BigQuery => {
                         fieldset(ui, &skin.say(msgid("BigQuery")), skin, |ui| {
                             bigquery(ui, form, skin);
@@ -295,7 +293,7 @@ pub(super) fn body(
                         ui.add_space(12.0);
                         super::join::section(ui, form, skin, actions);
                     }
-                    Driver::Postgres | Driver::MySql => {
+                    Driver::Postgres | Driver::MySql | Driver::ClickHouse => {
                         fieldset(ui, &skin.say(msgid("Server")), skin, |ui| {
                             server(ui, form, skin, actions);
                         });
@@ -446,7 +444,7 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         }
     });
     ui.add_space(10.0);
-    let same = skin.say(msgid("Same as the user"));
+    let same = skin.say(super::database_hint(form.driver));
     labelled(ui, &skin.say(msgid("Database")), small, skin, |ui| {
         let hint = hint(ui, &same, role, skin);
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
@@ -454,8 +452,10 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
     ui.add_space(10.0);
     row(ui, 12.0, &columns, |ui, column| {
         if column == 0 {
+            let nobody = skin.say(super::user_hint(form.driver));
             labelled(ui, &skin.say(msgid("User")), small, skin, |ui| {
-                ui.add(input(ui, &mut form.user, role, height, skin))
+                let hint = hint(ui, &nobody, role, skin);
+                ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             });
         }
     });
@@ -551,20 +551,18 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
             if column == 0 {
                 let width = ui.available_width();
                 labelled(ui, &skin.say(msgid("SSL mode")), small, skin, |ui| {
-                    select(ui, "tls-mode", tls_label(form.tls).english(), width, skin)
+                    let mut chosen = form.tls;
+                    let shown = select(ui, "tls-mode", tls_label(form.tls).english(), width, skin)
                         .show(ui, look, palette, |ui| {
                             for (mode, label) in TLS_MODES {
-                                menu::value(
-                                    ui,
-                                    &mut form.tls,
-                                    mode,
-                                    label.english(),
-                                    look,
-                                    palette,
-                                );
+                                menu::value(ui, &mut chosen, mode, label.english(), look, palette);
                             }
                         })
-                        .response
+                        .response;
+                    if chosen != form.tls {
+                        form.set_tls(chosen);
+                    }
+                    shown
                 });
             } else {
                 let label = widgets::label(
@@ -797,13 +795,16 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let title = skin.say(msgid("Open read-only"));
     // A Files connection's note says what a save does to its files, and
-    // a Redis one's, fixed on, what runs.
+    // a Redis or ClickHouse one's, fixed on, what runs.
     let fixed = super::read_only_fixed(form);
-    let note = match (super::is_files(form), form.read_only()) {
-        _ if fixed => skin.say(REDIS_READ_ONLY_NOTE),
-        (true, true) => skin.say(super::FILES_READ_ONLY_NOTE),
-        (true, false) => super::files_editing_note(form, skin.locale),
-        (false, _) => skin.say(READ_ONLY_NOTE),
+    let note = match (form.driver, form.read_only()) {
+        (Driver::Redis, _) => skin.say(REDIS_READ_ONLY_NOTE),
+        (Driver::ClickHouse, _) => skin.say(super::CLICKHOUSE_READ_ONLY_NOTE),
+        (Driver::Files, true) => skin.say(super::FILES_READ_ONLY_NOTE),
+        (Driver::Files, false) => super::files_editing_note(form, skin.locale),
+        (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, _) => {
+            skin.say(READ_ONLY_NOTE)
+        }
     };
     egui::Frame::new()
         .fill(skin.env.bar_bg())

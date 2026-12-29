@@ -126,6 +126,14 @@ impl App {
         Some(window)
     }
 
+    /// Leaves what `tab`'s window claimed at launch waiting for its
+    /// connection: the window shows no editors.
+    pub(super) fn keep_claimed_scripts(&mut self, tab: ConnTabId) {
+        if let Some(window) = self.scripts_kept.opening.remove(&tab) {
+            self.scripts_kept.file.close(window);
+        }
+    }
+
     /// Puts the SQL editors `window` kept in `tab`'s window, each in its
     /// place among the tables, with its number, its text and its mode, and
     /// the tab that was in front in front again. The new ones count on

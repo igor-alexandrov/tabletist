@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-28 10:38-0500\n"
+"POT-Creation-Date: 2026-12-29 08:13-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1213,7 +1213,7 @@ msgstr "Fechar Importar conexões"
 msgid "Close a foreign key's list"
 msgstr "Fechar a lista da chave estrangeira"
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 msgid "Close connection"
 msgstr "Fechar conexão"
 
@@ -1492,7 +1492,7 @@ msgstr "Editar célula"
 msgid "Edit cell from nothing"
 msgstr "Editar célula do zero"
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 #: src/ui/connect_dialog/mod.rs src/ui/sql_results.rs src/ui/start.rs
 #: src/ui/workspace.rs
 msgid "Edit connection"
@@ -2822,8 +2822,8 @@ msgstr "{name} aceita outras teclas"
 msgid "{name} takes typed keys"
 msgstr "{name} aceita teclas digitadas"
 
-#: crates/tabletist-core/src/keyspace.rs src/ui/connect_dialog/mod.rs
-#: src/ui/workspace.rs
+#: crates/tabletist-core/src/keyspace.rs src/ui/clickhouse.rs
+#: src/ui/connect_dialog/mod.rs src/ui/workspace.rs
 msgid "Connected"
 msgstr "Conectado"
 
@@ -3660,6 +3660,10 @@ msgid "Your saved approvals could not be verified. Review programmatic access"
 msgstr ""
 "Não foi possível confirmar suas aprovações salvas. Revise o acesso "
 "programático"
+
+#: src/app/commands.rs
+msgid "Check the server again"
+msgstr "Verificar o servidor de novo"
 
 #: src/app/commands.rs
 #, rust-format
@@ -4567,7 +4571,7 @@ msgstr[1] " e mais {n}"
 msgid "A program names one as it calls, with {option}."
 msgstr "Um programa dá nome a uma ao chamar, com {option}."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/clickhouse.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
 #: src/ui/settings/agents.rs
 msgid "Access"
@@ -6271,6 +6275,116 @@ msgstr "{type} aceita valores entre -{limit} e {limit}"
 msgid "{type} holds {min} to {max}"
 msgstr "{type} aceita de {min} a {max}"
 
+#: src/ui/clickhouse.rs
+msgid "Address"
+msgstr "Endereço"
+
+#: src/ui/clickhouse.rs
+msgid "Agents and other programs get nothing of this connection."
+msgstr "Agentes e outros programas não têm acesso a esta conexão."
+
+#: src/ui/clickhouse.rs src/ui/history.rs src/ui/replay.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
+msgid "Cancelled"
+msgstr "Cancelada"
+
+#: src/ui/clickhouse.rs src/ui/replay.rs
+msgid "Check again"
+msgstr "Verificar de novo"
+
+#: src/ui/clickhouse.rs
+msgid "Checking…"
+msgstr "Verificando…"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Connecting…"
+msgstr "Conectando…"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/redis.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/history.rs src/ui/proposals.rs src/ui/workspace.rs
+msgid "Database"
+msgstr "Banco de dados"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected"
+msgstr "Desconectado"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected while idle"
+msgstr "Desconectado por inatividade"
+
+#: src/ui/clickhouse.rs
+msgid "Last checked"
+msgstr "Última verificação"
+
+#: src/ui/clickhouse.rs src/ui/settings/background.rs src/ui/settings/login.rs
+msgid "Not known"
+msgstr "Não se sabe"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/terminal.rs src/ui/ddl.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/sql_editor.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "Read-only"
+msgstr "Somente leitura"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Reconnect"
+msgstr "Reconectar"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+#, rust-format
+msgid "SSH via {host}"
+msgstr "SSH via {host}"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
+msgid "Security"
+msgstr "Segurança"
+
+#: src/ui/clickhouse.rs src/ui/proposals.rs src/ui/settings/terminal.rs
+#: src/ui/workspace.rs
+msgid "Status"
+msgstr "Status"
+
+#: src/ui/clickhouse.rs
+msgid "The server could not be checked"
+msgstr "Não foi possível verificar o servidor"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/mod.rs
+msgid "The user's default database"
+msgstr "O banco de dados padrão do usuário"
+
+#: src/ui/clickhouse.rs
+msgid ""
+"This version checks the server and nothing more: it lists no databases or "
+"tables and runs no queries."
+msgstr ""
+"Esta versão só verifica o servidor: não lista bancos de dados nem tabelas e "
+"não executa consultas."
+
+#: src/ui/clickhouse.rs
+msgid "Time zone"
+msgstr "Fuso horário"
+
+#: src/ui/clickhouse.rs
+msgid ""
+"Use a single server. If two servers answer, Tabletist refuses the connection."
+msgstr ""
+"Use um único servidor. Se dois servidores responderem, o Tabletist recusa a "
+"conexão."
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/import_dialog.rs
+#: src/ui/workspace.rs
+msgid "User"
+msgstr "Usuário"
+
+#: src/ui/clickhouse.rs
+#, rust-format
+msgid "{security}, when last connected"
+msgstr "{security}, na última conexão"
+
 #: src/ui/conflict_prompt.rs
 msgid "Keep mine, reload row"
 msgstr "Manter minhas alterações, recarregar a linha"
@@ -6649,6 +6763,12 @@ msgid "optional"
 msgstr "opcional"
 
 #: src/ui/connect_dialog/mod.rs
+msgid ""
+"Always on: this version only checks the server, and changes nothing on it."
+msgstr ""
+"Sempre ativado: esta versão só verifica o servidor e não altera nada nele."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
 msgstr "Altera os campos abaixo"
 
@@ -6795,6 +6915,10 @@ msgstr "Obrigatório"
 #: src/ui/connect_dialog/mod.rs
 msgid "Run before each connect. What it prints is the password."
 msgstr "Executado antes de cada conexão. O que ele imprime é a senha."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Same as the user"
+msgstr "O mesmo do usuário"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Saved in the keychain"
@@ -7138,12 +7262,6 @@ msgstr "Certificado do cliente"
 msgid "Client key"
 msgstr "Chave do cliente"
 
-#: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
-#: src/ui/workspace.rs
-msgid "Database"
-msgstr "Banco de dados"
-
 #: src/ui/connect_dialog/redis.rs
 msgid "Group keys by"
 msgstr "Agrupar chaves por"
@@ -7441,10 +7559,6 @@ msgid "SSL mode"
 msgstr "Modo SSL"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-msgid "Same as the user"
-msgstr "O mesmo do usuário"
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
 #: src/ui/write_prompts.rs
 msgid "Save"
@@ -7457,11 +7571,6 @@ msgstr "Salvar e conectar"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Saved for the next connect. Off, it is asked for every time."
 msgstr "Fica salva para a próxima conexão. Se desativado, é pedida toda vez."
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/workspace.rs
-msgid "Security"
-msgstr "Segurança"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/workspace.rs
@@ -7486,10 +7595,9 @@ msgstr "Tipo"
 msgid "URL"
 msgstr "URL"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/workspace.rs
-msgid "User"
-msgstr "Usuário"
+#: src/ui/connect_dialog/terminal.rs
+msgid "Always on"
+msgstr "Sempre ativado"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Block every write from this app"
@@ -7520,13 +7628,12 @@ msgid "Only read commands run"
 msgstr "Só comandos de leitura são executados"
 
 #: src/ui/connect_dialog/terminal.rs
+msgid "Only the server is checked"
+msgstr "Só o servidor é verificado"
+
+#: src/ui/connect_dialog/terminal.rs
 msgid "Paste URL"
 msgstr "Colar URL"
-
-#: src/ui/connect_dialog/terminal.rs src/ui/ddl.rs src/ui/import_dialog.rs
-#: src/ui/picker.rs src/ui/sql_editor.rs src/ui/start.rs src/ui/workspace.rs
-msgid "Read-only"
-msgstr "Somente leitura"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "SSH host : Port"
@@ -9313,10 +9420,6 @@ msgstr "Todas as origens"
 #: src/ui/history.rs
 msgid "Approved"
 msgstr "Aprovada"
-
-#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
-msgid "Cancelled"
-msgstr "Cancelada"
 
 #: src/ui/history.rs src/ui/sql_results.rs
 #, rust-format
@@ -12023,10 +12126,6 @@ msgstr ""
 "Enviada por um programa pela linha de comando. Ele se chama “{agent}”: o "
 "Tabletist não pode verificar isso."
 
-#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr "Status"
-
 #: src/ui/proposals.rs
 msgid ""
 "The background service is paused, or could not check what programs may do, "
@@ -12951,10 +13050,6 @@ msgstr "{table} por {columns}, {count}"
 #: src/ui/replay.rs
 msgid "Called"
 msgstr "Chamada em"
-
-#: src/ui/replay.rs
-msgid "Check again"
-msgstr "Verificar de novo"
 
 #: src/ui/replay.rs
 msgid "Checking the call…"
@@ -13903,10 +13998,6 @@ msgstr "Requer atenção"
 #: src/ui/settings/background.rs
 msgid "Not checked"
 msgstr "Não verificado"
-
-#: src/ui/settings/background.rs src/ui/settings/login.rs
-msgid "Not known"
-msgstr "Não se sabe"
 
 #: src/ui/settings/background.rs
 msgid "Not running"
@@ -17377,10 +17468,6 @@ msgid "Connect to"
 msgstr "Conectar a"
 
 #: src/ui/workspace.rs
-msgid "Connecting…"
-msgstr "Conectando…"
-
-#: src/ui/workspace.rs
 msgid "Connection cancelled"
 msgstr "Conexão cancelada"
 
@@ -17404,14 +17491,6 @@ msgstr "Detalhes"
 #: src/ui/workspace.rs
 msgid "Disconnect"
 msgstr "Desconectar"
-
-#: src/ui/workspace.rs
-msgid "Disconnected"
-msgstr "Desconectado"
-
-#: src/ui/workspace.rs
-msgid "Disconnected while idle"
-msgstr "Desconectado por inatividade"
 
 #: src/ui/workspace.rs
 msgid "Load schema"
@@ -17453,10 +17532,6 @@ msgid "Password rejected for {user}"
 msgstr "Senha recusada para {user}"
 
 #: src/ui/workspace.rs
-msgid "Reconnect"
-msgstr "Reconectar"
-
-#: src/ui/workspace.rs
 #, rust-format
 msgid "Reconnecting to {name}…"
 msgstr "Reconectando a {name}…"
@@ -17469,11 +17544,6 @@ msgstr "Chave do host SSH não confiável"
 #, rust-format
 msgid "SSH tunnel to {host} failed"
 msgstr "O túnel SSH para {host} falhou"
-
-#: src/ui/workspace.rs
-#, rust-format
-msgid "SSH via {host}"
-msgstr "SSH via {host}"
 
 #: src/ui/workspace.rs
 #, rust-format

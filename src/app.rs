@@ -1645,7 +1645,11 @@ impl App {
                 if self.dialog.is_some() {
                     return;
                 }
-                if let Some(workspace) = self.workspace_mut(tab) {
+                // Its lines are a table's or an editor's, and a window
+                // that shows its server alone has neither.
+                if let Some(workspace) = self.workspace_mut(tab)
+                    && !workspace.server_only()
+                {
                     workspace.command_returns = None;
                     workspace.command = Some(String::new());
                     workspace.focus_command = true;
@@ -1723,6 +1727,7 @@ impl App {
                 }
             }
             Action::RefreshTree(tab) => self.refresh_tree(tab),
+            Action::CheckServer(tab) => self.check_server(tab),
             Action::OpenObject {
                 tab,
                 object,
@@ -2596,6 +2601,11 @@ impl App {
                 }
             }
             Action::Refresh(tab) => {
+                // Its server is all such a window has to read again.
+                if self.workspace(tab).is_some_and(Workspace::server_only) {
+                    self.check_server(tab);
+                    return;
+                }
                 // A SQL editor has nothing to fetch again: its text runs
                 // only when asked.
                 if self
@@ -3640,7 +3650,7 @@ impl App {
             Action::SetDriver(driver) => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
                     // A port left at the old driver's default follows the driver.
-                    let old_default = form.driver.default_port().to_string();
+                    let old_default = form.default_port(form.driver).to_string();
                     // A Test of the old type, done or still running, says
                     // nothing of this one.
                     if form.driver != driver {
@@ -3668,7 +3678,7 @@ impl App {
                         Driver::Files => self.read_form_source(),
                         Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
                             if form.port.trim().is_empty() || form.port.trim() == old_default {
-                                form.port = driver.default_port().to_string();
+                                form.port = form.default_port(driver).to_string();
                             }
                             if form.password_mode == PasswordMode::None {
                                 form.password_mode = PasswordMode::Keyring;
@@ -4638,6 +4648,11 @@ impl App {
         let Some(saved) = self.connections.get(&workspace.conn_id) else {
             return false;
         };
+        // It had no tables to keep: what its connection kept as another
+        // type stays.
+        if workspace.server_only() {
+            return true;
+        }
         let id = workspace.conn_id.clone();
         let own = crate::session::database_of(&saved.spec);
         if crate::session::database_of(&workspace.spec) != own {
@@ -4796,8 +4811,14 @@ impl App {
         // A relaunch after an update puts back what the restart took away,
         // whatever the settings reopen.
         let restore = self.settings.restore_tabs || self.relaunch.is_some();
+        // A connection that opens no tables or editors now (it was of
+        // another type) gets none back: they stay kept for when it does.
+        let opens_tabs = !crate::model::shows_server_only(saved.spec.driver);
         let tables = kept.filter(|kept| {
-            tables_back && restore && kept.database == crate::session::database_of(&saved.spec)
+            opens_tabs
+                && tables_back
+                && restore
+                && kept.database == crate::session::database_of(&saved.spec)
         });
         let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) else {
             return;
@@ -4807,14 +4828,16 @@ impl App {
         workspace.zone = zone;
         workspace.tree.flat = flat;
         workspace.row_panel = row_panel;
-        if tables_back {
+        if tables_back && opens_tabs {
             workspace.closed = self.closed_tabs.remove(&conn).unwrap_or_default();
         }
         entry.content = ConnTabContent::Workspace(Box::new(workspace));
         if let Some(kept) = tables {
             self.reopen_tabs(tab, &kept);
         }
-        if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
+        if !opens_tabs {
+            self.keep_claimed_scripts(tab);
+        } else if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
             self.reopen_editors(tab, window);
         }
         if replaced {
@@ -6318,7 +6341,10 @@ impl App {
                 if let Some(tab) = self.tab_for_session(session)
                     && let Some(workspace) = self.workspace_mut(tab)
                 {
-                    workspace.server_version.finish(request, result);
+                    let answered = result.is_ok();
+                    if workspace.server_version.finish(request, result) && answered {
+                        workspace.server_checked = Some(std::time::SystemTime::now());
+                    }
                 }
             }
             Event::SessionZone {
@@ -7637,6 +7663,16 @@ impl App {
         if !use_typed_url(form) {
             return;
         }
+        // A type that keeps nothing of what programs may do is saved
+        // without it: nothing hidden in the form holds up the save, and
+        // nothing the connection had is put back or approved.
+        let keeps_agents = form.keeps_agents();
+        let tables_now = tables_now.filter(|_| keeps_agents);
+        let masked_now = masked_now.filter(|_| keeps_agents);
+        if !keeps_agents {
+            form.agents_table_typed = None;
+            form.agents_column_typed = None;
+        }
         // A name typed and not yet added is the person's, as a URL typed
         // is: added, or the save is refused and says why.
         if let Err(why) = form.take_typed_table() {
@@ -7796,6 +7832,7 @@ impl App {
         if let Some(was) = self
             .connections
             .get(&saved.id)
+            .filter(|_| keeps_agents)
             .map(|was| was.agents.clone())
         {
             if crate::agents_shown::same_columns(&saved.agents.masked, &masked_opened) {
@@ -7836,6 +7873,7 @@ impl App {
             }
         }
         match self.connections.get(&saved.id) {
+            _ if !keeps_agents => {}
             Some(was) if saved.agents.access == opened => {
                 saved.agents.access = was.agents.access;
             }
@@ -7914,6 +7952,32 @@ impl App {
             }
             self.authenticate(tab);
         }
+    }
+
+    /// Asks the server again who it is, on the session the window has. A
+    /// session closed while idle opens again for it; a lost one is the
+    /// person's to connect again.
+    fn check_server(&mut self, tab: ConnTabId) {
+        let ready = self.workspace(tab).is_some_and(|workspace| {
+            workspace.server_only()
+                && workspace.takes_commands()
+                && !workspace.server_version.is_loading()
+        });
+        // A connect that has to ask for a secret first asks by itself.
+        if !ready || !self.wake_to_read(tab) {
+            return;
+        }
+        let request = RequestId(self.next_id());
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        workspace.server_version.start(request);
+        // The version's answer reads it with it: see `ask_session_zone`.
+        workspace.session_zone = Fetch::default();
+        let session = workspace.session;
+        self.backend
+            .send(Command::ServerVersion { session, request });
+        self.ask_session_zone(tab);
     }
 
     /// The server's version (a SQL editor's footer names it, and the row
@@ -8225,9 +8289,13 @@ fn answers_agent_columns(workspace: &Workspace) -> bool {
 }
 
 /// Whether two specs name the same database server and login: the
-/// driver, host, port and user.
+/// driver, host, port and user, and on ClickHouse the TLS and the tunnel
+/// its password goes through (see `ConnectionForm::password_is_saved`).
 fn same_server(a: &tabletist_db::ConnectSpec, b: &tabletist_db::ConnectSpec) -> bool {
-    (a.driver, &a.host, a.port, &a.user) == (b.driver, &b.host, b.port, &b.user)
+    let way = !crate::model::password_is_of_its_way(a.driver)
+        || (a.tls, &a.ca_file, &a.ssh) == (b.tls, &b.ca_file, &b.ssh);
+    let login = (&a.host, a.port, &a.user) == (&b.host, b.port, &b.user);
+    a.driver == b.driver && login && way
 }
 
 /// Whether the request failed only because the connection went away.
@@ -8358,6 +8426,9 @@ impl App {
     }
 
     fn refresh_tree(&mut self, tab: ConnTabId) {
+        if self.workspace(tab).is_some_and(Workspace::server_only) {
+            return;
+        }
         // The schema the schemas' answer will unfold is listed with them:
         // the default of the schemas listed already, or, before any are
         // (at connect), a guess at it. A wrong guess costs the round trip
@@ -9902,6 +9973,9 @@ impl App {
     }
 
     pub fn open_object(&mut self, tab: ConnTabId, object: ObjectRef, kind: ObjectKind, pin: bool) {
+        if self.workspace(tab).is_some_and(Workspace::server_only) {
+            return;
+        }
         let page_size = self.settings.page_size;
         let new_id = TabId(self.next_id());
         // Opened, it is the connection's newest recent, whether its tab
@@ -11339,13 +11413,14 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
     if let Some(path) = pasted_path(&form.url).filter(|path| sqlite_file(path)) {
         form.url = format!("sqlite:{}", path.display());
     }
+    // The person gave it as the connection's: a web address is a ClickHouse
+    // server's here, and nowhere else.
     let tabletist_db::ParsedUrl {
         spec,
         secrets,
         names_tls,
         names_ca_file,
-        ..
-    } = tabletist_db::ParsedUrl::parse(&form.url).map_err(|error| error.to_string())?;
+    } = tabletist_db::ParsedUrl::import(&form.url).map_err(|error| error.to_string())?;
     match spec.driver {
         Driver::Sqlite => {
             let path = spec
@@ -11388,9 +11463,16 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         }
         // No URL names a Files connection.
         Driver::Files => {}
-        // Not a type of the dialog's yet: the form stays as it is.
         Driver::ClickHouse => {
-            return Err("ClickHouse connections cannot be edited here yet.".into());
+            if form.name.trim().is_empty() {
+                form.name = spec.summary();
+            }
+            form.take_clickhouse(tabletist_db::ParsedUrl {
+                spec,
+                secrets,
+                names_tls,
+                names_ca_file,
+            });
         }
         Driver::Postgres | Driver::MySql => {
             if form.name.trim().is_empty() {

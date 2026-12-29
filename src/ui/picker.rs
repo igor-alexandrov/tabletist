@@ -1295,6 +1295,10 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
         // A BigQuery summary is the project alone.
         Driver::Sqlite | Driver::BigQuery => (spec.summary(), String::new()),
         Driver::Files => (spec.summary(), String::new()),
+        // None named: the user's own on the server.
+        Driver::ClickHouse if spec.database.is_empty() => {
+            (format!("{}:{}", spec.host, spec.port), String::new())
+        }
         Driver::Postgres | Driver::MySql | Driver::ClickHouse => (
             format!("{}:{}", spec.host, spec.port),
             format!("/{}", spec.database),
@@ -2025,8 +2029,8 @@ fn mac_row(
     let second = match &files {
         Some(files) => files.second.clone(),
         None => match (connection.spec.driver, user.is_empty()) {
-            // Redis's default user has no name of its own.
-            (tabletist_db::Driver::Redis, true) => {
+            // The default user of Redis and of ClickHouse needs no name.
+            (tabletist_db::Driver::Redis | tabletist_db::Driver::ClickHouse, true) => {
                 format!("{label} · {}", gettext(locale, "default user"))
             }
             (
@@ -2034,8 +2038,7 @@ fn mac_row(
                 | tabletist_db::Driver::Postgres
                 | tabletist_db::Driver::MySql
                 | tabletist_db::Driver::BigQuery
-                | tabletist_db::Driver::Files
-                | tabletist_db::Driver::ClickHouse,
+                | tabletist_db::Driver::Files,
                 true,
             ) => label.to_owned(),
             (
