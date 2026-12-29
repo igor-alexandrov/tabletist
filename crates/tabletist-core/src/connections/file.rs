@@ -43,11 +43,17 @@ use crate::util::toml_string;
 /// 15 what programs may read of a Redis connection's keys
 /// (`[connections.redis.programs]`): an older Tabletist refuses the file
 /// whole, and never reads the connection without its limits.
+/// 16 ClickHouse connections, whose driver an older Tabletist does not
+/// know.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 15;
+pub(super) const VERSION: u32 = 16;
+
+/// The version that has Redis keys for programs and no ClickHouse
+/// connection.
+const KEYS_VERSION: u32 = 15;
 
 /// The version that has proposals and no Redis keys for programs.
 const PROPOSALS_VERSION: u32 = 14;
@@ -142,8 +148,7 @@ struct Entry {
     database: String,
     sqlite_path: Option<PathBuf>,
     bigquery_key: Option<PathBuf>,
-    #[serde(default)]
-    tls: TlsMode,
+    tls: Option<TlsMode>,
     ca_file: Option<PathBuf>,
     ssh: Option<Tunnel>,
     /// A Redis connection's database, TLS and browsing.
@@ -525,16 +530,27 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
         }
         connections.push(connection);
     }
-    // A version before proposals never wrote them: a file that says one
-    // and holds them is not what it says.
+    // A version before one of these never wrote it: a file that says such a
+    // version and holds it is not what it says.
     if file.version < VERSION
+        && let Some(connection) = connections
+            .iter()
+            .find(|connection| is_clickhouse(connection.spec.driver))
+    {
+        return Err(whole(format!(
+            "it says version {}, which has no ClickHouse connections; a file with one ({:?}) \
+             is version {VERSION}",
+            file.version, connection.name
+        )));
+    }
+    if file.version < KEYS_VERSION
         && connections
             .iter()
             .any(|connection| connection.agents.keys.is_some())
     {
         return Err(whole(format!(
             "it says version {}, which has no [connections.redis.programs]; a file that lets \
-             programs read a Redis connection's keys is version {VERSION}",
+             programs read a Redis connection's keys is version {KEYS_VERSION}",
             file.version
         )));
     }
@@ -556,11 +572,12 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
-        if !self.driver.opens() {
+        // Refused whatever it says, Off too: programs get nothing of it, and
+        // what a person wrote here would be theirs the day they do.
+        if is_clickhouse(self.driver) && self.agents.is_some() {
             return Err(format!(
-                "connection {:?}: this Tabletist cannot open {} connections",
-                self.name,
-                self.driver.label()
+                "connection {:?}: a ClickHouse connection has no [connections.agents] table",
+                self.name
             ));
         }
         let password_command = self.password_command(&self.name)?;
@@ -599,7 +616,7 @@ impl Entry {
                 }
                 // Its TLS and its database are in its own table: a key of
                 // the others' would be read as nothing.
-                if self.tls != TlsMode::default() || self.ca_file.is_some() {
+                if self.tls.unwrap_or_default() != TlsMode::default() || self.ca_file.is_some() {
                     return Err(format!(
                         "connection {:?}: a Redis connection's TLS is in \
                          [connections.redis.tls]",
@@ -703,14 +720,16 @@ impl Entry {
                 None,
             ) => None,
         };
-        let tls = match self.driver {
-            Driver::Redis => TlsMode::Disable,
+        let own_port = self.port.unwrap_or(self.driver.default_port());
+        let (tls, port) = match self.driver {
+            Driver::Redis => (TlsMode::Disable, own_port),
+            // Each left out follows the other, as in its URL.
+            Driver::ClickHouse => ConnectSpec::clickhouse_tls_and_port(self.tls, self.port),
             Driver::Postgres
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files
-            | Driver::ClickHouse => self.tls,
+            | Driver::Files => (self.tls.unwrap_or_default(), own_port),
         };
         let reads_csv = self.csv.is_some() || !self.overrides.is_empty();
         let csv = match self.driver {
@@ -796,7 +815,7 @@ impl Entry {
             spec: ConnectSpec {
                 driver: self.driver,
                 host: self.host,
-                port: self.port.unwrap_or(self.driver.default_port()),
+                port,
                 user: self.user,
                 database: self.database,
                 sqlite_path: self.sqlite_path,
@@ -821,17 +840,13 @@ impl Entry {
     fn password_command(&self, connection: &str) -> Result<Vec<String>, String> {
         // Redis's password stays in the keyring or is asked for.
         let server = match self.driver {
-            Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Files
-            | Driver::Redis
-            | Driver::ClickHouse => false,
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
         };
         match (self.password, &self.password_command) {
             (PasswordMode::Command, _) if !server => Err(format!(
-                "connection {connection:?}: only a PostgreSQL or MySQL connection gets its \
-                 password from a command"
+                "connection {connection:?}: only a PostgreSQL, MySQL or ClickHouse connection \
+                 gets its password from a command"
             )),
             (PasswordMode::Command, None) => Err(format!(
                 "connection {connection:?}: `password = \"command\"` needs a `password_command`"
@@ -1119,20 +1134,24 @@ fn tls(mode: TlsMode) -> &'static str {
     }
 }
 
+/// Whether the driver is the one version 16 brought.
+fn is_clickhouse(driver: Driver) -> bool {
+    match driver {
+        Driver::ClickHouse => true,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files => false,
+    }
+}
+
 /// The file's text for `connections`: the one form the app writes. A key
 /// is left out where the reader gives the same value for a missing one,
 /// except a server's own (host, port, user, database, TLS), which a person
 /// looks for.
-///
-/// A connection of a type the reader refuses is refused here as well: with
-/// one in it the whole file would not be read again.
 pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> {
-    if let Some(saved) = connections.iter().find(|saved| !saved.spec.driver.opens()) {
-        return Err(std::io::Error::other(format!(
-            "this Tabletist cannot save {} connections",
-            saved.spec.driver.label()
-        )));
-    }
     let masks = connections
         .iter()
         .any(|saved| !saved.agents.masked.is_empty());
@@ -1177,8 +1196,12 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         | Driver::Files
         | Driver::ClickHouse => false,
     });
+    let clickhouse = connections
+        .iter()
+        .any(|saved| is_clickhouse(saved.spec.driver));
     let version = [
-        (keys, VERSION),
+        (clickhouse, VERSION),
+        (keys, KEYS_VERSION),
         (proposals, PROPOSALS_VERSION),
         (published, PUBLISHED_VERSION),
         (redis, REDIS_VERSION),
@@ -1297,8 +1320,9 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
                 lines.write(&mut out);
             }
         }
-        // A Redis connection has no agents' table (the reader refuses one).
-        if sql && !connection.agents.is_default() {
+        // Neither a Redis connection nor a ClickHouse one has an agents'
+        // table (the reader refuses one).
+        if sql && !is_clickhouse(spec.driver) && !connection.agents.is_default() {
             let mut lines = Lines::default();
             lines.text("access", connection.agents.access.key());
             lines.bare("rows", connection.agents.rows);
@@ -1863,8 +1887,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 16\n"),
-            "it is version 16 of the file, written by a newer Tabletist; this one reads version 15"
+            said("version = 17\n"),
+            "it is version 17 of the file, written by a newer Tabletist; this one reads version 16"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -1872,21 +1896,181 @@ auth = "key-file"
         );
     }
 
-    /// Refused while none opens, by its name and not as an unknown word;
-    /// and never written, since the file would then not be read again.
+    /// The Bookshop's events, over TLS and an SSH tunnel.
+    fn events() -> SavedConnection {
+        SavedConnection {
+            read_only: Some(true),
+            password: PasswordMode::Keyring,
+            ssh_secret: PasswordMode::Keyring,
+            spec: ConnectSpec {
+                port: 443,
+                user: "читатель".into(),
+                tls: TlsMode::VerifyFull,
+                ca_file: Some("/etc/ssl/bookshop-ca.pem".into()),
+                ssh: Some(SshSpec {
+                    host: "bastion.example.com".into(),
+                    port: None,
+                    user: String::new(),
+                    auth: SshAuth::Agent,
+                }),
+                ..server(Driver::ClickHouse, "ch.example.com", "bookshop")
+            },
+            ..saved("events", "Bookshop events", ConnectSpec::default())
+        }
+    }
+
     #[test]
-    fn a_clickhouse_connection_is_neither_read_nor_written_yet() {
-        let text = "version = 15\n\n[[connections]]\nid = \"a\"\nname = \"Events\"\n\
-                    driver = \"clickhouse\"\nhost = \"ch.example.com\"\n";
-        let said = read(text).unwrap_err().to_string();
-        assert!(
-            said.contains("this Tabletist cannot open ClickHouse connections"),
-            "{said}"
+    fn a_clickhouse_connection_is_version_sixteen_and_only_then() {
+        let text = write(&[events()]).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{HEADER}{}",
+                r#"version = 16
+
+[[connections]]
+id          = "events"
+name        = "Bookshop events"
+environment = "none"
+read_only   = true
+password    = "keyring"
+ssh_secret  = "keyring"
+driver      = "clickhouse"
+host        = "ch.example.com"
+port        = 443
+user        = "читатель"
+database    = "bookshop"
+tls         = "verify-full"
+ca_file     = "/etc/ssl/bookshop-ca.pem"
+
+[connections.ssh]
+host = "bastion.example.com"
+auth = "agent"
+"#
+            )
         );
-        let mut connections = bookshop();
-        connections[0].spec = server(Driver::ClickHouse, "ch.example.com", "bookshop");
-        let said = write(&connections).unwrap_err().to_string();
-        assert_eq!(said, "this Tabletist cannot save ClickHouse connections");
+        assert_eq!(read(&text).unwrap().connections, vec![events()]);
+        // Beside everything older it is still the newest, and taking it out
+        // leaves the file at what the rest needs, byte for byte.
+        for (others, version) in [
+            (bookshop(), 3),
+            (proposing(), 14),
+            (vec![cache()], 12),
+            (vec![cache_for_programs()], 15),
+        ] {
+            let before = write(&others).unwrap();
+            assert!(
+                before.contains(&format!("\nversion = {version}\n")),
+                "{before}"
+            );
+            let mut all = others.clone();
+            all.push(events());
+            let text = write(&all).unwrap();
+            assert!(text.contains("\nversion = 16\n"), "{text}");
+            let mut again = read(&text).unwrap().connections;
+            assert_eq!(again, all);
+            again.pop();
+            assert_eq!(write(&again).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn an_older_version_with_a_clickhouse_connection_is_refused() {
+        let text = write(&[events()]).unwrap();
+        for older in 3..=15 {
+            let said = read(&text.replacen("version = 16", &format!("version = {older}"), 1))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                said.contains("has no ClickHouse connections"),
+                "{older}: {said}"
+            );
+        }
+    }
+
+    /// A ClickHouse connection by hand, with `rest` under its name.
+    fn by_hand(rest: &str) -> Result<SavedConnection, String> {
+        read(&format!(
+            "version = 16\n\n[[connections]]\nid = \"a\"\nname = \"Events\"\n\
+             driver = \"clickhouse\"\nhost = \"ch\"\n{rest}"
+        ))
+        .map(|mut read| read.connections.remove(0))
+        .map_err(|problem| problem.to_string())
+    }
+
+    /// Left out, the port and the TLS mode follow each other as in a URL.
+    #[test]
+    fn a_clickhouse_port_and_tls_mode_left_out_are_its_urls() {
+        for (rest, url) in [
+            ("", "clickhouse://ch"),
+            ("port = 8443\n", "clickhouse://ch:8443"),
+            ("port = 443\n", "clickhouse://ch:443"),
+            ("tls = \"prefer\"\n", "clickhouse://ch?sslmode=prefer"),
+            ("tls = \"require\"\n", "clickhouse://ch?sslmode=require"),
+            ("tls = \"verify-full\"\n", "https://ch"),
+            (
+                "port = 8443\ntls = \"disable\"\n",
+                "clickhouse://ch:8443?sslmode=disable",
+            ),
+        ] {
+            let read = by_hand(rest).unwrap();
+            let url = tabletist_db::ParsedUrl::import(url).unwrap();
+            assert_eq!(read.spec, url.spec, "{rest}");
+        }
+        // The other servers' defaults are what they were.
+        let postgres = "version = 3\n[[connections]]\nname = \"A\"\ndriver = \"postgres\"\n\
+                        port = 8443\n";
+        let spec = read(postgres).unwrap().connections.remove(0).spec;
+        assert_eq!((spec.tls, spec.port), (TlsMode::Prefer, 8443));
+    }
+
+    /// No table of programs' is taken by hand, whatever it asks, and none
+    /// is written that would not be read again.
+    #[test]
+    fn a_file_grants_programs_nothing_of_a_clickhouse_connection() {
+        for table in [
+            "[connections.agents]\naccess = \"off\"\n",
+            "[connections.agents]\naccess = \"read\"\n",
+            "[connections.agents]\naccess = \"published\"\n",
+            "[connections.agents]\naccess = \"off\"\nhidden = [\"PRIVATE\"]\n",
+            "[connections.agents]\naccess = \"read\"\npropose = \
+             [{ table = \"PRIVATE.orders\", operations = [\"update\"] }]\n",
+        ] {
+            let said = by_hand(table).unwrap_err();
+            assert!(said.contains("has no [connections.agents]"), "{said}");
+            assert!(!said.contains("PRIVATE"), "{said}");
+        }
+        let said = by_hand("[connections.redis.programs]\naccess = \"values\"\n").unwrap_err();
+        assert!(said.contains("only a Redis connection"), "{said}");
+        let mut granted = events();
+        granted.agents.access = AgentAccess::Read;
+        granted.agents.rows = 7;
+        let text = write(&[granted]).unwrap();
+        assert!(!text.contains("[connections.agents]"), "{text}");
+        let read = read(&text).unwrap().connections;
+        assert_eq!(read, vec![events()]);
+    }
+
+    #[test]
+    fn a_clickhouse_password_is_kept_each_way_a_servers_is() {
+        for (rest, mode) in [
+            ("", PasswordMode::None),
+            ("password = \"keyring\"\n", PasswordMode::Keyring),
+            ("password = \"ask\"\n", PasswordMode::Ask),
+            (
+                "password = \"command\"\npassword_command = [\"token\"]\n",
+                PasswordMode::Command,
+            ),
+        ] {
+            let saved = by_hand(rest).unwrap();
+            assert_eq!(saved.password, mode, "{rest}");
+            let again = read(&write(std::slice::from_ref(&saved)).unwrap()).unwrap();
+            assert_eq!(again.connections, vec![saved], "{rest}");
+        }
+        assert!(by_hand("password = \"PRIVATE\"\n").is_err_and(|said| !said.contains("PRIVATE")));
+        // Its box may be off by hand, and gives no writing.
+        let saved = by_hand("read_only = false\n").unwrap();
+        assert_eq!(saved.access(), tabletist_db::Access::ReadOnly);
     }
 
     fn with_agents(access: AgentAccess, rows: u32, timeout_secs: u32) -> Vec<SavedConnection> {
@@ -2931,7 +3115,7 @@ as         = "development"
                 "sqlite_path = \"/a.db\"\npassword = \"command\"\npassword_command = [\"t\"]\n",
                 "sqlite"
             )
-            .contains("only a PostgreSQL or MySQL connection")
+            .contains("only a PostgreSQL, MySQL or ClickHouse connection")
         );
         let read = read(
             "version = 11\n\n[[connections]]\nid = \"a\"\nname = \"Prod\"\ndriver = \"mysql\"\n\
@@ -3009,7 +3193,10 @@ timeout_secs = 10
             );
         }
         // One of a version this Tabletist does not know is refused whole.
-        assert!(read(&text.replacen("version = 15", "version = 16", 1)).is_err());
+        assert!(read(&text.replacen("version = 15", "version = 17", 1)).is_err());
+        // One that a ClickHouse connection was in keeps them.
+        let newer = read(&text.replacen("version = 15", "version = 16", 1)).unwrap();
+        assert_eq!(newer.connections, vec![cache_for_programs()]);
         // An empty table asks for nothing, and is no agents' table.
         let empty = "version = 15\n[[connections]]\nid = \"c\"\nname = \"Cache\"\n\
                      driver = \"redis\"\nhost = \"localhost\"\n[connections.redis.programs]\n";

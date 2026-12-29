@@ -3812,12 +3812,8 @@ impl ConnectionForm {
     /// box is ticked on a connection that takes a password.
     pub fn runs_command(&self) -> bool {
         let server = match self.driver {
-            Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Files
-            | Driver::Redis
-            | Driver::ClickHouse => false,
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
         };
         server && self.password_mode == PasswordMode::Command
     }
@@ -11362,6 +11358,56 @@ mod tests {
         assert!(object_tab(1, "users", false).is_preview());
         assert!(!object_tab(1, "users", true).is_preview());
         assert!(!sql_tab(2).is_preview());
+    }
+
+    /// The keyring's password is for the server it was saved for, and a
+    /// ClickHouse one's TLS port is another server's.
+    #[test]
+    fn a_saved_password_follows_a_clickhouse_connection_to_no_other_target() {
+        use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
+        let (mut spec, _) =
+            ConnectSpec::from_url("clickhouse://reader@ch.example.com:8443/bookshop").unwrap();
+        spec.ssh = Some(tabletist_db::SshSpec {
+            host: "bastion".into(),
+            port: None,
+            user: "ada".into(),
+            auth: tabletist_db::SshAuth::Password,
+        });
+        let form = |change: &dyn Fn(&mut ConnectionForm)| {
+            let mut form = ConnectionForm::from_saved(&SavedConnection {
+                id: ConnectionId("events".into()),
+                name: "Events".into(),
+                group: None,
+                environment: Default::default(),
+                read_only: None,
+                password: PasswordMode::Keyring,
+                ssh_secret: PasswordMode::Keyring,
+                password_command: Vec::new(),
+                spec: spec.clone(),
+                agents: Default::default(),
+            });
+            change(&mut form);
+            form
+        };
+        let kept = form(&|_| {});
+        assert!(kept.password_is_saved() && kept.ssh_secret_is_saved());
+        // Another database of the server is no other target.
+        assert!(form(&|form| form.database = "archive".into()).password_is_saved());
+        let changes: [&dyn Fn(&mut ConnectionForm); 6] = [
+            &|form| form.host = "other.example.com".into(),
+            &|form| form.port = "8123".into(),
+            &|form| form.user = "admin".into(),
+            &|form| form.user.clear(),
+            &|form| form.retype(Driver::MySql),
+            &|form| form.retype(Driver::Postgres),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            let moved = form(change);
+            assert!(!moved.password_is_saved(), "{at}");
+            assert!(moved.password_is_stale(), "{at}");
+        }
+        let moved = form(&|form| form.ssh_host = "elsewhere".into());
+        assert!(!moved.ssh_secret_is_saved() && moved.ssh_secret_is_stale());
     }
 
     #[test]

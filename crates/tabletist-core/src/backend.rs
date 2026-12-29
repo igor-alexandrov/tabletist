@@ -3117,9 +3117,15 @@ impl Worker {
                 let asks = self.asks.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    let filled =
-                        crate::password_command::fill(&mut secrets, password_command.as_deref())
-                            .await;
+                    // No command runs for a driver that opens nothing: the
+                    // connect below says so.
+                    let filled = match spec.driver.opens() {
+                        true => {
+                            crate::password_command::fill(&mut secrets, password_command.as_deref())
+                                .await
+                        }
+                        false => Ok(()),
+                    };
                     let connected = match (filled, attach.is_empty()) {
                         (Err(error), _) => Err(error),
                         (Ok(()), true) => {
@@ -5587,6 +5593,37 @@ mod tests {
                 result: Ok(None)
             })
         ));
+    }
+
+    /// Refused before its password's command runs: the command here would
+    /// leave a file.
+    #[cfg(unix)]
+    #[test]
+    fn a_clickhouse_connection_is_refused_before_its_command_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        let (spec, _) = ConnectSpec::from_url("clickhouse://reader@127.0.0.1:1").unwrap();
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(Command::Connect {
+            session: SessionId(1),
+            request: RequestId(1),
+            spec,
+            secrets: Secrets::default(),
+            password_command: Some(vec!["touch".into(), ran.display().to_string()]),
+            host_keys: HostKeys::default(),
+            access: Access::ReadOnly,
+            attach: Vec::new(),
+        });
+        match backend.wait(WAIT) {
+            Some(Event::ConnectFailed { error, .. }) => {
+                assert!(
+                    error.to_string().contains("cannot be opened yet"),
+                    "{error}"
+                );
+            }
+            _ => panic!("expected ConnectFailed"),
+        }
+        assert!(!ran.exists(), "the command ran");
     }
 
     #[test]

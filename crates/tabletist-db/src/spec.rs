@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
+mod clickhouse_url;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Driver {
@@ -315,11 +317,28 @@ pub struct ParsedUrl {
 }
 
 impl ParsedUrl {
-    /// Parses `postgres://`, `postgresql://`, `mysql://`, `mariadb://` and
-    /// `sqlite:` URLs. A TLS setting named twice (under any of its
-    /// spellings) is an error rather than the last one silently winning.
+    /// Parses a URL a person gives as a connection's: what [`Self::parse`]
+    /// takes, and `http://` or `https://` as a ClickHouse server's. Only
+    /// for an import someone asked for: a web address names any server at
+    /// all, so text that is only looked at goes to [`Self::parse`].
+    pub fn import(url: &str) -> Result<Self> {
+        match clickhouse_url::Scheme::of(url.trim()) {
+            Some((scheme, rest)) => clickhouse_url::parse(scheme, rest),
+            None => Self::parse(url),
+        }
+    }
+
+    /// Parses `postgres://`, `postgresql://`, `mysql://`, `mariadb://`,
+    /// `clickhouse://` and `sqlite:` URLs. A TLS setting named twice (under
+    /// any of its spellings) is an error rather than the last one silently
+    /// winning.
     pub fn parse(url: &str) -> Result<Self> {
         let url = url.trim();
+        if let Some((scheme @ clickhouse_url::Scheme::ClickHouse, rest)) =
+            clickhouse_url::Scheme::of(url)
+        {
+            return clickhouse_url::parse(scheme, rest);
+        }
         if let Some(line) = redis_cli_line(url) {
             return parse_redis_cli(line);
         }
@@ -661,6 +680,24 @@ impl ConnectSpec {
         url
     }
 
+    /// The TLS mode and the port of a ClickHouse connection that names one
+    /// of them, both or neither. ClickHouse takes TLS on a port of its own:
+    /// a mode that is encrypted goes with it, and the port, where no mode is
+    /// named, with `verify-full`. Neither is plain HTTP.
+    pub fn clickhouse_tls_and_port(tls: Option<TlsMode>, port: Option<u16>) -> (TlsMode, u16) {
+        let tls_port = Driver::ClickHouse.tls_port();
+        let tls = tls.unwrap_or(match port {
+            Some(port) if port == tls_port => TlsMode::VerifyFull,
+            Some(_) | None => TlsMode::Disable,
+        });
+        let port = port.unwrap_or(match tls {
+            TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull => tls_port,
+            // `prefer` starts where plain HTTP is answered too.
+            TlsMode::Disable | TlsMode::Prefer => Driver::ClickHouse.default_port(),
+        });
+        (tls, port)
+    }
+
     pub fn sqlite(path: impl Into<PathBuf>) -> Self {
         Self {
             driver: Driver::Sqlite,
@@ -895,13 +932,6 @@ mod tests {
         assert_eq!(spec.effective_tls(), TlsMode::Require);
         spec.ca_file = Some("/etc/ssl/ca.pem".into());
         assert_eq!(spec.effective_tls(), TlsMode::VerifyCa);
-    }
-
-    #[test]
-    fn no_url_names_a_clickhouse_server_yet() {
-        for url in ["clickhouse://localhost/bookshop", "https://localhost:8443"] {
-            assert!(ParsedUrl::parse(url).is_err(), "{url}");
-        }
     }
 
     #[test]

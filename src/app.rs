@@ -4875,7 +4875,12 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
-        let steps = workspace.secret_steps();
+        // Nothing is read or asked for a driver that opens nothing: the
+        // connect says so.
+        let steps = match workspace.driver.opens() {
+            true => workspace.secret_steps(),
+            false => Vec::new(),
+        };
         let conn = workspace.conn_id.clone();
         let secrets = workspace.secrets.clone();
         let SessionStatus::Connecting { request: attempt } = workspace.status else {
@@ -11381,8 +11386,10 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
                 form.password_mode = PasswordMode::Keyring;
             }
         }
-        // No URL names a Files connection, nor a ClickHouse one yet.
-        Driver::Files | Driver::ClickHouse => {}
+        // No URL names a Files connection.
+        Driver::Files => {}
+        // Not a type of the dialog's yet: the form stays as it is.
+        Driver::ClickHouse => return Err("ClickHouse connections cannot be opened yet.".into()),
         Driver::Postgres | Driver::MySql => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();
