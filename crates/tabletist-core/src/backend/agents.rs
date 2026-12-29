@@ -2744,6 +2744,24 @@ mod tests {
             ConnectSpec::sqlite("/tmp/bookshop.db"),
         )])
         .remove(0);
+        // Granted everything a proposal takes, on an engine that takes
+        // them: what refuses below is the engine alone.
+        let grant = crate::proposals::Proposals {
+            tables: vec![crate::proposals::AllowedTable {
+                table: tabletist_db::agent::TableName {
+                    schema: Some("main".into()),
+                    name: "orders".into(),
+                },
+                operations: vec![crate::proposals::Operation::Update],
+            }],
+            limits: crate::proposals::Limits::default(),
+        };
+        assert_eq!(grant.check(), Ok(()));
+        forced.proposals = Some(grant);
+        forced.writable = true;
+        forced.takes_proposals = true;
+        assert!(listed_of(&forced).is_some());
+        assert!(proposes(&forced));
         forced.spec = spec;
         assert!(listed_of(&forced).is_none());
         assert!(!proposes(&forced));

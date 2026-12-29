@@ -619,3 +619,106 @@ fn what_was_kept_of_another_type_comes_back_with_it() {
     assert!(workspace.sql_tabs().any(|sql| sql.text == "SELECT 42"));
     assert_eq!(workspace.object_tabs().count(), 1);
 }
+
+/// Right-clicks the row of the connection called `name`.
+#[cfg(any(unix, windows))]
+fn right_click_row(harness: &mut Harness, name: &str) {
+    let tree = harness.settle();
+    let pos = crate::testing::bounds(&tree, name, Role::Button)
+        .unwrap_or_else(|| panic!("no row {name:?}: {:?}", labels(&tree)))
+        .center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(pos)]);
+    harness.frame(vec![button(true)]);
+    harness.frame(vec![button(false)]);
+    harness.settle();
+}
+
+/// Neither menu of its row in Connections, nor the row itself, says or
+/// changes what programs may do on ClickHouse, which is nothing whatever
+/// its file says. Every other engine's row keeps all of it.
+#[cfg(any(unix, windows))]
+#[test]
+fn the_list_offers_no_agents_on_clickhouse_and_does_on_the_others() {
+    use crate::connections::AgentAccess;
+    use tabletist_db::ConnectSpec;
+    /// What the row's menu has of agents.
+    #[derive(Clone, Copy, Debug)]
+    enum Offers {
+        Levels,
+        Keys,
+        Nothing,
+    }
+    const LEVELS: [&str; 5] = [
+        "Agents Off",
+        "Agents Published queries",
+        "Agents Read",
+        "Tables, columns and limits…",
+        "Show Agents tab",
+    ];
+    const KEYS: &str = "Keys programs may read…";
+    let files = tabletist_db::files::Source::Folder("/data/bookshop-exports".into());
+    let engines = [
+        (events().spec, Offers::Nothing),
+        (crate::fixtures::fixture_connection().spec, Offers::Levels),
+        (
+            ConnectSpec {
+                driver: Driver::MySql,
+                ..ConnectSpec::default()
+            },
+            Offers::Levels,
+        ),
+        (ConnectSpec::sqlite("/tmp/bookshop.db"), Offers::Levels),
+        (
+            ConnectSpec {
+                driver: Driver::BigQuery,
+                ..ConnectSpec::default()
+            },
+            Offers::Levels,
+        ),
+        (ConnectSpec::files(files), Offers::Levels),
+        (ConnectSpec::redis("localhost", 6379), Offers::Keys),
+    ];
+    for look in LOOKS {
+        for (spec, offers) in &engines {
+            for by_button in [false, true] {
+                // The button is the row's in the macOS look alone.
+                if by_button && look().terminal {
+                    continue;
+                }
+                let case = format!("{:?}, by button: {by_button}", spec.driver);
+                let mut harness = Harness::new();
+                harness.set_look(look());
+                let mut saved = events();
+                saved.name = "Shop".into();
+                saved.spec = spec.clone();
+                saved.agents.access = AgentAccess::Read;
+                let conn = Some(saved.id.clone());
+                harness.app.connections.upsert(saved);
+                let tab = harness.app.active_tab_id();
+                harness.app.apply(Action::SelectConnection { tab, conn });
+                match by_button {
+                    true => harness.click("More actions for Shop"),
+                    false => right_click_row(&mut harness, "Shop"),
+                }
+                // The menu is open, whatever it has of agents.
+                assert!(harness.has("Duplicate"), "{case}");
+                let levels = LEVELS.map(|label| harness.has(label));
+                let keys = harness.has(KEYS);
+                match offers {
+                    Offers::Levels => assert!(levels == [true; 5] && !keys, "{case}: {levels:?}"),
+                    Offers::Keys => assert!(keys, "{case}"),
+                    Offers::Nothing => {
+                        assert!(levels == [false; 5] && !keys, "{case}: {levels:?}");
+                        assert!(!has(&mut harness, "agents"), "{case}");
+                    }
+                }
+            }
+        }
+    }
+}

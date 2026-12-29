@@ -187,7 +187,9 @@ pub fn format(
     format_with(dialect, script, selection, cursor, Style::default())
 }
 
-/// [`format()`], in `style`.
+/// [`format()`], in `style`. ClickHouse's SQL is left as typed: it compares
+/// names with their case and reserves next to no word, so one of
+/// [`UPPERCASED`] may be a column (`table` in `system.parts`).
 pub fn format_with(
     dialect: Dialect,
     script: &str,
@@ -195,6 +197,14 @@ pub fn format_with(
     cursor: usize,
     style: Style,
 ) -> Option<Formatted> {
+    match dialect {
+        Dialect::ClickHouse => return None,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     let tokens = tokenize(dialect, script);
     let (region, laid) = laid_out(dialect, script, &tokens, selection, style)?;
     let text = [&script[..region.start], &laid, &script[region.end..]].concat();
@@ -722,17 +732,15 @@ impl<'a> Layout<'a> {
     }
 
     /// Whether the keyword at `index`, read as structure, takes the style's
-    /// case
-    /// though it can be a name: not on MySQL, where it may be an alias and
-    /// an alias's case can matter.
+    /// case though it can be a name: not on MySQL, where it may be an alias
+    /// and an alias's case can matter, nor on ClickHouse, where every
+    /// name's does.
     fn structure(&self, index: usize) -> bool {
         match self.dialect {
-            Dialect::MySql => false,
-            Dialect::Postgres
-            | Dialect::Sqlite
-            | Dialect::BigQuery
-            | Dialect::DuckDb
-            | Dialect::ClickHouse => self.word(index, STRUCTURE),
+            Dialect::MySql | Dialect::ClickHouse => false,
+            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+                self.word(index, STRUCTURE)
+            }
         }
     }
 
@@ -1712,6 +1720,31 @@ mod tests {
                 "PRAGMA table_info(books)",
             ])
         );
+    }
+
+    /// ClickHouse reserves next to no word and compares names with their
+    /// case: `table` is a column of `system.parts`.
+    #[test]
+    fn clickhouse_sql_is_left_as_typed() {
+        for script in [
+            "select 1 as offset, full from t order by offset",
+            "select table, database from system.parts",
+            "select a from t limit 1 offset 2",
+        ] {
+            assert!(format(Dialect::ClickHouse, script, None, 0).is_none());
+            for style in other_styles() {
+                assert!(format_with(Dialect::ClickHouse, script, Some(0..6), 3, style).is_none());
+            }
+            // The others are formatted still.
+            assert!(format(Dialect::Postgres, script, None, 0).is_some());
+        }
+        // Nor does the layout itself take a name for structure there.
+        let (laid, _) = laid(
+            Dialect::ClickHouse,
+            "select 1 as x from t limit 1 offset 2",
+            None,
+        );
+        assert!(laid.contains("offset 2"), "{laid}");
     }
 
     #[test]

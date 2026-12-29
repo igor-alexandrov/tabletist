@@ -431,8 +431,9 @@ installed:
 | `version = 15` | Keys programs may read on a Redis connection | Quit Tabletist, delete each `[connections.redis.programs]` table from the file, start it again and save any connection. **Programs** set to **Off** keeps the table |
 
 The next save writes the lower version when nothing in the file needs the
-higher one. Check its first line before you start the older version,
-and keep a copy of the file.
+higher one. Before you start the older version, check the `version` key,
+which stands below the comment at the top of the file, and keep a copy of
+the file.
 
 Versions before this one kept the connections in `connections.json`.
 Tabletist reads that file once, at the first start that finds no

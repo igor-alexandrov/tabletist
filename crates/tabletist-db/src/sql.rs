@@ -234,6 +234,14 @@ impl Dialect {
         }
     }
 
+    /// A backslash in a `` `name` `` escapes the next character.
+    fn backslash_in_backticks(self) -> bool {
+        match self {
+            Self::ClickHouse => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
     /// `[name]` is a quoted name.
     fn bracket_names(self) -> bool {
         match self {
@@ -333,7 +341,7 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
         },
         b'`' if dialect.backtick_names() => (
             TokenKind::QuotedIdentifier,
-            quoted_end(bytes, start, b'`', false),
+            quoted_end(bytes, start, b'`', dialect.backslash_in_backticks()),
         ),
         b'[' if dialect.bracket_names() => {
             let end = bytes[start..]
@@ -2147,6 +2155,29 @@ mod tests {
             .into_iter()
             .map(|s| s.text)
             .collect()
+    }
+
+    #[test]
+    fn a_backslash_escapes_a_backtick_in_a_clickhouse_name_only() {
+        let script = r"SELECT `a\`; b` FROM t; SELECT 2";
+        assert_eq!(
+            texts(Dialect::ClickHouse, script),
+            [r"SELECT `a\`; b` FROM t", "SELECT 2"]
+        );
+        // A backslash that is escaped itself escapes nothing, and a doubled
+        // backtick stays inside.
+        assert_eq!(
+            texts(Dialect::ClickHouse, r"SELECT `a\\`; SELECT `b``;c`"),
+            [r"SELECT `a\\`", "SELECT `b``;c`"]
+        );
+        // MySQL and SQLite read a backslash in a name as itself.
+        for dialect in [Dialect::MySql, Dialect::Sqlite] {
+            assert_eq!(
+                texts(dialect, r"SELECT `a\`; SELECT 2"),
+                [r"SELECT `a\`", "SELECT 2"],
+                "{dialect:?}"
+            );
+        }
     }
 
     #[test]

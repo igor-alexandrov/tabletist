@@ -233,6 +233,7 @@ impl Asked {
 /// Builds the body's answers: each saved connection's tab, if one shows
 /// it, and what agents may do on it where they can reach the app.
 fn asked(app: &App) -> Asked {
+    use tabletist_db::Driver;
     let tab = app.active_tab_id();
     let openings = app
         .connections
@@ -242,10 +243,21 @@ fn asked(app: &App) -> Asked {
             let opening = Opening {
                 tab,
                 open: app.tab_showing(&connection.id),
-                agents: crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
-                    Some(level) => RowAgents::Keys(level),
-                    None => RowAgents::Sql(app.agents_access(connection)),
-                }),
+                agents: match connection.spec.driver {
+                    // Programs do not get it, whatever its file says.
+                    Driver::ClickHouse => None,
+                    Driver::Postgres
+                    | Driver::MySql
+                    | Driver::Sqlite
+                    | Driver::BigQuery
+                    | Driver::Files
+                    | Driver::Redis => {
+                        crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
+                            Some(level) => RowAgents::Keys(level),
+                            None => RowAgents::Sql(app.agents_access(connection)),
+                        })
+                    }
+                },
                 keys: app.redis_keys.get(&connection.id).copied(),
             };
             (connection.id.clone(), opening)
@@ -1244,7 +1256,7 @@ struct Opening {
     tab: crate::model::ConnTabId,
     open: Option<crate::model::ConnTabId>,
     /// What agents may do on it, as in force; `None` where agents cannot
-    /// reach the app, which then shows nothing of them.
+    /// reach the app, or the connection's engine: nothing of them is shown.
     agents: Option<RowAgents>,
     /// A Redis connection's database and its keys, as last probed.
     keys: Option<(u32, u64)>,
