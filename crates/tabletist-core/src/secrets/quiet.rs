@@ -53,15 +53,15 @@ fn only<'a, S: Items>(items: &'a S, account: &str) -> Result<Option<S::Item<'a>>
     match (locked.len(), unlocked.len()) {
         (0, 0) => Ok(None),
         (0, 1) => Ok(unlocked.pop()),
-        (0, _) => Err(SecretError::Unavailable),
-        _ => Err(SecretError::Locked),
+        (1, 0) => Err(SecretError::InteractionNotAllowed),
+        _ => Err(SecretError::Unavailable),
     }
 }
 
 /// Why `item` was not read or written: it may have been locked since.
 fn why<S: Items>(items: &S, item: &S::Item<'_>) -> SecretError {
     match items.is_locked(item) {
-        Ok(true) => SecretError::Locked,
+        Ok(true) => SecretError::InteractionNotAllowed,
         Ok(false) | Err(Refused) => SecretError::Unavailable,
     }
 }
@@ -197,11 +197,15 @@ mod tests {
     #[test]
     fn what_would_have_to_be_unlocked_made_or_guessed_is_left_alone() {
         for (items, reads, writes) in [
-            (&[true][..], Err(SecretError::Locked), SecretError::Locked),
+            (
+                &[true][..],
+                Err(SecretError::InteractionNotAllowed),
+                SecretError::InteractionNotAllowed,
+            ),
             (
                 &[false, true],
-                Err(SecretError::Locked),
-                SecretError::Locked,
+                Err(SecretError::Unavailable),
+                SecretError::Unavailable,
             ),
             (&[], Ok(None), SecretError::Unavailable),
             (
@@ -221,7 +225,7 @@ mod tests {
     #[test]
     fn an_item_that_locks_or_goes_after_it_was_found_is_an_error() {
         for (locks, loses, why) in [
-            (true, false, SecretError::Locked),
+            (true, false, SecretError::InteractionNotAllowed),
             (false, true, SecretError::Unavailable),
         ] {
             let of = || Kept {

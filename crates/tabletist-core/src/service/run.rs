@@ -16,11 +16,12 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::desktops::{Desktops, LoggedAt, Said};
-use super::policy::{Look, Policy, Reader, Unapproved};
+use super::policy::{Look, Policy, Reader};
+use super::readiness::Detail;
 use crate::approvals::lowering::Lowering;
 use crate::backend::service::{Keeper, Serving, gate, tell_proposals};
 use crate::backend::{AppGateway, CallSeal};
-use crate::control::{self, Ask, Code, Question, State, Status, Told, Why};
+use crate::control::{self, Ask, Busy, Code, Question, State, Status, Told, Why};
 use crate::ownership::Owner;
 use crate::paths::AppDirs;
 use crate::secrets::Keyring;
@@ -59,7 +60,7 @@ pub(super) enum Ended {
     /// Somebody else owns the directory.
     Owned,
     /// Nothing may be served; and more of why, where the look knew it.
-    Refused(Why, Option<Unapproved>),
+    Refused(Why, Option<Detail>),
     /// It could not start: why, in words for the person.
     Failed(String),
 }
@@ -74,8 +75,13 @@ pub struct Setup {
 
 /// Runs the service until it is asked to stop, or `stop` ends. `ready` is
 /// told how it is once programs can reach it.
+///
+/// `at_login`: nobody is there to read why it did not start, and the keyring
+/// may open a moment later. So where a first look found no more than that
+/// the keyring says nothing, it stays, paused, and `ready` is told so.
 pub(super) async fn run(
     setup: Setup,
+    at_login: bool,
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(&Status),
 ) -> Ended {
@@ -83,7 +89,7 @@ pub(super) async fn run(
     let started = tokio::select! {
         biased;
         () = &mut stop => return Ended::Interrupted,
-        started = Service::start(setup) => started,
+        started = Service::start(setup, at_login) => started,
     };
     let (service, questions) = match started {
         Ok(started) => started,
@@ -106,6 +112,14 @@ fn waits() -> std::io::Result<tokio::runtime::Handle> {
     let handle = runtime.handle().clone();
     std::mem::forget(runtime);
     Ok(handle)
+}
+
+/// Whether what kept `look` from serving can pass with nobody doing anything
+/// here: the keyring gave nothing without asking, or something took too long.
+fn may_pass(look: Option<&Look>) -> bool {
+    look.is_none_or(|look| {
+        look.policy == Err(Why::ApprovalsUnverified) && look.detail.is_some_and(Detail::of_keyring)
+    })
 }
 
 struct Service {
@@ -148,8 +162,11 @@ struct Service {
 
 impl Service {
     /// Takes the directory, looks, and serves. Nothing is left where it
-    /// does not: the lock goes last.
-    async fn start(setup: Setup) -> Result<(Self, mpsc::Receiver<Question>), Ended> {
+    /// does not: the lock goes last. For `at_login` see [`run`].
+    async fn start(
+        setup: Setup,
+        at_login: bool,
+    ) -> Result<(Self, mpsc::Receiver<Question>), Ended> {
         let Setup {
             dirs,
             endpoint,
@@ -213,13 +230,15 @@ impl Service {
         // What the files take away is off the record after this, also where
         // it refuses to start: files put back later do not bring it back.
         let look = service.look().await;
+        let waits = at_login && may_pass(look.as_ref());
         match &look {
             Some(Look { policy: Ok(_), .. }) => {}
+            _ if waits => {}
             Some(Look {
                 policy: Err(why),
-                unapproved,
+                detail,
                 ..
-            }) => return Err(Ended::Refused(*why, *unapproved)),
+            }) => return Err(Ended::Refused(*why, *detail)),
             // It took too long, on the keyring or on the disk.
             None => return Err(Ended::Refused(Why::ApprovalsUnverified, None)),
         }
@@ -240,6 +259,9 @@ impl Service {
         service.desktops.hub.status(service.status());
         match &service.serving {
             Ok(_) => Ok((service, heard)),
+            // The folder is held and how it is can be asked. Programs have
+            // nothing to connect to until a look verifies.
+            Err(_) if waits => Ok((service, heard)),
             Err(why) => Err(Ended::Refused(*why, None)),
         }
     }
@@ -305,15 +327,21 @@ impl Service {
                 self.desktops.show(question.answer);
                 return false;
             }
-            Ask::Stop { instance } if instance != self.instance => {
+            Ask::Stop { instance } | Ask::StopIfIdle { instance } if instance != self.instance => {
                 let code = Code::OtherInstance;
                 (Told::Refused { code }, false)
             }
-            Ask::Stop { .. } if self.stopping => {
+            Ask::Stop { .. } | Ask::StopIfIdle { .. } if self.stopping => {
                 let code = Code::Stopping;
                 (Told::Refused { code }, false)
             }
             Ask::Stop { .. } => (self.begin_stop(), true),
+            // One step: nothing is awaited between the two, and calls are
+            // let on nowhere but in this turn.
+            Ask::StopIfIdle { .. } => match self.busy() {
+                Some(busy) => (Told::Busy(busy), false),
+                None => (self.begin_stop(), true),
+            },
         };
         // Whoever asked may be gone.
         let _ = question.answer.send(told);
@@ -348,6 +376,23 @@ impl Service {
         false
     }
 
+    /// What a stop now would cut off or lose. A call is counted before it
+    /// waits for its check, so one that was let on is seen here, and one that
+    /// comes after this is refused by the stop that follows. Calls that a
+    /// pause has told to stop already are not counted: the stop waits for
+    /// their end as well.
+    fn busy(&self) -> Option<Busy> {
+        let now = self.status();
+        let busy = Busy {
+            calls: now.calls,
+            pending: now.proposals_pending,
+            executing: now.proposals_executing,
+            withdrawal_unsaved: now.withdrawal_unsaved,
+        };
+        let idle = busy.calls + busy.pending + busy.executing == 0 && !busy.withdrawal_unsaved;
+        (!idle).then_some(busy)
+    }
+
     /// Everything that came is refused from here on. What that ended.
     fn begin_stop(&mut self) -> Told {
         self.stopping = true;
@@ -360,6 +405,7 @@ impl Service {
             sessions: now.sessions,
             discarded: now.proposals_pending,
             executing: now.proposals_executing,
+            desktops: now.desktops,
         }
     }
 
@@ -603,6 +649,8 @@ impl Service {
 
     fn status(&self) -> Status {
         let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
+        // The calls first: one that ends in between has left its proposal
+        // among those counted after.
         let (sessions, calls) = self.serving.as_ref().map_or((0, 0), |serving| {
             let server = serving.server();
             (

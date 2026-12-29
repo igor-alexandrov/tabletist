@@ -48,6 +48,7 @@ mod keyboard;
 mod keyboard_tests;
 mod labels;
 mod library;
+mod login;
 mod menu;
 mod notes;
 #[cfg(test)]
@@ -65,9 +66,10 @@ mod startup_tests;
 mod updates;
 
 pub use assistant::{Assistant, Phase as AssistantPhase};
-pub(crate) use beside::{Now, Own};
+pub(crate) use beside::{Looks, Now, Own, keyring, paused, refused};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
+pub(crate) use login::AtLogin;
 pub use menu::ItemState;
 pub use quick_open::{
     GROUP_SHOWN, QuickHeading, QuickList, QuickRow, command_words, picked_object, setting_path,
@@ -384,6 +386,8 @@ pub struct App {
     /// Whether this window's own server listens, as the backend last said.
     pub(crate) listener: beside::Listener,
     pub(crate) beside: beside::Waits,
+    /// Whether the system starts the service at login.
+    pub(crate) at_login: AtLogin,
     /// What the agent server said of its sessions last.
     pub agents: crate::model::AgentsState,
     /// What agents may do as the approved record says it, in the form the
@@ -657,6 +661,7 @@ impl App {
             service_asked: None,
             listener: Default::default(),
             beside: Default::default(),
+            at_login: Default::default(),
             agents: crate::model::AgentsState::default(),
             agents_shown,
             approvals: approvals::State::default(),
@@ -6178,6 +6183,12 @@ impl App {
                 } => self.snapshot_told(sessions, proposals, calls),
                 AgentsEvent::LinkOver => self.link_over(),
                 AgentsEvent::Service(now) => self.supervised(now),
+                AgentsEvent::Readiness {
+                    asked,
+                    given,
+                    checked,
+                } => self.readiness_found(asked, given, checked),
+                AgentsEvent::Login { asked, result } => self.login_told(asked, result),
                 AgentsEvent::ServiceSaid(said) => self.service_said(said),
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::InvestigationsRead { asked, groups } => {

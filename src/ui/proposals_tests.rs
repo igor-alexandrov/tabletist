@@ -1619,3 +1619,80 @@ fn what_cannot_be_reviewed_here_says_why() {
         assert!(!says(&mut harness, "Approve and save"), "{name}");
     }
 }
+
+/// What a service that ended or was replaced had waiting is not there any
+/// more, whether or not its link's end is told: nothing of it can be
+/// approved, in the other service neither.
+#[test]
+fn a_proposal_goes_with_the_service_that_held_it() {
+    use crate::supervision::Supervision;
+    let other = |attached| {
+        let Supervision::Attached(mut status) = serving() else {
+            panic!("attached");
+        };
+        status.instance = "two".into();
+        match attached {
+            true => Supervision::Attached(status),
+            false => Supervision::Beside(Some(status)),
+        }
+    };
+    for look in looks() {
+        let name = look.name;
+        for now in [
+            vec![Supervision::Gone],
+            vec![other(false)],
+            vec![other(true)],
+            // Known to be another only later.
+            vec![Supervision::Beside(None), other(false)],
+            vec![Supervision::Beside(None), other(true)],
+        ] {
+            let (mut harness, tab, id) = reviewing_there(look);
+            let mut cards = harness.app.agents.proposals.clone();
+            cards.push(card(&harness, tab, &ProposalId::new(), Status::Committing));
+            told(&mut harness, cards);
+            for now in now.clone() {
+                told_of_service(&mut harness, AgentsEvent::Service(now));
+            }
+            let cards = &harness.app.agents.proposals;
+            let statuses: Vec<_> = cards.iter().map(|card| card.status).collect();
+            assert_eq!(statuses, [Status::Uncertain], "{name}: {now:?}");
+            assert!(harness.app.agents.reviews.is_empty(), "{name}: {now:?}");
+            assert!(!says(&mut harness, "Approve and save"), "{name}: {now:?}");
+            harness.app.backend.sent.clear();
+            harness
+                .app
+                .apply(Action::OpenProposal { tab, id: Some(id) });
+            harness.settle();
+            let sent = harness.app.backend.sent.iter();
+            let asked = sent
+                .filter(|sent| matches!(sent, Command::Agents(AgentsCommand::ReviewProposal(_))))
+                .count();
+            assert_eq!(asked, 0, "{name}: {now:?}");
+        }
+    }
+}
+
+/// Detached from a service that runs on, what waits there is still shown.
+/// What this window had seen of it gives no right to approve it: attached
+/// again, it is asked for anew.
+#[test]
+fn a_detached_window_keeps_the_proposal_and_not_its_review() {
+    use crate::supervision::Supervision;
+    for look in looks() {
+        let name = look.name;
+        let Supervision::Attached(status) = serving() else {
+            panic!("attached");
+        };
+        for now in [Supervision::Beside(None), Supervision::Beside(Some(status))] {
+            let (mut harness, _, id) = reviewing_there(look);
+            told_of_service(&mut harness, AgentsEvent::Service(now));
+            let cards = &harness.app.agents.proposals;
+            assert!(cards.iter().any(|card| card.id == id), "{name}");
+            assert!(harness.app.agents.reviews.is_empty(), "{name}");
+            assert!(!says(&mut harness, "Approve and save"), "{name}");
+            told_of_service(&mut harness, AgentsEvent::Service(serving()));
+            assert!(harness.app.agents.reviews.is_empty(), "{name}");
+            assert!(!says(&mut harness, "Approve and save"), "{name}");
+        }
+    }
+}

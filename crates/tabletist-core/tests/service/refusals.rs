@@ -37,7 +37,7 @@ fn unapproved(place: &Place, part: &str) {
     }
 }
 
-const LOCKED: &str = "The system keyring is locked, or could not be read without asking you";
+const LOCKED: &str = "The system keyring did not give what you approved without asking you";
 const MISSING: &str = "There is no saved approval of programmatic access";
 const INVALID: &str = "does not match the system keyring, or could not be read";
 const SWITCH: &str = "its switch was not approved";

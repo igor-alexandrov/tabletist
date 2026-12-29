@@ -9,7 +9,7 @@ mac = jobs.dig("standalone-macos", "strategy", "matrix", "os")
 windows = jobs.dig("standalone-windows", "strategy", "matrix", "os")
 abort "Missing native macOS tests" unless mac.sort == %w[macos-15-intel macos-latest]
 abort "Missing native Windows tests" unless windows.sort == %w[windows-11-arm windows-latest]
-expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows test]
+expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows startup test]
 abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 
 # The background service's processes run on every platform.
@@ -44,6 +44,20 @@ end
     abort "#{name} must run #{script}"
   end
 end
+
+# Login start is tried with each system's own service manager, and only by
+# the scripts that refuse a machine in use.
+startup = jobs.fetch("startup")
+abort "startup must run on its matrix OS" unless startup["runs-on"] == '${{ matrix.os }}'
+abort "Missing native startup tests" unless startup.dig("strategy", "matrix", "os").sort == (platforms + ["macos-15-intel"]).sort
+{ "Linux" => "startup-linux.sh", "macOS" => "startup-macos.sh", "Windows" => "startup-windows.ps1" }.each do |os, script|
+  step = startup.fetch("steps").find { |s| s["run"]&.start_with?("packaging/ci/#{script} ") }
+  unless step && step["if"] == "runner.os == '#{os}'" && step.dig("env", "TABLETIST_STARTUP_DISPOSABLE") == "1"
+    abort "startup must run #{script} on #{os}"
+  end
+end
+marked = jobs.select { |_, job| job.fetch("steps").any? { |s| s.fetch("env", {}).key?("TABLETIST_STARTUP_DISPOSABLE") } }
+abort "Only the startup job may change login configuration" unless marked.keys == ["startup"]
 
 # A missing URL makes the corresponding integration tests skip and pass.
 suites = jobs.dig("integration-build", "steps").flat_map do |step|

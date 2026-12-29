@@ -854,6 +854,30 @@ fn the_skill_puts_published_queries_first_and_respects_their_refusals() {
     assert!(read < run);
 }
 
+/// An agent may look at the service, and changes nothing of it unasked: a
+/// command that is new here has to be named there.
+#[test]
+fn the_skill_leaves_the_service_to_the_person() {
+    use clap::CommandFactory;
+    let at = SKILL.find("The background service and its start").unwrap();
+    let rule = flat(SKILL[at..].split_once("\n\n").unwrap().0);
+    let program = Cli::command();
+    let service = program.find_subcommand("service").unwrap();
+    for command in service.get_subcommands().map(clap::Command::get_name) {
+        let named = rule.contains(&format!("`{command}`"));
+        assert_eq!(named, command != "status", "{command}");
+    }
+    assert!(rule.contains("unless the person asked for that very action"));
+    for taught in [
+        "`doctor` and `tabletist service status --format json` only read",
+        "`state` in `service status`, and `service.state` in `doctor`",
+        "`readiness`, in `doctor` alone",
+        "`null` means that it was not checked",
+    ] {
+        assert!(flat(SKILL).contains(taught), "{taught}");
+    }
+}
+
 /// Proposing is taught as spec §14 has it: read first, values on
 /// standard input, nothing written until the person approves, a status
 /// asked for and never resent, and a refusal taken as the answer.

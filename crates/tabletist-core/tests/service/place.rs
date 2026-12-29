@@ -516,13 +516,28 @@ impl Place {
         books.query_row(read, [], |row| row.get(0)).unwrap()
     }
 
+    /// The guarded restart, of the run `meant` or of the one there.
+    pub fn restart(&self, meant: Option<&str>) -> Json {
+        let words: Vec<&str> = std::iter::once("restart").chain(meant).collect();
+        self.run(&words).json()
+    }
+
     /// `serve` in the foreground, once it says it is ready.
     #[track_caller]
     pub fn serve(&self) -> Child {
-        let mut child = self
-            .command(&["serve", "--format", "json"])
-            .spawn()
-            .unwrap();
+        self.serves(&mut self.command(&["serve", "--format", "json"]), "serving")
+    }
+
+    /// `serve` as the system starts it at login, once it says `result`.
+    #[track_caller]
+    pub fn at_login(&self, result: &str) -> Child {
+        let words = ["serve", "--at-login", "--format", "json"];
+        self.serves(&mut self.command(&words), result)
+    }
+
+    #[track_caller]
+    fn serves(&self, command: &mut Command, result: &str) -> Child {
+        let mut child = command.spawn().unwrap();
         let mut stdout = child.stdout.take().unwrap();
         let (tell, told) = mpsc::channel();
         std::thread::spawn(move || {
@@ -539,7 +554,7 @@ impl Place {
         };
         child.stdout = Some(stdout);
         let said = serde_json::from_slice::<Json>(&line).unwrap_or_default();
-        if said["result"] != "serving" {
+        if said["result"] != result {
             let _ = child.kill();
             let line = String::from_utf8_lossy(&line).into_owned();
             panic!("{line:?}, then {:?}", ended(child, WAIT));

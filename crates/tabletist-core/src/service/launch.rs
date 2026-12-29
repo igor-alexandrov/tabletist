@@ -17,8 +17,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
-use super::{Found, find};
-use crate::control::{self, Ask, State, Status, Told};
+use super::readiness::Readiness;
+use super::{Found, STARTING, find, find_within};
+use crate::control::{self, Ask, Busy, Code, State, Status, Told, Untold};
 use crate::ownership;
 
 #[cfg(not(windows))]
@@ -44,8 +45,15 @@ const MAX_LINE: usize = 4 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "said", rename_all = "snake_case")]
 pub(super) enum Said {
-    Ready { instance: String },
-    NotReady { code: String, message: String },
+    Ready {
+        instance: String,
+    },
+    NotReady {
+        code: String,
+        message: String,
+        /// What the service found of the approvals, where that refused it.
+        readiness: Option<Readiness>,
+    },
 }
 
 /// What a start came to.
@@ -59,6 +67,7 @@ pub(super) enum Started {
     NotReady {
         code: String,
         message: String,
+        readiness: Option<Readiness>,
     },
     TimedOut,
 }
@@ -180,22 +189,38 @@ pub(super) fn detach() -> std::io::Result<()> {
 
 /// Starts the service in `dir`, or finds it running.
 pub(super) async fn start(dir: &Path) -> std::io::Result<Started> {
-    start_within(dir, TIME).await
+    start_within(dir, TIME, false).await
 }
 
-async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
+/// `replaces`: this start is the second half of a restart. A service that is
+/// there by then is somebody else's, also where it stops: its end is not
+/// waited for, and none is started after it.
+async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Result<Started> {
     let begun = Instant::now();
     let deadline = begun + time;
+    // Another had the place when a service was started here.
+    let mut owned = false;
+    // The directory was found free before a restart's start: whoever says
+    // nothing there is not waited for, since their end would look the same.
+    let grace = if replaces { Duration::ZERO } else { STARTING };
     loop {
-        match find(dir).await? {
+        match find_within(dir, grace).await? {
             Found::Background(status) => match status.state {
                 State::Serving | State::Paused => return Ok(Started::AlreadyRunning(status)),
+                State::Stopping if replaces => return Ok(Started::AlreadyRunning(status)),
                 // Its place is free in a moment.
                 State::Stopping => {}
             },
-            Found::Inaccessible if begun.elapsed() < SILENT => {}
+            Found::Inaccessible if !replaces && begun.elapsed() < SILENT => {}
             other @ (Found::Incompatible { .. } | Found::Embedded { .. } | Found::Inaccessible) => {
                 return Ok(Started::Conflict(other));
+            }
+            Found::Stopped if replaces && owned => {
+                return Ok(Started::NotReady {
+                    code: super::commands::OWNED.into(),
+                    message: String::new(),
+                    readiness: None,
+                });
             }
             Found::Stopped => {
                 let mut child = spawn(dir)?;
@@ -208,9 +233,19 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                 }
                 match said {
                     // Another start was first: it is found the next time.
-                    Ok(Some(Said::NotReady { code, .. })) if code == super::commands::OWNED => {}
-                    Ok(Some(Said::NotReady { code, message })) => {
-                        return Ok(Started::NotReady { code, message });
+                    Ok(Some(Said::NotReady { code, .. })) if code == super::commands::OWNED => {
+                        owned = true;
+                    }
+                    Ok(Some(Said::NotReady {
+                        code,
+                        message,
+                        readiness,
+                    })) => {
+                        return Ok(Started::NotReady {
+                            code,
+                            message,
+                            readiness,
+                        });
                     }
                     Ok(Some(Said::Ready { instance })) => {
                         if let Ok(Told::Status(status)) = control::ask(dir, Ask::Status {}).await
@@ -225,6 +260,7 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                             code: "not_proven".into(),
                             message: "The service said it was ready, and could not be asked."
                                 .into(),
+                            readiness: None,
                         });
                     }
                     Ok(None) => {
@@ -232,6 +268,7 @@ async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
                         return Ok(Started::NotReady {
                             code: "internal".into(),
                             message: "The service ended before it was ready.".into(),
+                            readiness: None,
                         });
                     }
                     Err(_) => {
@@ -312,6 +349,194 @@ async fn stop_within(dir: &Path, meant: Option<&str>, time: Duration) -> std::io
         }
     }
     Ok(Stopped::Ended(counts))
+}
+
+/// What a restart ended that was no work: sessions with no call, and windows
+/// that were attached, which stay open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    pub sessions: u32,
+    pub desktops: u32,
+}
+
+/// What a restart came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restarted {
+    Anew {
+        status: Box<Status>,
+        left: Left,
+    },
+    // Nothing was stopped.
+    NotRunning,
+    Busy(Busy),
+    /// It cannot tell whether it is idle: a service from before the question.
+    TooOld {
+        version: String,
+    },
+    /// The folder's owner is no service to be restarted.
+    Conflict(Found),
+    /// Its answer did not come, or made no sense: it may have stopped, for
+    /// this or for somebody else. None was started.
+    NotAnswered,
+    /// Somebody else was stopping it: whether another is to follow is
+    /// theirs to say, and none was started.
+    EndedElsewhere,
+    /// Another run is there than the one that was meant, or took its place
+    /// before a new one could.
+    Replaced,
+    // The old one was stopped.
+    /// It still has the folder. None was started.
+    StillEnding,
+    /// There is no service now: why, in the code and words of a start.
+    NotStarted {
+        code: String,
+        message: String,
+        readiness: Option<Readiness>,
+    },
+}
+
+/// Ends the service in `dir` where nothing is under way in it, and starts
+/// another as `start` does, from this process's session and program. It is
+/// never told to stop in any other way. `meant` as for `stop`.
+pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restarted> {
+    let (run, left) = match stop_idle(dir, meant).await? {
+        Ok(stopped) => stopped,
+        Err(why) => return Ok(why),
+    };
+    if let Some(owner) = after(&run, TIME, || find(dir)).await? {
+        return Ok(owner.map_or(Restarted::StillEnding, |owner| came(owner, left)));
+    }
+    Ok(came(start_within(dir, TIME, true).await?, left))
+}
+
+/// Waits until `look` finds nobody where `run` was. Else whoever has the
+/// place, as a start that finds them says it, from the one look that found
+/// them: by the next they may be gone, and none is started after them.
+/// `Some(None)`: `run` still has it after `time`.
+async fn after<F: Future<Output = std::io::Result<Found>>>(
+    run: &str,
+    time: Duration,
+    mut look: impl FnMut() -> F,
+) -> std::io::Result<Option<Option<Started>>> {
+    let deadline = Instant::now() + time;
+    loop {
+        match look().await? {
+            Found::Background(status) if status.instance == run => {}
+            // It lets its endpoint go a moment before the lock.
+            Found::Inaccessible => {}
+            // Whether it serves or stops is for who started it, or stops it.
+            Found::Background(status) => return Ok(Some(Some(Started::AlreadyRunning(status)))),
+            other @ (Found::Embedded { .. } | Found::Incompatible { .. }) => {
+                return Ok(Some(Some(Started::Conflict(other))));
+            }
+            Found::Stopped => return Ok(None),
+        }
+        if Instant::now() >= deadline {
+            return Ok(Some(None));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// What a restart came to whose old service stopped, and `left` that, by how
+/// the start after it went.
+fn came(started: Started, left: Left) -> Restarted {
+    match started {
+        Started::Anew(status) => Restarted::Anew { status, left },
+        Started::AlreadyRunning(_) => Restarted::Replaced,
+        // Another had the place before the new one, and is gone again.
+        Started::NotReady { code, .. } if code == super::commands::OWNED => Restarted::Replaced,
+        Started::NotReady {
+            code,
+            message,
+            readiness,
+        } => Restarted::NotStarted {
+            code,
+            message,
+            readiness,
+        },
+        other => match super::commands::began(other) {
+            Err(why) => Restarted::NotStarted {
+                code: why.code,
+                message: why.message,
+                readiness: None,
+            },
+            Ok((_, status)) => Restarted::Anew { status, left },
+        },
+    }
+}
+
+/// Has the service in `dir` stop where it is idle: the run that said it does,
+/// and what it left. `Err`: why none is known to have stopped for this. Only
+/// that run's own word counts. One that is gone, or stops, with its answer
+/// lost may have been stopped by somebody who wants it stopped.
+async fn stop_idle(
+    dir: &Path,
+    meant: Option<&str>,
+) -> std::io::Result<Result<(String, Left), Restarted>> {
+    let deadline = Instant::now() + TIME;
+    // The one run this is about, from when it was first seen: one that comes
+    // after it is not restarted again.
+    let mut run = meant.map(str::to_owned);
+    let mut seen = false;
+    loop {
+        match find(dir).await? {
+            Found::Background(status) => {
+                let instance = run.get_or_insert_with(|| status.instance.clone()).clone();
+                if status.instance != instance {
+                    return Ok(Err(Restarted::Replaced));
+                }
+                seen = true;
+                let ask = Ask::StopIfIdle {
+                    instance: instance.clone(),
+                };
+                let refused = match control::ask(dir, ask).await {
+                    Ok(Told::Stopping {
+                        instance: stops,
+                        sessions,
+                        desktops,
+                        ..
+                    }) if stops == instance => {
+                        return Ok(Ok((instance, Left { sessions, desktops })));
+                    }
+                    Ok(Told::Busy(busy)) => Restarted::Busy(busy),
+                    Ok(Told::Refused { code }) => match code {
+                        Code::Unreadable => Restarted::TooOld {
+                            version: status.version,
+                        },
+                        Code::OtherInstance => Restarted::Replaced,
+                        Code::Stopping => Restarted::EndedElsewhere,
+                        Code::NotProven
+                        | Code::DesktopUnavailable
+                        | Code::NoDisplay
+                        | Code::TooMany
+                        | Code::NotShown => Restarted::NotAnswered,
+                    },
+                    Ok(Told::Stopping { .. } | Told::Status(_) | Told::Shown)
+                    | Err(Untold::NoAnswer) => Restarted::NotAnswered,
+                    // Never asked: what is there is looked at again.
+                    Err(Untold::NotRunning | Untold::NotProven | Untold::Incompatible { .. })
+                        if Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                    Err(_) => Restarted::NotAnswered,
+                };
+                return Ok(Err(refused));
+            }
+            Found::Stopped if seen => return Ok(Err(Restarted::EndedElsewhere)),
+            Found::Stopped => return Ok(Err(Restarted::NotRunning)),
+            // On its way out, or slow to answer: which of them shows.
+            Found::Inaccessible if seen => {
+                if Instant::now() >= deadline {
+                    return Ok(Err(Restarted::NotAnswered));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            other => return Ok(Err(Restarted::Conflict(other))),
+        }
+    }
 }
 
 #[cfg(test)]

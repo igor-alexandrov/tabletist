@@ -3,6 +3,9 @@
 //! beside it say how it is:
 //!
 //! - `keyring.locked`: it would have to ask the person to be unlocked;
+//! - `keyring.asks`: it gives nothing without asking, and the person answers
+//!   what the file says: `once`, `always` or `deny`;
+//! - `keyring.broken`: it says that it is not there;
 //! - `keyring.stuck`: it does not answer while the file is there;
 //! - `keyring.unwritable`: it reads, and takes nothing.
 //!
@@ -66,6 +69,12 @@ impl FileStore {
             .append(true)
             .open(self.root.join("keyring.prompts"))
             .and_then(|mut file| file.write_all(b"asked\n"));
+        let asks = self.root.join("keyring.asks");
+        match std::fs::read_to_string(&asks).as_deref() {
+            Ok("always") => std::fs::remove_file(asks).map_err(|_| SecretError::Unavailable)?,
+            Ok("once") | Err(_) => {}
+            Ok(_) => return Err(SecretError::Unavailable),
+        }
         match self.is("locked") {
             true => Err(SecretError::Locked),
             false => Ok(()),
@@ -74,8 +83,11 @@ impl FileStore {
 
     fn asks_nothing(&self) -> Result<(), SecretError> {
         self.answers();
-        match self.is("locked") {
-            true => Err(SecretError::Locked),
+        if self.is("broken") {
+            return Err(SecretError::Unavailable);
+        }
+        match self.is("locked") || self.is("asks") {
+            true => Err(SecretError::InteractionNotAllowed),
             false => Ok(()),
         }
     }

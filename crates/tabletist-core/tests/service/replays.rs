@@ -11,7 +11,7 @@ use crate::proposals::ends;
 const READ: &str = "SELECT title FROM books WHERE id = 2";
 
 /// A read as long as the largest book's number says.
-const COUNTS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+pub const COUNTS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
                       WHERE i < (SELECT max(id) FROM books)) SELECT count(*) FROM n";
 
 fn asks(window: &Desktop<'_>, what: &str, reference: &str) {
@@ -30,7 +30,7 @@ fn answers(window: &Desktop<'_>, kind: &str, count: usize) -> Vec<Json> {
 }
 
 /// Has the statement of [`COUNTS`] go on for minutes from here.
-fn longer(place: &Place) {
+pub fn longer(place: &Place) {
     let books = rusqlite::Connection::open(place.file()).unwrap();
     let many = "INSERT INTO books VALUES (4000000000, 'Last')";
     books.execute(many, []).unwrap();

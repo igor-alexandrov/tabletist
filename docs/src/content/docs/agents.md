@@ -130,8 +130,9 @@ Programmatic access is off until you turn it on, in either place:
 - A connection's Agents tab, while access is off: **Turn on**.
 
 It runs only while Tabletist is open, or while the
-[background service](/command-line/#the-background-service) you started
-runs, and only on this computer: a command reaches the running app through
+[background service](/command-line/#the-background-service) runs, which you
+start or have [start at login](/command-line/#start-at-login), and only on
+this computer: a command reaches the running app through
 a socket, or on Windows a named pipe, private to your account. Nothing
 listens on the network. Turning the switch off ends every session until you
 turn it on again.
@@ -632,8 +633,10 @@ Service, the record cannot be checked. The review then opens at every
 start with nothing ticked, and what you keep lasts until Tabletist quits.
 Nothing is written, and publishing waits for the keyring. Redis keys
 cannot be confirmed without it, not even until Tabletist quits. The
-[background service](/command-line/#the-background-service) does not start
-then: what was kept for one run of a window is not its to serve.
+[background service](/command-line/#the-background-service) does not serve
+then: what was kept for one run of a window is not its to serve. Started by
+hand it ends, and [started at login](/command-line/#start-at-login) it stays
+paused, as with a keyring that is locked.
 
 ### What it protects against
 

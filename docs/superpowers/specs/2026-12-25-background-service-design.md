@@ -20,7 +20,8 @@ phases before are `2026-12-19-universal-read-access`,
 `2026-12-22-proposed-changes` and `2026-12-24-standalone-cli`.
 
 Out of scope: a remote API, TCP, a system-wide daemon, installation, login
-autostart, a CLI command that starts the service by itself, proposals that
+autostart (since designed in `2026-12-28-native-service-management-design.md`),
+a CLI command that starts the service by itself, proposals that
 outlive the service, unattended writes, new MCP capabilities.
 
 Status: reviewed; the decisions of §16 are taken. Batch 1 builds the parts

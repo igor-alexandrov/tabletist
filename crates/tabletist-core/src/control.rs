@@ -69,7 +69,7 @@ pub fn may_run(dir: &Path) -> bool {
 impl Ask {
     fn time(&self) -> Duration {
         match self {
-            Self::Status {} | Self::Stop { .. } => TIME,
+            Self::Status {} | Self::Stop { .. } | Self::StopIfIdle { .. } => TIME,
             Self::ShowDesktop {} => TIME + SHOWING,
         }
     }
@@ -116,6 +116,12 @@ pub enum Ask {
     /// ([`Status::instance`]): another that took its place since is not the
     /// one that was meant.
     Stop { instance: String },
+    /// [`Self::Stop`], where that cuts nothing off: with anything under way
+    /// it is [`Told::Busy`], and nothing is changed. A service from before
+    /// this question cannot read it, and says so ([`Code::Unreadable`]);
+    /// [`PROTOCOL`] is not raised for it, since no command can stop a
+    /// service of another.
+    StopIfIdle { instance: String },
     /// Bring a desktop up. It takes no argument: a caller chooses nothing
     /// of what is shown.
     ShowDesktop {},
@@ -136,11 +142,31 @@ pub enum Told {
         /// Approved writes that were under way: how each ended is in the
         /// log of calls, and one cut off at its commit is unknown.
         executing: u32,
+        /// Desktops that were attached, and stay open. Not said by a service
+        /// from before [`Ask::StopIfIdle`].
+        #[serde(default)]
+        desktops: u32,
     },
+    /// It was to stop only where nothing is under way, and goes on.
+    Busy(Busy),
     Shown,
     Refused {
         code: Code,
     },
+}
+
+/// What a stop would have cut off or lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Busy {
+    /// Calls and replays that run, or wait for their check.
+    pub calls: u32,
+    /// Proposals nobody has answered.
+    pub pending: u32,
+    /// Approved writes under way.
+    pub executing: u32,
+    /// Something was taken away from programs, and is kept nowhere but in
+    /// this run.
+    pub withdrawal_unsaved: bool,
 }
 
 /// Why a question was refused.

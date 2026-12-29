@@ -12,8 +12,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tabletist_db::HostKeys;
 
+use super::readiness::{Detail, Readiness};
 use crate::approvals::lowering::{Gives, Lowering};
-use crate::approvals::store::{self, Asking, DiskRecord, Kept, KeyringAnchor, Loaded, Unkept};
+use crate::approvals::store::{
+    self, AnchorStore, Asking, DiskRecord, Kept, KeyringAnchor, Loaded, RecordFile, Unkept,
+};
 use crate::approvals::{Edit, Record};
 use crate::backend::{Agentable, NotesById, Offering, RedisServed};
 use crate::connections::{SavedConnection, SavedConnections};
@@ -21,7 +24,7 @@ use crate::control::Why;
 use crate::managed::Managed;
 use crate::paths::AppDirs;
 use crate::programs::{Approvals, Files, Inputs};
-use crate::secrets::Keyring;
+use crate::secrets::{Keyring, SecretError};
 use crate::settings::Settings;
 
 #[cfg(test)]
@@ -50,74 +53,51 @@ pub(super) struct Policy {
 pub(super) struct Look {
     pub policy: Result<Box<Policy>, Why>,
     /// More of [`Why::ApprovalsUnverified`], where it is known.
-    pub unapproved: Option<Unapproved>,
+    pub detail: Option<Detail>,
     /// Something was taken away and is kept nowhere but here.
     pub unsaved: bool,
     /// The files are not those of the last look.
     pub changed: bool,
 }
 
-/// What [`Why::ApprovalsUnverified`] was: for the words of a start that is
-/// refused, and nowhere else. The code is the same for each, and no status
-/// carries it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unapproved {
-    /// The keyring did not give the anchor without asking the person.
-    Silent,
-    /// No anchor, or no record.
-    Missing,
-    /// The record is not the one the anchor names, or something of the two
-    /// or of what was denied does not read.
-    Invalid,
-    /// The record verified, and does not approve the switch.
-    Switch,
+/// What kept `loaded` from serving with everything else in order. No status
+/// carries it. `None` where it does not say: the lock could not be had, what
+/// was denied could not be read from the disk, or the look put aside a
+/// record that had verified. `silent`: what the keyring said in place of the
+/// anchor.
+fn unapproved(loaded: &Loaded, silent: Option<Detail>) -> Option<Detail> {
+    use crate::approvals::Why as Unread;
+    match (&loaded.record, loaded.why, &loaded.seen) {
+        (Some(record), _, _) => (!record.server).then_some(Detail::SwitchNotApproved),
+        (None, Some(Unread::NoKeyring), _) => silent.or(Some(Detail::KeyringUnavailable)),
+        (None, Some(Unread::NoAnchor | Unread::NoRecord), _) => Some(Detail::ApprovalMissing),
+        (None, Some(Unread::Changed), _) | (None, Some(Unread::Unreadable), Some(_)) => {
+            Some(Detail::ApprovalInvalid)
+        }
+        (None, Some(Unread::Unreadable), None) | (None, None, _) => None,
+    }
 }
 
-impl Unapproved {
-    /// What kept `loaded` from serving with everything else in order.
-    /// `None` where it does not say: the lock could not be had, what was
-    /// denied could not be read from the disk, or the look put aside a
-    /// record that had verified.
-    fn of(loaded: &Loaded) -> Option<Self> {
-        use crate::approvals::Why as Unread;
-        match (&loaded.record, loaded.why, &loaded.seen) {
-            (Some(record), _, _) => (!record.server).then_some(Self::Switch),
-            (None, Some(Unread::NoKeyring), _) => Some(Self::Silent),
-            (None, Some(Unread::NoAnchor | Unread::NoRecord), _) => Some(Self::Missing),
-            (None, Some(Unread::Changed), _) | (None, Some(Unread::Unreadable), Some(_)) => {
-                Some(Self::Invalid)
-            }
-            (None, Some(Unread::Unreadable), None) | (None, None, _) => None,
-        }
+/// The anchor of one look, and why the keyring did not give it.
+struct Heard<'a> {
+    anchor: &'a mut KeyringAnchor,
+    silent: Option<Detail>,
+}
+
+impl AnchorStore for Heard<'_> {
+    fn read(&mut self) -> Result<Option<String>, SecretError> {
+        let read = self.anchor.read();
+        self.silent = read.as_ref().err().map(Detail::of);
+        read
     }
 
-    /// What it means, and what the person can do.
-    pub fn said(self) -> &'static str {
-        match self {
-            Self::Silent => {
-                "The system keyring is locked, or could not be read without asking you, so what \
-                 you approved could not be checked. Unlock the keyring and start the service \
-                 again. If it still cannot be read, open Tabletist, which can ask you for \
-                 access to it."
-            }
-            Self::Missing => {
-                "There is no saved approval of programmatic access: it was never approved, or \
-                 part of it is gone. Open Tabletist and review access."
-            }
-            Self::Invalid => {
-                "The saved approval of programmatic access does not match the system keyring, or \
-                 could not be read. Open Tabletist and review access."
-            }
-            Self::Switch => {
-                "Programmatic access is on in the settings, and its switch was not approved. \
-                 Open Tabletist and review access."
-            }
-        }
+    fn write(&mut self, text: &str) -> Result<(), SecretError> {
+        self.anchor.write(text)
     }
 }
 
 /// A file as the system describes it, without reading it.
-type Print = Option<(u64, Option<SystemTime>, u64, i128)>;
+pub(super) type Print = Option<(u64, Option<SystemTime>, u64, i128)>;
 
 /// Reads what programs get. It keeps what it has not managed to write.
 pub(super) struct Reader {
@@ -220,17 +200,10 @@ impl Reader {
         files
     }
 
-    fn printed(dirs: &AppDirs) -> Vec<Print> {
-        Self::files(dirs)
-            .iter()
-            .map(|file| print_of(file))
-            .collect()
-    }
-
     /// Whether a file is not as it was when the last look began. Blocks
     /// for as long as the system takes to describe seven files.
     pub fn changed(&self) -> bool {
-        Self::printed(&self.dirs) != self.prints
+        printed(&self.dirs) != self.prints
     }
 
     /// Reads everything, and takes what the files lower off the record
@@ -240,7 +213,7 @@ impl Reader {
     /// `lowered`: what a person took away in a desktop, taken off as what
     /// the files take away is.
     pub fn look(&mut self, lowered: &[Lowering]) -> Look {
-        let prints = Self::printed(&self.dirs);
+        let prints = printed(&self.dirs);
         let changed = prints != self.prints;
         self.prints = prints;
         let again = match self.beside {
@@ -254,8 +227,12 @@ impl Reader {
         };
         let mut found = None;
         let mut gives = false;
+        let mut heard = Heard {
+            anchor: &mut self.anchor,
+            silent: None,
+        };
         let followed = store::follow(
-            &mut self.anchor,
+            &mut heard,
             &mut file,
             self.known.as_ref(),
             self.unkept.take(),
@@ -275,6 +252,7 @@ impl Reader {
                 taken
             },
         );
+        let silent = heard.silent;
         self.unkept = followed.unkept;
         match followed.kept {
             Some(Kept::Denied) => self.beside = Some(Instant::now()),
@@ -294,68 +272,119 @@ impl Reader {
         let policy = match found {
             Some((managed, read)) => {
                 let descriptions = crate::descriptions::load(&self.dirs.descriptions_file()).ok();
-                self.policy(&managed, read, descriptions.as_ref(), &loaded)
+                let unsaved = self.unkept.is_some();
+                policy(
+                    &self.dirs,
+                    &managed,
+                    read,
+                    descriptions.as_ref(),
+                    &loaded,
+                    unsaved,
+                )
             }
             None => Err(Why::FilesUnreadable),
         };
-        let unapproved = match &policy {
-            Err(Why::ApprovalsUnverified) => Unapproved::of(&loaded),
+        let detail = match &policy {
+            Err(Why::ApprovalsUnverified) => unapproved(&loaded, silent),
             Ok(_) | Err(_) => None,
         };
         Look {
             policy,
-            unapproved,
+            detail,
             unsaved: self.unkept.is_some(),
             changed,
         }
     }
+}
 
-    /// What is served, or the first reason nothing is.
-    fn policy(
-        &self,
-        managed: &Managed,
-        read: Read,
-        descriptions: Option<&crate::descriptions::Descriptions>,
-        loaded: &Loaded,
-    ) -> Result<Box<Policy>, Why> {
-        if !managed.server_allowed() {
-            return Err(Why::ForbiddenByPolicy);
-        }
-        let settings = read.settings.ok_or(Why::FilesUnreadable)?;
-        if !settings.mcp_enabled {
-            return Err(Why::AccessOff);
-        }
-        let connections = read.connections.ok_or(Why::FilesUnreadable)?;
-        if self.unkept.is_some() {
-            return Err(Why::WithdrawalUnsaved);
-        }
-        let approvals = Approvals::verified(loaded);
-        let files = Files {
-            enabled: settings.mcp_enabled,
-            keep_values: settings.mcp_keep_published_values,
-            connections: &connections,
-            managed,
-            home: self.dirs.home.as_deref(),
-            descriptions,
-        };
-        let standing = files.standing(approvals.record);
-        let inputs = Inputs::new(files, approvals, &standing);
-        // Not verified, or the switch itself was never approved.
-        if !inputs.server_on() {
-            return Err(Why::ApprovalsUnverified);
-        }
-        let programs = inputs.programs();
-        Ok(Box::new(Policy {
-            readable: programs.readable,
-            offered: programs.offered,
-            notes: programs.notes,
-            redis: programs.redis,
-            // Keys that do not read trust no host.
-            host_keys: crate::known_hosts::load(&self.dirs.known_hosts_file()).unwrap_or_default(),
-            log_days: managed.log_days(settings.mcp_log_days),
-            keep_values: inputs.keeps_values(),
-        }))
+/// What is served, or the first reason nothing is.
+/// `unsaved`: something was taken away and is kept nowhere but here.
+fn policy(
+    dirs: &AppDirs,
+    managed: &Managed,
+    read: Read,
+    descriptions: Option<&crate::descriptions::Descriptions>,
+    loaded: &Loaded,
+    unsaved: bool,
+) -> Result<Box<Policy>, Why> {
+    if !managed.server_allowed() {
+        return Err(Why::ForbiddenByPolicy);
     }
+    let settings = read.settings.ok_or(Why::FilesUnreadable)?;
+    if !settings.mcp_enabled {
+        return Err(Why::AccessOff);
+    }
+    let connections = read.connections.ok_or(Why::FilesUnreadable)?;
+    if unsaved {
+        return Err(Why::WithdrawalUnsaved);
+    }
+    let approvals = Approvals::verified(loaded);
+    let files = Files {
+        enabled: settings.mcp_enabled,
+        keep_values: settings.mcp_keep_published_values,
+        connections: &connections,
+        managed,
+        home: dirs.home.as_deref(),
+        descriptions,
+    };
+    let standing = files.standing(approvals.record);
+    let inputs = Inputs::new(files, approvals, &standing);
+    // Not verified, or the switch itself was never approved.
+    if !inputs.server_on() {
+        return Err(Why::ApprovalsUnverified);
+    }
+    let programs = inputs.programs();
+    Ok(Box::new(Policy {
+        readable: programs.readable,
+        offered: programs.offered,
+        notes: programs.notes,
+        redis: programs.redis,
+        // Keys that do not read trust no host.
+        host_keys: crate::known_hosts::load(&dirs.known_hosts_file()).unwrap_or_default(),
+        log_days: managed.log_days(settings.mcp_log_days),
+        keep_values: inputs.keeps_values(),
+    }))
+}
+
+/// What a service's first look would come to over the files and `anchor`, as
+/// far as that can be told by reading alone ([`super::readiness`]).
+pub(super) fn peek(dirs: &AppDirs, anchor: Result<Option<String>, SecretError>) -> Readiness {
+    let silent = anchor.as_ref().err().map(Detail::of);
+    let mut file = DiskRecord {
+        path: dirs.approvals_file(),
+    };
+    let mut loaded = store::peek(anchor, file.read_denied(), file.read());
+    let managed = Managed::load(dirs.managed.as_deref());
+    let read = read(dirs);
+    if let Some(record) = loaded.record.take() {
+        let taken = read.lowerings(&record, &managed, dirs.home.as_deref());
+        loaded.record = taken.ok().map(|taken| record.lowered_by(&taken));
+    }
+    let descriptions = crate::descriptions::load(&dirs.descriptions_file()).ok();
+    let served = policy(dirs, &managed, read, descriptions.as_ref(), &loaded, false);
+    match served {
+        // A write under way reached the file. Whether a service could finish
+        // its anchor is not tried here, whatever the record gives.
+        Ok(_) | Err(Why::ApprovalsUnverified)
+            if loaded.record.is_some() && loaded.seen.is_none() =>
+        {
+            Readiness::Unknown
+        }
+        Ok(_) => Readiness::Verified,
+        Err(why @ Why::ApprovalsUnverified) => Readiness::Refused {
+            why,
+            detail: unapproved(&loaded, silent),
+        },
+        Err(why) => Readiness::Refused { why, detail: None },
+    }
+}
+
+/// Every file a look reads, as the system describes it.
+pub(super) fn printed(dirs: &AppDirs) -> Vec<Print> {
+    Reader::files(dirs)
+        .iter()
+        .map(|file| print_of(file))
+        .collect()
 }
 
 /// Reads the settings and the connections. A file that is not there says

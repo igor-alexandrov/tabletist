@@ -61,6 +61,8 @@ On macOS they are all in
 | `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where the [command line](/command-line/) and `tabletist mcp` reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while programmatic access is on. The names are from before the command line, and stay |
 | `service.sock`, `service.key` | Runtime, else State | Where `tabletist service` reaches the [background service](/command-line/#the-background-service) to ask how it is or to stop it, and the key each proves it holds. There while the service runs. The service holds `mcp.lock` too: a window and the service never serve at once |
 | `service.pipe` | State | On Windows, in that socket's place: the name of the service's pipe, new at each start |
+| `startup.lock` | State | Held while Tabletist changes [start at login](/command-line/#start-at-login), so that two do not at once |
+| `startup/dev.tabletist.Tabletist.service.plist` | State | On macOS, the entry for start at login while it is turned off |
 | `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe the command line and `tabletist mcp` reach the app by, new each time programmatic access is turned on |
 
 The runtime folder is `/run/user/<your user id>/tabletist` on Linux, where
@@ -71,6 +73,15 @@ folder, or `.tabletist` in your home folder when the state folder's path is
 too long for a socket. Windows has none either, and uses the state folder:
 the app listens on a named pipe, whose name is new each time programmatic
 access is turned on, and writes the name there for `tabletist` to find.
+
+[Start at login](/command-line/#start-at-login) is an entry of your system's,
+outside these folders. It is there only once you set it up:
+
+- Linux: `dev.tabletist.Tabletist.service` in `~/.config/systemd/user`, and,
+  turned on, a link to it in `default.target.wants` there.
+- macOS: `dev.tabletist.Tabletist.service.plist` in `~/Library/LaunchAgents`,
+  while it is turned on.
+- Windows: a task in Task Scheduler, and no file of Tabletist's.
 
 Passwords are kept in the system keyring, never in these files.
 [Read about passwords](/connections/#passwords).

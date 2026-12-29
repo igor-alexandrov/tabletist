@@ -1053,6 +1053,23 @@ fn the_service_serves_nothing_it_cannot_verify() {
     assert_eq!(said["result"], "not_running");
 }
 
+/// A demo has nothing of the person's to look at. Only words that would
+/// change nothing are run here, in case one were let through: which others
+/// are refused is `entrypoint`'s own test.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_demo_looks_at_no_service_and_no_login() {
+    let dir = tempfile::tempdir().unwrap();
+    for words in [&["--demo", "service", "status"][..], &["--demo", "doctor"]] {
+        let output = alone(dir.path(), words);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("invalid_arguments"), "{said}");
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn each_shell_gets_its_completions() {
     for (shell, says) in [

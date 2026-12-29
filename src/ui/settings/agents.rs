@@ -73,6 +73,11 @@ pub(super) struct Server {
     pub(super) connected: usize,
     /// Who serves programs, and what can be done about it.
     pub(super) background: Said,
+    /// Whether the service could read what was approved, where that says
+    /// anything.
+    pub(super) check: Option<Said>,
+    /// Start at login, where this window can show it.
+    pub(super) login: Option<Said>,
     /// Whether that is not this window, and whether this one is attached.
     pub(super) by_service: bool,
     pub(super) attached: bool,
@@ -105,6 +110,26 @@ pub(super) fn content(
             status(ui, server, skin, actions);
             heading(ui, msgid("Background service"), skin);
             service(ui, &server.background, skin, actions);
+            if let Some(login) = &server.login {
+                ui.add_space(8.0);
+                let detail = crate::i18n::fill(
+                    &crate::i18n::gettext(skin.locale, "{state}. {detail}"),
+                    &[
+                        ("{state}", &login.state.say(skin.locale)),
+                        ("{detail}", &login.detail),
+                    ],
+                );
+                let titled = Said {
+                    state: super::login::TITLE,
+                    detail,
+                    ..login.clone()
+                };
+                service(ui, &titled, skin, actions);
+            }
+            if let Some(check) = &server.check {
+                ui.add_space(8.0);
+                service(ui, check, skin, actions);
+            }
             heading(ui, msgid("Command line"), skin);
             let example = server.example.as_ref();
             let example = (
@@ -312,8 +337,8 @@ fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) 
     }
 }
 
-/// The background service: how it is and what that means, with what can be
-/// done about it at the right.
+/// The background service, or whether it could read what was approved: how it
+/// is and what that means, with what can be done about it at the right.
 fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin {
         look,
@@ -335,7 +360,10 @@ fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
         })
         .collect();
     let taken: f32 = buttons.iter().map(|(_, _, width)| width + 8.0).sum();
-    let words = (ui.available_width() - 2.0 * PAD.x - 18.0 - taken - 4.0).max(0.0);
+    let whole = ui.available_width() - 2.0 * PAD.x - 18.0;
+    // Under the words, where they would leave these too little room.
+    let under = whole - taken - 4.0 < 300.0 && !buttons.is_empty();
+    let words = if under { whole } else { whole - taken - 4.0 }.max(0.0);
     let state = skin.say(said.state);
     let strong = Text::one(look, TextRole::UiBodyStrong, &state, palette.text)
         .wrap(words)
@@ -344,8 +372,15 @@ fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
         .wrap(words)
         .layout(ui.ctx());
     let text = strong.height() + 2.0 + detail.height();
-    let rect = boxed(ui, text.max(look.control_height) + 2.0 * PAD.y, true, skin);
-    let top = rect.center().y - text / 2.0;
+    let inside = match under {
+        true => text + 8.0 + look.control_height,
+        false => text.max(look.control_height),
+    };
+    let rect = boxed(ui, inside + 2.0 * PAD.y, true, skin);
+    let top = match under {
+        true => rect.top() + PAD.y,
+        false => rect.center().y - text / 2.0,
+    };
     let left = rect.left() + PAD.x;
     let dot = match said.tone {
         background::Tone::Quiet => palette.dim,
@@ -363,10 +398,16 @@ fn service(ui: &mut Ui, said: &Said, skin: &Skin, actions: &mut Vec<Action>) {
         Rect::from_min_size(at, detail.size()),
         detail.galley.text(),
     );
-    let mut x = rect.right() - PAD.x - taken + 8.0;
+    let (mut x, middle) = match under {
+        true => (
+            left + 18.0,
+            rect.bottom() - PAD.y - look.control_height / 2.0,
+        ),
+        false => (rect.right() - PAD.x - taken + 8.0, rect.center().y),
+    };
     for (act, button, width) in buttons {
         let place = Rect::from_center_size(
-            pos2(x + width / 2.0, rect.center().y),
+            pos2(x + width / 2.0, middle),
             vec2(width, look.control_height),
         );
         if button.show_at(ui, place, look, palette).clicked() {

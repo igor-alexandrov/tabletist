@@ -20,6 +20,8 @@ use tabletist_core::backend::{
 };
 use tabletist_core::paths::AppDirs;
 use tabletist_core::secrets::Keyring;
+use tabletist_core::startup::Command as Change;
+use tabletist_core::startup::login::Seen;
 use tabletist_core::supervision::Supervision;
 
 pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
@@ -42,10 +44,17 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
         backend.send(service(ServiceCommand::Shown));
     }
     let mut next = 0;
+    let mut shown: Option<Seen> = None;
     let mut programs: Vec<std::process::Child> = Vec::new();
     loop {
         for event in backend.poll() {
             if let Event::Agents(event) = event {
+                if let AgentsEvent::Login { result, .. } = &event {
+                    shown = Some(match result {
+                        Ok(seen) => seen.clone(),
+                        Err(undone) => (*undone.now).clone(),
+                    });
+                }
                 let line = line(&event, true);
                 writeln!(said, "{line}").expect("the test's folder");
             }
@@ -108,6 +117,26 @@ pub fn run(root: &Path, dirs: &AppDirs, beginning: Beginning) -> ExitCode {
                     instance: None,
                 })),
                 "start_service" => backend.send(service(ServiceCommand::Start { dir })),
+                "restart" => backend.send(service(ServiceCommand::Restart {
+                    dir,
+                    instance: asked["instance"].as_str().unwrap_or_default().to_owned(),
+                })),
+                // On what was read last, as a window's button is.
+                "login" => backend.send(service(ServiceCommand::Login {
+                    dirs: dirs.clone(),
+                    login: crate::system::login,
+                    change: match asked["change"].as_str() {
+                        Some("enable") => Some((Change::Enable, shown.clone().expect("a read"))),
+                        Some("disable") => Some((Change::Disable, shown.clone().expect("a read"))),
+                        _ => None,
+                    },
+                    asked: 1,
+                })),
+                "look" => backend.send(service(ServiceCommand::Check {
+                    dirs: dirs.clone(),
+                    asks: asked["asks"] == true,
+                    asked: asked["asked"].as_u64().unwrap_or_default(),
+                })),
                 // What a password command or a tunnel has, for the test to
                 // look at: it ends once this desktop does.
                 "child" => {
@@ -165,6 +194,15 @@ fn line(event: &AgentsEvent, keeps: bool) -> Json {
         AgentsEvent::LogRead { asked, page } => json!({
             "log": page.as_ref().map(|page| page.total).ok(), "asked": asked,
         }),
+        AgentsEvent::Readiness {
+            asked,
+            given,
+            checked,
+        } => json!({ "looked": asked, "given": given, "found": checked }),
+        AgentsEvent::Login { result, .. } => match result {
+            Ok(seen) => json!({ "login": seen.startup, "code": null }),
+            Err(undone) => json!({ "login": undone.now.startup, "code": undone.code }),
+        },
         AgentsEvent::ServiceSaid(said) => json!({ "said": format!("{said:?}") }),
         AgentsEvent::Proposals(cards) => json!({
             "cards": cards.iter().map(|card| json!([card.id.as_str(), card.status.key()]))

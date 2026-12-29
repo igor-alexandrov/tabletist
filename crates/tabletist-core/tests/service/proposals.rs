@@ -271,21 +271,21 @@ fn a_production_connection_that_is_read_only_takes_none() {
 }
 
 /// The write waits for the file's lock, held by another program.
-struct Held(rusqlite::Connection);
+pub struct Held(rusqlite::Connection);
 
 impl Held {
-    fn of(place: &Place) -> Self {
+    pub fn of(place: &Place) -> Self {
         let books = rusqlite::Connection::open(place.file()).unwrap();
         books.execute_batch("BEGIN IMMEDIATE").unwrap();
         Self(books)
     }
 
-    fn goes(self) {
+    pub fn goes(self) {
         self.0.execute_batch("ROLLBACK").unwrap();
     }
 }
 
-fn executing(place: &Place, id: &str) {
+pub fn executing(place: &Place, id: &str) {
     let deadline = Instant::now() + WAIT;
     while place.proposal(id)["status"] != "executing" {
         assert!(Instant::now() < deadline);

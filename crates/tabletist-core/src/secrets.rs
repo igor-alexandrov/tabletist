@@ -65,6 +65,10 @@ impl fmt::Debug for SecretString {
 pub enum SecretError {
     /// The keyring is locked or refused access.
     Locked,
+    /// It was asked to ask the person nothing, and gave nothing for that.
+    /// Why it would have to is not known: it may be locked, or not know this
+    /// program.
+    InteractionNotAllowed,
     /// No keyring, or it failed.
     Unavailable,
     /// The keyring did not answer in time (often an unlock prompt left open).
@@ -75,6 +79,7 @@ impl fmt::Display for SecretError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Locked => "the keyring is locked",
+            Self::InteractionNotAllowed => "the keyring gave nothing without asking",
             Self::Unavailable => "the keyring is not available",
             Self::TimedOut => "the keyring did not answer",
         })
@@ -84,7 +89,7 @@ impl fmt::Display for SecretError {
 pub trait SecretStore: Send {
     fn read(&mut self, account: &str) -> Result<Option<String>, SecretError>;
     /// Reads without asking the person for anything: where the store would
-    /// have to be unlocked first, it answers [`SecretError::Locked`] and
+    /// have to ask, it answers [`SecretError::InteractionNotAllowed`] and
     /// asks nothing. For a read nobody at the screen asked for.
     fn read_quietly(&mut self, account: &str) -> Result<Option<String>, SecretError> {
         self.read(account)
@@ -245,11 +250,9 @@ impl SecretStore for NativeStore {
 }
 
 /// What a quiet read's error says, where it is the keychain's answer that
-/// it would have had to ask: `errSecInteractionNotAllowed`. That is a
-/// locked keychain, or an item that would ask whether Tabletist may read it
-/// (after an update the system does not know for the same app). Either is
-/// `Locked` here: the keychain is locked to agents until the person has
-/// answered it once, from the app.
+/// it would have had to ask: `errSecInteractionNotAllowed`. It does not say
+/// for what: a locked keychain and an item that would ask whether Tabletist
+/// may read it answer the same.
 #[cfg(target_os = "macos")]
 fn quiet_error(error: &keyring_core::Error) -> Option<SecretError> {
     const INTERACTION_NOT_ALLOWED: i32 = -25308;
@@ -259,7 +262,7 @@ fn quiet_error(error: &keyring_core::Error) -> Option<SecretError> {
     inner
         .downcast_ref::<security_framework::base::Error>()
         .filter(|inner| inner.code() == INTERACTION_NOT_ALLOWED)
-        .map(|_| SecretError::Locked)
+        .map(|_| SecretError::InteractionNotAllowed)
 }
 
 type Job = Box<dyn FnOnce(&mut dyn SecretStore) + Send>;
@@ -284,6 +287,11 @@ impl<T> Pending<T> {
             Ok(Err(_)) => Err(SecretError::Unavailable),
             Err(_) => Err(SecretError::TimedOut),
         }
+    }
+
+    /// [`Self::wait`] for as long as it takes, where the person is asked.
+    pub async fn answered(self) -> Result<T, SecretError> {
+        self.0.await.unwrap_or(Err(SecretError::Unavailable))
     }
 }
 
@@ -356,6 +364,13 @@ impl Keyring {
     pub fn read(&self, account: &str) -> Pending<Option<String>> {
         let account = account.to_owned();
         self.run(move |store| store.read(&account))
+    }
+
+    /// A read that may ask the person: whether it gave anything. What it
+    /// gave goes no further.
+    pub fn ask(&self, account: &str) -> Pending<bool> {
+        let account = account.to_owned();
+        self.run(move |store| store.read(&account).map(|found| found.is_some()))
     }
 
     /// [`SecretStore::read_quietly`]: a read nobody at the screen asked for.
@@ -437,13 +452,16 @@ mod tests {
     }
 
     /// What the keychain answers a read it was told to ask nothing for,
-    /// where it would have had to: locked, which the gateway refuses.
+    /// where it would have had to: told from every other failure.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_keychain_that_would_have_to_ask_is_locked_to_a_quiet_read() {
+    fn a_keychain_that_would_have_to_ask_says_so_to_a_quiet_read() {
         let would_ask = security_framework::base::Error::from_code(-25308);
         let error = keyring_core::Error::PlatformFailure(Box::new(would_ask));
-        assert_eq!(quiet_error(&error), Some(SecretError::Locked));
+        assert_eq!(
+            quiet_error(&error),
+            Some(SecretError::InteractionNotAllowed)
+        );
         // Any other failure is the store's, as a read says it.
         let other = security_framework::base::Error::from_code(-25300);
         let error = keyring_core::Error::PlatformFailure(Box::new(other));

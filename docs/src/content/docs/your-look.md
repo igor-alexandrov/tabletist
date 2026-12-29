@@ -110,6 +110,11 @@ Ticked, the password is kept in your keychain under the name
 `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for the password
 when you connect.
 
+What you approved for programs is checked with an entry there too. The
+background service reads it without asking you. If macOS does not allow that,
+**Settings › Agents › Authorize Keychain access…** has macOS ask you:
+[Whether it can read your approvals](/command-line/#whether-it-can-read-your-approvals).
+
 <a class="shot" href="/assets/images/macos-connection-edit.webp"><img src="/assets/images/macos-connection-edit.webp" alt="The connection dialog, with a Keychain checkbox beside the password and beside the key's passphrase" width="2880" height="1800" loading="lazy"></a>
 
 [Read about passwords](/connections/#passwords).

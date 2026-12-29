@@ -120,7 +120,7 @@ impl Kept {
 
     /// The person's own Tabletist reads the record, and approves over what
     /// it read.
-    fn window<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
+    pub fn window<T>(&self, work: impl FnOnce(&mut KeyringAnchor, &mut DiskRecord) -> T) -> T {
         let mut anchor = KeyringAnchor {
             keyring: self.keyring.clone(),
             asking: Asking::Person,
@@ -133,13 +133,13 @@ impl Kept {
         work(&mut anchor, &mut file)
     }
 
-    fn window_reads(&self) -> Loaded {
+    pub fn window_reads(&self) -> Loaded {
         self.window(|anchor, file| store::load(anchor, file))
     }
 
     /// The person approves the switch and the connection's reads, over
     /// `loaded`.
-    fn window_approves(&self, loaded: &Loaded) -> Approved {
+    pub fn window_approves(&self, loaded: &Loaded) -> Approved {
         let edits = asked_of(&self.saved);
         self.window(|anchor, file| {
             store::approve(anchor, file, &loaded.base, loaded.seen.as_ref(), &edits, 2)
@@ -578,27 +578,27 @@ fn keys_are_served_as_confirmed_and_only_ever_fewer() {
 #[test]
 fn a_look_says_what_was_not_approved_only_where_it_knows() {
     let runtime = runtime();
-    let not_approved = |kept: &mut Kept, expected: Option<Unapproved>| {
+    let not_approved = |kept: &mut Kept, expected: Option<Detail>| {
         let look = kept.reader.look(&[]);
         assert_eq!(look.policy, Err(Why::ApprovalsUnverified));
-        assert_eq!(look.unapproved, expected);
+        assert_eq!(look.detail, expected);
     };
     let mut kept = Kept::new(runtime.handle());
-    assert_eq!(kept.reader.look(&[]).unapproved, None);
+    assert_eq!(kept.reader.look(&[]).detail, None);
     kept.ring.locked.store(true, Ordering::SeqCst);
-    not_approved(&mut kept, Some(Unapproved::Silent));
+    not_approved(&mut kept, Some(Detail::KeyringUnavailable));
     // Another reason comes first: this one is not said beside it.
     kept.settings("");
     let look = kept.reader.look(&[]);
     assert_eq!(look.policy, Err(Why::FilesUnreadable));
-    assert_eq!(look.unapproved, None);
+    assert_eq!(look.detail, None);
     kept.settings(ON);
     kept.ring.locked.store(false, Ordering::SeqCst);
     let file = kept.dirs.approvals_file();
     std::fs::write(&file, "{}").unwrap();
-    not_approved(&mut kept, Some(Unapproved::Invalid));
+    not_approved(&mut kept, Some(Detail::ApprovalInvalid));
     std::fs::remove_file(&file).unwrap();
-    not_approved(&mut kept, Some(Unapproved::Missing));
+    not_approved(&mut kept, Some(Detail::ApprovalMissing));
 
     // What no file and no keyring here can be made to say.
     let loaded = |record, why, seen| Loaded {
@@ -616,13 +616,13 @@ fn a_look_says_what_was_not_approved_only_where_it_knows() {
         // The switch was not approved.
         (
             loaded(Some(Record::empty()), None, None),
-            Some(Unapproved::Switch),
+            Some(Detail::SwitchNotApproved),
         ),
         (loaded(Some(on), None, None), None),
         // Put aside by the look, or the disk did not let it be read.
         (loaded(None, None, None), None),
         (loaded(None, Some(Unread::Unreadable), None), None),
     ] {
-        assert_eq!(Unapproved::of(&loaded), expected, "{loaded:?}");
+        assert_eq!(unapproved(&loaded, None), expected, "{loaded:?}");
     }
 }

@@ -274,10 +274,17 @@ fn a_window_that_serves_is_left_alone() {
     assert_eq!(status["state"], "embedded");
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(status["service"], json!(null));
+    crate::startup::unmoved_by_the_entry(&place, "embedded");
     let serve = place.run(&["serve", "--format", "json"]);
-    for said in [place.start(), place.stop(), serve] {
+    // Nor does the login's service take its place, which would wait for a
+    // locked keyring.
+    place.keyring("locked", true);
+    let at_login = place.run(&["serve", "--at-login", "--format", "json"]);
+    place.keyring("locked", false);
+    for said in [place.start(), place.stop(), serve, at_login] {
         assert_eq!((said.code, said.refusal().as_str()), (3, "desktop_serving"));
     }
+    assert_eq!(place.restart(None)["found"], "embedded");
     // It serves on.
     assert_eq!(place.run(&["connections", "--format", "json"]).code, 0);
     assert_eq!(place.status()["state"], "embedded");
@@ -321,6 +328,8 @@ fn a_service_of_another_version_is_left_alone() {
     for said in [place.start(), place.stop()] {
         assert_eq!((said.code, said.refusal().as_str()), (3, "incompatible"));
     }
+    assert_eq!(place.restart(None)["found"], "incompatible");
+    crate::startup::unmoved_by_the_entry(&place, "incompatible");
     assert_eq!(*asked.lock().unwrap(), [] as [String; 0]);
     drop(owner);
 }

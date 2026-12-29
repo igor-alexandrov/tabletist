@@ -15,6 +15,7 @@ mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
 mod keyboard_terminal;
+pub(crate) mod login;
 #[cfg(test)]
 pub(crate) use keyboard_sheet::search_id as keyboard_search_id;
 mod editor_preview;
@@ -30,7 +31,9 @@ use crate::app::App;
 use crate::connections::SavedConnection;
 use crate::i18n::{LanguageTag, Locale, Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Keymap, Layout, Scope, Spelled, Stroke};
-use crate::model::{Action, AgentsView, Dialog, SettingsDialog, SettingsPane, SettingsRow};
+use crate::model::{
+    Action, AgentsView, Dialog, ServiceAct, SettingsDialog, SettingsPane, SettingsRow,
+};
 use crate::settings::{
     AiKeyFrom, Autocomplete, Commas, EditorKeys, EnvBar, Idle, KeywordCase, Language, Launch,
     LineNumbers, LookChoice, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
@@ -551,7 +554,11 @@ fn server(app: &App) -> agents::Server {
     agents::Server {
         reach: reach(&app.serving_now()),
         connected: app.agents.sessions.len(),
-        background: background::said(app.serving_now(), app.locale, &|text| app.look.label(text)),
+        background: background::over_check(app.serving_now(), app.locale, &|text| {
+            app.look.label(text)
+        }),
+        check: background::check(app.serving_now(), app.locale, &|text| app.look.label(text)),
+        login: login::said(&app.at_login, app.look, app.locale),
         by_service: !app.supervision.embedded(),
         attached: app.supervision.attached(),
         window: app.agents_window().is_some(),
@@ -1009,6 +1016,27 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         SettingsRow::Service | SettingsRow::ServiceWindow => {
             background::said(app.serving_now(), app.locale, &|text| app.look.label(text))
                 .act(row == SettingsRow::ServiceWindow)
+                .map(|act| vec![Action::Service(act)])
+        }
+        SettingsRow::ServiceRestart => {
+            background::said(app.serving_now(), app.locale, &|text| app.look.label(text))
+                .has(ServiceAct::Restart)
+                .map(|act| vec![Action::Service(act)])
+        }
+        SettingsRow::ServiceLogin => {
+            let act = login::said(&app.at_login, app.look, app.locale)?
+                .acts
+                .first()
+                .copied()?;
+            Some(vec![Action::Service(act)])
+        }
+        SettingsRow::ServiceCheck | SettingsRow::ServiceKeyring => {
+            let act = match row {
+                SettingsRow::ServiceCheck => ServiceAct::Check,
+                _ => ServiceAct::Authorize,
+            };
+            background::check(app.serving_now(), app.locale, &|text| app.look.label(text))?
+                .has(act)
                 .map(|act| vec![Action::Service(act)])
         }
         SettingsRow::Option(OptionId::HistoryKeep) => app

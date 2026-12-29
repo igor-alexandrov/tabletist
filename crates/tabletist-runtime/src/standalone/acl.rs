@@ -120,6 +120,13 @@ pub mod macos {
         AuditFile(u32),
     }
 
+    /// Whether an entry of `acl` lets anyone change what has the list,
+    /// remove it or give it away.
+    pub fn changeable(acl: &[Entry]) -> bool {
+        acl.iter()
+            .any(|entry| entry.allow && !entry.only_inherit && entry.rights & !HARMLESS != 0)
+    }
+
     /// What is wrong with `object` as a `role`, where `root` stands for
     /// root (0 but in tests).
     pub fn problem(object: &Object<'_>, role: Role, root: u32) -> Option<Problem> {
@@ -146,17 +153,14 @@ pub mod macos {
         if role == Role::Secret && object.mode & 0o007 != 0 {
             return Some(Problem::Readable);
         }
-        let allows = object.acl.iter().filter(|entry| entry.allow);
         match role {
             // Nobody is let in beside the mode bits, now or by what is
             // made there.
             Role::Secret | Role::AuditFolder(_) | Role::AuditFile(_) => {
-                allows.map(|_| Problem::Readable).next()
+                let lets_in = object.acl.iter().any(|entry| entry.allow);
+                lets_in.then_some(Problem::Readable)
             }
-            Role::SystemFolder | Role::Held => allows
-                .filter(|entry| !entry.only_inherit)
-                .any(|entry| entry.rights & !HARMLESS != 0)
-                .then_some(Problem::Writable),
+            Role::SystemFolder | Role::Held => changeable(object.acl).then_some(Problem::Writable),
         }
     }
 }

@@ -34,15 +34,24 @@ fn files(kept: &Kept) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>
 }
 
 async fn start(kept: &Kept) -> Service {
+    started(kept, false).await.unwrap()
+}
+
+async fn started(kept: &Kept, at_login: bool) -> Result<Service, Ended> {
     let setup = Setup {
         endpoint: kept.dirs.agents_dir(),
         dirs: kept.dirs.clone(),
         keyring: kept.keyring.clone(),
     };
-    match Service::start(setup).await {
-        Ok((service, _)) => service,
-        Err(ended) => panic!("{ended:?}"),
-    }
+    let started = Service::start(setup, at_login).await;
+    started.map(|(service, _)| service)
+}
+
+/// What the service answers to `ask`, and whether it stops for it.
+async fn asks(service: &mut Service, ask: Ask) -> (Told, bool) {
+    let (answer, told) = tokio::sync::oneshot::channel();
+    let stops = service.answer(Question { ask, answer }).await;
+    (told.await.unwrap(), stops)
 }
 
 /// Paused, with everything back that would let it serve, or with something
@@ -255,7 +264,7 @@ fn a_start_that_ends_before_its_look_keeps_the_folder_until_the_look_ends() {
                 dirs: kept.dirs.clone(),
                 keyring: kept.keyring.clone(),
             };
-            let ended = run(setup, stop, |_| panic!("it is not ready")).await;
+            let ended = run(setup, false, stop, |_| panic!("it is not ready")).await;
             let expected = match interrupted {
                 true => Ended::Interrupted,
                 false => Ended::Refused(Why::ApprovalsUnverified, None),
@@ -285,5 +294,138 @@ fn a_stop_that_was_meant_for_another_run_stops_nothing() {
             assert_eq!(matches!(told, Told::Stopping { .. }), stops, "{told:?}");
             assert_eq!(service.serving.is_ok(), !stops);
         }
+    });
+}
+
+/// A call that comes while the question is answered waits for its check, and
+/// is refused by the very turn that stops: none is let on in between.
+#[test]
+fn a_call_that_comes_with_a_guarded_stop_is_refused_by_it() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        let gateway = service.gateway.clone();
+        let call = tokio::spawn(async move { tabletist_access::Gateway::admit(&gateway).await });
+        service.keeper.wanted().await;
+        let instance = service.instance.clone();
+        let (told, stops) = asks(&mut service, Ask::StopIfIdle { instance }).await;
+        assert!(stops && matches!(told, Told::Stopping { .. }), "{told:?}");
+        assert!(!call.await.unwrap());
+        // Asked again, or the other way, it is stopping.
+        for ask in [
+            Ask::StopIfIdle {
+                instance: service.instance.clone(),
+            },
+            Ask::Stop {
+                instance: service.instance.clone(),
+            },
+        ] {
+            let (told, _) = asks(&mut service, ask).await;
+            let code = Code::Stopping;
+            assert_eq!(told, Told::Refused { code });
+        }
+    });
+}
+
+/// What was taken away and is kept nowhere but here would be given back by a
+/// new service. And a run that was not meant changes nothing.
+#[test]
+fn a_guarded_stop_keeps_a_withdrawal_that_is_saved_nowhere() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        let instance = "another".to_owned();
+        let (told, stops) = asks(&mut service, Ask::StopIfIdle { instance }).await;
+        let code = Code::OtherInstance;
+        assert_eq!((told, stops), (Told::Refused { code }, false));
+        service.unsaved = true;
+        let instance = service.instance.clone();
+        let (told, stops) = asks(&mut service, Ask::StopIfIdle { instance }).await;
+        let busy = Busy {
+            calls: 0,
+            pending: 0,
+            executing: 0,
+            withdrawal_unsaved: true,
+        };
+        assert_eq!((told, stops), (Told::Busy(busy), false));
+        assert!(service.serving.is_ok() && !service.stopping);
+    });
+}
+
+/// At login a keyring that is locked is waited for: the folder is held, and
+/// programs have nothing to connect to until a look verifies.
+#[test]
+fn a_start_at_login_waits_for_the_keyring_and_nothing_else() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    let programs = kept.dirs.agents_dir().join("mcp.key");
+    runtime.block_on(async {
+        kept.ring.locked.store(true, Ordering::SeqCst);
+        // With somebody there to read why, it ends.
+        let ended = started(&kept, false).await.err().unwrap();
+        assert!(matches!(ended, Ended::Refused(..)), "{ended:?}");
+        let mut service = started(&kept, true).await.unwrap();
+        let now = status(&mut service).await;
+        assert_eq!(
+            (now.state, now.why),
+            (State::Paused, Some(Why::ApprovalsUnverified))
+        );
+        service.check().await;
+        assert!(!programs.exists());
+        kept.ring.locked.store(false, Ordering::SeqCst);
+        service.check().await;
+        assert_eq!(status(&mut service).await.state, State::Serving);
+        assert!(programs.exists());
+        drop(service);
+        // Nothing to wait for: the files say it.
+        kept.settings(OFF);
+        kept.ring.locked.store(true, Ordering::SeqCst);
+        let ended = started(&kept, true).await.err().unwrap();
+        assert_eq!(ended, Ended::Refused(Why::AccessOff, None));
+    });
+}
+
+/// A program's call from its arrival to its answer, each step seen before the
+/// next: it holds a guarded stop up from before it is let on, it is answered
+/// whole, and only then does the service stop.
+#[test]
+fn a_guarded_stop_waits_for_a_call_that_came_before_it() {
+    let runtime = runtime();
+    let kept = Kept::new(runtime.handle());
+    runtime.block_on(async {
+        let mut service = start(&kept).await;
+        let dir = kept.dirs.agents_dir();
+        let ask = Ask::StopIfIdle {
+            instance: service.instance.clone(),
+        };
+        let call = {
+            let dir = dir.clone();
+            tokio::spawn(async move { crate::cli::ask_at(&dir, &Request::Connections).await })
+        };
+        // It came, and waits for its check, which only this turn makes.
+        service.keeper.wanted().await;
+        let (told, stops) = asks(&mut service, ask.clone()).await;
+        let busy = Busy {
+            calls: 1,
+            pending: 0,
+            executing: 0,
+            withdrawal_unsaved: false,
+        };
+        assert_eq!((told, stops), (Told::Busy(busy), false));
+        assert!(!call.is_finished());
+        service.check().await;
+        match call.await.unwrap() {
+            Outcome::Answered(told) => {
+                assert!(!matches!(*told, Response::Refused { .. }), "{told:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let (told, stops) = asks(&mut service, ask).await;
+        assert!(stops && matches!(told, Told::Stopping { .. }), "{told:?}");
+        // Whoever comes after finds nothing to connect to.
+        let late = crate::cli::ask_at(&dir, &Request::Connections).await;
+        assert!(matches!(late, Outcome::Failed(_)), "{late:?}");
     });
 }

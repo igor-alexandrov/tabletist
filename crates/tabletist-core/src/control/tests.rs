@@ -91,7 +91,7 @@ async fn a_question_with_the_key_is_answered() {
 }
 
 #[tokio::test]
-async fn nothing_but_the_three_questions_is_taken() {
+async fn nothing_but_the_four_questions_is_taken() {
     let service = play();
     let refused = |code: &str| serde_json::json!({ "told": "refused", "code": code });
     // What a desktop's link will say, a program's request, and a question
@@ -106,6 +106,8 @@ async fn nothing_but_the_three_questions_is_taken() {
         r#"{"proof":"PROOF","ask":{"op":"stop","instance":"one"},"force":true}"#,
         // Which run it is to end is said, or it ends none.
         r#"{"proof":"PROOF","ask":{"op":"stop"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"stop_if_idle"}}"#,
+        r#"{"proof":"PROOF","ask":{"op":"stop_if_idle","instance":"one","force":true}}"#,
         r#"{"proof":"PROOF"}"#,
         r#"{"proof":"PROOF","ask":"status"}"#,
     ] {
@@ -261,4 +263,56 @@ async fn files_left_behind_answer_nothing_and_stay() {
     assert!(!at.join(NAMES.key).exists());
     assert!(!at.join(NAMES.socket).exists());
     assert!(!at.join(NAMES.pipe).exists());
+}
+
+/// What a program from before the guarded question reads and writes, as it
+/// was then: it understands a stop's answer, and cannot read the question.
+#[test]
+fn a_program_from_before_the_guarded_question_is_understood_and_understands() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "told", rename_all = "snake_case")]
+    enum OldTold {
+        Stopping {
+            instance: String,
+            sessions: u32,
+            discarded: u32,
+            executing: u32,
+        },
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+    enum OldAsk {
+        Stop {
+            #[allow(dead_code)]
+            instance: String,
+        },
+    }
+    let now = Told::Stopping {
+        instance: "one".into(),
+        sessions: 1,
+        discarded: 2,
+        executing: 3,
+        desktops: 4,
+    };
+    let old: OldTold = serde_json::from_str(&serde_json::to_string(&now).unwrap()).unwrap();
+    let expected = OldTold::Stopping {
+        instance: "one".into(),
+        sessions: 1,
+        discarded: 2,
+        executing: 3,
+    };
+    assert_eq!(old, expected);
+    let told = r#"{"told":"stopping","instance":"one","sessions":1,"discarded":0,"executing":0}"#;
+    let told: Told = serde_json::from_str(told).unwrap();
+    assert!(
+        matches!(told, Told::Stopping { desktops: 0, .. }),
+        "{told:?}"
+    );
+    let instance = "one".to_owned();
+    let stop = serde_json::to_string(&Ask::Stop {
+        instance: instance.clone(),
+    });
+    assert!(serde_json::from_str::<OldAsk>(&stop.unwrap()).is_ok());
+    let guarded = serde_json::to_string(&Ask::StopIfIdle { instance });
+    assert!(serde_json::from_str::<OldAsk>(&guarded.unwrap()).is_err());
 }

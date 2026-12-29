@@ -102,10 +102,29 @@ fn parse_with(program: clap::Command, arguments: &[std::ffi::OsString]) -> Cli {
     std::process::exit(i32::from(crate::cli::exit::USAGE));
 }
 
+/// Whether `sub` would look at, or change, the person's own service, login
+/// or keyring: a demo's profile is a throwaway, and has none of them.
+fn not_in_a_demo(sub: &Sub) -> bool {
+    matches!(
+        sub,
+        Sub::Serve { .. } | Sub::Service { .. } | Sub::Doctor { .. }
+    )
+}
+
 /// Runs a command of `tabletist`'s own, before the logger, the settings
 /// and the window: none of them is needed, and stdout is the answer's.
-fn command(sub: Sub) -> std::process::ExitCode {
+fn command(sub: Sub, demo: bool) -> std::process::ExitCode {
     use tabletist_cli::dispatch::{Built, build};
+    if demo && not_in_a_demo(&sub) {
+        return crate::cli::failed(
+            tabletist_cli::dispatch::format_of(&sub),
+            &crate::cli::Failed::new(
+                "invalid_arguments",
+                "A demo has no background service and no programs to look at: run this without \
+                 --demo.",
+            ),
+        );
+    }
     let sub = match build(sub) {
         Built::Ask(invocation) => return crate::cli::main(invocation),
         Built::Done(code) => return code,
@@ -125,6 +144,12 @@ fn command(sub: Sub) -> std::process::ExitCode {
             let mut places = crate::cli::doctor::Places::discover();
             if let Some(endpoint) = endpoint {
                 places.endpoint = endpoint;
+                // Of a test's own: the person's keyring and the system's
+                // record of start at login are not looked at.
+                #[cfg(any(unix, windows))]
+                {
+                    places.own = None;
+                }
             }
             crate::cli::doctor::main(format, places)
         }
@@ -134,14 +159,18 @@ fn command(sub: Sub) -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         #[cfg(any(unix, windows))]
-        sub @ (Sub::Serve { .. } | Sub::Service { .. }) => crate::service::main(sub, || {
-            let dirs = AppDirs::discover();
-            crate::service::Setup {
-                endpoint: dirs.agents_dir(),
-                dirs,
-                keyring: crate::secrets::Keyring::native(),
-            }
-        }),
+        sub @ (Sub::Serve { .. } | Sub::Service { .. }) => crate::service::main(
+            sub,
+            || {
+                let dirs = AppDirs::discover();
+                crate::service::Setup {
+                    endpoint: dirs.agents_dir(),
+                    dirs,
+                    keyring: crate::secrets::Keyring::native(),
+                }
+            },
+            crate::startup::login::Login::native,
+        ),
         // `build` asks every other command.
         other => crate::cli::failed(
             tabletist_cli::dispatch::format_of(&other),
@@ -274,7 +303,7 @@ pub fn run() -> std::process::ExitCode {
     // nothing but the protocol to stdout and shows no dialog, and a
     // command writes nothing but its answer.
     let cli = match cli.command {
-        Some(sub) => return command(sub),
+        Some(sub) => return command(sub, cli.demo),
         None => cli,
     };
     #[cfg(any(unix, windows))]
@@ -341,7 +370,7 @@ pub fn run_in_console() -> std::process::ExitCode {
     }
     let cli = parse(&arguments);
     match cli.command {
-        Some(sub) => command(sub),
+        Some(sub) => command(sub, cli.demo),
         None => open_the_window(arguments.get(1..).unwrap_or_default()),
     }
 }
@@ -499,6 +528,8 @@ fn main_beside(
             // Not for a demo: its profile and its keyring are throwaway.
             if !demo {
                 app.serve_agents();
+                #[cfg(any(unix, windows))]
+                app.starts_at_login(crate::startup::login::Login::native);
             }
             if demo {
                 demo_setup(&mut app);
@@ -871,6 +902,34 @@ fn without_agents_words(
 
 #[cfg(test)]
 mod tests {
+    /// Both programs ask this before anything of the person's is made or
+    /// read. Nothing is run here.
+    #[test]
+    fn a_demo_has_no_service_no_login_and_no_doctor() {
+        use clap::Parser;
+        let refused = |words: &str| {
+            let cli = super::Cli::try_parse_from(words.split(' ')).unwrap();
+            assert!(cli.demo);
+            super::not_in_a_demo(&cli.command.unwrap())
+        };
+        for word in [
+            "start",
+            "status",
+            "stop",
+            "restart",
+            "install",
+            "enable",
+            "disable",
+            "uninstall",
+        ] {
+            assert!(refused(&format!("tabletist --demo service {word}")));
+        }
+        assert!(refused("tabletist --demo serve"));
+        assert!(refused("tabletist --demo serve --at-login"));
+        assert!(refused("tabletist --demo doctor"));
+        assert!(!refused("tabletist --demo completions zsh"));
+    }
+
     /// The desktop's help as JSON is what it was before the command line
     /// moved into `tabletist-cli` (captured from `tabletist help --json`
     /// and `tabletist help <command> --json` of 71606dba), but for the

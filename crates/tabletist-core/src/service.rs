@@ -26,17 +26,20 @@ mod commands;
 mod desktops;
 mod launch;
 mod policy;
+pub mod readiness;
 mod run;
 
 pub use commands::{main, start, stop};
+pub use launch::{Left, Restarted, restart};
 pub use run::Setup;
 
 /// What came of asking for a service to start or to stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     Done,
-    /// Why not, in the words the command says it in.
-    Not(String),
+    /// Why not, in the words the command says it in, and what the service
+    /// that was to start found of the approvals where that is why.
+    Not(String, Option<readiness::Readiness>),
 }
 
 /// Who owns the agents' directory, and serves programs or would.
@@ -113,7 +116,14 @@ const STARTING: Duration = ownership::LOCK_GRACE;
 /// Who owns `dir`. Makes and removes nothing there, opens no database, and
 /// asks nothing but the two endpoints in it.
 pub async fn find(dir: &Path) -> std::io::Result<Found> {
-    let deadline = tokio::time::Instant::now() + STARTING;
+    find_within(dir, STARTING).await
+}
+
+/// The same, asking an owner that says nothing again for as long as `grace`.
+/// With none it is asked once, and is `Inaccessible` though it lets the
+/// directory go right after.
+async fn find_within(dir: &Path, grace: Duration) -> std::io::Result<Found> {
+    let deadline = tokio::time::Instant::now() + grace;
     loop {
         if let Some(service) = background(dir).await {
             return Ok(service);
@@ -153,7 +163,7 @@ async fn background(dir: &Path) -> Option<Found> {
         }
         // It says it stops, or broke off: asked again while the lock is
         // held.
-        Ok(Told::Stopping { .. } | Told::Shown | Told::Refused { .. })
+        Ok(Told::Stopping { .. } | Told::Busy(_) | Told::Shown | Told::Refused { .. })
         | Err(Untold::NotRunning | Untold::NotProven | Untold::NoAnswer) => None,
     }
 }

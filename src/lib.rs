@@ -31,4 +31,4 @@ pub use tabletist_core::{
     vim, zones,
 };
 #[cfg(any(unix, windows))]
-pub use tabletist_core::{control, link, service};
+pub use tabletist_core::{control, link, service, startup};

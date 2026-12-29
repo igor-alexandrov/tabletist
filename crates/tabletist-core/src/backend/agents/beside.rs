@@ -27,8 +27,13 @@ use crate::approvals::lowering::Lowering;
 use crate::control::{self, Ask, Code, Told, Untold};
 use crate::link::carried::{CardLine, FilterLine, ReviewLine, SessionLine};
 use crate::link::{self, Change, Inherited, MAX_TO_DESKTOP, MAX_TO_SERVICE, ToDesktop, ToService};
+use crate::paths::AppDirs;
 use crate::proposals::review::{Card, Review};
-use crate::service::Asked;
+use crate::secrets::Keyring;
+use crate::service::readiness::{self, Readiness};
+use crate::service::{Asked, Restarted};
+use crate::startup;
+use crate::startup::login::{Login, Seen, Undone, inspected};
 use crate::supervision::{State, Status, Supervision};
 
 /// What the window asks about the background service.
@@ -42,6 +47,10 @@ pub enum ServiceCommand {
         dir: PathBuf,
         instance: Option<String>,
     },
+    /// Have the run `instance`, which the window shows, end where nothing is
+    /// under way in it, and start another in its place. This window is
+    /// attached to neither afterwards.
+    Restart { dir: PathBuf, instance: String },
     /// Have it open a window that is attached to it.
     Open { dir: PathBuf },
     /// This window serves programs from now on. The app starts it.
@@ -52,6 +61,24 @@ pub enum ServiceCommand {
     Lower(Vec<Lowering>),
     /// The window's first frame is painted.
     Shown,
+    /// Look whether a service could verify what was approved, whoever serves
+    /// now and with nothing changed. With `asks` the person pressed for the
+    /// system to ask them for the keyring first. Answered with
+    /// [`AgentsEvent::Readiness`], which carries `asked`.
+    Check {
+        dirs: AppDirs,
+        asks: bool,
+        asked: u64,
+    },
+    /// Read whether the system starts the service at login, or have it
+    /// changed first, on what the person was shown and nothing else.
+    /// Answered with [`AgentsEvent::Login`], which carries `asked`.
+    Login {
+        dirs: AppDirs,
+        login: fn(&AppDirs) -> Login,
+        change: Option<(startup::Command, Seen)>,
+        asked: u64,
+    },
 }
 
 /// Where a window finds itself as it starts.
@@ -69,6 +96,9 @@ pub enum Beginning {
 /// How often a service this window has no link to is asked how it is.
 const ASKED_EVERY: Duration = Duration::from_secs(3);
 
+/// How often a window whose service is gone looks for one that came back.
+const LOOKED_EVERY: Duration = Duration::from_secs(5);
+
 /// Who serves programs, as the worker knows it.
 #[derive(Default)]
 enum Role {
@@ -76,11 +106,51 @@ enum Role {
     Embedded,
     Attached(mpsc::UnboundedSender<ToService>),
     Beside(tokio::task::AbortHandle),
-    Gone,
+    /// There is none. What looks for one that comes back, but not while one
+    /// is being started.
+    Gone(Option<tokio::task::AbortHandle>),
+}
+
+/// The role the window has, and which one it is: what was begun in an
+/// earlier role says and changes nothing in a later one.
+#[derive(Default)]
+struct Held {
+    role: Role,
+    turn: u64,
+    /// The service is being restarted: a link that ends then has said
+    /// nothing of whether there is a service.
+    restarting: bool,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Beside(Arc<Mutex<Role>>, Arc<Mutex<Carried>>);
+pub(super) struct Beside(Arc<Mutex<Held>>, Arc<Mutex<Carried>>);
+
+/// What tells of the link of the role `turn`, for as long as that is the
+/// window's.
+#[derive(Clone)]
+struct OfLink<T> {
+    role: Beside,
+    turn: u64,
+    outbox: T,
+}
+
+impl<T: Tell> Tell for OfLink<T> {
+    fn tell(&self, event: AgentsEvent) {
+        match event {
+            // What the service is and has. An answer to something asked over
+            // the link is told whenever it comes.
+            AgentsEvent::Service(_)
+            | AgentsEvent::Snapshot { .. }
+            | AgentsEvent::Sessions(_)
+            | AgentsEvent::Proposals(_)
+            | AgentsEvent::LinkOver
+            | AgentsEvent::ServiceSaid(_) => {
+                self.role.tell(self.turn, event, &self.outbox);
+            }
+            event => self.outbox.tell(event),
+        }
+    }
+}
 
 /// What the link carried, for as long as it lasts.
 #[derive(Default)]
@@ -128,7 +198,7 @@ fn unserved(asked: u64, runs: bool) -> AgentsEvent {
 impl Beside {
     /// Whether this window serves programs itself, where they are served.
     pub fn embedded(&self) -> bool {
-        matches!(*lock(&self.0), Role::Embedded)
+        matches!(lock(&self.0).role, Role::Embedded)
     }
 
     /// Asks the service to check a call for a replay, or to run it.
@@ -144,18 +214,51 @@ impl Beside {
         }
     }
 
-    fn set(&self, role: Role) {
-        let before = std::mem::replace(&mut *lock(&self.0), role);
-        if let Role::Beside(asking) = before {
+    /// Takes the role that `make` gives for its turn, unless the window has
+    /// taken another since the turn `from`, and tells `event` with it.
+    /// Whether it did.
+    fn take(
+        &self,
+        from: Option<u64>,
+        event: Option<AgentsEvent>,
+        outbox: &impl Tell,
+        make: impl FnOnce(u64) -> Role,
+    ) -> bool {
+        let mut held = lock(&self.0);
+        if from.is_some_and(|from| from != held.turn) {
+            return false;
+        }
+        held.turn += 1;
+        let role = make(held.turn);
+        if let Role::Beside(asking) | Role::Gone(Some(asking)) =
+            std::mem::replace(&mut held.role, role)
+        {
             asking.abort();
         }
+        // Told while it is held, so that no two are told out of their order.
+        if let Some(event) = event {
+            outbox.tell(event);
+        }
+        true
+    }
+
+    /// Tells `event` where the window still has the role of `turn`.
+    fn tell(&self, turn: u64, event: AgentsEvent, outbox: &impl Tell) {
+        let held = lock(&self.0);
+        if held.turn == turn {
+            outbox.tell(event);
+        }
+    }
+
+    fn turn(&self) -> u64 {
+        lock(&self.0).turn
     }
 
     /// Whether `frame` is on its way.
     fn say(&self, frame: ToService) -> bool {
-        match &*lock(&self.0) {
+        match &lock(&self.0).role {
             Role::Attached(says) => says.send(frame).is_ok(),
-            Role::Embedded | Role::Beside(_) | Role::Gone => false,
+            Role::Embedded | Role::Beside(_) | Role::Gone(_) => false,
         }
     }
 
@@ -203,10 +306,10 @@ impl Beside {
                 let stream = std::io::Result::Ok(stream);
                 match stream {
                     Ok(stream) => self.attach(stream, dir, outbox),
-                    Err(_) => self.watch(dir, outbox),
+                    Err(_) => self.watch(None, dir, outbox),
                 }
             }
-            Beginning::Beside(dir) => self.watch(dir, outbox),
+            Beginning::Beside(dir) => self.watch(None, dir, outbox),
         }
     }
 
@@ -217,8 +320,17 @@ impl Beside {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let (says, said) = mpsc::unbounded_channel();
-        self.set(Role::Attached(says));
-        let (role, outbox) = (self.clone(), outbox.clone());
+        let mut turn = 0;
+        self.take(None, None, outbox, |now| {
+            turn = now;
+            Role::Attached(says)
+        });
+        let role = self.clone();
+        let outbox = OfLink {
+            role: self.clone(),
+            turn,
+            outbox: outbox.clone(),
+        };
         tokio::spawn(async move {
             let last = attached(stream, said, &role.1, &outbox).await;
             // What was shown was the service's, and is known no more.
@@ -234,62 +346,155 @@ impl Beside {
                 outbox.tell(AgentsEvent::ProposalAnswered { id, answer });
             }
             outbox.tell(AgentsEvent::LinkOver);
+            if role.restarts(turn) {
+                return;
+            }
             if last != Some(State::Stopping) && is_there(&dir).await {
                 outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::LinkLost));
-                role.watch(dir, &outbox);
+                role.watch(Some(turn), dir, &outbox.outbox);
             } else {
-                role.gone(&outbox);
+                role.gone(Some(turn), dir, &outbox.outbox);
             }
         });
     }
 
-    fn gone(&self, outbox: &impl Tell) {
-        *lock(&self.0) = Role::Gone;
-        outbox.tell(AgentsEvent::Service(Supervision::Gone));
+    /// Whether the link of `turn` ended with a restart under way, which says
+    /// what there is instead: until then the window has no service.
+    fn restarts(&self, turn: u64) -> bool {
+        let mut held = lock(&self.0);
+        let restarts = held.restarting && held.turn == turn;
+        if restarts {
+            held.role = Role::Gone(None);
+        }
+        restarts
     }
 
-    /// Asks the service in `dir` how it is from now on, until it is gone.
-    /// Asking changes nothing there.
-    fn watch(&self, dir: PathBuf, outbox: &impl Tell) {
-        let (role, outbox) = (self.clone(), outbox.clone());
-        // Held until the role is set: it ends the role by itself.
-        let mut set = lock(&self.0);
-        let asking = tokio::spawn(async move {
-            let mut last = None;
-            let mut missed = 0;
-            loop {
-                match control::ask(&dir, Ask::Status {}).await {
-                    Ok(Told::Status(status)) => {
-                        missed = 0;
-                        let now = Some(Box::new(status));
-                        if last.as_ref() != Some(&now) {
-                            outbox.tell(AgentsEvent::Service(Supervision::Beside(now.clone())));
-                            last = Some(now);
-                        }
-                    }
-                    Err(Untold::NotRunning) => {
-                        missed += 1;
-                        if missed > 1 {
-                            role.gone(&outbox);
-                            return;
-                        }
-                    }
-                    Ok(_) | Err(_) => {
-                        missed = 0;
-                        if last != Some(None) {
-                            outbox.tell(AgentsEvent::Service(Supervision::Beside(None)));
-                            last = Some(None);
-                        }
+    /// Serves programs from here on.
+    fn embeds(&self, from: Option<u64>, outbox: &impl Tell) {
+        let event = AgentsEvent::Service(Supervision::Embedded);
+        self.take(from, Some(event), outbox, |_| Role::Embedded);
+    }
+
+    /// There is no service in `dir`, unless the window has another role than
+    /// that of `from`. One that comes back is found, by whoever started it.
+    fn gone(&self, from: Option<u64>, dir: PathBuf, outbox: &impl Tell) {
+        let (role, later) = (self.clone(), outbox.clone());
+        let event = AgentsEvent::Service(Supervision::Gone);
+        self.take(from, Some(event), outbox, |turn| {
+            let looking = tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(LOOKED_EVERY).await;
+                    let found = control::ask(&dir, Ask::Status {}).await;
+                    if matches!(found, Ok(Told::Status(now)) if now.state != State::Stopping) {
+                        role.watch(Some(turn), dir, &later);
+                        return;
                     }
                 }
-                tokio::time::sleep(match missed {
-                    0 => ASKED_EVERY,
-                    _ => Duration::from_millis(300),
-                })
-                .await;
+            });
+            Role::Gone(Some(looking.abort_handle()))
+        });
+    }
+
+    /// Asks the service in `dir` how it is from now on, until it is gone,
+    /// unless the window has another role than that of `from`. Asking changes
+    /// nothing there.
+    fn watch(&self, from: Option<u64>, dir: PathBuf, outbox: &impl Tell) {
+        let (role, later) = (self.clone(), outbox.clone());
+        self.take(from, None, outbox, |turn| {
+            let asking = tokio::spawn(async move {
+                let tell = |now| {
+                    let event = AgentsEvent::Service(Supervision::Beside(now));
+                    role.tell(turn, event, &later);
+                };
+                let mut last = None;
+                let mut missed = 0;
+                loop {
+                    match control::ask(&dir, Ask::Status {}).await {
+                        Ok(Told::Status(status)) => {
+                            missed = 0;
+                            let now = Some(Box::new(status));
+                            if last.as_ref() != Some(&now) {
+                                tell(now.clone());
+                                last = Some(now);
+                            }
+                        }
+                        Err(Untold::NotRunning) => {
+                            missed += 1;
+                            if missed > 1 {
+                                role.gone(Some(turn), dir, &later);
+                                return;
+                            }
+                        }
+                        Ok(_) | Err(_) => {
+                            missed = 0;
+                            if last != Some(None) {
+                                tell(None);
+                                last = Some(None);
+                            }
+                        }
+                    }
+                    tokio::time::sleep(match missed {
+                        0 => ASKED_EVERY,
+                        _ => Duration::from_millis(300),
+                    })
+                    .await;
+                }
+            });
+            Role::Beside(asking.abort_handle())
+        });
+    }
+
+    /// Has the run `instance` in `dir` restarted, and says what came of it.
+    /// Its guard is the service's own: nothing is stopped for this in any
+    /// other way.
+    fn restart(&self, dir: PathBuf, instance: String, outbox: &impl Tell) {
+        let turn = {
+            let mut held = lock(&self.0);
+            match held.role {
+                // The answer to the first is one to both.
+                _ if held.restarting => return,
+                // It went as this was pressed.
+                Role::Embedded | Role::Gone(_) => {
+                    let came = Box::new(Restarted::NotRunning);
+                    outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::Restarted(came)));
+                    return;
+                }
+                // Its link says what it still has to.
+                Role::Attached(_) => {}
+                // What it says while it ends is no news.
+                Role::Beside(ref asking) => {
+                    asking.abort();
+                    held.role = Role::Gone(None);
+                    held.turn += 1;
+                }
+            }
+            held.restarting = true;
+            held.turn
+        };
+        let (role, outbox) = (self.clone(), outbox.clone());
+        tokio::spawn(async move {
+            let came = crate::service::restart(&dir, Some(&instance)).await;
+            // Whether it stopped first is not known.
+            let came = came.unwrap_or(Restarted::NotAnswered);
+            lock(&role.0).restarting = false;
+            let anew = matches!(came, Restarted::Anew { .. });
+            if let Restarted::NotStarted {
+                message, readiness, ..
+            } = came
+            {
+                not_started(message, readiness, &outbox);
+                role.gone(Some(turn), dir, &outbox);
+                return;
+            }
+            outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::Restarted(Box::new(
+                came,
+            ))));
+            // A link that lasts is of the service that was left running.
+            let linked = matches!(lock(&role.0).role, Role::Attached(_));
+            if anew || !linked {
+                role.watch(Some(turn), dir, &outbox);
             }
         });
-        *set = Role::Beside(asking.abort_handle());
     }
 
     /// Does what `command` asks where that is not the window's own server's:
@@ -299,10 +504,10 @@ impl Beside {
             self.asked(command, outbox);
             return None;
         }
-        let attached = match &*lock(&self.0) {
+        let attached = match &lock(&self.0).role {
             Role::Embedded => return Some(command),
             Role::Attached(_) => true,
-            Role::Beside(_) | Role::Gone => false,
+            Role::Beside(_) | Role::Gone(_) => false,
         };
         match command {
             // The service reads the files and the record for itself.
@@ -379,10 +584,7 @@ impl Beside {
     fn asked(&self, command: ServiceCommand, outbox: &impl Tell) {
         let (role, outbox) = (self.clone(), outbox.clone());
         match command {
-            ServiceCommand::ServeHere => {
-                self.set(Role::Embedded);
-                outbox.tell(AgentsEvent::Service(Supervision::Embedded));
-            }
+            ServiceCommand::ServeHere => self.embeds(None, &outbox),
             // Said to nobody where there is no link.
             ServiceCommand::LookAgain => {
                 self.say(ToService::LookAgain {});
@@ -393,35 +595,50 @@ impl Beside {
             ServiceCommand::Shown => {
                 self.say(ToService::Shown {});
             }
+            // The agents' own, who have the keyring ([`check`]).
+            ServiceCommand::Check { .. } => {}
+            // Whoever serves, and never on the interface's thread.
+            ServiceCommand::Login {
+                dirs,
+                login,
+                change,
+                asked,
+            } => {
+                tokio::spawn(async move {
+                    let result = at_login(dirs, login, change).await;
+                    outbox.tell(AgentsEvent::Login { asked, result });
+                });
+            }
+            ServiceCommand::Restart { dir, instance } => self.restart(dir, instance, &outbox),
             ServiceCommand::Start { dir } => {
-                let embedded = matches!(*lock(&self.0), Role::Embedded);
-                self.set(Role::Gone);
+                let embedded = self.embedded();
+                self.take(None, None, &outbox, |_| Role::Gone(None));
+                let turn = Some(self.turn());
                 tokio::spawn(async move {
                     match crate::service::start(&dir).await {
-                        Asked::Done => role.watch(dir, &outbox),
-                        Asked::Not(why) => {
-                            outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotStarted(why)));
+                        Asked::Done => role.watch(turn, dir, &outbox),
+                        Asked::Not(why, readiness) => {
+                            not_started(why, readiness, &outbox);
                             // As it was: a window that served goes on.
                             match embedded {
-                                true => role.asked(ServiceCommand::ServeHere, &outbox),
-                                false => role.gone(&outbox),
+                                true => role.embeds(turn, &outbox),
+                                false => role.gone(turn, dir, &outbox),
                             }
                         }
                     }
                 });
             }
             ServiceCommand::Stop { dir, instance } => {
-                if matches!(*lock(&self.0), Role::Attached(_)) {
+                if matches!(lock(&self.0).role, Role::Attached(_)) {
                     self.say(ToService::StopService {});
                     return;
                 }
+                let turn = Some(self.turn());
                 tokio::spawn(async move {
                     match crate::service::stop(&dir, instance.as_deref()).await {
-                        Asked::Done => {
-                            role.set(Role::Gone);
-                            outbox.tell(AgentsEvent::Service(Supervision::Gone));
-                        }
-                        Asked::Not(why) => {
+                        // It may have been seen to be gone already.
+                        Asked::Done => role.gone(turn, dir, &outbox),
+                        Asked::Not(why, _) => {
                             outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotStopped(why)));
                         }
                     }
@@ -435,7 +652,9 @@ impl Beside {
                             return;
                         }
                         Ok(Told::Refused { code }) => Some(code),
-                        Ok(Told::Status(_) | Told::Stopping { .. }) | Err(_) => None,
+                        Ok(Told::Status(_) | Told::Stopping { .. } | Told::Busy(_)) | Err(_) => {
+                            None
+                        }
                     };
                     outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotOpened(
                         match code {
@@ -458,12 +677,77 @@ impl Beside {
     }
 }
 
+/// Tells why a service did not start, and what it found where that is why.
+fn not_started(why: String, readiness: Option<Readiness>, outbox: &impl Tell) {
+    if let Some(readiness) = readiness {
+        outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::Unready(readiness)));
+    }
+    outbox.tell(AgentsEvent::ServiceSaid(ServiceSaid::NotStarted(why)));
+}
+
+/// Reads whether the service starts at login, after `change` where there is
+/// one: that is waited for as long as it takes, since one that is given up on
+/// could still come.
+async fn at_login(
+    dirs: AppDirs,
+    login: fn(&AppDirs) -> Login,
+    change: Option<(startup::Command, Seen)>,
+) -> Result<Seen, Undone> {
+    let of = dirs.clone();
+    let read = move || login(&of);
+    let Some((command, shown)) = change else {
+        return Ok(inspected(read).await);
+    };
+    let done = move || login(&dirs).does(command, Some(&shown));
+    match tokio::task::spawn_blocking(done).await {
+        Ok(done) => done.map(|done| done.now),
+        // It ended without a word, maybe part of the way.
+        Err(_) => Err(Undone {
+            code: "startup_incomplete",
+            message: String::new(),
+            why: None,
+            unsuitable: None,
+            now: Box::new(inspected(read).await),
+        }),
+    }
+}
+
+/// Makes the check of a [`ServiceCommand::Check`], and tells what it found.
+/// Neither who serves nor this window's server hears of it.
+pub(super) fn check(
+    (dirs, keyring): (AppDirs, Keyring),
+    asks: bool,
+    asked: u64,
+    outbox: &impl Tell,
+) {
+    let outbox = outbox.clone();
+    tokio::spawn(async move {
+        let (given, checked) = match asks {
+            true => {
+                let found = readiness::authorize(&dirs, &keyring).await;
+                (Some(found.given), found.checked)
+            }
+            false => (None, readiness::check(&dirs, &keyring).await),
+        };
+        outbox.tell(AgentsEvent::Readiness {
+            asked,
+            given,
+            checked,
+        });
+    });
+}
+
 /// Something the person is told about the service, once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceSaid {
+    /// What the service that did not start found of the approvals: said just
+    /// before [`Self::NotStarted`], where that is why.
+    Unready(Readiness),
     /// Why it did not start, in the service's words.
     NotStarted(String),
     NotStopped(String),
+    /// What a restart came to, but where the new one did not start.
+    Restarted(Box<Restarted>),
     /// The window that was asked for is up.
     Opened,
     NotOpened(NoWindow),

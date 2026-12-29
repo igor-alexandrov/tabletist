@@ -161,6 +161,10 @@ secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
 # these features already.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process", "stdio"] }
+# The user's account: its home, which launchd starts an agent with, and its
+# name, by which logind marks one that lingers (`startup`). The version russh
+# already brings in: nothing new is built but its `user` module.
+nix = { version = "0.31", features = ["user"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
@@ -176,13 +180,20 @@ tabletist-appkit = { path = "../tabletist-appkit" }
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
 # Starts the background service with none of this process's handles, which
-# neither std nor tokio can (`service/launch/windows.rs`). The version and
-# feature tabletist-runtime builds. Only the calls named in
-# docs/superpowers/specs/2026-12-25-background-service-design.md were
-# reviewed: others of this crate are not sound.
-winsafe = { version = "0.0.29", features = ["kernel"] }
+# neither std nor tokio can (`service/launch/windows.rs`), and keeps its
+# scheduled task (`startup/windows.rs`). Only the calls named in
+# docs/superpowers/specs/2026-12-25-background-service-design.md and
+# 2026-12-28-native-service-management-design.md were reviewed: others of
+# this crate are not sound.
+winsafe = { version = "0.0.29", features = ["kernel", "taskschd"] }
+# A scheduled task as Windows writes it, read by its meaning
+# (`startup/task.rs`). The version usvg already brings in: nothing new is
+# built.
+roxmltree = "0.21"
 
 [dev-dependencies]
+# The scheduled task's text is tested on every system.
+roxmltree = "0.21"
 # The desktop font tests read Hack even when eframe is outside the build.
 egui = { version = "0.38", features = ["default_fonts"] }
 # A paused clock (`start_paused`) for the backend test that reads the waits

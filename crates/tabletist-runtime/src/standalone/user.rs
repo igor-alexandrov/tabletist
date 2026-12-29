@@ -57,12 +57,29 @@ fn administrators(elevated: bool, elevation_type: i32) -> bool {
     elevated || elevation_type != DEFAULT
 }
 
+/// The elevation type of this process's token, as Windows numbers it.
+#[cfg(windows)]
+fn elevation_type() -> Option<i32> {
+    use windows::Win32::Security::TOKEN_QUERY;
+
+    let token = nt_token::OwnedToken::from_current_process(TOKEN_QUERY);
+    let of = token.and_then(|token| token.elevation_type());
+    of.ok().map(|of| of.0)
+}
+
+/// Whether UAC gave this process an administrator's rights, which the other
+/// programs of its user run without. `None` where Windows does not say.
+#[cfg(windows)]
+pub fn raised() -> Option<bool> {
+    const FULL: i32 = 2;
+    elevation_type().map(|of| of == FULL)
+}
+
 /// The user of this process, and whether it is an administrator's, from its
 /// token.
 #[cfg(windows)]
 pub fn current() -> Result<User, Refused> {
     use win_security_identifier::{GetCurrentSid, StackSid};
-    use windows::Win32::Security::TOKEN_QUERY;
 
     let refused = || {
         Refused::new(
@@ -74,9 +91,7 @@ pub fn current() -> Result<User, Refused> {
     // Each asks the process's own token, which stays the one it started with.
     let user = StackSid::get_current_user_sid().map_err(|_| refused())?;
     let elevated = check_elevation::is_elevated().map_err(|_| refused())?;
-    let elevation_type = nt_token::OwnedToken::from_current_process(TOKEN_QUERY)
-        .and_then(|token| token.elevation_type())
-        .map_err(|_| refused())?;
+    let elevation_type = elevation_type().ok_or_else(refused)?;
     // Read by the same rules as a SID in a file's access control list.
     let bytes = user.as_bytes();
     let (sid, read) = super::sid::Sid::read(bytes).ok_or_else(refused)?;
@@ -85,7 +100,7 @@ pub fn current() -> Result<User, Refused> {
     }
     Ok(User {
         sid,
-        administrator: administrators(elevated, elevation_type.0),
+        administrator: administrators(elevated, elevation_type),
     })
 }
 

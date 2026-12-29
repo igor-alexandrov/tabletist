@@ -122,7 +122,7 @@ jobs:
         timeout-minutes: 30
         run: ${{ runner.os == 'Linux' && 'cargo' || 'mbx' }} test --locked ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }} --workspace --features tabletist-core/service-fixture --test service
       # The quality job's clippy runs on Linux, which compiles none of the
-      # macOS and Windows `unsafe` (`fonts.rs`, `macos/opening.rs`,
+      # macOS and Windows `unsafe` (`fonts.rs`, `login_item.rs`, `macos/opening.rs`,
       # `windows.rs`): this holds their SAFETY notes.
       - name: SAFETY notes in this platform's unsafe code
         if: runner.os == 'Windows' || runner.os == 'macOS'
@@ -316,6 +316,58 @@ jobs:
         shell: powershell
         env:
           TABLETIST_STANDALONE_DISPOSABLE: "1"
+
+  # Whether a system takes the entry that starts the background service at
+  # login, turns it on and off and gives it up again, with its own service
+  # manager. A job of its own on each: the scripts write the runner's login
+  # configuration, and refuse any machine but a disposable one.
+  startup:
+    name: startup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Compiles DuckDB where no cache has it.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          prefix-key: native-v1
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf target/duckdb-sources
+      - name: Build the test
+        shell: bash
+        run: |
+          cargo test --locked ${{ runner.os != 'Windows' && '--config .github/ci-tests.toml' || '' }} -p tabletist-core --test startup_native --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .target.name == "startup_native" and .executable) | .executable' |
+            tr -d '\r' > "$RUNNER_TEMP/startup-native"
+          test -s "$RUNNER_TEMP/startup-native"
+      - if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: packaging/ci/startup-linux.sh "$(cat "$RUNNER_TEMP/startup-native")"
+        env:
+          TABLETIST_STARTUP_DISPOSABLE: "1"
+      - if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: packaging/ci/startup-macos.sh "$(cat "$RUNNER_TEMP/startup-native")"
+        env:
+          TABLETIST_STARTUP_DISPOSABLE: "1"
+      - if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: packaging/ci/startup-windows.ps1 (Get-Content "$env:RUNNER_TEMP\startup-native")
+        shell: powershell
+        env:
+          TABLETIST_STARTUP_DISPOSABLE: "1"
 
   integration-build:
     name: Database and SSH integration

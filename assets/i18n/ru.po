@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-27 23:27-0500\n"
+"POT-Creation-Date: 2026-12-28 10:38-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3372,29 +3372,80 @@ msgstr ""
 "перестанет обслуживать программы."
 
 #: src/app/beside.rs
+msgid "It is paused: see Settings › Agents."
+msgstr "Она приостановлена: см. Настройки › Агенты."
+
+#: src/app/beside.rs
+msgid ""
+"Keychain could not be read. Make sure it is available and unlocked, then "
+"check again"
+msgstr ""
+"Не удалось прочитать Связку ключей. Убедитесь, что она доступна и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"Keychain did not answer in time. Make sure it is unlocked, then check again"
+msgstr ""
+"Связка ключей не ответила вовремя. Убедитесь, что она разблокирована, и "
+"проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"No saved approval of programmatic access was found. Review programmatic "
+"access"
+msgstr ""
+"Сохранённое одобрение программного доступа не найдено. Проверьте программный "
+"доступ"
+
+#: src/app/beside.rs
 msgid "Nothing serves programs now"
 msgstr "Сейчас программы никто не обслуживает"
 
 #: src/app/beside.rs
-msgid ""
-"Nothing serves programs until the keyring answers. Unlock it, or close and "
-"open Tabletist, which can ask you for access to it"
+msgid "Nothing serves programs until Keychain answers. Tabletist keeps trying"
 msgstr ""
-"Программы никто не обслуживает, пока не ответит связка ключей. Разблокируйте "
-"её или закройте и снова откройте Tabletist: он сможет запросить к ней доступ"
+"Программы не обслуживаются, пока не ответит Связка ключей. Tabletist "
+"продолжает попытки"
 
-#: src/app/beside.rs src/ui/agents.rs src/ui/settings/background.rs
-#: src/ui/settings/cli_test.rs
+#: src/app/beside.rs
+msgid ""
+"Nothing serves programs until the keyring answers. Tabletist keeps trying"
+msgstr ""
+"Программы не обслуживаются, пока не ответит связка ключей. Tabletist "
+"продолжает попытки"
+
+#: src/app/beside.rs src/ui/agents.rs src/ui/settings/cli_test.rs
 msgid "Programmatic access is off"
 msgstr "Программный доступ выключен"
+
+#: src/app/beside.rs
+msgid "Programmatic access is on but not approved. Review programmatic access"
+msgstr ""
+"Программный доступ включён, но не одобрен. Проверьте программный доступ"
 
 #: src/app/beside.rs
 msgid "Programs are served while this window is open"
 msgstr "Программы обслуживаются, пока открыто это окно"
 
 #: src/app/beside.rs
+msgid ""
+"Something was taken away and could not be saved. It is off, and is tried "
+"again"
+msgstr ""
+"Часть доступа отозвана, но сохранить это не удалось. Доступ закрыт, попытка "
+"повторится"
+
+#: src/app/beside.rs
 msgid "The background service could not open a window."
 msgstr "Фоновая служба не смогла открыть окно."
+
+#: src/app/beside.rs
+msgid ""
+"The background service did not answer, and may have stopped. No other was "
+"started."
+msgstr ""
+"Фоновая служба не ответила и, возможно, остановилась. Другая не запущена."
 
 #: src/app/beside.rs
 #, rust-format
@@ -3426,15 +3477,121 @@ msgstr ""
 "проверить их."
 
 #: src/app/beside.rs
+msgid ""
+"The background service is stopping, and did not end in time. No other was "
+"started."
+msgstr ""
+"Фоновая служба останавливается и не завершилась вовремя. Другая не запущена."
+
+#: src/app/beside.rs
+msgid ""
+"The background service was not restarted: access that was taken away is not "
+"saved yet, and only the running service knows of it. Unlock the keyring, "
+"then try again."
+msgstr ""
+"Фоновая служба не перезапущена: отзыв доступа ещё не сохранён, и о нём знает "
+"только работающая служба. Разблокируйте связку ключей и попробуйте снова."
+
+#: src/app/beside.rs
+msgid ""
+"The background service was not restarted: it was stopped or replaced "
+"meanwhile. No other was started."
+msgstr ""
+"Фоновая служба не перезапущена: тем временем её остановили или заменили. "
+"Другая не запущена."
+
+#: src/app/beside.rs
+#, rust-format
+msgid ""
+"The background service was not restarted: programs have work in it. Calls: "
+"{calls}. Proposals to answer: {pending}. Writes under way: {executing}."
+msgstr ""
+"Фоновая служба не перезапущена: программы ещё работают с ней. Вызовов: "
+"{calls}. Предложений без ответа: {pending}. Выполняется записей: {executing}."
+
+#: src/app/beside.rs
+msgid ""
+"The background service was not restarted: something changed while it was "
+"being checked. Try again."
+msgstr ""
+"Фоновая служба не перезапущена: во время проверки что-то изменилось. "
+"Попробуйте снова."
+
+#: src/app/beside.rs
+#, rust-format
+msgid ""
+"The background service was not restarted: version {version} cannot say "
+"whether it is idle. Stop it and start it instead. A stop discards proposals "
+"nobody approved."
+msgstr ""
+"Фоновая служба не перезапущена: версия {version} не может сообщить, свободна "
+"ли она. Остановите её и запустите. При остановке предложения, которые никто "
+"не одобрил, отбрасываются."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not restarted: {why}. It was left running."
+msgstr "Фоновая служба не перезапущена: {why}. Она продолжает работать."
+
+#: src/app/beside.rs
+#, rust-format
+msgid "The background service was not started: {why}. {outcome}."
+msgstr "Фоновая служба не была запущена: {why}. {outcome}."
+
+#: src/app/beside.rs
 #, rust-format
 msgid "The background service was not stopped: {why}"
 msgstr "Фоновая служба не остановлена: {why}"
+
+#: src/app/beside.rs
+msgid "The background service was restarted."
+msgstr "Фоновая служба перезапущена."
 
 #: src/app/beside.rs
 msgid ""
 "The background service was started where there is no display, and cannot "
 "open a window."
 msgstr "Фоновая служба запущена там, где нет экрана, и не может открыть окно."
+
+#: src/app/beside.rs
+msgid ""
+"The keyring could not be read. Make sure it is running and unlocked, then "
+"check again"
+msgstr ""
+"Не удалось прочитать связку ключей. Убедитесь, что она запущена и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid ""
+"The keyring did not answer in time. Make sure it is running and unlocked, "
+"then check again"
+msgstr ""
+"Связка ключей не ответила вовремя. Убедитесь, что она запущена и "
+"разблокирована, и проверьте ещё раз"
+
+#: src/app/beside.rs
+msgid "The service cannot listen, or cannot write the log of calls"
+msgstr "Служба не может принимать подключения или писать журнал вызовов"
+
+#: src/app/beside.rs
+msgid ""
+"The service could not read your approvals from the keyring without "
+"prompting. The keyring may be locked"
+msgstr ""
+"Служба не смогла прочитать ваши одобрения из связки ключей без запроса. "
+"Возможно, связка заблокирована"
+
+#: src/app/beside.rs
+msgid ""
+"The service needs permission to read your approvals from Keychain without "
+"prompting. Keychain may also be locked"
+msgstr ""
+"Службе нужно разрешение читать ваши одобрения из Связки ключей без запроса. "
+"Возможно также, что Связка ключей заблокирована"
+
+#: src/app/beside.rs
+msgid "The settings or the connections could not be read"
+msgstr "Не удалось прочитать настройки или подключения"
 
 #: src/app/beside.rs
 #, rust-format
@@ -3452,6 +3609,13 @@ msgstr ""
 "нажмите «Обслуживать из этого окна»"
 
 #: src/app/beside.rs
+msgid ""
+"This window is not attached to it. Open an attached window to follow it."
+msgstr ""
+"Это окно к ней не подключено. Чтобы следить за ней, откройте подключённое "
+"окно."
+
+#: src/app/beside.rs
 msgid "This window is starting to serve programs"
 msgstr "Это окно начинает обслуживать программы"
 
@@ -3464,8 +3628,29 @@ msgstr ""
 "подключённое окно, чтобы следить за ней."
 
 #: src/app/beside.rs
+msgid ""
+"What programs may do could not be verified against the keyring. Unlock it, "
+"and review programmatic access"
+msgstr ""
+"Не удалось сверить права программ со связкой ключей. Разблокируйте её и "
+"проверьте программный доступ"
+
+#: src/app/beside.rs
 msgid "What you approved is being checked before programs are served"
 msgstr "Перед обслуживанием программ проверяется то, что вы одобрили"
+
+#: src/app/beside.rs
+msgid ""
+"Your administrator's policy turns programmatic access off, or could not be "
+"read"
+msgstr ""
+"Политика администратора отключает программный доступ, или её не удалось "
+"прочитать"
+
+#: src/app/beside.rs
+msgid "Your saved approvals could not be verified. Review programmatic access"
+msgstr ""
+"Не удалось подтвердить сохранённые одобрения. Проверьте программный доступ"
 
 #: src/app/commands.rs
 #, rust-format
@@ -3807,6 +3992,11 @@ msgstr "{name} · ревизия {n}"
 msgid "{name} · revision {n} · not offered: the connection is Off for programs"
 msgstr ""
 "{name} · ревизия {n} · не предлагается: для программ подключение выключено"
+
+#: src/app/login.rs
+#, rust-format
+msgid "Start at login: {why}."
+msgstr "Запуск при входе: {why}."
 
 #: src/app/notes.rs
 msgid "Guidance"
@@ -4568,7 +4758,8 @@ msgstr "В журнале нет расследований на этом под
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/keys_confirm.rs
 #: src/ui/picker.rs src/ui/settings/agents.rs src/ui/settings/changed_sheet.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/settings/login.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr "Выкл."
 
@@ -6580,7 +6771,7 @@ msgstr ""
 msgid "Hosts from ~/.ssh/config"
 msgstr "Хосты из ~/.ssh/config"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keychain"
 msgstr "Связка ключей"
 
@@ -6588,7 +6779,7 @@ msgstr "Связка ключей"
 msgid "Keychain for the SSH secret"
 msgstr "Связка ключей для секрета SSH"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/terminal.rs
 msgid "Keyring"
 msgstr "Связка ключей"
 
@@ -13662,6 +13853,11 @@ msgstr[0] "Подключён {n} агент"
 msgstr[1] "Подключено {n} агента"
 msgstr[2] "Подключено {n} агентов"
 
+#: src/ui/settings/agents.rs
+#, rust-format
+msgid "{state}. {detail}"
+msgstr "{state}. {detail}"
+
 #: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
 msgid "API key"
 msgstr "Ключ API"
@@ -13812,8 +14008,64 @@ msgid "test the key to list its models"
 msgstr "проверьте ключ, чтобы получить список его моделей"
 
 #: src/ui/settings/background.rs
+msgid "Access was not given. Nothing changed"
+msgstr "Доступ не предоставлен. Ничего не изменилось"
+
+#: src/ui/settings/background.rs
+msgid "Authorize Keychain access…"
+msgstr "Разрешить доступ к Связке ключей…"
+
+#: src/ui/settings/background.rs
 msgid "Calls under way are ending"
 msgstr "Текущие вызовы завершаются"
+
+#: src/ui/settings/background.rs src/ui/settings/updates.rs
+msgid "Check now"
+msgstr "Проверить сейчас"
+
+#: src/ui/settings/background.rs
+msgid "Check start at login again"
+msgstr "Проверить запуск при входе ещё раз"
+
+#: src/ui/settings/background.rs
+msgid "Check whether the service can read your approvals without prompting"
+msgstr "Проверьте, может ли служба прочитать ваши одобрения без запроса"
+
+#: src/ui/settings/background.rs
+msgid "Checking"
+msgstr "Проверка"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Checking that the service can read your approvals. This window keeps serving "
+"programs meanwhile"
+msgstr ""
+"Проверяется, может ли служба прочитать ваши одобрения. Тем временем "
+"программы обслуживает это окно"
+
+#: src/ui/settings/background.rs
+msgid "Checking whether the service can read your approvals"
+msgstr "Проверяется, может ли служба прочитать ваши одобрения"
+
+#: src/ui/settings/background.rs
+msgid "Choosing Always Allow when macOS asks may help"
+msgstr "Может помочь ответ «Всегда разрешать» на запрос macOS"
+
+#: src/ui/settings/background.rs
+msgid "Could not tell whether the service can read your approvals"
+msgstr "Не удалось выяснить, может ли служба прочитать ваши одобрения"
+
+#: src/ui/settings/background.rs src/ui/settings/login.rs
+msgid "Needs attention"
+msgstr "Требует внимания"
+
+#: src/ui/settings/background.rs
+msgid "Not checked"
+msgstr "Не проверено"
+
+#: src/ui/settings/background.rs src/ui/settings/login.rs
+msgid "Not known"
+msgstr "Неизвестно"
 
 #: src/ui/settings/background.rs
 msgid "Not running"
@@ -13822,6 +14074,13 @@ msgstr "Не запущена"
 #: src/ui/settings/background.rs
 msgid "Nothing is served until it can be"
 msgstr "Пока это невозможно, программы не обслуживаются"
+
+#: src/ui/settings/background.rs
+msgid ""
+"Only this window was checked. The background service may have different "
+"permissions"
+msgstr ""
+"Проверено только это окно. У фоновой службы могут быть другие разрешения"
 
 #: src/ui/settings/background.rs
 msgid "Open attached window"
@@ -13836,16 +14095,28 @@ msgid "Programs are served also with every window closed"
 msgstr "Программы обслуживаются и тогда, когда все окна закрыты"
 
 #: src/ui/settings/background.rs
-msgid "Serve from this window"
-msgstr "Обслуживать из этого окна"
+msgid "Readable now"
+msgstr "Сейчас читается"
 
 #: src/ui/settings/background.rs
-msgid ""
-"Something was taken away and could not be saved. It is off, and is tried "
-"again"
-msgstr ""
-"Часть доступа отозвана, но сохранить это не удалось. Доступ закрыт, попытка "
-"повторится"
+msgid "Remove start at login"
+msgstr "Убрать запуск при входе"
+
+#: src/ui/settings/background.rs
+msgid "Repair start at login"
+msgstr "Исправить запуск при входе"
+
+#: src/ui/settings/background.rs src/ui/settings/terminal.rs
+msgid "Restart service"
+msgstr "Перезапустить службу"
+
+#: src/ui/settings/background.rs
+msgid "Restarting"
+msgstr "Перезапускается"
+
+#: src/ui/settings/background.rs
+msgid "Serve from this window"
+msgstr "Обслуживать из этого окна"
 
 #: src/ui/settings/background.rs
 msgid "Start service"
@@ -13864,40 +14135,60 @@ msgid "Stopping"
 msgstr "Останавливается"
 
 #: src/ui/settings/background.rs
+msgid "The background service is restarted where nothing is under way in it"
+msgstr "Фоновая служба перезапускается, если в ней ничего не выполняется"
+
+#: src/ui/settings/background.rs
 msgid "The background service is starting"
 msgstr "Фоновая служба запускается"
 
 #: src/ui/settings/background.rs
-msgid "The service cannot listen, or cannot write the log of calls"
-msgstr "Служба не может принимать подключения или писать журнал вызовов"
+msgid ""
+"The service can read your approvals now. That can change before it starts"
+msgstr ""
+"Сейчас служба может прочитать ваши одобрения. До её запуска это может "
+"измениться"
 
 #: src/ui/settings/background.rs
 msgid "The service does not say how it is. It may be of another version"
 msgstr "Служба не сообщает о своём состоянии. Возможно, это другая версия"
 
 #: src/ui/settings/background.rs
-msgid "The settings or the connections could not be read"
-msgstr "Не удалось прочитать настройки или подключения"
+msgid ""
+"The service still needs permission to read your approvals without prompting"
+msgstr "Службе всё ещё нужно разрешение читать ваши одобрения без запроса"
+
+#: src/ui/settings/background.rs
+msgid "This is about the service's next start: the one that runs now goes on"
+msgstr "Это о следующем запуске службы: работающая сейчас продолжает работать"
 
 #: src/ui/settings/background.rs
 msgid "This window is not attached: it does not show the service's agents"
 msgstr "Это окно не подключено к службе и не показывает её агентов"
 
 #: src/ui/settings/background.rs
-msgid ""
-"What programs may do could not be verified against the keyring. Unlock it, "
-"and review programmatic access"
-msgstr ""
-"Не удалось сверить права программ со связкой ключей. Разблокируйте её и "
-"проверьте программный доступ"
+msgid "Turn off start at login"
+msgstr "Выключить запуск при входе"
 
 #: src/ui/settings/background.rs
-msgid ""
-"Your administrator's policy turns programmatic access off, or could not be "
-"read"
-msgstr ""
-"Политика администратора отключает программный доступ, или её не удалось "
-"прочитать"
+msgid "Turn on start at login"
+msgstr "Включить запуск при входе"
+
+#: src/ui/settings/background.rs
+msgid "Unlock keyring…"
+msgstr "Разблокировать связку ключей…"
+
+#: src/ui/settings/background.rs
+msgid "Waiting for your answer"
+msgstr "Ожидается ваш ответ"
+
+#: src/ui/settings/background.rs
+msgid "Your system may be asking you to unlock the keyring"
+msgstr "Возможно, система просит вас разблокировать связку ключей"
+
+#: src/ui/settings/background.rs
+msgid "macOS may be asking you for access to Keychain"
+msgstr "Возможно, macOS запрашивает у вас доступ к Связке ключей"
 
 #: src/ui/settings/changed_sheet.rs
 #, rust-format
@@ -13928,7 +14219,7 @@ msgstr "Не задано"
 msgid "Nothing to reset"
 msgstr "Нечего сбрасывать"
 
-#: src/ui/settings/changed_sheet.rs
+#: src/ui/settings/changed_sheet.rs src/ui/settings/login.rs
 msgid "On"
 msgstr "Вкл."
 
@@ -14271,6 +14562,242 @@ msgstr ""
 #: src/ui/settings/keyboard_terminal.rs
 msgid "swap"
 msgstr "поменять"
+
+#: src/ui/settings/login.rs
+msgid ""
+"A build in a source tree cannot be started at login. Use an installed "
+"Tabletist"
+msgstr ""
+"Сборку из дерева исходников нельзя запускать при входе. Используйте "
+"установленный Tabletist"
+
+#: src/ui/settings/login.rs
+#, rust-format
+msgid ""
+"An entry that Tabletist did not write, or that was edited, has its name: "
+"{place}. Remove it yourself if you do not need it"
+msgstr ""
+"Её имя занято записью, которую Tabletist не создавал или которую изменили: "
+"{place}. Если она не нужна, удалите её сами"
+
+#: src/ui/settings/login.rs
+msgid ""
+"At login the service would use other folders than this window: HOME or an "
+"XDG folder is set differently here"
+msgstr ""
+"При входе служба использовала бы другие папки, чем это окно: здесь HOME или "
+"папка XDG заданы иначе"
+
+#: src/ui/settings/login.rs
+msgid "Blocked"
+msgstr "Заблокировано"
+
+#: src/ui/settings/login.rs
+msgid "Changing"
+msgstr "Изменяется"
+
+#: src/ui/settings/login.rs
+#, rust-format
+msgid "It is set up for another copy or version of Tabletist: {path}"
+msgstr "Настроено для другой копии или версии Tabletist: {path}"
+
+#: src/ui/settings/login.rs
+msgid ""
+"It is turned on, and macOS does not say whether it allows it. See Login "
+"Items in System Settings"
+msgstr ""
+"Включено, но macOS не сообщает, разрешает ли она это. См. «Объекты входа» в "
+"Системных настройках"
+
+#: src/ui/settings/login.rs
+msgid "It may start again by itself once that is lifted, unless you remove it"
+msgstr ""
+"Когда блокировку снимут, запуск может возобновиться сам, если его не убрать"
+
+#: src/ui/settings/login.rs
+msgid "Needs repair"
+msgstr "Нужно исправить"
+
+#: src/ui/settings/login.rs
+msgid "Not confirmed"
+msgstr "Не подтверждено"
+
+#: src/ui/settings/login.rs
+msgid "Nothing was done: another entry has its name"
+msgstr "Ничего не сделано: это имя занято другой записью"
+
+#: src/ui/settings/login.rs
+msgid ""
+"Nothing was done: the system did not answer, or another Tabletist is "
+"changing it"
+msgstr ""
+"Ничего не сделано: система не ответила, или запись меняет другой Tabletist"
+
+#: src/ui/settings/login.rs
+msgid "Nothing was done: the system keeps it from starting"
+msgstr "Ничего не сделано: система не даёт её запускать"
+
+#: src/ui/settings/login.rs
+msgid "Reading"
+msgstr "Чтение"
+
+#: src/ui/settings/login.rs
+msgid ""
+"Something else changed it meanwhile, so nothing was done. Look at how it is "
+"now, then try again"
+msgstr ""
+"Тем временем это изменило что-то другое, поэтому ничего не сделано. "
+"Посмотрите, как всё настроено сейчас, и попробуйте снова"
+
+#: src/ui/settings/login.rs src/ui/settings/terminal.rs
+msgid "Start the background service when I log in"
+msgstr "Запускать фоновую службу при входе в систему"
+
+#: src/ui/settings/login.rs
+#, rust-format
+msgid ""
+"The change was not finished: {why}. Look at how it is now, then try again"
+msgstr ""
+"Изменение не завершено: {why}. Посмотрите, как всё настроено сейчас, и "
+"попробуйте снова"
+
+#: src/ui/settings/login.rs
+#, rust-format
+msgid "The program it starts is not there any more: {path}"
+msgstr "Программы, которую нужно запускать, больше нет: {path}"
+
+#: src/ui/settings/login.rs
+msgid "The service starts only when you start it"
+msgstr "Служба запускается, только когда вы её запускаете"
+
+#: src/ui/settings/login.rs
+msgid "The service starts when you log in"
+msgstr "Служба запускается при входе в систему"
+
+#: src/ui/settings/login.rs
+msgid ""
+"The service starts when you log in, and when the computer starts: your "
+"account's services linger"
+msgstr ""
+"Служба запускается при входе в систему и при включении компьютера: службы "
+"вашей учётной записи работают и без входа"
+
+#: src/ui/settings/login.rs
+msgid "The system did not say in time how start at login is set"
+msgstr "Система вовремя не сообщила, как настроен запуск при входе"
+
+#: src/ui/settings/login.rs
+msgid ""
+"The system does not show the whole change. Look at how it is now, then try "
+"again"
+msgstr ""
+"Система показывает изменение не полностью. Посмотрите, как всё настроено "
+"сейчас, и попробуйте снова"
+
+#: src/ui/settings/login.rs
+msgid "The system's record of start at login could not be read"
+msgstr "Не удалось прочитать системную запись о запуске при входе"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: it is in a temporary folder. "
+"Install it first"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: он во временной папке. Сначала "
+"установите его"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: it is on a mounted disk. Install "
+"it on this computer first"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: он на подключённом диске. Сначала "
+"установите его на этот компьютер"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: its file was moved or replaced. "
+"Open the installed one"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: его файл переместили или "
+"заменили. Откройте установленный"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: its folder goes with the next "
+"version. Open it by the path that stays"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: его папка исчезнет со следующей "
+"версией. Откройте его по постоянному пути"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: its path cannot be written in the "
+"system's entry. Install it in an ordinary folder"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: его путь нельзя записать в "
+"системную запись. Установите его в обычную папку"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This Tabletist cannot be started at login: somebody else may change it or "
+"its folder. Install it where only you or an administrator can"
+msgstr ""
+"Этот Tabletist нельзя запускать при входе: его или его папку может изменить "
+"кто-то другой. Установите его туда, где это можете делать только вы или "
+"администратор"
+
+#: src/ui/settings/login.rs
+msgid "This program cannot be started at login. Open the installed Tabletist"
+msgstr ""
+"Эту программу нельзя запускать при входе. Откройте установленный Tabletist"
+
+#: src/ui/settings/login.rs
+msgid "This system or account cannot start Tabletist at login"
+msgstr "Эта система или учётная запись не может запускать Tabletist при входе"
+
+#: src/ui/settings/login.rs
+msgid ""
+"This window runs with an administrator's rights. Open Tabletist without them "
+"to set it"
+msgstr ""
+"Это окно работает с правами администратора. Чтобы настроить запуск, откройте "
+"Tabletist без них"
+
+#: src/ui/settings/login.rs
+msgid "Waiting for the system to change it"
+msgstr "Ожидается, пока система внесёт изменение"
+
+#: src/ui/settings/login.rs
+msgid "Waiting for the system to say how it is set"
+msgstr "Ожидается, пока система сообщит, как всё настроено"
+
+#: src/ui/settings/login.rs
+msgid ""
+"Windows keeps it from starting: its task, or Task Scheduler's own settings, "
+"were changed. Look at it in Task Scheduler, then check again"
+msgstr ""
+"Windows не даёт её запускать: изменена её задача или настройки самого "
+"Планировщика заданий. Проверьте её в Планировщике заданий, затем повторите "
+"проверку"
+
+#: src/ui/settings/login.rs
+msgid ""
+"macOS keeps it from starting. Allow Tabletist in System Settings › General › "
+"Login Items & Extensions, then check again"
+msgstr ""
+"macOS не даёт её запускать. Разрешите Tabletist в разделе Системные "
+"настройки › Основные › Объекты входа и расширения, затем повторите проверку"
+
+#: src/ui/settings/login.rs
+msgid ""
+"systemd keeps it from starting: its unit is masked, or changed from outside "
+"its file. See systemctl --user status dev.tabletist.Tabletist.service, then "
+"check again"
+msgstr ""
+"systemd не даёт её запускать: её юнит замаскирован или изменён не в своём "
+"файле. См. systemctl --user status dev.tabletist.Tabletist.service, затем "
+"повторите проверку"
 
 #: src/ui/settings/mod.rs src/ui/settings/sheet.rs
 msgid "A selection always wins"
@@ -15156,8 +15683,16 @@ msgid "1 · 1.5 · 2 lines"
 msgstr "1 · 1,5 · 2 строки"
 
 #: src/ui/settings/terminal.rs
+msgid "Authorize Keychain access"
+msgstr "Разрешить доступ к Связке ключей"
+
+#: src/ui/settings/terminal.rs
 msgid "Changes apply right away"
 msgstr "Изменения применяются сразу"
+
+#: src/ui/settings/terminal.rs
+msgid "Check whether the service can read your approvals"
+msgstr "Проверить, может ли служба прочитать ваши одобрения"
 
 #: src/ui/settings/terminal.rs
 #, rust-format
@@ -15193,12 +15728,24 @@ msgid "Reset option"
 msgstr "Сбросить настройку"
 
 #: src/ui/settings/terminal.rs
+msgid "Restart the background service"
+msgstr "Перезапустить фоновую службу"
+
+#: src/ui/settings/terminal.rs
 msgid "Serve from this window or attach one"
 msgstr "Обслуживать из этого окна или открыть подключённое"
 
 #: src/ui/settings/terminal.rs
+msgid "Service check"
+msgstr "Проверка службы"
+
+#: src/ui/settings/terminal.rs
 msgid "Set for each connection"
 msgstr "Задаётся для каждого подключения"
+
+#: src/ui/settings/terminal.rs
+msgid "Start at login"
+msgstr "Запуск при входе"
 
 #: src/ui/settings/terminal.rs
 msgid "Start or stop the service"
@@ -15222,6 +15769,10 @@ msgid "Type an API key"
 msgstr "Ввести ключ API"
 
 #: src/ui/settings/terminal.rs
+msgid "Unlock the keyring"
+msgstr "Разблокировать связку ключей"
+
+#: src/ui/settings/terminal.rs
 msgid "a desktop notification"
 msgstr "уведомление на рабочем столе"
 
@@ -15242,6 +15793,10 @@ msgid "anywhere"
 msgstr "везде"
 
 #: src/ui/settings/terminal.rs
+msgid "ask for access"
+msgstr "запросить доступ"
+
+#: src/ui/settings/terminal.rs
 msgid "attached"
 msgstr "подключено"
 
@@ -15255,6 +15810,10 @@ msgstr ""
 msgctxt "key hint"
 msgid "change"
 msgstr "изменить"
+
+#: src/ui/settings/terminal.rs
+msgid "check"
+msgstr "проверить"
 
 #: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
 msgid "check now"
@@ -15397,6 +15956,10 @@ msgid "on a row"
 msgstr "на строке"
 
 #: src/ui/settings/terminal.rs
+msgid "only while it is idle"
+msgstr "только когда она свободна"
+
+#: src/ui/settings/terminal.rs
 msgid "open connections"
 msgstr "открыть подключения"
 
@@ -15461,6 +16024,10 @@ msgid "reset option"
 msgstr "сбросить параметр"
 
 #: src/ui/settings/terminal.rs
+msgid "restart"
+msgstr "перезапустить"
+
+#: src/ui/settings/terminal.rs
 msgid "rows and panes grow with it"
 msgstr "строки и панели растут вместе с ним"
 
@@ -15507,6 +16074,10 @@ msgstr "показывается в строке состояния"
 #: src/ui/settings/terminal.rs
 msgid "shows it"
 msgstr "показывает его"
+
+#: src/ui/settings/terminal.rs
+msgid "start at login"
+msgstr "запуск при входе"
 
 #: src/ui/settings/terminal.rs
 msgid "start or stop"
@@ -15613,10 +16184,6 @@ msgstr "«{name}» не найден · как в системе"
 #, rust-format
 msgid "“{name}” not found · now: {family}"
 msgstr "«{name}» не найден · сейчас: {family}"
-
-#: src/ui/settings/updates.rs
-msgid "Check now"
-msgstr "Проверить сейчас"
 
 #: src/ui/settings/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
