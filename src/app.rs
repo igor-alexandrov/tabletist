@@ -13804,7 +13804,7 @@ mod tests {
         ));
         assert_eq!(
             crate::ui::agents_held_said(
-                (&app.look, app.locale),
+                (&crate::theme::Look::macos(), app.locale),
                 &app.agents_held,
                 &app.connections.connections
             )
@@ -13855,7 +13855,7 @@ mod tests {
         app.check_agents();
         assert_eq!(
             crate::ui::agents_held_said(
-                (&app.look, app.locale),
+                (&crate::theme::Look::macos(), app.locale),
                 &app.agents_held,
                 &app.connections.connections
             )
@@ -15282,7 +15282,7 @@ masked = ["orders.email"]
         ));
         assert_eq!(sent(&app), customers);
         let said = crate::ui::agents_held_said(
-            (&app.look, app.locale),
+            (&crate::theme::Look::macos(), app.locale),
             &app.agents_held,
             &app.connections.connections,
         )
@@ -15360,7 +15360,7 @@ masked = ["orders.email"]
         ));
         assert_eq!(sent(&app), columns(&["orders.phone", "orders.email"]));
         let said = crate::ui::agents_held_said(
-            (&app.look, app.locale),
+            (&crate::theme::Look::macos(), app.locale),
             &app.agents_held,
             &app.connections.connections,
         )
@@ -15435,7 +15435,7 @@ masked = ["orders.email"]
         file_says(&mut app, Tables::All, &[]);
         assert_eq!(app.agents_held.len(), 2);
         let said = crate::ui::agents_held_said(
-            (&app.look, app.locale),
+            (&crate::theme::Look::macos(), app.locale),
             &app.agents_held,
             &app.connections.connections,
         )
