@@ -362,6 +362,17 @@ jobs:
           ssh-add "$RUNNER_TEMP/id_ed25519"
           bash .github/integration.sh ssh
           bash .github/integration.sh ssh-agent
+      # Started here, not with the others: if it does not come up, only this
+      # step fails. Its tunnel test goes through the SSH server above.
+      - name: ClickHouse integration
+        if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
+        run: |
+          docker compose up -d --wait clickhouse
+          bash .github/integration.sh clickhouse
+        env:
+          TABLETIST_TEST_CLICKHOUSE_URL: http://tabletist:tabletist@localhost:58123/tabletist
+          TABLETIST_TEST_CLICKHOUSE_HTTPS_URL: https://tabletist:tabletist@localhost:58443/tabletist
+          TABLETIST_TEST_SSH_URL: ssh://tabletist:tabletist@localhost:52222
       # Keep running independent suites after a failure, as separate jobs did.
       - name: PostgreSQL integration
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}

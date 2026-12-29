@@ -1,0 +1,8 @@
+<!-- Gives up on an unfinished HTTP request sooner, for the TLS tests (README.md). -->
+<clickhouse>
+    <profiles>
+        <default>
+            <http_receive_timeout>5</http_receive_timeout>
+        </default>
+    </profiles>
+</clickhouse>

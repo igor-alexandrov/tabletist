@@ -53,6 +53,9 @@ suites = jobs.dig("integration-build", "steps").flat_map do |step|
     when "ssh"
       abort "Missing SSH agent coverage" unless env["TABLETIST_TEST_SSH_AGENT"] == "1"
       [name, URI(env.fetch("TABLETIST_TEST_SSH_URL")).port]
+    when "clickhouse"
+      urls = %w[CLICKHOUSE_URL CLICKHOUSE_HTTPS_URL SSH_URL].map { |url| URI(env.fetch("TABLETIST_TEST_#{url}")) }
+      [name, *urls.map { |url| [url.scheme, url.port] }]
     when "postgres"
       [name, URI(env.fetch("TABLETIST_TEST_PG_URL")).port]
     when "mysql", "mariadb"
@@ -79,6 +82,8 @@ expected = [
   ["proposals", 53306, "root", true],
   ["mariadb", 53307], ["proposals", 53307, "root", false], ["service", 53307, "root"]
 ]
+# Its tunnel test needs the SSH server, so it comes after the SSH suites.
+expected.insert(expected.index("ssh-agent") + 1, ["clickhouse", ["http", 58123], ["https", 58443], ["ssh", 52222]])
 abort "Unexpected integration suites #{suites.inspect}" unless suites == expected
 
 # Each native job must derive its override from its own restored target,
