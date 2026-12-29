@@ -11,6 +11,55 @@ for 5.2.2.
 **Not here:** the catalog (5.2.3), SQL and grids (5.2.4), the command line and
 `tabletist-access` (5.2.5), standalone mode (5.2.6).
 
+## Status (2026-12-28)
+
+Steps 1 to 3 are built on the branch `phase5-2-2-clickhouse-connections`.
+Where the code differs from the text below, this section holds.
+
+| Step | State |
+| --- | --- |
+| 1, registration | Built |
+| 2, opening one | Built |
+| 3, saving and showing one | Built, but for the canvas (below) |
+
+- **`prefer`:** never a URL's or the file's default, as decided. The
+  dialog's new connection does start with it, as every server's does.
+- **URLs:** `sslmode` and `sslrootcert`, each in the spellings the other
+  servers take, are the only parameters. `secure`, `ssl`, `user`,
+  `password` and `database` in the query are refused, not read.
+- **`http://` and `https://`** read as ClickHouse in the dialog's URL field
+  only. A copied web address is never taken for one.
+- **Passwords go with their way:** the host, port, user, TLS mode, CA file
+  and tunnel. A change drops the keyring's, and refuses the saved command
+  until it is entered again.
+- **Kept tables and editors** stay stored through a launch, a relaunch
+  after an update and a close, and come back with a type that has them.
+
+**Not done:** the page and the dialog are not on the design canvas, though
+step 3 asks for that first. The ru and pt-BR messages have had no native
+reader.
+
+### Running the integration tests
+
+```bash
+docker compose up -d --build --wait clickhouse ssh
+export TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@localhost:58123/tabletist
+export TABLETIST_TEST_CLICKHOUSE_HTTPS_URL=https://tabletist:tabletist@localhost:58443/tabletist
+export TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222
+cargo test -p tabletist-db --lib clickhouse
+cargo test -p tabletist-db --test clickhouse
+cargo test -p tabletist-core --lib a_clickhouse_session_opens
+cargo test -p tabletist --lib a_real_server
+```
+
+- A test without its URL says "skipped" and passes: read the output.
+- The test that makes users does so only on the compose file's own server,
+  at exactly these URLs, and drops them again.
+- The window's tests keep their files in a temporary folder and their
+  passwords in a keyring in memory.
+- CI's ClickHouse step runs the first three. It does not build the desktop
+  crate's tests, so the window's run by hand.
+
 ## Decisions
 
 | Question | Decision |

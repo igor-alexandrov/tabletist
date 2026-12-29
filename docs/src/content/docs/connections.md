@@ -548,31 +548,84 @@ program as `denied_by_server`.
 This version checks a ClickHouse server and nothing more. The window shows
 the server's version and time zone, whether the session is encrypted, and
 when it was last checked. It lists no databases or tables, runs no SQL,
-and gives [agents](/agents/) and scripts nothing.
+and gives [agents](/agents/) and scripts nothing. **Open read-only** is
+always on.
 
-- **Port:** Tabletist speaks ClickHouse's HTTP interface. The port is 8123
-  without TLS and with `prefer`, and 8443 with the other
-  [SSL modes](#tls). Changing the mode moves a port left at its default,
-  and leaves one of your own.
+**Check again** asks the server once more
+(:key[Mod+R]{omarchy="`R`"}). After an idle session was closed, the button
+is **Reconnect**.
+
+- **Port:** Tabletist speaks ClickHouse's HTTP interface, not the native
+  protocol of port 9000. The port is 8123 with `disable` and `prefer`, and
+  8443 with the other [SSL modes](#tls). Changing the mode in the dialog
+  moves a port left at its default, and leaves one of your own.
 - **Database**, **User:** left empty, the user's default database and the
   user `default`.
-- **Open read-only** is always on.
-- **A single server:** use a single server. If two servers answer,
-  Tabletist refuses the connection.
-- **URL:** `clickhouse://` means no TLS and port 8123, or `verify-full`
-  with port 8443. `http://` means no TLS, and `https://` means
-  `verify-full`. A URL that changes the server, the user, TLS or the CA
-  certificate drops the password already in the form, unless it has one
-  of its own.
+- **SSL mode:** a new connection in the dialog starts with `prefer`, which
+  goes on without encryption where the server has none. A URL never means
+  `prefer` unless it says so.
+- **SSH tunnel:** as for the other servers. TLS still checks the database
+  server's own name, not the tunnel's.
 
-**Check again** asks the server for its version and time zone once more
-(:key[Mod+R]{omarchy="`R`"}).
+### One server
+
+Use a single server. If two servers answer, Tabletist refuses the
+connection: "this address leads to more than one ClickHouse server;
+connect to one of them, not to a load balancer". It compares what the
+connections it opens are told, so an address whose other servers did not
+answer it can still pass.
+
+### The rights the ClickHouse user needs
+
+The user must be able to see its own statements in `system.processes`,
+which is how Tabletist makes sure that one it stopped has ended:
+
+```sql
+GRANT SELECT ON system.processes TO tabletist
+```
+
+| Refused with | Because |
+| --- | --- |
+| "the user may not read system.processes" | The grant above is missing |
+| "ClickHouse does not show this user its own statements" | A row policy on `system.processes` hides them |
+| "the user's settings profile sets readonly" | The profile has `readonly` 1 or 2. Tabletist sends `readonly = 1` with every statement itself, and such a profile takes no settings with it. Use a user whose profile does not set it, and limit that user with grants |
+| "the server has no such database" | The **Database** is not on the server |
+
+### ClickHouse URLs
+
+| URL | SSL mode | Port, where the URL has none |
+| --- | --- | --- |
+| `clickhouse://host` | `disable` | 8123 |
+| `clickhouse://host:8443` | `verify-full` | |
+| `clickhouse://host?sslmode=prefer` | `prefer` | 8123 |
+| `clickhouse://host?sslmode=require` | `require` | 8443 |
+| `http://host` | `disable` | 8123 |
+| `https://host` | `verify-full` | 8443 |
+
+`sslmode` and `sslrootcert`, in any spelling [above](#connection-urls), are
+the only parameters. Any other is refused, and so is a mode that `http://`
+or `https://` contradicts. A port in the URL is kept, 80 and 443 too. Write
+`@`, `#`, `/` or `?` in a password as `%40`, `%23`, `%2F` or `%3F`.
+
+### When the server changes
+
+A ClickHouse password goes with the server, the port, the user, the TLS
+settings and the tunnel it was given for:
+
+- Change any of them in the dialog, and the saved password is not sent.
+  Type it again.
+- A saved [password command](#a-password-from-a-command) is not run either:
+  Test and Save empty its field and ask for it again. Enter the same
+  command to use it for the new server.
+- A URL that changes the server, the user, TLS or the CA certificate drops
+  the password and the command already in the form. One with a password
+  uses its own, and `user:@host` means no password.
 
 ## TLS
 
 The SSL modes are libpq's:
 
-| Mode | PostgreSQL | MySQL |
+| Mode | PostgreSQL and ClickHouse | MySQL |
 | --- | --- | --- |
 | `disable` | No TLS | No TLS |
 | `prefer` (the default) | Encrypts when the server can. The certificate is not checked | The same |
@@ -580,7 +633,8 @@ The SSL modes are libpq's:
 | `verify-ca` | Checks the certificate against your CA certificate, which is required | Not available yet |
 | `verify-full` | Checks the certificate and the host name, against your CA certificate or the system's | Checks the certificate and the host name, against your CA certificate or the system's |
 
-In a URL, `allow` is read as `prefer`.
+In a URL, `allow` is read as `prefer`. The default is the dialog's: a
+[ClickHouse URL](#clickhouse-urls) without a mode has rules of its own.
 
 The CA certificate file can be PEM (`.pem`, `.crt`) or one certificate
 in binary DER, as most `.cer` files are.
@@ -714,8 +768,8 @@ Google Cloud SQL's IAM authentication (`gcloud sql generate-login-token`,
 an hour), AWS RDS's (`aws rds generate-db-auth-token`, 15 minutes), Azure
 Database for PostgreSQL with Microsoft Entra ID
 (`az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv`).
-For these, tick **Password from a command** under a PostgreSQL or MySQL
-connection's password, and write the command in the **Password command**
+For these, tick **Password from a command** under a PostgreSQL, MySQL or
+ClickHouse connection's password, and write the command in the **Password command**
 field that takes the password field's place:
 
 ```text
@@ -830,7 +884,8 @@ The file keeps this in the connection's `[connections.agents]` table: see
 A connection with **Open read-only** ticked blocks every write from
 Tabletist: the session itself is read-only on PostgreSQL and MySQL, and a
 SQLite file is opened read-only. A BigQuery connection is read-only with
-the box off too: see [BigQuery](#bigquery).
+the box off too: see [BigQuery](#bigquery). A Redis or ClickHouse
+connection's box cannot be turned off.
 
 :::caution
 An Amazon Aurora MySQL reader whose cluster does not forward writes keeps

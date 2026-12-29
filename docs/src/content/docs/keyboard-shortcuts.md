@@ -207,6 +207,12 @@ In a [Redis](/connections/#redis) window:
 | Mod+Shift+D | Switch database |
 | Mod+C | Copy the value's selected cell |
 
+In a [ClickHouse](/connections/#clickhouse) window:
+
+| Keys | Do |
+| --- | --- |
+| Mod+R | Check the server again |
+
 ## Editing
 
 :::look{all}
@@ -450,6 +456,12 @@ cursor in full: `book_covers · table · 13 rows`.
 | `y` | Copy the value |
 | `Y` | Copy the key |
 | Ctrl+Shift+D | Switch database |
+
+### A ClickHouse window
+
+| Keys | Do |
+| --- | --- |
+| `R` | Check the server again |
 
 ### The start screen
 

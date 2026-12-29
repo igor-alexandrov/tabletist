@@ -110,6 +110,8 @@ Tabletist is young. These are the limits you are most likely to meet:
 - A Redis connection is read-only, to a standalone server: no Sentinel,
   Cluster or Unix socket, no editing of values or expiries, no command
   console, and no agents yet.
+- A ClickHouse connection only [checks its server](/connections/#clickhouse):
+  no tables, no SQL and no agents yet.
 - On a Files connection the SQL editor only reads: edit the files in the
   grid. Excel files open read-only, and only their first sheet.
 - The Brazilian Portuguese translation has not had a native speaker's

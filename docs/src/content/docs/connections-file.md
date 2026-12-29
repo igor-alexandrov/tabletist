@@ -71,10 +71,10 @@ Files connection has one. A file that holds a Files connection says
 | `password` | `none`, `keyring`, `ask`, `command` | `none` |
 | `password_command` | With `password = "command"`, and only then: the program that prints the password and its arguments, a list of strings. A file that holds one says `version = 11` | None |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
-| `driver` | `postgres`, `mysql`, `sqlite`, `bigquery`, `files`, `redis` | Required |
+| `driver` | `postgres`, `mysql`, `sqlite`, `bigquery`, `files`, `redis`, `clickhouse` | Required |
 | `host`, `user`, `database` | Text | Empty |
-| `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL, 6379 for Redis |
-| `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer` |
+| `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL, 6379 for Redis. [ClickHouse](#clickhouse-connections): 8123, or 8443 where `tls` is `require`, `verify-ca` or `verify-full` |
+| `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer`. ClickHouse: `disable`, or `verify-full` where `port` is 8443 |
 | `ca_file` | The path of a certificate file, PEM or DER | None |
 | `sqlite_path` | The path of a SQLite file | None |
 
@@ -130,7 +130,7 @@ connection opens. A connection the file attaches that was deleted since
 is said when the Files connection opens, and let go the next time it is
 edited. A file that holds one says `version = 10`.
 
-A PostgreSQL or MySQL connection whose password is a token that expires
+A PostgreSQL, MySQL or ClickHouse connection whose password is a token that expires
 gets it from a command, run before each new connection to the database
 (see [A password from a command](/connections/#a-password-from-a-command)):
 
@@ -236,9 +236,38 @@ programs read these keys** in Tabletist, which the file cannot do. What
 you make less here is less at once. See
 [Let programs read keys](/connections/#let-programs-read-keys).
 
-A file with this table says `version = 15`. An older Tabletist refuses
+A file with this table says `version = 15`, or `version = 16` where it
+also has a ClickHouse connection. An older Tabletist refuses
 the whole file rather than read the connection without its limits: update
 every computer that shares the file first.
+
+### ClickHouse connections
+
+A ClickHouse connection has the keys of a PostgreSQL or MySQL one. It is
+always read-only, whatever `read_only` says, and a
+`[connections.agents]` table on it is refused: programs get nothing of
+it.
+
+```toml
+version = 16
+
+[[connections]]
+id          = "8d5b1c36-2f0e-4c7a-9a41-7be2d0c4f913"
+name        = "Bookshop events"
+environment = "production"
+read_only   = true
+password    = "keyring"
+driver      = "clickhouse"
+host        = "ch.example.com"
+port        = 8443
+user        = "tabletist"
+database    = "bookshop"
+tls         = "verify-full"
+```
+
+A file that holds one says `version = 16`. An older Tabletist refuses the
+whole file and starts with no connections: see
+[Going back to an older version](#going-back-to-an-older-version).
 
 A tunnel is the connection's `[connections.ssh]` table: `host`, and
 optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),
@@ -321,8 +350,10 @@ until then, and **Keep** does not keep it. A connection that is
 read-only, at **Production** or with no environment, or not at `read`,
 takes no proposal whatever the file says.
 
-A file with a [`[connections.redis.programs]`](#keys-for-programs) table
-says `version = 15`. Otherwise, one in which a connection has `propose`
+A file with a [ClickHouse connection](#clickhouse-connections) says
+`version = 16`. Otherwise, one with a
+[`[connections.redis.programs]`](#keys-for-programs) table says
+`version = 15`. Otherwise, one in which a connection has `propose`
 says `version = 14`: an older
 Tabletist refuses it rather than drop what it asks. Otherwise, a file in
 which a connection's `access` is `published` says `version =
@@ -385,6 +416,23 @@ Tabletist says of the line never repeats a value written on it.
 
 Until you rename the file back or remove it, every start says that it is
 there, and loads no connection.
+
+### Going back to an older version
+
+Tabletist writes the file as the oldest version that holds what is in it.
+A Tabletist that does not know that version refuses the whole file, sets
+it aside as above, and starts with no connections. Before you go back to
+one, take out what it does not know, with the newer Tabletist still
+installed:
+
+| The file says | Because of | Before going back |
+| --- | --- | --- |
+| `version = 16` | A ClickHouse connection | Delete each ClickHouse connection |
+| `version = 15` | Keys programs may read on a Redis connection | Quit Tabletist, delete each `[connections.redis.programs]` table from the file, start it again and save any connection. **Programs** set to **Off** keeps the table |
+
+The next save writes the lower version when nothing in the file needs the
+higher one. Check its first line before you start the older version,
+and keep a copy of the file.
 
 Versions before this one kept the connections in `connections.json`.
 Tabletist reads that file once, at the first start that finds no
