@@ -20,6 +20,8 @@ env:
 # over 20 minutes on a runner before a test starts, so the limits below
 # leave room for it. Only successful jobs on main save caches.
 # Pull requests can restore them without writing a copy for each PR.
+# Keep mbx target caches only. Incremental state across the three runners
+# used about 7 GiB of the repository's shared cache allowance.
 # Linux workspace tests populate the dependency cache shared with standalone
 # and database integration. Both consumers build normally on a miss. Keep
 # .github/ci-tests.toml on all three invocations so Cargo can reuse DuckDB.
@@ -40,6 +42,7 @@ jobs:
         with:
           version: 2.6.1
           cache-generation: quality-v1
+          incremental: false
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
@@ -102,6 +105,7 @@ jobs:
         with:
           version: 2.6.1
           cache-generation: workspace-v1
+          incremental: false
       # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
       # and marks them complete with an empty file, which a restored cache
       # can come without: the build script then cannot unpack them again.
