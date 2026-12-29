@@ -1037,9 +1037,10 @@ fn value_into(
     use crate::format::Shown;
     let mark = |color: Color32| {
         move |format: &mut egui::TextFormat| {
-            format.color = color;
             // The ground of the grid's NULL. `faint` is a text colour: a
-            // word on it cannot be read.
+            // word on it cannot be read. A theme's colours need not read
+            // on it either.
+            format.color = crate::theme::readable_on(color, palette.surface);
             format.background = palette.surface;
         }
     };
@@ -1406,7 +1407,25 @@ mod tests {
     /// the ground the grid's NULL has, and legible on it.
     #[test]
     fn a_marked_word_is_legible_on_its_mark() {
-        for (theme, palette) in [("light", Palette::light()), ("dark", Palette::dark())] {
+        // A theme's own colours too: its labels are only made to read
+        // against its window, and its warning against nothing.
+        let tokyo = crate::testing::tokyo_night().with_readable_labels();
+        let raised = Palette {
+            surface: Color32::from_rgb(0x56, 0x5f, 0x89),
+            ..tokyo
+        };
+        let pale = Palette {
+            surface: Color32::from_rgb(0xc8, 0xc4, 0xb8),
+            warning: Color32::from_rgb(0xe0, 0xaf, 0x68),
+            ..Palette::light()
+        };
+        for (theme, palette) in [
+            ("light", Palette::light()),
+            ("dark", Palette::dark()),
+            ("Tokyo Night", tokyo),
+            ("a raised surface", raised),
+            ("a pale warning", pale),
+        ] {
             for (value, word) in [
                 (Value::Null, "NULL"),
                 (Value::Text("a\u{202E}b".into()), "\\u{202E}"),

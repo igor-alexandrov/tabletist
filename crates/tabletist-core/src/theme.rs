@@ -281,6 +281,21 @@ impl fastframe_theme::Palette for Palette {
     }
 }
 
+/// `color`, taken towards white or black until it reads on `ground`
+/// (4.5:1): as it is where it does already. For words on a ground a
+/// theme's labels were not made to read against.
+pub fn readable_on(color: Color32, ground: Color32) -> Color32 {
+    let target = if contrast(Color32::WHITE, ground) > contrast(Color32::BLACK, ground) {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    (0..=50_u8)
+        .map(|step| color.lerp_to_gamma(target, f32::from(step) / 50.0))
+        .find(|color| contrast(*color, ground) >= 4.5)
+        .unwrap_or(target)
+}
+
 /// The WCAG contrast ratio of two opaque colours.
 pub fn contrast(a: egui::Color32, b: egui::Color32) -> f64 {
     let (x, y) = (luminance(a), luminance(b));
@@ -1030,6 +1045,19 @@ mod tests {
         assert!(contrast(readable.secondary, readable.window) >= 4.5);
         assert!(contrast(readable.dim, readable.window) >= 4.5);
         assert_eq!(readable.success, egui::Color32::from_rgb(0x9e, 0xce, 0x6a));
+    }
+
+    #[test]
+    fn a_colour_is_made_to_read_on_any_ground_and_kept_where_it_does() {
+        let warning = Palette::dark().warning;
+        for shade in 0..=u8::MAX {
+            let ground = egui::Color32::from_gray(shade);
+            let read = readable_on(warning, ground);
+            assert!(contrast(read, ground) >= 4.5, "on {shade}: {read:?}");
+            if contrast(warning, ground) >= 4.5 {
+                assert_eq!(read, warning, "on {shade}");
+            }
+        }
     }
 
     #[test]
