@@ -480,7 +480,7 @@ impl ChangePlan {
                     .map(|file| file.path().display().to_string()),
                 role: None,
             },
-            Dialect::BigQuery | Dialect::DuckDb => Seen {
+            Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => Seen {
                 engine: "",
                 database: None,
                 role: None,
@@ -680,7 +680,7 @@ fn engine(dialect: Dialect) -> Option<Engine> {
         Dialect::Postgres => Some(Engine::Postgres),
         Dialect::MySql => Some(Engine::MySql),
         Dialect::Sqlite => Some(Engine::Sqlite),
-        Dialect::BigQuery | Dialect::DuckDb => None,
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => None,
     }
 }
 
@@ -2448,7 +2448,7 @@ fn refused_at_commit(dialect: Dialect, failure: &Failure) -> bool {
             }
             _ => false,
         },
-        Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => false,
     }
 }
 

@@ -200,7 +200,8 @@ pub fn put_on(spec: &mut tabletist_db::ConnectSpec, database: &str) {
     match spec.driver {
         tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
-        | tabletist_db::Driver::BigQuery => {
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::ClickHouse => {
             if !database.is_empty() {
                 spec.database = database.to_owned();
             }

@@ -462,7 +462,8 @@ impl Live {
             tabletist_db::Driver::Postgres | tabletist_db::Driver::MySql => PasswordMode::Keyring,
             tabletist_db::Driver::BigQuery
             | tabletist_db::Driver::Redis
-            | tabletist_db::Driver::Files => {
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse => {
                 unreachable!("proposals are only on PostgreSQL, MySQL and SQLite")
             }
         };

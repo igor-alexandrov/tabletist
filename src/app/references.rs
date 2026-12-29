@@ -29,7 +29,7 @@ fn shown(workspace: &Workspace) -> Option<At> {
 fn listed(workspace: &Workspace, at: At) -> Option<Vec<Reference>> {
     let object = workspace.object_tab(at.tab)?;
     let structure = object.structure.value.as_ref()?;
-    let dialect = workspace.driver.dialect()?;
+    let dialect = workspace.driver.sql_dialect()?;
     Some(pointing(dialect, structure, object.page()?, at.row))
 }
 
@@ -173,7 +173,7 @@ impl App {
     ) {
         if let Some(tab) = self.tab_for_session(session)
             && let Some(workspace) = self.workspace_mut(tab)
-            && let Some(dialect) = workspace.driver.dialect()
+            && let Some(dialect) = workspace.driver.sql_dialect()
             && let Some(row) = workspace.references.row.as_mut()
         {
             row.answer(request, Count::answered(dialect, result));

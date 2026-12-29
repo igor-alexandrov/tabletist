@@ -15,13 +15,15 @@ use crate::ui::widgets;
 
 use super::Skin;
 
-const DRIVERS: [Driver; 6] = [
+/// The types the dialog offers.
+const DRIVERS: [Driver; 7] = [
     Driver::Sqlite,
     Driver::Postgres,
     Driver::MySql,
     Driver::BigQuery,
     Driver::Files,
     Driver::Redis,
+    Driver::ClickHouse,
 ];
 
 /// One choice of a [`radio_group`] or a [`radio_grid`], as it is drawn.

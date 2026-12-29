@@ -229,6 +229,8 @@ fn engine(driver: Driver) -> &'static str {
         Driver::Files => "DuckDB",
         // Never shown: Redis has no DDL.
         Driver::Redis => "Redis",
+        // Nor does it here, while ClickHouse's is not read.
+        Driver::ClickHouse => "ClickHouse",
     }
 }
 
@@ -240,7 +242,12 @@ fn left_out(driver: Driver, locale: Locale) -> Option<Cow<'static, str>> {
             locale,
             "Not included: owner, grants, sequences owned by the table, row-level policies",
         )),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => None,
+        Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files
+        | Driver::ClickHouse => None,
     }
 }
 
@@ -385,7 +392,7 @@ pub fn show(
             .replace("{name}", &format::display_safe(&object.object.name));
         let id = text_id(tab, object_tab);
         // A DDL is only ever read for a SQL server.
-        let Some(dialect) = ddl.driver.dialect() else {
+        let Some(dialect) = ddl.driver.sql_dialect() else {
             return actions;
         };
         if look.terminal {
@@ -920,7 +927,12 @@ fn left_out_lines(driver: Driver, locale: Locale) -> Option<[String; 2]> {
             gettext(locale, "owner · grants · owned sequences").into_owned(),
             gettext(locale, "row-level policies").into_owned(),
         ]),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => None,
+        Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files
+        | Driver::ClickHouse => None,
     }
 }
 
@@ -1037,7 +1049,11 @@ impl Failed<'_> {
             Driver::MySql => matches!(named.number, Some(1044 | 1142 | 1143 | 1227)),
             Driver::Postgres => code.as_deref() == Some("42501"),
             // A file the session may not read never opens.
-            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         }
     }
 
@@ -1060,7 +1076,8 @@ impl Failed<'_> {
                 | Driver::Sqlite
                 | Driver::BigQuery
                 | Driver::Redis
-                | Driver::Files,
+                | Driver::Files
+                | Driver::ClickHouse,
                 _,
             ) => msgid(
                 "The connection's user can't read this part of the catalog. Rows and Structure still work.",

@@ -1826,7 +1826,7 @@ pub fn show(
         let held = crate::selection::said(locale, size, whole_rows);
         gettext(locale, "Visual. {selection}.").replace("{selection}", &held)
     });
-    let dialect = workspace.driver.dialect();
+    let dialect = workspace.driver.sql_dialect();
     // The tab itself from here on: the field on a cell edits the text its
     // editor holds, beside the page the grid reads. Nothing else of it is
     // changed.

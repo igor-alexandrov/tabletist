@@ -208,7 +208,7 @@ impl App {
             return;
         };
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let place = workspace.label_place();

@@ -64,6 +64,11 @@ pub mod cancel_export;
 pub mod cell_editor;
 #[cfg(test)]
 mod changed_settings_tests;
+mod clickhouse;
+#[cfg(test)]
+mod clickhouse_live_tests;
+#[cfg(test)]
+mod clickhouse_tests;
 #[cfg(test)]
 mod closed_tab_tests;
 #[cfg(test)]
@@ -368,7 +373,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Redis => false,
+            | tabletist_db::Driver::Redis
+            | tabletist_db::Driver::ClickHouse => false,
         },
         _ => false,
     };
@@ -381,7 +387,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             | tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
-            | tabletist_db::Driver::BigQuery => None,
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::ClickHouse => None,
         },
         _ => None,
     };

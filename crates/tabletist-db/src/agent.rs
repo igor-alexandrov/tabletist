@@ -22,7 +22,8 @@ use std::fmt;
 
 use sqlparser::ast::{Query, SetExpr, Statement, UtilityOption};
 use sqlparser::dialect::{
-    BigQueryDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+    BigQueryDialect, ClickHouseDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect,
+    SQLiteDialect,
 };
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
@@ -389,6 +390,7 @@ impl fmt::Display for Refusal {
                 let own = match dialect {
                     Dialect::Postgres => "$1, $2 and so on",
                     Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => "?",
+                    Dialect::ClickHouse => "{name:Type}",
                 };
                 write!(
                     f,
@@ -647,7 +649,7 @@ impl Analysis {
             }
             let position = index + 1;
             let fault = match self.dialect {
-                Dialect::DuckDb => Some(ParamFault::Unsupported(position)),
+                Dialect::DuckDb | Dialect::ClickHouse => Some(ParamFault::Unsupported(position)),
                 Dialect::MySql => self
                     .cast(index)
                     .is_none()
@@ -713,6 +715,15 @@ pub fn analysed(dialect: Dialect, sql: &str) -> Result<Analysis, Refusal> {
 /// ([`crate::capabilities::Support::guards`]) reads nothing while anything
 /// is. `None` where it may run.
 pub fn unguarded(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
+    match dialect {
+        // Nothing of ClickHouse's runs for an agent, guarded or not.
+        Dialect::ClickHouse => return Some(Refusal::NotAllowed("ClickHouse SQL".into())),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     if dialect.agent_support().guards || !sources.guards_anything() {
         return None;
     }
@@ -721,6 +732,7 @@ pub fn unguarded(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
         Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
         // Each of these keeps what is hidden and masked itself.
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
+        Dialect::ClickHouse => Some(Refusal::NotAllowed("ClickHouse SQL".into())),
     }
 }
 
@@ -754,6 +766,7 @@ fn read_parsed(
         Dialect::Sqlite => &SQLiteDialect {},
         Dialect::BigQuery => &BigQueryDialect {},
         Dialect::DuckDb => &DuckDbDialect {},
+        Dialect::ClickHouse => &ClickHouseDialect {},
     };
     let unread = || unread(dialect, text);
     let tokens = Tokenizer::new(parser, text)
@@ -831,7 +844,11 @@ fn read_parsed(
 fn hints_read(dialect: Dialect, tokens: &[Token], text: &str) -> Result<(), Refusal> {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return Ok(()),
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => return Ok(()),
     }
     let parsed = tokens.iter().any(|token| match token {
         Token::Whitespace(Whitespace::MultiLineComment(body)) => body.starts_with('+'),
@@ -1116,7 +1133,11 @@ fn words_read(dialect: Dialect, pieces: &[Piece]) -> Result<(), Refusal> {
                 Dialect::MySql => {
                     return Err(Refusal::NotAllowed("An assignment to a variable".into()));
                 }
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::ClickHouse => {
                     continue;
                 }
             },
@@ -1181,7 +1202,11 @@ fn pragma_table(dialect: Dialect, name: &str) -> bool {
         Dialect::Sqlite => name
             .get(..7)
             .is_some_and(|start| start.eq_ignore_ascii_case("pragma_")),
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => false,
     }
 }
 
@@ -1315,6 +1340,9 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
             ],
             &[],
         ),
+        // Every one of them: many read a file, another server or a URL, and
+        // the list of those that may be called is still to be made.
+        Dialect::ClickHouse => (&[], &[""]),
     }
 }
 
@@ -1333,7 +1361,8 @@ fn named_placeholder(dialect: Dialect, sign: char, next: Option<&Token>) -> Opti
             | Dialect::MySql
             | Dialect::Sqlite
             | Dialect::BigQuery
-            | Dialect::DuckDb,
+            | Dialect::DuckDb
+            | Dialect::ClickHouse,
             _,
         ) => false,
     };
@@ -1372,7 +1401,7 @@ fn sendable(analysis: &Analysis, params: &[Param]) -> Result<(), Refusal> {
         };
         let fault = match analysis.dialect {
             // DuckDB is never sent a decimal, a null of one either.
-            Dialect::DuckDb => Some(ParamFault::Unsupported(position)),
+            Dialect::DuckDb | Dialect::ClickHouse => Some(ParamFault::Unsupported(position)),
             Dialect::Sqlite => value
                 .filter(|text| values::sqlite_number(text).is_none())
                 .map(|_| ParamFault::Inexact(position)),
@@ -1412,6 +1441,8 @@ fn expected(dialect: Dialect, placeholders: &[String]) -> Result<usize, Refusal>
             Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
                 (written == "?").then_some(expected + 1)
             }
+            // Its parameters carry a name and a type, which none here has.
+            Dialect::ClickHouse => None,
         };
         let Some(position) = position else {
             return Err(Refusal::InvalidParams(ParamFault::Placeholder {
@@ -1988,18 +2019,58 @@ mod tests {
             Dialect::Sqlite,
             Dialect::BigQuery,
             Dialect::DuckDb,
+            Dialect::ClickHouse,
         ] {
-            assert_eq!(unguarded(dialect, &open), None, "{dialect:?}");
+            // Nothing of ClickHouse's runs, whether anything is hidden or not.
+            let refused = match dialect {
+                Dialect::ClickHouse => Some(Refusal::NotAllowed("ClickHouse SQL".into())),
+                Dialect::Postgres
+                | Dialect::MySql
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb => None,
+            };
+            assert_eq!(unguarded(dialect, &open), refused, "{dialect:?}");
             for sources in [&hiding, &masking] {
                 let expected = match dialect {
                     Dialect::DuckDb => Some(Refusal::NotKeptOnFiles),
                     Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
                     Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
+                    Dialect::ClickHouse => refused.clone(),
                 };
                 assert_eq!(unguarded(dialect, sources), expected, "{dialect:?}");
             }
         }
         assert_eq!(Refusal::NotKeptOnBigQuery.code(), "connection_unavailable");
+    }
+
+    #[test]
+    fn no_clickhouse_statement_passes_the_check() {
+        for sql in [
+            "SELECT 1",
+            "SELECT * FROM books FORMAT JSON",
+            "SELECT * FROM url('https://example.com/x.csv')",
+            "EXPLAIN SELECT 1",
+            "SHOW TABLES",
+            "INSERT INTO books VALUES (1)",
+        ] {
+            assert_eq!(
+                refused(Dialect::ClickHouse, sql),
+                Refusal::NotAllowed("ClickHouse SQL".into()),
+                "{sql}"
+            );
+            assert_eq!(
+                placeholders(Dialect::ClickHouse, sql),
+                Err(Refusal::NotAllowed("ClickHouse SQL".into())),
+                "{sql}"
+            );
+        }
+        for name in ["url", "file", "remote", "count"] {
+            assert!(
+                function_allowed(Dialect::ClickHouse, name).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -90,7 +90,12 @@ fn connection(
     let mut notes = Vec::new();
     let postgres = match driver {
         Driver::Postgres => true,
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => false,
+        Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files
+        | Driver::ClickHouse => false,
     };
     let mut tls = Tls {
         postgres,
@@ -254,7 +259,9 @@ fn connection(
                 ..ConnectSpec::default()
             }
         }
-        Driver::BigQuery | Driver::Redis | Driver::Files => return Err(Why::Malformed),
+        Driver::BigQuery | Driver::Redis | Driver::Files | Driver::ClickHouse => {
+            return Err(Why::Malformed);
+        }
     };
     let mut ssh_secret = PasswordMode::None;
     if let Some(tunnel) = tunnel {
@@ -264,7 +271,9 @@ fn connection(
     }
     let is_server = match driver {
         Driver::Postgres | Driver::MySql => true,
-        Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => false,
+        Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files | Driver::ClickHouse => {
+            false
+        }
     };
     if is_server && spec.user.is_empty() {
         notes.push(Note::NoUser);
@@ -709,7 +718,11 @@ impl Tls {
                     _,
                 ) => Ok((mode, named)),
             },
-            Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => Ok((mode, named)),
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files
+            | Driver::ClickHouse => Ok((mode, named)),
         }
     }
 }

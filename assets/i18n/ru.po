@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-28 10:38-0500\n"
+"POT-Creation-Date: 2026-12-29 08:14-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1220,7 +1220,7 @@ msgstr "Закрыть импорт подключений"
 msgid "Close a foreign key's list"
 msgstr "Закрыть список внешнего ключа"
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 msgid "Close connection"
 msgstr "Закрыть подключение"
 
@@ -1496,7 +1496,7 @@ msgstr "Изменить ячейку"
 msgid "Edit cell from nothing"
 msgstr "Изменить ячейку с пустого значения"
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 #: src/ui/connect_dialog/mod.rs src/ui/sql_results.rs src/ui/start.rs
 #: src/ui/workspace.rs
 msgid "Edit connection"
@@ -2819,8 +2819,8 @@ msgstr "«{name}» принимает другие клавиши"
 msgid "{name} takes typed keys"
 msgstr "«{name}» принимает вводимые клавиши"
 
-#: crates/tabletist-core/src/keyspace.rs src/ui/connect_dialog/mod.rs
-#: src/ui/workspace.rs
+#: crates/tabletist-core/src/keyspace.rs src/ui/clickhouse.rs
+#: src/ui/connect_dialog/mod.rs src/ui/workspace.rs
 msgid "Connected"
 msgstr "Подключено"
 
@@ -2996,6 +2996,14 @@ msgstr "Запуск"
 #: src/ui/settings/terminal.rs
 msgid "Text"
 msgstr "Текст"
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"The server or the way to it changed. Enter the password command again to use "
+"it there."
+msgstr ""
+"Сервер или путь к нему изменились. Введите команду пароля ещё раз, чтобы "
+"использовать её там."
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
 #, rust-format
@@ -3651,6 +3659,10 @@ msgstr ""
 msgid "Your saved approvals could not be verified. Review programmatic access"
 msgstr ""
 "Не удалось подтвердить сохранённые одобрения. Проверьте программный доступ"
+
+#: src/app/commands.rs
+msgid "Check the server again"
+msgstr "Проверить сервер ещё раз"
 
 #: src/app/commands.rs
 #, rust-format
@@ -4566,7 +4578,7 @@ msgstr[2] " и ещё {n}"
 msgid "A program names one as it calls, with {option}."
 msgstr "Программа называет его при вызове, с параметром {option}."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/clickhouse.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
 #: src/ui/settings/agents.rs
 msgid "Access"
@@ -6304,6 +6316,116 @@ msgstr "{type} хранит значения от -{limit} до {limit}"
 msgid "{type} holds {min} to {max}"
 msgstr "{type}: от {min} до {max}"
 
+#: src/ui/clickhouse.rs
+msgid "Address"
+msgstr "Адрес"
+
+#: src/ui/clickhouse.rs
+msgid "Agents and other programs get nothing of this connection."
+msgstr "Агенты и другие программы не получают доступа к этому подключению."
+
+#: src/ui/clickhouse.rs src/ui/history.rs src/ui/replay.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
+msgid "Cancelled"
+msgstr "Отменено"
+
+#: src/ui/clickhouse.rs src/ui/replay.rs
+msgid "Check again"
+msgstr "Проверить снова"
+
+#: src/ui/clickhouse.rs
+msgid "Checking…"
+msgstr "Проверка…"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Connecting…"
+msgstr "Подключение…"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/redis.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/history.rs src/ui/proposals.rs src/ui/workspace.rs
+msgid "Database"
+msgstr "База данных"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected"
+msgstr "Отключено"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected while idle"
+msgstr "Отключено из-за бездействия"
+
+#: src/ui/clickhouse.rs
+msgid "Last checked"
+msgstr "Последняя проверка"
+
+#: src/ui/clickhouse.rs src/ui/settings/background.rs src/ui/settings/login.rs
+msgid "Not known"
+msgstr "Неизвестно"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/terminal.rs src/ui/ddl.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/sql_editor.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "Read-only"
+msgstr "Только чтение"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Reconnect"
+msgstr "Переподключиться"
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+#, rust-format
+msgid "SSH via {host}"
+msgstr "SSH через {host}"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
+msgid "Security"
+msgstr "Безопасность"
+
+#: src/ui/clickhouse.rs src/ui/proposals.rs src/ui/settings/terminal.rs
+#: src/ui/workspace.rs
+msgid "Status"
+msgstr "Состояние"
+
+#: src/ui/clickhouse.rs
+msgid "The server could not be checked"
+msgstr "Не удалось проверить сервер"
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/mod.rs
+msgid "The user's default database"
+msgstr "База данных пользователя по умолчанию"
+
+#: src/ui/clickhouse.rs
+msgid ""
+"This version checks the server and nothing more: it lists no databases or "
+"tables and runs no queries."
+msgstr ""
+"Эта версия только проверяет сервер: она не показывает базы данных и таблицы "
+"и не выполняет запросы."
+
+#: src/ui/clickhouse.rs
+msgid "Time zone"
+msgstr "Часовой пояс"
+
+#: src/ui/clickhouse.rs
+msgid ""
+"Use a single server. If two servers answer, Tabletist refuses the connection."
+msgstr ""
+"Используйте один сервер. Если отвечают два сервера, Tabletist отклоняет "
+"подключение."
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/import_dialog.rs
+#: src/ui/workspace.rs
+msgid "User"
+msgstr "Пользователь"
+
+#: src/ui/clickhouse.rs
+#, rust-format
+msgid "{security}, when last connected"
+msgstr "{security}, при последнем подключении"
+
 #: src/ui/conflict_prompt.rs
 msgid "Keep mine, reload row"
 msgstr "Оставить мои, перечитать строку"
@@ -6683,6 +6805,13 @@ msgid "optional"
 msgstr "необязательно"
 
 #: src/ui/connect_dialog/mod.rs
+msgid ""
+"Always on: this version only checks the server, and changes nothing on it."
+msgstr ""
+"Всегда включено: эта версия только проверяет сервер и ничего на нём не "
+"меняет."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
 msgstr "Меняет поля ниже"
 
@@ -6835,6 +6964,10 @@ msgstr "Обязательно"
 msgid "Run before each connect. What it prints is the password."
 msgstr ""
 "Запускается перед каждым подключением. То, что она выводит, и есть пароль."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Same as the user"
+msgstr "Тот же, что и пользователь"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Saved in the keychain"
@@ -7179,12 +7312,6 @@ msgstr "Сертификат клиента"
 msgid "Client key"
 msgstr "Ключ клиента"
 
-#: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
-#: src/ui/workspace.rs
-msgid "Database"
-msgstr "База данных"
-
 #: src/ui/connect_dialog/redis.rs
 msgid "Group keys by"
 msgstr "Группировать ключи по"
@@ -7479,10 +7606,6 @@ msgid "SSL mode"
 msgstr "Режим SSL"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-msgid "Same as the user"
-msgstr "Тот же, что и пользователь"
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
 #: src/ui/write_prompts.rs
 msgid "Save"
@@ -7497,11 +7620,6 @@ msgid "Saved for the next connect. Off, it is asked for every time."
 msgstr ""
 "Сохраняется для следующего подключения. Если выключено, запрашивается каждый "
 "раз."
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/workspace.rs
-msgid "Security"
-msgstr "Безопасность"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/workspace.rs
@@ -7526,10 +7644,9 @@ msgstr "Тип"
 msgid "URL"
 msgstr "URL"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/workspace.rs
-msgid "User"
-msgstr "Пользователь"
+#: src/ui/connect_dialog/terminal.rs
+msgid "Always on"
+msgstr "Всегда включено"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Block every write from this app"
@@ -7560,13 +7677,12 @@ msgid "Only read commands run"
 msgstr "Выполняются только команды чтения"
 
 #: src/ui/connect_dialog/terminal.rs
+msgid "Only the server is checked"
+msgstr "Проверяется только сервер"
+
+#: src/ui/connect_dialog/terminal.rs
 msgid "Paste URL"
 msgstr "Вставить URL"
-
-#: src/ui/connect_dialog/terminal.rs src/ui/ddl.rs src/ui/import_dialog.rs
-#: src/ui/picker.rs src/ui/sql_editor.rs src/ui/start.rs src/ui/workspace.rs
-msgid "Read-only"
-msgstr "Только чтение"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "SSH host : Port"
@@ -9378,10 +9494,6 @@ msgstr "Все источники"
 #: src/ui/history.rs
 msgid "Approved"
 msgstr "Одобрено"
-
-#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
-msgid "Cancelled"
-msgstr "Отменено"
 
 #: src/ui/history.rs src/ui/sql_results.rs
 #, rust-format
@@ -12145,10 +12257,6 @@ msgstr ""
 "Отправлено программой через командную строку. Она называет себя «{agent}»: "
 "Tabletist не может это проверить."
 
-#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr "Состояние"
-
 #: src/ui/proposals.rs
 msgid ""
 "The background service is paused, or could not check what programs may do, "
@@ -13102,10 +13210,6 @@ msgstr "{table} по {columns}, {count}"
 #: src/ui/replay.rs
 msgid "Called"
 msgstr "Вызвано"
-
-#: src/ui/replay.rs
-msgid "Check again"
-msgstr "Проверить снова"
 
 #: src/ui/replay.rs
 msgid "Checking the call…"
@@ -14062,10 +14166,6 @@ msgstr "Требует внимания"
 #: src/ui/settings/background.rs
 msgid "Not checked"
 msgstr "Не проверено"
-
-#: src/ui/settings/background.rs src/ui/settings/login.rs
-msgid "Not known"
-msgstr "Неизвестно"
 
 #: src/ui/settings/background.rs
 msgid "Not running"
@@ -17554,10 +17654,6 @@ msgid "Connect to"
 msgstr "Подключение к"
 
 #: src/ui/workspace.rs
-msgid "Connecting…"
-msgstr "Подключение…"
-
-#: src/ui/workspace.rs
 msgid "Connection cancelled"
 msgstr "Подключение отменено"
 
@@ -17581,14 +17677,6 @@ msgstr "Подробности"
 #: src/ui/workspace.rs
 msgid "Disconnect"
 msgstr "Отключиться"
-
-#: src/ui/workspace.rs
-msgid "Disconnected"
-msgstr "Отключено"
-
-#: src/ui/workspace.rs
-msgid "Disconnected while idle"
-msgstr "Отключено из-за бездействия"
 
 #: src/ui/workspace.rs
 msgid "Load schema"
@@ -17630,10 +17718,6 @@ msgid "Password rejected for {user}"
 msgstr "Пароль для {user} отклонён"
 
 #: src/ui/workspace.rs
-msgid "Reconnect"
-msgstr "Переподключиться"
-
-#: src/ui/workspace.rs
 #, rust-format
 msgid "Reconnecting to {name}…"
 msgstr "Переподключение к {name}…"
@@ -17646,11 +17730,6 @@ msgstr "Ключ хоста SSH не доверенный"
 #, rust-format
 msgid "SSH tunnel to {host} failed"
 msgstr "Туннель SSH к {host} не удался"
-
-#: src/ui/workspace.rs
-#, rust-format
-msgid "SSH via {host}"
-msgstr "SSH через {host}"
 
 #: src/ui/workspace.rs
 #, rust-format

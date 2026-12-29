@@ -464,6 +464,9 @@ fn connection(
             );
         }
         "redis" => return Err("Redis is not supported in standalone profiles".into()),
+        "clickhouse" => {
+            return Err("ClickHouse is not supported in standalone profiles".into());
+        }
         _ => return Err("engine is none of sqlite, postgres and mysql".into()),
     };
     let root = Path::new(root());

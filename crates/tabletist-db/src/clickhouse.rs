@@ -1,7 +1,7 @@
-//! ClickHouse over its HTTP interface. Not an engine yet: no `Driver`
-//! names it (see
-//! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`,
-//! whose phase 2 makes it one).
+//! ClickHouse over its HTTP interface. A `Connection` opens a session of it
+//! (`conn`) on one server that shows it its own statements (`check`), and
+//! reads nothing else yet (see
+//! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`).
 //!
 //! Each statement is one POST (`http`). Rows come back as
 //! `TabSeparatedWithNamesAndTypes`, read a line at a time (`read`), so a
@@ -18,6 +18,8 @@
 //! and the rows among them. The app does so in `src/entrypoint.rs`
 //! (`log_filter`, and `without_agents_words` for a `RUST_LOG`).
 
+mod check;
+mod conn;
 mod http;
 mod read;
 
@@ -28,6 +30,8 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, BufReader};
 
+pub use check::Server;
+pub(crate) use conn::Conn;
 use http::Http;
 pub use http::{Endpoint, Login};
 use read::read_tsv;
@@ -59,6 +63,9 @@ pub struct Canceller {
 }
 
 impl Session {
+    /// Opens the transport, and says nothing to the server yet: the login is
+    /// not checked, and until [`Self::check`] said which server it is, no
+    /// count says that a statement stopped.
     pub async fn connect(endpoint: Endpoint, login: Login) -> Result<Self> {
         Ok(Self {
             http: Arc::new(Http::connect(endpoint, login).await?),
@@ -78,6 +85,32 @@ impl Session {
             http: Arc::clone(&self.http),
             running: Arc::clone(&self.running),
         }
+    }
+
+    /// Asks the server who it is, by the one statement of [`check`]. The
+    /// first answer names the session's server, and one from another is a
+    /// lost connection from then on. Its errors hold no word of the
+    /// server's.
+    pub async fn check(&self) -> Result<Server> {
+        let page = self
+            .run(
+                check::statement,
+                1,
+                &[("max_execution_time", check::MAX_SECONDS)],
+            )
+            .await
+            .map_err(check::quiet)?;
+        let server = Server::read(&page)?;
+        if *self.http.server.get_or_init(|| server.id.clone()) != server.id {
+            return Err(Error::ConnectionLost(check::TWO_SERVERS.into()));
+        }
+        Ok(server)
+    }
+
+    /// Waits until a statement left mid-run was stopped, or could not be
+    /// within [`STOP_TIMEOUT`]: for a session that takes no other.
+    async fn settle(&self) {
+        let _ = tokio::time::timeout(STOP_TIMEOUT, self.one_at_a_time.lock()).await;
     }
 
     pub async fn server_version(&self) -> Result<String> {
@@ -100,6 +133,17 @@ impl Session {
     /// rest of its statement is stopped behind it: the session's next
     /// statement waits for that.
     pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
+        self.run(|_| sql.to_owned(), limit, &[]).await
+    }
+
+    /// [`Self::select_page`] of the statement `sql` writes for its own
+    /// `query_id`, with `settings` beside those every statement has.
+    async fn run(
+        &self,
+        sql: impl FnOnce(&str) -> String,
+        limit: u32,
+        settings: &[(&str, &str)],
+    ) -> Result<RowPage> {
         let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
         // A statement left mid-run that could not be stopped then: it is
         // stopped now, or nothing else runs.
@@ -123,7 +167,9 @@ impl Session {
             }),
         };
         let mut ended = false;
-        let read = self.read_rows(sql, limit, &id, &mut ended).await;
+        let read = self
+            .read_rows(&sql(&id), limit, &id, settings, &mut ended)
+            .await;
         if ended {
             running.ended();
         } else {
@@ -153,38 +199,37 @@ impl Session {
         sql: &str,
         limit: u32,
         id: &str,
+        more: &[(&str, &str)],
         ended: &mut bool,
     ) -> Result<(Vec<crate::ColumnMeta>, read::Rows)> {
         // One row past the page says whether another page exists. The
         // server stops at about that many too, a block past it at most.
         let wanted = u64::from(limit) + 1;
         let wanted_text = wanted.to_string();
+        let settings = [
+            ("query_id", id),
+            ("readonly", "1"),
+            ("default_format", "TabSeparatedWithNamesAndTypes"),
+            // What `read_tsv` takes for a null, a boolean and the
+            // end of a line, whatever the user's profile says.
+            ("format_tsv_null_representation", "\\N"),
+            ("bool_true_representation", "true"),
+            ("bool_false_representation", "false"),
+            ("output_format_tsv_crlf_end_of_line", "0"),
+            ("max_result_rows", &wanted_text),
+            ("result_overflow_mode", "break"),
+            // Their rows follow an empty line, which `read_tsv`
+            // cannot tell from an empty cell of one column.
+            ("extremes", "0"),
+            // The server cancels the statement when its connection
+            // closes, as when its future is dropped, even if the
+            // `KILL QUERY` came before the server registered it
+            // and found nothing. Read only, as `readonly` makes it.
+            ("cancel_http_readonly_queries_on_client_close", "1"),
+        ];
         let answer = self
             .http
-            .post(
-                sql,
-                &[
-                    ("query_id", id),
-                    ("readonly", "1"),
-                    ("default_format", "TabSeparatedWithNamesAndTypes"),
-                    // What `read_tsv` takes for a null, a boolean and the
-                    // end of a line, whatever the user's profile says.
-                    ("format_tsv_null_representation", "\\N"),
-                    ("bool_true_representation", "true"),
-                    ("bool_false_representation", "false"),
-                    ("output_format_tsv_crlf_end_of_line", "0"),
-                    ("max_result_rows", &wanted_text),
-                    ("result_overflow_mode", "break"),
-                    // Their rows follow an empty line, which `read_tsv`
-                    // cannot tell from an empty cell of one column.
-                    ("extremes", "0"),
-                    // The server cancels the statement when its connection
-                    // closes, as when its future is dropped, even if the
-                    // `KILL QUERY` came before the server registered it
-                    // and found nothing. Read only, as `readonly` makes it.
-                    ("cancel_http_readonly_queries_on_client_close", "1"),
-                ],
-            )
+            .post(sql, &[&settings, more].concat())
             .await
             // The server's error, or no connection to send it on.
             .inspect_err(|error| *ended = !error.is_connection_lost())?;
@@ -197,7 +242,8 @@ impl Canceller {
     /// Asks the server to stop the statement, and returns once it took
     /// that, or with [`Error::Timeout`] after 5 seconds, connecting
     /// included. The statement may then still run, and can be cancelled
-    /// again: a cancel never clears its `query_id`.
+    /// again: a cancel never clears its `query_id`. A refusal is said by its
+    /// code, without the server's words.
     pub async fn cancel(&self) -> Result<()> {
         let Some(id) = self
             .running
@@ -210,6 +256,13 @@ impl Canceller {
         tokio::time::timeout(STOP_TIMEOUT, kill(&self.http, &id))
             .await
             .unwrap_or(Err(Error::Timeout))
+            .map_err(|error| match error {
+                Error::Query { code, .. } => Error::query(match code {
+                    Some(code) => format!("ClickHouse refused the cancel (error {code})"),
+                    None => "the server did not take the cancel".to_owned(),
+                }),
+                other => check::quiet(other),
+            })
     }
 }
 
@@ -265,7 +318,10 @@ async fn stop(http: &Http, id: &str) -> Result<()> {
 /// Sends a `KILL QUERY` that waits (`SYNC`), and says whether the statement
 /// ended: its row says `finished`, or the kill found nothing and the server
 /// counts nothing running under `id`. An answer without a row is no proof
-/// alone, for 25.8 then sends no byte at all.
+/// alone, for 25.8 then sends no byte at all. Nor is a count of nothing: it
+/// is taken only from the server the session was checked on, and only where
+/// it counts itself, or it may be that of a server the statement never ran
+/// on, or of a user who is shown no statement.
 async fn killed(http: &Http, id: &str) -> Result<bool> {
     // `id` is ours (`query_id`): letters, digits and dashes only.
     let sql = format!("KILL QUERY WHERE query_id = '{id}' SYNC FORMAT TabSeparatedWithNames");
@@ -273,9 +329,16 @@ async fn killed(http: &Http, id: &str) -> Result<bool> {
     if !answer.is_empty() && answer != KILL_NAMES {
         return Ok(kill_finished(&answer, id));
     }
-    let sql =
-        format!("SELECT count() FROM system.processes WHERE query_id = '{id}' FORMAT TabSeparated");
-    Ok(said(http, &sql, &[("extremes", "0"), LINES_END]).await? == "0\n")
+    let Some(server) = http.server.get() else {
+        return Ok(false);
+    };
+    let sql = format!(
+        "SELECT toString(serverUUID()), countIf(query_id = '{id}'), \
+         countIf(query_id = currentQueryID()) FROM system.processes \
+         WHERE query_id = '{id}' OR query_id = currentQueryID() FORMAT TabSeparated"
+    );
+    let counted = said(http, &sql, &[("extremes", "0"), LINES_END]).await?;
+    Ok(counted == format!("{server}\t0\t1\n"))
 }
 
 /// The names a `KILL QUERY` answers with in `TabSeparatedWithNames`.
@@ -513,7 +576,18 @@ mod tests {
             password: "p".into(),
             database: String::new(),
         };
-        Session::connect(endpoint, login).await.unwrap()
+        let session = Session::connect(endpoint, login).await.unwrap();
+        // As its check would have said.
+        session.http.server.set(SERVER.into()).unwrap();
+        session
+    }
+
+    const SERVER: &str = "bfe604b9-c12a-49aa-9bc1-73c64d3921bf";
+
+    /// The count's answer: how many statements of the id, and of its own,
+    /// `server` runs.
+    fn counted(server: &str, running: u8, own: u8) -> String {
+        format!("{server}\t{running}\t{own}\n")
     }
 
     /// Starts `SELECT 1`, which the server never answers, drops it mid-run
@@ -906,7 +980,8 @@ mod tests {
     async fn a_kill_that_found_nothing_is_confirmed_by_a_count() {
         // 25.8 answers with no byte where nothing matches, not with names.
         for nothing in ["", KILL_NAMES] {
-            let (port, asked, _) = kill_server(vec![nothing.into(), "0\n".into()], false).await;
+            let (port, asked, _) =
+                kill_server(vec![nothing.into(), counted(SERVER, 0, 1)], false).await;
             let session = session_on(port).await;
             let id = drop_mid_run(&session).await;
             drop(session.one_at_a_time.lock().await);
@@ -915,7 +990,9 @@ mod tests {
             assert_eq!(asked.len(), 2, "{asked:?}");
             assert!(
                 asked[1].ends_with(&format!(
-                    "SELECT count() FROM system.processes WHERE query_id = '{id}' \
+                    "SELECT toString(serverUUID()), countIf(query_id = '{id}'), \
+                     countIf(query_id = currentQueryID()) FROM system.processes \
+                     WHERE query_id = '{id}' OR query_id = currentQueryID() \
                      FORMAT TabSeparated"
                 )),
                 "{asked:?}"
@@ -938,28 +1015,45 @@ mod tests {
             "{KILL_NAMES}finished\t{{id}}\tu\t{}\n",
             "x".repeat(64 * 1024)
         );
-        let cases: [(&str, Vec<String>); 12] = [
-            ("still counted", vec!["".into(), "1\n".into()]),
+        let none = counted(SERVER, 0, 1);
+        let cases: [(&str, Vec<String>); 16] = [
+            ("still counted", vec!["".into(), counted(SERVER, 1, 1)]),
+            (
+                "a count that misses itself",
+                vec!["".into(), counted(SERVER, 0, 0)],
+            ),
+            (
+                "another server's count",
+                vec![
+                    "".into(),
+                    counted("11111111-c12a-49aa-9bc1-73c64d3921bf", 0, 1),
+                ],
+            ),
+            ("a count of no server's", vec!["".into(), counted("", 0, 1)]),
+            ("a count alone", vec!["".into(), "0\n".into()]),
             ("a blank count", vec!["".into(), "".into()]),
-            ("a count with no end", vec!["".into(), "0".into()]),
-            ("a count and more", vec!["".into(), "0\n0\n".into()]),
+            (
+                "a count with no end",
+                vec!["".into(), none.trim_end().to_owned()],
+            ),
+            ("a count and more", vec!["".into(), format!("{none}{none}")]),
             (
                 "a count cut short",
                 vec![
                     "".into(),
-                    "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n0\n".into(),
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{none}"),
                 ],
             ),
-            ("a blank line", vec!["\n".into(), "0\n".into()]),
+            ("a blank line", vec!["\n".into(), none.clone()]),
             (
                 "names cut short",
-                vec!["kill_status\tquery".into(), "0\n".into()],
+                vec!["kill_status\tquery".into(), none.clone()],
             ),
             (
                 "a kill cut before any row",
                 vec![
                     "HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n".into(),
-                    "0\n".into(),
+                    none.clone(),
                 ],
             ),
             (
@@ -990,6 +1084,18 @@ mod tests {
         }
     }
 
+    /// A session no check has told its server takes no count's word.
+    #[tokio::test]
+    async fn an_unchecked_session_takes_no_count_for_an_end() {
+        let (port, asked, _) = kill_server(vec!["".into(), counted(SERVER, 0, 1)], false).await;
+        let mut session = session_on(port).await;
+        Arc::get_mut(&mut session.http).unwrap().server = OnceLock::new();
+        let id = drop_mid_run(&session).await;
+        drop(session.one_at_a_time.lock().await);
+        assert_eq!(session.running.lock().unwrap().clone(), Some(id));
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
     /// Against the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is set.
     #[tokio::test]
     async fn a_server_that_runs_nothing_under_an_id_needs_no_stopping() {
@@ -1011,6 +1117,8 @@ mod tests {
             database: url.path().trim_start_matches('/').to_owned(),
         };
         let session = Session::connect(endpoint, login).await.unwrap();
+        assert!(stop(&session.http, &query_id()).await.is_err());
+        session.check().await.unwrap();
         stop(&session.http, &query_id()).await.unwrap();
     }
 

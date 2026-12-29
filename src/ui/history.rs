@@ -107,7 +107,7 @@ pub fn show(
         return Vec::new();
     };
     // Nothing of it without SQL (Redis).
-    let Some(dialect) = workspace.driver.dialect() else {
+    let Some(dialect) = workspace.driver.sql_dialect() else {
         return Vec::new();
     };
     let production = workspace.environment.is_production();

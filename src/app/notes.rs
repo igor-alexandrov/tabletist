@@ -151,7 +151,7 @@ impl App {
     /// it: the database the workspace reads, its schema and its name.
     fn described_key(&self, tab: ConnTabId, id: TabId) -> Option<(String, Key)> {
         let workspace = self.workspace(tab)?;
-        workspace.driver.dialect()?;
+        workspace.driver.sql_dialect()?;
         let object = workspace.object_tab(id)?;
         let key = Key {
             database: workspace.spec.database.clone(),

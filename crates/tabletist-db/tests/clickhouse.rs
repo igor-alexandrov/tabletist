@@ -11,7 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
-use tabletist_db::{Error, TlsMode, Value};
+use tabletist_db::{
+    Access, ConnectSpec, Connection, Driver, Error, HostKeys, Secrets, SshAuth, SshSpec, SshStage,
+    TlsMode, Value,
+};
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
 fn from_url(variable: &str, tls: TlsMode) -> Option<(Endpoint, Login)> {
@@ -54,7 +57,10 @@ fn ca_file() -> PathBuf {
 
 async fn session() -> Option<Session> {
     let (endpoint, login) = plain()?;
-    Some(Session::connect(endpoint, login).await.unwrap())
+    let session = Session::connect(endpoint, login).await.unwrap();
+    // As a connection does: a stop is confirmed by the server it names.
+    session.check().await.unwrap();
+    Some(session)
 }
 
 /// Cancels until `running` ends, which a first cancel can miss when the
@@ -75,6 +81,311 @@ async fn cancel_until_done(
     })
     .await
     .expect("the query was not cancelled")
+}
+
+/// A connection's spec and secrets to where a test's URL leads.
+fn spec((endpoint, login): (Endpoint, Login)) -> (ConnectSpec, Secrets) {
+    let spec = ConnectSpec {
+        driver: Driver::ClickHouse,
+        host: endpoint.host,
+        port: endpoint.port,
+        user: login.user,
+        database: login.database,
+        tls: endpoint.tls,
+        ca_file: endpoint.ca_file,
+        ..ConnectSpec::default()
+    };
+    let secrets = Secrets {
+        password: Some(login.password),
+        ..Secrets::default()
+    };
+    (spec, secrets)
+}
+
+/// What a connection says of its server. What it refuses is counted
+/// against a server of the unit tests' own (`clickhouse/conn.rs`).
+async fn says_its_server(connection: Connection, encrypted: bool) {
+    assert_eq!(connection.driver(), Driver::ClickHouse);
+    assert_eq!(connection.is_encrypted(), encrypted);
+    let version = connection.server_version().await.unwrap();
+    assert!(version.starts_with("ClickHouse 2"), "{version}");
+    let zone = connection.session_zone().await.unwrap();
+    assert_eq!(zone.as_deref(), Some("UTC"));
+
+    // Nothing runs: there is nothing to cancel, and that is no error.
+    connection.cancel_handle().cancel().await.unwrap();
+    connection.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_opens_over_http_and_https() {
+    if let Some(plain) = plain() {
+        let (spec, secrets) = spec(plain);
+        let connection = Connection::connect(&spec, &secrets).await.unwrap();
+        says_its_server(connection, false).await;
+        // Asked to write, it opens read-only.
+        let hosts = HostKeys::default();
+        let connection = Connection::connect_with(&spec, &secrets, &hosts, Access::Writable)
+            .await
+            .unwrap();
+        assert_eq!(connection.access(), Access::ReadOnly);
+        says_its_server(connection, false).await;
+    }
+    for tls in [
+        TlsMode::Prefer,
+        TlsMode::Require,
+        TlsMode::VerifyCa,
+        TlsMode::VerifyFull,
+    ] {
+        let Some((mut endpoint, login)) = https(tls) else {
+            return;
+        };
+        let verifies = matches!(tls, TlsMode::VerifyCa | TlsMode::VerifyFull);
+        if verifies {
+            // The system's roots do not know the test CA.
+            let (spec, secrets) = spec((endpoint.clone(), login.clone()));
+            let error = Connection::connect(&spec, &secrets).await.err().unwrap();
+            assert!(matches!(error, Error::Tls(_)), "{tls:?}: {error:?}");
+            endpoint.ca_file = Some(ca_file());
+        }
+        let (spec, secrets) = spec((endpoint, login));
+        let connection = Connection::connect(&spec, &secrets).await.unwrap();
+        says_its_server(connection, true).await;
+    }
+}
+
+/// Through the compose network's SSH server, by the name the server has
+/// there, which its certificate names: verify-full checks that, and not
+/// where the tunnel listens.
+#[tokio::test]
+async fn a_connection_opens_through_ssh() {
+    let Some(plain) = plain() else { return };
+    let Ok(ssh) = std::env::var("TABLETIST_TEST_SSH_URL") else {
+        eprintln!("skipped: TABLETIST_TEST_SSH_URL is not set");
+        return;
+    };
+    let ssh = url::Url::parse(&ssh).unwrap();
+    let (mut spec, mut secrets) = spec(plain);
+    spec.host = "clickhouse".into();
+    spec.ssh = Some(SshSpec {
+        host: ssh.host_str().unwrap().to_owned(),
+        port: ssh.port(),
+        user: ssh.username().to_owned(),
+        auth: SshAuth::Password,
+    });
+    secrets.ssh_password = ssh.password().map(str::to_owned);
+    let mut hosts = HostKeys::default();
+    for (port, tls) in [
+        (8123, TlsMode::Disable),
+        (8443, TlsMode::VerifyFull),
+        (1, TlsMode::Disable),
+    ] {
+        spec.port = port;
+        spec.tls = tls;
+        spec.ca_file = (tls == TlsMode::VerifyFull).then(ca_file);
+        let mut opened = Connection::connect_with(&spec, &secrets, &hosts, Access::ReadOnly).await;
+        if let Err(Error::Ssh {
+            stage:
+                SshStage::HostKeyUnknown {
+                    host,
+                    port,
+                    fingerprint,
+                },
+            ..
+        }) = &opened
+        {
+            hosts.trust(host, *port, fingerprint);
+            opened = Connection::connect_with(&spec, &secrets, &hosts, Access::ReadOnly).await;
+        }
+        match port {
+            // Nothing listens there: the tunnel says so.
+            1 => {
+                let error = opened.err().unwrap();
+                assert!(!matches!(error, Error::Timeout), "{error:?}");
+            }
+            _ => says_its_server(opened.unwrap(), port == 8443).await,
+        }
+    }
+}
+
+/// The compose file's disposable server, the only one a test may change.
+const FIXTURE_URL: &str = "http://tabletist:tabletist@localhost:58123/tabletist";
+
+/// The compose server, proven, to make users on.
+struct Fixture(());
+
+impl Fixture {
+    /// `None` wherever the tests' URL leads but there, or where what
+    /// answers there is not the compose server: one that serves the
+    /// certificate made for it on its HTTPS port, says the same
+    /// `serverUUID()` on both, and has its settings, its user and no
+    /// database of anyone's.
+    async fn proven() -> Option<Self> {
+        if std::env::var("TABLETIST_TEST_CLICKHOUSE_URL").as_deref() != Ok(FIXTURE_URL) {
+            return None;
+        }
+        let mut answers = Vec::new();
+        for (port, tls) in [(58123, TlsMode::Disable), (58443, TlsMode::VerifyFull)] {
+            let endpoint = Endpoint {
+                // Where compose publishes it, and nowhere a name leads.
+                host: "127.0.0.1".into(),
+                port,
+                via: None,
+                tls,
+                ca_file: (tls == TlsMode::VerifyFull).then(ca_file),
+            };
+            let login = Login {
+                user: "tabletist".into(),
+                password: "tabletist".into(),
+                database: "tabletist".into(),
+            };
+            let asked = tokio::time::timeout(Duration::from_secs(10), async {
+                let session = Session::connect(endpoint, login).await?;
+                session
+                    .select_page(
+                        "SELECT toString(serverUUID()), currentUser(), currentDatabase(), \
+                         toString(getSetting('http_receive_timeout')), \
+                         (SELECT toString(count()) FROM system.databases WHERE lower(name) \
+                          NOT IN ('tabletist', 'default', 'system', 'information_schema'))",
+                        1,
+                    )
+                    .await
+            })
+            .await;
+            let mut page = asked.ok()?.ok()?;
+            answers.push(page.rows.pop()?);
+        }
+        let text = |text: &str| Value::Text(text.into());
+        let is_it = answers[0] == answers[1]
+            && answers[0][1..] == [text("tabletist"), text("tabletist"), text("5"), text("0")];
+        is_it.then_some(Self(()))
+    }
+
+    /// Runs `sql` there, over a request of its own: a session only reads.
+    /// A failure says no more than that, for what was sent and what came
+    /// back hold names and passwords.
+    async fn administer(&self, sql: &str) -> Result<(), &'static str> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let request = format!(
+            "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             X-ClickHouse-User: tabletist\r\nX-ClickHouse-Key: tabletist\r\n\
+             Content-Length: {}\r\n\r\n{sql}",
+            sql.len()
+        );
+        let answered = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", 58123)).await?;
+            socket.write_all(request.as_bytes()).await?;
+            let mut start = [0; 12];
+            socket.read_exact(&mut start).await?;
+            Ok::<_, std::io::Error>(start)
+        })
+        .await;
+        match answered {
+            Ok(Ok(start)) if &start == b"HTTP/1.1 200" => Ok(()),
+            Ok(Ok(_)) => Err("the fixture refused a statement"),
+            Ok(Err(_)) => Err("the fixture could not be asked"),
+            Err(_) => Err("the fixture did not answer in time"),
+        }
+    }
+}
+
+const TEST_KEY: &str = "PRIVATE-key";
+
+/// Why `spec` was refused. Neither the server's words nor a name of ours
+/// may be in it; which one was is not printed.
+async fn refusal(spec: &ConnectSpec, password: &str) -> Error {
+    let secrets = Secrets {
+        password: Some(password.into()),
+        ..Secrets::default()
+    };
+    let error = Connection::connect(spec, &secrets).await.err().unwrap();
+    let said = format!("{error} {error:?}");
+    let clean = !said.contains("PRIVATE") && !said.contains("DB::Exception");
+    assert!(clean, "a refusal repeats the server or the login");
+    error
+}
+
+#[tokio::test]
+async fn a_refused_login_or_database_is_said_in_our_words() {
+    let Some((endpoint, login)) = plain() else {
+        return;
+    };
+    let password = login.password.clone();
+    let (good, _) = spec((endpoint, login));
+    let error = refusal(&good, TEST_KEY).await;
+    assert!(matches!(error, Error::Auth(_)));
+    let nowhere = ConnectSpec {
+        database: "PRIVATE_db".into(),
+        ..good
+    };
+    let error = refusal(&nowhere, &password).await;
+    assert!(error.to_string().contains("no such database"));
+}
+
+/// Users the server takes and who could not have a statement stopped for
+/// certain, and one with the single grant that needs. Made on the compose
+/// server only.
+#[tokio::test]
+async fn a_user_whose_statements_could_not_be_stopped_is_refused() {
+    let Some(fixture) = Fixture::proven().await else {
+        eprintln!("skipped: making users needs the compose file's own server");
+        return;
+    };
+    let names = ["bare", "one", "two", "hidden", "granted"]
+        .map(|kind| format!("PRIVATE_{kind}_{}", std::process::id()));
+    let [bare, one, two, hidden, granted] = &names;
+    let mut made = Ok(());
+    for sql in [
+        format!("CREATE USER {bare}, {hidden}, {granted} IDENTIFIED BY '{TEST_KEY}'"),
+        format!("CREATE USER {one} IDENTIFIED BY '{TEST_KEY}' SETTINGS readonly = 1"),
+        format!("CREATE USER {two} IDENTIFIED BY '{TEST_KEY}' SETTINGS readonly = 2"),
+        format!("GRANT SELECT ON system.processes TO {one}, {two}, {hidden}, {granted}"),
+        format!("CREATE ROW POLICY {hidden} ON system.processes USING 0 TO {hidden}"),
+    ] {
+        if made.is_ok() {
+            made = fixture.administer(&sql).await;
+        }
+    }
+    // Asked first and judged after, so that the users go whatever is said.
+    let mut opened = Vec::new();
+    if made.is_ok() {
+        for name in &names {
+            let spec = ConnectSpec {
+                driver: Driver::ClickHouse,
+                host: "127.0.0.1".into(),
+                port: 58123,
+                user: name.clone(),
+                tls: TlsMode::Disable,
+                ..ConnectSpec::default()
+            };
+            let secrets = Secrets {
+                password: Some(TEST_KEY.into()),
+                ..Secrets::default()
+            };
+            opened.push(Connection::connect(&spec, &secrets).await.map(|_| ()));
+        }
+    }
+    let unruled = fixture
+        .administer(&format!(
+            "DROP ROW POLICY IF EXISTS {hidden} ON system.processes"
+        ))
+        .await;
+    let dropped = fixture
+        .administer(&format!("DROP USER IF EXISTS {}", names.join(", ")))
+        .await;
+    assert_eq!((made, unruled, dropped), (Ok(()), Ok(()), Ok(())));
+
+    let clean = !format!("{opened:?}").contains("PRIVATE");
+    assert!(clean, "a refusal repeats the login");
+    let refused = |at: usize, why: &str| {
+        let error = opened[at].as_ref().err().map(Error::to_string);
+        assert!(error.is_some_and(|error| error.contains(why)), "{why}");
+    };
+    refused(0, "GRANT SELECT ON system.processes");
+    refused(1, "sets readonly");
+    refused(2, "sets readonly");
+    refused(3, "does not show this user");
+    assert_eq!(opened[4], Ok(()), "that one grant is all a user needs");
 }
 
 #[tokio::test]

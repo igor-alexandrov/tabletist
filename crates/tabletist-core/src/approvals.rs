@@ -1268,7 +1268,8 @@ pub fn proposable(record: Option<&Record>, connection: &str, now: &ProposeNow) -
         | tabletist_db::Driver::Sqlite => {}
         tabletist_db::Driver::BigQuery
         | tabletist_db::Driver::Files
-        | tabletist_db::Driver::Redis => return refused(NotProposable::NotSupported, false),
+        | tabletist_db::Driver::Redis
+        | tabletist_db::Driver::ClickHouse => return refused(NotProposable::NotSupported, false),
     }
     if now.administrator_forbids {
         return refused(NotProposable::Off(Off::Administrator), false);

@@ -295,7 +295,8 @@ fn param_card(
     let removable = form.remappable() || !used;
     // A Files connection takes no decimal: DuckDB is never sent one.
     let decimals = match form.dialect {
-        tabletist_db::Dialect::DuckDb => false,
+        // No query of ClickHouse's is saved for programs.
+        tabletist_db::Dialect::DuckDb | tabletist_db::Dialect::ClickHouse => false,
         tabletist_db::Dialect::Postgres
         | tabletist_db::Dialect::MySql
         | tabletist_db::Dialect::Sqlite

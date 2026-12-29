@@ -111,7 +111,11 @@ fn bar_text(dialect: Dialect, column: &ColumnMeta, value: &Value) -> Result<Stri
     // PostgreSQL pads `char(n)`, and its `=` ignores the padding.
     let padded = match dialect {
         Dialect::Postgres => base(&column.type_name) == "bpchar",
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => false,
     };
     let text = if padded {
         text.trim_end_matches(' ').to_owned()
@@ -150,6 +154,8 @@ fn compares(dialect: Dialect, column: &ColumnMeta, value: &Value) -> Result<(), 
         Dialect::Sqlite => sqlite(&name, value),
         Dialect::BigQuery => bigquery(&name, column.kind, value),
         Dialect::DuckDb => duckdb(&name, column.kind),
+        // None is offered until its types are known.
+        Dialect::ClickHouse => Err(Unfit::Type),
     }
 }
 

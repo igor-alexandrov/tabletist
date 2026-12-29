@@ -639,7 +639,7 @@ pub fn confirm_write(
         },
     };
     // Nothing writes without SQL (Redis).
-    let Some(dialect) = workspace.driver.dialect() else {
+    let Some(dialect) = workspace.driver.sql_dialect() else {
         return Vec::new();
     };
     // What the tab's own panel shows: the box leaves its statements to no

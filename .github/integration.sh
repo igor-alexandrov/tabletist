@@ -4,6 +4,7 @@
 set -euo pipefail
 
 agent_test=ssh::tests::the_agent_lists_its_keys
+clickhouse_test=backend::tests::a_clickhouse_session_opens_and_a_test_checks_its_login
 service_test=servers::a_server_is_written_once_by_what_was_approved
 common=(agent ddl delete_rows export insert_audit lookup proposals)
 bin="${RUNNER_TEMP:?}/integration"
@@ -11,7 +12,7 @@ bin="${RUNNER_TEMP:?}/integration"
 build() {
     local targets=("${common[@]}" files_attach mysql postgres service ssh)
     local tests=() name path
-    # ClickHouse is not an engine yet: only its own suite runs these.
+    # ClickHouse only connects yet: only its own suite runs these.
     targets+=(clickhouse)
     mkdir "$bin"
     for name in "${targets[@]}"; do
@@ -44,6 +45,12 @@ case "$1" in
         # the tunnel's test has to be among those the filter runs.
         : "${TABLETIST_TEST_CLICKHOUSE_URL:?}" "${TABLETIST_TEST_CLICKHOUSE_HTTPS_URL:?}"
         : "${TABLETIST_TEST_SSH_URL:?}"
+        # The core's session on it: a connect, its checks and a Test.
+        (
+            cd crates/tabletist-core
+            "$bin/tabletist_core" "$clickhouse_test" --list | grep -Fx "$clickhouse_test: test"
+            "$bin/tabletist_core" "$clickhouse_test" --exact
+        )
         cd crates/tabletist-db
         "$bin/tabletist_db" clickhouse:: --list |
             grep -Fx "clickhouse::tests::a_tunnel_carries_the_session_and_tls_checks_the_real_host: test"

@@ -731,13 +731,15 @@ fn shared_engine(a: Driver, b: Driver) -> Option<Driver> {
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
-            | Driver::Files,
+            | Driver::Files
+            | Driver::ClickHouse,
             Driver::Postgres
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
-            | Driver::Files,
+            | Driver::Files
+            | Driver::ClickHouse,
         ) => None,
     }
 }
@@ -754,7 +756,7 @@ pub fn same_target(a: &ConnectSpec, b: &ConnectSpec) -> bool {
                 && a.database == b.database
                 && same_route(a.ssh.as_ref(), b.ssh.as_ref())
         }
-        Some(Driver::BigQuery | Driver::Redis | Driver::Files) | None => false,
+        Some(Driver::BigQuery | Driver::Redis | Driver::Files | Driver::ClickHouse) | None => false,
     }
 }
 
@@ -857,7 +859,9 @@ impl Row {
             Some(read_only)
         };
         let password = match spec.driver {
-            Driver::Postgres | Driver::MySql | Driver::Redis => PasswordMode::Ask,
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
+                PasswordMode::Ask
+            }
             Driver::Sqlite | Driver::BigQuery | Driver::Files => PasswordMode::None,
         };
         SavedConnection {

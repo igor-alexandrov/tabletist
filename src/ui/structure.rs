@@ -149,8 +149,9 @@ fn keeps_comments(driver: Driver) -> bool {
     match driver {
         // BigQuery's column descriptions are its comments.
         Driver::Postgres | Driver::MySql | Driver::BigQuery => true,
-        // A file keeps none, and Redis has no structure to show.
-        Driver::Sqlite | Driver::Files | Driver::Redis => false,
+        // A file keeps none, Redis has no structure to show, and
+        // ClickHouse's is not read yet.
+        Driver::Sqlite | Driver::Files | Driver::Redis | Driver::ClickHouse => false,
     }
 }
 
@@ -733,7 +734,7 @@ pub fn show(
     // The view's cursor shows while the view has the keys.
     let cursor = (workspace.pane == Pane::Grid).then_some(object.structure_cursor);
     // Nothing of a structure without SQL (Redis).
-    let Some(dialect) = workspace.driver.dialect() else {
+    let Some(dialect) = workspace.driver.sql_dialect() else {
         return Vec::new();
     };
     // Where the engine keeps no comment, the view has no place for one.

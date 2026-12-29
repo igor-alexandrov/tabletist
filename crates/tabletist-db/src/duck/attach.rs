@@ -163,10 +163,12 @@ pub(super) fn statements(at: usize, attaching: &Attaching, via: Option<u16>) -> 
                 file: Some(path),
             })
         }
-        Driver::BigQuery | Driver::Files | Driver::Redis => Err(Error::Connect(format!(
-            "Can't attach {}: only a PostgreSQL, MySQL or SQLite connection can be attached",
-            attaching.name
-        ))),
+        Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse => {
+            Err(Error::Connect(format!(
+                "Can't attach {}: only a PostgreSQL, MySQL or SQLite connection can be attached",
+                attaching.name
+            )))
+        }
     }
 }
 

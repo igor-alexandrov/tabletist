@@ -39,6 +39,8 @@ pub fn listed(dialect: Dialect) -> bool {
         // Its keys are not enforced, and a count is billed by what it
         // scans.
         Dialect::BigQuery => false,
+        // It has no foreign keys.
+        Dialect::ClickHouse => false,
     }
 }
 
@@ -140,8 +142,9 @@ fn is_denied(dialect: Dialect, error: &Error) -> bool {
         Dialect::Postgres => code.as_deref() == Some("42501"),
         // Refused on the table, on a column of it, and on the database.
         Dialect::MySql => matches!(named.number, Some(1142 | 1143 | 1044)),
-        // Neither has users, and nothing is counted on BigQuery.
-        Dialect::Sqlite | Dialect::DuckDb | Dialect::BigQuery => false,
+        // Neither has users, and nothing is counted on BigQuery or
+        // ClickHouse.
+        Dialect::Sqlite | Dialect::DuckDb | Dialect::BigQuery | Dialect::ClickHouse => false,
     }
 }
 

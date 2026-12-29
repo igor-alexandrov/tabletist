@@ -61,7 +61,7 @@ impl Engine {
             (Driver::Files, _) => Some(Self::DuckDb),
             (Driver::MySql, Some(version)) if version.starts_with("MariaDB") => Some(Self::MariaDb),
             (Driver::MySql, Some(_)) => Some(Self::MySql),
-            (Driver::MySql | Driver::BigQuery | Driver::Redis, _) => None,
+            (Driver::MySql | Driver::BigQuery | Driver::Redis | Driver::ClickHouse, _) => None,
         }
     }
 
@@ -2238,7 +2238,7 @@ Execution Time: 1.0 ms
         // A version not known yet names neither.
         assert_eq!(Engine::of(Driver::MySql, None), None);
         assert_eq!(Engine::of(Driver::Files, None), Some(Engine::DuckDb));
-        for driver in [Driver::BigQuery, Driver::Redis] {
+        for driver in [Driver::BigQuery, Driver::Redis, Driver::ClickHouse] {
             assert_eq!(Engine::of(driver, Some("x")), None);
         }
         assert!(Engine::Postgres.rolls_back());

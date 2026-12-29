@@ -311,7 +311,8 @@ impl Reader {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => return Err(ReadError::NotSupported),
+            | Driver::Files
+            | Driver::ClickHouse => return Err(ReadError::NotSupported),
         }
         let opening = async {
             let tunnel = match &spec.ssh {

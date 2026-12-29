@@ -39,6 +39,13 @@ pub(super) fn book_covers(driver: Driver) -> Ddl {
             heading: None,
             parts: Vec::new(),
         },
+        // Nor is ClickHouse's yet.
+        Driver::ClickHouse => Ddl {
+            driver,
+            server: "ClickHouse".into(),
+            heading: None,
+            parts: Vec::new(),
+        },
         Driver::Postgres => Ddl {
             driver,
             server: "PostgreSQL 17.2".into(),

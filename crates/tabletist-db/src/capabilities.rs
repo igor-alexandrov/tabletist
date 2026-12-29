@@ -18,6 +18,9 @@ pub enum Execution {
     /// the statement keeps it a read, and the job is billed as any query
     /// is.
     QueryJob,
+    /// Not at all: Tabletist runs no statement of the engine's, an agent's
+    /// or anyone's.
+    Unavailable,
 }
 
 impl Execution {
@@ -26,6 +29,7 @@ impl Execution {
         match self {
             Self::ReadOnlyTransaction => "read_only_transaction",
             Self::QueryJob => "query_job",
+            Self::Unavailable => "unavailable",
         }
     }
 
@@ -34,6 +38,7 @@ impl Execution {
         match self {
             Self::ReadOnlyTransaction => "read-only transaction",
             Self::QueryJob => "query job",
+            Self::Unavailable => "not run",
         }
     }
 }
@@ -141,13 +146,29 @@ impl Dialect {
                 column_search: false,
                 execution: Execution::QueryJob,
             },
+            // Nothing at all: the dialect is known, and what it could do
+            // for an agent is still to be built and checked.
+            Self::ClickHouse => Support {
+                engine: "ClickHouse",
+                list_schemas: false,
+                list_tables: false,
+                describe_tables: false,
+                query: false,
+                placeholders: "",
+                explain: false,
+                guards: false,
+                discovery_guarded: false,
+                column_search: false,
+                execution: Execution::Unavailable,
+            },
         }
     }
 }
 
 impl Driver {
     /// What a connection of this driver can do for an agent: nothing for
-    /// Redis, which agents do not get in this version (it has no SQL).
+    /// Redis, which agents do not get in this version (it has no SQL), and
+    /// nothing for ClickHouse, whose dialect alone gives them nothing.
     pub const fn agent_support(self) -> Option<Support> {
         match self {
             Self::Postgres => Some(Dialect::Postgres.agent_support()),
@@ -156,7 +177,7 @@ impl Driver {
             Self::Sqlite => Some(Dialect::Sqlite.agent_support()),
             Self::BigQuery => Some(Dialect::BigQuery.agent_support()),
             Self::Files => Some(Dialect::DuckDb.agent_support()),
-            Self::Redis => None,
+            Self::Redis | Self::ClickHouse => None,
         }
     }
 }
@@ -200,6 +221,27 @@ mod tests {
             Some(("BigQuery", "?", false, false, QueryJob))
         );
         assert_eq!(said(Driver::Redis), None);
+        assert_eq!(said(Driver::ClickHouse), None);
+    }
+
+    #[test]
+    fn the_clickhouse_dialect_gives_an_agent_nothing() {
+        assert_eq!(
+            Dialect::ClickHouse.agent_support(),
+            Support {
+                engine: "ClickHouse",
+                list_schemas: false,
+                list_tables: false,
+                describe_tables: false,
+                query: false,
+                placeholders: "",
+                explain: false,
+                guards: false,
+                discovery_guarded: false,
+                column_search: false,
+                execution: Execution::Unavailable,
+            }
+        );
     }
 
     #[test]
@@ -233,6 +275,7 @@ mod tests {
             "read_only_transaction"
         );
         assert_eq!(Execution::QueryJob.as_str(), "query_job");
+        assert_eq!(Execution::Unavailable.as_str(), "unavailable");
         assert_eq!(
             Execution::ReadOnlyTransaction.ran_as(),
             "read-only transaction"

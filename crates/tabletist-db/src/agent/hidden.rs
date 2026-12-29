@@ -913,7 +913,7 @@ impl Hidden {
                     self.check_function(name)?;
                 }
             }
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::ClickHouse => {}
         }
         masked::check(read, &self.masks_known())
     }
@@ -1241,9 +1241,11 @@ pub fn system_schema(dialect: Dialect, schema: &str) -> bool {
     match dialect {
         // By its schema alone: SQLite's and DuckDB's own are told by
         // their names, which no schema of theirs holds alone.
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => {
-            system_catalog(dialect, Some(schema), "")
-        }
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => system_catalog(dialect, Some(schema), ""),
         Dialect::Sqlite => false,
     }
 }
@@ -1266,6 +1268,7 @@ fn system_catalog(dialect: Dialect, schema: Option<&str>, name: &str) -> bool {
         Dialect::MySql => in_schema(&["information_schema", "mysql", "performance_schema", "sys"]),
         // INFORMATION_SCHEMA is every dataset's own.
         Dialect::BigQuery => schema.is_some_and(|schema| same(schema, "information_schema")),
+        Dialect::ClickHouse => in_schema(&["system", "information_schema"]),
         // SQLite's own tables are `sqlite_` ones, in any schema, and
         // `dbstat` describes every table's pages.
         Dialect::Sqlite => fold(name).starts_with("sqlite_") || same(name, "dbstat"),

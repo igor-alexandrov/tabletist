@@ -153,13 +153,21 @@ fn tls_label(connection: &SavedConnection) -> (String, Option<bool>) {
             false => ("No TLS".into(), (!local).then_some(false)),
         },
         (
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::ClickHouse,
             true,
         ) => ("Local".into(), None),
         // HTTPS to Google's API, verified against the system roots: the
         // database TLS modes are not its to set.
         (Driver::BigQuery, false) => ("HTTPS".into(), Some(true)),
-        (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files, false) => {
+        (
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::ClickHouse,
+            false,
+        ) => {
             let text = match connection.spec.tls {
                 TlsMode::Disable => "no TLS",
                 TlsMode::Prefer => "prefer",
@@ -225,6 +233,7 @@ impl Asked {
 /// Builds the body's answers: each saved connection's tab, if one shows
 /// it, and what agents may do on it where they can reach the app.
 fn asked(app: &App) -> Asked {
+    use tabletist_db::Driver;
     let tab = app.active_tab_id();
     let openings = app
         .connections
@@ -234,10 +243,21 @@ fn asked(app: &App) -> Asked {
             let opening = Opening {
                 tab,
                 open: app.tab_showing(&connection.id),
-                agents: crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
-                    Some(level) => RowAgents::Keys(level),
-                    None => RowAgents::Sql(app.agents_access(connection)),
-                }),
+                agents: match connection.spec.driver {
+                    // Programs do not get it, whatever its file says.
+                    Driver::ClickHouse => None,
+                    Driver::Postgres
+                    | Driver::MySql
+                    | Driver::Sqlite
+                    | Driver::BigQuery
+                    | Driver::Files
+                    | Driver::Redis => {
+                        crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
+                            Some(level) => RowAgents::Keys(level),
+                            None => RowAgents::Sql(app.agents_access(connection)),
+                        })
+                    }
+                },
                 keys: app.redis_keys.get(&connection.id).copied(),
             };
             (connection.id.clone(), opening)
@@ -1236,7 +1256,7 @@ struct Opening {
     tab: crate::model::ConnTabId,
     open: Option<crate::model::ConnTabId>,
     /// What agents may do on it, as in force; `None` where agents cannot
-    /// reach the app, which then shows nothing of them.
+    /// reach the app, or the connection's engine: nothing of them is shown.
     agents: Option<RowAgents>,
     /// A Redis connection's database and its keys, as last probed.
     keys: Option<(u32, u64)>,
@@ -1287,7 +1307,11 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
         // A BigQuery summary is the project alone.
         Driver::Sqlite | Driver::BigQuery => (spec.summary(), String::new()),
         Driver::Files => (spec.summary(), String::new()),
-        Driver::Postgres | Driver::MySql => (
+        // None named: the user's own on the server.
+        Driver::ClickHouse if spec.database.is_empty() => {
+            (format!("{}:{}", spec.host, spec.port), String::new())
+        }
+        Driver::Postgres | Driver::MySql | Driver::ClickHouse => (
             format!("{}:{}", spec.host, spec.port),
             format!("/{}", spec.database),
         ),
@@ -1385,7 +1409,11 @@ pub(crate) fn file_row_text(
     use tabletist_db::files::{Source, shown, size_text};
     let spec = &connection.spec;
     match spec.driver {
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => None,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => None,
         Driver::Sqlite => {
             let path = spec.sqlite_path.as_deref()?;
             let second = match facts {
@@ -1458,7 +1486,12 @@ pub(crate) fn terminal_files_line(
     use tabletist_db::Driver;
     match connection.spec.driver {
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => {
             return None;
         }
     }
@@ -2008,8 +2041,8 @@ fn mac_row(
     let second = match &files {
         Some(files) => files.second.clone(),
         None => match (connection.spec.driver, user.is_empty()) {
-            // Redis's default user has no name of its own.
-            (tabletist_db::Driver::Redis, true) => {
+            // The default user of Redis and of ClickHouse needs no name.
+            (tabletist_db::Driver::Redis | tabletist_db::Driver::ClickHouse, true) => {
                 format!("{label} · {}", gettext(locale, "default user"))
             }
             (
@@ -2026,7 +2059,8 @@ fn mac_row(
                 | tabletist_db::Driver::Postgres
                 | tabletist_db::Driver::MySql
                 | tabletist_db::Driver::BigQuery
-                | tabletist_db::Driver::Files,
+                | tabletist_db::Driver::Files
+                | tabletist_db::Driver::ClickHouse,
                 false,
             ) => format!("{label} · {user}"),
         },
@@ -2049,7 +2083,8 @@ fn mac_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files => target(connection),
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse => target(connection),
         },
     };
     let host_role = TextRole::GridCell;
@@ -2338,7 +2373,8 @@ fn terminal_row(
         | tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::BigQuery
-        | tabletist_db::Driver::Files => spec.summary(),
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::ClickHouse => spec.summary(),
     };
     if let Some(at) = line.find(" via ") {
         line.truncate(at);
@@ -2353,7 +2389,8 @@ fn terminal_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files,
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse,
             Some(_),
         ) => format!("tls {tls}"),
         (
@@ -2361,7 +2398,8 @@ fn terminal_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files,
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse,
             None,
         ) => tls.to_lowercase(),
     };

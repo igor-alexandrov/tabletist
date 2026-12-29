@@ -375,6 +375,9 @@ pub enum Action {
         by: Vec<(String, String)>,
     },
     RefreshTree(ConnTabId),
+    /// Ask the server of a window that shows only its server
+    /// ([`Workspace::server_only`]) again who it is, on the session it has.
+    CheckServer(ConnTabId),
     OpenObject {
         tab: ConnTabId,
         object: ObjectRef,
@@ -1835,6 +1838,8 @@ pub struct Workspace {
     pub next_query: u32,
     /// "PostgreSQL 17.2", asked for once the session is up.
     pub server_version: Fetch<String>,
+    /// When the server last answered `server_version`.
+    pub server_checked: Option<std::time::SystemTime>,
     /// The zone a MySQL session moves its `TIMESTAMP` values to and from,
     /// asked for once the session is up: `Some(None)` where the server
     /// names one the zone database does not know.
@@ -2025,14 +2030,15 @@ pub fn first_schema(schemas: &[String], database: &str) -> Option<String> {
 /// database on MySQL (its databases are its schemas), `public` on
 /// PostgreSQL, `main` on SQLite and Files. None where there is no good guess: a
 /// MySQL connection named no database, and BigQuery, whose datasets go by
-/// no default name, and Redis, which has keys and no schemas.
+/// no default name, Redis, which has keys and no schemas, and ClickHouse,
+/// whose are not listed yet.
 pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
     match driver {
         Driver::MySql if database.is_empty() => None,
         Driver::MySql => Some(database.to_owned()),
         Driver::Postgres => Some("public".to_owned()),
         Driver::Sqlite | Driver::Files => Some("main".to_owned()),
-        Driver::BigQuery | Driver::Redis => None,
+        Driver::BigQuery | Driver::Redis | Driver::ClickHouse => None,
     }
 }
 
@@ -2603,6 +2609,10 @@ pub struct ConnectionForm {
     /// The command that prints the password, as one line
     /// (`password_command::split` reads it), for `PasswordMode::Command`.
     pub password_command: String,
+    /// The command's words as saved, when editing a connection that has
+    /// one: the saved server's, until it is given again (see
+    /// `drop_stale_command`).
+    pub saved_command: Vec<String>,
     /// Editing a connection whose password is in the keyring, until the
     /// person deletes it from the Password field (`forget_password`).
     pub has_saved_password: bool,
@@ -2953,6 +2963,7 @@ impl Default for ConnectionForm {
             ca_file: String::new(),
             password_mode: PasswordMode::None,
             password_command: String::new(),
+            saved_command: Vec::new(),
             has_saved_password: false,
             saved_spec: None,
             url: String::new(),
@@ -3021,6 +3032,35 @@ impl Default for ConnectionForm {
 pub enum SourceFacts {
     Files(tabletist_db::files::Scan),
     File { size: u64 },
+}
+
+/// Whether a password is kept for the TLS and the tunnel it was given for,
+/// and not for the server and user alone: ClickHouse takes it with every
+/// request over HTTP, in plain text where TLS is off.
+pub fn password_is_of_its_way(driver: Driver) -> bool {
+    match driver {
+        Driver::ClickHouse => true,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::Redis => false,
+    }
+}
+
+/// Whether a window of `driver` shows its server alone
+/// ([`Workspace::server_only`]).
+pub fn shows_server_only(driver: Driver) -> bool {
+    match driver {
+        Driver::ClickHouse => true,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::Redis => false,
+    }
 }
 
 impl ConnectionForm {
@@ -3204,14 +3244,14 @@ impl ConnectionForm {
     /// Whether the password crosses a network with nothing to stop someone
     /// on the way reading it: a remote host, no SSH tunnel, and TLS that is
     /// off or does not check the server's certificate (PostgreSQL's
-    /// `require` with a CA file does, like libpq).
+    /// `require` with a CA file does, like libpq, and ClickHouse's).
     pub fn password_can_be_intercepted(&self) -> bool {
         let unchecked = match self.driver {
             // No password crosses: the API is HTTPS to Google.
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
             // Redis's TLS always checks the chain.
             Driver::Redis => !self.redis_tls,
-            Driver::Postgres => match self.tls {
+            Driver::Postgres | Driver::ClickHouse => match self.tls {
                 TlsMode::Disable | TlsMode::Prefer => true,
                 TlsMode::Require => self.ca_file.trim().is_empty(),
                 TlsMode::VerifyCa | TlsMode::VerifyFull => false,
@@ -3242,12 +3282,127 @@ impl ConnectionForm {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => false,
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         if files(self.driver) != files(driver) {
             self.read_only = None;
         }
+        // A password for one kind of server is not sent to the other. The
+        // keyring's is of the saved server alone (`password_is_saved`).
+        if password_is_of_its_way(self.driver) != password_is_of_its_way(driver) {
+            self.drop_password();
+        }
         self.driver = driver;
+    }
+
+    /// Drops the password typed and the command that prints one: they were
+    /// given for another server.
+    fn drop_password(&mut self) {
+        self.password.clear();
+        self.password_command.clear();
+        if let PasswordMode::Command = self.password_mode {
+            self.password_mode = PasswordMode::Keyring;
+        }
+    }
+
+    /// The port a server of `driver` is on in the TLS mode chosen, where
+    /// none is typed. ClickHouse takes TLS on a port of its own.
+    pub fn default_port(&self, driver: Driver) -> u16 {
+        match driver {
+            Driver::ClickHouse => ConnectSpec::clickhouse_tls_and_port(Some(self.tls), None).1,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis => driver.default_port(),
+        }
+    }
+
+    /// Chooses the TLS mode. A port left at the default of the old one
+    /// follows it to the new one's; any other port is the person's, and
+    /// stays.
+    pub fn set_tls(&mut self, mode: TlsMode) {
+        let was = self.default_port(self.driver).to_string();
+        self.tls = mode;
+        if self.port.trim() == was {
+            self.port = self.default_port(self.driver).to_string();
+        }
+    }
+
+    /// Fills the fields from a ClickHouse server's URL, which names the
+    /// whole server: its TLS mode and its port are taken as it says them.
+    /// The TLS settings it does not name stay only where the fields had
+    /// the same server and user already, and the password they had only
+    /// where nothing of the way to it changed either.
+    pub fn take_clickhouse(&mut self, parsed: tabletist_db::ParsedUrl) {
+        let tabletist_db::ParsedUrl {
+            spec,
+            secrets,
+            names_tls,
+            names_ca_file,
+        } = parsed;
+        let was_one = match self.driver {
+            Driver::ClickHouse => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis => false,
+        };
+        self.retype(Driver::ClickHouse);
+        let same_server = was_one
+            && self.host.trim() == spec.host
+            && self.port.trim().parse() == Ok(spec.port)
+            && self.user.trim() == spec.user;
+        let had = (self.tls, self.ca_file.clone());
+        if names_tls || !same_server {
+            self.tls = spec.tls;
+        }
+        if names_ca_file || !same_server {
+            self.ca_file = spec
+                .ca_file
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+        }
+        if !same_server || had != (self.tls, self.ca_file.clone()) {
+            self.drop_password();
+        }
+        self.host = spec.host;
+        self.port = spec.port.to_string();
+        self.user = spec.user;
+        self.database = spec.database;
+        if let Some(password) = secrets.password {
+            // It is the URL's from here on, not a command's.
+            self.drop_password();
+            // `user:@host` says there is none: nor is the keyring's one.
+            if password.is_empty() {
+                self.forget_password();
+            }
+            self.password = password;
+        }
+        if self.password_mode == PasswordMode::None {
+            self.password_mode = PasswordMode::Keyring;
+        }
+        // What a Test said, it said of what the fields were.
+        self.forget_test();
+    }
+
+    /// Whether the connection keeps settings of what programs may do on
+    /// it. ClickHouse gives programs nothing, so there is nothing to keep,
+    /// and nothing to approve.
+    pub fn keeps_agents(&self) -> bool {
+        match self.driver {
+            Driver::ClickHouse => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis => true,
+        }
     }
 
     /// Whether the connection is saved read-only: as set, else the
@@ -3256,9 +3411,10 @@ impl ConnectionForm {
     /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
         // Editing keys is not built: a Redis connection opens read-only.
+        // So does a ClickHouse one, always.
         match self.driver {
             Driver::Files => return self.read_only.unwrap_or(true),
-            Driver::Redis => return true,
+            Driver::Redis | Driver::ClickHouse => return true,
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         self.read_only.unwrap_or_else(|| {
@@ -3276,7 +3432,7 @@ impl ConnectionForm {
         // read-only: this version sends Redis only reads.
         match self.driver {
             Driver::Files => return Some(self.read_only()),
-            Driver::Redis => return Some(true),
+            Driver::Redis | Driver::ClickHouse => return Some(true),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         let new_production = self.editing.is_none() && self.environment().read_only_by_default();
@@ -3353,6 +3509,7 @@ impl ConnectionForm {
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             password_command: crate::password_command::join(&saved.password_command),
+            saved_command: saved.password_command.clone(),
             has_saved_password: saved.password == PasswordMode::Keyring,
             saved_spec: Some(spec.clone()),
             ssh: spec.ssh.is_some(),
@@ -3444,7 +3601,7 @@ impl ConnectionForm {
     /// form's: what it does not name stays.
     pub fn take_redis(&mut self, spec: &ConnectSpec) {
         let redis = spec.redis_spec();
-        self.driver = Driver::Redis;
+        self.retype(Driver::Redis);
         self.host = spec.host.clone();
         self.port = spec.port.to_string();
         self.user = spec.user.clone();
@@ -3608,7 +3765,8 @@ impl ConnectionForm {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => false,
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         self.agents.access = match read {
             true => crate::connections::AgentAccess::Read,
@@ -3627,27 +3785,36 @@ impl ConnectionForm {
             | (Driver::Sqlite, Driver::Sqlite)
             | (Driver::BigQuery, Driver::BigQuery)
             | (Driver::Files, Driver::Files)
-            | (Driver::Redis, Driver::Redis) => false,
+            | (Driver::Redis, Driver::Redis)
+            | (Driver::ClickHouse, Driver::ClickHouse) => false,
             (
                 Driver::Postgres | Driver::MySql,
-                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis,
+                Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis
+                | Driver::ClickHouse,
             )
             | (
                 Driver::Sqlite,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse,
             )
             | (
                 Driver::BigQuery,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis | Driver::ClickHouse,
             )
             | (
                 Driver::Files,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::ClickHouse,
             )
             // A Redis connection's database, TLS and browsing are its own.
             | (
                 Driver::Redis,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::ClickHouse,
+            )
+            | (
+                Driver::ClickHouse,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis,
             ) => true,
         };
         drops.then_some(saved)
@@ -3710,7 +3877,7 @@ impl ConnectionForm {
                     FilesKind::Files => "Add a file.".into(),
                 }),
             },
-            Driver::Postgres | Driver::MySql => {
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => {
                 let host = self.host.trim();
                 if host.is_empty() {
                     return Err("Enter a host.".into());
@@ -3721,7 +3888,17 @@ impl ConnectionForm {
                     .parse()
                     .map_err(|_| "Enter a port number.".to_owned())?;
                 let user = self.user.trim();
-                if user.is_empty() {
+                let needs_user = match self.driver {
+                    // Without one the server takes its user `default`.
+                    Driver::ClickHouse => false,
+                    Driver::Postgres
+                    | Driver::MySql
+                    | Driver::Sqlite
+                    | Driver::BigQuery
+                    | Driver::Files
+                    | Driver::Redis => true,
+                };
+                if needs_user && user.is_empty() {
                     return Err("Enter a user name.".into());
                 }
                 let ca_file = self.ca_file.trim();
@@ -3763,7 +3940,29 @@ impl ConnectionForm {
                 && saved.host == self.host.trim()
                 && self.port.trim().parse() == Ok(saved.port)
                 && saved.user == self.user.trim()
+                && self.same_way(saved)
         })
+    }
+
+    /// Whether the password would still go to `saved`'s server the way it
+    /// was saved for. ClickHouse takes it with each request over HTTP, so
+    /// one saved for TLS is not sent without it, nor to a server another
+    /// CA or tunnel vouches for, before it is typed again.
+    fn same_way(&self, saved: &ConnectSpec) -> bool {
+        if !password_is_of_its_way(self.driver) {
+            return true;
+        }
+        let ca_file = saved
+            .ca_file
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let tunnel = match (&saved.ssh, self.ssh) {
+            (None, false) => true,
+            (Some(_), true) => self.same_ssh_server(),
+            (None, true) | (Some(_), false) => false,
+        };
+        saved.tls == self.tls && ca_file == self.ca_file.trim() && tunnel
     }
 
     /// The SSH port as typed: `None` when empty, left to ~/.ssh/config.
@@ -3788,7 +3987,8 @@ impl ConnectionForm {
     }
 
     /// Whether the keyring's database password may be used: one is saved and
-    /// the driver, host, port and user are still the ones it was saved for.
+    /// the driver, host, port and user are still the ones it was saved for
+    /// (on ClickHouse, the TLS and the tunnel too).
     pub fn password_is_saved(&self) -> bool {
         self.has_saved_password && self.same_server() && !self.runs_command()
     }
@@ -3797,7 +3997,7 @@ impl ConnectionForm {
     /// box is ticked on a connection that takes a password.
     pub fn runs_command(&self) -> bool {
         let server = match self.driver {
-            Driver::Postgres | Driver::MySql => true,
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => true,
             Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
         };
         server && self.password_mode == PasswordMode::Command
@@ -3819,11 +4019,38 @@ impl ConnectionForm {
     pub fn command_words(&self) -> Result<Vec<String>, crate::i18n::Msgid> {
         let words = crate::password_command::split(&self.password_command)
             .map_err(|_| crate::i18n::msgid("A quote in the password command is not closed."))?;
+        if self.command_is_stale(&words) {
+            return Err(crate::i18n::msgid(
+                "The server or the way to it changed. Enter the password command again to use it \
+                 there.",
+            ));
+        }
         match words.first() {
             Some(program) if !program.trim().is_empty() => Ok(words),
             _ => Err(crate::i18n::msgid(
                 "Give the command that prints the password.",
             )),
+        }
+    }
+
+    /// Whether `words` are the saved command, unchanged, while the fields
+    /// name another server or another way to it: what it prints is for the
+    /// saved one. A command typed here is the person's for what they typed.
+    fn command_is_stale(&self, words: &[String]) -> bool {
+        password_is_of_its_way(self.driver)
+            && !self.saved_command.is_empty()
+            && self.saved_command == words
+            && !self.same_server()
+    }
+
+    /// Empties the command's field where `command_words` refuses it as the
+    /// saved server's: entered again, the same command is the new one's.
+    pub fn drop_stale_command(&mut self) {
+        let stale = crate::password_command::split(&self.password_command)
+            .is_ok_and(|words| self.command_is_stale(&words));
+        if stale {
+            self.password_command.clear();
+            self.saved_command.clear();
         }
     }
 
@@ -3870,14 +4097,16 @@ impl ConnectionForm {
             // Nothing typed and nothing saved (or the saved one forgotten):
             // a server that needs no password (trust or peer
             // authentication).
-            Driver::Postgres | Driver::MySql | Driver::Redis
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse
                 if self.password_mode == PasswordMode::Keyring
                     && self.password.is_empty()
                     && !self.has_saved_password =>
             {
                 PasswordMode::None
             }
-            Driver::Postgres | Driver::MySql | Driver::Redis => self.password_mode,
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
+                self.password_mode
+            }
         };
         let password_command = match password {
             PasswordMode::Command => self
@@ -3900,6 +4129,9 @@ impl ConnectionForm {
         // A Redis connection keeps no agents' settings: agents get none of
         // it, and its file entry has no table for them.
         let agents = match spec.driver {
+            // Nor does a ClickHouse one: what is kept now would be granted
+            // the day programs get them.
+            Driver::ClickHouse => crate::connections::Agents::default(),
             Driver::Redis => crate::connections::Agents {
                 keys: self
                     .programs_keys
@@ -4050,7 +4282,7 @@ impl ConnectionForm {
         };
         let engine = match self.driver {
             Driver::Postgres | Driver::MySql | Driver::Sqlite => true,
-            Driver::BigQuery | Driver::Files | Driver::Redis => false,
+            Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse => false,
         };
         read && engine
     }
@@ -4086,7 +4318,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => self.agents_tables.tables(),
+                | Driver::Redis
+                | Driver::ClickHouse => self.agents_tables.tables(),
             },
             masked: match self.driver {
                 Driver::Files => Vec::new(),
@@ -4094,7 +4327,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => self.agents_masked.clone(),
+                | Driver::Redis
+                | Driver::ClickHouse => self.agents_masked.clone(),
             },
             // As the person set them, where the editor shows them; none
             // where it does not (see [`ConnectionForm::proposals_shown`]).
@@ -4115,7 +4349,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files => None,
+                | Driver::Files
+                | Driver::ClickHouse => None,
             },
         })
     }
@@ -5968,6 +6203,9 @@ pub fn is_system_schema(driver: Driver, name: &str) -> bool {
         // is views inside it, never a dataset of its own. Redis has no
         // schemas.
         Driver::BigQuery | Driver::Redis => false,
+        Driver::ClickHouse => {
+            matches!(name, "system" | "information_schema" | "INFORMATION_SCHEMA")
+        }
         // A `.duckdb` file's schema is the person's.
         Driver::Files => false,
     }
@@ -9023,8 +9261,10 @@ impl Workspace {
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
         match self.driver {
             tabletist_db::Driver::Files => return Err(NoWrites::Files),
-            // No SQL editor opens on Redis.
-            tabletist_db::Driver::Redis => return Err(NoWrites::ReadOnlyConnection),
+            // No SQL editor opens on Redis, and ClickHouse is only read.
+            tabletist_db::Driver::Redis | tabletist_db::Driver::ClickHouse => {
+                return Err(NoWrites::ReadOnlyConnection);
+            }
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
@@ -9058,6 +9298,9 @@ impl Workspace {
         match self.driver {
             // Its keys show as soon as it is up, while they are scanned.
             Driver::Redis => self.redis.is_some(),
+            // No schemas are listed on it: its server is what it shows, from
+            // the first time it is up.
+            Driver::ClickHouse => self.connected_at.is_some(),
             Driver::Postgres
             | Driver::MySql
             | Driver::Sqlite
@@ -9066,6 +9309,13 @@ impl Workspace {
                 self.tree.schemas.value.is_some() || self.tree.schemas.error.is_some()
             }
         }
+    }
+
+    /// Whether the window shows its server and nothing in it: no tables,
+    /// keys, editors or history, so what is kept of those for the
+    /// connection stays kept, as it was, while it is of this type.
+    pub fn server_only(&self) -> bool {
+        shows_server_only(self.driver)
     }
 
     /// The database a Redis window is on: the one switched to, else the
@@ -9120,6 +9370,7 @@ impl Workspace {
             tabs: Vec::new(),
             next_query: 1,
             server_version: Fetch::default(),
+            server_checked: None,
             session_zone: Fetch::default(),
             columns: HashMap::new(),
             catalog_generation: 0,
@@ -9169,8 +9420,9 @@ impl Workspace {
     /// Whether the window shows the start screen: its schema listing has
     /// answered (listed, or failed), and no tab is open.
     pub fn on_start(&self) -> bool {
-        // A Redis window draws its keys in that place.
-        self.opened() && self.active_tab.is_none() && self.redis.is_none()
+        // A Redis window draws its keys in that place, and a ClickHouse one
+        // its server.
+        self.opened() && self.active_tab.is_none() && self.redis.is_none() && !self.server_only()
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
@@ -9197,7 +9449,7 @@ impl Workspace {
     pub fn label_lines(&self, table: &ObjectRef, keys: &[&str]) -> Vec<crate::labels::Line> {
         let known = self.columns.get(table);
         let columns = known.and_then(|kept| kept.value.as_deref());
-        match self.driver.dialect() {
+        match self.driver.sql_dialect() {
             Some(dialect) => crate::labels::lines(dialect, columns, keys),
             // No tables to label (Redis).
             None => Vec::new(),
@@ -9498,8 +9750,8 @@ impl Workspace {
             Driver::MySql => self.spec.database.as_str(),
             Driver::Sqlite | Driver::Files => "main",
             // BigQuery names resolve dataset-less in no dataset; Redis
-            // has no SQL.
-            Driver::BigQuery | Driver::Redis => return None,
+            // has no SQL, and ClickHouse runs none yet.
+            Driver::BigQuery | Driver::Redis | Driver::ClickHouse => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);
@@ -9575,6 +9827,7 @@ impl Workspace {
             object.edits.holders.clear();
         }
         self.server_version = Fetch::default();
+        self.server_checked = None;
         self.session_zone = Fetch::default();
         // Fetches the old session will never answer, and names that may
         // not be the new one's.
@@ -11329,6 +11582,314 @@ mod tests {
         assert!(object_tab(1, "users", false).is_preview());
         assert!(!object_tab(1, "users", true).is_preview());
         assert!(!sql_tab(2).is_preview());
+    }
+
+    /// The keyring's password is for the server it was saved for, and a
+    /// ClickHouse one's TLS port is another server's.
+    #[test]
+    fn a_saved_password_follows_a_clickhouse_connection_to_no_other_target() {
+        use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
+        let (mut spec, _) =
+            ConnectSpec::from_url("clickhouse://reader@ch.example.com:8443/bookshop").unwrap();
+        spec.ssh = Some(tabletist_db::SshSpec {
+            host: "bastion".into(),
+            port: None,
+            user: "ada".into(),
+            auth: tabletist_db::SshAuth::Password,
+        });
+        let form = |change: &dyn Fn(&mut ConnectionForm)| {
+            let mut form = ConnectionForm::from_saved(&SavedConnection {
+                id: ConnectionId("events".into()),
+                name: "Events".into(),
+                group: None,
+                environment: Default::default(),
+                read_only: None,
+                password: PasswordMode::Keyring,
+                ssh_secret: PasswordMode::Keyring,
+                password_command: Vec::new(),
+                spec: spec.clone(),
+                agents: Default::default(),
+            });
+            change(&mut form);
+            form
+        };
+        let kept = form(&|_| {});
+        assert!(kept.password_is_saved() && kept.ssh_secret_is_saved());
+        // Another database of the server is no other target.
+        assert!(form(&|form| form.database = "archive".into()).password_is_saved());
+        let changes: [&dyn Fn(&mut ConnectionForm); 11] = [
+            &|form| form.set_tls(TlsMode::Require),
+            &|form| form.ca_file = "/etc/other-ca.pem".into(),
+            &|form| form.ssh = false,
+            &|form| form.ssh_host = "elsewhere".into(),
+            &|form| {
+                let url = "http://reader@ch.example.com:8443/bookshop";
+                form.take_clickhouse(tabletist_db::ParsedUrl::import(url).unwrap());
+            },
+            &|form| form.host = "other.example.com".into(),
+            &|form| form.port = "8123".into(),
+            &|form| form.user = "admin".into(),
+            &|form| form.user.clear(),
+            &|form| form.retype(Driver::MySql),
+            &|form| form.retype(Driver::Postgres),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            let moved = form(change);
+            assert!(!moved.password_is_saved(), "{at}");
+            assert!(moved.password_is_stale(), "{at}");
+        }
+        let moved = form(&|form| form.ssh_host = "elsewhere".into());
+        assert!(!moved.ssh_secret_is_saved() && moved.ssh_secret_is_stale());
+    }
+
+    fn clickhouse_form() -> ConnectionForm {
+        let mut form = ConnectionForm {
+            name: "Events".into(),
+            host: "ch.example.com".into(),
+            port: "8123".into(),
+            ..ConnectionForm::default()
+        };
+        form.retype(Driver::ClickHouse);
+        form
+    }
+
+    #[test]
+    fn a_clickhouse_form_saves_read_only_with_nothing_for_programs() {
+        let mut form = clickhouse_form();
+        form.read_only = Some(false);
+        form.agents.access = crate::connections::AgentAccess::Read;
+        form.agents_masked = vec![tabletist_db::agent::ColumnName {
+            schema: None,
+            table: "customers".into(),
+            column: "email".into(),
+        }];
+        form.password = "typed".into();
+        form.password_mode = crate::connections::PasswordMode::Keyring;
+        assert!(form.read_only() && !form.proposals_shown() && !form.keeps_agents());
+        // No user and no database: the server's defaults.
+        let saved = form.to_saved().unwrap();
+        assert!(saved.spec.user.is_empty() && saved.spec.database.is_empty());
+        assert_eq!(saved.read_only, Some(true));
+        assert_eq!(saved.agents, crate::connections::Agents::default());
+        assert!(!format!("{:?}", saved).contains("typed"));
+        // What the file gives back opens in the dialog as it was.
+        for (tls, ca) in [
+            (TlsMode::Disable, "/etc/left-over.pem"),
+            (TlsMode::VerifyCa, "/etc/ca.pem"),
+            (TlsMode::VerifyFull, ""),
+        ] {
+            form.set_tls(tls);
+            form.ca_file = ca.into();
+            let saved = form.to_saved().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("connections.toml");
+            let mut store = crate::connections::SavedConnections::default();
+            store.upsert(saved.clone());
+            store.save(&path).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let read = crate::connections::SavedConnections::parse(&text).unwrap();
+            assert_eq!(read, std::slice::from_ref(&saved), "{tls:?}");
+            let again = ConnectionForm::from_saved(&saved);
+            assert_eq!(again.to_spec().unwrap(), saved.spec, "{tls:?}");
+        }
+        form.set_tls(TlsMode::VerifyCa);
+        form.ca_file.clear();
+        assert!(form.to_spec().is_err(), "verify-ca needs its own CA");
+        form.set_tls(TlsMode::Disable);
+        form.host.clear();
+        assert!(form.to_spec().is_err());
+    }
+
+    #[test]
+    fn a_clickhouse_port_follows_the_tls_mode_only_from_a_default() {
+        let mut form = clickhouse_form();
+        for (mode, port) in [
+            (TlsMode::VerifyFull, "8443"),
+            (TlsMode::Require, "8443"),
+            (TlsMode::Prefer, "8123"),
+            (TlsMode::VerifyCa, "8443"),
+            (TlsMode::Disable, "8123"),
+        ] {
+            form.set_tls(mode);
+            assert_eq!(form.port, port, "{mode:?}");
+        }
+        for custom in ["80", "443", "9000", "8443"] {
+            form.tls = TlsMode::Disable;
+            form.port = custom.into();
+            form.set_tls(TlsMode::VerifyFull);
+            assert_eq!(form.port, custom);
+        }
+        // The other servers' ports have nothing to do with TLS.
+        form.retype(Driver::Postgres);
+        form.port = "5432".into();
+        form.set_tls(TlsMode::Disable);
+        assert_eq!(form.port, "5432");
+    }
+
+    #[test]
+    fn a_clickhouse_url_keeps_a_password_only_for_the_way_it_was_given_for() {
+        use crate::connections::PasswordMode;
+        let take = |form: &mut ConnectionForm, url: &str| {
+            form.take_clickhouse(tabletist_db::ParsedUrl::import(url).unwrap());
+        };
+        let secure = "https://reader@ch.example.com:8443/bookshop";
+        let typed = || {
+            let mut form = clickhouse_form();
+            take(&mut form, secure);
+            form.password = "typed".into();
+            form
+        };
+        let command = || {
+            let mut form = typed();
+            form.password.clear();
+            form.password_command = "pass show ch".into();
+            form.set_runs_command(true);
+            form
+        };
+        // The same way: the same URL again, its port left out, or another
+        // database.
+        for url in [
+            secure,
+            "https://reader@ch.example.com/bookshop",
+            "https://reader@ch.example.com:8443/archive",
+        ] {
+            let mut form = typed();
+            take(&mut form, url);
+            assert_eq!(form.password, "typed", "{url}");
+            let mut form = command();
+            take(&mut form, url);
+            assert!(form.runs_command() && !form.password_command.is_empty());
+        }
+        // Another target, or the same one with less in the way.
+        for url in [
+            "http://reader@ch.example.com:8443/bookshop",
+            "clickhouse://reader@ch.example.com:8443/bookshop?sslmode=require",
+            "clickhouse://reader@ch.example.com:8443/bookshop?sslrootcert=/etc/ca.pem",
+            "https://reader@other.example.com:8443/bookshop",
+            "https://reader@ch.example.com:9443/bookshop",
+            "https://admin@ch.example.com:8443/bookshop",
+        ] {
+            for mut form in [typed(), command()] {
+                take(&mut form, url);
+                assert!(form.password.is_empty(), "{url}");
+                assert!(form.password_command.is_empty(), "{url}");
+                assert!(!form.runs_command(), "{url}");
+            }
+        }
+        // `user:@` says there is no password; `user@` says nothing of it.
+        let mut form = typed();
+        form.has_saved_password = true;
+        take(&mut form, secure);
+        assert!(form.password == "typed" && form.has_saved_password);
+        take(&mut form, "https://reader:@ch.example.com:8443/bookshop");
+        assert!(form.password.is_empty() && !form.has_saved_password);
+        assert_eq!(form.to_saved().unwrap().password, PasswordMode::None);
+        // One in the URL takes a command's place.
+        let mut form = command();
+        take(&mut form, "https://reader:new@ch.example.com:8443/bookshop");
+        assert!(form.password == "new" && !form.runs_command());
+    }
+
+    /// The saved command is for the server and the way it was saved with:
+    /// neither a Test nor a save takes it to another before it is entered
+    /// again.
+    #[test]
+    fn a_saved_clickhouse_command_goes_to_no_other_target_unasked() {
+        type Change = fn(&mut ConnectionForm);
+        let mut form = clickhouse_form();
+        form.take_clickhouse(
+            tabletist_db::ParsedUrl::import("https://reader@ch.example.com/bookshop").unwrap(),
+        );
+        form.password_command = "pass show ch".into();
+        form.set_runs_command(true);
+        // New: whatever is typed after the command, it is the person's.
+        form.host = "ch2.example.com".into();
+        let saved = form.to_saved().unwrap();
+        let changes: [Change; 9] = [
+            |form| form.host = "other.example.com".into(),
+            |form| form.port = "9443".into(),
+            |form| form.user = "admin".into(),
+            |form| form.tls = TlsMode::Disable,
+            |form| form.tls = TlsMode::Prefer,
+            |form| form.tls = TlsMode::Require,
+            |form| form.set_tls(TlsMode::Disable),
+            |form| form.ca_file = "/etc/ca.pem".into(),
+            |form| {
+                form.ssh = true;
+                form.ssh_host = "bastion.example.com".into();
+                form.ssh_user = "deploy".into();
+            },
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut form = ConnectionForm::from_saved(&saved);
+            change(&mut form);
+            // Spaces make no other command of it.
+            form.password_command.push(' ');
+            let why = form.command_words().unwrap_err();
+            assert!(why.english().contains("Enter the password command again"));
+            assert!(form.to_saved().is_err(), "{n}");
+            form.drop_stale_command();
+            assert!(form.password_command.is_empty(), "{n}");
+            assert!(form.to_saved().is_err(), "{n}");
+            form.password_command = "pass show ch".into();
+            let again = form.to_saved().unwrap();
+            assert_eq!(again.password_command, ["pass", "show", "ch"], "{n}");
+            // Another command is one for the new target already.
+            let mut form = ConnectionForm::from_saved(&saved);
+            change(&mut form);
+            form.password_command = "pass show other".into();
+            form.drop_stale_command();
+            assert!(form.to_saved().is_ok(), "{n}");
+        }
+        // Its name, its database, or a change taken back leave it.
+        let mut form = ConnectionForm::from_saved(&saved);
+        form.name = "Events".into();
+        form.database = "archive".into();
+        form.host = "other.example.com".into();
+        form.host = "ch2.example.com".into();
+        form.drop_stale_command();
+        assert_eq!(
+            form.to_saved().unwrap().password_command,
+            ["pass", "show", "ch"]
+        );
+    }
+
+    #[test]
+    fn retyping_to_or_from_clickhouse_drops_the_password_and_its_command() {
+        let others = [
+            Driver::Postgres,
+            Driver::MySql,
+            Driver::Sqlite,
+            Driver::BigQuery,
+            Driver::Redis,
+            Driver::Files,
+        ];
+        for other in others {
+            for (from, to) in [(other, Driver::ClickHouse), (Driver::ClickHouse, other)] {
+                let mut form = ConnectionForm {
+                    driver: from,
+                    password: "typed".into(),
+                    password_command: "pass show db".into(),
+                    password_mode: crate::connections::PasswordMode::Command,
+                    ..ConnectionForm::default()
+                };
+                form.retype(to);
+                assert!(form.password.is_empty(), "{from:?} to {to:?}");
+                assert!(form.password_command.is_empty() && !form.runs_command());
+            }
+        }
+        let mut form = ConnectionForm {
+            driver: Driver::Postgres,
+            password: "typed".into(),
+            ..ConnectionForm::default()
+        };
+        form.retype(Driver::MySql);
+        assert_eq!(form.password, "typed", "the others as before");
+        // A Redis URL retypes too.
+        let mut form = clickhouse_form();
+        form.password = "typed".into();
+        form.take_redis(&ConnectSpec::redis("cache.example.com", 6379));
+        assert!(form.password.is_empty());
     }
 
     #[test]

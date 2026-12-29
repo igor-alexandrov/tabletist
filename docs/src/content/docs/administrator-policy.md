@@ -85,8 +85,8 @@ directly in it, such as `/srv/exports/*.csv`; for a list of files, any
 one of them, or the folder it is in. In `path`, `~` is your home folder.
 A connection's path is compared after its `.` and `..` are taken out,
 so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
-followed. `driver` is `postgres`, `mysql`, `sqlite`, `bigquery`, `files`
-or `redis`. A key
+followed. `driver` is `postgres`, `mysql`, `sqlite`, `bigquery`, `files`,
+`redis` or `clickhouse`. A key
 the connection has no use for, such as `path` on PostgreSQL, does not
 match. Every rule that
 matches a connection applies. A Files or BigQuery connection can hide
@@ -137,6 +137,15 @@ A rule with `access_max` below `"read"`, or with `hidden`, `visible_only`
 or `masked`, lets programs read no key at all of a Redis connection it
 matches: it allows no free reading, or guards what a key does not have.
 A rule that says none of this sets no ceiling on Redis.
+
+### ClickHouse connections
+
+A rule can match a [ClickHouse](/connections/#clickhouse) connection by
+`driver`, `host`, `port` and `database`. Programs get nothing of one with
+or without a rule, and it is always read-only, so a rule takes nothing
+more away today. An older Tabletist does not know the word `clickhouse`
+and refuses the policy: update every Tabletist on the computer before you
+write it.
 
 ### What programs are told
 

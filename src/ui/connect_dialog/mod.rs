@@ -56,9 +56,11 @@ fn type_hint(driver: Driver) -> Msgid {
     match driver {
         Driver::Sqlite => msgid("One database file on this computer"),
         Driver::Files => msgid("Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {
-            msgid("Changes the fields below")
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => msgid("Changes the fields below"),
     }
 }
 
@@ -67,22 +69,60 @@ fn type_hint(driver: Driver) -> Msgid {
 fn is_files(form: &ConnectionForm) -> bool {
     match form.driver {
         Driver::Files => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
-            false
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => false,
     }
 }
 
 /// Whether the read-only box is on and cannot be turned off: a Redis
-/// connection's, which sends only the read commands on `redis::READS`.
+/// connection's, which sends only the read commands on `redis::READS`, and
+/// a ClickHouse one's, which only reads.
 fn read_only_fixed(form: &ConnectionForm) -> bool {
     match form.driver {
-        Driver::Redis => true,
+        Driver::Redis | Driver::ClickHouse => true,
         Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
             false
         }
     }
 }
+
+/// What an empty Database field means: the user's name as the database's
+/// on PostgreSQL and MySQL, and on ClickHouse what the server gives the
+/// user.
+fn database_hint(driver: Driver) -> Msgid {
+    match driver {
+        Driver::ClickHouse => msgid("The user's default database"),
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::Redis => msgid("Same as the user"),
+    }
+}
+
+/// What an empty User field means, where it may stay empty.
+fn user_hint(driver: Driver) -> Msgid {
+    match driver {
+        // The server's own name for it, the same in every language.
+        Driver::ClickHouse => Msgid::as_is("default"),
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::Redis => Msgid::as_is(""),
+    }
+}
+
+/// What the box of a ClickHouse connection says, which cannot be turned
+/// off.
+const CLICKHOUSE_READ_ONLY_NOTE: Msgid =
+    msgid("Always on: this version only checks the server, and changes nothing on it.");
 
 /// What a Files connection's read-only box says while it is on.
 const FILES_READ_ONLY_NOTE: Msgid = msgid(
@@ -1275,15 +1315,20 @@ fn url_field(
         Driver::BigQuery => "bigquery:project-id?credentials=/path/key.json",
         Driver::Files => "~/Data/exports",
         Driver::Redis => "redis://user@host:6379/0",
+        // An https:// or http:// address is read as one too.
+        Driver::ClickHouse => "clickhouse://user@host/db",
     };
     let hint = hint(ui, example, role, skin);
     // Redis's URL is live: it shows the fields' while it is not being
     // typed in, and what is typed fills them (`Action::RedisUrlTyped`).
     let live = match form.driver {
         Driver::Redis => true,
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
-            false
-        }
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => false,
     };
     let id = ui.make_persistent_id("connection-url");
     if live && !ui.memory(|memory| memory.has_focus(id)) {
@@ -1637,7 +1682,8 @@ fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => None,
+                | Driver::Redis
+                | Driver::ClickHouse => None,
             };
             // What a Files connection's check in full still has to read:
             // "checking 2 files…".

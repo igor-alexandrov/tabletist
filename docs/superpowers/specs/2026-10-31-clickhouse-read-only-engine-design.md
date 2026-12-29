@@ -8,11 +8,15 @@ It builds on the research and the HTTP spike of pull request 246:
 `2026-10-30-clickhouse-connection-research.md` and
 `crates/tabletist-db/src/clickhouse.rs`.
 
-## Current state (2026-12-26)
+## Current state (2026-12-28)
 
-Only the transport is built. It is a hidden module that tests reach: no
-`Driver` or `Dialect` names ClickHouse, and the app, the command line,
-standalone mode and MCP cannot open one. The rest of this file is the
+The transport and connections are built. A person can save, test and open a
+ClickHouse connection in the app, whose window shows the server's version,
+time zone and encryption and checks it again. It has no catalog and no SQL.
+`Driver::sql_dialect()` and `Driver::agent_support()` give nothing for it,
+so the command line, the service and MCP are told of none, and standalone
+profiles refuse one by name. What was decided on the way is in
+`../plans/2026-12-28-clickhouse-connections.md`. The rest of this file is the
 design as written on 2026-10-31. Where it, the research or the transport
 plan differs from this section, this section holds.
 
@@ -24,7 +28,7 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | Now | What | Then |
 | --- | --- | --- |
 | 5.2.1 | The transport (built) | 1 |
-| 5.2.2 | Registration (`Driver`, `Dialect`) and connections | 2, 3 |
+| 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
 | 5.2.3 | The catalog | 2, 3 |
 | 5.2.4 | SQL and grids | 2, 3 |
 | 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
@@ -72,11 +76,14 @@ come with what they describe, and name no phase and no pull request.
 - The kill and the count see what `system.processes` shows the session's
   user on the server that answers. A refused read leaves the statement
   unconfirmed. A row hidden without an error (a row policy), or a balancer
-  that sends the kill to another replica, would count as `0`. Only the
-  compose server's user, on one server, was tested. So 5.2.2 has to
-  require, before it opens a connection for anyone, that a statement, its
-  kill and its count reach the same server, and that the user sees its own
-  statements in `system.processes`.
+  that sends the kill to another replica, would count as `0`. So a
+  connection is refused unless its user sees its own statement in
+  `system.processes`, and where two connections held open together say two
+  `serverUUID()`s. A count of `0` is taken only with the counting
+  statement's own row and that same identity. One identity twice is no
+  proof of a single server, and nothing says so to the person.
+- A user whose profile sets `readonly`, 1 or 2, is refused: the server
+  takes no setting from it, and no statement goes without `readonly=1`.
 - The row bound is not a page's: many long rows in one page have no bound
   together.
 - At trace, `ureq_proto` logs every byte sent and read, the password among
@@ -86,7 +93,7 @@ come with what they describe, and name no phase and no pull request.
 - What the plan's last section left for "phase 2" is still open, but for
   what is said here.
 
-### Before anything can open a connection
+### Before a statement of anyone's runs
 
 The transport authorizes nothing: it sends the SQL it is given, which must
 be a read we trust that names no `FORMAT`. It sends it under `readonly=1`
@@ -106,7 +113,7 @@ that change the rows' text are kept out.
 
 ### Tests
 
-CI runs the library's and the server's ClickHouse tests against the
+CI runs the library's, the server's and the core's ClickHouse tests against the
 compose server (25.8), over HTTP, HTTPS and an SSH tunnel, in the
 integration job's ClickHouse step. It fails if a URL is missing. This
 replaces what these files say of ClickHouse not being in CI. The Bookshop

@@ -177,7 +177,7 @@ fn row_id(dialect: crate::Dialect, word: &str) -> bool {
         crate::Dialect::Sqlite => &["rowid", "_rowid_", "oid"],
         crate::Dialect::MySql => &["_rowid"],
         crate::Dialect::DuckDb => &["rowid"],
-        crate::Dialect::Postgres | crate::Dialect::BigQuery => &[],
+        crate::Dialect::Postgres | crate::Dialect::BigQuery | crate::Dialect::ClickHouse => &[],
     };
     names.iter().any(|name| name.eq_ignore_ascii_case(word))
 }
@@ -543,7 +543,10 @@ pub(super) fn check(read: &Read, masks: &Masks<'_>) -> Result<(), Refusal> {
 fn strings_are_names(dialect: crate::Dialect) -> bool {
     match dialect {
         crate::Dialect::Sqlite | crate::Dialect::DuckDb => true,
-        crate::Dialect::Postgres | crate::Dialect::MySql | crate::Dialect::BigQuery => false,
+        crate::Dialect::Postgres
+        | crate::Dialect::MySql
+        | crate::Dialect::BigQuery
+        | crate::Dialect::ClickHouse => false,
     }
 }
 

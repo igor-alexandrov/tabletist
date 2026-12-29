@@ -277,6 +277,7 @@ fn told(dialect: Dialect, engine: &str) -> &'static str {
         Dialect::Sqlite => "SQLite",
         Dialect::BigQuery => "BigQuery",
         Dialect::DuckDb => "DuckDB",
+        Dialect::ClickHouse => "ClickHouse",
     }
 }
 
@@ -535,7 +536,8 @@ pub(super) fn unrun(
 /// is not described at all.
 async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent), Error> {
     let dialect = connection
-        .dialect()
+        .driver()
+        .sql_dialect()
         .ok_or(Error::Unsupported("this connection has no SQL"))?;
     let hidden = connection.agent_hidden(&job.sources).await?;
     hidden.check_settings().map_err(Error::Agent)?;

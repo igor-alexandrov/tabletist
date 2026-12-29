@@ -1228,6 +1228,69 @@ fn a_relaunch_after_an_update_restores_the_windows_and_their_sql_editors() {
     assert!(!path.exists());
 }
 
+/// The connections of `dir`, all ClickHouse ones since the last quit, by
+/// their old ids.
+fn retype_all(dir: &std::path::Path, driver: &str) {
+    let dirs = AppDirs::at(dir);
+    let mut kept = crate::connections::SavedConnections::load(&dirs).store;
+    let url = match driver {
+        "clickhouse" => "clickhouse://reader@ch.example.com:8443/bookshop",
+        _ => "postgres://demo@localhost:5432/bookshop_development",
+    };
+    for saved in &mut kept.connections {
+        saved.spec = tabletist_db::ConnectSpec::from_url(url).unwrap().0;
+    }
+    kept.save(&dirs.connections_file()).unwrap();
+}
+
+/// A launch, and a relaunch after an update, open a connection retyped to
+/// ClickHouse with no editor and no table, and lose neither: they are back
+/// with a type that has them.
+#[test]
+fn a_launch_opens_no_editor_on_clickhouse_and_keeps_its_text() {
+    for updated in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_in(dir.path());
+        let conn = bookshop_at(
+            &mut app,
+            "postgres://demo@localhost:5432/bookshop_development",
+        );
+        let tab = open_window(&mut app, &conn);
+        books(&mut app, tab, "books");
+        add_sql(&mut app, tab, "SELECT 42");
+        let mut app = if updated {
+            restart(app);
+            retype_all(dir.path(), "clickhouse");
+            relaunch(dir.path())
+        } else {
+            quit(&mut app);
+            retype_all(dir.path(), "clickhouse");
+            start(dir.path())
+        };
+        assert_eq!(windows(&app), vec![Some(conn.clone())], "{updated}");
+        let nothing = |app: &App| app.workspace(app.tabs[0].id).unwrap().tabs.is_empty();
+        assert!(nothing(&app), "{updated}");
+        connected_to(&mut app, tabletist_db::Driver::ClickHouse);
+        assert!(nothing(&app), "{updated}");
+        assert!(!app.backend.sent.iter().any(|sent| matches!(
+            sent,
+            Command::ListTree { .. }
+                | Command::ListSchemas { .. }
+                | Command::Open { .. }
+                | Command::RunSql { .. }
+        )));
+        quit(&mut app);
+        retype_all(dir.path(), "postgres");
+        let app = start(dir.path());
+        assert_eq!(sql_texts(&app), [vec!["SELECT 42"]], "{updated}");
+        assert_eq!(
+            app.workspace(app.tabs[0].id).unwrap().object_tabs().count(),
+            1,
+            "{updated}"
+        );
+    }
+}
+
 /// The SQL editors of `app`'s windows, by window, as their text.
 fn sql_texts(app: &App) -> Vec<Vec<String>> {
     app.tabs
@@ -1256,7 +1319,13 @@ fn add_sql(app: &mut App, tab: ConnTabId, text: &str) -> TabId {
 
 /// Restart now in `app`, then a relaunch over the files it leaves: the
 /// relaunch file the backend writes, and the session the quit saves.
-fn restart_and_relaunch(mut app: App, dir: &std::path::Path) -> App {
+fn restart_and_relaunch(app: App, dir: &std::path::Path) -> App {
+    restart(app);
+    relaunch(dir)
+}
+
+/// Restart now in `app`: the files it leaves for the relaunch.
+fn restart(mut app: App) {
     app.updates.install = crate::update::Install::Ready {
         version: "9999.12.1".into(),
         handed: None,
@@ -1280,6 +1349,10 @@ fn restart_and_relaunch(mut app: App, dir: &std::path::Path) -> App {
         .save(&app.dirs.session_file())
         .unwrap();
     crate::util::save_json(&app.dirs.relaunch_file(), &kept).unwrap();
+}
+
+/// The start of the copy an update's helper runs, over `dir`.
+fn relaunch(dir: &std::path::Path) -> App {
     let dirs = AppDirs::at(dir);
     let settings = Settings::load(&dirs);
     App::relaunched(dirs, settings, Backend::recording())

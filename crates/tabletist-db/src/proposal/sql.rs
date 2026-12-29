@@ -156,7 +156,7 @@ pub fn parse(dialect: Dialect, text: &str) -> Result<Parsed, Refused> {
 pub fn read(dialect: Dialect, text: &str) -> Result<Parsed, Refused> {
     match dialect {
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => {}
-        Dialect::BigQuery | Dialect::DuckDb => {
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => {
             return Err(Refused::NotSupported(
                 "this type of connection takes no proposals",
             ));
@@ -214,7 +214,7 @@ fn is_placeholder(dialect: Dialect, text: &str, kind: TokenKind) -> bool {
     match dialect {
         Dialect::Postgres => kind == TokenKind::Punctuation && text.starts_with('$'),
         Dialect::MySql | Dialect::Sqlite => kind == TokenKind::Operator && text == "?",
-        Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => false,
     }
 }
 
@@ -241,7 +241,7 @@ fn reads_as_a_value(dialect: Dialect, word: &str) -> bool {
     let own: &[&str] = match dialect {
         Dialect::Postgres => POSTGRES,
         Dialect::MySql => MYSQL,
-        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => &[],
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => &[],
     };
     EVERY
         .iter()
@@ -265,7 +265,7 @@ fn cross_check(dialect: Dialect, text: &str, kind: &Kind) -> Result<(), Refused>
             Dialect::Postgres => &PostgreSqlDialect {},
             Dialect::MySql => &MySqlDialect {},
             Dialect::Sqlite => &SQLiteDialect {},
-            Dialect::BigQuery | Dialect::DuckDb => return false,
+            Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => return false,
         };
         let Ok(statements) = sqlparser::parser::Parser::parse_sql(parser, &text) else {
             return false;
@@ -397,9 +397,11 @@ impl Reader<'_> {
                 }
                 highest
             }
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                self.numbered.len()
-            }
+            Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::ClickHouse => self.numbered.len(),
         };
         Ok(Parsed {
             schema,
@@ -452,9 +454,11 @@ impl Reader<'_> {
                 }
                 match self.dialect {
                     Dialect::Postgres => text.to_ascii_lowercase(),
-                    Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                        text.to_owned()
-                    }
+                    Dialect::MySql
+                    | Dialect::Sqlite
+                    | Dialect::BigQuery
+                    | Dialect::DuckDb
+                    | Dialect::ClickHouse => text.to_owned(),
                 }
             }
             TokenKind::QuotedIdentifier => {
@@ -465,7 +469,7 @@ impl Reader<'_> {
                 let quote = match self.dialect {
                     Dialect::MySql => b'`',
                     Dialect::Postgres | Dialect::Sqlite => b'"',
-                    Dialect::BigQuery | Dialect::DuckDb => 0,
+                    Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => 0,
                 };
                 if open != quote || close != quote || text.len() < 3 {
                     return Err(not_allowed("a name is quoted as the dialect quotes names"));
@@ -554,7 +558,11 @@ impl Reader<'_> {
                 self.numbered.push(number);
                 Slot::Param(number - 1)
             }
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::ClickHouse => {
                 self.numbered.push(self.numbered.len() + 1);
                 Slot::Param(self.numbered.len() - 1)
             }
@@ -655,7 +663,8 @@ impl Reader<'_> {
                 | Dialect::Postgres
                 | Dialect::Sqlite
                 | Dialect::BigQuery
-                | Dialect::DuckDb => {}
+                | Dialect::DuckDb
+                | Dialect::ClickHouse => {}
             }
             return Ok(Pred::Not(Box::new(self.term(depth + 1)?)));
         }

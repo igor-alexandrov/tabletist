@@ -357,6 +357,7 @@ fn only_a_redis_connection_has_a_target_for_its_keys() {
         Driver::Sqlite,
         Driver::BigQuery,
         Driver::Files,
+        Driver::ClickHouse,
     ] {
         let mut saved = postgres();
         saved.spec.driver = driver;
@@ -366,4 +367,17 @@ fn only_a_redis_connection_has_a_target_for_its_keys() {
             "{driver:?}"
         );
     }
+}
+
+/// Nothing of it can be approved, so no approval can serve it.
+#[test]
+fn a_clickhouse_connection_has_no_target() {
+    let mut saved = postgres();
+    saved.spec.driver = Driver::ClickHouse;
+    assert_eq!(target(&saved, &[]), Err(TargetError::ClickHouse));
+    let lake = files(&[&saved]);
+    assert_eq!(
+        target(&lake, &[saved, lake.clone()]),
+        Err(TargetError::ClickHouse)
+    );
 }

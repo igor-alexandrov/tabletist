@@ -145,6 +145,10 @@ const DUCKDB_KEYWORDS: &[&str] = &[
     "UNPIVOT",
 ];
 
+const CLICKHOUSE_KEYWORDS: &[&str] = &[
+    "ARRAY", "FINAL", "FORMAT", "GLOBAL", "ILIKE", "PREWHERE", "SAMPLE", "SETTINGS",
+];
+
 /// The keywords `dialect` highlights, in upper case: the words the editor
 /// completes too. A keyword worth completing is worth colouring, so there
 /// is one list.
@@ -155,6 +159,7 @@ pub fn keywords(dialect: Dialect) -> impl Iterator<Item = &'static str> {
         Dialect::Sqlite => SQLITE_KEYWORDS,
         Dialect::BigQuery => BIGQUERY_KEYWORDS,
         Dialect::DuckDb => DUCKDB_KEYWORDS,
+        Dialect::ClickHouse => CLICKHOUSE_KEYWORDS,
     };
     KEYWORDS.iter().chain(own).copied()
 }
@@ -172,14 +177,17 @@ impl Dialect {
     fn bom_is_space(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::ClickHouse => {
+                false
+            }
         }
     }
 
-    /// `#` starts a line comment (GoogleSQL's too).
+    /// `#` starts a line comment (GoogleSQL's too, and ClickHouse's before a
+    /// space or a `!`).
     fn hash_comments(self) -> bool {
         match self {
-            Self::MySql | Self::BigQuery => true,
+            Self::MySql | Self::BigQuery | Self::ClickHouse => true,
             Self::Postgres | Self::Sqlite | Self::DuckDb => false,
         }
     }
@@ -188,14 +196,16 @@ impl Dialect {
     fn runs_comments(self) -> bool {
         match self {
             Self::MySql => true,
-            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => {
+                false
+            }
         }
     }
 
     /// A block comment inside a block comment has an end of its own.
     fn nests_comments(self) -> bool {
         match self {
-            Self::Postgres | Self::DuckDb => true,
+            Self::Postgres | Self::DuckDb | Self::ClickHouse => true,
             Self::MySql | Self::Sqlite | Self::BigQuery => false,
         }
     }
@@ -203,7 +213,7 @@ impl Dialect {
     /// A backslash in a `'...'` string escapes the next character.
     fn backslash_escapes(self) -> bool {
         match self {
-            Self::MySql | Self::BigQuery => true,
+            Self::MySql | Self::BigQuery | Self::ClickHouse => true,
             Self::Postgres | Self::Sqlite | Self::DuckDb => false,
         }
     }
@@ -212,15 +222,23 @@ impl Dialect {
     fn escape_strings(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::ClickHouse => false,
         }
     }
 
     /// `` `name` `` is a quoted name.
     pub fn backtick_names(self) -> bool {
         match self {
-            Self::MySql | Self::Sqlite | Self::BigQuery => true,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::ClickHouse => true,
             Self::Postgres | Self::DuckDb => false,
+        }
+    }
+
+    /// A backslash in a `` `name` `` escapes the next character.
+    fn backslash_in_backticks(self) -> bool {
+        match self {
+            Self::ClickHouse => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
         }
     }
 
@@ -228,14 +246,16 @@ impl Dialect {
     fn bracket_names(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::ClickHouse => {
+                false
+            }
         }
     }
 
     /// `$tag$ ... $tag$` is a string and `$1` a parameter.
     fn dollar_quotes(self) -> bool {
         match self {
-            Self::Postgres | Self::DuckDb => true,
+            Self::Postgres | Self::DuckDb | Self::ClickHouse => true,
             Self::MySql | Self::Sqlite | Self::BigQuery => false,
         }
     }
@@ -243,7 +263,7 @@ impl Dialect {
     /// `$` can stand inside a word.
     fn dollar_in_words(self) -> bool {
         match self {
-            Self::Postgres | Self::MySql | Self::DuckDb => true,
+            Self::Postgres | Self::MySql | Self::DuckDb | Self::ClickHouse => true,
             Self::Sqlite | Self::BigQuery => false,
         }
     }
@@ -309,6 +329,11 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
             // GoogleSQL reads "..." as a string with backslash escapes,
             // never as a name.
             Dialect::BigQuery => (TokenKind::String, quoted_end(bytes, start, b'"', true)),
+            // A name, in which a backslash escapes as in its strings.
+            Dialect::ClickHouse => (
+                TokenKind::QuotedIdentifier,
+                quoted_end(bytes, start, b'"', true),
+            ),
             Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => (
                 TokenKind::QuotedIdentifier,
                 quoted_end(bytes, start, b'"', false),
@@ -316,7 +341,7 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
         },
         b'`' if dialect.backtick_names() => (
             TokenKind::QuotedIdentifier,
-            quoted_end(bytes, start, b'`', false),
+            quoted_end(bytes, start, b'`', dialect.backslash_in_backticks()),
         ),
         b'[' if dialect.bracket_names() => {
             let end = bytes[start..]
@@ -366,7 +391,11 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
 fn dash_comment(dialect: Dialect, after: Option<u8>) -> bool {
     match dialect {
         Dialect::MySql => after.is_none_or(|b| is_space(b) || b.is_ascii_control()),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => true,
     }
 }
 
@@ -400,7 +429,7 @@ fn is_space(byte: u8) -> bool {
 fn line_end(dialect: Dialect, bytes: &[u8], from: usize) -> usize {
     let cr_ends = match dialect {
         Dialect::Postgres | Dialect::DuckDb => true,
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::ClickHouse => false,
     };
     scan(bytes, from, |b| b != b'\n' && !(cr_ends && b == b'\r'))
 }
@@ -761,6 +790,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         Dialect::Sqlite => refused_pragma(statement, &tokens).map(|name| format!("PRAGMA {name}")),
         // GoogleSQL has neither executable comments, escape names nor pragmas.
         Dialect::BigQuery => None,
+        // No statement of ClickHouse's runs yet, whatever it is.
+        Dialect::ClickHouse => return Some("ClickHouse SQL".to_owned()),
     };
     if hidden.is_some() {
         return hidden;
@@ -777,7 +808,11 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 words.drain(1..3);
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => {}
     }
     let word = |index: usize| words.get(index).map(String::as_str).unwrap_or_default();
     match dialect {
@@ -813,7 +848,11 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 }
             }
         }
-        Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::ClickHouse => {}
     }
     let guarded_name = || words.iter().skip(1).find(|name| is_guarded_setting(name));
     match word(0) {
@@ -826,7 +865,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 return Some("PREPARE TRANSACTION".into());
             }
             // BigQuery's EXECUTE IMMEDIATE runs SQL the guard cannot read.
-            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => {
+            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb | Dialect::ClickHouse => {
                 return Some(first.to_owned());
             }
             Dialect::BigQuery if first == "EXECUTE" => return Some(first.to_owned()),
@@ -845,7 +884,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 });
             }
             // Refused above, whatever it resets.
-            Dialect::DuckDb => return Some("RESET".into()),
+            Dialect::DuckDb | Dialect::ClickHouse => return Some("RESET".into()),
             Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => {
                 if word(1) == "ALL" {
                     return Some("RESET ALL".into());
@@ -857,7 +896,9 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         },
         "DISCARD" if word(1) == "ALL" => return Some("DISCARD ALL".into()),
         "COPY" => match dialect {
-            Dialect::Postgres | Dialect::DuckDb => return Some("COPY".into()),
+            Dialect::Postgres | Dialect::DuckDb | Dialect::ClickHouse => {
+                return Some("COPY".into());
+            }
             Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
         },
         _ => {}
@@ -874,6 +915,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         // BigQuery has no session settings to guard, no USE: what remains
         // is MySQL's.
         Dialect::BigQuery => return None,
+        Dialect::ClickHouse => return Some("ClickHouse SQL".to_owned()),
         // The rest is MySQL's.
         Dialect::MySql => {}
     }
@@ -1053,7 +1095,11 @@ fn set_refusal(
                 return Some("SET STATEMENT".into());
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => {}
     }
     let has = |wanted: &str| words.iter().skip(1).any(|word| word == wanted);
     if has("CHARACTERISTICS") {
@@ -1091,8 +1137,9 @@ fn set_refusal(
             .skip(1)
             .find(|word| matches!(word.as_str(), "GLOBAL" | "PERSIST" | "PERSIST_ONLY"))
             .map(|scope| format!("SET {scope}")),
-        // Every DuckDB SET is refused before this is asked.
-        Dialect::DuckDb => Some("SET".into()),
+        // Every DuckDB SET is refused before this is asked, and all of
+        // ClickHouse's SQL.
+        Dialect::DuckDb | Dialect::ClickHouse => Some("SET".into()),
         Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => None,
     }
 }
@@ -1239,7 +1286,10 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
                             "FROM" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT"
                         )
                     }
-                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
+                    Dialect::Postgres
+                    | Dialect::MySql
+                    | Dialect::BigQuery
+                    | Dialect::ClickHouse => false,
                 }
         }
         None => &statement[first.range.clone()] == "(",
@@ -1275,7 +1325,9 @@ pub fn changes_catalog(dialect: Dialect, statement: &str) -> bool {
     };
     DEFINES.contains(&first.as_str())
         || match dialect {
-            Dialect::Sqlite | Dialect::DuckDb => first == "ATTACH" || first == "DETACH",
+            Dialect::Sqlite | Dialect::DuckDb | Dialect::ClickHouse => {
+                first == "ATTACH" || first == "DETACH"
+            }
             Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
         }
 }
@@ -1430,7 +1482,11 @@ fn unbounded_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<(
 fn joins_target(dialect: Dialect, verb: &Word, words: &[&Word]) -> bool {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return false,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => return false,
     }
     words.iter().enumerate().any(|(at, word)| {
         if word.text != "ON" {
@@ -1524,7 +1580,11 @@ fn code_of(tokens: &[Token]) -> Vec<&Token> {
 /// the dialect has the statement.
 fn truncate_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<usize> {
     let truncates = match dialect {
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => true,
         Dialect::Sqlite => false,
     };
     let (at, first) = tokens
@@ -2095,6 +2155,29 @@ mod tests {
             .into_iter()
             .map(|s| s.text)
             .collect()
+    }
+
+    #[test]
+    fn a_backslash_escapes_a_backtick_in_a_clickhouse_name_only() {
+        let script = r"SELECT `a\`; b` FROM t; SELECT 2";
+        assert_eq!(
+            texts(Dialect::ClickHouse, script),
+            [r"SELECT `a\`; b` FROM t", "SELECT 2"]
+        );
+        // A backslash that is escaped itself escapes nothing, and a doubled
+        // backtick stays inside.
+        assert_eq!(
+            texts(Dialect::ClickHouse, r"SELECT `a\\`; SELECT `b``;c`"),
+            [r"SELECT `a\\`", "SELECT `b``;c`"]
+        );
+        // MySQL and SQLite read a backslash in a name as itself.
+        for dialect in [Dialect::MySql, Dialect::Sqlite] {
+            assert_eq!(
+                texts(dialect, r"SELECT `a\`; SELECT 2"),
+                [r"SELECT `a\`", "SELECT 2"],
+                "{dialect:?}"
+            );
+        }
     }
 
     #[test]
@@ -3352,6 +3435,23 @@ mod tests {
             ] {
                 let _ = every_row(dialect, text);
             }
+        }
+    }
+
+    #[test]
+    fn every_clickhouse_statement_is_refused_in_a_script() {
+        for statement in [
+            "SELECT 1",
+            "SHOW TABLES",
+            "SET readonly = 0",
+            "SYSTEM SHUTDOWN",
+            "INSERT INTO books SELECT 1",
+        ] {
+            assert_eq!(
+                refusal(Dialect::ClickHouse, statement).as_deref(),
+                Some("ClickHouse SQL"),
+                "{statement}"
+            );
         }
     }
 

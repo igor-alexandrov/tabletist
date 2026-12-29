@@ -96,7 +96,8 @@ async fn read(
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::BigQuery
             | tabletist_db::Driver::Files
-            | tabletist_db::Driver::Redis => None,
+            | tabletist_db::Driver::Redis
+            | tabletist_db::Driver::ClickHouse => None,
         };
         let needed = [
             (

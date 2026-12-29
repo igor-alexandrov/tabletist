@@ -179,7 +179,7 @@ impl Match {
     /// file, or its folder. A key the driver has no use for does not match.
     pub fn matches(&self, spec: &ConnectSpec, home: Option<&Path>) -> bool {
         let server = match spec.driver {
-            Driver::Postgres | Driver::MySql | Driver::Redis => true,
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => true,
             // BigQuery's `database` (its project) is a rule's to match; a
             // host or port rule is never its: it has neither, and a `*`
             // would match the emptiness.
@@ -226,7 +226,11 @@ impl Match {
                     .files
                     .as_ref()
                     .is_some_and(|source| reaches(path, source, home)),
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => false,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::ClickHouse => false,
             };
             if !reached {
                 return false;
@@ -307,13 +311,14 @@ fn names_a_file_in(pattern: &str, folder: &str) -> bool {
 }
 
 /// Every driver, for the words a rule's `driver` may say.
-const DRIVERS: [Driver; 6] = [
+const DRIVERS: [Driver; 7] = [
     Driver::Postgres,
     Driver::MySql,
     Driver::Sqlite,
     Driver::BigQuery,
     Driver::Files,
     Driver::Redis,
+    Driver::ClickHouse,
 ];
 
 /// The driver's word in the file, as in `connections.toml`. A new driver
@@ -326,6 +331,7 @@ fn driver_key(driver: Driver) -> &'static str {
         Driver::BigQuery => "bigquery",
         Driver::Files => "files",
         Driver::Redis => "redis",
+        Driver::ClickHouse => "clickhouse",
     }
 }
 
@@ -634,7 +640,7 @@ impl MatchTable {
         {
             return Err(
                 "its driver is none that Tabletist knows: postgres, mysql, sqlite, bigquery, \
-                 files or redis"
+                 files, redis or clickhouse"
                     .into(),
             );
         }
@@ -826,7 +832,8 @@ impl Managed {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => return None,
+            | Driver::Files
+            | Driver::ClickHouse => return None,
         }
         if self.ceiling(spec, home).off {
             return None;
@@ -1234,6 +1241,48 @@ access_max = "off"
         assert!(inside.matches(&folder(&around), None));
         assert!(inside.matches(&ConnectSpec::sqlite(around.join("books.db")), None));
         assert!(!inside.matches(&folder(&around.join("..").join("other")), None));
+    }
+
+    #[test]
+    fn a_rule_reaches_a_clickhouse_connection_by_its_driver_and_its_server() {
+        let spec = ConnectSpec {
+            driver: Driver::ClickHouse,
+            host: "ch.example.com".into(),
+            port: 8443,
+            database: "bookshop".into(),
+            ..ConnectSpec::default()
+        };
+        let matched = |rule: &str| {
+            read(&format!(
+                "version = 1\n[[rules]]\nname = \"Events\"\nmatch = {{ {rule} }}\n\
+                 access_max = \"off\"\n"
+            ))
+            .unwrap()
+            .rules[0]
+                .matches
+                .matches(&spec, None)
+        };
+        for rule in [
+            "driver = \"clickhouse\"",
+            "driver = \"*\"",
+            "host = \"*.example.com\"",
+            "driver = \"clickhouse\", port = 8443, database = \"bookshop\"",
+        ] {
+            assert!(matched(rule), "{rule}");
+        }
+        for rule in [
+            "driver = \"postgres\"",
+            "port = 8123",
+            "database = \"other\"",
+            "path = \"*\"",
+        ] {
+            assert!(!matched(rule), "{rule}");
+        }
+        // Every driver is one a rule may name, by a word of its own.
+        for driver in DRIVERS {
+            let word = driver_key(driver);
+            assert_eq!(serde_json::to_value(driver).unwrap(), word, "{driver:?}");
+        }
     }
 
     #[test]

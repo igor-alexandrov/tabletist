@@ -1086,7 +1086,9 @@ fn the_omarchy_type_grid_takes_tab_and_enter_or_space() {
     form_mut(&mut harness).driver = Driver::Postgres;
     harness.settle();
     // A new connection gives the name the keyboard. Back from it: the last
-    // type, then the one before it.
+    // type, then the ones before it.
+    harness.press(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(focused_label(&mut harness), Some(look.label("ClickHouse")));
     harness.press(Key::Tab, Modifiers::SHIFT);
     assert_eq!(focused_label(&mut harness), Some(look.label("Redis")));
     harness.press(Key::Tab, Modifiers::SHIFT);

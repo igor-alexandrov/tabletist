@@ -22,6 +22,7 @@ pub fn dialect_key(dialect: Dialect) -> &'static str {
         Dialect::Sqlite => "sqlite",
         Dialect::BigQuery => "bigquery",
         Dialect::DuckDb => "duckdb",
+        Dialect::ClickHouse => "clickhouse",
     }
 }
 
@@ -29,7 +30,11 @@ pub fn dialect_key(dialect: Dialect) -> &'static str {
 pub fn numbered(dialect: Dialect) -> bool {
     match dialect {
         Dialect::Postgres => true,
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => false,
     }
 }
 

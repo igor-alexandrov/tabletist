@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-28 10:38-0500\n"
+"POT-Creation-Date: 2026-12-29 08:14-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1048,7 +1048,7 @@ msgstr ""
 msgid "Actual size"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 msgid "Close connection"
 msgstr ""
 
@@ -1074,7 +1074,7 @@ msgstr ""
 msgid "Import connections"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs src/app/commands.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/clickhouse.rs
 #: src/ui/connect_dialog/mod.rs src/ui/sql_results.rs src/ui/start.rs
 #: src/ui/workspace.rs
 msgid "Edit connection"
@@ -2800,8 +2800,8 @@ msgstr ""
 msgid "Redis-compatible"
 msgstr ""
 
-#: crates/tabletist-core/src/keyspace.rs src/ui/connect_dialog/mod.rs
-#: src/ui/workspace.rs
+#: crates/tabletist-core/src/keyspace.rs src/ui/clickhouse.rs
+#: src/ui/connect_dialog/mod.rs src/ui/workspace.rs
 msgid "Connected"
 msgstr ""
 
@@ -2832,6 +2832,12 @@ msgstr ""
 
 #: crates/tabletist-core/src/model.rs
 msgid "A quote in the password command is not closed."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"The server or the way to it changed. Enter the password command again to use "
+"it there."
 msgstr ""
 
 #: crates/tabletist-core/src/model.rs
@@ -3506,6 +3512,10 @@ msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
 msgid "New SQL query"
+msgstr ""
+
+#: src/app/commands.rs
+msgid "Check the server again"
 msgstr ""
 
 #: src/app/commands.rs
@@ -4476,7 +4486,7 @@ msgstr ""
 msgid "On this connection"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/agents.rs src/ui/clickhouse.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
 #: src/ui/settings/agents.rs
 msgid "Access"
@@ -6036,6 +6046,112 @@ msgstr ""
 msgid "Select fewer rows, or delete in the SQL editor."
 msgstr ""
 
+#: src/ui/clickhouse.rs
+msgid ""
+"This version checks the server and nothing more: it lists no databases or "
+"tables and runs no queries."
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid ""
+"Use a single server. If two servers answer, Tabletist refuses the connection."
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "Agents and other programs get nothing of this connection."
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "Checking…"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/settings/background.rs src/ui/settings/login.rs
+msgid "Not known"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/mod.rs
+msgid "The user's default database"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+#, rust-format
+msgid "SSH via {host}"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Connecting…"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/history.rs src/ui/replay.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
+msgid "Cancelled"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Disconnected while idle"
+msgstr ""
+
+#: src/ui/clickhouse.rs
+#, rust-format
+msgid "{security}, when last connected"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/proposals.rs src/ui/settings/terminal.rs
+#: src/ui/workspace.rs
+msgid "Status"
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "Address"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/import_dialog.rs
+#: src/ui/workspace.rs
+msgid "User"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/redis.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/history.rs src/ui/proposals.rs src/ui/workspace.rs
+msgid "Database"
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "Time zone"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
+msgid "Security"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/connect_dialog/terminal.rs src/ui/ddl.rs
+#: src/ui/import_dialog.rs src/ui/picker.rs src/ui/sql_editor.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "Read-only"
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "Last checked"
+msgstr ""
+
+#: src/ui/clickhouse.rs
+msgid "The server could not be checked"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/replay.rs
+msgid "Check again"
+msgstr ""
+
+#: src/ui/clickhouse.rs src/ui/workspace.rs
+msgid "Reconnect"
+msgstr ""
+
 #: src/ui/conflict_prompt.rs
 msgid "overwrite"
 msgstr ""
@@ -6394,6 +6510,15 @@ msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Same as the user"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"Always on: this version only checks the server, and changes nothing on it."
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -6866,12 +6991,6 @@ msgstr ""
 msgid "Port"
 msgstr ""
 
-#: src/ui/connect_dialog/redis.rs src/ui/connect_dialog/sheet.rs
-#: src/ui/connect_dialog/terminal.rs src/ui/history.rs src/ui/proposals.rs
-#: src/ui/workspace.rs
-msgid "Database"
-msgstr ""
-
 #: src/ui/connect_dialog/redis.rs
 msgid "Username"
 msgstr ""
@@ -7060,11 +7179,6 @@ msgid "Server"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/workspace.rs
-msgid "Security"
-msgstr ""
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/structure.rs
 msgid "Type"
 msgstr ""
@@ -7091,15 +7205,6 @@ msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Default credentials when empty"
-msgstr ""
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-msgid "Same as the user"
-msgstr ""
-
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/import_dialog.rs src/ui/workspace.rs
-msgid "User"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
@@ -7232,9 +7337,12 @@ msgstr ""
 msgid "changes wait for {key}, which rewrites the whole file"
 msgstr ""
 
-#: src/ui/connect_dialog/terminal.rs src/ui/ddl.rs src/ui/import_dialog.rs
-#: src/ui/picker.rs src/ui/sql_editor.rs src/ui/start.rs src/ui/workspace.rs
-msgid "Read-only"
+#: src/ui/connect_dialog/terminal.rs
+msgid "Only the server is checked"
+msgstr ""
+
+#: src/ui/connect_dialog/terminal.rs
+msgid "Always on"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
@@ -9225,10 +9333,6 @@ msgstr ""
 
 #: src/ui/history.rs
 msgid "Error"
-msgstr ""
-
-#: src/ui/history.rs src/ui/replay.rs src/ui/sql_results.rs src/ui/workspace.rs
-msgid "Cancelled"
 msgstr ""
 
 #: src/ui/history.rs
@@ -11340,10 +11444,6 @@ msgstr[1] ""
 msgid "From"
 msgstr ""
 
-#: src/ui/proposals.rs src/ui/settings/terminal.rs src/ui/workspace.rs
-msgid "Status"
-msgstr ""
-
 #: src/ui/proposals.rs
 msgid "Reading the proposal…"
 msgstr ""
@@ -12496,10 +12596,6 @@ msgid "The call is being checked."
 msgstr ""
 
 #: src/ui/replay.rs
-msgid "Check again"
-msgstr ""
-
-#: src/ui/replay.rs
 msgid "Edit a copy"
 msgstr ""
 
@@ -13285,10 +13381,6 @@ msgstr ""
 #: src/ui/settings/background.rs
 msgid ""
 "The service can read your approvals now. That can change before it starts"
-msgstr ""
-
-#: src/ui/settings/background.rs src/ui/settings/login.rs
-msgid "Not known"
 msgstr ""
 
 #: src/ui/settings/background.rs
@@ -16627,11 +16719,6 @@ msgid "Local"
 msgstr ""
 
 #: src/ui/workspace.rs
-#, rust-format
-msgid "SSH via {host}"
-msgstr ""
-
-#: src/ui/workspace.rs
 msgid "no SSH"
 msgstr ""
 
@@ -16645,18 +16732,6 @@ msgid "{n} tab open"
 msgid_plural "{n} tabs open"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/ui/workspace.rs
-msgid "Connecting…"
-msgstr ""
-
-#: src/ui/workspace.rs
-msgid "Disconnected"
-msgstr ""
-
-#: src/ui/workspace.rs
-msgid "Disconnected while idle"
-msgstr ""
 
 #: src/ui/workspace.rs
 msgid "Click to switch to this connection"
@@ -16956,10 +17031,6 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "Connection cancelled."
-msgstr ""
-
-#: src/ui/workspace.rs
-msgid "Reconnect"
 msgstr ""
 
 #: src/ui/write_prompts.rs

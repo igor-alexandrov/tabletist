@@ -25,6 +25,7 @@ mod agents;
 mod ask;
 mod assistant;
 pub mod attach;
+mod clickhouse_gate;
 pub mod export;
 mod history;
 mod keys;
@@ -1561,7 +1562,8 @@ impl Backend {
                         tabletist_db::Driver::Postgres
                         | tabletist_db::Driver::MySql
                         | tabletist_db::Driver::BigQuery
-                        | tabletist_db::Driver::Redis => {
+                        | tabletist_db::Driver::Redis
+                        | tabletist_db::Driver::ClickHouse => {
                             return None;
                         }
                     };
@@ -3194,7 +3196,8 @@ impl Worker {
                     | tabletist_db::Driver::MySql
                     | tabletist_db::Driver::Sqlite
                     | tabletist_db::Driver::BigQuery
-                    | tabletist_db::Driver::Redis => false,
+                    | tabletist_db::Driver::Redis
+                    | tabletist_db::Driver::ClickHouse => false,
                 };
                 if files {
                     let keyring = self.keyring.clone();
@@ -3299,7 +3302,8 @@ impl Worker {
                         | tabletist_db::Driver::MySql
                         | tabletist_db::Driver::Sqlite
                         | tabletist_db::Driver::BigQuery
-                        | tabletist_db::Driver::Files => {
+                        | tabletist_db::Driver::Files
+                        | tabletist_db::Driver::ClickHouse => {
                             let result = match connected {
                                 Ok(connection) => connection.close().await.map(|()| None),
                                 Err(error) => Err(error),
@@ -5584,6 +5588,88 @@ mod tests {
                 result: Ok(None)
             })
         ));
+    }
+
+    /// Against the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is set: a
+    /// connect whose password a command prints, what the server says of
+    /// itself, and nothing listed. Then a Test, and one it refuses.
+    #[cfg(unix)]
+    #[test]
+    fn a_clickhouse_session_opens_and_a_test_checks_its_login() {
+        let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
+            return;
+        };
+        let parsed = tabletist_db::ParsedUrl::import(&url).unwrap();
+        let (spec, secrets) = (parsed.spec, parsed.secrets);
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let session = SessionId(1);
+        backend.send(Command::Connect {
+            session,
+            request: RequestId(1),
+            spec: spec.clone(),
+            secrets: Secrets::default(),
+            password_command: Some(vec!["echo".into(), secrets.password.clone().unwrap()]),
+            host_keys: HostKeys::default(),
+            // Asked to write, it does not.
+            access: Access::Writable,
+            attach: Vec::new(),
+        });
+        match backend.wait(WAIT) {
+            Some(Event::Connected {
+                driver: tabletist_db::Driver::ClickHouse,
+                access: Access::ReadOnly,
+                ..
+            }) => {}
+            Some(Event::ConnectFailed { error, .. }) => panic!("{error}"),
+            _ => panic!("expected Connected"),
+        }
+        backend.send(Command::ServerVersion {
+            session,
+            request: RequestId(2),
+        });
+        let Some(Event::ServerVersion {
+            result: Ok(version),
+            ..
+        }) = backend.wait(WAIT)
+        else {
+            panic!("expected its version");
+        };
+        assert!(version.starts_with("ClickHouse 2"), "{version}");
+        backend.send(Command::ListSchemas {
+            session,
+            request: RequestId(3),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Schemas {
+                result: Err(Error::Unsupported(_)),
+                ..
+            })
+        ));
+        for (password, passes) in [(secrets.password.unwrap(), true), ("PRIVATE".into(), false)] {
+            backend.send(Command::Test {
+                request: RequestId(4),
+                spec: spec.clone(),
+                secrets: Secrets {
+                    password: Some(password),
+                    ..Secrets::default()
+                },
+                password_command: None,
+                host_keys: HostKeys::default(),
+                attach: Vec::new(),
+            });
+            let Some(Event::Tested { result, .. }) = backend.wait(WAIT) else {
+                panic!("expected Tested");
+            };
+            match result {
+                Ok(_) => assert!(passes),
+                Err(error) => {
+                    assert!(!passes && matches!(error, Error::Auth(_)), "{error:?}");
+                    assert!(!error.to_string().contains("PRIVATE"), "{error}");
+                }
+            }
+        }
     }
 
     #[test]
