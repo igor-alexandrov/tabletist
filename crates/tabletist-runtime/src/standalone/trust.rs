@@ -23,7 +23,7 @@ pub(in crate::standalone) mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::Trust;
 #[cfg(target_os = "macos")]
-pub use macos::Trust;
+pub use macos::{Trust, others_may_change, others_may_change_at};
 #[cfg(windows)]
 pub use windows::{Pins, Trust, held_by};
 

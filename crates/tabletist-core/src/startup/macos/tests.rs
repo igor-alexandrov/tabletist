@@ -70,7 +70,7 @@ impl Place {
 
     /// Lays a file of somebody's in one of the two places.
     fn lay(&self, path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        crate::util::create_private_dir(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
@@ -160,13 +160,13 @@ fn nothing_of_somebody_elses_is_changed_or_followed() {
                         let mode = std::fs::Permissions::from_mode(0o664);
                         std::fs::set_permissions(path, mode).unwrap();
                     }
-                    "a folder" => std::fs::create_dir_all(path).unwrap(),
+                    "a folder" => crate::util::create_private_dir(path).unwrap(),
                     link => {
                         let own = place.dir.path().join("own.plist");
                         if link == "a link" {
                             place.lay(&own, &ours(HERE));
                         }
-                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        crate::util::create_private_dir(path.parent().unwrap()).unwrap();
                         symlink(own, path).unwrap();
                     }
                 }
@@ -187,6 +187,71 @@ fn nothing_of_somebody_elses_is_changed_or_followed() {
                 }
             }
         }
+    }
+}
+
+/// Whoever may write a folder that an agent is in can put another there.
+#[test]
+fn in_a_folder_that_others_may_write_nothing_is_said_or_done() {
+    for placed in [true, false] {
+        for command in COMMANDS {
+            let place = Place::new();
+            let on = if placed {
+                Command::Enable
+            } else {
+                Command::Install
+            };
+            assert_eq!(place.does(on).result, Ok(()));
+            let mac = place.mac();
+            let path = if placed { &mac.placed } else { &mac.staged };
+            let folder = path.parent().unwrap();
+            let mode = |mode| {
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            mode(0o777);
+            let before = place.files();
+            let done = place.does(command);
+            assert_eq!(done.result, Err(Refused::Unavailable), "{command:?}");
+            assert_eq!(done.after, State::unknown(Problem::Unreadable));
+            for step in [
+                Step::Write(Path::new(HERE)),
+                Step::TurnOn,
+                Step::TurnOff,
+                Step::Remove,
+            ] {
+                assert!(mac.step(step).is_err(), "{step:?}");
+            }
+            assert_eq!(place.files(), before);
+            mode(0o755);
+            assert_eq!(place.does(Command::Uninstall).result, Ok(()));
+        }
+    }
+}
+
+/// Not the folder either, where launchd's or Tabletist's own is missing.
+#[test]
+fn no_folder_is_made_in_one_that_others_may_write() {
+    for placed in [true, false] {
+        let place = Place::new();
+        let mac = place.mac();
+        let path = if placed { &mac.placed } else { &mac.staged };
+        let folder = path.parent().unwrap();
+        let above = folder.parent().unwrap();
+        crate::util::create_private_dir(above).unwrap();
+        std::fs::set_permissions(above, std::fs::Permissions::from_mode(0o777)).unwrap();
+        for command in COMMANDS {
+            assert_eq!(place.does(command).result, Err(Refused::Unavailable));
+        }
+        for step in [
+            Step::Write(Path::new(HERE)),
+            Step::TurnOn,
+            Step::TurnOff,
+            Step::Remove,
+        ] {
+            assert!(mac.step(step).is_err(), "{step:?}");
+        }
+        assert!(!folder.exists(), "{folder:?}");
+        assert_eq!(place.files(), [None, None]);
     }
 }
 

@@ -9,7 +9,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::unix::{Found, foreign, judged, own_text, put};
+use super::unix::{Found, exposed, followed, foreign, judged, own_text, put};
 use super::{Definition, Problem, Program, Provider, Registration, State, Step, System, plist};
 
 /// The agent's label, and its file's name without `.plist`, for good: a
@@ -55,7 +55,10 @@ impl<A: Asked> Mac<A> {
         }
     }
 
+    /// The agent at `path`. In a folder that others may write it is not
+    /// known whose it will be, and none is put there.
     fn agent(&self, path: &Path) -> std::io::Result<Found<PathBuf>> {
+        kept(crate::util::directory_of(path), self.user)?;
         Ok(match own_text(path, self.user)? {
             Found::Nothing => Found::Nothing,
             Found::Foreign => Found::Foreign,
@@ -74,6 +77,15 @@ impl<A: Asked> Mac<A> {
         })
     }
 
+    /// Removes the agent at `path` where it is still that of `program`. By
+    /// its name: one that another program puts there after this look goes.
+    fn remove(&self, path: &Path, program: &Path) -> std::io::Result<()> {
+        match self.agent(path)? {
+            Found::Ours(there) if there == program => std::fs::remove_file(path),
+            _ => Err(foreign()),
+        }
+    }
+
     fn take(&self, step: Step<'_>) -> std::io::Result<()> {
         use Found::{Nothing, Ours};
         match (step, self.agent(&self.placed)?, self.agent(&self.staged)?) {
@@ -82,14 +94,14 @@ impl<A: Asked> Mac<A> {
             // between, the one that launchd reads is what counts.
             (Step::TurnOn, Nothing, Ours(program)) => {
                 self.put(&self.placed, &program, false)?;
-                std::fs::remove_file(&self.staged)
+                self.remove(&self.staged, &program)
             }
             (Step::TurnOff, Ours(program), _) => {
                 self.put(&self.staged, &program, true)?;
-                std::fs::remove_file(&self.placed)
+                self.remove(&self.placed, &program)
             }
             (Step::TurnOff, Nothing, _) => Ok(()),
-            (Step::Remove, Nothing, Ours(_)) => std::fs::remove_file(&self.staged),
+            (Step::Remove, Nothing, Ours(program)) => self.remove(&self.staged, &program),
             _ => Err(foreign()),
         }
     }
@@ -143,6 +155,21 @@ impl<A: Asked> Provider for Mac<A> {
 
     fn step(&self, step: Step<'_>) -> Result<(), String> {
         self.take(step).map_err(|error| error.to_string())
+    }
+}
+
+/// Fails where others may put another file in `dir`, or another folder in
+/// its place. Of one that is not there yet, the folder that it would be made
+/// in is asked: nothing is made in one that others may write.
+pub(super) fn kept(dir: &Path, user: u32) -> std::io::Result<()> {
+    match followed(System::MacOs, dir, user) {
+        Ok((_, false)) => Ok(()),
+        Ok((_, true)) => Err(exposed(dir)),
+        // A link that leads to nothing is there.
+        Err(error) if error.kind() == ErrorKind::NotFound && dir.symlink_metadata().is_err() => {
+            dir.parent().map_or(Err(error), |above| kept(above, user))
+        }
+        Err(error) => Err(error),
     }
 }
 

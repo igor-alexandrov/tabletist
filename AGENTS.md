@@ -92,7 +92,9 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
   under it: `state.rs` has the pure table of what each command does, and
   `linux.rs`, `macos.rs` and `windows.rs` each keep one entry of the
   system's, which is the only record of it. It never starts, stops or asks a
-  service, and never changes an entry that is not wholly ours. A form that a
+  service, and changes no entry that it finds not wholly ours. It looks
+  right before each change: no system can tie the two together, so another
+  program's change in between is lost. A form that a
   release wrote stays recognised. No key in `service status`'s `startup` or
   `readiness` may be named `state`: installers that are out look for it.
   `service/readiness.rs` checks what a service could read, and writes

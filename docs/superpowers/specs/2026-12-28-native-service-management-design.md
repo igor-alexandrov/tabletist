@@ -117,16 +117,27 @@ block itself.
 4. Inspect again and answer with that, also after a step that failed. A
    change is reported as done only where the second look shows it.
 
-A system tool can still change the entry between steps 2 and 3: the lock is
-Tabletist's alone. Step 4 shows what came of it.
+Right before each change the entry is read once more, and one that is not as
+it was found is left. Another program can still write it between that look and
+the change, since the lock is Tabletist's alone. No system closes that gap: a
+rename and a removal go by the name, whatever is there, and Task Scheduler has
+no change that depends on what the task is. What was written in between is then
+lost. Only a new entry is safe from it: it is made where there is none, or not
+at all. Step 4 shows what came of it.
 
 ### Whose entry it is
 
 An entry is ours only where all of it, but for the program's path, is a form
 that some release wrote. A marker or a name proves nothing. Anything else
 under our name is `foreign`: an edited entry, a link in the entry's place, a
-file owned by another user. It is never changed or removed. The answer names
-it and says that the person can remove it.
+file owned by another user. What is found to be foreign is not changed or
+removed. The answer names it and says that the person can remove it.
+
+On macOS a file that an access control list lets others change is `foreign`
+too. Where others may write the folder it is in, or one above, the entry is
+`unknown` and nothing is written: whoever may write there can put another
+agent in its place. Where that folder is missing, the nearest one above it that
+is there is judged, and none is made in one that others may write.
 
 ### The program
 
@@ -141,12 +152,22 @@ a start now, so this is a rule of its own:
 | `Cellar` with no `opt` link, Nix store, a build's `target`, a temporary folder, an AppImage's own mount, a mounted disk image, a translocated app, a program deleted since | Refused: `program_unsuitable` |
 
 The path must be absolute, have no control character, and name a regular
-file that nobody but the user and the system can write. That is asked of the
-file. On Linux it is asked of every folder on the way too, where whoever may
-write one can put another file there. A group is others, whatever its number,
-so a program or folder with group write (a umask of 002 makes them) is refused
-until that is taken away. On macOS administrators can write to `/Applications`
-and to Homebrew's folders, and that is accepted.
+file that nobody but the user and the system can write. On Linux and macOS the
+path is followed a name at a time, as the system does, and that is asked of
+every folder and link on the way, also of those that only another link names:
+whoever may write one can lead the path elsewhere. A group is others, whatever
+its number, so a program or folder with group write (a umask of 002 makes them)
+is refused until that is taken away. On macOS administrators can write to
+`/Applications` and to Homebrew's folders by those folders' mode, and that is
+accepted. An access control list there may let nobody change anything, whoever
+it names: to learn who that is, macOS would ask its directory service. A volume
+that keeps no owners is refused.
+
+On Windows a path through a link, a junction or a folder where a volume is
+mounted is refused as it stands, with `path`: the folders of a link in the
+middle are named by neither the path nor where it ends. So a copy that a
+package manager reaches through a junction has to be installed otherwise to
+start at login.
 
 ## 4. Providers
 

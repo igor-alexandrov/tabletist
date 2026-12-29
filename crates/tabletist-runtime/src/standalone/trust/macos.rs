@@ -16,7 +16,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -26,7 +26,7 @@ use rustix::io::Errno;
 
 use super::{Found, Kind, Trusted, Untrusted, normal};
 use crate::standalone::acl::Problem;
-use crate::standalone::acl::macos::{ADMIN, Entry, Object, Role, problem};
+use crate::standalone::acl::macos::{ADMIN, Entry, Object, Role, changeable, problem};
 
 /// The one folder on the way that macOS may let its administrators write.
 const SYSTEM_FOLDER: &str = "/Library/Application Support";
@@ -69,6 +69,35 @@ pub(in crate::standalone) fn keeps_owners(file: &impl AsFd) -> Result<bool, Errn
     Ok(has(libc::MNT_LOCAL)
         && !has(libc::MNT_IGNORE_OWNERSHIP)
         && matches!(kind.as_slice(), b"apfs" | b"hfs"))
+}
+
+/// Whether the access control list of what is open as `file` lets anyone
+/// change it, whoever that is: for a file of the desktop's user, whose owner
+/// and mode the caller judges. An error where the list is not understood, or
+/// the volume keeps no owners, so that they say nothing.
+pub fn others_may_change(file: &impl AsFd) -> std::io::Result<bool> {
+    if !keeps_owners(file)? {
+        return Err(std::io::Error::other("its volume does not keep owners"));
+    }
+    let acl = entries(file).map_err(std::io::Error::other)?;
+    Ok(changeable(&acl))
+}
+
+/// The same of the file, folder or link at `at`: a link itself, and never
+/// what it leads to.
+pub fn others_may_change_at(at: &Path) -> std::io::Result<bool> {
+    let stat = rustix::fs::statat(CWD, at, AtFlags::SYMLINK_NOFOLLOW)?;
+    let how = match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Directory => searching(),
+        FileType::Symlink => {
+            OFlags::from_bits_retain(libc::O_SYMLINK.cast_unsigned()) | OFlags::CLOEXEC
+        }
+        FileType::RegularFile => {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+        }
+        _ => return Err(ErrorKind::InvalidInput.into()),
+    };
+    others_may_change(&rustix::fs::openat(CWD, at, how, Mode::empty())?)
 }
 
 /// What the rules judge of `stat`, with the ACL `acl`.
