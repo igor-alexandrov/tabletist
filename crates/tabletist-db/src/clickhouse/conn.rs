@@ -1,0 +1,489 @@
+//! A connection's session with ClickHouse: opened only on one server that
+//! took the login and shows the session its own statements, and asked for
+//! nothing but that so far. It lists nothing and runs nothing of a
+//! person's: each of those is refused here, below every caller.
+
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use super::check::{Server, TWO_SERVERS};
+use super::{Endpoint, Login, Session};
+use crate::adapter::Adapter;
+use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
+use crate::{
+    CancelHandle, ChangeSet, ColumnEntry, ConnectSpec, Ddl, Error, Lookup, LookupPage, ObjectInfo,
+    ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
+    WriteOutcome,
+};
+
+/// How long a connect may take in all, from the tunnel's end to the second
+/// check's answer.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a check of an open session may take, its wait for a statement
+/// left mid-run included.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+const NOT_YET: &str = "a ClickHouse connection shows its server and nothing in it yet";
+
+pub(crate) struct Conn {
+    session: Session,
+    /// As its last check said.
+    server: Mutex<Server>,
+}
+
+impl Conn {
+    pub async fn connect(spec: &ConnectSpec, secrets: &Secrets, via: Option<u16>) -> Result<Self> {
+        let login = login(spec, secrets)?;
+        let endpoint = Endpoint {
+            host: spec.host.clone(),
+            port: spec.port,
+            via,
+            tls: spec.tls,
+            ca_file: spec.ca_file.clone(),
+        };
+        Self::connect_within(endpoint, login, CONNECT_TIMEOUT).await
+    }
+
+    async fn connect_within(endpoint: Endpoint, login: Login, within: Duration) -> Result<Self> {
+        let deadline = tokio::time::Instant::now() + within;
+        let session = tokio::time::timeout_at(deadline, Session::connect(endpoint, login))
+            .await
+            .unwrap_or(Err(Error::Timeout))?;
+        let checked = tokio::time::timeout_at(deadline, on_one_server(&session))
+            .await
+            .unwrap_or(Err(Error::Timeout));
+        match checked {
+            Ok(server) => Ok(Self {
+                session,
+                server: Mutex::new(server),
+            }),
+            Err(error) => {
+                // A check left mid-run is stopped while the tunnel is
+                // still there to stop it through.
+                session.settle().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Asks the server again, which also says it still answers, and as the
+    /// one the connection opened on.
+    async fn check(&self) -> Result<Server> {
+        let server = tokio::time::timeout(CHECK_TIMEOUT, self.session.check())
+            .await
+            .unwrap_or(Err(Error::Timeout))?;
+        *self.server.lock().unwrap_or_else(PoisonError::into_inner) = server.clone();
+        Ok(server)
+    }
+
+    /// Ends the session, once what it left mid-run was stopped or could not
+    /// be.
+    pub async fn close(self) {
+        self.session.settle().await;
+    }
+}
+
+/// The server's word on two connections held open together: a balancer
+/// that hands each its own server shows two there. One server is no proof
+/// of there being no other, so every count that says a statement stopped
+/// asks who counts again.
+async fn on_one_server(session: &Session) -> Result<Server> {
+    session.http.open_another().await?;
+    session.check().await?;
+    match session.check().await {
+        Err(Error::ConnectionLost(why)) if why == TWO_SERVERS => Err(Error::query(TWO_SERVERS)),
+        checked => checked,
+    }
+}
+
+/// Who the spec is on the server. The names and the password go in headers,
+/// which hold no control character.
+fn login(spec: &ConnectSpec, secrets: &Secrets) -> Result<Login> {
+    let login = Login {
+        // What ClickHouse calls the user no name was given for.
+        user: match spec.user.as_str() {
+            "" => "default".into(),
+            user => user.into(),
+        },
+        password: secrets.password.clone().unwrap_or_default(),
+        database: spec.database.clone(),
+    };
+    for (what, text) in [
+        ("user name", &login.user),
+        ("password", &login.password),
+        ("database", &login.database),
+    ] {
+        if text.chars().any(|c| c.is_ascii_control()) {
+            return Err(Error::InvalidSpec(format!(
+                "the {what} has a control character, which ClickHouse's HTTP interface cannot take"
+            )));
+        }
+    }
+    Ok(login)
+}
+
+impl Adapter for Conn {
+    fn is_encrypted(&self) -> bool {
+        self.session.is_encrypted()
+    }
+
+    fn cancel_handle(&self) -> CancelHandle {
+        CancelHandle::clickhouse(self.session.canceller())
+    }
+
+    /// Asked of the server each time: see [`Conn::check`].
+    async fn server_version(&self) -> Result<String> {
+        Ok(format!("ClickHouse {}", self.check().await?.version))
+    }
+
+    /// As the last check said.
+    async fn session_zone(&self) -> Result<Option<String>> {
+        let server = self.server.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Some(server.zone.clone()))
+    }
+
+    async fn schema_context(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    async fn list_databases(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn list_schemas(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn list_objects(&self, _schema: &str) -> Result<Vec<ObjectInfo>> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn describe(&self, _object: &ObjectRef) -> Result<Structure> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn ddl(&self, _object: &ObjectRef) -> Result<Ddl> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn fetch_rows(&self, _query: &RowQuery) -> Result<RowPage> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn count_rows(&self, _query: &RowQuery, _most: Option<u64>) -> Result<u64> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn export_statement(&self, _query: &RowQuery, _columns: &[String]) -> Result<String> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn stream_rows(
+        &self,
+        _query: &RowQuery,
+        _columns: &[String],
+        _batch: usize,
+        _to: &tokio::sync::mpsc::Sender<crate::Streamed>,
+        _stop: &StopFlag,
+    ) -> Result<u64> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn stream_statement(
+        &self,
+        _text: &str,
+        _batch: usize,
+        _to: &tokio::sync::mpsc::Sender<crate::Streamed>,
+        _stop: &StopFlag,
+    ) -> Result<u64> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn lookup(&self, _lookup: &Lookup) -> Result<LookupPage> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn run_script(
+        &self,
+        _texts: Vec<String>,
+        _limit: u32,
+        _mode: ScriptMode,
+        _stop: &StopFlag,
+    ) -> Result<ScriptOutcome> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn run_read(
+        &self,
+        _read: &Read,
+        _limits: Limits,
+        _sources: &Sources,
+        _stop: &StopFlag,
+    ) -> Result<(ScriptOutcome, Vec<bool>)> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn agents_catalog(&self, _masked: &[ColumnName]) -> Result<Catalog> {
+        Err(Error::Unsupported(NOT_YET))
+    }
+
+    async fn write(&self, _changes: &ChangeSet, _stop: &StopFlag) -> Result<WriteOutcome> {
+        Err(Error::ReadOnly)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+    use crate::TlsMode;
+
+    const ONE: &str = "bfe604b9-c12a-49aa-9bc1-73c64d3921bf";
+    const TWO: &str = "11111111-c12a-49aa-9bc1-73c64d3921bf";
+
+    /// What a fake server says to a check.
+    #[derive(Clone, Copy)]
+    enum Says {
+        /// It is the server of this id, and shows the check to itself.
+        Is(&'static str),
+        /// It counts the check this many times.
+        Sees(u8),
+        /// Bytes sent as they are.
+        Raw(&'static str),
+        Nothing,
+    }
+
+    type Heard = Arc<Mutex<Vec<(usize, String)>>>;
+
+    /// A server whose connections, in the order they were opened, answer
+    /// their checks as `says` has it (the last for the rest). A kill found
+    /// nothing, and the count after it is that connection's server's. Gives
+    /// its port, and each statement heard with its connection's number.
+    async fn server(says: Vec<Says>) -> (u16, Heard) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heard = Heard::default();
+        let told = Arc::clone(&heard);
+        let opened = AtomicUsize::new(0);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let at = opened.fetch_add(1, Ordering::Relaxed);
+                let says = says[at.min(says.len() - 1)];
+                let heard = Arc::clone(&told);
+                tokio::spawn(async move {
+                    while let Some(sql) = statement(&mut socket).await {
+                        heard.lock().unwrap().push((at, sql.clone()));
+                        let id = match says {
+                            Says::Is(id) => id,
+                            Says::Sees(_) | Says::Raw(_) | Says::Nothing => ONE,
+                        };
+                        let body = if sql.starts_with("KILL") {
+                            String::new()
+                        } else if sql.contains("countIf") {
+                            format!("{id}\t0\t1\n")
+                        } else {
+                            let seen = match says {
+                                Says::Is(_) => 1,
+                                Says::Sees(seen) => seen,
+                                Says::Raw(raw) => {
+                                    let _ = socket.write_all(raw.as_bytes()).await;
+                                    return;
+                                }
+                                Says::Nothing => continue,
+                            };
+                            format!(
+                                "v\tz\ti\tn\nString\tString\tString\tUInt64\n\
+                                 25.8.1.1\tUTC\t{id}\t{seen}\n"
+                            )
+                        };
+                        let answer = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        if socket.write_all(answer.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (port, heard)
+    }
+
+    /// The next request's body; `None` once the connection closed.
+    async fn statement(socket: &mut tokio::net::TcpStream) -> Option<String> {
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        loop {
+            let text = String::from_utf8_lossy(&request).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length: usize = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        let is_length = name.eq_ignore_ascii_case("content-length");
+                        is_length.then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                if body.len() >= length {
+                    return Some(body.to_owned());
+                }
+            }
+            match socket.read(&mut chunk).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => request.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    async fn connect(port: u16, within: Duration) -> Result<Conn> {
+        let endpoint = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            via: None,
+            tls: TlsMode::Disable,
+            ca_file: None,
+        };
+        let login = Login {
+            user: "reader".into(),
+            password: "PRIVATE".into(),
+            database: String::new(),
+        };
+        Conn::connect_within(endpoint, login, within).await
+    }
+
+    const SOON: Duration = Duration::from_secs(10);
+
+    fn failure(opened: Result<Conn>) -> Error {
+        match opened {
+            Ok(_) => panic!("it opened"),
+            Err(error) => error,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_is_checked_on_two_connections_held_open_together() {
+        let (port, heard) = server(vec![Says::Is(ONE)]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        let checks = heard.lock().unwrap().clone();
+        assert_eq!(checks.len(), 2, "{checks:?}");
+        assert_ne!(checks[0].0, checks[1].0, "one connection was asked twice");
+        assert!(checks.iter().all(|(_, sql)| {
+            sql.starts_with("SELECT version(), timezone(), toString(serverUUID()), count()")
+        }));
+        assert_eq!(conn.server_version().await.unwrap(), "ClickHouse 25.8.1.1");
+        assert_eq!(conn.session_zone().await.unwrap().as_deref(), Some("UTC"));
+        assert_eq!(heard.lock().unwrap().len(), 3, "the zone asks nothing");
+    }
+
+    #[tokio::test]
+    async fn two_servers_behind_one_address_are_refused() {
+        let (port, _) = server(vec![Says::Is(ONE), Says::Is(TWO)]).await;
+        let error = failure(connect(port, SOON).await);
+        assert_eq!(error, Error::query(TWO_SERVERS));
+    }
+
+    /// The address leads elsewhere after the connect, on a connection opened
+    /// since: the session is over, and is not taken for the same.
+    #[tokio::test]
+    async fn another_server_later_ends_the_session() {
+        let (port, _) = server(vec![Says::Is(ONE), Says::Is(ONE), Says::Is(TWO)]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        conn.session.http.forget_kept();
+        let error = conn.server_version().await.unwrap_err();
+        assert!(error.is_connection_lost(), "{error:?}");
+        // Nor does its count say that a statement stopped.
+        let stopped = super::super::stop(&conn.session.http, "tabletist-0-0").await;
+        assert!(stopped.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_check_the_server_does_not_show_is_refused() {
+        let (port, _) = server(vec![Says::Sees(0)]).await;
+        let error = failure(connect(port, SOON).await);
+        assert!(error.to_string().contains("system.processes"), "{error}");
+    }
+
+    /// Whatever stands there can repeat the request it was sent.
+    #[tokio::test]
+    async fn an_answer_that_is_not_clickhouses_is_refused_and_not_repeated() {
+        for raw in [
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 25\r\n\r\nX-ClickHouse-Key: PRIVATE",
+            "HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n<html>PRIVATE\n",
+            "HTTP/1.1 302 Found\r\nLocation: http://PRIVATE/\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 500 Error\r\nX-ClickHouse-Exception-Code: 60\r\n\
+             Content-Length: 7\r\n\r\nPRIVATE",
+            "HTTP/1.1 403 Forbidden\r\nX-ClickHouse-Exception-Code: 516\r\n\
+             Content-Length: 7\r\n\r\nPRIVATE",
+            "SSH-2.0-PRIVATE\r\n",
+            "",
+        ] {
+            let (port, _) = server(vec![Says::Raw(raw)]).await;
+            let error = failure(connect(port, SOON).await);
+            assert!(
+                !format!("{error:?}{error}").contains("PRIVATE"),
+                "{raw}: {error:?}"
+            );
+        }
+    }
+
+    /// The deadline is the whole connect's, and the check it ended is
+    /// stopped before the connect says so.
+    #[tokio::test]
+    async fn a_server_that_stays_silent_is_given_up_and_its_check_stopped() {
+        let (port, heard) = server(vec![Says::Nothing]).await;
+        let within = Duration::from_millis(300);
+        let error = tokio::time::timeout(SOON, connect(port, within))
+            .await
+            .map(failure)
+            .expect("the connect has no end");
+        assert_eq!(error, Error::Timeout);
+        let heard = heard.lock().unwrap().clone();
+        let id = heard[0].1.rsplit('\'').nth(1).unwrap().to_owned();
+        assert!(
+            heard[1]
+                .1
+                .starts_with(&format!("KILL QUERY WHERE query_id = '{id}' SYNC")),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_login_is_what_headers_can_hold() {
+        let mut spec = ConnectSpec {
+            driver: crate::Driver::ClickHouse,
+            ..ConnectSpec::default()
+        };
+        let secrets = |password: &str| Secrets {
+            password: Some(password.into()),
+            ..Secrets::default()
+        };
+        assert_eq!(login(&spec, &Secrets::default()).unwrap().user, "default");
+        spec.user = "читатель".into();
+        assert_eq!(
+            login(&spec, &secrets("пароль ключ")).unwrap().password,
+            "пароль ключ"
+        );
+        for password in [
+            "PRIVATE\r\nX-Other: 1",
+            "PRIVATE\n",
+            "PRIVATE\0",
+            "\tPRIVATE",
+        ] {
+            let Err(error) = login(&spec, &secrets(password)) else {
+                panic!("it was taken");
+            };
+            assert!(matches!(error, Error::InvalidSpec(_)), "{error:?}");
+            assert!(!error.to_string().contains("PRIVATE"), "{error}");
+        }
+    }
+}

@@ -3117,15 +3117,9 @@ impl Worker {
                 let asks = self.asks.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    // No command runs for a driver that opens nothing: the
-                    // connect below says so.
-                    let filled = match spec.driver.opens() {
-                        true => {
-                            crate::password_command::fill(&mut secrets, password_command.as_deref())
-                                .await
-                        }
-                        false => Ok(()),
-                    };
+                    let filled =
+                        crate::password_command::fill(&mut secrets, password_command.as_deref())
+                            .await;
                     let connected = match (filled, attach.is_empty()) {
                         (Err(error), _) => Err(error),
                         (Ok(()), true) => {
@@ -5595,35 +5589,86 @@ mod tests {
         ));
     }
 
-    /// Refused before its password's command runs: the command here would
-    /// leave a file.
+    /// Against the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is set: a
+    /// connect whose password a command prints, what the server says of
+    /// itself, and nothing listed. Then a Test, and one it refuses.
     #[cfg(unix)]
     #[test]
-    fn a_clickhouse_connection_is_refused_before_its_command_runs() {
-        let dir = tempfile::tempdir().unwrap();
-        let ran = dir.path().join("ran");
-        let (spec, _) = ConnectSpec::from_url("clickhouse://reader@127.0.0.1:1").unwrap();
+    fn a_clickhouse_session_opens_and_a_test_checks_its_login() {
+        let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
+            return;
+        };
+        let parsed = tabletist_db::ParsedUrl::import(&url).unwrap();
+        let (spec, secrets) = (parsed.spec, parsed.secrets);
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let session = SessionId(1);
         backend.send(Command::Connect {
-            session: SessionId(1),
+            session,
             request: RequestId(1),
-            spec,
+            spec: spec.clone(),
             secrets: Secrets::default(),
-            password_command: Some(vec!["touch".into(), ran.display().to_string()]),
+            password_command: Some(vec!["echo".into(), secrets.password.clone().unwrap()]),
             host_keys: HostKeys::default(),
-            access: Access::ReadOnly,
+            // Asked to write, it does not.
+            access: Access::Writable,
             attach: Vec::new(),
         });
         match backend.wait(WAIT) {
-            Some(Event::ConnectFailed { error, .. }) => {
-                assert!(
-                    error.to_string().contains("cannot be opened yet"),
-                    "{error}"
-                );
-            }
-            _ => panic!("expected ConnectFailed"),
+            Some(Event::Connected {
+                driver: tabletist_db::Driver::ClickHouse,
+                access: Access::ReadOnly,
+                ..
+            }) => {}
+            Some(Event::ConnectFailed { error, .. }) => panic!("{error}"),
+            _ => panic!("expected Connected"),
         }
-        assert!(!ran.exists(), "the command ran");
+        backend.send(Command::ServerVersion {
+            session,
+            request: RequestId(2),
+        });
+        let Some(Event::ServerVersion {
+            result: Ok(version),
+            ..
+        }) = backend.wait(WAIT)
+        else {
+            panic!("expected its version");
+        };
+        assert!(version.starts_with("ClickHouse 2"), "{version}");
+        backend.send(Command::ListSchemas {
+            session,
+            request: RequestId(3),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Schemas {
+                result: Err(Error::Unsupported(_)),
+                ..
+            })
+        ));
+        for (password, passes) in [(secrets.password.unwrap(), true), ("PRIVATE".into(), false)] {
+            backend.send(Command::Test {
+                request: RequestId(4),
+                spec: spec.clone(),
+                secrets: Secrets {
+                    password: Some(password),
+                    ..Secrets::default()
+                },
+                password_command: None,
+                host_keys: HostKeys::default(),
+                attach: Vec::new(),
+            });
+            let Some(Event::Tested { result, .. }) = backend.wait(WAIT) else {
+                panic!("expected Tested");
+            };
+            match result {
+                Ok(_) => assert!(passes),
+                Err(error) => {
+                    assert!(!passes && matches!(error, Error::Auth(_)), "{error:?}");
+                    assert!(!error.to_string().contains("PRIVATE"), "{error}");
+                }
+            }
+        }
     }
 
     #[test]

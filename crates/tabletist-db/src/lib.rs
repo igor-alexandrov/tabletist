@@ -125,6 +125,7 @@ enum Inner {
     BigQuery(Box<bigquery::Conn>),
     Redis(Box<redis::Conn>),
     Files(Box<duck::Conn>),
+    ClickHouse(Box<clickhouse::Conn>),
 }
 
 /// `work` on the heap, its type forgotten: each server's connect and its
@@ -138,9 +139,6 @@ fn boxed<'a, T>(
 ) -> std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>> {
     Box::pin(work)
 }
-
-/// Why a session of a driver that opens none ([`Driver::opens`]) is refused.
-const CANNOT_OPEN: Error = Error::Unsupported("ClickHouse connections cannot be opened yet");
 
 impl Inner {
     async fn connect(
@@ -179,7 +177,9 @@ impl Inner {
             Driver::Redis => Ok(Self::Redis(Box::new(redis::Conn {
                 handle: boxed(redis::connect(spec, secrets, via)).await?,
             }))),
-            Driver::ClickHouse => Err(CANNOT_OPEN),
+            Driver::ClickHouse => Ok(Self::ClickHouse(Box::new(
+                boxed(clickhouse::Conn::connect(spec, secrets, via)).await?,
+            ))),
         }
     }
 }
@@ -199,10 +199,6 @@ impl Connection {
         host_keys: &HostKeys,
         access: Access,
     ) -> Result<Self> {
-        // Before a tunnel is opened or a secret used.
-        if !spec.driver.opens() {
-            return Err(CANNOT_OPEN);
-        }
         // A file is opened here, whatever tunnel its spec still names.
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
@@ -296,6 +292,7 @@ impl Connection {
             Inner::MySql(_) => Driver::MySql,
             Inner::BigQuery(_) => Driver::BigQuery,
             Inner::Files(_) => Driver::Files,
+            Inner::ClickHouse(_) => Driver::ClickHouse,
             Inner::Redis(_) => Driver::Redis,
         }
     }
@@ -309,7 +306,8 @@ impl Connection {
             | Inner::Postgres(_)
             | Inner::MySql(_)
             | Inner::BigQuery(_)
-            | Inner::Files(_) => None,
+            | Inner::Files(_)
+            | Inner::ClickHouse(_) => None,
         }
     }
 
@@ -324,6 +322,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.is_encrypted(),
             Inner::Redis(conn) => conn.is_encrypted(),
             Inner::Files(conn) => conn.is_encrypted(),
+            Inner::ClickHouse(conn) => conn.is_encrypted(),
         }
     }
 
@@ -403,6 +402,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::Redis(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::Files(conn) => conn.run_script(texts, limit, mode, stop).await,
+            Inner::ClickHouse(conn) => conn.run_script(texts, limit, mode, stop).await,
         }
     }
 
@@ -475,6 +475,7 @@ impl Connection {
             Inner::BigQuery(conn) => boxed(conn.run_read(read, limits, sources, stop)).await,
             Inner::Redis(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::Files(conn) => conn.run_read(read, limits, sources, stop).await,
+            Inner::ClickHouse(conn) => conn.run_read(read, limits, sources, stop).await,
         }?;
         agent::answer(outcome, stop).map(|answer| agent::masked(answer, masked))
     }
@@ -494,6 +495,7 @@ impl Connection {
                     Inner::BigQuery(conn) => conn.agents_catalog(&masked).await?,
                     Inner::Redis(conn) => conn.agents_catalog(&masked).await?,
                     Inner::Files(conn) => conn.agents_catalog(&masked).await?,
+                    Inner::ClickHouse(conn) => conn.agents_catalog(&masked).await?,
                 }
             }
             false => agent::Catalog::default(),
@@ -511,6 +513,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.server_version().await,
             Inner::Redis(conn) => conn.server_version().await,
             Inner::Files(conn) => conn.server_version().await,
+            Inner::ClickHouse(conn) => conn.server_version().await,
         }
     }
 
@@ -526,6 +529,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.session_zone().await,
             Inner::Redis(conn) => conn.session_zone().await,
             Inner::Files(conn) => conn.session_zone().await,
+            Inner::ClickHouse(conn) => conn.session_zone().await,
         }
     }
 
@@ -544,6 +548,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.schema_context().await,
             Inner::Redis(conn) => conn.schema_context().await,
             Inner::Files(conn) => conn.schema_context().await,
+            Inner::ClickHouse(conn) => conn.schema_context().await,
         }
     }
 
@@ -557,6 +562,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_databases().await,
             Inner::Redis(conn) => conn.list_databases().await,
             Inner::Files(conn) => conn.list_databases().await,
+            Inner::ClickHouse(conn) => conn.list_databases().await,
         }
     }
 
@@ -571,7 +577,8 @@ impl Connection {
             | Inner::MySql(_)
             | Inner::BigQuery(_)
             | Inner::Redis(_)
-            | Inner::Files(_) => None,
+            | Inner::Files(_)
+            | Inner::ClickHouse(_) => None,
         }
     }
 
@@ -584,7 +591,8 @@ impl Connection {
             | Inner::MySql(_)
             | Inner::BigQuery(_)
             | Inner::Redis(_)
-            | Inner::Files(_) => self.list_databases().await,
+            | Inner::Files(_)
+            | Inner::ClickHouse(_) => self.list_databases().await,
         }
     }
 
@@ -597,6 +605,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_schemas().await,
             Inner::Redis(conn) => conn.list_schemas().await,
             Inner::Files(conn) => conn.list_schemas().await,
+            Inner::ClickHouse(conn) => conn.list_schemas().await,
         }
     }
 
@@ -609,6 +618,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_objects(schema).await,
             Inner::Redis(conn) => conn.list_objects(schema).await,
             Inner::Files(conn) => conn.list_objects(schema).await,
+            Inner::ClickHouse(conn) => conn.list_objects(schema).await,
         }
     }
 
@@ -625,6 +635,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_columns(schema).await,
             Inner::Redis(conn) => conn.list_columns(schema).await,
             Inner::Files(conn) => conn.list_columns(schema).await,
+            Inner::ClickHouse(conn) => conn.list_columns(schema).await,
         }
     }
 
@@ -645,6 +656,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_tree(schema).await,
             Inner::Redis(conn) => conn.list_tree(schema).await,
             Inner::Files(conn) => conn.list_tree(schema).await,
+            Inner::ClickHouse(conn) => conn.list_tree(schema).await,
         }
     }
 
@@ -664,7 +676,8 @@ impl Connection {
                 | Inner::Sqlite(_)
                 | Inner::BigQuery(_)
                 | Inner::Redis(_)
-                | Inner::Files(_),
+                | Inner::Files(_)
+                | Inner::ClickHouse(_),
                 _,
             ) => Err(Error::query(
                 "This connection does not name a result's table",
@@ -680,6 +693,7 @@ impl Connection {
             Inner::BigQuery(conn) => boxed(conn.describe(object)).await,
             Inner::Redis(conn) => conn.describe(object).await,
             Inner::Files(conn) => conn.describe(object).await,
+            Inner::ClickHouse(conn) => conn.describe(object).await,
         }
     }
 
@@ -707,6 +721,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.open(object, query, page_stop).await,
             Inner::Redis(conn) => conn.open(object, query, page_stop).await,
             Inner::Files(conn) => conn.open(object, query, page_stop).await,
+            Inner::ClickHouse(conn) => conn.open(object, query, page_stop).await,
         }
     }
 
@@ -724,6 +739,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.ddl(object).await,
             Inner::Redis(conn) => conn.ddl(object).await,
             Inner::Files(conn) => conn.ddl(object).await,
+            Inner::ClickHouse(conn) => conn.ddl(object).await,
         }
     }
 
@@ -739,6 +755,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.fetch_rows(query).await,
             Inner::Redis(conn) => conn.fetch_rows(query).await,
             Inner::Files(conn) => conn.fetch_rows(query).await,
+            Inner::ClickHouse(conn) => conn.fetch_rows(query).await,
         }
     }
 
@@ -753,6 +770,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.export_statement(query, columns).await,
             Inner::Redis(conn) => conn.export_statement(query, columns).await,
             Inner::Files(conn) => conn.export_statement(query, columns).await,
+            Inner::ClickHouse(conn) => conn.export_statement(query, columns).await,
         }
     }
 
@@ -793,6 +811,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::Redis(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::Files(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
+            Inner::ClickHouse(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
         }
     }
 
@@ -837,6 +856,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::Redis(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::Files(conn) => conn.stream_statement(text, batch, to, stop).await,
+            Inner::ClickHouse(conn) => conn.stream_statement(text, batch, to, stop).await,
         }
     }
 
@@ -863,6 +883,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.count_rows(query, most).await,
             Inner::Redis(conn) => conn.count_rows(query, most).await,
             Inner::Files(conn) => conn.count_rows(query, most).await,
+            Inner::ClickHouse(conn) => conn.count_rows(query, most).await,
         }
     }
 
@@ -1005,7 +1026,8 @@ impl Connection {
             | Inner::Postgres(_)
             | Inner::MySql(_)
             | Inner::BigQuery(_)
-            | Inner::Redis(_) => Ok(None),
+            | Inner::Redis(_)
+            | Inner::ClickHouse(_) => Ok(None),
         }
     }
 
@@ -1019,7 +1041,8 @@ impl Connection {
             | Inner::Postgres(_)
             | Inner::MySql(_)
             | Inner::BigQuery(_)
-            | Inner::Redis(_) => None,
+            | Inner::Redis(_)
+            | Inner::ClickHouse(_) => None,
         }
     }
 
@@ -1036,6 +1059,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.lookup(lookup).await,
             Inner::Redis(conn) => conn.lookup(lookup).await,
             Inner::Files(conn) => conn.lookup(lookup).await,
+            Inner::ClickHouse(conn) => conn.lookup(lookup).await,
         }
     }
 
@@ -1085,6 +1109,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.write(changes, stop).await,
             Inner::Redis(conn) => conn.write(changes, stop).await,
             Inner::Files(conn) => conn.write(changes, stop).await,
+            Inner::ClickHouse(conn) => conn.write(changes, stop).await,
         }
     }
 
@@ -1105,7 +1130,8 @@ impl Connection {
             | Inner::MySql(_)
             | Inner::BigQuery(_)
             | Inner::Redis(_)
-            | Inner::Files(_) => None,
+            | Inner::Files(_)
+            | Inner::ClickHouse(_) => None,
         }
     }
 
@@ -1118,6 +1144,7 @@ impl Connection {
             Inner::BigQuery(conn) => conn.cancel_handle(),
             Inner::Redis(conn) => conn.cancel_handle(),
             Inner::Files(conn) => conn.cancel_handle(),
+            Inner::ClickHouse(conn) => conn.cancel_handle(),
         }
     }
 
@@ -1146,6 +1173,10 @@ impl Connection {
             }
             Inner::Files(conn) => {
                 drop(conn);
+                Ok(())
+            }
+            Inner::ClickHouse(conn) => {
+                conn.close().await;
                 Ok(())
             }
         };
@@ -1184,6 +1215,7 @@ enum CancelInner {
     },
     /// Boxed: a BigQuery client is much larger than the other handles.
     BigQuery(Box<bigquery::Cancel>),
+    ClickHouse(clickhouse::Canceller),
     /// Redis's commands are short reads, each with its own timeout:
     /// nothing to cancel.
     Nothing,
@@ -1193,6 +1225,10 @@ impl CancelHandle {
     /// A handle that cancels nothing.
     pub(crate) fn nothing() -> Self {
         Self(CancelInner::Nothing)
+    }
+
+    pub(crate) fn clickhouse(canceller: clickhouse::Canceller) -> Self {
+        Self(CancelInner::ClickHouse(canceller))
     }
 
     pub async fn cancel(&self) -> Result<()> {
@@ -1214,6 +1250,7 @@ impl CancelHandle {
             } => mysql::cancel_session(opts, *id, server, spare, resetting).await,
             CancelInner::Postgres(cancel) => cancel.cancel().await,
             CancelInner::BigQuery(cancel) => cancel.cancel().await,
+            CancelInner::ClickHouse(canceller) => canceller.cancel().await,
             CancelInner::Nothing => Ok(()),
         }
     }

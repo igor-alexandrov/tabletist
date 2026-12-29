@@ -4875,12 +4875,7 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
-        // Nothing is read or asked for a driver that opens nothing: the
-        // connect says so.
-        let steps = match workspace.driver.opens() {
-            true => workspace.secret_steps(),
-            false => Vec::new(),
-        };
+        let steps = workspace.secret_steps();
         let conn = workspace.conn_id.clone();
         let secrets = workspace.secrets.clone();
         let SessionStatus::Connecting { request: attempt } = workspace.status else {
@@ -7940,21 +7935,21 @@ impl App {
         }
     }
 
-    /// The zone a MySQL session moves its `TIMESTAMP` values to and from:
-    /// asked for once a session is up, where it is not known. The other
-    /// engines keep no such moment.
+    /// The zone a MySQL session moves its `TIMESTAMP` values to and from,
+    /// and the one a ClickHouse server shows its moments in: asked for once
+    /// a session is up, where it is not known. The other engines keep no
+    /// such moment.
     fn ask_session_zone(&mut self, tab: ConnTabId) {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
         let asks = match workspace.driver {
-            Driver::MySql => workspace.session_zone.needs_load(),
+            Driver::MySql | Driver::ClickHouse => workspace.session_zone.needs_load(),
             Driver::Postgres
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
-            | Driver::Files
-            | Driver::ClickHouse => false,
+            | Driver::Files => false,
         };
         if asks {
             let session = workspace.session;
@@ -7977,8 +7972,13 @@ impl App {
                     self.redis_after_connect(tab);
                     return;
                 }
-                // It lists no catalog and runs no SQL: nothing to ask for.
-                Driver::ClickHouse => return,
+                // It lists no catalog and runs no SQL: only its server says
+                // what it is.
+                Driver::ClickHouse => {
+                    self.ask_server_version(tab);
+                    self.ask_session_zone(tab);
+                    return;
+                }
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
@@ -8006,8 +8006,8 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                // Redis went to its browser above, and ClickHouse asks for
-                // nothing.
+                // Redis went to its browser above, and ClickHouse has no
+                // tree.
                 Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
@@ -11389,7 +11389,9 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         // No URL names a Files connection.
         Driver::Files => {}
         // Not a type of the dialog's yet: the form stays as it is.
-        Driver::ClickHouse => return Err("ClickHouse connections cannot be opened yet.".into()),
+        Driver::ClickHouse => {
+            return Err("ClickHouse connections cannot be edited here yet.".into());
+        }
         Driver::Postgres | Driver::MySql => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();

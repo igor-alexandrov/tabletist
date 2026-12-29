@@ -28,22 +28,27 @@ fn sql_is_not_offered_on_clickhouse_though_it_has_a_dialect() {
     assert_eq!(harness.app.workspace(tab).unwrap().tabs.len(), tabs);
 }
 
-/// After it connects nothing is asked: no version, no zone, no tree.
+/// After it connects the server is asked what it is, and for nothing in it.
 #[test]
 fn nothing_is_listed_on_clickhouse_after_it_connects() {
     let mut harness = Harness::new();
     let tab = harness.connect_fake();
     harness.app.workspace_mut(tab).unwrap().driver = Driver::ClickHouse;
+    let workspace = harness.app.workspace_mut(tab).unwrap();
+    workspace.server_version = Default::default();
     let sent = harness.app.backend.sent.len();
     harness.app.after_connect(tab);
-    assert_eq!(harness.app.backend.sent.len(), sent);
+    assert!(matches!(
+        harness.app.backend.sent[sent..],
+        [Command::ServerVersion { .. }, Command::SessionZone { .. }]
+    ));
 }
 
-/// A connection the file holds is refused on Connect before its password
-/// is read from the keyring or asked for.
+/// A connection the file holds connects as a server's does: its password is
+/// read from the keyring, or asked for, before anything is sent.
 #[test]
-fn connecting_to_clickhouse_reads_and_asks_for_no_password() {
-    for password in [PasswordMode::Keyring, PasswordMode::Ask] {
+fn connecting_to_clickhouse_gets_its_password_first() {
+    for password in [PasswordMode::Keyring, PasswordMode::Ask, PasswordMode::None] {
         let mut harness = Harness::new();
         let (spec, _) =
             tabletist_db::ConnectSpec::from_url("clickhouse://reader@ch.example.com").unwrap();
@@ -53,20 +58,23 @@ fn connecting_to_clickhouse_reads_and_asks_for_no_password() {
         let conn = saved.id.clone();
         harness.app.connections.upsert(saved);
         let tab = harness.app.active_tab_id();
+        let before = harness.app.backend.sent.len();
         harness.app.apply(Action::Connect { tab, conn });
-        assert!(harness.app.dialog.is_none(), "{password:?}");
-        let sent = &harness.app.backend.sent;
-        assert!(
-            !sent
-                .iter()
-                .any(|command| matches!(command, Command::LoadSecret { .. })),
-            "{password:?}"
-        );
-        // The backend's connect is what refuses it.
-        assert!(
-            matches!(sent.last(), Some(Command::Connect { .. })),
-            "{password:?}"
-        );
+        let sent = harness.app.backend.sent[before..].last();
+        let asked = harness.app.dialog.is_some();
+        match password {
+            PasswordMode::Keyring => {
+                assert!(matches!(sent, Some(Command::LoadSecret { .. })) && !asked);
+            }
+            PasswordMode::Ask => assert!(sent.is_none() && asked),
+            PasswordMode::None | PasswordMode::Command => assert!(matches!(
+                sent,
+                Some(Command::Connect {
+                    access: tabletist_db::Access::ReadOnly,
+                    ..
+                })
+            )),
+        }
     }
 }
 
@@ -86,7 +94,7 @@ fn a_clickhouse_url_leaves_the_dialog_as_it_was() {
         panic!("the connection dialog closed");
     };
     let said = form.message.as_deref().unwrap();
-    assert!(said.contains("cannot be opened yet") && !said.contains("PRIVATE"));
+    assert!(said.contains("cannot be edited here yet") && !said.contains("PRIVATE"));
     assert_eq!((form.driver, form.host.clone(), form.port.clone()), before);
     assert!(form.url_mode && form.password.is_empty());
 }

@@ -9,7 +9,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -74,6 +74,9 @@ pub(crate) struct Http {
     /// take up.
     tls: Option<TlsConnector>,
     kept: Kept,
+    /// The `serverUUID()` of the server the session was checked on, once it
+    /// was.
+    pub server: OnceLock<String>,
 }
 
 /// A 200 answer: its headers, and its body to read.
@@ -111,6 +114,7 @@ impl Http {
             login,
             tls,
             kept: Arc::default(),
+            server: OnceLock::new(),
         };
         let stream = match http.open().await {
             Err(Opening::NoTls(_)) if http.endpoint.tls == TlsMode::Prefer => {
@@ -121,6 +125,18 @@ impl Http {
         };
         http.keep(stream);
         Ok(http)
+    }
+
+    /// Opens a connection beside the one there is, for the next requests to
+    /// go over the two by turns.
+    pub async fn open_another(&self) -> Result<()> {
+        self.keep(self.open().await.map_err(Opening::into_error)?);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn forget_kept(&self) {
+        self.kept.lock().unwrap().clear();
     }
 
     pub fn is_encrypted(&self) -> bool {
@@ -292,10 +308,12 @@ impl Http {
         }
     }
 
-    /// A kept connection still open, if there is one.
+    /// A kept connection still open, if there is one: the one unused the
+    /// longest, so that two are used by turns.
     fn take(&self) -> Option<Stream> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(mut stream) = kept.pop() {
+        while !kept.is_empty() {
+            let mut stream = kept.remove(0);
             if is_idle(&mut stream) {
                 return Some(stream);
             }

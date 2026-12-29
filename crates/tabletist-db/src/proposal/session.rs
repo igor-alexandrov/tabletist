@@ -38,7 +38,10 @@ impl<'a> Session<'a> {
                 session: mysql.conn.lock().await,
                 mariadb: mysql.version.contains("MariaDB"),
             }),
-            crate::Inner::BigQuery(_) | crate::Inner::Redis(_) | crate::Inner::Files(_) => None,
+            crate::Inner::BigQuery(_)
+            | crate::Inner::Redis(_)
+            | crate::Inner::Files(_)
+            | crate::Inner::ClickHouse(_) => None,
         }
     }
 

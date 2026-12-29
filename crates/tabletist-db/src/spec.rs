@@ -24,8 +24,8 @@ pub enum Driver {
     Redis,
     /// Data files read as tables, through DuckDB in the app's process.
     Files,
-    /// A ClickHouse server, over its HTTP interface. Known by name only so
-    /// far: no session opens one ([`Self::opens`]).
+    /// A ClickHouse server, over its HTTP interface. A session says which
+    /// server it is on, and reads nothing in it yet.
     ClickHouse,
 }
 
@@ -64,20 +64,6 @@ impl Driver {
             | Self::Sqlite
             | Self::BigQuery
             | Self::Files => self.default_port(),
-        }
-    }
-
-    /// Whether a session of this driver can be opened at all: not yet for
-    /// ClickHouse, whose adapter is still to come.
-    pub fn opens(self) -> bool {
-        match self {
-            Self::Postgres
-            | Self::MySql
-            | Self::Sqlite
-            | Self::BigQuery
-            | Self::Redis
-            | Self::Files => true,
-            Self::ClickHouse => false,
         }
     }
 
@@ -867,18 +853,18 @@ mod tests {
     }
 
     #[test]
-    fn each_driver_says_whether_it_opens_and_whether_it_writes() {
-        let said = EVERY.map(|driver| (driver, driver.opens(), driver.writes()));
+    fn each_driver_says_whether_it_writes() {
+        let said = EVERY.map(|driver| (driver, driver.writes()));
         assert_eq!(
             said,
             [
-                (Driver::Postgres, true, true),
-                (Driver::MySql, true, true),
-                (Driver::Sqlite, true, true),
-                (Driver::BigQuery, true, false),
-                (Driver::Redis, true, false),
-                (Driver::Files, true, true),
-                (Driver::ClickHouse, false, false),
+                (Driver::Postgres, true),
+                (Driver::MySql, true),
+                (Driver::Sqlite, true),
+                (Driver::BigQuery, false),
+                (Driver::Redis, false),
+                (Driver::Files, true),
+                (Driver::ClickHouse, false),
             ]
         );
     }

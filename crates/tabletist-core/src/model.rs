@@ -3687,8 +3687,8 @@ impl ConnectionForm {
                 }
                 Ok(ConnectSpec::sqlite(path))
             }
-            // No type of the dialog's yet: nothing to connect to or save.
-            Driver::ClickHouse => Err("ClickHouse connections cannot be opened yet.".into()),
+            // No type of the dialog's yet: its fields are not all here to save.
+            Driver::ClickHouse => Err("ClickHouse connections cannot be edited here yet.".into()),
             Driver::Redis => {
                 let host = self.host.trim();
                 if host.is_empty() {
