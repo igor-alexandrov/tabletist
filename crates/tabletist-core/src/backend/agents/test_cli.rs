@@ -8,9 +8,11 @@ use std::time::Duration;
 
 use crate::cli::doctor::{Report, Status};
 
-/// How long the doctor may take: it reaches the app or gives up well
-/// within this.
+/// How long the doctor may take. An app that answers does so at once, and
+/// what the doctor looks at after it ends by its own limit, with some time
+/// left here to start the program and to read its report.
 const TEST_TIME: Duration = Duration::from_secs(10);
+const _: () = assert!(crate::cli::doctor::TIME.as_secs() + 3 <= TEST_TIME.as_secs());
 
 /// What Test command line found.
 #[derive(Debug, Clone, PartialEq, Eq)]

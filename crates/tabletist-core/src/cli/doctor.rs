@@ -9,9 +9,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tabletist_access::wire::{self, Request, Response};
+use tokio::time::Instant;
 
 use super::{Failed, Format, Outcome, exit};
 #[cfg(any(unix, windows))]
@@ -21,7 +23,7 @@ use crate::{
     service::Owned,
     service::readiness::{self, Checked, Readiness},
     startup::Problem,
-    startup::login::{Login, Startup, inspected},
+    startup::login::{Login, Startup, inspected_within},
 };
 
 /// Nothing serves programs on this system (`endpoint::AVAILABLE`).
@@ -168,21 +170,31 @@ impl Places {
     }
 }
 
+/// How long the whole may take where start at login and the approvals are
+/// looked at: those two get what is left of it. What a person asks first, who
+/// serves, has its own limits and is said whatever became of them. Settings'
+/// Test command line waits longer than this.
+pub const TIME: Duration = Duration::from_secs(7);
+
 /// Start at login, and what a check of the approvals finds where it says
-/// anything: both at once, each within its own time.
+/// anything: both at once, neither past `until`.
 #[cfg(any(unix, windows))]
-async fn own(own: Option<&Own>, checks: bool) -> (Startup, Option<Checked>) {
+async fn own(own: Option<&Own>, checks: bool, until: Instant) -> (Startup, Option<Checked>) {
     let Some(own) = own else {
         return (Startup::unknown(Problem::NotAsked), None);
     };
     let (login, dirs) = (own.login, own.dirs.clone());
+    let left = until.saturating_duration_since(Instant::now());
     let check = async {
         match checks {
-            true => Some(readiness::check(&own.dirs, &(own.keyring)(&own.dirs)).await),
+            true => {
+                let keyring = (own.keyring)(&own.dirs);
+                Some(readiness::check_within(&own.dirs, &keyring, left).await)
+            }
             false => None,
         }
     };
-    let (seen, checked) = tokio::join!(inspected(move || login(&dirs)), check);
+    let (seen, checked) = tokio::join!(inspected_within(move || login(&dirs), left), check);
     (seen.startup, checked)
 }
 
@@ -207,6 +219,10 @@ pub fn access_enabled(settings: &Path) -> Option<bool> {
 
 /// Finds what it can, and asks the app at `places.endpoint`.
 pub async fn examine(places: &Places) -> Report {
+    examine_until(places, Instant::now() + TIME).await
+}
+
+async fn examine_until(places: &Places, until: Instant) -> Report {
     let access_enabled = access_enabled(&places.settings);
     let policy_allows = crate::managed::Managed::load(places.managed.as_deref()).server_allowed();
     let app = app_of(super::ask(&places.endpoint, &Request::Status).await);
@@ -223,11 +239,11 @@ pub async fn examine(places: &Places) -> Report {
             owned.state == "stopped" || owned.service.as_ref().is_some_and(paused)
         });
         let checks = idle && access_enabled == Some(true) && policy_allows;
-        let (startup, readiness) = own(places.own.as_ref(), checks).await;
+        let (startup, readiness) = own(places.own.as_ref(), checks, until).await;
         (Some(startup), readiness)
     };
     #[cfg(not(any(unix, windows)))]
-    let (service, startup, readiness) = (None, None, None);
+    let (service, startup, readiness, _) = (None, None, None, until);
     let mut report = Report {
         schema_version: SCHEMA_VERSION,
         status,
@@ -614,6 +630,69 @@ mod tests {
         .unwrap();
         let report = examine(&places).await;
         assert_eq!(report.status, Status::PolicyOff);
+    }
+
+    /// Neither look comes back: what was found of who serves is said all the
+    /// same and in time, also where nothing is left of it.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_look_that_does_not_end_costs_no_other_finding() {
+        use crate::secrets::{SecretError, SecretStore};
+        use crate::startup::Unsuitable;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static OVER: AtomicBool = AtomicBool::new(false);
+        /// Until the test is over, and for no longer than it can take.
+        fn stuck() {
+            let begun = std::time::Instant::now();
+            while !OVER.load(Ordering::SeqCst) && begun.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        struct Stuck;
+        impl SecretStore for Stuck {
+            fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+                stuck();
+                Err(SecretError::Unavailable)
+            }
+            fn write(&mut self, _: &str, _: &str) -> Result<(), SecretError> {
+                panic!("the doctor wrote to the keyring");
+            }
+            fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+                panic!("the doctor deleted from the keyring");
+            }
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for left in [Duration::ZERO, Duration::from_millis(300)] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = Places {
+                own: Some(Own {
+                    dirs: AppDirs::at(dir.path()),
+                    keyring: |_| Keyring::start(Stuck),
+                    login: |_| {
+                        stuck();
+                        Login::new(None, Err(Unsuitable::Gone), PathBuf::new())
+                    },
+                }),
+                ..places(dir.path())
+            };
+            std::fs::write(&places.settings, "[mcp]\nenabled = true\n").unwrap();
+            let begun = std::time::Instant::now();
+            let report = runtime.block_on(async {
+                let until = Instant::now() + left;
+                examine_until(&places, until).await
+            });
+            assert!(begun.elapsed() < TIME, "{left:?}");
+            assert_eq!(report.status, Status::NotRunning);
+            assert_eq!(report.service.unwrap().state, "stopped");
+            assert_eq!(report.startup.unwrap().problem, Some(Problem::TimedOut));
+            let found = report.readiness.unwrap().readiness;
+            assert_eq!(found, Readiness::Unknown);
+            assert_eq!(report.actions[0], "Open Tabletist, and keep it open.");
+        }
+        OVER.store(true, Ordering::SeqCst);
     }
 
     #[test]

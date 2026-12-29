@@ -157,13 +157,18 @@ pub struct Authorized {
 
 /// Makes the check, asking the person nothing.
 pub async fn check(dirs: &AppDirs, keyring: &Keyring) -> Checked {
+    check_within(dirs, keyring, PROCESS).await
+}
+
+/// [`check`] in no more than `time`. What did not come by then is not known.
+pub async fn check_within(dirs: &AppDirs, keyring: &Keyring, time: Duration) -> Checked {
     // Only the keychain judges the program that asks. This one's own path
     // and no other is run, and never for a keyring that is not the system's:
     // the process would ask the real one.
     if cfg!(target_os = "macos")
         && keyring.is_native()
         && let Ok(program) = std::env::current_exe()
-        && let Some(readiness) = own_file(&program, PROCESS).await
+        && let Some(readiness) = own_file(&program, time.min(PROCESS)).await
     {
         return Checked {
             readiness,
@@ -171,7 +176,7 @@ pub async fn check(dirs: &AppDirs, keyring: &Keyring) -> Checked {
         };
     }
     Checked {
-        readiness: snapshot(dirs, keyring).await,
+        readiness: looked(dirs, keyring, time.min(SNAPSHOT), policy::printed).await,
         checked_by: CheckedBy::ThisProcess,
     }
 }
@@ -216,19 +221,38 @@ async fn own_file(program: &Path, time: Duration) -> Option<Readiness> {
 
 /// The check, made by this process.
 pub(super) async fn snapshot(dirs: &AppDirs, keyring: &Keyring) -> Readiness {
+    looked(dirs, keyring, SNAPSHOT, policy::printed).await
+}
+
+/// The check in no more than `time`. `printed` describes the files that it
+/// reads. Every look at the disk is off the runtime's own threads: one that
+/// does not come back would hold up the clock too.
+async fn looked(
+    dirs: &AppDirs,
+    keyring: &Keyring,
+    time: Duration,
+    printed: impl Fn(&AppDirs) -> Vec<policy::Print> + Clone + Send + 'static,
+) -> Readiness {
     let looking = async {
         let mut found = Readiness::Unknown;
         for _ in 0..3 {
-            let before = policy::printed(dirs);
+            let (of, prints) = (dirs.clone(), printed.clone());
+            let before = tokio::task::spawn_blocking(move || prints(&of)).await;
             let read = keyring.read_quietly(&approvals_account(&dirs.state));
             let anchor = tokio::time::timeout(KEYRING, read.wait()).await;
             let anchor = anchor.unwrap_or(Err(SecretError::TimedOut));
-            let of = dirs.clone();
-            let peeked = tokio::task::spawn_blocking(move || policy::peek(&of, anchor)).await;
+            let (of, prints) = (dirs.clone(), printed.clone());
+            let peeked = tokio::task::spawn_blocking(move || {
+                let found = policy::peek(&of, anchor);
+                (found, prints(&of))
+            });
             // There is no lock: a write may have been under way, which
             // changes a file, or has the anchor name a record to come.
-            let still = policy::printed(dirs) == before;
-            found = peeked.ok().filter(|_| still).unwrap_or(Readiness::Unknown);
+            let (still, peeked) = match (before, peeked.await) {
+                (Ok(before), Ok((peeked, after))) => (before == after, peeked),
+                (Err(_), _) | (_, Err(_)) => (false, Readiness::Unknown),
+            };
+            found = if still { peeked } else { Readiness::Unknown };
             let invalid = Readiness::Refused {
                 why: Why::ApprovalsUnverified,
                 detail: Some(Detail::ApprovalInvalid),
@@ -240,7 +264,7 @@ pub(super) async fn snapshot(dirs: &AppDirs, keyring: &Keyring) -> Readiness {
         }
         found
     };
-    let found = tokio::time::timeout(SNAPSHOT, looking).await;
+    let found = tokio::time::timeout(time, looking).await;
     found.unwrap_or(Readiness::Unknown)
 }
 

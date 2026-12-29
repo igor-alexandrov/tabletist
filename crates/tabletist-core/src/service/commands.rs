@@ -637,7 +637,7 @@ fn renewed(restarted: Restarted) -> Result<(Json, String), Failed> {
         ),
         Restarted::Replaced => refused(
             "replaced",
-            "Another run of the service took its place meanwhile. That one was left running.",
+            "Another run of the service took its place meanwhile. That one was left alone.",
         ),
         Restarted::StillEnding => refused(
             "stop_timeout",

@@ -61,6 +61,43 @@ fn a_keyring_that_does_not_answer_is_waited_for_so_long() {
     );
 }
 
+/// A disk that does not come back, at the look before the approvals are read
+/// or at the one after, holds up neither the clock nor whatever else the
+/// thread does.
+#[test]
+fn a_disk_that_does_not_answer_is_waited_for_so_long() {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::{Arc, Mutex, mpsc};
+    let service = tokio::runtime::Runtime::new().unwrap();
+    let kept = Kept::new(service.handle());
+    // One thread, as a command has.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for stuck in [1, 2] {
+        // The disk is back once this end goes, whatever became of the test.
+        let (back, waits) = mpsc::channel::<()>();
+        let waits = Arc::new(Mutex::new(waits));
+        let looks = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&looks);
+        let printed = move |dirs: &AppDirs| {
+            if counted.fetch_add(1, Ordering::SeqCst) + 1 == stuck {
+                let _ = waits.lock().unwrap().recv();
+            }
+            policy::printed(dirs)
+        };
+        let time = Duration::from_secs(1);
+        let begun = std::time::Instant::now();
+        let found = runtime.block_on(looked(&kept.dirs, &kept.keyring, time, printed));
+        assert_eq!(found, Readiness::Unknown, "{stuck}");
+        assert!(begun.elapsed() < Duration::from_secs(20), "{stuck}");
+        // It got as far as that look, and no further.
+        assert_eq!(looks.load(Ordering::SeqCst), stuck);
+        drop(back);
+    }
+}
+
 /// A keyring that a window writes the record beside: what each read gives,
 /// and the record that is on disk by the time it does, where it changed.
 struct Meanwhile {

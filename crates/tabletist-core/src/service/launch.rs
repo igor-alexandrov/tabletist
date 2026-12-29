@@ -189,16 +189,20 @@ pub(super) fn detach() -> std::io::Result<()> {
 
 /// Starts the service in `dir`, or finds it running.
 pub(super) async fn start(dir: &Path) -> std::io::Result<Started> {
-    start_within(dir, TIME).await
+    start_within(dir, TIME, false).await
 }
 
-async fn start_within(dir: &Path, time: Duration) -> std::io::Result<Started> {
+/// `replaces`: this start is the second half of a restart. A service that is
+/// there by then is somebody else's, also where it stops: its end is not
+/// waited for, and none is started after it.
+async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Result<Started> {
     let begun = Instant::now();
     let deadline = begun + time;
     loop {
         match find(dir).await? {
             Found::Background(status) => match status.state {
                 State::Serving | State::Paused => return Ok(Started::AlreadyRunning(status)),
+                State::Stopping if replaces => return Ok(Started::AlreadyRunning(status)),
                 // Its place is free in a moment.
                 State::Stopping => {}
             },
@@ -391,17 +395,16 @@ pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restart
             Found::Background(status) if status.instance == run => {}
             // It lets its endpoint go a moment before the lock.
             Found::Inaccessible => {}
-            Found::Background(_)
-            | Found::Embedded { .. }
-            | Found::Incompatible { .. }
-            | Found::Stopped => break,
+            // Whether it serves or stops is for who started it, or stops it.
+            Found::Background(_) => return Ok(Restarted::Replaced),
+            Found::Embedded { .. } | Found::Incompatible { .. } | Found::Stopped => break,
         }
         if Instant::now() >= deadline {
             return Ok(Restarted::StillEnding);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    Ok(match start(dir).await? {
+    Ok(match start_within(dir, TIME, true).await? {
         Started::Anew(status) => Restarted::Anew { status, left },
         Started::AlreadyRunning(_) => Restarted::Replaced,
         Started::NotReady {

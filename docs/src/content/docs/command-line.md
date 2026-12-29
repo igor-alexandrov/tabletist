@@ -992,7 +992,7 @@ Every other end is a refusal on standard error:
 | `service_busy` | 5 | Something is under way. The service goes on |
 | `not_running` | 3 | No service runs, and none is started. Use `start` |
 | `app_too_old` | 3 | The service is older than `restart` and goes on. Use `stop`, which discards the proposals nobody approved, then `start` |
-| `replaced` | 5 | Another service took its place meanwhile, and goes on |
+| `replaced` | 5 | Another service took its place meanwhile, and is left alone |
 | `service_stopping`, `no_answer` | 3 | Something else was stopping it, or its answer was lost. No other is started: look at `status` |
 | `stop_timeout` | 7 | It is still ending after 15 seconds. No other is started |
 

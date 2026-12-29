@@ -237,6 +237,67 @@ async fn a_restart_of_a_run_that_is_gone_asks_nobody() {
     assert!(asked.lock().unwrap().is_empty());
 }
 
+/// A service of `dir` that is `one` until it is asked to stop where it is
+/// idle, and `two` from then on, which is `state`. What it was asked, but how
+/// it is.
+fn taken_over(dir: &Path, state: State) -> Arc<Mutex<Vec<Ask>>> {
+    let owner = Arc::new(Owner::take(dir).unwrap());
+    let (questions, mut heard) = tokio::sync::mpsc::channel::<Question>(8);
+    let listening = control::listen(owner, questions).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    tokio::spawn(async move {
+        let mut now = status("one");
+        while let Some(Question { ask, answer }) = heard.recv().await {
+            if ask == (Ask::Status {}) {
+                let _ = answer.send(Told::Status(now.clone()));
+                continue;
+            }
+            kept.lock().unwrap().push(ask);
+            let _ = answer.send(Told::Stopping {
+                instance: std::mem::replace(&mut now.instance, "two".into()),
+                sessions: 0,
+                discarded: 0,
+                executing: 0,
+                desktops: 0,
+            });
+            now.state = state;
+        }
+        drop(listening);
+    });
+    asked
+}
+
+/// Another run has the folder before the new one could: it is somebody
+/// else's, and one that stops is not waited for to start another after it.
+#[tokio::test]
+async fn a_restart_leaves_whoever_took_the_place_alone() {
+    for state in [State::Serving, State::Paused, State::Stopping] {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = taken_over(dir.path(), state);
+        let begun = Instant::now();
+        let restarted = restart(dir.path(), None).await.unwrap();
+        assert_eq!(restarted, Restarted::Replaced, "{state:?}");
+        assert!(begun.elapsed() < TIME, "{state:?}");
+        let instance = "one".to_owned();
+        assert_eq!(*asked.lock().unwrap(), [Ask::StopIfIdle { instance }]);
+
+        // It came only after the folder was found free.
+        let started = start_within(dir.path(), TIME, true).await.unwrap();
+        assert!(
+            matches!(&started, Started::AlreadyRunning(status) if status.instance == "two"),
+            "{started:?}"
+        );
+    }
+    // A start of its own does wait for one that stops.
+    let dir = tempfile::tempdir().unwrap();
+    taken_over(dir.path(), State::Stopping);
+    restart(dir.path(), None).await.unwrap();
+    let short = Duration::from_millis(200);
+    let started = start_within(dir.path(), short, false).await.unwrap();
+    assert_eq!(started, Started::TimedOut);
+}
+
 /// Whatever happened to a run whose answer was lost, somebody else may have
 /// stopped it: nothing is asked again and none is started. Nor is it where
 /// the answer names another run.

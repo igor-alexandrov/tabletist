@@ -138,6 +138,14 @@ impl Login {
 /// thread of its own. One that never answers keeps the thread, and whoever
 /// asks goes on. Changes nothing.
 pub async fn inspected(login: impl FnOnce() -> Login + Send + 'static) -> Seen {
+    inspected_within(login, INSPECT).await
+}
+
+/// [`inspected`] in no more than `time`.
+pub async fn inspected_within(
+    login: impl FnOnce() -> Login + Send + 'static,
+    time: Duration,
+) -> Seen {
     let (says, said) = tokio::sync::oneshot::channel();
     let asked = std::thread::Builder::new()
         .name("tabletist-startup".into())
@@ -147,7 +155,7 @@ pub async fn inspected(login: impl FnOnce() -> Login + Send + 'static) -> Seen {
     if asked.is_err() {
         return Seen::unknown(Problem::Unreadable);
     }
-    match tokio::time::timeout(INSPECT, said).await {
+    match tokio::time::timeout(time.min(INSPECT), said).await {
         Ok(Ok(seen)) => seen,
         // It ended without a word.
         Ok(Err(_)) => Seen::unknown(Problem::Unreadable),
