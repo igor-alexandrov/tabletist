@@ -174,8 +174,8 @@ rephrase it to get past a refusal.
    `install`, `enable`, `disable` or `uninstall`, unless the person asked for
    that very action. A refusal, a paused service or `doctor`'s advice is not
    that request, and turning on start at login needs a yes of its own.
-   A question of the Keychain or keyring is the system's own dialog, which
-   the person has Tabletist's window open, and answers there. Never answer
+   If the Keychain or keyring has to be asked, have the person do it from
+   Tabletist's window and answer the system's own dialog. Never answer
    it, ask for the password, unlock the keyring, or change who may read it.
    Never change to
    `--standalone` or edit Tabletist's files to get past a refusal.

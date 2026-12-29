@@ -73,8 +73,10 @@ An update keeps [start at login](/command-line/#start-at-login) as you set it.
 
 To remove Tabletist, stop the service, then uninstall it in Windows'
 **Settings › Apps**. That removes the entry for start at login of this copy
-too. If you used the `.zip`, run `tabletist service uninstall` before you
-delete the folder.
+too, but not where it cannot read the entry, as when it runs with an
+administrator's rights. To be sure, run `tabletist service uninstall` in an
+ordinary terminal first. If you used the `.zip`, always do so before you delete
+the folder.
 
 ## Linux
 
