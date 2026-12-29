@@ -223,6 +223,44 @@ fn a_folder_that_is_not_there_is_judged_by_the_one_it_would_be_in() {
     }
 }
 
+/// Another program writes the entry while ours is ready to be put there: in
+/// time for the last look, or, where there was none, right after it. Theirs
+/// stays, and nothing of ours is left beside it.
+#[test]
+fn what_came_before_the_entry_was_put_there_stays() {
+    let way = Way::new();
+    let folder = way.at("shared/deep");
+    let entry = folder.join("entry");
+    let theirs = || std::fs::write(&entry, "theirs");
+    for (there, last) in [
+        // The look finds it, over one of ours and over none.
+        (true, None),
+        (false, None),
+        // The look found none.
+        (false, Some(false)),
+    ] {
+        let _ = std::fs::remove_file(&entry);
+        if there {
+            put(&entry, "ours", 0o644, || Ok(false)).unwrap();
+        }
+        let refused = put(&entry, "new", 0o644, || {
+            // All of ours is written by then, under another name.
+            let ready = std::fs::read_dir(&folder)?.filter(|it| {
+                let at = it.as_ref().unwrap().path();
+                std::fs::read(at).unwrap() == b"new"
+            });
+            assert_eq!(ready.count(), 1);
+            theirs()?;
+            last.ok_or_else(foreign)
+        });
+        let why = refused.unwrap_err().kind();
+        let exists = why == ErrorKind::AlreadyExists;
+        assert_eq!(exists, last.is_some(), "{why:?}");
+        assert_eq!(std::fs::read(&entry).unwrap(), b"theirs");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+}
+
 /// Access lists, set on files of the test's own.
 #[cfg(target_os = "macos")]
 mod lists {

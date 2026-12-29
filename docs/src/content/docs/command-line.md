@@ -1091,6 +1091,9 @@ beside its `error`:
 
 Before you rely on it:
 
+- Do not edit the entry, by hand or with another tool, while Tabletist changes
+  it. Tabletist looks at it right before each change and leaves one that was
+  edited. An edit made in the moment after that look can be lost.
 - On Linux the service can start before your desktop does. It then serves
   reads, and cannot open a window for you to review a proposed change. Run
   `tabletist service restart` from your desktop.

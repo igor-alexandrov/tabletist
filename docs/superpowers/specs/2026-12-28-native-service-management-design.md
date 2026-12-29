@@ -123,7 +123,10 @@ the change, since the lock is Tabletist's alone. No system closes that gap: a
 rename and a removal go by the name, whatever is there, and Task Scheduler has
 no change that depends on what the task is. What was written in between is then
 lost. Only a new entry is safe from it: it is made where there is none, or not
-at all. Step 4 shows what came of it.
+at all. Step 4 shows what came of it. Linux and macOS can also swap two files.
+That is not used: it would show the other program's change only once ours is in
+its place, and putting that back has the same gap. The user documentation says
+not to edit the entry meanwhile.
 
 ### Whose entry it is
 
@@ -277,8 +280,9 @@ standard input.
   changed. `LookupAccountSid` is not used: it asks a domain's controller, and
   `doctor` reads the task too. *To prove* on a domain's computer, with and
   without its controller: that both names are written the same way there.
-  The task is read again before each change, and the change is made only
-  where it is still the same.
+  The task is read again last before each change, with nothing left to prepare,
+  and the change is made only where it is still the same. Turning it on or off
+  is asked of the very task that was read.
 - **Paths:** Task Scheduler puts variables in place of `%NAME%` and `$(NAME)`
   and has no way to write the signs, so a path with `%` or `$(` is refused.
   Only `tabletist.exe` is named, never the standalone command line. The

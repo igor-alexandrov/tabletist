@@ -58,6 +58,11 @@ impl<S: Scheduler> Windows<S> {
         }
     }
 
+    /// What it asks: for the native test, which changes the task beside it.
+    pub fn scheduler(&self) -> &S {
+        &self.scheduler
+    }
+
     /// The task there is, and what it is where it is ours.
     fn found(&self) -> Result<Option<(String, Option<task::Task>)>, Problem> {
         let Some(xml) = self.scheduler.task()? else {
@@ -174,7 +179,7 @@ mod native {
     use tabletist_runtime::standalone::sid::{self, Sid};
     use tabletist_runtime::standalone::{trust, user};
     use winsafe::prelude::*;
-    use winsafe::{HrResult, ITaskFolder, ITaskService, co};
+    use winsafe::{HrResult, IRegisteredTask, ITaskFolder, ITaskService, co};
 
     use super::super::{File, System, Unsuitable, program_for};
     use super::{
@@ -229,16 +234,24 @@ mod native {
         ask(&service, &folder)
     }
 
-    /// The text of the task `name`; `None` where there is none.
-    fn text(folder: &ITaskFolder, name: &str) -> HrResult<Option<String>> {
+    /// The task `name`; `None` where there is none.
+    fn registered(folder: &ITaskFolder, name: &str) -> HrResult<Option<IRegisteredTask>> {
         match folder.GetTask(name) {
-            Ok(task) => task.get_Xml().map(Some),
+            Ok(task) => Ok(Some(task)),
             Err(why) if why == co::ERROR::FILE_NOT_FOUND.to_hresult() => Ok(None),
             Err(why) => Err(why),
         }
     }
 
-    /// `false` where the task is no longer as it was `seen`. Task Scheduler
+    /// Its text.
+    fn text(folder: &ITaskFolder, name: &str) -> HrResult<Option<String>> {
+        registered(folder, name)?
+            .map(|task| task.get_Xml())
+            .transpose()
+    }
+
+    /// `false` where the task is no longer as it was `seen`, which is asked
+    /// last before the change, with nothing left to prepare. Task Scheduler
     /// has no change that depends on what the task is, so one that another
     /// program makes between this look and the change is lost with it. Two
     /// of Tabletist's never cross: the caller holds the entry's lock.
@@ -249,9 +262,6 @@ mod native {
         seen: Option<&str>,
         change: Change,
     ) -> HrResult<bool> {
-        if text(folder, name)?.as_deref() != seen {
-            return Ok(false);
-        }
         match change {
             Change::Register(xml) => {
                 let task = service.NewTask()?;
@@ -262,10 +272,27 @@ mod native {
                     Some(_) => co::TASK_CREATION::UPDATE,
                 };
                 let as_who = co::TASK_LOGON::INTERACTIVE_TOKEN;
+                if text(folder, name)?.as_deref() != seen {
+                    return Ok(false);
+                }
                 folder.RegisterTaskDefinition(Some(name), &task, how, None, None, as_who, None)?;
             }
-            Change::Turn(on) => folder.GetTask(name)?.put_Enabled(on)?,
-            Change::Delete => folder.DeleteTask(name)?,
+            Change::Turn(on) => {
+                // The one that is turned is the one that was looked at.
+                let Some(task) = registered(folder, name)? else {
+                    return Ok(false);
+                };
+                if Some(task.get_Xml()?.as_str()) != seen {
+                    return Ok(false);
+                }
+                task.put_Enabled(on)?;
+            }
+            Change::Delete => {
+                if text(folder, name)?.as_deref() != seen {
+                    return Ok(false);
+                }
+                folder.DeleteTask(name)?;
+            }
         }
         Ok(true)
     }
