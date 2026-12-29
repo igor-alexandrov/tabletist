@@ -521,6 +521,7 @@ fn proposals_are_taken_only_where_every_part_allows_them() {
         (Driver::BigQuery, Some(Not::NotSupported)),
         (Driver::Files, Some(Not::NotSupported)),
         (Driver::Redis, Some(Not::NotSupported)),
+        (Driver::ClickHouse, Some(Not::NotSupported)),
     ] {
         let said = proposable(Some(&record), SHOP, &ProposeNow { driver, ..good });
         assert_eq!(said.allowed.err(), expected, "{driver:?}");

@@ -104,6 +104,9 @@ pub enum TargetError {
     /// A Redis connection, which SQL never reaches: what programs may read
     /// of its keys is a grant of its own, for [`keys_target`].
     Redis,
+    /// A ClickHouse connection, which programs do not get: there is
+    /// nothing to approve for one.
+    ClickHouse,
     /// Not a Redis connection, where only one has keys.
     NotRedis,
     /// Attachments that lead back to a connection they start from, or go
@@ -145,6 +148,7 @@ fn target_within(
     }
     match saved.spec.driver {
         Driver::Redis => return Err(TargetError::Redis),
+        Driver::ClickHouse => return Err(TargetError::ClickHouse),
         Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
     }
     path.push(saved.id.0.clone());
@@ -170,7 +174,12 @@ fn target_within(
 pub fn keys_target(saved: &SavedConnection) -> Result<Target, TargetError> {
     match saved.spec.driver {
         Driver::Redis => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => {
             return Err(TargetError::NotRedis);
         }
     }

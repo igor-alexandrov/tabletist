@@ -524,7 +524,7 @@ fn in_force(
     agentable: &Agentable,
     target: Option<&Target>,
 ) -> Option<Operation> {
-    let dialect = agentable.spec.driver.dialect()?;
+    let dialect = agentable.spec.driver.sql_dialect()?;
     if publication.dialect != dialect_key(dialect) || target != Some(&publication.target) {
         return None;
     }

@@ -612,7 +612,7 @@ impl App {
             }
             let Some(dialect) = self
                 .workspace(tab)
-                .and_then(|workspace| workspace.driver.dialect())
+                .and_then(|workspace| workspace.driver.sql_dialect())
             else {
                 return;
             };
@@ -764,7 +764,7 @@ impl App {
         };
         let session = workspace.session;
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let mut history = keeps.then(|| {
@@ -2395,7 +2395,7 @@ impl App {
             return;
         };
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let Some(object) = workspace.object_tabs_mut().find(|object| {

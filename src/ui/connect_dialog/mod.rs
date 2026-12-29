@@ -56,9 +56,11 @@ fn type_hint(driver: Driver) -> Msgid {
     match driver {
         Driver::Sqlite => msgid("One database file on this computer"),
         Driver::Files => msgid("Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {
-            msgid("Changes the fields below")
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => msgid("Changes the fields below"),
     }
 }
 
@@ -67,17 +69,21 @@ fn type_hint(driver: Driver) -> Msgid {
 fn is_files(form: &ConnectionForm) -> bool {
     match form.driver {
         Driver::Files => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
-            false
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => false,
     }
 }
 
 /// Whether the read-only box is on and cannot be turned off: a Redis
-/// connection's, which sends only the read commands on `redis::READS`.
+/// connection's, which sends only the read commands on `redis::READS`, and
+/// a ClickHouse one's, which only reads.
 fn read_only_fixed(form: &ConnectionForm) -> bool {
     match form.driver {
-        Driver::Redis => true,
+        Driver::Redis | Driver::ClickHouse => true,
         Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
             false
         }
@@ -1275,15 +1281,20 @@ fn url_field(
         Driver::BigQuery => "bigquery:project-id?credentials=/path/key.json",
         Driver::Files => "~/Data/exports",
         Driver::Redis => "redis://user@host:6379/0",
+        // No URL is read as one yet.
+        Driver::ClickHouse => "",
     };
     let hint = hint(ui, example, role, skin);
     // Redis's URL is live: it shows the fields' while it is not being
     // typed in, and what is typed fills them (`Action::RedisUrlTyped`).
     let live = match form.driver {
         Driver::Redis => true,
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
-            false
-        }
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => false,
     };
     let id = ui.make_persistent_id("connection-url");
     if live && !ui.memory(|memory| memory.has_focus(id)) {
@@ -1637,7 +1648,8 @@ fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => None,
+                | Driver::Redis
+                | Driver::ClickHouse => None,
             };
             // What a Files connection's check in full still has to read:
             // "checking 2 files…".

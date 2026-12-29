@@ -160,16 +160,26 @@ pub fn command_of(mode: PasswordMode, command: &[String]) -> Option<&[String]> {
 
 /// Whether a connection of `driver` is read-only: as the box says, else as
 /// `environment` has it by default. Files are read-only until the box is
-/// turned off, whatever the environment.
+/// turned off, whatever the environment, and ClickHouse always is.
 fn read_only_of(
     driver: tabletist_db::Driver,
     read_only: Option<bool>,
     environment: Environment,
 ) -> bool {
     use tabletist_db::Driver;
+    match driver {
+        // Whatever a file says: nothing is ever written to ClickHouse.
+        Driver::ClickHouse => return true,
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files => {}
+    }
     read_only.unwrap_or(match driver {
         // Redis is read-only in this version.
-        Driver::Files | Driver::Redis => true,
+        Driver::Files | Driver::Redis | Driver::ClickHouse => true,
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
             environment.read_only_by_default()
         }
@@ -740,6 +750,31 @@ mod tests {
         assert_eq!(russian(Some(now - 120)), "2 мин назад");
         assert_eq!(russian(Some(now - 86_400)), "вчера");
         assert_eq!(russian(Some(now - 400 * 86_400)), "25 авг. 2025 г.");
+    }
+
+    #[test]
+    fn a_clickhouse_connection_is_read_only_whatever_its_box_says() {
+        use tabletist_db::{Access, Driver};
+        for read_only in [None, Some(true), Some(false)] {
+            for environment in Environment::ALL {
+                let saved = SavedConnection {
+                    read_only,
+                    environment,
+                    spec: ConnectSpec {
+                        driver: Driver::ClickHouse,
+                        ..ConnectSpec::default()
+                    },
+                    ..saved("Events", "")
+                };
+                assert!(saved.read_only(), "{read_only:?} {environment:?}");
+                assert_eq!(saved.access(), Access::ReadOnly);
+            }
+        }
+        // The box still counts where a session can write.
+        assert_eq!(
+            access(Driver::Postgres, Some(false), Environment::Production),
+            Access::Writable
+        );
     }
 
     #[test]

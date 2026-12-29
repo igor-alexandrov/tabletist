@@ -17,6 +17,9 @@ pub enum Dialect {
     /// DuckDB's, for Files connections. Its parser is PostgreSQL's: it
     /// quotes, comments and nests strings as PostgreSQL does.
     DuckDb,
+    /// ClickHouse's. It says how the SQL is written, and gives nothing to
+    /// run it with ([`Dialect::executable`]).
+    ClickHouse,
 }
 
 /// SQL text with its bound parameters.
@@ -261,12 +264,33 @@ pub(crate) fn reads_bytes(query: &RowQuery) -> bool {
 }
 
 impl Dialect {
+    /// Whether Tabletist runs statements of this dialect. Not ClickHouse's
+    /// yet: nothing checks what one reads, so every statement is refused
+    /// ([`crate::sql::refusal`]) and no change of a row is written.
+    pub fn executable(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => true,
+            Self::ClickHouse => false,
+        }
+    }
+
+    /// Refuses to write a change of a row in a dialect Tabletist changes
+    /// no row in.
+    fn changes_rows(self) -> Result<()> {
+        match self {
+            // BigQuery never reaches a save: its session opens read-only.
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => Ok(()),
+            Self::ClickHouse => Err(Error::Unsupported("ClickHouse connections only read")),
+        }
+    }
+
     pub fn quote_ident(self, ident: &str) -> String {
         match self {
             Self::MySql => format!("`{}`", ident.replace('`', "``")),
             // GoogleSQL quotes names in backticks too, but a backtick is
             // escaped with a backslash there, and a backslash with one.
-            Self::BigQuery => {
+            // ClickHouse reads both the same way.
+            Self::BigQuery | Self::ClickHouse => {
                 format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`"))
             }
             Self::Postgres | Self::Sqlite | Self::DuckDb => {
@@ -285,7 +309,7 @@ impl Dialect {
             // DuckDB keeps a bare name's case and finds it in any case:
             // lower case reads the same in both.
             Self::Postgres | Self::DuckDb => byte.is_ascii_lowercase() || byte == b'_',
-            Self::MySql | Self::Sqlite | Self::BigQuery => {
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::ClickHouse => {
                 byte.is_ascii_alphabetic() || byte == b'_'
             }
         };
@@ -316,24 +340,26 @@ impl Dialect {
         match self {
             Self::MySql => format!("CAST({column} AS CHAR)"),
             Self::BigQuery => format!("CAST({column} AS STRING)"),
+            // Its CAST to String refuses a NULL; toString keeps one.
+            Self::ClickHouse => format!("toString({column})"),
             Self::Postgres | Self::Sqlite | Self::DuckDb => format!("CAST({column} AS TEXT)"),
         }
     }
 
     fn like(self) -> &'static str {
         match self {
-            Self::Postgres | Self::DuckDb => "ILIKE",
+            Self::Postgres | Self::DuckDb | Self::ClickHouse => "ILIKE",
             Self::MySql | Self::Sqlite | Self::BigQuery => "LIKE",
         }
     }
 
     /// PostgreSQL and MySQL already treat `\` as LIKE's escape character,
-    /// and so does GoogleSQL; SQLite and DuckDB have none until they are
+    /// and so do GoogleSQL and ClickHouse; SQLite and DuckDB have none until they are
     /// told.
     fn like_escape(self) -> &'static str {
         match self {
             Self::Sqlite | Self::DuckDb => " ESCAPE '\\'",
-            Self::Postgres | Self::MySql | Self::BigQuery => "",
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::ClickHouse => "",
         }
     }
 
@@ -347,12 +373,14 @@ impl Dialect {
             Self::BigQuery => {
                 format!("LOWER({}) LIKE LOWER({placeholder})", self.as_text(column))
             }
-            Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb => format!(
-                "{} {} {placeholder}{}",
-                self.as_text(column),
-                self.like(),
-                self.like_escape()
-            ),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb | Self::ClickHouse => {
+                format!(
+                    "{} {} {placeholder}{}",
+                    self.as_text(column),
+                    self.like(),
+                    self.like_escape()
+                )
+            }
         }
     }
 
@@ -365,7 +393,9 @@ impl Dialect {
     fn bind(self, binds: &mut Binds, value: String) -> String {
         match self {
             Self::Postgres => quote_literal(&value),
-            Self::BigQuery => self.literal(&value),
+            // ClickHouse's parameters are named and typed in the text, so
+            // its values are written in as well.
+            Self::BigQuery | Self::ClickHouse => self.literal(&value),
             Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.literal(&value),
             Self::MySql | Self::Sqlite | Self::DuckDb => {
                 binds.params.push(Value::Text(value.into()));
@@ -385,7 +415,7 @@ impl Dialect {
                 }
                 quote_literal(&hex)
             }
-            Self::BigQuery => self.bytes_literal(&bytes),
+            Self::BigQuery | Self::ClickHouse => self.bytes_literal(&bytes),
             Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.bytes_literal(&bytes),
             Self::MySql | Self::Sqlite | Self::DuckDb => {
                 binds.params.push(Value::Bytes(bytes.into()));
@@ -463,7 +493,9 @@ impl Dialect {
                 };
             }
             (Self::BigQuery, Some(_)) | (Self::BigQuery, None) => return Ok(None),
-            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb, _) => return Ok(None),
+            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb | Self::ClickHouse, _) => {
+                return Ok(None);
+            }
         };
         Ok(Some(operand))
     }
@@ -607,7 +639,8 @@ impl Dialect {
                     .replace('\0', "\\000")
                     .replace('\'', "\\'")
             ),
-            Self::MySql => format!(
+            // ClickHouse reads the same three escapes in every string.
+            Self::MySql | Self::ClickHouse => format!(
                 "'{}'",
                 text.replace('\\', "\\\\")
                     .replace('\0', "\\0")
@@ -633,6 +666,7 @@ impl Dialect {
                 format!("b'{escaped}'")
             }
             Self::MySql | Self::Sqlite => format!("x'{hex}'"),
+            Self::ClickHouse => format!("unhex('{hex}')"),
             Self::DuckDb => {
                 let mut escaped = String::new();
                 for byte in bytes {
@@ -692,6 +726,9 @@ impl Dialect {
             (Self::MySql, Temporal::Time) => "CURRENT_TIME(6)",
             (Self::MySql, Temporal::Timestamp) => "CURRENT_TIMESTAMP(6)",
             (Self::Sqlite, Temporal::Timestamp) => "CURRENT_TIMESTAMP",
+            // Written nowhere yet: no row of a ClickHouse table is changed.
+            (Self::ClickHouse, Temporal::Date) => "today()",
+            (Self::ClickHouse, Temporal::Time | Temporal::Timestamp) => "now64(6)",
         }
     }
 
@@ -700,7 +737,7 @@ impl Dialect {
     /// bound value elsewhere. NULL is written out in both.
     fn sent(self, operand: &Operand, params: &mut Vec<Value>) -> String {
         match self {
-            Self::Postgres | Self::BigQuery => return self.shown(operand),
+            Self::Postgres | Self::BigQuery | Self::ClickHouse => return self.shown(operand),
             Self::MySql | Self::Sqlite | Self::DuckDb => {}
         }
         params.push(match operand {
@@ -724,9 +761,10 @@ impl Dialect {
             (_, Value::Null) => Operand::Null,
             (_, Value::Int(number)) => Operand::Int(*number),
             (Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
-            (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, Value::Bool(flag)) => {
-                Operand::Raw(if *flag { "TRUE" } else { "FALSE" }.to_owned())
-            }
+            (
+                Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::ClickHouse,
+                Value::Bool(flag),
+            ) => Operand::Raw(if *flag { "TRUE" } else { "FALSE" }.to_owned()),
             // PostgreSQL reads its words for the numbers no digits write,
             // and DuckDB does too.
             (Self::Postgres | Self::DuckDb, Value::Float(number)) if !number.is_finite() => {
@@ -746,6 +784,15 @@ impl Dialect {
                 };
                 Operand::Raw(format!("CAST('{word}' AS FLOAT64)"))
             }
+            // ClickHouse has the words bare.
+            (Self::ClickHouse, Value::Float(number)) if !number.is_finite() => {
+                let word = match number {
+                    number if number.is_nan() => "nan",
+                    number if number.is_sign_positive() => "inf",
+                    _ => "-inf",
+                };
+                Operand::Raw(word.to_owned())
+            }
             // SQLite keeps a NaN as NULL, and reads its infinities back
             // from a number too large for a REAL.
             (Self::Sqlite, Value::Float(number)) if number.is_nan() => Operand::Null,
@@ -756,7 +803,12 @@ impl Dialect {
             // MySQL keeps neither a NaN nor an infinity.
             (Self::MySql, Value::Float(number)) if !number.is_finite() => Operand::Null,
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::ClickHouse,
                 Value::Float(number),
             ) => Operand::Float(*number),
             (_, Value::Text(text))
@@ -778,9 +830,10 @@ impl Dialect {
             NewValue::Null | NewValue::Text(_) => return None,
             // As `new_operand` writes it: SQLite has no DEFAULT among VALUES.
             NewValue::Default { expression } => Operand::Raw(match (self, expression) {
-                (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, _) => {
-                    "DEFAULT".to_owned()
-                }
+                (
+                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::ClickHouse,
+                    _,
+                ) => "DEFAULT".to_owned(),
                 (Self::Sqlite, Some(expression)) => format!("({expression})"),
                 (Self::Sqlite, None) => "NULL".to_owned(),
             }),
@@ -801,8 +854,10 @@ impl Dialect {
             (_, Value::Int(number)) => Operand::Int(*number),
             (_, Value::Text(text)) => Operand::Text(text.to_string()),
             (_, Value::Bytes(bytes)) => Operand::Bytes(bytes.to_vec()),
-            (Self::Postgres | Self::BigQuery, Value::Bool(flag)) => Operand::Text(flag.to_string()),
-            (Self::Postgres | Self::BigQuery, Value::Float(number)) => {
+            (Self::Postgres | Self::BigQuery | Self::ClickHouse, Value::Bool(flag)) => {
+                Operand::Text(flag.to_string())
+            }
+            (Self::Postgres | Self::BigQuery | Self::ClickHouse, Value::Float(number)) => {
                 Operand::Text(number.to_string())
             }
             (Self::MySql | Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
@@ -827,6 +882,7 @@ impl Dialect {
         loaded: Option<&Value>,
         new: &NewValue,
     ) -> Result<Operand> {
+        self.changes_rows()?;
         let class = column_class(self, type_name);
         // A binary column is never sent text (MySQL would store a `bit`'s
         // text as the characters' codes), and is not edited at all yet: a
@@ -852,9 +908,11 @@ impl Dialect {
             NewValue::Null => return Ok(Operand::Null),
             NewValue::Default { expression } => {
                 return Ok(Operand::Raw(match self {
-                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => {
-                        "DEFAULT".to_owned()
-                    }
+                    Self::Postgres
+                    | Self::MySql
+                    | Self::BigQuery
+                    | Self::DuckDb
+                    | Self::ClickHouse => "DEFAULT".to_owned(),
                     // SQLite has no DEFAULT to write in an UPDATE or among
                     // VALUES: the column's own expression, which is what
                     // the word would have come to, or NULL where it has
@@ -884,7 +942,10 @@ impl Dialect {
         match (self, class) {
             // BigQuery never reaches a save (a session opens read-only),
             // but its server coerces a literal to the column's type too.
-            (Self::Postgres | Self::BigQuery, _) => Ok(Operand::Text(text.clone())),
+            // ClickHouse was refused above.
+            (Self::Postgres | Self::BigQuery | Self::ClickHouse, _) => {
+                Ok(Operand::Text(text.clone()))
+            }
             // A tinyint(1) holds any tinyint, and some tables keep more
             // than a flag in one.
             (Self::MySql, ColumnClass::Boolean) => match typed.to_ascii_lowercase().as_str() {
@@ -973,6 +1034,7 @@ impl Dialect {
     pub fn update_row(self, object: &ObjectRef, row: &RowChange) -> Result<RowUpdate> {
         // Before any value of the row is looked at: without a key that is
         // the row's there is no row to say anything of.
+        self.changes_rows()?;
         self.key_read_exactly(&row.key)?;
         let mut params = Vec::new();
         let mut shown = format!("UPDATE {} SET ", self.qualified(object));
@@ -1036,17 +1098,20 @@ impl Dialect {
     /// PostgreSQL and SQLite hand the row back as the statement left it;
     /// MySQL hands nothing back, and its save finds the row again.
     pub fn insert_row(self, object: &ObjectRef, row: &RowInsert) -> Result<InsertStatement> {
+        self.changes_rows()?;
         let table = self.qualified(object);
         let back = match self {
             Self::Postgres | Self::Sqlite | Self::DuckDb => " RETURNING *",
-            Self::MySql | Self::BigQuery => "",
+            Self::MySql | Self::BigQuery | Self::ClickHouse => "",
         };
         let lead = format!("INSERT INTO {table}");
         if row.set.is_empty() {
             let (text, values) = match self {
-                Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
-                    (format!("{lead} DEFAULT VALUES"), lead.len() + 1)
-                }
+                Self::Postgres
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::ClickHouse => (format!("{lead} DEFAULT VALUES"), lead.len() + 1),
                 Self::MySql => (format!("{lead} () VALUES ()"), lead.len() + 4),
             };
             let parts = InsertParts {
@@ -1098,7 +1163,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1117,6 +1182,7 @@ impl Dialect {
     /// here and nowhere after it, so what a review shows of a row is what
     /// a save does with it.
     pub fn delete_row(self, object: &ObjectRef, row: &RowDelete) -> Result<RowDeletion> {
+        self.changes_rows()?;
         self.key_read_exactly(&row.key)?;
         let mut params = Vec::new();
         let lead = format!("DELETE FROM {}", self.qualified(object));
@@ -1138,7 +1204,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1160,6 +1226,7 @@ impl Dialect {
     /// rows' own statements find: each value is spelled as there, and
     /// compared as `=` compares it.
     pub fn delete_run(self, object: &ObjectRef, rows: &[&RowDelete]) -> Result<RowDeletion> {
+        self.changes_rows()?;
         let [first, _, ..] = rows else {
             return Err(Error::query("a run of deletes is two rows or more"));
         };
@@ -1198,10 +1265,15 @@ impl Dialect {
         // `VALUES`.
         let open = match (self, several) {
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::ClickHouse,
                 false,
             ) => " IN (",
-            (Self::Postgres | Self::MySql | Self::BigQuery, true) => ") IN (",
+            (Self::Postgres | Self::MySql | Self::BigQuery | Self::ClickHouse, true) => ") IN (",
             (Self::Sqlite | Self::DuckDb, true) => ") IN (VALUES ",
         };
         shown.push_str(open);
@@ -1236,7 +1308,7 @@ impl Dialect {
         // PostgreSQL text cannot hold a NUL: see `delete_row`.
         let refused = match self {
             Self::Postgres => sent.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1273,6 +1345,8 @@ impl Dialect {
             // One session in the app's own process: nothing else holds a
             // lock it could wait for.
             Self::DuckDb => false,
+            // It has none either, and no row of it is deleted.
+            Self::ClickHouse => false,
         }
     }
 
@@ -1288,7 +1362,7 @@ impl Dialect {
         // BigQuery has none at all.
         let locks = match self {
             Self::Postgres | Self::MySql => true,
-            Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => false,
         };
         let lock = if lock && locks { " FOR UPDATE" } else { "" };
         Sql {
@@ -1328,7 +1402,7 @@ impl Dialect {
                         .push(Value::Int(i64::try_from(number).unwrap_or(i64::MAX)));
                 }
             }
-            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::ClickHouse => {
                 text.push_str(&format!(" LIMIT {limit} OFFSET {}", query.offset));
             }
         }
@@ -2097,6 +2171,36 @@ mod tests {
     }
 
     #[test]
+    fn clickhouse_is_quoted_as_it_reads_and_changes_no_row() {
+        let dialect = Dialect::ClickHouse;
+        assert!(!dialect.executable());
+        assert_eq!(dialect.quote_ident("a`b\\c"), "`a\\`b\\\\c`");
+        assert_eq!(dialect.literal("a'b\\c\0"), "'a''b\\\\c\\0'");
+        assert_eq!(dialect.bytes_literal(&[0, 255]), "unhex('00ff')");
+        let object = ObjectRef::new("bookshop", "books");
+        let key = vec![("id".to_owned(), Value::Int(1))];
+        let update = RowChange {
+            key: key.clone(),
+            set: vec![],
+        };
+        let delete = RowDelete {
+            key,
+            expected: None,
+        };
+        let refused = |result: Result<()>| {
+            assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+        };
+        refused(dialect.update_row(&object, &update).map(drop));
+        refused(
+            dialect
+                .insert_row(&object, &RowInsert { set: vec![] })
+                .map(drop),
+        );
+        refused(dialect.delete_row(&object, &delete).map(drop));
+        refused(dialect.delete_run(&object, &[&delete]).map(drop));
+    }
+
+    #[test]
     fn a_binary_column_is_compared_with_the_bytes_and_the_text() {
         let binary = [("id".to_owned(), ColumnClass::Binary)];
         let q = filtered("id", FilterOp::Eq, UUID);
@@ -2113,9 +2217,11 @@ mod tests {
             // MySQL binds the page's LIMIT and OFFSET after them.
             let page = match dialect {
                 Dialect::MySql => vec![Value::Int(301), Value::Int(0)],
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                    Vec::new()
-                }
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::ClickHouse => Vec::new(),
             };
             assert_eq!(
                 sql.params,
@@ -2797,7 +2903,7 @@ mod tests {
                 assert!(update.sql.text.contains(literal), "{dialect:?}: {literal}");
             }
             let bound = match dialect {
-                Dialect::Postgres | Dialect::BigQuery => 0,
+                Dialect::Postgres | Dialect::BigQuery | Dialect::ClickHouse => 0,
                 Dialect::MySql | Dialect::Sqlite | Dialect::DuckDb => 1,
             };
             assert_eq!(update.sql.params.len(), bound, "{dialect:?}");
@@ -2885,7 +2991,7 @@ mod tests {
                     assert_eq!(after, ") RETURNING *");
                     assert_eq!(back, Some("RETURNING *"));
                 }
-                Dialect::MySql | Dialect::BigQuery => {
+                Dialect::MySql | Dialect::BigQuery | Dialect::ClickHouse => {
                     assert_eq!(after, ")");
                     assert_eq!(back, None);
                 }
@@ -2901,7 +3007,7 @@ mod tests {
                     assert_eq!(clause, "DEFAULT VALUES RETURNING *");
                     assert_eq!(parts.back.map(|at| &shown[at..]), Some("RETURNING *"));
                 }
-                Dialect::BigQuery => {
+                Dialect::BigQuery | Dialect::ClickHouse => {
                     assert_eq!(clause, "DEFAULT VALUES");
                     assert_eq!(parts.back, None);
                 }

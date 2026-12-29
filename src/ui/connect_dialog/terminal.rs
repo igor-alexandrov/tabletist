@@ -410,6 +410,8 @@ pub(super) fn terminal_body(
                     terminal_section(ui, &skin.say(msgid("Database")), skin);
                     file_field(ui, form, skin, actions);
                 }
+                // Not a type the dialog offers yet: no fields.
+                Driver::ClickHouse => {}
                 Driver::BigQuery => {
                     terminal_section(ui, &skin.say(msgid("BigQuery")), skin);
                     terminal_bigquery(ui, form, skin);
@@ -515,6 +517,8 @@ pub(super) fn terminal_body(
             if crate::endpoint::AVAILABLE {
                 match form.driver {
                     Driver::Redis => super::redis_programs::show(ui, form, skin),
+                    // Programs get nothing of it, so there is nothing to set.
+                    Driver::ClickHouse => {}
                     Driver::Sqlite
                     | Driver::Postgres
                     | Driver::MySql

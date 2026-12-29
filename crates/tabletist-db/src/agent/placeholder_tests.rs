@@ -398,7 +398,11 @@ fn a_mysql_decimal_goes_only_to_a_decimal_cast_that_holds_it() {
     for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::BigQuery] {
         let one = match dialect {
             Dialect::Postgres => "SELECT $1",
-            Dialect::Sqlite | Dialect::BigQuery | Dialect::MySql | Dialect::DuckDb => "SELECT ?",
+            Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::MySql
+            | Dialect::DuckDb
+            | Dialect::ClickHouse => "SELECT ?",
         };
         assert!(
             analysed(dialect, one)
@@ -462,7 +466,11 @@ fn a_typed_decimal_null_is_refused_on_duckdb_and_sent_elsewhere() {
     for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::BigQuery] {
         let one = match dialect {
             Dialect::Postgres => "SELECT $1",
-            Dialect::Sqlite | Dialect::BigQuery | Dialect::MySql | Dialect::DuckDb => "SELECT ?",
+            Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::MySql
+            | Dialect::DuckDb
+            | Dialect::ClickHouse => "SELECT ?",
         };
         assert!(
             check_read(dialect, one, std::slice::from_ref(&null)).is_ok(),

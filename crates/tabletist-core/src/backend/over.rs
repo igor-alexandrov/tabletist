@@ -257,9 +257,12 @@ fn connection(
     // Made another type by one of them: it has no keys to read.
     match now.spec.driver {
         Driver::Redis => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
-            keys = None
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => keys = None,
     }
     now.agents = crate::connections::Agents {
         access,

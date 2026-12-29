@@ -454,7 +454,8 @@ fn details(
         tabletist_db::Driver::Sqlite
         | tabletist_db::Driver::BigQuery
         | tabletist_db::Driver::Redis
-        | tabletist_db::Driver::Files => {}
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::ClickHouse => {}
     }
     skin.secondary(ui, &target(row), palette.text);
     if let Some(ssh) = &row.candidate.spec.ssh {

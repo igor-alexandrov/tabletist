@@ -1,5 +1,5 @@
-//! ClickHouse over its HTTP interface. Not an engine yet: no `Driver`
-//! names it (see
+//! ClickHouse over its HTTP interface. `Driver::ClickHouse` names it, and
+//! no `Connection` opens one yet (see
 //! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`,
 //! whose phase 2 makes it one).
 //!

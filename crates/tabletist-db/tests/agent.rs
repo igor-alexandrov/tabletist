@@ -97,7 +97,11 @@ fn text(text: &str) -> Value {
 /// `$1`, `$2` and so on for PostgreSQL.
 fn placed(connection: &Connection, sql: &str) -> String {
     match sql_dialect(connection) {
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => sql.to_owned(),
+        Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => sql.to_owned(),
         Dialect::Postgres => {
             let mut number = 0;
             sql.chars()
@@ -281,7 +285,7 @@ async fn a_read_checked_for_another_database_is_not_run(connection: &Connection,
     let other = match sql_dialect(connection) {
         Dialect::Postgres => Dialect::MySql,
         Dialect::MySql => Dialect::Sqlite,
-        Dialect::Sqlite | Dialect::BigQuery => Dialect::Postgres,
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::ClickHouse => Dialect::Postgres,
         Dialect::DuckDb => Dialect::Sqlite,
     };
     let read = agent::check_read(other, "SELECT title FROM books", &[]).unwrap();
@@ -351,7 +355,7 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
     // another case and in quotes, counted, behind EXISTS, in a common
     // table expression, and through a view.
     let quoted = match sql_dialect(connection) {
-        Dialect::MySql | Dialect::BigQuery => "SELECT * FROM `CUSTOMERS`",
+        Dialect::MySql | Dialect::BigQuery | Dialect::ClickHouse => "SELECT * FROM `CUSTOMERS`",
         Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => "SELECT * FROM \"CUSTOMERS\"",
     };
     for sql in [
@@ -384,7 +388,7 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
     // hidden, open where none is.
     let catalog = match sql_dialect(connection) {
         Dialect::Sqlite => "SELECT count(*) FROM sqlite_master",
-        Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => {
+        Dialect::Postgres | Dialect::MySql | Dialect::DuckDb | Dialect::ClickHouse => {
             "SELECT count(*) FROM information_schema.tables"
         }
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
@@ -486,14 +490,14 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
             let error = hiding(connection, &customers, hinted).await.unwrap_err();
             assert_eq!(error, hidden_refusal("customers", None), "{on}");
         }
-        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => {}
     }
     // What is hidden, asked outside a statement, as the server asks it to
     // leave hidden tables out of what it says of the schema.
     let home = match sql_dialect(connection) {
         Dialect::Sqlite | Dialect::DuckDb => "main",
         Dialect::Postgres => "public",
-        Dialect::MySql | Dialect::BigQuery => "bookshop",
+        Dialect::MySql | Dialect::BigQuery | Dialect::ClickHouse => "bookshop",
     };
     let hidden = connection
         .agent_hidden(&Sources::person(customers.clone(), Vec::new()))
@@ -611,6 +615,7 @@ async fn a_masked_column_is_used_only_as_it_is(connection: &Connection, on: &str
         Dialect::Sqlite => "SELECT count(*) FROM sqlite_master",
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
         Dialect::DuckDb => "SELECT count(*) FROM duckdb_tables()",
+        Dialect::ClickHouse => "SELECT count(*) FROM system.tables",
     };
     assert_eq!(
         masking(connection, &email, catalog).await.unwrap_err(),
@@ -1035,7 +1040,7 @@ fn written(dialect: Dialect) -> Written {
             an_integer: "SELECT CAST(? AS TEXT)",
             if_null: "SELECT count(*) FROM orders WHERE ? IS NULL",
         },
-        Dialect::BigQuery | Dialect::DuckDb => {
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => {
             panic!("the Bookshop example runs on PostgreSQL, MySQL and SQLite, not {dialect:?}")
         }
     }
@@ -1182,7 +1187,7 @@ async fn a_decimal_is_compared_exactly_or_refused(connection: &Connection, on: &
                 "9007199254740992",
             ),
         ],
-        Dialect::BigQuery | Dialect::DuckDb => unreachable!("{dialect:?}"),
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => unreachable!("{dialect:?}"),
     };
     for (sql, equal, neighbour) in pairs {
         let equal = one(read(connection, sql, &decimal(equal), on).await);
@@ -1264,7 +1269,7 @@ async fn a_decimal_is_compared_exactly_or_refused(connection: &Connection, on: &
                 );
             }
         }
-        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => {}
     }
 }
 

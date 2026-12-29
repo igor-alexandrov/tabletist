@@ -556,6 +556,13 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
+        if !self.driver.opens() {
+            return Err(format!(
+                "connection {:?}: this Tabletist cannot open {} connections",
+                self.name,
+                self.driver.label()
+            ));
+        }
         let password_command = self.password_command(&self.name)?;
         if self.ssh_secret == PasswordMode::Command {
             return Err(format!(
@@ -622,7 +629,8 @@ impl Entry {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files,
+                | Driver::Files
+                | Driver::ClickHouse,
                 None,
             ) => None,
             (
@@ -630,7 +638,8 @@ impl Entry {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files,
+                | Driver::Files
+                | Driver::ClickHouse,
                 Some(_),
             ) => {
                 return Err(format!(
@@ -643,7 +652,7 @@ impl Entry {
         if agents.proposals.is_some() {
             match self.driver {
                 Driver::Postgres | Driver::MySql | Driver::Sqlite => {}
-                Driver::BigQuery | Driver::Files | Driver::Redis => {
+                Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse => {
                     return Err(format!(
                         "connection {:?}: this type of connection takes no proposals; remove \
                          `propose` from its [connections.agents] table",
@@ -675,7 +684,8 @@ impl Entry {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis,
+                | Driver::Redis
+                | Driver::ClickHouse,
                 Some(_),
             ) => {
                 return Err(format!(
@@ -688,7 +698,8 @@ impl Entry {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis,
+                | Driver::Redis
+                | Driver::ClickHouse,
                 None,
             ) => None,
         };
@@ -698,7 +709,8 @@ impl Entry {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => self.tls,
+            | Driver::Files
+            | Driver::ClickHouse => self.tls,
         };
         let reads_csv = self.csv.is_some() || !self.overrides.is_empty();
         let csv = match self.driver {
@@ -717,6 +729,7 @@ impl Entry {
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
+            | Driver::ClickHouse
                 if reads_csv =>
             {
                 return Err(format!(
@@ -728,7 +741,8 @@ impl Entry {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => Reading::default(),
+            | Driver::Redis
+            | Driver::ClickHouse => Reading::default(),
         };
         let attach = match self.driver {
             Driver::Files => {
@@ -750,6 +764,7 @@ impl Entry {
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
+            | Driver::ClickHouse
                 if !self.attach.is_empty() =>
             {
                 return Err(format!(
@@ -761,7 +776,8 @@ impl Entry {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => Vec::new(),
+            | Driver::Redis
+            | Driver::ClickHouse => Vec::new(),
         };
         // A blank group is none: the connection goes by the rule.
         let group = self
@@ -806,7 +822,11 @@ impl Entry {
         // Redis's password stays in the keyring or is asked for.
         let server = match self.driver {
             Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         match (self.password, &self.password_command) {
             (PasswordMode::Command, _) if !server => Err(format!(
@@ -1085,6 +1105,7 @@ fn driver(driver: Driver) -> &'static str {
         Driver::BigQuery => "bigquery",
         Driver::Redis => "redis",
         Driver::Files => "files",
+        Driver::ClickHouse => "clickhouse",
     }
 }
 
@@ -1102,7 +1123,16 @@ fn tls(mode: TlsMode) -> &'static str {
 /// is left out where the reader gives the same value for a missing one,
 /// except a server's own (host, port, user, database, TLS), which a person
 /// looks for.
+///
+/// A connection of a type the reader refuses is refused here as well: with
+/// one in it the whole file would not be read again.
 pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> {
+    if let Some(saved) = connections.iter().find(|saved| !saved.spec.driver.opens()) {
+        return Err(std::io::Error::other(format!(
+            "this Tabletist cannot save {} connections",
+            saved.spec.driver.label()
+        )));
+    }
     let masks = connections
         .iter()
         .any(|saved| !saved.agents.masked.is_empty());
@@ -1124,9 +1154,12 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     // The newest of what the file holds needs.
     let redis = connections.iter().any(|saved| match saved.spec.driver {
         Driver::Redis => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
-            false
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => false,
     });
     let published = connections.iter().any(|saved| match saved.agents.access {
         AgentAccess::Published => true,
@@ -1137,9 +1170,12 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         .any(|saved| saved.agents.proposals.is_some());
     let keys = connections.iter().any(|saved| match saved.spec.driver {
         Driver::Redis => saved.agents.keys.is_some(),
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
-            false
-        }
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => false,
     });
     let version = [
         (keys, VERSION),
@@ -1162,7 +1198,7 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     for connection in connections {
         let spec = &connection.spec;
         let server = match spec.driver {
-            Driver::Postgres | Driver::MySql | Driver::Redis => true,
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => true,
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
         };
         // Redis keeps its database and TLS in a table of its own.
@@ -1171,7 +1207,8 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => true,
+            | Driver::Files
+            | Driver::ClickHouse => true,
             Driver::Redis => false,
         };
         let mut lines = Lines::default();
@@ -1833,6 +1870,23 @@ auth = "key-file"
             said("version = 2\n"),
             "it says version 2, and the first version of this file is 3"
         );
+    }
+
+    /// Refused while none opens, by its name and not as an unknown word;
+    /// and never written, since the file would then not be read again.
+    #[test]
+    fn a_clickhouse_connection_is_neither_read_nor_written_yet() {
+        let text = "version = 15\n\n[[connections]]\nid = \"a\"\nname = \"Events\"\n\
+                    driver = \"clickhouse\"\nhost = \"ch.example.com\"\n";
+        let said = read(text).unwrap_err().to_string();
+        assert!(
+            said.contains("this Tabletist cannot open ClickHouse connections"),
+            "{said}"
+        );
+        let mut connections = bookshop();
+        connections[0].spec = server(Driver::ClickHouse, "ch.example.com", "bookshop");
+        let said = write(&connections).unwrap_err().to_string();
+        assert_eq!(said, "this Tabletist cannot save ClickHouse connections");
     }
 
     fn with_agents(access: AgentAccess, rows: u32, timeout_secs: u32) -> Vec<SavedConnection> {

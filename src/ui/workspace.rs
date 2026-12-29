@@ -733,7 +733,7 @@ fn connecting(
         Driver::Sqlite | Driver::Files => (msgid("Open"), spec.summary()),
         // The project is the whole target.
         Driver::BigQuery => (msgid("Connect to"), spec.summary()),
-        Driver::Postgres | Driver::MySql | Driver::Redis => {
+        Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
             let target = format!("{}:{}", spec.host, spec.port);
             let target = match &spec.ssh {
                 Some(ssh) => fill(
@@ -846,7 +846,7 @@ fn failure_title(
                     &[("{file}", &spec.summary())],
                 ),
             ),
-            Driver::Postgres | Driver::MySql | Driver::Redis => (
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => (
                 Icon::WifiOff,
                 fill(
                     &say(msgid("Can't reach {place}")),
@@ -1146,7 +1146,7 @@ fn is_remote(workspace: &crate::model::Workspace) -> bool {
     use tabletist_db::Driver;
     match workspace.driver {
         Driver::Sqlite | Driver::Files => false,
-        Driver::Postgres | Driver::MySql | Driver::Redis => {
+        Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
             !crate::model::is_local_host(&workspace.spec.host)
         }
         Driver::BigQuery => true,
@@ -1165,9 +1165,12 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         let (text, warn) = match workspace.driver {
             // HTTPS to Google's API, verified against the system roots.
             Driver::BigQuery => (Msgid::as_is("HTTPS"), false),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Redis | Driver::Files => {
-                tls_status(spec.effective_tls(), encrypted)
-            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::Redis
+            | Driver::Files
+            | Driver::ClickHouse => tls_status(spec.effective_tls(), encrypted),
         };
         (text, if warn { Tone::Warn } else { Tone::Good })
     });
@@ -1177,7 +1180,9 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         database: match workspace.driver {
             Driver::Sqlite | Driver::Files => String::new(),
             // The project.
-            Driver::Postgres | Driver::MySql | Driver::BigQuery => spec.database.clone(),
+            Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::ClickHouse => {
+                spec.database.clone()
+            }
             // The database the window is on, which a switch moves.
             // As its menu names it ("0 · 1,204 keys"), so the menu marks
             // it and never switches to it; "db 0" before the server says.
@@ -1293,7 +1298,7 @@ fn card_rows(
             };
             rows.push((say(msgid("User")), user));
         }
-        Driver::Postgres | Driver::MySql => {
+        Driver::Postgres | Driver::MySql | Driver::ClickHouse => {
             rows.push((say(msgid("Host")), format!("{}:{}", spec.host, spec.port)));
             if !spec.database.is_empty() {
                 rows.push((
@@ -1317,9 +1322,12 @@ fn card_rows(
         let encrypted = connected.then_some(workspace.encrypted);
         say(match workspace.driver {
             Driver::BigQuery => Msgid::as_is("HTTPS"),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Redis | Driver::Files => {
-                tls_status(spec.effective_tls(), encrypted).0
-            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::Redis
+            | Driver::Files
+            | Driver::ClickHouse => tls_status(spec.effective_tls(), encrypted).0,
         })
     } else {
         say(msgid("Local"))
@@ -1434,13 +1442,16 @@ pub fn target(workspace: &crate::model::Workspace) -> String {
             spec.port,
             workspace.redis_database()
         ),
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
-            match (&spec.sqlite_path, &spec.files) {
-                (Some(path), _) => crate::model::file_name(&path.display().to_string()),
-                (None, Some(source)) => source.title(),
-                (None, None) => spec.database.clone(),
-            }
-        }
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => match (&spec.sqlite_path, &spec.files) {
+            (Some(path), _) => crate::model::file_name(&path.display().to_string()),
+            (None, Some(source)) => source.title(),
+            (None, None) => spec.database.clone(),
+        },
     }
 }
 

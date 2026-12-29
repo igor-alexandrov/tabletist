@@ -1205,7 +1205,7 @@ fn undone(run: &SqlRun, index: usize, driver: Driver) -> bool {
         // a function that writes): told by what it looks like.
         Some(StatementOutcome::Rows { .. }) => run.statements.get(index).is_some_and(|statement| {
             driver
-                .dialect()
+                .sql_dialect()
                 .is_some_and(|dialect| kind(dialect, &statement.text) == StatementKind::Write)
         }),
         _ => false,
@@ -1777,7 +1777,7 @@ fn blocked<'a>(workspace: &'a Workspace, sql: &'a SqlTab) -> Option<Blocked<'a>>
             _ => None,
         };
     let (index, error) = run.outcome.results.iter().enumerate().find_map(refused)?;
-    let dialect = driver.dialect()?;
+    let dialect = driver.sql_dialect()?;
     let writes = |statement: &tabletist_db::sql::Statement| {
         kind(dialect, &statement.text) == StatementKind::Write
     };
@@ -1846,7 +1846,7 @@ impl Blocked<'_> {
         // "the UPDATE": the refused statement's first word.
         let verb = self
             .statement
-            .zip(workspace.driver.dialect())
+            .zip(workspace.driver.sql_dialect())
             .and_then(|(statement, dialect)| {
                 let words = tabletist_db::sql::words(dialect, &statement.text);
                 words.into_iter().next()

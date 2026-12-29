@@ -1487,7 +1487,14 @@ fn each_server_engine_is_named_as_itself() {
         super::token::of("bookshop", &p, Some("d"), query),
         super::token::of("bookshop", &m, Some("d"), query),
     );
-    for engine in ["files", "duckdb", "bigquery", "redis", "sqlserver"] {
+    for engine in [
+        "files",
+        "duckdb",
+        "bigquery",
+        "redis",
+        "clickhouse",
+        "sqlserver",
+    ] {
         let refused = parsed(&text.replacen(
             "engine = \"postgres\"",
             &format!("engine = \"{engine}\""),

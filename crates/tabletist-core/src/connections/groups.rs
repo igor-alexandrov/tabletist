@@ -278,7 +278,7 @@ pub fn same(one: &str, other: &str) -> bool {
 pub fn stays_on_this_machine(driver: Driver, host: &str, tunnel: bool) -> bool {
     match driver {
         Driver::Sqlite | Driver::Files => true,
-        Driver::Postgres | Driver::MySql | Driver::Redis => {
+        Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
             !tunnel && crate::model::is_local_host(host)
         }
         Driver::BigQuery => false,

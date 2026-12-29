@@ -16,7 +16,9 @@ pub fn database_of(spec: &ConnectSpec) -> String {
             .unwrap_or_default(),
         // Its folder, or its files: what it opens is what names it.
         Driver::Files => spec.summary(),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => spec.database.clone(),
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::ClickHouse => {
+            spec.database.clone()
+        }
         // The database a Redis connection opens on, by its number.
         Driver::Redis => spec.redis_spec().database.to_string(),
     }

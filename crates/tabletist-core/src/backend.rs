@@ -1561,7 +1561,8 @@ impl Backend {
                         tabletist_db::Driver::Postgres
                         | tabletist_db::Driver::MySql
                         | tabletist_db::Driver::BigQuery
-                        | tabletist_db::Driver::Redis => {
+                        | tabletist_db::Driver::Redis
+                        | tabletist_db::Driver::ClickHouse => {
                             return None;
                         }
                     };
@@ -3194,7 +3195,8 @@ impl Worker {
                     | tabletist_db::Driver::MySql
                     | tabletist_db::Driver::Sqlite
                     | tabletist_db::Driver::BigQuery
-                    | tabletist_db::Driver::Redis => false,
+                    | tabletist_db::Driver::Redis
+                    | tabletist_db::Driver::ClickHouse => false,
                 };
                 if files {
                     let keyring = self.keyring.clone();
@@ -3299,7 +3301,8 @@ impl Worker {
                         | tabletist_db::Driver::MySql
                         | tabletist_db::Driver::Sqlite
                         | tabletist_db::Driver::BigQuery
-                        | tabletist_db::Driver::Files => {
+                        | tabletist_db::Driver::Files
+                        | tabletist_db::Driver::ClickHouse => {
                             let result = match connected {
                                 Ok(connection) => connection.close().await.map(|()| None),
                                 Err(error) => Err(error),

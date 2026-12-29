@@ -123,7 +123,8 @@ impl Live {
                     | Driver::Postgres
                     | Driver::MySql
                     | Driver::BigQuery
-                    | Driver::Redis => false,
+                    | Driver::Redis
+                    | Driver::ClickHouse => false,
                 };
                 if files && *access != Access::ReadOnly {
                     return Err(format!(
@@ -177,7 +178,8 @@ impl Live {
                 | Driver::Postgres
                 | Driver::MySql
                 | Driver::BigQuery
-                | Driver::Redis => {
+                | Driver::Redis
+                | Driver::ClickHouse => {
                     vec![Event::Tested {
                         request: *request,
                         result: Ok(None),
@@ -487,9 +489,12 @@ async fn open(
             )
             .await
         }
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {
-            Connection::connect(spec, secrets).await
-        }
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => Connection::connect(spec, secrets).await,
     }
 }
 

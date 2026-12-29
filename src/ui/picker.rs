@@ -153,13 +153,21 @@ fn tls_label(connection: &SavedConnection) -> (String, Option<bool>) {
             false => ("No TLS".into(), (!local).then_some(false)),
         },
         (
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::ClickHouse,
             true,
         ) => ("Local".into(), None),
         // HTTPS to Google's API, verified against the system roots: the
         // database TLS modes are not its to set.
         (Driver::BigQuery, false) => ("HTTPS".into(), Some(true)),
-        (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files, false) => {
+        (
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::ClickHouse,
+            false,
+        ) => {
             let text = match connection.spec.tls {
                 TlsMode::Disable => "no TLS",
                 TlsMode::Prefer => "prefer",
@@ -1287,7 +1295,7 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
         // A BigQuery summary is the project alone.
         Driver::Sqlite | Driver::BigQuery => (spec.summary(), String::new()),
         Driver::Files => (spec.summary(), String::new()),
-        Driver::Postgres | Driver::MySql => (
+        Driver::Postgres | Driver::MySql | Driver::ClickHouse => (
             format!("{}:{}", spec.host, spec.port),
             format!("/{}", spec.database),
         ),
@@ -1385,7 +1393,11 @@ pub(crate) fn file_row_text(
     use tabletist_db::files::{Source, shown, size_text};
     let spec = &connection.spec;
     match spec.driver {
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => None,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => None,
         Driver::Sqlite => {
             let path = spec.sqlite_path.as_deref()?;
             let second = match facts {
@@ -1458,7 +1470,12 @@ pub(crate) fn terminal_files_line(
     use tabletist_db::Driver;
     match connection.spec.driver {
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => {
             return None;
         }
     }
@@ -2017,7 +2034,8 @@ fn mac_row(
                 | tabletist_db::Driver::Postgres
                 | tabletist_db::Driver::MySql
                 | tabletist_db::Driver::BigQuery
-                | tabletist_db::Driver::Files,
+                | tabletist_db::Driver::Files
+                | tabletist_db::Driver::ClickHouse,
                 true,
             ) => label.to_owned(),
             (
@@ -2026,7 +2044,8 @@ fn mac_row(
                 | tabletist_db::Driver::Postgres
                 | tabletist_db::Driver::MySql
                 | tabletist_db::Driver::BigQuery
-                | tabletist_db::Driver::Files,
+                | tabletist_db::Driver::Files
+                | tabletist_db::Driver::ClickHouse,
                 false,
             ) => format!("{label} · {user}"),
         },
@@ -2049,7 +2068,8 @@ fn mac_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files => target(connection),
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse => target(connection),
         },
     };
     let host_role = TextRole::GridCell;
@@ -2338,7 +2358,8 @@ fn terminal_row(
         | tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::BigQuery
-        | tabletist_db::Driver::Files => spec.summary(),
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::ClickHouse => spec.summary(),
     };
     if let Some(at) = line.find(" via ") {
         line.truncate(at);
@@ -2353,7 +2374,8 @@ fn terminal_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files,
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse,
             Some(_),
         ) => format!("tls {tls}"),
         (
@@ -2361,7 +2383,8 @@ fn terminal_row(
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
             | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files,
+            | tabletist_db::Driver::Files
+            | tabletist_db::Driver::ClickHouse,
             None,
         ) => tls.to_lowercase(),
     };

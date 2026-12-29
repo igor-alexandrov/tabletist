@@ -26,7 +26,8 @@ use sqlparser::ast::{
     WildcardAdditionalOptions,
 };
 use sqlparser::dialect::{
-    BigQueryDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+    BigQueryDialect, ClickHouseDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect,
+    SQLiteDialect,
 };
 use sqlparser::parser::Parser;
 
@@ -152,7 +153,9 @@ pub(crate) fn reads_table(dialect: Dialect, shape: &OneTable, table: &ResultTabl
             stored_table(dialect, session) == stored_table(dialect, &object.schema)
         }
         (None, None) => match dialect {
-            Dialect::MySql => false,
+            // Its names are told by their case too, and a result of it is
+            // never edited.
+            Dialect::MySql | Dialect::ClickHouse => false,
             Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
         },
     };
@@ -176,7 +179,7 @@ pub(crate) fn reads_table(dialect: Dialect, shape: &OneTable, table: &ResultTabl
 /// only in case: both are compared as [`folded`] has it.
 fn table_name(dialect: Dialect, name: &Name) -> String {
     match dialect {
-        Dialect::MySql => name.value.clone(),
+        Dialect::MySql | Dialect::ClickHouse => name.value.clone(),
         Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
             folded(dialect, name)
         }
@@ -187,7 +190,7 @@ fn table_name(dialect: Dialect, name: &Name) -> String {
 /// with [`table_name`].
 fn stored_table(dialect: Dialect, name: &str) -> String {
     match dialect {
-        Dialect::MySql => name.to_owned(),
+        Dialect::MySql | Dialect::ClickHouse => name.to_owned(),
         Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
             stored(dialect, name)
         }
@@ -363,7 +366,7 @@ pub fn shown_table<'a>(
                 | ScriptEnd::CommitFailed { .. } => return Err(NotDeletable::RolledBack),
             }
             match dialect {
-                Dialect::MySql => return Err(NotDeletable::WriteRun),
+                Dialect::MySql | Dialect::ClickHouse => return Err(NotDeletable::WriteRun),
                 Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
             }
             if run.shown.checked_add(1) != Some(run.statements.len()) {
@@ -641,6 +644,7 @@ fn parsed(dialect: Dialect, text: &str) -> Option<OneTable> {
         Dialect::Sqlite => &SQLiteDialect {},
         Dialect::BigQuery => &BigQueryDialect {},
         Dialect::DuckDb => &DuckDbDialect {},
+        Dialect::ClickHouse => &ClickHouseDialect {},
     };
     let statements = Parser::parse_sql(parser, text).ok()?;
     let [Statement::Query(query)] = statements.as_slice() else {
@@ -806,7 +810,8 @@ fn select_of(dialect: Dialect, query: &Query) -> Option<OneTable> {
         | Dialect::MySql
         | Dialect::Sqlite
         | Dialect::BigQuery
-        | Dialect::DuckDb => {}
+        | Dialect::DuckDb
+        | Dialect::ClickHouse => {}
     }
     // What qualifies a column of this table: its alias where it has one
     // (the name is out of reach then), else its name, with or without
@@ -939,7 +944,7 @@ fn value_words(dialect: Dialect) -> &'static [&'static str] {
             "UTC_TIMESTAMP",
         ],
         Dialect::Sqlite => &["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"],
-        Dialect::BigQuery | Dialect::DuckDb => &[
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => &[
             "USER",
             "CURRENT_USER",
             "SESSION_USER",
@@ -1015,14 +1020,16 @@ fn folded(dialect: Dialect, name: &Name) -> String {
     match dialect {
         Dialect::Postgres if name.quoted => name.value.clone(),
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => name.value.to_ascii_lowercase(),
-        Dialect::BigQuery | Dialect::DuckDb => name.value.clone(),
+        Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => name.value.clone(),
     }
 }
 
 /// A name as the catalog stores it, made comparable with [`folded`].
 fn stored(dialect: Dialect, name: &str) -> String {
     match dialect {
-        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb => name.to_owned(),
+        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb | Dialect::ClickHouse => {
+            name.to_owned()
+        }
         Dialect::MySql | Dialect::Sqlite => name.to_ascii_lowercase(),
     }
 }

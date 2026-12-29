@@ -22,6 +22,9 @@ pub enum Driver {
     Redis,
     /// Data files read as tables, through DuckDB in the app's process.
     Files,
+    /// A ClickHouse server, over its HTTP interface. Known by name only so
+    /// far: no session opens one ([`Self::opens`]).
+    ClickHouse,
 }
 
 impl Driver {
@@ -30,6 +33,7 @@ impl Driver {
             Self::Postgres => 5432,
             Self::MySql => 3306,
             Self::Redis => 6379,
+            Self::ClickHouse => 8123,
             Self::Sqlite | Self::BigQuery | Self::Files => 0,
         }
     }
@@ -42,11 +46,55 @@ impl Driver {
             Self::BigQuery => "BigQuery",
             Self::Redis => "Redis",
             Self::Files => "Files",
+            Self::ClickHouse => "ClickHouse",
+        }
+    }
+
+    /// The port a server of this driver takes TLS on: ClickHouse listens
+    /// for it apart, and the others on the port they have. 0 where there
+    /// is no port.
+    pub fn tls_port(self) -> u16 {
+        match self {
+            Self::ClickHouse => 8443,
+            Self::Postgres
+            | Self::MySql
+            | Self::Redis
+            | Self::Sqlite
+            | Self::BigQuery
+            | Self::Files => self.default_port(),
+        }
+    }
+
+    /// Whether a session of this driver can be opened at all: not yet for
+    /// ClickHouse, whose adapter is still to come.
+    pub fn opens(self) -> bool {
+        match self {
+            Self::Postgres
+            | Self::MySql
+            | Self::Sqlite
+            | Self::BigQuery
+            | Self::Redis
+            | Self::Files => true,
+            Self::ClickHouse => false,
+        }
+    }
+
+    /// Whether a session of this driver can write where the connection
+    /// lets it. One that cannot is read-only whatever was asked or saved.
+    /// BigQuery has no transaction to save rows with, a Redis session sends
+    /// only reads, and ClickHouse is read by design. A Files connection can
+    /// save the files it reads.
+    pub fn writes(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::Files => true,
+            Self::BigQuery | Self::Redis | Self::ClickHouse => false,
         }
     }
 
     /// The SQL dialect the driver speaks: none for Redis, which has no
-    /// SQL, so nothing that writes or reads SQL is offered for it.
+    /// SQL. It says whose SQL it is, and not that Tabletist runs any: ask
+    /// [`Self::sql_dialect`] before anything that writes or reads SQL is
+    /// offered.
     pub fn dialect(self) -> Option<crate::Dialect> {
         match self {
             Self::Postgres => Some(crate::Dialect::Postgres),
@@ -54,8 +102,16 @@ impl Driver {
             Self::Sqlite => Some(crate::Dialect::Sqlite),
             Self::BigQuery => Some(crate::Dialect::BigQuery),
             Self::Files => Some(crate::Dialect::DuckDb),
+            Self::ClickHouse => Some(crate::Dialect::ClickHouse),
             Self::Redis => None,
         }
+    }
+
+    /// The dialect of the SQL a session of this driver runs: none for
+    /// Redis, and none for ClickHouse while Tabletist runs no statement of
+    /// it ([`crate::Dialect::executable`]).
+    pub fn sql_dialect(self) -> Option<crate::Dialect> {
+        self.dialect().filter(|dialect| dialect.executable())
     }
 }
 
@@ -487,7 +543,8 @@ fn parse_redis_cli(line: &str) -> Result<ParsedUrl> {
                     | Driver::MySql
                     | Driver::Sqlite
                     | Driver::BigQuery
-                    | Driver::Files => {
+                    | Driver::Files
+                    | Driver::ClickHouse => {
                         return Err(Error::InvalidSpec("-u takes a redis:// URL".into()));
                     }
                 }
@@ -646,7 +703,8 @@ impl ConnectSpec {
     }
 
     /// The TLS mode as it is enforced: PostgreSQL treats `require` with a CA
-    /// file as `verify-ca`, like libpq (MySQL refuses that combination).
+    /// file as `verify-ca`, like libpq, and so does the ClickHouse transport
+    /// (MySQL refuses that combination).
     /// Redis's TLS is off, or checks the chain, and the host's name unless
     /// it is told not to.
     pub fn effective_tls(&self) -> TlsMode {
@@ -659,13 +717,14 @@ impl ConnectSpec {
                     (true, false) => TlsMode::VerifyCa,
                 }
             }
-            (Driver::Postgres, TlsMode::Require, Some(_)) => TlsMode::VerifyCa,
+            (Driver::Postgres | Driver::ClickHouse, TlsMode::Require, Some(_)) => TlsMode::VerifyCa,
             (
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files,
+                | Driver::Files
+                | Driver::ClickHouse,
                 tls,
                 _,
             ) => tls,
@@ -693,7 +752,7 @@ impl ConnectSpec {
                     .map(crate::files::Source::summary)
                     .unwrap_or_default();
             }
-            Driver::Postgres | Driver::MySql | Driver::Redis => {}
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {}
         }
         let mut text = String::new();
         if !self.user.is_empty() {
@@ -707,7 +766,8 @@ impl ConnectSpec {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => {
+            | Driver::Files
+            | Driver::ClickHouse => {
                 if !self.database.is_empty() {
                     text.push('/');
                     text.push_str(&self.database);
@@ -736,7 +796,112 @@ mod tests {
         assert_eq!(Driver::MySql.dialect(), Some(crate::Dialect::MySql));
         assert_eq!(Driver::Sqlite.dialect(), Some(crate::Dialect::Sqlite));
         assert_eq!(Driver::Files.dialect(), Some(crate::Dialect::DuckDb));
+        assert_eq!(Driver::BigQuery.dialect(), Some(crate::Dialect::BigQuery));
+        assert_eq!(
+            Driver::ClickHouse.dialect(),
+            Some(crate::Dialect::ClickHouse)
+        );
         assert_eq!(Driver::Redis.dialect(), None);
+    }
+
+    const EVERY: [Driver; 7] = [
+        Driver::Postgres,
+        Driver::MySql,
+        Driver::Sqlite,
+        Driver::BigQuery,
+        Driver::Redis,
+        Driver::Files,
+        Driver::ClickHouse,
+    ];
+
+    #[test]
+    fn a_dialect_is_not_yet_sql_that_runs() {
+        for driver in EVERY {
+            let runs = match driver {
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => driver.dialect(),
+                Driver::Redis | Driver::ClickHouse => None,
+            };
+            assert_eq!(driver.sql_dialect(), runs, "{driver:?}");
+        }
+    }
+
+    #[test]
+    fn each_driver_says_whether_it_opens_and_whether_it_writes() {
+        let said = EVERY.map(|driver| (driver, driver.opens(), driver.writes()));
+        assert_eq!(
+            said,
+            [
+                (Driver::Postgres, true, true),
+                (Driver::MySql, true, true),
+                (Driver::Sqlite, true, true),
+                (Driver::BigQuery, true, false),
+                (Driver::Redis, true, false),
+                (Driver::Files, true, true),
+                (Driver::ClickHouse, false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_driver_has_its_ports() {
+        let ports = EVERY.map(|driver| (driver.default_port(), driver.tls_port()));
+        assert_eq!(
+            ports,
+            [
+                (5432, 5432),
+                (3306, 3306),
+                (0, 0),
+                (0, 0),
+                (6379, 6379),
+                (0, 0),
+                (8123, 8443),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_driver_is_saved_by_its_name() {
+        for (driver, name) in EVERY.into_iter().zip([
+            "\"postgres\"",
+            "\"mysql\"",
+            "\"sqlite\"",
+            "\"bigquery\"",
+            "\"redis\"",
+            "\"files\"",
+            "\"clickhouse\"",
+        ]) {
+            assert_eq!(serde_json::to_string(&driver).unwrap(), name);
+            assert_eq!(serde_json::from_str::<Driver>(name).unwrap(), driver);
+        }
+    }
+
+    #[test]
+    fn a_clickhouse_spec_says_its_server_and_checks_a_ca_file_it_is_given() {
+        let mut spec = ConnectSpec {
+            driver: Driver::ClickHouse,
+            host: "ch.example.com".into(),
+            port: Driver::ClickHouse.tls_port(),
+            user: "reader".into(),
+            database: "bookshop".into(),
+            tls: TlsMode::Require,
+            ..ConnectSpec::default()
+        };
+        assert_eq!(spec.driver.label(), "ClickHouse");
+        assert_eq!(spec.summary(), "reader@ch.example.com:8443/bookshop");
+        assert_eq!(spec.effective_tls(), TlsMode::Require);
+        spec.ca_file = Some("/etc/ssl/ca.pem".into());
+        assert_eq!(spec.effective_tls(), TlsMode::VerifyCa);
+    }
+
+    #[test]
+    fn no_url_names_a_clickhouse_server_yet() {
+        for url in ["clickhouse://localhost/bookshop", "https://localhost:8443"] {
+            assert!(ParsedUrl::parse(url).is_err(), "{url}");
+        }
     }
 
     #[test]

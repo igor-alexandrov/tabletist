@@ -43,8 +43,8 @@ impl Engine {
             (Driver::BigQuery, _) => Self::BigQuery,
             (Driver::Files, _) => Self::DuckDb,
             // Never asked: a Redis window has no row panel, and no SQL to
-            // read a path with.
-            (Driver::Redis, _) => Self::DuckDb,
+            // read a path with. No ClickHouse window shows a row yet.
+            (Driver::Redis | Driver::ClickHouse, _) => Self::DuckDb,
         }
     }
 

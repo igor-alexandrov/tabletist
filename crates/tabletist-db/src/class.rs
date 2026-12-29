@@ -73,6 +73,8 @@ pub fn column_class(dialect: Dialect, type_name: &str) -> ColumnClass {
         Dialect::MySql => mysql(&name),
         Dialect::BigQuery => bigquery(&name),
         Dialect::DuckDb => duckdb(&name),
+        // Its catalog is not read yet, and a type's class comes with it.
+        Dialect::ClickHouse => ColumnClass::Other,
     }
 }
 

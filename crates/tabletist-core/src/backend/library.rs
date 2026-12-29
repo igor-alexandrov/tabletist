@@ -190,7 +190,7 @@ impl Sessions {
             .agentable
             .spec
             .driver
-            .dialect()
+            .sql_dialect()
             .ok_or(RunFailure::NoSql)?;
         // Checked here again: what the app sends is not trusted.
         let read = agent::check_read(dialect, &run.sql, &run.params)

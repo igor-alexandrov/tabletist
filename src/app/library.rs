@@ -502,7 +502,7 @@ impl App {
     }
 
     fn dialect_of(&self, tab: ConnTabId) -> Option<tabletist_db::Dialect> {
-        self.workspace(tab)?.driver.dialect()
+        self.workspace(tab)?.driver.sql_dialect()
     }
 
     /// Sends `change` of the library, refused at once where the library
@@ -578,7 +578,7 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let Some(sql) = workspace.sql_tab(editor) else {
@@ -1742,7 +1742,8 @@ fn database_of(spec: &tabletist_db::ConnectSpec) -> Option<String> {
         tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::BigQuery
-        | tabletist_db::Driver::Redis => Some(spec.database.clone()),
+        | tabletist_db::Driver::Redis
+        | tabletist_db::Driver::ClickHouse => Some(spec.database.clone()),
     }
 }
 

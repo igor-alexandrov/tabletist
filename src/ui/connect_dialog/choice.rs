@@ -15,6 +15,8 @@ use crate::ui::widgets;
 
 use super::Skin;
 
+/// The types the dialog offers. Not ClickHouse: no connection of it opens
+/// yet ([`Driver::opens`]).
 const DRIVERS: [Driver; 6] = [
     Driver::Sqlite,
     Driver::Postgres,

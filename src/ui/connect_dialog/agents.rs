@@ -88,7 +88,7 @@ fn guards_tables(form: &ConnectionForm) -> bool {
         Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
             true
         }
-        Driver::Files => false,
+        Driver::Files | Driver::ClickHouse => false,
     }
 }
 

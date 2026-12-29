@@ -2890,7 +2890,7 @@ fn filter_by_cell(
     actions: &mut Vec<Action>,
 ) -> Option<String> {
     let object = workspace.object_tab(id)?;
-    let dialect = workspace.driver.dialect()?;
+    let dialect = workspace.driver.sql_dialect()?;
     let cells = &object.edits.cells;
     let offer = crate::cell_filter::offer(object.page()?, cells, dialect, object.selection?)?;
     match offer.condition(other) {
@@ -2924,7 +2924,7 @@ fn show_references(
         actions.push(Action::ShowReferences { tab, id });
         return None;
     }
-    let dialect = workspace.driver.dialect()?;
+    let dialect = workspace.driver.sql_dialect()?;
     let none = structure.referenced_by.is_empty() || !crate::references::listed(dialect);
     Some(if none {
         crate::i18n::msgid("No foreign key that points at this table is known")

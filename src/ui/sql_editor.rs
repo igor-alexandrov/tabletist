@@ -127,7 +127,7 @@ pub fn show(
         child
     };
     // No SQL editor opens without SQL (Redis).
-    let Some(dialect) = workspace.driver.dialect() else {
+    let Some(dialect) = workspace.driver.sql_dialect() else {
         return Vec::new();
     };
     let tree_has_arrows = workspace.pane == crate::model::Pane::Tree;

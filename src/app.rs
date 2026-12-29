@@ -764,7 +764,7 @@ impl App {
     /// history, agents and exports of tables are offered on. Not Redis.
     pub fn has_sql(&self, tab: ConnTabId) -> bool {
         self.workspace(tab)
-            .is_some_and(|workspace| workspace.driver.dialect().is_some())
+            .is_some_and(|workspace| workspace.driver.sql_dialect().is_some())
     }
 
     pub fn picker_mut(&mut self, tab: ConnTabId) -> Option<&mut PickerState> {
@@ -3659,13 +3659,14 @@ impl App {
                         | Driver::MySql
                         | Driver::Sqlite
                         | Driver::BigQuery
-                        | Driver::Redis => {}
+                        | Driver::Redis
+                        | Driver::ClickHouse => {}
                     }
                     match driver {
                         // No port or password of its own to default.
                         Driver::Sqlite | Driver::BigQuery => {}
                         Driver::Files => self.read_form_source(),
-                        Driver::Postgres | Driver::MySql | Driver::Redis => {
+                        Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
                             if form.port.trim().is_empty() || form.port.trim() == old_default {
                                 form.port = driver.default_port().to_string();
                             }
@@ -4159,7 +4160,8 @@ impl App {
                         | Driver::MySql
                         | Driver::Sqlite
                         | Driver::BigQuery
-                        | Driver::Files => false,
+                        | Driver::Files
+                        | Driver::ClickHouse => false,
                     });
                     if let Some(parsed) = redis {
                         form.take_redis(&parsed.spec);
@@ -5528,7 +5530,8 @@ impl App {
                                 | Driver::MySql
                                 | Driver::Sqlite
                                 | Driver::BigQuery
-                                | Driver::Files => error.to_string(),
+                                | Driver::Files
+                                | Driver::ClickHouse => error.to_string(),
                             },
                             None => error.to_string(),
                         }),
@@ -5806,7 +5809,7 @@ impl App {
                     return;
                 };
                 // Nothing of it without SQL (Redis).
-                let Some(dialect) = workspace.driver.dialect() else {
+                let Some(dialect) = workspace.driver.sql_dialect() else {
                     return;
                 };
                 let base =
@@ -6365,7 +6368,7 @@ impl App {
                     return;
                 };
                 // Nothing of it without SQL (Redis).
-                let Some(dialect) = workspace.driver.dialect() else {
+                let Some(dialect) = workspace.driver.sql_dialect() else {
                     return;
                 };
                 let engine = workspace.plan_engine();
@@ -6506,7 +6509,8 @@ impl App {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => None,
+            | Driver::Redis
+            | Driver::ClickHouse => None,
         };
         // A Test of another Source, or of another type, done or still
         // running, says nothing of this one.
@@ -6521,7 +6525,8 @@ impl App {
                         | Driver::MySql
                         | Driver::Sqlite
                         | Driver::BigQuery
-                        | Driver::Redis => false,
+                        | Driver::Redis
+                        | Driver::ClickHouse => false,
                     });
                 if !same {
                     form.forget_test();
@@ -6531,7 +6536,8 @@ impl App {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => form.files_tested = None,
+            | Driver::Redis
+            | Driver::ClickHouse => form.files_tested = None,
         }
         match source {
             Some(source) => {
@@ -6792,7 +6798,7 @@ impl App {
         let limit = self.settings.sql_limit;
         if let Some(workspace) = self.workspace_mut(tab) {
             // Nothing of it without SQL (Redis).
-            let Some(dialect) = workspace.driver.dialect() else {
+            let Some(dialect) = workspace.driver.sql_dialect() else {
                 return;
             };
             let name = format!(
@@ -6845,7 +6851,11 @@ impl App {
             .iter()
             .filter(|saved| match saved.spec.driver {
                 Driver::Files | Driver::Sqlite => true,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => false,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::ClickHouse => false,
             })
             .map(|saved| (saved.id.clone(), saved.spec.clone()))
             .collect();
@@ -7679,7 +7689,8 @@ impl App {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => {}
+            | Driver::Files
+            | Driver::ClickHouse => {}
         }
         let keys_opened = form.programs_keys.opened.clone();
         let proposals_opened = form.proposals.opened.clone();
@@ -7809,7 +7820,8 @@ impl App {
                     | Driver::MySql
                     | Driver::Sqlite
                     | Driver::BigQuery
-                    | Driver::Files => None,
+                    | Driver::Files
+                    | Driver::ClickHouse => None,
                 };
             }
             let same = crate::model::TablesChoice::of(&saved.agents.tables)
@@ -7936,7 +7948,8 @@ impl App {
             | Driver::Sqlite
             | Driver::BigQuery
             | Driver::Redis
-            | Driver::Files => false,
+            | Driver::Files
+            | Driver::ClickHouse => false,
         };
         if asks {
             let session = workspace.session;
@@ -7959,6 +7972,8 @@ impl App {
                     self.redis_after_connect(tab);
                     return;
                 }
+                // It lists no catalog and runs no SQL: nothing to ask for.
+                Driver::ClickHouse => return,
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
@@ -7986,12 +8001,14 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                // Redis went to its browser above.
+                // Redis went to its browser above, and ClickHouse asks for
+                // nothing.
                 Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
                 | Driver::Files
-                | Driver::Redis => {}
+                | Driver::Redis
+                | Driver::ClickHouse => {}
             }
         }
         let Some(workspace) = self.workspace_mut(tab) else {
@@ -8220,7 +8237,7 @@ fn catalog_of<'a>(
     schemas: &'a [String],
 ) -> Option<crate::completion::Catalog<'a>> {
     Some(crate::completion::Catalog {
-        dialect: workspace.driver.dialect()?,
+        dialect: workspace.driver.sql_dialect()?,
         tree: &workspace.tree,
         bare: workspace.bare_schema(),
         schemas,
@@ -9082,7 +9099,7 @@ impl App {
             return changed;
         };
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return changed;
         };
         let generation = workspace.catalog_generation;
@@ -9223,7 +9240,7 @@ impl App {
             return;
         }
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let Some(sql) = workspace.sql_tab(id) else {
@@ -9282,7 +9299,8 @@ impl App {
         if !workspace.takes_commands() || !workspace.explains() || self.dialog.is_some() {
             return;
         }
-        let (Some(dialect), Some(engine)) = (workspace.driver.dialect(), workspace.plan_engine())
+        let (Some(dialect), Some(engine)) =
+            (workspace.driver.sql_dialect(), workspace.plan_engine())
         else {
             return;
         };
@@ -9623,7 +9641,7 @@ impl App {
             return;
         }
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
@@ -9690,7 +9708,7 @@ impl App {
             return Vec::new();
         };
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return Vec::new();
         };
         let show_system = self.settings.show_system_schemas;
@@ -9726,7 +9744,8 @@ impl App {
                         tabletist_db::Dialect::MySql
                         | tabletist_db::Dialect::Sqlite
                         | tabletist_db::Dialect::BigQuery
-                        | tabletist_db::Dialect::DuckDb => (named.name.clone(), false),
+                        | tabletist_db::Dialect::DuckDb
+                        | tabletist_db::Dialect::ClickHouse => (named.name.clone(), false),
                     };
                     let object = crate::completion::resolve(schema, &name, &catalog)
                         .filter(|object| !exact || object.name == name)?;
@@ -9789,7 +9808,7 @@ impl App {
             return;
         };
         // Nothing of it without SQL (Redis).
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(dialect) = workspace.driver.sql_dialect() else {
             return;
         };
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
@@ -10479,7 +10498,7 @@ impl App {
     pub fn copy_in(&self, tab: ConnTabId, pick: Pick, how: How) -> Option<Copying> {
         let workspace = self.workspace(tab)?;
         // A grid of rows is SQL's: Redis copies its values itself.
-        let dialect = workspace.driver.dialect()?;
+        let dialect = workspace.driver.sql_dialect()?;
         if let Some(object) = workspace.active_object_tab() {
             let mut selected = object.selected()?;
             if pick == Pick::CursorRow {
@@ -11362,8 +11381,8 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
                 form.password_mode = PasswordMode::Keyring;
             }
         }
-        // No URL names a Files connection.
-        Driver::Files => {}
+        // No URL names a Files connection, nor a ClickHouse one yet.
+        Driver::Files | Driver::ClickHouse => {}
         Driver::Postgres | Driver::MySql => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();
@@ -11409,12 +11428,16 @@ fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String 
         Driver::Sqlite => "Its database file will be removed from it.",
         Driver::BigQuery => "Its BigQuery settings will be removed.",
         Driver::Redis => "Its Redis settings will be removed.",
+        Driver::ClickHouse => "Its ClickHouse settings will be removed.",
         Driver::Files => "Its folder or files will be removed from it.",
     };
-    // A Files connection keeps no hidden tables and no masked columns.
+    // A Files connection keeps no hidden tables and no masked columns, and
+    // a ClickHouse one nothing of agents at all.
     let agents = match (to, rules) {
-        (Driver::Files, true) => " What agents may not read or get masked is taken off too.",
-        (Driver::Files, false)
+        (Driver::Files | Driver::ClickHouse, true) => {
+            " What agents may not read or get masked is taken off too."
+        }
+        (Driver::Files | Driver::ClickHouse, false)
         | (
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis,
             _,
@@ -11846,8 +11869,11 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
                 let place = at + 1;
                 let named = match driver {
                     Driver::Postgres => format!("${place}"),
-                    // Redis logs no statement; its place is a number too.
-                    Driver::Sqlite | Driver::BigQuery | Driver::Redis => format!("?{place}"),
+                    // Redis and ClickHouse log no statement; a place of
+                    // theirs is a number too.
+                    Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::ClickHouse => {
+                        format!("?{place}")
+                    }
                     Driver::MySql | Driver::Files => format!("? #{place}"),
                 };
                 text.push_str(&format!("-- {named} = {value}\n"));
@@ -11884,7 +11910,8 @@ fn hold_check(
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::Sqlite
         | tabletist_db::Driver::BigQuery
-        | tabletist_db::Driver::Redis => false,
+        | tabletist_db::Driver::Redis
+        | tabletist_db::Driver::ClickHouse => false,
     };
     if !files {
         return;

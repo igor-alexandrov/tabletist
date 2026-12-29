@@ -139,6 +139,9 @@ fn boxed<'a, T>(
     Box::pin(work)
 }
 
+/// Why a session of a driver that opens none ([`Driver::opens`]) is refused.
+const CANNOT_OPEN: Error = Error::Unsupported("ClickHouse connections cannot be opened yet");
+
 impl Inner {
     async fn connect(
         spec: &ConnectSpec,
@@ -176,6 +179,7 @@ impl Inner {
             Driver::Redis => Ok(Self::Redis(Box::new(redis::Conn {
                 handle: boxed(redis::connect(spec, secrets, via)).await?,
             }))),
+            Driver::ClickHouse => Err(CANNOT_OPEN),
         }
     }
 }
@@ -195,19 +199,26 @@ impl Connection {
         host_keys: &HostKeys,
         access: Access,
     ) -> Result<Self> {
+        // Before a tunnel is opened or a secret used.
+        if !spec.driver.opens() {
+            return Err(CANNOT_OPEN);
+        }
         // A file is opened here, whatever tunnel its spec still names.
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
             Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
-            Driver::Postgres | Driver::MySql | Driver::Redis => spec.ssh.as_ref(),
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
+                spec.ssh.as_ref()
+            }
         };
         // BigQuery has no transactions or row locks to save rows with,
         // and no read-only one to fence a script's writes: a session is
         // read-only whatever was asked, and its adapter runs only reads.
         // A Redis session sends only the reads on `redis::READS`, and says so.
-        let access = match spec.driver {
-            Driver::BigQuery | Driver::Redis => Access::ReadOnly,
-            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::Files => access,
+        let access = if spec.driver.writes() {
+            access
+        } else {
+            Access::ReadOnly
         };
         let Some(ssh) = ssh else {
             return Ok(Self {
@@ -244,7 +255,11 @@ impl Connection {
     ) -> Result<Self> {
         match spec.driver {
             Driver::Postgres | Driver::MySql => {}
-            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => {
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis
+            | Driver::ClickHouse => {
                 return Err(Error::InvalidSpec(
                     "only PostgreSQL and MySQL take pinned certificates".into(),
                 ));
@@ -320,7 +335,8 @@ impl Connection {
     /// The dialect of a session that runs SQL, or the refusal of one
     /// that runs none (Redis).
     fn sql_dialect(&self) -> Result<Dialect> {
-        self.dialect()
+        self.driver()
+            .sql_dialect()
             .ok_or(Error::Unsupported("this connection has no SQL"))
     }
 
@@ -360,7 +376,8 @@ impl Connection {
                 | Driver::Sqlite
                 | Driver::BigQuery
                 | Driver::Redis
-                | Driver::Files => {
+                | Driver::Files
+                | Driver::ClickHouse => {
                     return Err(Error::Unsupported(script::ROLLED_BACK_WRITES));
                 }
             }
@@ -918,7 +935,11 @@ impl Connection {
         for attaching in attaching {
             let ssh = match attaching.spec.driver {
                 Driver::Postgres | Driver::MySql => attaching.spec.ssh.as_ref(),
-                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => None,
+                Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis
+                | Driver::ClickHouse => None,
             };
             let via = match ssh {
                 Some(ssh) => {

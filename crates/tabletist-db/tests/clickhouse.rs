@@ -11,7 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
-use tabletist_db::{Error, TlsMode, Value};
+use tabletist_db::{
+    Access, ConnectSpec, Connection, Driver, Error, HostKeys, Secrets, SshAuth, SshSpec, TlsMode,
+    Value,
+};
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
 fn from_url(variable: &str, tls: TlsMode) -> Option<(Endpoint, Login)> {
@@ -75,6 +78,45 @@ async fn cancel_until_done(
     })
     .await
     .expect("the query was not cancelled")
+}
+
+/// Until the adapter is there: refused before a tunnel is opened or a
+/// byte is sent, whatever access was asked. Needs no server.
+#[tokio::test]
+async fn a_clickhouse_connection_is_not_opened_yet() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let direct = ConnectSpec {
+        driver: Driver::ClickHouse,
+        host: "127.0.0.1".into(),
+        port,
+        tls: TlsMode::Disable,
+        ..ConnectSpec::default()
+    };
+    let tunnelled = ConnectSpec {
+        ssh: Some(SshSpec {
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            user: "reader".into(),
+            auth: SshAuth::Password,
+        }),
+        ..direct.clone()
+    };
+    for spec in [direct, tunnelled] {
+        for access in [Access::ReadOnly, Access::Writable] {
+            let opened =
+                Connection::connect_with(&spec, &Secrets::default(), &HostKeys::default(), access)
+                    .await;
+            assert!(
+                matches!(opened, Err(Error::Unsupported(_))),
+                "{:?}",
+                opened.err()
+            );
+        }
+    }
+    let nothing = listener.accept().map(drop).unwrap_err();
+    assert_eq!(nothing.kind(), std::io::ErrorKind::WouldBlock);
 }
 
 #[tokio::test]

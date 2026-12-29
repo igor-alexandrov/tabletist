@@ -2025,14 +2025,15 @@ pub fn first_schema(schemas: &[String], database: &str) -> Option<String> {
 /// database on MySQL (its databases are its schemas), `public` on
 /// PostgreSQL, `main` on SQLite and Files. None where there is no good guess: a
 /// MySQL connection named no database, and BigQuery, whose datasets go by
-/// no default name, and Redis, which has keys and no schemas.
+/// no default name, Redis, which has keys and no schemas, and ClickHouse,
+/// whose are not listed yet.
 pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
     match driver {
         Driver::MySql if database.is_empty() => None,
         Driver::MySql => Some(database.to_owned()),
         Driver::Postgres => Some("public".to_owned()),
         Driver::Sqlite | Driver::Files => Some("main".to_owned()),
-        Driver::BigQuery | Driver::Redis => None,
+        Driver::BigQuery | Driver::Redis | Driver::ClickHouse => None,
     }
 }
 
@@ -3204,14 +3205,14 @@ impl ConnectionForm {
     /// Whether the password crosses a network with nothing to stop someone
     /// on the way reading it: a remote host, no SSH tunnel, and TLS that is
     /// off or does not check the server's certificate (PostgreSQL's
-    /// `require` with a CA file does, like libpq).
+    /// `require` with a CA file does, like libpq, and ClickHouse's).
     pub fn password_can_be_intercepted(&self) -> bool {
         let unchecked = match self.driver {
             // No password crosses: the API is HTTPS to Google.
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
             // Redis's TLS always checks the chain.
             Driver::Redis => !self.redis_tls,
-            Driver::Postgres => match self.tls {
+            Driver::Postgres | Driver::ClickHouse => match self.tls {
                 TlsMode::Disable | TlsMode::Prefer => true,
                 TlsMode::Require => self.ca_file.trim().is_empty(),
                 TlsMode::VerifyCa | TlsMode::VerifyFull => false,
@@ -3242,7 +3243,8 @@ impl ConnectionForm {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => false,
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         if files(self.driver) != files(driver) {
             self.read_only = None;
@@ -3256,9 +3258,10 @@ impl ConnectionForm {
     /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
         // Editing keys is not built: a Redis connection opens read-only.
+        // So does a ClickHouse one, always.
         match self.driver {
             Driver::Files => return self.read_only.unwrap_or(true),
-            Driver::Redis => return true,
+            Driver::Redis | Driver::ClickHouse => return true,
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         self.read_only.unwrap_or_else(|| {
@@ -3276,7 +3279,7 @@ impl ConnectionForm {
         // read-only: this version sends Redis only reads.
         match self.driver {
             Driver::Files => return Some(self.read_only()),
-            Driver::Redis => return Some(true),
+            Driver::Redis | Driver::ClickHouse => return Some(true),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         let new_production = self.editing.is_none() && self.environment().read_only_by_default();
@@ -3608,7 +3611,8 @@ impl ConnectionForm {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => false,
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         self.agents.access = match read {
             true => crate::connections::AgentAccess::Read,
@@ -3627,27 +3631,36 @@ impl ConnectionForm {
             | (Driver::Sqlite, Driver::Sqlite)
             | (Driver::BigQuery, Driver::BigQuery)
             | (Driver::Files, Driver::Files)
-            | (Driver::Redis, Driver::Redis) => false,
+            | (Driver::Redis, Driver::Redis)
+            | (Driver::ClickHouse, Driver::ClickHouse) => false,
             (
                 Driver::Postgres | Driver::MySql,
-                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis,
+                Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis
+                | Driver::ClickHouse,
             )
             | (
                 Driver::Sqlite,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse,
             )
             | (
                 Driver::BigQuery,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis | Driver::ClickHouse,
             )
             | (
                 Driver::Files,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::ClickHouse,
             )
             // A Redis connection's database, TLS and browsing are its own.
             | (
                 Driver::Redis,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::ClickHouse,
+            )
+            | (
+                Driver::ClickHouse,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis,
             ) => true,
         };
         drops.then_some(saved)
@@ -3674,6 +3687,8 @@ impl ConnectionForm {
                 }
                 Ok(ConnectSpec::sqlite(path))
             }
+            // No type of the dialog's yet: nothing to connect to or save.
+            Driver::ClickHouse => Err("ClickHouse connections cannot be opened yet.".into()),
             Driver::Redis => {
                 let host = self.host.trim();
                 if host.is_empty() {
@@ -3798,7 +3813,11 @@ impl ConnectionForm {
     pub fn runs_command(&self) -> bool {
         let server = match self.driver {
             Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis
+            | Driver::ClickHouse => false,
         };
         server && self.password_mode == PasswordMode::Command
     }
@@ -3870,14 +3889,16 @@ impl ConnectionForm {
             // Nothing typed and nothing saved (or the saved one forgotten):
             // a server that needs no password (trust or peer
             // authentication).
-            Driver::Postgres | Driver::MySql | Driver::Redis
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse
                 if self.password_mode == PasswordMode::Keyring
                     && self.password.is_empty()
                     && !self.has_saved_password =>
             {
                 PasswordMode::None
             }
-            Driver::Postgres | Driver::MySql | Driver::Redis => self.password_mode,
+            Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => {
+                self.password_mode
+            }
         };
         let password_command = match password {
             PasswordMode::Command => self
@@ -3900,6 +3921,9 @@ impl ConnectionForm {
         // A Redis connection keeps no agents' settings: agents get none of
         // it, and its file entry has no table for them.
         let agents = match spec.driver {
+            // Nor does a ClickHouse one: what is kept now would be granted
+            // the day programs get them.
+            Driver::ClickHouse => crate::connections::Agents::default(),
             Driver::Redis => crate::connections::Agents {
                 keys: self
                     .programs_keys
@@ -4050,7 +4074,7 @@ impl ConnectionForm {
         };
         let engine = match self.driver {
             Driver::Postgres | Driver::MySql | Driver::Sqlite => true,
-            Driver::BigQuery | Driver::Files | Driver::Redis => false,
+            Driver::BigQuery | Driver::Files | Driver::Redis | Driver::ClickHouse => false,
         };
         read && engine
     }
@@ -4086,7 +4110,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => self.agents_tables.tables(),
+                | Driver::Redis
+                | Driver::ClickHouse => self.agents_tables.tables(),
             },
             masked: match self.driver {
                 Driver::Files => Vec::new(),
@@ -4094,7 +4119,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis => self.agents_masked.clone(),
+                | Driver::Redis
+                | Driver::ClickHouse => self.agents_masked.clone(),
             },
             // As the person set them, where the editor shows them; none
             // where it does not (see [`ConnectionForm::proposals_shown`]).
@@ -4115,7 +4141,8 @@ impl ConnectionForm {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files => None,
+                | Driver::Files
+                | Driver::ClickHouse => None,
             },
         })
     }
@@ -5968,6 +5995,9 @@ pub fn is_system_schema(driver: Driver, name: &str) -> bool {
         // is views inside it, never a dataset of its own. Redis has no
         // schemas.
         Driver::BigQuery | Driver::Redis => false,
+        Driver::ClickHouse => {
+            matches!(name, "system" | "information_schema" | "INFORMATION_SCHEMA")
+        }
         // A `.duckdb` file's schema is the person's.
         Driver::Files => false,
     }
@@ -9023,8 +9053,10 @@ impl Workspace {
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
         match self.driver {
             tabletist_db::Driver::Files => return Err(NoWrites::Files),
-            // No SQL editor opens on Redis.
-            tabletist_db::Driver::Redis => return Err(NoWrites::ReadOnlyConnection),
+            // No SQL editor opens on Redis, and ClickHouse is only read.
+            tabletist_db::Driver::Redis | tabletist_db::Driver::ClickHouse => {
+                return Err(NoWrites::ReadOnlyConnection);
+            }
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
@@ -9062,7 +9094,8 @@ impl Workspace {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => {
+            | Driver::Files
+            | Driver::ClickHouse => {
                 self.tree.schemas.value.is_some() || self.tree.schemas.error.is_some()
             }
         }
@@ -9197,7 +9230,7 @@ impl Workspace {
     pub fn label_lines(&self, table: &ObjectRef, keys: &[&str]) -> Vec<crate::labels::Line> {
         let known = self.columns.get(table);
         let columns = known.and_then(|kept| kept.value.as_deref());
-        match self.driver.dialect() {
+        match self.driver.sql_dialect() {
             Some(dialect) => crate::labels::lines(dialect, columns, keys),
             // No tables to label (Redis).
             None => Vec::new(),
@@ -9498,8 +9531,8 @@ impl Workspace {
             Driver::MySql => self.spec.database.as_str(),
             Driver::Sqlite | Driver::Files => "main",
             // BigQuery names resolve dataset-less in no dataset; Redis
-            // has no SQL.
-            Driver::BigQuery | Driver::Redis => return None,
+            // has no SQL, and ClickHouse runs none yet.
+            Driver::BigQuery | Driver::Redis | Driver::ClickHouse => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);
@@ -11329,6 +11362,30 @@ mod tests {
         assert!(object_tab(1, "users", false).is_preview());
         assert!(!object_tab(1, "users", true).is_preview());
         assert!(!sql_tab(2).is_preview());
+    }
+
+    #[test]
+    fn a_clickhouse_form_reads_only_and_neither_connects_nor_saves() {
+        let mut form = ConnectionForm {
+            name: "Events".into(),
+            host: "ch.example.com".into(),
+            port: "8443".into(),
+            user: "reader".into(),
+            ..ConnectionForm::default()
+        };
+        form.retype(Driver::ClickHouse);
+        form.read_only = Some(false);
+        assert!(form.read_only());
+        assert_eq!(form.saved_read_only(), Some(true));
+        form.agents.access = crate::connections::AgentAccess::Read;
+        form.follow_agents_default();
+        assert_eq!(
+            form.agents.access,
+            crate::connections::AgentAccess::Off,
+            "a new one starts Off"
+        );
+        assert!(!form.proposals_shown());
+        assert!(form.to_spec().is_err() && form.to_saved().is_err());
     }
 
     #[test]

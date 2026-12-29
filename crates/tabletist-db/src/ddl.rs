@@ -87,10 +87,14 @@ impl Ddl {
         match self.driver {
             Driver::Postgres => Source::Catalog,
             // DuckDB keeps a view's statement as it was made. Never made for
-            // Redis, which has no DDL.
-            Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => {
-                Source::Stored
-            }
+            // Redis, which has no DDL, nor for ClickHouse, whose is not read
+            // yet.
+            Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis
+            | Driver::ClickHouse => Source::Stored,
         }
     }
 
@@ -123,7 +127,11 @@ impl Ddl {
         }
         let sections = match self.driver {
             Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => false,
+            Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files
+            | Driver::ClickHouse => false,
         };
         let mut written = false;
         for part in &self.parts {

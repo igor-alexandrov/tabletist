@@ -312,7 +312,8 @@ pub fn reach_attachments_within(
             | Driver::Postgres
             | Driver::MySql
             | Driver::BigQuery
-            | Driver::Redis => (Vec::new(), files.limits),
+            | Driver::Redis
+            | Driver::ClickHouse => (Vec::new(), files.limits),
         })
         .collect();
     for (files, (attach, limits)) in connections.iter_mut().zip(reached) {
@@ -1133,7 +1134,7 @@ fn proposes(agentable: &Agentable) -> bool {
         && agentable.takes_proposals
         && match agentable.spec.driver {
             Driver::Sqlite | Driver::Postgres | Driver::MySql => agentable.writable,
-            Driver::BigQuery | Driver::Redis | Driver::Files => false,
+            Driver::BigQuery | Driver::Redis | Driver::Files | Driver::ClickHouse => false,
         }
 }
 
@@ -1784,14 +1785,15 @@ impl AppGateway {
     }
 }
 
-/// What an agent knows of `agentable`. A connection with no SQL (Redis)
-/// is never an agent's: this version gives agents none of its keys.
+/// What an agent knows of `agentable`. A connection that runs no SQL is
+/// never an agent's: this version gives agents no keys of Redis, and
+/// nothing of ClickHouse.
 fn listed_of(agentable: &Agentable) -> Option<Listed> {
     Some(Listed {
         id: agentable.id.0.clone(),
         name: agentable.name.clone(),
         environment: agentable.environment.clone(),
-        dialect: agentable.spec.driver.dialect()?,
+        dialect: agentable.spec.driver.sql_dialect()?,
         limits: agentable.limits,
         sources: agentable.sources.clone(),
         target: agentable.target.clone(),
@@ -2323,6 +2325,9 @@ async fn open_quietly(
                 .await
                 .map_err(|error| other(&error));
         }
+        // Never an agent's: `agentable` leaves it out. Refused here too,
+        // before its password is read.
+        Driver::ClickHouse => return Err(other(&"programs do not get ClickHouse connections")),
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
     }
@@ -2698,6 +2703,78 @@ mod tests {
             .map(|agentable| agentable.name)
             .collect();
         assert_eq!(named, ["Bookshop · dev"]);
+    }
+
+    /// Its dialect has a name, and that alone serves nothing: not for SQL,
+    /// not for published queries, not for proposals, not attached.
+    #[test]
+    fn a_clickhouse_connection_is_never_a_programs_whatever_its_access() {
+        let spec = ConnectSpec {
+            driver: tabletist_db::Driver::ClickHouse,
+            port: 8123,
+            ..ConnectSpec::default()
+        };
+        for access in [AgentAccess::Read, AgentAccess::Published, AgentAccess::Off] {
+            let mut events = saved("events", "Events", Environment::Dev, spec.clone());
+            events.agents.access = access;
+            let mut lake = ConnectSpec::files(tabletist_db::files::Source::Folder(
+                "/data/bookshop-exports".into(),
+            ));
+            lake.attach = vec![Attach {
+                connection: "events".into(),
+                name: "events".into(),
+            }];
+            let all = [events, saved("lake", "Lake", Environment::Local, lake)];
+            let mut served = agentable(&all);
+            reach_attachments(&mut served, &all);
+            let ids: Vec<&str> = served.iter().map(|each| each.id.0.as_str()).collect();
+            assert_eq!(ids, ["lake"], "{access:?}");
+            assert!(served[0].attach.is_empty(), "{access:?}");
+            let offered = offering(&all);
+            assert!(
+                offered.iter().all(|each| each.id.0 != "events"),
+                "{access:?}"
+            );
+        }
+        // Handed one all the same, each step refuses it on its own.
+        let mut forced = agentable(&[saved(
+            "forced",
+            "Forced",
+            Environment::Dev,
+            ConnectSpec::sqlite("/tmp/bookshop.db"),
+        )])
+        .remove(0);
+        forced.spec = spec;
+        assert!(listed_of(&forced).is_none());
+        assert!(!proposes(&forced));
+    }
+
+    #[tokio::test]
+    async fn a_clickhouse_connection_is_not_opened_for_a_program() {
+        let mut forced = agentable(&[saved(
+            "forced",
+            "Forced",
+            Environment::Dev,
+            ConnectSpec::sqlite("/tmp/bookshop.db"),
+        )])
+        .remove(0);
+        forced.spec.driver = tabletist_db::Driver::ClickHouse;
+        // Its password would be asked for, and is never got to.
+        forced.password = PasswordMode::Ask;
+        let opened = open_quietly(
+            &Keyring::memory(),
+            &forced,
+            &HostKeys::default(),
+            Access::ReadOnly,
+        )
+        .await;
+        match opened {
+            Err(OpenFailure::Other(why)) => {
+                assert_eq!(why, "programs do not get ClickHouse connections");
+            }
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => panic!("it opened"),
+        }
     }
 
     #[test]

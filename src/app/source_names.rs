@@ -71,7 +71,8 @@ impl App {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Redis => {
+            | Driver::Redis
+            | Driver::ClickHouse => {
                 return;
             }
         }

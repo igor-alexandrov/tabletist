@@ -362,8 +362,11 @@ pub fn database_key(driver: Driver, database: &str) -> String {
     match driver {
         // A project too: a tab's tables are of one.
         Driver::Postgres | Driver::BigQuery => database.to_owned(),
-        // Redis has no tables to label.
-        Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis => String::new(),
+        // Redis has no tables to label, and a ClickHouse table's schema is
+        // its database.
+        Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis | Driver::ClickHouse => {
+            String::new()
+        }
     }
 }
 

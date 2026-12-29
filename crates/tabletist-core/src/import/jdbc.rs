@@ -47,7 +47,12 @@ pub(super) fn engine(url: &str) -> Result<(Driver, &str), Why> {
 pub(super) fn server(driver: Driver, rest: &str) -> Result<Jdbc, Why> {
     match driver {
         Driver::Postgres => return postgres(rest),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => {}
+        Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files
+        | Driver::ClickHouse => {}
     }
     let Some(after) = rest.strip_prefix("//") else {
         // `jdbc:mysql:loadbalance://…`, `jdbc:mysql:replication://…`.

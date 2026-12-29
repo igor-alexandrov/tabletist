@@ -1304,7 +1304,8 @@ fn reviewed(card: Card, held: &Held) -> Review {
             tabletist_db::Dialect::MySql
             | tabletist_db::Dialect::Sqlite
             | tabletist_db::Dialect::BigQuery
-            | tabletist_db::Dialect::DuckDb => review::Placeholders::Positional,
+            | tabletist_db::Dialect::DuckDb
+            | tabletist_db::Dialect::ClickHouse => review::Placeholders::Positional,
         },
         statements: ordered,
     }

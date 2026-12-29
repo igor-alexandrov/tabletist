@@ -279,6 +279,8 @@ pub(super) fn body(
                             file_field(ui, form, skin, actions);
                         });
                     }
+                    // Not a type the dialog offers yet: no fields.
+                    Driver::ClickHouse => {}
                     Driver::BigQuery => {
                         fieldset(ui, &skin.say(msgid("BigQuery")), skin, |ui| {
                             bigquery(ui, form, skin);
@@ -327,6 +329,8 @@ pub(super) fn body(
                     ui.add_space(18.0);
                     match form.driver {
                         Driver::Redis => super::redis_programs::show(ui, form, skin),
+                        // Programs get nothing of it, so there is nothing to set.
+                        Driver::ClickHouse => {}
                         Driver::Sqlite
                         | Driver::Postgres
                         | Driver::MySql
@@ -844,7 +848,12 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
             ui.add_space(8.0);
             super::redis::acl_note(ui, skin);
         }
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {}
+        Driver::Sqlite
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::BigQuery
+        | Driver::Files
+        | Driver::ClickHouse => {}
     }
 }
 
