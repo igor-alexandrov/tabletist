@@ -66,6 +66,8 @@ pub mod cell_editor;
 mod changed_settings_tests;
 mod clickhouse;
 #[cfg(test)]
+mod clickhouse_live_tests;
+#[cfg(test)]
 mod clickhouse_tests;
 #[cfg(test)]
 mod closed_tab_tests;

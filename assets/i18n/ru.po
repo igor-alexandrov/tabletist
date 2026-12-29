@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 08:13-0500\n"
+"POT-Creation-Date: 2026-12-29 08:14-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2996,6 +2996,14 @@ msgstr "Запуск"
 #: src/ui/settings/terminal.rs
 msgid "Text"
 msgstr "Текст"
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"The server or the way to it changed. Enter the password command again to use "
+"it there."
+msgstr ""
+"Сервер или путь к нему изменились. Введите команду пароля ещё раз, чтобы "
+"использовать её там."
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
 #, rust-format

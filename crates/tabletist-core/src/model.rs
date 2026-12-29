@@ -2609,6 +2609,10 @@ pub struct ConnectionForm {
     /// The command that prints the password, as one line
     /// (`password_command::split` reads it), for `PasswordMode::Command`.
     pub password_command: String,
+    /// The command's words as saved, when editing a connection that has
+    /// one: the saved server's, until it is given again (see
+    /// `drop_stale_command`).
+    pub saved_command: Vec<String>,
     /// Editing a connection whose password is in the keyring, until the
     /// person deletes it from the Password field (`forget_password`).
     pub has_saved_password: bool,
@@ -2959,6 +2963,7 @@ impl Default for ConnectionForm {
             ca_file: String::new(),
             password_mode: PasswordMode::None,
             password_command: String::new(),
+            saved_command: Vec::new(),
             has_saved_password: false,
             saved_spec: None,
             url: String::new(),
@@ -3504,6 +3509,7 @@ impl ConnectionForm {
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             password_command: crate::password_command::join(&saved.password_command),
+            saved_command: saved.password_command.clone(),
             has_saved_password: saved.password == PasswordMode::Keyring,
             saved_spec: Some(spec.clone()),
             ssh: spec.ssh.is_some(),
@@ -4013,11 +4019,38 @@ impl ConnectionForm {
     pub fn command_words(&self) -> Result<Vec<String>, crate::i18n::Msgid> {
         let words = crate::password_command::split(&self.password_command)
             .map_err(|_| crate::i18n::msgid("A quote in the password command is not closed."))?;
+        if self.command_is_stale(&words) {
+            return Err(crate::i18n::msgid(
+                "The server or the way to it changed. Enter the password command again to use it \
+                 there.",
+            ));
+        }
         match words.first() {
             Some(program) if !program.trim().is_empty() => Ok(words),
             _ => Err(crate::i18n::msgid(
                 "Give the command that prints the password.",
             )),
+        }
+    }
+
+    /// Whether `words` are the saved command, unchanged, while the fields
+    /// name another server or another way to it: what it prints is for the
+    /// saved one. A command typed here is the person's for what they typed.
+    fn command_is_stale(&self, words: &[String]) -> bool {
+        password_is_of_its_way(self.driver)
+            && !self.saved_command.is_empty()
+            && self.saved_command == words
+            && !self.same_server()
+    }
+
+    /// Empties the command's field where `command_words` refuses it as the
+    /// saved server's: entered again, the same command is the new one's.
+    pub fn drop_stale_command(&mut self) {
+        let stale = crate::password_command::split(&self.password_command)
+            .is_ok_and(|words| self.command_is_stale(&words));
+        if stale {
+            self.password_command.clear();
+            self.saved_command.clear();
         }
     }
 
@@ -11755,6 +11788,70 @@ mod tests {
         let mut form = command();
         take(&mut form, "https://reader:new@ch.example.com:8443/bookshop");
         assert!(form.password == "new" && !form.runs_command());
+    }
+
+    /// The saved command is for the server and the way it was saved with:
+    /// neither a Test nor a save takes it to another before it is entered
+    /// again.
+    #[test]
+    fn a_saved_clickhouse_command_goes_to_no_other_target_unasked() {
+        type Change = fn(&mut ConnectionForm);
+        let mut form = clickhouse_form();
+        form.take_clickhouse(
+            tabletist_db::ParsedUrl::import("https://reader@ch.example.com/bookshop").unwrap(),
+        );
+        form.password_command = "pass show ch".into();
+        form.set_runs_command(true);
+        // New: whatever is typed after the command, it is the person's.
+        form.host = "ch2.example.com".into();
+        let saved = form.to_saved().unwrap();
+        let changes: [Change; 9] = [
+            |form| form.host = "other.example.com".into(),
+            |form| form.port = "9443".into(),
+            |form| form.user = "admin".into(),
+            |form| form.tls = TlsMode::Disable,
+            |form| form.tls = TlsMode::Prefer,
+            |form| form.tls = TlsMode::Require,
+            |form| form.set_tls(TlsMode::Disable),
+            |form| form.ca_file = "/etc/ca.pem".into(),
+            |form| {
+                form.ssh = true;
+                form.ssh_host = "bastion.example.com".into();
+                form.ssh_user = "deploy".into();
+            },
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut form = ConnectionForm::from_saved(&saved);
+            change(&mut form);
+            // Spaces make no other command of it.
+            form.password_command.push(' ');
+            let why = form.command_words().unwrap_err();
+            assert!(why.english().contains("Enter the password command again"));
+            assert!(form.to_saved().is_err(), "{n}");
+            form.drop_stale_command();
+            assert!(form.password_command.is_empty(), "{n}");
+            assert!(form.to_saved().is_err(), "{n}");
+            form.password_command = "pass show ch".into();
+            let again = form.to_saved().unwrap();
+            assert_eq!(again.password_command, ["pass", "show", "ch"], "{n}");
+            // Another command is one for the new target already.
+            let mut form = ConnectionForm::from_saved(&saved);
+            change(&mut form);
+            form.password_command = "pass show other".into();
+            form.drop_stale_command();
+            assert!(form.to_saved().is_ok(), "{n}");
+        }
+        // Its name, its database, or a change taken back leave it.
+        let mut form = ConnectionForm::from_saved(&saved);
+        form.name = "Events".into();
+        form.database = "archive".into();
+        form.host = "other.example.com".into();
+        form.host = "ch2.example.com".into();
+        form.drop_stale_command();
+        assert_eq!(
+            form.to_saved().unwrap().password_command,
+            ["pass", "show", "ch"]
+        );
     }
 
     #[test]

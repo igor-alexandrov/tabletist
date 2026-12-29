@@ -4279,6 +4279,7 @@ impl App {
                         Ok(words) => Some(words),
                         Err(why) => {
                             form.test = TestState::Failed(why.say(locale).into_owned());
+                            form.drop_stale_command();
                             return;
                         }
                     },
@@ -7795,6 +7796,7 @@ impl App {
             && let Err(why) = form.command_words()
         {
             form.message = Some(why.say(locale).into_owned());
+            form.drop_stale_command();
             return;
         }
         let mut saved = match form.to_saved() {

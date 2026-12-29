@@ -345,6 +345,50 @@ fn a_password_saved_for_tls_is_not_sent_without_it() {
     assert!(matches!(harness.app.dialog, Some(Dialog::Password(_))));
 }
 
+/// The saved command is not run for another server: Test, Save and Save &
+/// Connect each refuse it, and it runs there once entered again.
+#[test]
+fn a_command_saved_for_one_server_is_not_run_for_another() {
+    let changes: [fn(&mut crate::model::ConnectionForm); 2] = [
+        |form| form.host = "other.example.com".into(),
+        |form| form.set_tls(TlsMode::Disable),
+    ];
+    let asks: [fn() -> Action; 3] = [
+        || Action::TestConnection,
+        || Action::SaveConnection { connect: false },
+        || Action::SaveConnection { connect: true },
+    ];
+    for change in changes {
+        for ask in asks {
+            let mut harness = Harness::new();
+            let mut saved = events();
+            saved.password = PasswordMode::Command;
+            saved.password_command = vec!["pass".into(), "PRIVATE".into()];
+            let id = saved.id.clone();
+            harness.app.connections.upsert(saved.clone());
+            harness.app.apply(Action::EditConnection(id.clone()));
+            change(form(&mut harness));
+            let sent = harness.app.backend.sent.len();
+            harness.app.apply(ask());
+            assert_eq!(harness.app.backend.sent.len(), sent, "{:?}", ask());
+            assert_eq!(harness.app.connections.get(&id), Some(&saved));
+            assert!(form(&mut harness).password_command.is_empty());
+            assert!(has(&mut harness, "Enter the password command again"));
+            assert!(!has(&mut harness, "PRIVATE"));
+            // Nor is it by asking once more.
+            harness.app.apply(ask());
+            assert_eq!(harness.app.backend.sent.len(), sent, "{:?}", ask());
+            form(&mut harness).password_command = "pass PRIVATE".into();
+            harness.app.apply(Action::TestConnection);
+            assert!(matches!(
+                harness.app.backend.sent.last(),
+                Some(Command::Test { password_command: Some(words), .. })
+                    if words == &saved.password_command
+            ));
+        }
+    }
+}
+
 /// What programs could do on a connection goes with its old type, and
 /// nothing of it is kept, approved or asked.
 #[test]
