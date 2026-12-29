@@ -238,7 +238,10 @@ mod native {
         }
     }
 
-    /// `false` where the task is no longer as it was `seen`.
+    /// `false` where the task is no longer as it was `seen`. Task Scheduler
+    /// has no change that depends on what the task is, so one that another
+    /// program makes between this look and the change is lost with it. Two
+    /// of Tabletist's never cross: the caller holds the entry's lock.
     fn changed(
         service: &ITaskService,
         folder: &ITaskFolder,
@@ -319,6 +322,10 @@ mod native {
     }
 
     fn lasting(exe: &Path, user: Option<Sid>) -> Result<PathBuf, Unsuitable> {
+        // `held_by` refuses it too, and could not say why.
+        if trust::through_link(exe) {
+            return Err(Unsuitable::Path);
+        }
         program_for(
             System::Windows,
             exe,

@@ -318,29 +318,54 @@ impl Trust {
 
 /// Whether nobody but `user` and those who administer the computer may
 /// change the program at `path`, or put another in its place: for one the
-/// desktop has Windows start as that user. No link on the way but one that
-/// leads to a drive of this computer, where the same holds.
+/// desktop has Windows start as that user. A path through a link or a
+/// junction is refused, whoever holds it: it can lead over others, which
+/// neither the path nor where it ends tells of.
 pub fn held_by(user: Sid, path: &Path) -> bool {
+    held_below(Path::new(""), user, path)
+}
+
+/// The same of what is in `base` alone, for tests: who may write the folders
+/// above one of theirs is not theirs to say.
+pub(in crate::standalone) fn held_below(base: &Path, user: Sid, path: &Path) -> bool {
     let trusted: Vec<Sid> = TRUSTED.into_iter().chain([user]).collect();
     let held = |path: &Path| {
-        path.ancestors().enumerate().all(|(above, at)| {
-            // The file, and its folder, out of which it loads others.
-            let role = match above {
-                0 | 1 => Role::Held,
-                _ => Role::Ancestor,
-            };
-            open_itself(at, LOOKING, share::READ | share::WRITE | share::DELETE)
-                .ok()
-                .and_then(|open| described(&open).ok())
-                .is_some_and(|of| problem(&of, role, &trusted).is_none())
-        })
+        let there = path.ancestors().take_while(|at| at.starts_with(base));
+        path.starts_with(base)
+            && there.enumerate().all(|(above, at)| {
+                // The file, and its folder, out of which it loads others.
+                let role = match above {
+                    0 | 1 => Role::Held,
+                    _ => Role::Ancestor,
+                };
+                open_itself(at, LOOKING, share::READ | share::WRITE | share::DELETE)
+                    .ok()
+                    .filter(|open| !is_link(open))
+                    .and_then(|open| described(&open).ok())
+                    .is_some_and(|of| problem(&of, role, &trusted).is_none())
+            })
     };
+    // Another place without a link on the way: a `subst` drive's.
     let Ok(real) = std::fs::canonicalize(path) else {
         return false;
     };
     let real = real.to_str().and_then(|real| real.strip_prefix(r"\\?\"));
     let real = real.filter(|real| crate::standalone::acl::windows::plain(real));
     real.is_some_and(|real| held(path) && held(Path::new(real)))
+}
+
+/// Whether `path` or a folder above it is a link, a junction or a mounted
+/// volume. What cannot be opened is none.
+pub fn through_link(path: &Path) -> bool {
+    path.ancestors().any(|at| {
+        open_itself(at, LOOKING, share::READ | share::WRITE | share::DELETE)
+            .is_ok_and(|open| is_link(&open))
+    })
+}
+
+/// Whether what is open is a reparse point. One that does not say is.
+fn is_link(open: &File) -> bool {
+    information(open).map_or(true, |is| is.file_attributes() & IS_REPARSE_POINT != 0)
 }
 
 /// Opens `real` itself, whatever it is, for `access`, letting others open

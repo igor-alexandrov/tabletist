@@ -13,7 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::gateway::{StandaloneGateway, same_snapshot, snapshot};
 use super::sid::{SYSTEM, Sid};
-use super::trust::{Kind, Trust, Untrusted, normal, reference};
+use super::trust::windows::held_below;
+use super::trust::{Kind, Trust, Untrusted, normal, reference, through_link};
 use super::user::{self, User};
 use super::{audit, code, doctor, place};
 
@@ -300,6 +301,39 @@ fn a_password_file_is_the_profiles_users_to_read_and_nobody_elses() {
         named.look(Path::new(at), Kind::Secret),
         Err(Untrusted::Empty(at.into()))
     );
+}
+
+/// The program of the desktop's user. Neither the path nor where it ends
+/// names the folder `shared`, whose link leads the one to the other.
+#[test]
+fn a_program_behind_a_junction_is_held_by_nobody() {
+    let tree = Tree::new();
+    let program = tree.put("C:\\safe\\tabletist.exe", "x");
+    let relay = tree.real("C:\\shared\\relay");
+    let apps = tree.real("C:\\apps\\tabletist");
+    for link in [&relay, &apps] {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    }
+    junction(&relay, program.parent().unwrap());
+    junction(&apps, &relay);
+    let held = |path: &Path| held_below(&tree.base, me().sid, path);
+    assert!(held(&program) && !through_link(&program));
+    // Whether others may change the folder in between or not.
+    for shared in [false, true] {
+        if shared {
+            grant(relay.parent().unwrap(), EVERYONE, "(OI)(CI)M");
+        }
+        for link in [&relay, &apps] {
+            let path = link.join("tabletist.exe");
+            assert_eq!(std::fs::read(&path).unwrap(), b"x");
+            assert!(!held(&path) && through_link(&path), "{path:?}");
+        }
+    }
+    assert!(held(&program));
+    grant(program.parent().unwrap(), EVERYONE, "WD");
+    assert!(!held(&program));
+    // What is not there is no link.
+    assert!(!through_link(&program.with_file_name("none.exe")));
 }
 
 #[test]

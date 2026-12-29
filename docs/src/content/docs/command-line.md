@@ -1084,7 +1084,7 @@ beside its `error`:
 | --- | --- | --- |
 | `startup_foreign` | 5 | Something that Tabletist did not write, or that was edited, has the entry's name. It is left alone. Remove it yourself if you do not need it |
 | `startup_blocked` | 5 | Your system or another tool keeps it from starting. Tabletist does not lift that. On macOS, look at **System Settings › General › Login Items & Extensions** |
-| `program_unsuitable` | 5 | This copy is not in a place to start from at login: a mounted disk image, a temporary folder, a build in a source tree, or a folder others may write to. Install it first |
+| `program_unsuitable` | 5 | This copy is not in a place to start from at login: a mounted disk image, a temporary folder, a build in a source tree, a folder others may write to, or on Windows one reached through a link or a junction. Install it first |
 | `environment_differs` | 5 | `HOME` or an XDG folder is set differently here than at login, so the service would read other settings |
 | `startup_unavailable` | 3 | The system did not answer, or another Tabletist is changing the entry. On Windows, also said in a terminal with an administrator's rights: use an ordinary one |
 | `startup_incomplete` | 1 | Not every step was done. `startup` says how it is now. The same command can be run again |

@@ -21,7 +21,7 @@ pub enum Unsuitable {
     /// has a control character, `.`, `..` or an empty part, is no `.exe` on Windows, or has a
     /// quote or a backslash on Linux, which systemd starts no program with,
     /// or on Windows a `%` or `$(`, which Task Scheduler reads as a
-    /// variable.
+    /// variable, or a link or junction on the way.
     Path,
     /// There is no such file any more.
     Gone,
