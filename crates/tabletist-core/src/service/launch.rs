@@ -198,6 +198,8 @@ pub(super) async fn start(dir: &Path) -> std::io::Result<Started> {
 async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Result<Started> {
     let begun = Instant::now();
     let deadline = begun + time;
+    // Another had the place when a service was started here.
+    let mut owned = false;
     loop {
         match find(dir).await? {
             Found::Background(status) => match status.state {
@@ -210,6 +212,13 @@ async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Re
             other @ (Found::Incompatible { .. } | Found::Embedded { .. } | Found::Inaccessible) => {
                 return Ok(Started::Conflict(other));
             }
+            Found::Stopped if replaces && owned => {
+                return Ok(Started::NotReady {
+                    code: super::commands::OWNED.into(),
+                    message: String::new(),
+                    readiness: None,
+                });
+            }
             Found::Stopped => {
                 let mut child = spawn(dir)?;
                 let said = tokio::time::timeout_at(deadline, child.said()).await;
@@ -221,7 +230,9 @@ async fn start_within(dir: &Path, time: Duration, replaces: bool) -> std::io::Re
                 }
                 match said {
                     // Another start was first: it is found the next time.
-                    Ok(Some(Said::NotReady { code, .. })) if code == super::commands::OWNED => {}
+                    Ok(Some(Said::NotReady { code, .. })) if code == super::commands::OWNED => {
+                        owned = true;
+                    }
                     Ok(Some(Said::NotReady {
                         code,
                         message,
@@ -389,24 +400,49 @@ pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restart
         Ok(stopped) => stopped,
         Err(why) => return Ok(why),
     };
-    let deadline = Instant::now() + TIME;
+    if let Some(owner) = after(&run, TIME, || find(dir)).await? {
+        return Ok(owner.map_or(Restarted::StillEnding, |owner| came(owner, left)));
+    }
+    Ok(came(start_within(dir, TIME, true).await?, left))
+}
+
+/// Waits until `look` finds nobody where `run` was. Else whoever has the
+/// place, as a start that finds them says it, from the one look that found
+/// them: by the next they may be gone, and none is started after them.
+/// `Some(None)`: `run` still has it after `time`.
+async fn after<F: Future<Output = std::io::Result<Found>>>(
+    run: &str,
+    time: Duration,
+    mut look: impl FnMut() -> F,
+) -> std::io::Result<Option<Option<Started>>> {
+    let deadline = Instant::now() + time;
     loop {
-        match find(dir).await? {
+        match look().await? {
             Found::Background(status) if status.instance == run => {}
             // It lets its endpoint go a moment before the lock.
             Found::Inaccessible => {}
             // Whether it serves or stops is for who started it, or stops it.
-            Found::Background(_) => return Ok(Restarted::Replaced),
-            Found::Embedded { .. } | Found::Incompatible { .. } | Found::Stopped => break,
+            Found::Background(status) => return Ok(Some(Some(Started::AlreadyRunning(status)))),
+            other @ (Found::Embedded { .. } | Found::Incompatible { .. }) => {
+                return Ok(Some(Some(Started::Conflict(other))));
+            }
+            Found::Stopped => return Ok(None),
         }
         if Instant::now() >= deadline {
-            return Ok(Restarted::StillEnding);
+            return Ok(Some(None));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    Ok(match start_within(dir, TIME, true).await? {
+}
+
+/// What a restart came to whose old service stopped, and `left` that, by how
+/// the start after it went.
+fn came(started: Started, left: Left) -> Restarted {
+    match started {
         Started::Anew(status) => Restarted::Anew { status, left },
         Started::AlreadyRunning(_) => Restarted::Replaced,
+        // Another had the place before the new one, and is gone again.
+        Started::NotReady { code, .. } if code == super::commands::OWNED => Restarted::Replaced,
         Started::NotReady {
             code,
             message,
@@ -424,7 +460,7 @@ pub async fn restart(dir: &Path, meant: Option<&str>) -> std::io::Result<Restart
             },
             Ok((_, status)) => Restarted::Anew { status, left },
         },
-    })
+    }
 }
 
 /// Has the service in `dir` stop where it is idle: the run that said it does,

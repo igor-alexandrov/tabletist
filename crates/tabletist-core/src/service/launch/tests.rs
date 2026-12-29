@@ -298,6 +298,72 @@ async fn a_restart_leaves_whoever_took_the_place_alone() {
     assert_eq!(started, Started::TimedOut);
 }
 
+/// A window, or a service of another version, that takes the place and is
+/// gone by the next look: the first says who it was, as it does of one that
+/// stays, and no look comes after it that could find the place free. The
+/// waiting starts nothing itself.
+#[tokio::test]
+async fn a_restart_tells_of_an_owner_that_does_not_stay() {
+    let left = Left {
+        sessions: 1,
+        desktops: 2,
+    };
+    let version = "2020.1.1".to_owned();
+    let embedded = Found::Embedded {
+        version: Some(version.clone()),
+    };
+    let incompatible = Found::Incompatible {
+        version,
+        protocol: control::PROTOCOL + 1,
+    };
+    for (found, is) in [
+        (embedded, "desktop_serving"),
+        (incompatible, "incompatible"),
+    ] {
+        let one = Found::Background(Box::new(status("one")));
+        let mut looks = vec![one, Found::Inaccessible, found.clone(), Found::Stopped].into_iter();
+        let owner = after("one", TIME, || {
+            std::future::ready(Ok(looks.next().unwrap()))
+        });
+        let owner = owner.await.unwrap();
+        assert_eq!(looks.as_slice(), [Found::Stopped], "{is}");
+        // Its version and protocol are kept.
+        assert_eq!(owner, Some(Some(Started::Conflict(found.clone()))));
+        let why = crate::service::commands::began(Started::Conflict(found)).unwrap_err();
+        assert_eq!(why.code, is);
+        let restarted = came(owner.flatten().unwrap(), left);
+        let told = Restarted::NotStarted {
+            code: why.code,
+            message: why.message,
+            readiness: None,
+        };
+        assert_eq!(restarted, told);
+    }
+}
+
+#[tokio::test]
+async fn a_restart_starts_only_where_nobody_is_left() {
+    let one = || Found::Background(Box::new(status("one")));
+    let mut looks = vec![one(), Found::Inaccessible, Found::Stopped].into_iter();
+    let free = after("one", TIME, || {
+        std::future::ready(Ok(looks.next().unwrap()))
+    });
+    assert_eq!(free.await.unwrap(), None);
+    let stays = after("one", Duration::ZERO, || std::future::ready(Ok(one())));
+    assert_eq!(stays.await.unwrap(), Some(None));
+    // The new one was refused the place by another, which is gone since.
+    let owned = Started::NotReady {
+        code: crate::service::commands::OWNED.into(),
+        message: String::new(),
+        readiness: None,
+    };
+    let left = Left {
+        sessions: 0,
+        desktops: 0,
+    };
+    assert_eq!(came(owned, left), Restarted::Replaced);
+}
+
 /// Whatever happened to a run whose answer was lost, somebody else may have
 /// stopped it: nothing is asked again and none is started. Nor is it where
 /// the answer names another run.
