@@ -2,7 +2,7 @@ import icons from './icons.json';
 export { icons };
 // The latest release. Set it to NEXT when that is published: the pages then
 // drop what they say about waiting for it (src/lib/release.mjs).
-export const RELEASE: string = '0.11.2';
+export const RELEASE: string = '2026.12.2';
 // Calendar versions: year.month.release, by the UTC month of publication.
 // If the release slips into another month, change it here (2027.1.1).
 export const NEXT: string = '2026.12.2';
@@ -11,7 +11,7 @@ export const NEXT_MONTH = new Date(Date.UTC(+NEXT.split('.')[0], +NEXT.split('.'
 export const REPO = 'https://github.com/tabletist/tabletist';
 export const DL = `${REPO}/releases/download/v${RELEASE}`;
 // Read from the GitHub API on the date beside it.
-export const GITHUB = { stars: 363, forks: 25, releases: 18, on: 'December 29, 2026' };
+export const GITHUB = { stars: 364, forks: 25, releases: 19, on: 'December 30, 2026' };
 // The release and machine behind the figures on the home page and /benchmarks/.
 export const MEASURED = '0.11.1';
 export const product = [

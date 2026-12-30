@@ -31,7 +31,7 @@ const lead = (b: string) => { const p = b.trim().split('\n\n')[0]; return /^[#\-
 				<p><a href="/build-from-source/">Build it from source</a> to try these now.</p></div></article>}
 		{rel.map(({ e, Content }) => { const v = e.data.version, b = e.body ?? '', l = lead(b), pic = pics[v]; return (
 			<article class="rel" id={`v${v}`}><div class="when"><h2><a href={`#v${v}`}>{v}</a></h2><p class="fine"><time datetime={e.data.date.toISOString()}>{day(e.data.date)}</time></p><p><a class="more ext" href={`${REPO}/releases/tag/v${v}`}>{v === RELEASE ? 'Files and notes' : 'On GitHub'}</a></p></div>
-				<div class="prose">{pic && <Shot name={pic[0]} alt={pic[1]} />}{long(b) ? <Fragment>{l && <p>{l}</p>}<details><summary>All changes in {v}</summary><Content /></details></Fragment> : <Content />}</div></article>); })}
+				<div class="prose">{pic && <Shot name={pic[0]} alt={pic[1]} />}{long(b) && v !== RELEASE ? <Fragment>{l && <p>{l}</p>}<details><summary>All changes in {v}</summary><Content /></details></Fragment> : <Content />}</div></article>); })}
 	</div>
 	<Cta title="Get the next one as it ships." text="Watch releases on GitHub, or let Tabletist check for you." />
 </Site>
