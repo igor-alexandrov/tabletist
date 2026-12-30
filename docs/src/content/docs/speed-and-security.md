@@ -173,7 +173,7 @@ a secret itself.
 
 - Tabletist is open source under the MIT license, so anyone can read
   what it does with your connections. The code is on
-  [GitHub](https://github.com/igor-alexandrov/tabletist).
+  [GitHub](https://github.com/tabletist/tabletist).
 - Rust keeps memory safe. The code forbids `unsafe`, apart from three
   small crates that call macOS's AppKit, the menu bar and SQLite, each
   behind a safe interface.

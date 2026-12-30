@@ -13,7 +13,7 @@ export const GET: APIRoute = async () => {
 	const text = [
 		'# Tabletist',
 		`> ${LLMS_DESCRIPTION}`,
-		'Covers installation, speed and security, connections, browsing and editing data, the SQL editor, agents, keyboard shortcuts, and settings. Source is on [GitHub](https://github.com/igor-alexandrov/tabletist).',
+		'Covers installation, speed and security, connections, browsing and editing data, the SQL editor, agents, keyboard shortcuts, and settings. Source is on [GitHub](https://github.com/tabletist/tabletist).',
 		'## Full Documentation',
 		`- [Complete documentation](${SITE}/llms-full.txt): All canonical pages in one Markdown document.`,
 		'## Overview',

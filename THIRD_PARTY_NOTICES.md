@@ -2,7 +2,7 @@
 
 Tabletist itself is under the MIT License, see [LICENSE](LICENSE). It
 bundles these, each under its own licence. The paths are in the source code,
-<https://github.com/igor-alexandrov/tabletist>.
+<https://github.com/tabletist/tabletist>.
 
 - IBM Plex Sans and IBM Plex Mono (`assets/fonts/IBMPlex*.ttf`),
   SIL Open Font License 1.1, see

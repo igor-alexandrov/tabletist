@@ -4,9 +4,9 @@ description: Download Tabletist for macOS, Windows or Linux, with the install st
 ---
 
 The newest stable version is on the
-[latest release](https://github.com/igor-alexandrov/tabletist/releases/latest)
+[latest release](https://github.com/tabletist/tabletist/releases/latest)
 page. Every version, pre-releases included, is on the
-[releases page](https://github.com/igor-alexandrov/tabletist/releases).
+[releases page](https://github.com/tabletist/tabletist/releases).
 Each release lists its files with a `checksums.txt`, which you can use to
 check that a download was not damaged or changed, and `checksums.txt.sig`,
 its signature by the Tabletist release key.

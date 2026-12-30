@@ -128,4 +128,4 @@ database and cover which engines each client supports.
 
 Tabletist is free and open source under the MIT license. The code, the
 issues and the releases are on
-[GitHub](https://github.com/igor-alexandrov/tabletist).
+[GitHub](https://github.com/tabletist/tabletist).

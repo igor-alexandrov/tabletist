@@ -5,13 +5,13 @@ description: How Tabletist's interface is translated, and how to add or improve 
 
 Tabletist's interface is in English, Português (Brasil) and Русский. Each
 language is one plain text file, a gettext catalog, in
-[`assets/i18n`](https://github.com/igor-alexandrov/tabletist/tree/main/assets/i18n):
+[`assets/i18n`](https://github.com/tabletist/tabletist/tree/main/assets/i18n):
 `pt-BR.po` for Brazilian Portuguese, `ru.po` for Russian. The interface
 looks its strings up there, and one the catalog lacks shows in English, so
 a catalog can be finished a part at a time. If you find a word of the
 interface that stays English whatever the catalog says, it needs a change
 to the code, not to the catalog: tell us in an
-[issue](https://github.com/igor-alexandrov/tabletist/issues).
+[issue](https://github.com/tabletist/tabletist/issues).
 
 Only the app is translated. This website and its guide stay in English.
 
@@ -43,7 +43,7 @@ Then open a pull request with the file.
 
 ## Adding a language
 
-Open an [issue](https://github.com/igor-alexandrov/tabletist/issues) first:
+Open an [issue](https://github.com/tabletist/tabletist/issues) first:
 a new language also needs a few lines of code, which name it in the
 language menu and tie it to its catalog.
 Then start its catalog from the template:

@@ -124,7 +124,7 @@ arithmetic and parsing.
 
 ## Results, 2026-12-19
 
-We measured the [v0.11.1 release](https://github.com/igor-alexandrov/tabletist/releases/tag/v0.11.1)
+We measured the [v0.11.1 release](https://github.com/tabletist/tabletist/releases/tag/v0.11.1)
 alongside v0.5.0 on the same machine. The
 [raw reports](results/2026-12-19/) include the executable hashes and
 individual startup times. Files beginning with `baseline-` are v0.5.0.

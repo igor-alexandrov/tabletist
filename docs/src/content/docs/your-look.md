@@ -304,7 +304,7 @@ switch themes, while it runs. On another Linux desktop, light or dark is
 
 Tabletist maps an Omarchy theme onto its own palette with a template. The
 one it ships is
-[`contrib/omarchy/tabletist.json.tpl`](https://github.com/igor-alexandrov/tabletist/blob/main/contrib/omarchy/tabletist.json.tpl)
+[`contrib/omarchy/tabletist.json.tpl`](https://github.com/tabletist/tabletist/blob/main/contrib/omarchy/tabletist.json.tpl)
 in the source; a `tabletist.json.tpl` of your own in
 `~/.config/omarchy/themed` is used instead.
 
