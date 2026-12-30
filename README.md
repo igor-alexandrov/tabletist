@@ -1,16 +1,24 @@
-# Tabletist
+<p align="center">
+  <a href="https://tabletist.com/"><img src="assets/icon/tabletist-256.png" width="88" height="88" alt=""></a>
+</p>
 
-**A fast, open-source database client for Linux, macOS and Windows.**
-Built in Rust with egui.
+<h1 align="center">Tabletist</h1>
+
+<p align="center">
+  A fast, open-source database client for Linux, macOS and Windows.<br>
+  Built in Rust with egui. Released under the MIT license.
+</p>
+
+<p align="center">
+  <strong><a href="https://tabletist.com/download/">Download Tabletist</a></strong> ·
+  <a href="https://tabletist.com/getting-started/">Getting started</a> ·
+  <a href="#performance">Benchmarks</a> ·
+  <a href="https://github.com/tabletist/tabletist/releases">Releases</a> ·
+  <a href="https://github.com/tabletist/tabletist/discussions">Discussions</a>
+</p>
 
 Join a spreadsheet with a live PostgreSQL table, find the slowest step in a
 query, or edit a row and review the SQL before you save.
-
-[Download](https://tabletist.com/download/) ·
-[Getting started](https://tabletist.com/getting-started/) ·
-[Benchmarks](#performance) ·
-[Releases](https://github.com/igor-alexandrov/tabletist/releases) ·
-[MIT license](LICENSE)
 
 ![Tabletist on macOS. Filter books, edit a price, preview the UPDATE, then compare your edit with a change someone else saved.](assets/screenshots/macos-core-loop.webp)
 
@@ -122,7 +130,7 @@ cargo build --release --locked
 ```
 
 See [AGENTS.md](AGENTS.md) for the architecture, test suites and release
-process. To report a bug or suggest a feature, [open an issue](https://github.com/igor-alexandrov/tabletist/issues).
+process. To report a bug or suggest a feature, [open an issue](https://github.com/tabletist/tabletist/issues).
 
 ## License
 

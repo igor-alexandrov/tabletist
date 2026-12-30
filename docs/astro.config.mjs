@@ -14,14 +14,14 @@ export default defineConfig({
 		starlight({
 			title: 'Tabletist',
 			description:
-				'A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for your CSV, Parquet and JSON files.',
+				'A fast, open-source database client for Linux, macOS and Windows. Query databases and files together, explore query plans and review SQL before saving edits.',
 			logo: { src: '../assets/icon/tabletist.svg', alt: 'Tabletist' },
 			favicon: '/assets/images/tabletist.svg',
 			social: [
-				{ icon: 'github', label: 'GitHub', href: 'https://github.com/igor-alexandrov/tabletist' },
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/tabletist/tabletist' },
 			],
 			editLink: {
-				baseUrl: 'https://github.com/igor-alexandrov/tabletist/edit/main/docs/',
+				baseUrl: 'https://github.com/tabletist/tabletist/edit/main/docs/',
 			},
 			customCss: ['./src/styles/tabletist.css'],
 			components: {

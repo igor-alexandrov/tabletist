@@ -64,7 +64,7 @@ profile it read until it ends (see [Revocation](#revocation)).
 ## Install
 
 Download the archive for your release and system, and `checksums.txt`, from
-the [releases](https://github.com/igor-alexandrov/tabletist/releases). A
+the [releases](https://github.com/tabletist/tabletist/releases). A
 release with no archive for your system is older than its support. Install
 the program where only an administrator can replace it, as below. Paste each
 block whole: it goes on only once the archive's checksum is the one in
@@ -742,7 +742,7 @@ provision the profile in the image as root, and run the
 job as another user, with the audit folder on a volume that outlives the
 container if you keep its log. A [coding agent](/agents/) on
 the runner uses the same commands: the
-[skill](https://github.com/igor-alexandrov/tabletist/tree/main/skills/tabletist)
+[skill](https://github.com/tabletist/tabletist/tree/main/skills/tabletist)
 tells it to use `tabletist-cli` only where you chose standalone mode for
 it and named the profile, and never to guess a profile or switch modes on
 its own.

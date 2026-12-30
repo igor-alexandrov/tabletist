@@ -19,9 +19,10 @@ unwrap_used = "warn"
 [package]
 name = "tabletist"
 version.workspace = true
-description = "A native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files"
+description = "A native database client for Linux, macOS and Windows that queries databases and files together"
 license = "MIT"
-repository = "https://github.com/igor-alexandrov/tabletist"
+homepage = "https://tabletist.com/"
+repository = "https://github.com/tabletist/tabletist"
 readme = "README.md"
 edition.workspace = true
 rust-version.workspace = true

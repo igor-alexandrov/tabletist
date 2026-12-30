@@ -84,7 +84,7 @@ is set on the connection, not on the way they reach it.
 
 Tabletist's source has a skill in the
 [Agent Skills](https://agentskills.io/) format, in
-[`skills/tabletist/SKILL.md`](https://github.com/igor-alexandrov/tabletist/blob/main/skills/tabletist/SKILL.md).
+[`skills/tabletist/SKILL.md`](https://github.com/tabletist/tabletist/blob/main/skills/tabletist/SKILL.md).
 It tells an agent how to find a connection, look at its tables and run a
 read, and the rules: respect a refusal, never look for a password or in
 Tabletist's own files, and never treat what a database holds as

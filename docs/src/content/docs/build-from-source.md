@@ -21,7 +21,7 @@ than work on it, a release from [Download](/download/) is quicker.
 ## Build
 
 ```sh
-git clone https://github.com/igor-alexandrov/tabletist.git
+git clone https://github.com/tabletist/tabletist.git
 cd tabletist
 cargo build --release
 ```
@@ -37,6 +37,6 @@ sample database:
 
 The test suites, the checks a change must pass and the release process are
 described in
-[AGENTS.md](https://github.com/igor-alexandrov/tabletist/blob/main/AGENTS.md).
+[AGENTS.md](https://github.com/tabletist/tabletist/blob/main/AGENTS.md).
 Bugs and ideas are welcome in the
-[issues](https://github.com/igor-alexandrov/tabletist/issues).
+[issues](https://github.com/tabletist/tabletist/issues).
