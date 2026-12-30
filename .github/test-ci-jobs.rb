@@ -3,12 +3,16 @@ require "uri"
 require "yaml"
 
 jobs = YAML.safe_load_file(File.join(__dir__, "workflows/ci.yml")).fetch("jobs")
-# Keep the existing check names. Only macOS workspace tests use Blacksmith.
+# Keep the existing check names. Only macOS workspace tests use Blacksmith in CI.
 runner = "${{ matrix.os == 'macos-latest' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}"
 abort "Unexpected workspace test runner" unless jobs.dig("test", "runs-on") == runner
 jobs.except("test").each do |name, job|
   abort "#{name} must stay on GitHub" if job.fetch("runs-on").include?("blacksmith")
 end
+
+release = YAML.safe_load_file(File.join(__dir__, "workflows/release.yml")).fetch("jobs")
+abort "Unexpected universal binary runner" unless release.dig("macos-build", "runs-on") == "blacksmith-6vcpu-macos-latest"
+abort "Apple signing must stay on GitHub" unless release.dig("macos", "runs-on") == "macos-latest"
 
 platforms = jobs.dig("test", "strategy", "matrix", "os")
 abort "Missing platform tests" unless platforms.sort == %w[macos-latest ubuntu-latest windows-latest]
