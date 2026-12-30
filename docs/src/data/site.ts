@@ -5,7 +5,7 @@ export { icons };
 export const RELEASE: string = '0.11.2';
 // Calendar versions: year.month.release, by the UTC month of publication.
 // If the release slips into another month, change it here (2027.1.1).
-export const NEXT: string = '2026.12.1';
+export const NEXT: string = '2026.12.2';
 export const SHIPPED = RELEASE === NEXT;
 export const NEXT_MONTH = new Date(Date.UTC(+NEXT.split('.')[0], +NEXT.split('.')[1] - 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 export const REPO = 'https://github.com/tabletist/tabletist';
