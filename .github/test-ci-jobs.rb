@@ -40,6 +40,10 @@ unless profile&.start_with?("${{") && processes["run"].start_with?("#{driver} te
 end
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
+ownership = quality.index('sudo chown -R "$(id -un)" /home/linuxbrew/.linuxbrew')
+install = quality.index("brew install gettext")
+abort "Make Homebrew writable before installing gettext" unless ownership && install && ownership < install
+
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
   abort "Missing #{command}" unless quality.include?(command)
 end

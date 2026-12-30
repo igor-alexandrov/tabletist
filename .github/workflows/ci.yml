@@ -54,6 +54,8 @@ jobs:
       # Ubuntu's gettext is too old to read Rust. Use Homebrew's for these checks.
       - name: Check translations
         run: |
+          # Blacksmith preinstalls Homebrew under a different user.
+          sudo chown -R "$(id -un)" /home/linuxbrew/.linuxbrew
           export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
           brew install gettext
           export PATH="$(brew --prefix gettext)/bin:$PATH"
