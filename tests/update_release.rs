@@ -323,6 +323,16 @@ fn release_job(name: &str) -> String {
     job.join("\n")
 }
 
+#[test]
+fn the_release_updates_the_tap_we_document() {
+    let job = release_job("homebrew");
+    assert!(job.contains("git clone git@github.com:tabletist/homebrew-tap.git"));
+    assert!(job.contains("git push origin HEAD:main"));
+    let install = "brew install tabletist/tap/tabletist";
+    assert!(include_str!("../README.md").contains(install));
+    assert!(include_str!("../docs/src/content/docs/download.md").contains(install));
+}
+
 /// The job with the signing keychain builds nothing and runs nothing that
 /// was built: a program could sign with the keychain's identity. The packed
 /// programs run in a job with no secret and no token, before anything is

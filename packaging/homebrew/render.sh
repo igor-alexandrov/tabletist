@@ -9,7 +9,7 @@
 # the standalone command line's archives'. @BASE@ is where releases are
 # downloaded from, GitHub unless [base] says (packaging.yml: a file:// URL).
 #
-# tabletist-formula.rb.in goes to igor-alexandrov/homebrew-tabletist
+# tabletist-formula.rb.in goes to tabletist/homebrew-tap
 # (release.yml). The app's cask is Homebrew's own (Casks/t/tabletist.rb in
 # Homebrew/homebrew-cask). No job sends tabletist-cli-formula.rb.in anywhere:
 # packaging.yml renders it and installs from it.

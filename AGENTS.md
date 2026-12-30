@@ -517,7 +517,7 @@ Optional secrets (each step skips with a notice without its own):
   There is no AUR account yet, so `packaging.yml`'s build of the source AUR
   package is off (`if: false`); remove that line when the key is set.
 - `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
-  access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
+  access on `tabletist/homebrew-tap`, and on nothing else.
   The job renders `packaging/homebrew/tabletist-formula.rb.in` with
   `packaging/homebrew/render.sh` and pushes it as `Formula/tabletist.rb`
   (built from the release's source archive), so change it here, never in
