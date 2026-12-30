@@ -23,10 +23,6 @@ Tabletist is free and open source for macOS, Windows and Linux. It's built
 in Rust with egui and runs on your computer. No account, no sync and no
 server of ours in the middle.
 
-> **Release 0.11.2** gives agents read-only access over MCP. For CLI queries,
-> published queries, proposed changes, Redis commands, the background
-> service and the standalone CLI, [build from source](#build-from-source) on `main`.
-
 ![Tabletist on macOS. Filter books, edit a price, preview the UPDATE, then compare your edit with a change someone else saved.](assets/screenshots/macos-core-loop.webp)
 
 ## Install
