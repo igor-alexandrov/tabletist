@@ -213,6 +213,9 @@ that needs revision 2 from an app of revision 1 says `app_too_old`
 
 ### 6. Settings › Agents, command line first
 
+Since 2026-12-29 the pane is **Agents & CLI**, laid out as
+`docs/superpowers/plans/2026-12-29-agents-and-cli-settings.md` has it.
+
 Drawn on the design canvas as `MacCliSetup` and `OmarchyCliSetup`, beside
 the `MacMcpSetup` and `OmarchyMcpSetup` boards they replace.
 

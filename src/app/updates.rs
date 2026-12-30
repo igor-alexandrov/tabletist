@@ -756,7 +756,7 @@ impl App {
     /// Show them: Settings closes, and the first window with work comes
     /// forward, on the tab that holds it. An export's window comes forward
     /// on the tab it has in front; one whose window closed brings nothing
-    /// more forward. The background service is stopped in Settings › Agents.
+    /// more forward. The background service is stopped in Settings › Agents & CLI.
     fn show_work(&mut self) {
         let Some(first) = self.work_in_progress().into_iter().next() else {
             return;

@@ -20,6 +20,7 @@ pub(crate) mod login;
 pub(crate) use keyboard_sheet::search_id as keyboard_search_id;
 mod editor_preview;
 mod preview;
+mod programs;
 mod sheet;
 mod terminal;
 mod updates;
@@ -59,7 +60,7 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::AgentsOn => msgid("Allow programmatic access"),
         OptionId::LogDays => msgid("Keep the activity log"),
         OptionId::KeepPublishedValues => msgid("Keep published queries' values"),
-        OptionId::AgentsNotify => msgid("Notify when an agent connects"),
+        OptionId::AgentsNotify => msgid("Notify when an MCP agent connects"),
         OptionId::Look => msgid("Interface"),
         OptionId::Theme => msgid("Theme"),
         OptionId::InterfaceScale => msgid("Interface scale"),
@@ -132,6 +133,7 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         OptionId::ConfirmUnsafeWrites => msgid("Confirm write without where"),
         OptionId::ClosePairs => msgid("Close brackets"),
         OptionId::HistoryKeep => msgid("Keep"),
+        OptionId::AgentsNotify => msgid("Notify when mcp connects"),
         // One font and one size for everything.
         OptionId::Font => msgid("Font"),
         OptionId::FontSize => msgid("Size"),
@@ -145,7 +147,6 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         | OptionId::AgentsOn
         | OptionId::LogDays
         | OptionId::KeepPublishedValues
-        | OptionId::AgentsNotify
         | OptionId::Look
         | OptionId::Theme
         | OptionId::InterfaceScale
@@ -529,52 +530,161 @@ fn update_status(app: &App) -> updates::Status<'_> {
     }
 }
 
-/// Whether programs can connect to whoever `now` says serves them.
-fn reach(now: &crate::app::Now<'_>) -> agents::Reach {
+/// Who `now` says serves programs, as the Agents pane's lines have it.
+fn who(now: &crate::app::Now<'_>) -> programs::Who {
     use crate::app::Own;
     use crate::supervision::{State, Supervision};
-    use agents::Reach;
-    let on = now.own != Own::Off;
+    use programs::Who;
+    // What was pressed is said while it is under way (`background::said`).
+    let under_way = match now.asked {
+        Some(ServiceAct::Start) => now.own != Own::Checking,
+        asked => matches!(asked, Some(ServiceAct::Stop | ServiceAct::Restart)),
+    };
+    if under_way {
+        return Who::Nobody;
+    }
     match (now.supervision, now.own) {
-        (Supervision::Attached(status) | Supervision::Beside(Some(status)), _)
-            if status.state == State::Serving =>
-        {
-            Reach::Running
+        (Supervision::Attached(status), _) if status.state == State::Serving => {
+            Who::Service { attached: true }
         }
-        (Supervision::Beside(None), _) => Reach::Unknown,
-        (Supervision::Embedded, Own::Listening) => Reach::Running,
-        (Supervision::Embedded, Own::Starting) => Reach::Starting,
-        _ if on => Reach::NotRunning,
-        _ => Reach::Off,
+        (Supervision::Beside(Some(status)), _) if status.state == State::Serving => {
+            Who::Service { attached: false }
+        }
+        (Supervision::Beside(None), _) => Who::Unknown,
+        (Supervision::Attached(status) | Supervision::Beside(Some(status)), _) => {
+            match status.state {
+                State::Paused => Who::Paused,
+                State::Serving | State::Stopping => Who::Nobody,
+            }
+        }
+        (Supervision::Embedded, Own::Listening) => Who::Window,
+        (Supervision::Embedded, Own::Off) => Who::Off,
+        (Supervision::Embedded | Supervision::Gone, _) => Who::Nobody,
     }
 }
 
-/// The server, as the Agents pane says it.
-fn server(app: &App) -> agents::Server {
-    agents::Server {
-        reach: reach(&app.serving_now()),
-        connected: app.agents.sessions.len(),
-        background: background::over_check(app.serving_now(), app.locale, &|text| {
-            app.look.label(text)
-        }),
-        check: background::check(app.serving_now(), app.locale, &|text| app.look.label(text)),
-        login: login::said(&app.at_login, app.look, app.locale),
-        by_service: !app.supervision.embedded(),
-        attached: app.supervision.attached(),
-        window: app.agents_window().is_some(),
-        // The first connection open to programs, whether for SQL or for
-        // its published queries alone, as the command line names it.
-        example: crate::backend::offering(&app.connections.connections)
-            .into_iter()
-            .next()
-            .map(|open| {
-                let published = app
-                    .connections
-                    .get(&open.id)
-                    .is_some_and(|saved| !saved.agents.access.reads());
-                (open.name, published)
-            }),
+/// Who serves programs: the pane's lines, with `calls` where this window is
+/// told of them, and whether a review is what a paused service waits for.
+fn serving(
+    app: &App,
+    calls: &str,
+) -> (programs::Who, programs::Line, Option<programs::Line>, bool) {
+    let label = |text: &str| app.look.label(text);
+    let now = background::over_check(app.serving_now());
+    let who = who(&now);
+    let failed = now.why.is_some();
+    let why = now.supervision.status().and_then(|status| status.why);
+    let unverified = why == Some(crate::supervision::Why::ApprovalsUnverified);
+    let said = background::said(now, app.locale, &label);
+    let words = (app.locale, &label as programs::Label<'_>);
+    let (status, keep) = programs::serving(&said, who, (calls, failed), words);
+    let review = who == programs::Who::Paused && unverified;
+    (who, status, keep, review)
+}
+
+/// What the Agents pane says beside the settings: made once a frame, as it
+/// reads what was approved of every connection.
+fn server(app: &App) -> programs::Server {
+    let locale = app.locale;
+    let label = |text: &str| app.look.label(text);
+    let last = app.agents.last_call().and_then(|call| {
+        let zone = app.zone().unwrap_or_else(jiff::tz::TimeZone::system);
+        let ago = crate::ui::id_time::since(call.at, &zone, locale)?;
+        Some((ago, call.connection.as_deref()))
+    });
+    // By the name programs have for it: none for one saved no more.
+    let saved = &app.connections.connections;
+    let names = crate::backend::agent_names(saved);
+    let last = last.as_ref().map(|(ago, on)| {
+        let at = on.and_then(|on| saved.iter().position(|saved| saved.id.0 == on));
+        (ago.as_str(), at.map(|at| names[at].as_str()))
+    });
+    let mcp = app.agents.mcp_sessions();
+    let calls = programs::calls_said(mcp, last, (locale, &label));
+    let (who, status, keep, review) = serving(app, &calls);
+    let open = app.programs_inputs().open();
+    programs::Server {
+        who,
+        status,
+        keep,
+        review,
+        check: background::check(app.serving_now(), locale, &label),
+        login: login::said(&app.at_login, app.look, locale),
+        off: saved.len() - open.len(),
+        open,
+        held: held(app),
+        forbidden: !app.managed.server_allowed(),
     }
+}
+
+/// How long the last call's "2 min ago" stays right, where the pane says
+/// it: to the end of its minute.
+fn call_ages_in(app: &App) -> Option<std::time::Duration> {
+    if !serving(app, "").0.tells_calls() {
+        return None;
+    }
+    let at = app.agents.last_call()?.at;
+    let at = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let age = crate::util::now_secs().saturating_sub(at);
+    Some(std::time::Duration::from_secs(60 - age % 60))
+}
+
+/// The changes that wait for the person's approval: what Review
+/// programmatic access lists.
+fn held(app: &App) -> Option<programs::Held> {
+    let raised = app.held_shown();
+    let count = raised.len() + app.proposals_held().len() + app.keys_held().len();
+    let said = || {
+        crate::ui::agents_held_said(app.locale, &raised, &app.connections.connections)
+            .unwrap_or_else(|| {
+                gettext(
+                    app.locale,
+                    "Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.",
+                )
+                .into_owned()
+            })
+    };
+    (count > 0).then(|| programs::Held {
+        count,
+        said: said(),
+    })
+}
+
+/// The row of `pane` the cursor is on, `by` rows from where it was left at
+/// `at`. Some of the Agents pane's rows come and go with what they are of:
+/// the cursor steps over one that is not there.
+pub(crate) fn cursor_at(app: &App, pane: SettingsPane, at: usize, by: isize) -> usize {
+    if pane != SettingsPane::Agents {
+        return crate::model::stepped_row(pane.rows(), at, by, |_| true);
+    }
+    // Each worked out once for all of the rows.
+    let label = |text: &str| app.look.label(text);
+    let (_, _, keep, _) = serving(app, "");
+    let has = |act| keep.as_ref().is_some_and(|keep| keep.acts.contains(&act));
+    let restarts = has(ServiceAct::Restart);
+    let logs_in = login::said(&app.at_login, app.look, app.locale).is_some();
+    let check = background::check(app.serving_now(), app.locale, &label);
+    let asks = check
+        .as_ref()
+        .is_some_and(|check| check.has(ServiceAct::Authorize).is_some());
+    let waits = held(app).is_some();
+    crate::model::stepped_row(pane.rows(), at, by, |row| match row {
+        SettingsRow::Service => keep.is_some(),
+        SettingsRow::ServiceRestart => restarts,
+        SettingsRow::ServiceLogin => logs_in,
+        SettingsRow::ServiceCheck => check.is_some(),
+        SettingsRow::ServiceKeyring => asks,
+        SettingsRow::AgentsReview => waits,
+        SettingsRow::Option(_)
+        | SettingsRow::AgentsStatus
+        | SettingsRow::AgentsTest
+        | SettingsRow::AgentsGuide
+        | SettingsRow::AgentsInstructions
+        | SettingsRow::AgentsLegacy
+        | SettingsRow::AgentsAccess
+        | SettingsRow::AiKey
+        | SettingsRow::AiModel => true,
+    })
 }
 
 /// How the sheet draws for `dialog`: the look, the palette and the
@@ -608,7 +718,8 @@ fn sheet_asked<'a>(
         keymap: &app.keymap,
         ignored: &app.settings_file.invalid,
         shown: shown(app),
-        server: server(app),
+        server: (dialog.pane == SettingsPane::Agents).then(|| server(app)),
+        window: app.agents_window().is_some(),
         assistant: &app.assistant,
         status: update_status(app),
         path: path_shown(app),
@@ -678,7 +789,8 @@ fn terminal_asked<'a>(
     dialog: &SettingsDialog,
     interrupted: &'a dyn Fn() -> Vec<crate::app::Work>,
 ) -> terminal::Asked<'a> {
-    let cursor = dialog.pane.rows().get(dialog.row).copied();
+    let row = cursor_at(app, dialog.pane, dialog.row, 0);
+    let cursor = dialog.pane.rows().get(row).copied();
     terminal::Asked {
         notice: app.notice.as_deref(),
         keymap: &app.keymap,
@@ -686,7 +798,8 @@ fn terminal_asked<'a>(
         path: path_shown(app),
         binds: &app.settings.keys.binds,
         shown: shown(app),
-        server: server(app),
+        server: (dialog.pane == SettingsPane::Agents).then(|| server(app)),
+        row,
         assistant: &app.assistant,
         status: update_status(app),
         opened: cursor.and_then(|row| opened(app, row)),
@@ -1007,16 +1120,27 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
             .map(|_| vec![Action::ShowAgentsFromSettings(view)])
     };
     match row {
-        SettingsRow::AgentsStatus => show(AgentsView::Activity),
+        // What the row says can be done of it, else the calls.
+        SettingsRow::AgentsStatus => {
+            let (_, status, _, review) = serving(app, "");
+            match status.acts.first() {
+                Some(act) => Some(vec![Action::Service(*act)]),
+                None if review => Some(vec![Action::ReviewAccess]),
+                None => show(AgentsView::Activity),
+            }
+        }
+        SettingsRow::AgentsReview => held(app).map(|_| vec![Action::ReviewAccess]),
         SettingsRow::Option(OptionId::LogDays) => show(AgentsView::Log),
         SettingsRow::AgentsAccess => Some(vec![Action::CloseDialog, Action::ShowConnections]),
         SettingsRow::AgentsTest => Some(vec![Action::TestCli]),
-        // The guide is on the website: the screen's keys open it.
-        SettingsRow::AgentsLegacy => Some(Vec::new()),
-        SettingsRow::Service | SettingsRow::ServiceWindow => {
-            background::said(app.serving_now(), app.locale, &|text| app.look.label(text))
-                .act(row == SettingsRow::ServiceWindow)
-                .map(|act| vec![Action::Service(act)])
+        // The guides are on the website, and the instructions go to the
+        // clipboard: the screen's keys do both.
+        SettingsRow::AgentsLegacy | SettingsRow::AgentsGuide | SettingsRow::AgentsInstructions => {
+            Some(Vec::new())
+        }
+        SettingsRow::Service => {
+            let act = serving(app, "").2?.acts.first().copied()?;
+            Some(vec![Action::Service(act)])
         }
         SettingsRow::ServiceRestart => {
             background::said(app.serving_now(), app.locale, &|text| app.look.label(text))
@@ -1050,7 +1174,7 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
     }
 }
 
-/// What a disabled Show Agents tab and Show log say, with no window open.
+/// What a disabled Show activity and Show log say, with no window open.
 pub(super) const NO_WINDOW: Msgid = msgid("Open a connection to see its agents");
 
 /// What one of the screen's keys asks for.
@@ -1227,14 +1351,14 @@ fn keys(
 ) {
     let free = !super::focus::on_control(ctx);
     // As `App::apply` will have them once it has run the actions so far.
-    let mut cursor = dialog.row;
     let mut pane = dialog.pane;
+    let mut cursor = cursor_at(app, pane, dialog.row, 0);
     let mut settings = shown(app);
     let keymap = app.keymap.clone();
     // Copied once the input is let go: the clipboard is the context's.
     let mut copy = false;
-    // Enter on MCP's row: the migration guide, on the website.
-    let mut guide = false;
+    // Enter on a guide's row: its page on the website.
+    let mut guide = None;
     let mut update_command = None;
     // The line a key is typed on, opened by a key of this pass: the keys
     // after it are the line's, as they are once it shows.
@@ -1264,8 +1388,8 @@ fn keys(
                 Asked::Close => actions.push(Action::CloseDialog),
                 // A pane of no rows (Changed) has no cursor to move.
                 Asked::Move(by) => {
-                    if let Some(last) = pane.rows().len().checked_sub(1) {
-                        cursor = cursor.saturating_add_signed(by).min(last);
+                    if !pane.rows().is_empty() {
+                        cursor = cursor_at(app, pane, cursor, by);
                         actions.push(Action::MoveSettingsRow(by));
                     }
                 }
@@ -1295,7 +1419,12 @@ fn keys(
                         key_line = opens
                             .iter()
                             .any(|action| matches!(action, Action::AiKeyLine(true)));
-                        guide |= pane.rows().get(cursor) == Some(&SettingsRow::AgentsLegacy);
+                        match pane.rows().get(cursor) {
+                            Some(SettingsRow::AgentsLegacy) => guide = Some(cli_test::MIGRATION),
+                            Some(SettingsRow::AgentsGuide) => guide = Some(cli_test::GUIDE),
+                            Some(SettingsRow::AgentsInstructions) => copy = true,
+                            _ => {}
+                        }
                         actions.extend(opens);
                     }
                 }
@@ -1400,6 +1529,17 @@ fn keys(
                         }
                         return false;
                     }
+                    // Start at login is the system's, drawn as a switch.
+                    if row == Some(&SettingsRow::ServiceLogin) && asked == Asked::Flip {
+                        let said = login::said(&app.at_login, app.look, app.locale);
+                        let Some(switch) = said.as_ref().and_then(login::switch) else {
+                            return true;
+                        };
+                        if !repeat {
+                            actions.push(Action::Service(switch.press));
+                        }
+                        return false;
+                    }
                     let Some(option) = row.and_then(|row| row.option()) else {
                         return true;
                     };
@@ -1446,8 +1586,8 @@ fn keys(
     if copy {
         cli_test::copy_instructions(ctx, app.locale);
     }
-    if guide {
-        ctx.open_url(egui::OpenUrl::new_tab(cli_test::MIGRATION));
+    if let Some(guide) = guide {
+        ctx.open_url(egui::OpenUrl::new_tab(guide));
     }
     if let Some(command) = update_command {
         updates::copy_command(ctx, command, app.locale);
@@ -1467,6 +1607,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(Dialog::Settings(dialog)) = &app.dialog else {
         return;
     };
+    if dialog.pane == SettingsPane::Agents
+        && let Some(ages) = call_ages_in(app)
+    {
+        ctx.request_repaint_after(ages);
+    }
     let mut actions = Vec::new();
     // A row being recorded has the frame's keys before anything else: the
     // key is the row's, whatever it would do otherwise. A button of the

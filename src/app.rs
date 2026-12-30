@@ -3317,10 +3317,14 @@ impl App {
             }
             Action::MoveSettingsRow(by) => {
                 // A pane of no rows (Changed) has no cursor to move.
-                if let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                    && let Some(last) = dialog.pane.rows().len().checked_sub(1)
+                if let Some(Dialog::Settings(dialog)) = &self.dialog
+                    && !dialog.pane.rows().is_empty()
                 {
-                    dialog.row = dialog.row.saturating_add_signed(by).min(last);
+                    let (pane, at) = (dialog.pane, dialog.row);
+                    let row = crate::ui::settings::cursor_at(self, pane, at, by);
+                    if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+                        dialog.row = row;
+                    }
                 }
             }
             Action::SelectSettingsRow(row) => {
@@ -14693,6 +14697,56 @@ mod tests {
             Some(AgentsCommand::Policy { offered, .. }) => offered.clone(),
             _ => panic!("no policy was sent"),
         }
+    }
+
+    /// What Settings says is open is what programs get, and not what the
+    /// files ask.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn open_connections_are_those_in_force_production_first() {
+        use crate::connections::{AgentAccess, ConnectionId};
+        use crate::env::Environment;
+        let (mut app, _dir) = app();
+        app.serve_agents();
+        for (id, name, environment, access) in [
+            ("shop", "Shop", Environment::Dev, AgentAccess::Read),
+            ("off", "Closed", Environment::Dev, AgentAccess::Off),
+            (
+                "reports",
+                "Reports",
+                Environment::Production,
+                AgentAccess::Published,
+            ),
+        ] {
+            let mut saved = crate::testing::fixture_connection();
+            saved.id = ConnectionId(id.into());
+            saved.name = name.into();
+            saved.environment = environment;
+            saved.agents.access = AgentAccess::Off;
+            app.connections.upsert(saved);
+            let conn = ConnectionId(id.into());
+            app.apply(Action::SetAgentAccess { conn, access });
+        }
+        let open = app.programs_inputs().open();
+        let said: Vec<_> = open
+            .iter()
+            .map(|open| (open.name.as_str(), open.published, open.production))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Reports · production", true, true),
+                ("Shop · dev", false, false)
+            ]
+        );
+        // Raised in the file alone: held, and not open.
+        let off = ConnectionId("off".into());
+        let mut raised = app.connections.get(&off).unwrap().clone();
+        raised.agents.access = AgentAccess::Read;
+        app.connections.upsert(raised);
+        app.check_agents();
+        assert!(!app.agents_held.is_empty());
+        assert_eq!(app.programs_inputs().open(), open);
     }
 
     #[cfg(any(unix, windows))]

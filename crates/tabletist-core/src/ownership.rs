@@ -146,7 +146,13 @@ mod tests {
         // The lock's file stays: it is the lock that says who owns it.
         drop(owner);
         assert!(at.join(endpoint::LOCK).exists());
-        assert!(!is_held(&at).unwrap());
+        // A program another test starts just now may have a copy of it for a
+        // moment (see `LOCK_GRACE`).
+        let deadline = std::time::Instant::now() + LOCK_GRACE;
+        while is_held(&at).unwrap() {
+            assert!(std::time::Instant::now() < deadline, "it is still held");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(!Owner::is_another(&at));
         Owner::take(&at).unwrap();
     }

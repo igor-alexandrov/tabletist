@@ -1,4 +1,4 @@
-//! What Settings › Agents says of the command line, in both looks: what
+//! What Settings › Agents & CLI says of the command line, in both looks: what
 //! Test command line found, the commands it shows, and Copy agent
 //! instructions.
 
@@ -6,8 +6,11 @@ use crate::backend::CliTested;
 use crate::i18n::{Locale, gettext, msgid, ngettext};
 use crate::model::CliTest;
 
+/// The command line's page on the website.
+pub(super) const GUIDE: &str = "https://tabletist.com/command-line/";
+
 /// Where the migration from MCP to the command line is told.
-pub(super) const MIGRATION: &str = "https://igor.works/tabletist/mcp-migration/";
+pub(super) const MIGRATION: &str = "https://tabletist.com/mcp-migration/";
 
 /// How a result is coloured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +23,7 @@ pub(super) enum Tone {
 
 /// What a test result says: a line, a hint under it where there is one,
 /// and its tone. `terminal` asks for the terminal look's short, lowercase
-/// line, which holds its hint.
+/// ones.
 pub(super) fn said(
     test: &CliTest,
     terminal: bool,
@@ -29,7 +32,13 @@ pub(super) fn said(
     let say = |id: crate::i18n::Msgid| id.say(locale).into_owned();
     let ours = env!("CARGO_PKG_VERSION");
     match (test, terminal) {
-        (CliTest::Untested, false) => (String::new(), None, Tone::Quiet),
+        (CliTest::Untested, false) => (
+            say(msgid("Not tested")),
+            Some(say(msgid(
+                "Runs tabletist doctor: no query, no database opened",
+            ))),
+            Tone::Quiet,
+        ),
         (CliTest::Untested, true) => (say(msgid("not tested")), None, Tone::Quiet),
         (CliTest::Testing, false) => (say(msgid("Testing…")), None, Tone::Quiet),
         (CliTest::Testing, true) => (say(msgid("testing…")), None, Tone::Warning),
@@ -61,8 +70,8 @@ pub(super) fn said(
                     Tone::Warning,
                 ),
                 true => (
-                    say(msgid("no connection open · set one to read in connections")),
-                    None,
+                    say(msgid("no connection open")),
+                    Some(say(msgid("set one to read in connections"))),
                     Tone::Warning,
                 ),
             },
@@ -73,8 +82,8 @@ pub(super) fn said(
                     Tone::Bad,
                 ),
                 true => (
-                    say(msgid("access is off · turn on allow programmatic access")),
-                    None,
+                    say(msgid("access is off")),
+                    Some(say(msgid("turn on allow programmatic access"))),
                     Tone::Bad,
                 ),
             },
@@ -101,8 +110,8 @@ pub(super) fn said(
                     Tone::Bad,
                 ),
                 true => (
-                    say(msgid("not reached · quit tabletist and open it again")),
-                    None,
+                    say(msgid("not reached")),
+                    Some(say(msgid("quit tabletist and open it again"))),
                     Tone::Bad,
                 ),
             },
@@ -127,16 +136,15 @@ pub(super) fn said(
                         Tone::Bad,
                     ),
                     true => (
-                        match theirs.is_empty() {
-                            true => gettext(locale, "different version · older, this is {ours}")
-                                .replace("{ours}", ours),
-                            false => {
-                                gettext(locale, "different version · {theirs}, this is {ours}")
-                                    .replace("{theirs}", theirs)
-                                    .replace("{ours}", ours)
+                        say(msgid("different version")),
+                        Some(match theirs.is_empty() {
+                            true => {
+                                gettext(locale, "older, this is {ours}").replace("{ours}", ours)
                             }
-                        },
-                        None,
+                            false => gettext(locale, "{theirs}, this is {ours}")
+                                .replace("{theirs}", theirs)
+                                .replace("{ours}", ours),
+                        }),
                         Tone::Bad,
                     ),
                 }
@@ -150,8 +158,8 @@ pub(super) fn said(
                     Tone::Bad,
                 ),
                 true => (
-                    say(msgid("program not found · name it by its path")),
-                    None,
+                    say(msgid("program not found")),
+                    Some(say(msgid("name it by its path"))),
                     Tone::Bad,
                 ),
             },
@@ -337,7 +345,11 @@ mod tests {
             assert_eq!(hint.is_some(), tone != Tone::Good, "{tested:?}");
             let (short, hint, _) = said(&test, true, Locale::English);
             assert_eq!(short, short.to_lowercase(), "{tested:?}");
-            assert!(hint.is_none());
+            // The policy's line says it whole.
+            let more = tone != Tone::Good && tested != CliTested::PolicyOff;
+            assert_eq!(hint.is_some(), more, "{tested:?}");
+            let hint = hint.unwrap_or_default();
+            assert_eq!(hint, hint.to_lowercase(), "{tested:?}");
         }
         let (ready, _, _) = said(
             &CliTest::Tested(CliTested::Ready { connections: 2 }),

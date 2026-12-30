@@ -393,7 +393,7 @@ limit) is never kept by that bar: only its own confirmation keeps it. A
 on the tables it no longer names.
 
 Turning agents on in Tabletist itself, with **Turn on** in a connection's
-Agents tab or the switch in **Settings › Agents**, is never held. What you
+Agents tab or the switch in **Settings › Agents & CLI**, is never held. What you
 approved is kept in the [approval record](/agents/#the-approval-record),
 checked against the system keyring: a raise written in this file, a
 target changed (its host, database, file, user, SSH host or password's

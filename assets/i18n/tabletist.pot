@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 08:14-0500\n"
+"POT-Creation-Date: 2026-12-29 16:16-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -994,11 +994,10 @@ msgstr ""
 msgid "Prompt"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
-#: src/app/commands.rs src/menu.rs src/ui/agent_access.rs src/ui/agents.rs
-#: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
-#: src/ui/settings/agents.rs src/ui/sidebar.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
+#: src/ui/agent_access.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
+#: src/ui/picker.rs src/ui/quick_open.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr ""
 
@@ -1165,7 +1164,7 @@ msgid "Show the Agents tab"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs src/ui/access_review.rs
-#: src/ui/settings/agents.rs
+#: src/ui/settings/terminal.rs
 msgid "Review programmatic access"
 msgstr ""
 
@@ -2909,6 +2908,10 @@ msgstr ""
 msgid "Keyboard"
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs
+msgid "Agents & CLI"
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/updates.rs
 msgid "Updates"
 msgstr ""
@@ -3456,7 +3459,7 @@ msgid "The background service was restarted."
 msgstr ""
 
 #: src/app/beside.rs
-msgid "It is paused: see Settings › Agents."
+msgid "It is paused: see Settings › Agents & CLI."
 msgstr ""
 
 #: src/app/beside.rs
@@ -3882,7 +3885,7 @@ msgstr ""
 msgid "{version} available"
 msgstr ""
 
-#: src/app/updates.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
+#: src/app/updates.rs
 msgid "Background service"
 msgstr ""
 
@@ -4056,7 +4059,7 @@ msgid "Cut"
 msgstr ""
 
 #: src/menu.rs src/ui/agents.rs src/ui/copy_as.rs src/ui/ddl.rs
-#: src/ui/row_panel.rs src/ui/settings/updates.rs
+#: src/ui/row_panel.rs src/ui/settings/terminal.rs src/ui/settings/updates.rs
 msgid "Copy"
 msgstr ""
 
@@ -4278,7 +4281,7 @@ msgid ""
 "Until you keep it, the log keeps none of it."
 msgstr ""
 
-#: src/ui/access_review.rs
+#: src/ui/access_review.rs src/ui/settings/mod.rs
 msgid ""
 "Tabletist's files give programs more than this computer approved. Until you "
 "keep it, programs get none of it."
@@ -4378,8 +4381,8 @@ msgid "Background service: {state}. {detail}."
 msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/keys_confirm.rs
-#: src/ui/picker.rs src/ui/settings/agents.rs src/ui/settings/changed_sheet.rs
-#: src/ui/settings/login.rs src/ui/settings/sheet.rs
+#: src/ui/picker.rs src/ui/settings/changed_sheet.rs src/ui/settings/login.rs
+#: src/ui/settings/programs.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr ""
@@ -4488,7 +4491,6 @@ msgstr ""
 
 #: src/ui/agents.rs src/ui/clickhouse.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis_programs.rs src/ui/keys_confirm.rs
-#: src/ui/settings/agents.rs
 msgid "Access"
 msgstr ""
 
@@ -4854,7 +4856,7 @@ msgid_plural "{n} matches"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/settings/terminal.rs
 #, rust-format
 msgid "{n} connection"
 msgid_plural "{n} connections"
@@ -8865,7 +8867,8 @@ msgstr ""
 msgid "review sql"
 msgstr ""
 
-#: src/ui/export.rs src/ui/settings/updates_terminal.rs src/ui/workspace.rs
+#: src/ui/export.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
 msgid "copy"
 msgstr ""
 
@@ -9972,7 +9975,7 @@ msgstr ""
 msgid "{rest}, and {last}"
 msgstr ""
 
-#: src/ui/mod.rs
+#: src/ui/mod.rs src/ui/settings/programs.rs
 msgid ", "
 msgstr ""
 
@@ -10212,7 +10215,7 @@ msgstr ""
 msgid "write"
 msgstr ""
 
-#: src/ui/pane_hints.rs src/ui/workspace.rs
+#: src/ui/pane_hints.rs src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "review"
 msgstr ""
 
@@ -10798,7 +10801,7 @@ msgstr ""
 msgid "Tables, columns and limits…"
 msgstr ""
 
-#: src/ui/picker.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
+#: src/ui/picker.rs
 msgid "Show Agents tab"
 msgstr ""
 
@@ -11696,8 +11699,8 @@ msgstr ""
 #: src/ui/proposals.rs
 msgid ""
 "The background service is paused, or could not check what programs may do, "
-"so nothing was approved. Settings › Agents says why. Approve it again once "
-"the service runs."
+"so nothing was approved. Settings › Agents & CLI says why. Approve it again "
+"once the service runs."
 msgstr ""
 
 #: src/ui/proposals.rs
@@ -12474,7 +12477,8 @@ msgid "Its caller asked for no reference, so its values were not kept."
 msgstr ""
 
 #: src/ui/replay.rs
-msgid "Settings › Agents does not let the values of published queries be kept."
+msgid ""
+"Settings › Agents & CLI does not let the values of published queries be kept."
 msgstr ""
 
 #: src/ui/replay.rs
@@ -12501,7 +12505,7 @@ msgstr ""
 #: src/ui/replay.rs
 msgid ""
 "This window cannot replay calls now: programs are served elsewhere, or not "
-"at all. Settings › Agents says which."
+"at all. Settings › Agents & CLI says which."
 msgstr ""
 
 #: src/ui/replay.rs
@@ -13023,35 +13027,40 @@ msgstr ""
 msgid "Click a value or press {key} to edit"
 msgstr ""
 
-#: src/ui/settings/agents.rs src/ui/settings/background.rs
-#: src/ui/sql_results.rs
-msgid "Running"
-msgstr ""
-
-#: src/ui/settings/agents.rs src/ui/settings/background.rs
-msgid "Starting"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgctxt "programmatic access"
-msgid "Not running"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgctxt "programmatic access"
-msgid "Unknown"
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Command line"
 msgstr ""
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "this computer only"
+msgid "Coding agents"
+msgstr ""
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Connections they can use"
 msgstr ""
 
 #: src/ui/settings/agents.rs
-msgid "Nothing can connect"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open. Passwords stay in the Keychain."
 msgstr ""
 
 #: src/ui/settings/agents.rs
-msgid "The service does not say"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open. Passwords stay in Credential Manager."
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open. Passwords stay in the keyring."
+msgstr ""
+
+#: src/ui/settings/agents.rs
+msgid ""
+"Your administrator's policy turns programmatic access off. Ask your "
+"administrator."
 msgstr ""
 
 #: src/ui/settings/agents.rs
@@ -13059,89 +13068,39 @@ msgstr ""
 msgid "{state}. {detail}"
 msgstr ""
 
-#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Command line"
-msgstr ""
-
-#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Legacy integrations"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid ""
-"Allow programmatic access: scripts and coding agents read the connections "
-"you open to them with the tabletist command line. They use your saved "
-"connections; passwords stay in the Keychain."
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid ""
-"Allow programmatic access: scripts and coding agents read the connections "
-"you open to them with the tabletist command line. They use your saved "
-"connections; passwords stay in Credential Manager."
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid ""
-"Allow programmatic access: scripts and coding agents read the connections "
-"you open to them with the tabletist command line. They use your saved "
-"connections; passwords stay in the keyring."
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid "No agents connected"
-msgstr ""
-
 #: src/ui/settings/agents.rs
 #, rust-format
-msgid "{n} agent connected"
-msgid_plural "{n} agents connected"
-msgstr[0] ""
-msgstr[1] ""
+msgid "This computer only. {detail}"
+msgstr ""
 
 #: src/ui/settings/agents.rs
-msgid "Run these in a terminal, or let a coding agent run them:"
+msgid "Review"
 msgstr ""
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Copy agent instructions"
+msgid "Show activity"
+msgstr ""
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Command guide"
 msgstr ""
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Test command line"
 msgstr ""
 
-#: src/ui/settings/agents.rs
-msgid "Access is configured separately for each connection."
-msgstr ""
-
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Open Connections"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid "Set for each connection, in Connections"
+msgid "Agent instructions"
 msgstr ""
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off, Published queries or Read, with "
-"limits on rows and time. New connections start Off."
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid "How it stays safe"
-msgstr ""
-
-#: src/ui/settings/agents.rs
-msgid ""
-"Reads run in a read-only transaction with each connection's limits. No DDL, "
-"no multiple statements, no COPY. A program sees what the connection's "
-"database user can see, and never more."
+"Paste them into AGENTS.md or CLAUDE.md. The agent then runs the commands "
+"above"
 msgstr ""
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Migration guide"
+msgid "Copy agent instructions"
 msgstr ""
 
 #: src/ui/settings/agents.rs
@@ -13149,9 +13108,29 @@ msgid "MCP is deprecated"
 msgstr ""
 
 #: src/ui/settings/agents.rs
+msgid "Agents set up with tabletist mcp keep working, with the same access"
+msgstr ""
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Migration guide"
+msgstr ""
+
+#: src/ui/settings/agents.rs
+#, rust-format
+msgid "{n} change is waiting for your approval"
+msgid_plural "{n} changes are waiting for your approval"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Open Connections"
+msgstr ""
+
+#: src/ui/settings/agents.rs
 msgid ""
-"Agents set up with tabletist mcp keep working, with the same access. Use the "
-"command line for new integrations."
+"Reads run in a read-only transaction with each connection's limits. No DDL, "
+"no multiple statements, no COPY. A program sees what the connection's "
+"database user can see, and never more."
 msgstr ""
 
 #: src/ui/settings/assistant.rs
@@ -13301,6 +13280,10 @@ msgid "previous"
 msgstr ""
 
 #: src/ui/settings/background.rs
+msgid "Starting"
+msgstr ""
+
+#: src/ui/settings/background.rs
 msgid "The background service is starting"
 msgstr ""
 
@@ -13320,7 +13303,7 @@ msgstr ""
 msgid "Stopping"
 msgstr ""
 
-#: src/ui/settings/background.rs
+#: src/ui/settings/background.rs src/ui/settings/programs.rs
 msgid "Not running"
 msgstr ""
 
@@ -13332,11 +13315,15 @@ msgstr ""
 msgid "This window is not attached: it does not show the service's agents"
 msgstr ""
 
+#: src/ui/settings/background.rs src/ui/sql_results.rs
+msgid "Running"
+msgstr ""
+
 #: src/ui/settings/background.rs
 msgid "The service does not say how it is. It may be of another version"
 msgstr ""
 
-#: src/ui/settings/background.rs
+#: src/ui/settings/background.rs src/ui/settings/programs.rs
 msgid "Stopped"
 msgstr ""
 
@@ -13354,7 +13341,7 @@ msgstr ""
 msgid "Checking whether the service can read your approvals"
 msgstr ""
 
-#: src/ui/settings/background.rs
+#: src/ui/settings/background.rs src/ui/settings/terminal.rs
 msgid "Waiting for your answer"
 msgstr ""
 
@@ -13364,14 +13351,6 @@ msgstr ""
 
 #: src/ui/settings/background.rs
 msgid "Your system may be asking you to unlock the keyring"
-msgstr ""
-
-#: src/ui/settings/background.rs
-msgid "Not checked"
-msgstr ""
-
-#: src/ui/settings/background.rs
-msgid "Check whether the service can read your approvals without prompting"
 msgstr ""
 
 #: src/ui/settings/background.rs
@@ -13538,7 +13517,16 @@ msgid "Settings you change in any pane show up here."
 msgstr ""
 
 #: src/ui/settings/changed_sheet.rs src/ui/settings/login.rs
+#: src/ui/settings/terminal.rs
 msgid "On"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "Not tested"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "Runs tabletist doctor: no query, no database opened"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -13572,7 +13560,11 @@ msgid "Set a connection's access to Read in Connections."
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
-msgid "no connection open · set one to read in connections"
+msgid "no connection open"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "set one to read in connections"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -13580,7 +13572,11 @@ msgid "Turn on Allow programmatic access above."
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
-msgid "access is off · turn on allow programmatic access"
+msgid "access is off"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "turn on allow programmatic access"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -13591,7 +13587,7 @@ msgstr ""
 msgid "Ask your administrator."
 msgstr ""
 
-#: src/ui/settings/cli_test.rs
+#: src/ui/settings/cli_test.rs src/ui/settings/terminal.rs
 msgid "off by your administrator's policy"
 msgstr ""
 
@@ -13606,7 +13602,11 @@ msgid ""
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
-msgid "not reached · quit tabletist and open it again"
+msgid "not reached"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "quit tabletist and open it again"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -13625,13 +13625,17 @@ msgid "This command line is a different version"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
-#, rust-format
-msgid "different version · older, this is {ours}"
+msgid "different version"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
 #, rust-format
-msgid "different version · {theirs}, this is {ours}"
+msgid "older, this is {ours}"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "{theirs}, this is {ours}"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -13643,7 +13647,11 @@ msgid "Name it by its path, as Copy agent instructions does."
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
-msgid "program not found · name it by its path"
+msgid "program not found"
+msgstr ""
+
+#: src/ui/settings/cli_test.rs
+msgid "name it by its path"
 msgstr ""
 
 #: src/ui/settings/cli_test.rs
@@ -14077,7 +14085,7 @@ msgid "Keep published queries' values"
 msgstr ""
 
 #: src/ui/settings/mod.rs
-msgid "Notify when an agent connects"
+msgid "Notify when an MCP agent connects"
 msgstr ""
 
 #: src/ui/settings/mod.rs src/ui/settings/terminal.rs
@@ -14219,6 +14227,10 @@ msgstr ""
 
 #: src/ui/settings/mod.rs
 msgid "Close brackets"
+msgstr ""
+
+#: src/ui/settings/mod.rs
+msgid "Notify when mcp connects"
 msgstr ""
 
 #: src/ui/settings/mod.rs
@@ -14536,6 +14548,96 @@ msgstr ""
 #: src/ui/settings/mod.rs
 msgid "Open a connection to see its agents"
 msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "No connection is open"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "{n} connection is open"
+msgid_plural "{n} connections are open"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/programs.rs
+msgid ""
+"Set a connection to Read or Published queries in Connections. New "
+"connections start off"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "Keep running with every window closed"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "Off. Programs are served while this window is open"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "Running in this window"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "Running in the background service"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "On. The background service serves programs"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "On, but nothing is served until it can be"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgctxt "programmatic access"
+msgid "Unknown"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "Nothing can connect"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+msgid "No calls since Tabletist opened"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "Last call {ago}"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "Last call {ago}, on {connection}"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "{n} MCP agent connected. {call}"
+msgid_plural "{n} MCP agents connected. {call}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "{rest} and {last}"
+msgstr ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "{names} and {n} more"
+msgid_plural "{names} and {n} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/programs.rs
+#, rust-format
+msgid "{names}. {n} more is off"
+msgid_plural "{names}. {n} more are off"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
 msgid "Show History"
@@ -14974,27 +15076,27 @@ msgid "system monospace"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "Set for each connection"
+msgid "Running in the service"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "attached"
+msgid "Programmatic access"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "unattached"
+msgid "review programmatic access"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "serves programs itself"
+msgid "shows activity"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "does not serve programs"
+msgid "this computer only"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "This window"
+msgid "Keep running, windows closed"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15006,23 +15108,31 @@ msgid "Start at login"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "the service starts when you log in"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "only when you start it"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "Service check"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "MCP (deprecated)"
+msgid "on the website"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "Programmatic access"
+msgid "opens it"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "tests again · no query runs"
+msgid "for AGENTS.md or CLAUDE.md"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "tests · no query runs"
+msgid "copy agent instructions"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15034,36 +15144,43 @@ msgid "opens the migration guide"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "no agents"
+msgid "MCP (deprecated)"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
 #, rust-format
-msgid "{n} agent"
-msgid_plural "{n} agents"
+msgid "{n} change"
+msgid_plural "{n} changes"
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/ui/settings/terminal.rs
-msgid "running"
+msgid "Waits for your approval"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "in connections"
+msgid "no connection"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "on a row"
+msgid "opens connections"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "copy agent instructions"
+msgid "on a row there sets it"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid ""
-"every connection has an agents section: off, published queries or read, with "
-"limits on rows and time; new connections start off"
+msgctxt "connections programs can use"
+msgid "Open"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "tests again · no query runs"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "tests · no query runs"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15142,7 +15259,7 @@ msgid "tabs reconnect on use"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "while tabletist is open"
+msgid "scripts and coding agents, this computer only"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
@@ -15292,14 +15409,6 @@ msgid "start or stop"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "serve or attach"
-msgstr ""
-
-#: src/ui/settings/terminal.rs
-msgid "Serve from this window or attach one"
-msgstr ""
-
-#: src/ui/settings/terminal.rs
 msgid "Restart the background service"
 msgstr ""
 
@@ -15332,7 +15441,15 @@ msgid "Unlock the keyring"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
-msgid "show agents tab"
+msgid "serve or attach"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Serve from this window or attach one"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "show activity"
 msgstr ""
 
 #: src/ui/settings/terminal.rs

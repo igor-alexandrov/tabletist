@@ -158,29 +158,38 @@ off, the SQL editor has no [Ask](/sql-editor/#ask).
 A test is one request to `https://api.anthropic.com/v1/models`, which
 sends the key and nothing of your databases.
 
-A sixth pane, **Agents**, sets what the `[mcp]` keys
-hold (their name is from before the command line, and stays). Its
-**Command line** section shows the commands an agent runs, with **Copy
-agent instructions** and **Test command line**, which runs `tabletist
-doctor` and says what it found; **Legacy integrations** has the
-[migration guide](/mcp-migration/) for agents set up with MCP.
-The status at the top is **Running** only when programs can connect. The
-**Background service** section shows what serves them. If nothing does, it
-shows the reason and [what you can do](/command-line/#its-windows).
-There you can start, stop and [restart](/command-line/#restart-it) the
-service, and **Check now** whether it
-[can read your approvals](/command-line/#whether-it-can-read-your-approvals).
-**Start the background service when I log in** says what your next login
-does: **On**, **Off**, **Needs repair**, **Blocked**, **Not confirmed** or
-**Not known**. Its button changes that alone, and starts or stops no service:
-see [Start at login](/command-line/#start-at-login).
+A sixth pane, **Agents & CLI**, sets what programs may do: scripts and
+coding agents that use the [command line](/command-line/). It holds what
+the `[mcp]` keys hold (their name is from before the command line, and
+stays).
+
+- The first group says who serves programs: **Running in this window**,
+  **Running in the background service**, or why nothing does and
+  [what you can do](/command-line/#its-windows). It says when the last call
+  came, and on which connection, and **Show activity** shows the calls. Under
+  it you start, stop and [restart](/command-line/#restart-it) the background
+  service, which goes on with every window closed, and have it
+  [start when you log in](/command-line/#start-at-login). Where the service
+  could not [read your approvals](/command-line/#whether-it-can-read-your-approvals),
+  a line says so.
+- **Command line** shows commands to try. **Test command line** runs
+  `tabletist doctor` and says what it found.
+- **Coding agents** has **Copy agent instructions**, and the
+  [migration guide](/mcp-migration/) for agents set up with MCP.
+- **Connections they can use** says how many connections are open to
+  programs, and names them, production first, as far as there is room. You
+  set each one in Connections. While something that was changed outside
+  Tabletist waits for your approval, it is said here, with **Review**.
+
+Where your [administrator's policy](/administrator-policy/) turns
+programmatic access off, the pane says so:look[, and has no switch in the macOS, Windows and Linux classic looks. The Omarchy look says it under the switch, which does nothing]{all}:look[, and has no switch]{mac win linux}:look[ under the switch, which does nothing]{omarchy}.
 [Agents](/agents/#connect-an-agent) is the guide.
 
 | Option | Choices | Default |
 | --- | --- | --- |
 | **Allow programmatic access** | On or off. Off ends every session of the command line and of agents | Off |
 | **Keep the activity log** | 7, 30, 90 or 365 days | 30 days |
-| **Notify when an agent connects** | On or off | On |
+| :look[**Notify when an MCP agent connects** (Omarchy: notify when mcp connects)]{all}:look[**Notify when an MCP agent connects**]{mac win linux}:look[**notify when mcp connects**]{omarchy} | On or off. A command line's session lasts one command, and you are not told of it | On |
 | **Keep published queries' values** | On or off. On, the log keeps the values of a published query's run whose caller asked for a reference, encrypted, so that you can [replay it](/agents/#values-of-published-queries) | Off |
 
 The last pane, **Updates**, says whether a newer version is out, and sets
@@ -279,7 +288,7 @@ never offered. **Skip this version** :look[(Omarchy: `S`)]{all}:look[(`S`)]{omar
 that version is not offered by a scheduled check, and a newer one is. A
 check you ask for offers it anyway.
 
-:look[On macOS and Windows the window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents pane, a reset leaves the server's switch as it is.]{mac win all}:look[The window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents pane, a reset leaves the server's switch as it is.]{linux}
+:look[On macOS and Windows the window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents & CLI pane, a reset leaves the server's switch as it is.]{mac win all}:look[The window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents & CLI pane, a reset leaves the server's switch as it is.]{linux}
 :look[In the Omarchy look the file is shown beside the options.]{omarchy all}
 
 ::::look{all}

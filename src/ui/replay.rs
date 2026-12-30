@@ -47,7 +47,7 @@ pub fn sentence(why: Unavailable) -> Msgid {
             msgid("Its caller asked for no reference, so its values were not kept.")
         }
         Unavailable::ValuesNotAllowed => {
-            msgid("Settings › Agents does not let the values of published queries be kept.")
+            msgid("Settings › Agents & CLI does not let the values of published queries be kept.")
         }
         Unavailable::ValuesCut => msgid("Its values were more than the log keeps."),
         Unavailable::NoKey => msgid("The keyring has no key to check the call with."),
@@ -59,7 +59,7 @@ pub fn sentence(why: Unavailable) -> Msgid {
         }
         Unavailable::AccessOff => msgid("Programmatic access is off."),
         Unavailable::NotServed => msgid(
-            "This window cannot replay calls now: programs are served elsewhere, or not at all. Settings › Agents says which.",
+            "This window cannot replay calls now: programs are served elsewhere, or not at all. Settings › Agents & CLI says which.",
         ),
         Unavailable::ConnectionGone => msgid("Its connection was deleted."),
         Unavailable::NoLongerAllowed => msgid("Programs may not read its connection any more."),

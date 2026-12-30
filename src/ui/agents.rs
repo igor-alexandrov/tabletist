@@ -69,7 +69,7 @@ pub fn copy_reference(ctx: &egui::Context, reference: &str, locale: crate::i18n:
 
 /// What the Nobody here state's buttons ask for.
 enum NoneAsk {
-    /// Agent instructions…: Settings › Agents.
+    /// Agent instructions…: Settings › Agents & CLI.
     Settings,
     Log,
 }

@@ -4249,7 +4249,7 @@ fn letters(
                 actions.push(Action::TurnAgentsOn);
             }
             // Settings… with access off, Agent instructions… with nobody
-            // here: both are Settings › Agents.
+            // here: both are Settings › Agents & CLI.
             (Some(Command::ShowAgentSettings), _)
                 if agents_view(workspace) == Some(crate::model::AgentsView::Activity)
                     && matches!(

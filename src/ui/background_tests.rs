@@ -1,4 +1,4 @@
-//! The background service in Settings › Agents and on the Agents tab, in
+//! The background service in Settings › Agents & CLI and on the Agents tab, in
 //! every look: how it is, why it is paused, that this window is not
 //! attached, and what can be pressed, each by its name to a screen reader.
 
@@ -50,7 +50,7 @@ fn the_pane_says_how_the_service_is() {
     let states = [
         (
             Supervision::Attached(status(State::Serving, None)),
-            "Programs are served also with every window closed",
+            "On. The background service serves programs",
         ),
         (
             Supervision::Attached(paused()),
@@ -73,12 +73,17 @@ fn the_pane_says_how_the_service_is() {
         harness.settle();
         // Nothing is said to be served that is not.
         assert!(
-            has(&mut harness, "Programmatic access is off"),
+            has(&mut harness, "Nothing can connect"),
             "{}",
             harness.app.look.name
         );
         for (now, words) in states.clone() {
             supervised(&mut harness, now);
+            // The terminal look's row says On, and no more.
+            let words = match look.terminal && words.starts_with("On.") {
+                true => "● running in the service",
+                false => words,
+            };
             assert!(
                 has(&mut harness, words),
                 "{}: {words}",
@@ -129,10 +134,9 @@ fn the_terminal_looks_rows_do_the_same() {
     harness.app.apply(Action::ShowAgentSettings);
     supervised(&mut harness, Supervision::Gone);
     let rows = crate::model::SettingsPane::Agents.rows();
-    let window = crate::model::SettingsRow::ServiceWindow;
-    for _ in 0..rows.iter().position(|row| *row == window).unwrap() {
-        super::tests::type_key(&mut harness, egui::Key::J, "j");
-    }
+    let state = crate::model::SettingsRow::AgentsStatus;
+    let at = rows.iter().position(|row| *row == state).unwrap();
+    harness.app.apply(Action::SelectSettingsRow(at));
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
     assert!(matches!(asked(&harness), Some(ServiceCommand::ServeHere)));
@@ -140,7 +144,7 @@ fn the_terminal_looks_rows_do_the_same() {
     supervised(&mut harness, Supervision::Embedded);
     let serving = Supervision::Beside(Some(status(State::Serving, None)));
     supervised(&mut harness, serving);
-    harness.click("Background service");
+    harness.click("Keep running, windows closed");
     harness.settle();
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
@@ -269,6 +273,14 @@ fn answered(harness: &mut Harness, anchor: &crate::approvals::store::MemoryAncho
 }
 
 const SERVED: &str = "Programs are served while this window is open";
+/// The status while this window serves programs.
+const HERE: &str = "Running in this window";
+
+/// Whether the pane says that this window serves, as its look does.
+fn serves(harness: &mut Harness) -> bool {
+    let small = format!("● {}", HERE.to_lowercase());
+    harness.has(HERE) || harness.has(&small)
+}
 
 /// Each step of a start that fails is said as it is: that this window
 /// serves only once its server listens, and why the service does not run
@@ -281,7 +293,7 @@ fn the_pane_says_what_came_of_a_service_that_did_not_start() {
         harness.app.apply(Action::ShowAgentSettings);
         harness.settle();
         let name = harness.app.look.name;
-        assert!(has(&mut harness, SERVED), "{name}");
+        assert!(serves(&mut harness), "{name}");
         let says = |harness: &mut Harness, outcome: &str| {
             // The reason as it was said, in the terminal look too.
             let label = |words: &str| harness.app.look.label(words);
@@ -294,11 +306,11 @@ fn the_pane_says_what_came_of_a_service_that_did_not_start() {
         };
         let start = Action::Service(ServiceAct::Start);
         harness.app.apply(start);
-        assert!(has(&mut harness, SERVED), "{name}");
+        assert!(serves(&mut harness), "{name}");
         found(&mut harness, None, Readiness::Verified);
         told(&mut harness, AgentsEvent::Stopped);
         assert!(has(&mut harness, "The background service is starting"));
-        assert!(!has(&mut harness, SERVED), "{name}");
+        assert!(!serves(&mut harness), "{name}");
         let why = ServiceSaid::NotStarted("No room.".into());
         told(&mut harness, AgentsEvent::ServiceSaid(why));
         supervised(&mut harness, Supervision::Embedded);
@@ -329,10 +341,12 @@ fn the_pane_says_what_came_of_a_service_that_did_not_start() {
         // A service that serves ends it.
         let serving = Supervision::Attached(status(State::Serving, None));
         supervised(&mut harness, serving);
-        assert!(has(
-            &mut harness,
-            "Programs are served also with every window closed"
-        ));
+        assert!(!harness.has("The background service did not start"));
+        assert!(
+            harness.has("Running in the background service")
+                || harness.has("● running in the service"),
+            "{name}"
+        );
     }
 }
 
@@ -343,12 +357,10 @@ fn the_status_and_the_buttons_follow_what_listens() {
         let mut harness = serving(look);
         harness.app.apply(Action::ShowAgentSettings);
         harness.settle();
-        assert!(harness.has("this computer only"));
+        assert!(harness.has(HERE));
         assert!(!harness.has("Serve from this window"));
         told(&mut harness, AgentsEvent::Failed("no space".into()));
-        assert!(!harness.has("this computer only") && harness.has("Nothing can connect"));
-        // What programs may do is still set and reviewed here.
-        assert!(harness.has("Review programmatic access"));
+        assert!(!harness.has(HERE) && harness.has("Not running"));
         let starts = |harness: &Harness| {
             let sent = harness.app.backend.sent.iter();
             sent.filter(|sent| matches!(sent, Command::Agents(AgentsCommand::Start { .. })))
@@ -358,13 +370,13 @@ fn the_status_and_the_buttons_follow_what_listens() {
         harness.click("Serve from this window");
         harness.settle();
         assert_eq!(starts(&harness), before + 1);
-        assert!(harness.has("Nothing can connect"));
+        assert!(!harness.has(HERE));
         assert!(!harness.has("Serve from this window"));
         told(&mut harness, AgentsEvent::Started { kept_aside: None });
-        assert!(harness.has("this computer only"));
+        assert!(harness.has(HERE));
         // A service that says nothing is not said to be reached.
         supervised(&mut harness, Supervision::Beside(None));
-        assert!(!harness.has("this computer only") && harness.has("The service does not say"));
+        assert!(!harness.has(HERE) && harness.has("Unknown"));
     }
 }
 
@@ -464,9 +476,9 @@ fn a_refused_start_is_recovered_from_by_its_buttons() {
         for label in ["Start service", "Check now", ASKS] {
             assert!(!harness.has(label), "{label}");
         }
-        assert!(harness.has(SERVED));
+        assert!(serves(&mut harness));
         found(&mut harness, None, SILENT);
-        assert!(harness.has(SERVED) && harness.has("Start service"));
+        assert!(serves(&mut harness) && harness.has("Start service"));
         harness.click(ASKS);
         assert_eq!(checks(&harness).last().map(|(_, asks)| *asks), Some(true));
         assert_eq!(checks(&harness).len(), 2);
@@ -499,7 +511,7 @@ fn a_refused_start_is_recovered_from_by_its_buttons() {
         );
         assert!(!harness.has(ASKS));
         assert!(asked(&harness).is_none_or(|asked| matches!(asked, ServiceCommand::Check { .. })));
-        assert!(harness.has(SERVED));
+        assert!(serves(&mut harness));
     }
 }
 
@@ -513,21 +525,24 @@ fn the_terminal_looks_keys_check_and_ask_once() {
     harness.settle();
     let rows = SettingsPane::Agents.rows();
     let at = |row| rows.iter().position(|other| *other == row).unwrap();
-    for _ in 0..at(SettingsRow::ServiceCheck) {
-        super::tests::type_key(&mut harness, egui::Key::J, "j");
-    }
+    // Not there until something has looked: a start does.
+    harness.app.apply(Action::Service(ServiceAct::Start));
+    found(&mut harness, None, SILENT);
+    let check = at(SettingsRow::ServiceCheck);
+    harness.app.apply(Action::SelectSettingsRow(check));
+    harness.settle();
     let held = || crate::testing::key(egui::Key::Enter, egui::Modifiers::NONE);
     harness.frame(vec![held()]);
     harness.frame(vec![held()]);
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
-    assert_eq!(checks(&harness).len(), 1);
+    assert_eq!(checks(&harness).len(), 2);
     found(&mut harness, None, SILENT);
     super::tests::type_key(&mut harness, egui::Key::J, "j");
     harness.frame(vec![held()]);
     harness.frame(vec![held()]);
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     let sent: Vec<_> = checks(&harness).iter().map(|(_, asks)| *asks).collect();
-    assert_eq!(sent, [false, true]);
+    assert_eq!(sent, [false, false, true]);
     found(&mut harness, Some(false), SILENT);
     heard(&mut harness, "Access was not given. Nothing changed");
     // Each is drawn as the row it is.
@@ -656,6 +671,12 @@ fn start_at_login_is_said_as_it_is_and_offers_what_can_be_done() {
         for (entry, words, acts) in login_states() {
             let mut harness = read_login(look, entry);
             let name = harness.app.look.name;
+            // Its row says how it is, and its hint the rest.
+            let words = match (look.terminal, acts) {
+                (true, [ServiceAct::LoginOn]) => "[ ]",
+                (true, [ServiceAct::LoginOff]) => "[x]",
+                _ => words,
+            };
             let small = harness.app.look.label(words);
             let said = labels(&harness.settle());
             let has = |words: &str| said.iter().any(|label| label.contains(words));
@@ -663,6 +684,11 @@ fn start_at_login_is_said_as_it_is_and_offers_what_can_be_done() {
             // The terminal look has a row, whose Enter is the first of them.
             if look.name != Look::omarchy().name {
                 assert!(has("Start the background service when I log in"));
+                // Plainly on or off: a switch, and no button.
+                let acts = match acts {
+                    [ServiceAct::LoginOn | ServiceAct::LoginOff] => &[][..],
+                    acts => acts,
+                };
                 for act in all {
                     let there = harness.has(&label(act).say(harness.app.locale));
                     assert_eq!(there, acts.contains(&act), "{name}: {words}: {act:?}");
@@ -677,6 +703,8 @@ fn start_at_login_is_said_as_it_is_and_offers_what_can_be_done() {
     assert!(!harness.has("Start the background service when I log in"));
 }
 
+const LOGIN: &str = "Start the background service when I log in";
+
 /// By a screen reader's press, and what it came to is read out.
 #[test]
 fn start_at_login_is_turned_on_once_and_what_the_check_found_is_said() {
@@ -687,16 +715,20 @@ fn start_at_login_is_turned_on_once_and_what_the_check_found_is_said() {
             &mut harness,
             Supervision::Beside(Some(status(State::Serving, None))),
         );
-        harness.click("Turn on start at login");
-        harness.settle();
-        assert!(!harness.has("Turn on start at login"));
+        let switch = |harness: &mut Harness| {
+            let tree = harness.settle();
+            crate::testing::node(&tree, LOGIN, egui::accesskit::Role::CheckBox).is_some()
+        };
+        harness.click_as(LOGIN, egui::accesskit::Role::CheckBox);
+        // No switch until the system has said how it is.
+        assert!(!switch(&mut harness));
         let asked: Vec<_> = logins(&harness).iter().map(|(_, change)| *change).collect();
         assert_eq!(asked, [None, Some(crate::startup::Command::Enable)]);
         login_answers(&mut harness, states[1].0.clone());
         assert_eq!(checks(&harness).len(), 1);
         found(&mut harness, None, SILENT);
         // It is on, and the service runs: neither is said to be undone.
-        assert!(harness.has("Turn off start at login") && harness.has("Stop service"));
+        assert!(switch(&mut harness) && harness.has("Stop service"));
         let said = labels(&harness.settle()).join("\n");
         let next = "This is about the service's next start: the one that runs now goes on";
         assert!(said.contains(next), "{said}");
@@ -722,9 +754,9 @@ fn the_terminal_looks_rows_restart_and_set_start_at_login() {
         &mut harness,
         Supervision::Beside(Some(status(State::Serving, None))),
     );
-    for _ in 0..at(SettingsRow::ServiceRestart) {
-        super::tests::type_key(&mut harness, egui::Key::J, "j");
-    }
+    let restart = at(SettingsRow::ServiceRestart);
+    harness.app.apply(Action::SelectSettingsRow(restart));
+    harness.settle();
     enter(&mut harness);
     assert_eq!(checks(&harness).len(), 1);
     found(&mut harness, None, Readiness::Verified);
@@ -744,6 +776,12 @@ fn the_terminal_looks_rows_restart_and_set_start_at_login() {
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     let last = logins(&harness).last().unwrap().1;
     assert_eq!(last, Some(crate::startup::Command::Enable));
+    // The mark is pressed too, as an option's is, wherever the cursor is.
+    login_answers(&mut harness, states[1].0.clone());
+    harness.app.apply(Action::SelectSettingsRow(0));
+    harness.click_as(LOGIN, egui::accesskit::Role::CheckBox);
+    let last = logins(&harness).last().unwrap().1;
+    assert_eq!(last, Some(crate::startup::Command::Disable));
 }
 
 /// A restart is offered beside a service that runs, by its name, and not

@@ -1,6 +1,6 @@
 //! Review programmatic access, through AccessKit: what the files give
 //! programs beyond what this computer approved is named and held, Keep
-//! serves it, Turn off puts it back, and Settings › Agents opens it. In
+//! serves it, Turn off puts it back, and Settings › Agents & CLI opens it. In
 //! both looks.
 
 use crate::backend::{AgentsCommand, Command};
@@ -137,12 +137,16 @@ fn later_leaves_it_held_and_programs_without_it() {
 fn settings_agents_and_the_terminal_command_open_the_review() {
     let mut harness = Harness::with_size(egui::vec2(1920.0, 2400.0));
     harness.set_look(Look::macos());
+    // Turned on outside the app: it waits for the person.
+    harness.app.settings.mcp_enabled = true;
+    harness.app.check_agents();
     harness.app.apply(Action::ShowSettings);
     harness
         .app
         .apply(Action::ShowSettingsPane(SettingsPane::Agents));
     harness.settle();
-    harness.click("Review programmatic access");
+    assert!(harness.has("1 change is waiting for your approval"));
+    harness.click("Review");
     harness.settle();
     assert!(matches!(harness.app.dialog, Some(Dialog::AccessReview)));
     // The terminal look: `:review`, from a connected window.

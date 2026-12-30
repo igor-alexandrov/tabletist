@@ -501,8 +501,8 @@ The prefixes hold for one database of one server, as the connection signs
 in now. Change the server, the database, the user, TLS or the tunnel, and
 programs read nothing until you confirm again. So it is with a wider
 access, another prefix or a higher limit: what you confirmed before stays
-in force, and the rest waits in **Settings › Agents**, under
-[Review programmatic access](/agents/#review-programmatic-access), which
+in force, and the rest waits in **Settings › Agents & CLI**, whose
+**Review** opens [Review programmatic access](/agents/#review-programmatic-access), which
 says why. A change made in `connections.toml` by hand or by a program
 waits there too, and **Keep all** does not keep it. It needs the
 [system keyring](/agents/#without-a-keyring).

@@ -334,7 +334,7 @@ fn owned(found: &Found) -> (&'static str, String) {
         Found::Embedded { .. } => (
             "desktop_serving",
             "An open Tabletist serves programs itself, and was left alone. Quit it, or turn \
-             off Allow programmatic access in its Settings › Agents, then try again."
+             off Allow programmatic access in its Settings › Agents & CLI, then try again."
                 .to_owned(),
         ),
         Found::Incompatible { version, .. } => (

@@ -70,6 +70,11 @@ fn now() -> Option<Timestamp> {
     Timestamp::from_second(i64::try_from(crate::util::now_secs()).ok()?).ok()
 }
 
+/// How long ago `at` was, in words.
+pub(super) fn since(at: std::time::SystemTime, zone: &TimeZone, locale: Locale) -> Option<String> {
+    Some(ago(Timestamp::try_from(at).ok()?, now()?, zone, locale))
+}
+
 /// How long before `now` the time `at` was: "just now", "5 min ago",
 /// "2 h ago", "yesterday", "3 days ago", "4 months ago", "2 years ago". The
 /// days are `zone`'s. A time ahead of `now`, of a clock that runs fast, is

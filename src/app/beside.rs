@@ -1245,7 +1245,7 @@ impl App {
                     said.push_str(&more.say(locale));
                 };
                 if status.state == crate::supervision::State::Paused {
-                    add(msgid("It is paused: see Settings › Agents."));
+                    add(msgid("It is paused: see Settings › Agents & CLI."));
                 }
                 if self.supervision.attached() {
                     add(msgid(

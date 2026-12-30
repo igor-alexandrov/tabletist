@@ -18,7 +18,7 @@ Nothing you set up has to change today:
   keeps working. Its access, its limits and its log are what they were.
 - Its three tools, `list_connections`, `describe_schema` and `run_query`,
   answer as they did, with the same refusals and the same codes.
-- **Settings › Agents**, `settings.toml`, `connections.toml`,
+- **Settings › Agents & CLI**, `settings.toml`, `connections.toml`,
   `managed.toml` and the activity log keep their places and their keys.
   The switch is now named **Allow programmatic access**, and it is still
   `[mcp] enabled` in `settings.toml`.
@@ -59,10 +59,10 @@ refusal has the same `code`, and the command's
 
 ## Move an agent
 
-1. In **Settings › Agents**, under **Command line**, choose **Test
+1. In **Settings › Agents & CLI**, under **Command line**, choose **Test
    command line**. It runs `tabletist doctor` and says whether the
    program can reach Tabletist, and how many connections it can see.
-2. Choose **Copy agent instructions**, and paste them into your project's
+2. Under **Coding agents**, choose **Copy agent instructions**, and paste them into your project's
    agent instructions: `AGENTS.md`, `CLAUDE.md` or the like. They name
    the program as your shell finds it.
 3. Or install the [Tabletist skill](#the-skill), which teaches an agent

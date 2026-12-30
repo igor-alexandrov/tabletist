@@ -1495,6 +1495,71 @@ fn shots() {
     }
 }
 
+/// Settings › Agents & CLI in every look, tall enough for the whole pane:
+/// this window serving, a service beside it with a check that failed, and
+/// many connections with a change that waits.
+#[test]
+#[ignore = "renders with wgpu; run with --features shots -- --ignored"]
+fn agents_and_cli_shots() {
+    use crate::backend::{AgentsEvent, Event};
+    use crate::connections::AgentAccess;
+    let scene = |harness: &mut Harness, others: usize, waits: bool, beside: bool| {
+        let tab = workspace(harness);
+        let own = harness.app.workspace(tab).unwrap().conn_id.clone();
+        let mut open = vec![own];
+        for n in 0..others {
+            let mut other = saved();
+            other.name = ["Reports", "Billing", "Returns", "Archive"][n % 4].into();
+            other.environment = [Environment::Production, Environment::Staging][n / 4 % 2];
+            open.push(other.id.clone());
+            harness.app.connections.upsert(other);
+        }
+        harness.app.apply(Action::TurnAgentsOn);
+        for conn in open {
+            let access = AgentAccess::Read;
+            harness.app.apply(Action::SetAgentAccess { conn, access });
+        }
+        let started = AgentsEvent::Started { kept_aside: None };
+        harness.app.apply(Action::Backend(Event::Agents(started)));
+        if waits {
+            let mut other = saved();
+            other.name = "Payroll".into();
+            other.environment = Environment::Production;
+            other.agents.access = AgentAccess::Read;
+            harness.app.connections.upsert(other);
+            harness.app.check_agents();
+        }
+        if beside {
+            let now = crate::supervision::Supervision::Beside(None);
+            let event = Event::Agents(AgentsEvent::Service(now));
+            harness.app.apply(Action::Backend(event));
+        }
+        harness.app.dirs.home = Some(PathBuf::from("/home/demo"));
+        harness.app.dirs.config = PathBuf::from("/home/demo/.config/tabletist");
+        harness.app.apply(Action::ShowAgentSettings);
+        harness.settle();
+    };
+    let looks = crate::theme::Look::ALL;
+    for (name, others, waits, beside) in [
+        ("one", 0, false, false),
+        ("many", 8, true, false),
+        ("beside", 1, false, true),
+    ] {
+        for look in looks {
+            for (size, width) in [((1440.0, 1160.0), "wide"), ((760.0, 1160.0), "narrow")] {
+                let size = egui::vec2(size.0, size.1);
+                let light = name != "many";
+                let mut harness = Harness::for_shots(size, 1.0, light, look);
+                scene(&mut harness, others, waits, beside);
+                harness.shot(&out(&format!(
+                    "agents-cli-{name}-{width}-{}.png",
+                    look.name
+                )));
+            }
+        }
+    }
+}
+
 /// Runs the active SQL editor's statement, or `all` of its script.
 fn run_sql(harness: &mut Harness, tab: ConnTabId, all: bool) {
     let sql_tab = harness.app.workspace(tab).unwrap().active_tab.unwrap();

@@ -296,7 +296,7 @@ fn the_russian_settings_name_every_pane_and_row() {
         "Оформление",
         "Редактор",
         "Клавиатура",
-        "Агенты",
+        "Агенты и CLI",
         "Обновления",
     ];
     for look in [Look::macos(), Look::omarchy()] {

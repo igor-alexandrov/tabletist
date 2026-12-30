@@ -174,7 +174,7 @@ pub fn after_help() -> String {
         "Without a command, Tabletist opens its window. The commands read the connections you \
          open to programmatic access, through the running Tabletist, or the background service \
          `tabletist service start` starts, read-only: turn on Allow programmatic access in \
-         Settings › Agents first. `tabletist mcp` is deprecated: use \
+         Settings › Agents & CLI first. `tabletist mcp` is deprecated: use \
          these commands for new integrations. Exit codes: {}.",
         codes.join(", ")
     )

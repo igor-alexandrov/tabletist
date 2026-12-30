@@ -368,8 +368,9 @@ fn actions(report: &Report) -> Vec<String> {
              Agents access to Read."
                 .to_owned(),
         ),
-        Status::AccessOff => actions
-            .push("Turn on Allow programmatic access in Tabletist's Settings › Agents.".to_owned()),
+        Status::AccessOff => actions.push(
+            "Turn on Allow programmatic access in Tabletist's Settings › Agents & CLI.".to_owned(),
+        ),
         Status::PolicyOff => actions.push(
             "Your administrator's policy turns programmatic access off: ask your administrator."
                 .to_owned(),
@@ -388,7 +389,7 @@ fn actions(report: &Report) -> Vec<String> {
             // An open window may serve nothing, which is not seen from here.
             actions.push(
                 "If Tabletist is already open, check the status and any recovery instructions in \
-                 Settings › Agents."
+                 Settings › Agents & CLI."
                     .to_owned(),
             );
         }
