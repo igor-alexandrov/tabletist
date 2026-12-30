@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 19:51-0500\n"
+"POT-Creation-Date: 2026-12-29 21:26-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -14737,14 +14737,13 @@ msgstr ""
 "Itens de Início e Extensões e verifique de novo"
 
 #: src/ui/settings/login.rs
+#, rust-format
 msgid ""
 "systemd keeps it from starting: its unit is masked, or changed from outside "
-"its file. See systemctl --user status dev.tabletist.Tabletist.service, then "
-"check again"
+"its file. See systemctl --user status {unit}, then check again"
 msgstr ""
 "O systemd impede o início: a unidade dele está mascarada ou foi alterada "
-"fora do arquivo dela. Veja systemctl --user status "
-"dev.tabletist.Tabletist.service e verifique de novo"
+"fora do arquivo dela. Veja systemctl --user status {unit} e verifique de novo"
 
 #: src/ui/settings/mod.rs src/ui/settings/sheet.rs
 msgid "A selection always wins"

@@ -37,6 +37,9 @@ pub use state::{
     steps,
 };
 
+/// systemd's name of the entry, for good: a later version finds it by this.
+pub const UNIT: &str = "dev.tabletist.Tabletist.service";
+
 /// The lock of whoever changes the entry: a window and a command do not
 /// cross. It holds off Tabletist alone, and no tool of the system's.
 const LOCK: &str = "startup.lock";
