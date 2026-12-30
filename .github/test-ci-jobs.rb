@@ -3,6 +3,14 @@ require "uri"
 require "yaml"
 
 jobs = YAML.safe_load_file(File.join(__dir__, "workflows/ci.yml")).fetch("jobs")
+linux = "blacksmith-2vcpu-ubuntu-2404"
+%w[quality standalone integration-build].each do |name|
+  abort "#{name} must use the Linux CI runner" unless jobs.dig(name, "runs-on") == linux
+end
+# Preserve the platform names in check results and route only Linux to Blacksmith.
+mixed_runner = "${{ matrix.os == 'ubuntu-latest' && '#{linux}' || matrix.os }}"
+abort "Unexpected workspace test runner" unless jobs.dig("test", "runs-on") == mixed_runner
+
 platforms = jobs.dig("test", "strategy", "matrix", "os")
 abort "Missing platform tests" unless platforms.sort == %w[macos-latest ubuntu-latest windows-latest]
 mac = jobs.dig("standalone-macos", "strategy", "matrix", "os")
@@ -48,7 +56,7 @@ end
 # Login start is tried with each system's own service manager, and only by
 # the scripts that refuse a machine in use.
 startup = jobs.fetch("startup")
-abort "startup must run on its matrix OS" unless startup["runs-on"] == '${{ matrix.os }}'
+abort "Unexpected startup test runner" unless startup["runs-on"] == mixed_runner
 abort "Missing native startup tests" unless startup.dig("strategy", "matrix", "os").sort == (platforms + ["macos-15-intel"]).sort
 { "Linux" => "startup-linux.sh", "macOS" => "startup-macos.sh", "Windows" => "startup-windows.ps1" }.each do |os, script|
   step = startup.fetch("steps").find { |s| s["run"]&.start_with?("packaging/ci/#{script} ") }

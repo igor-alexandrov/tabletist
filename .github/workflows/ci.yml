@@ -27,7 +27,7 @@ env:
 # .github/ci-tests.toml on all three invocations so Cargo can reuse DuckDB.
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +71,7 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'blacksmith-2vcpu-ubuntu-2404' || matrix.os }}
     # Windows also builds the relay without debug assertions. The workspace
     # tests alone have taken 79 minutes on a cold cache.
     timeout-minutes: 180
@@ -193,7 +193,7 @@ jobs:
   standalone:
     name: standalone integration
     # Pinned: the namespace step below is written for 24.04's AppArmor.
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -327,7 +327,7 @@ jobs:
   # configuration, and refuse any machine but a disposable one.
   startup:
     name: startup (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'blacksmith-2vcpu-ubuntu-2404' || matrix.os }}
     # Compiles DuckDB where no cache has it.
     timeout-minutes: 120
     strategy:
@@ -375,7 +375,7 @@ jobs:
 
   integration-build:
     name: Database and SSH integration
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
