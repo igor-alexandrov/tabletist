@@ -1,0 +1,22 @@
+---
+// The closing call: one per page, its words the page's own.
+import Icon from './Icon.astro';
+import { REPO, GITHUB } from '../../data/site';
+interface Props { title: string; text?: string; primary?: [string, string]; second?: [string, string]; star?: boolean }
+const { title, text, primary = ['Download Tabletist', '/download/'], second, star = true } = Astro.props;
+---
+<section class="cta"><div class="wrap">
+	<div><h2>{title}</h2>{text && <p>{text}</p>}</div>
+	<div class="row">
+		<a class="btn primary" href={primary[1]}>{primary[0]}</a>
+		{second && <a class="btn" href={second[1]}>{second[0]}</a>}
+		{star && <a class="btn quiet" href={REPO}><Icon name="github" size={18} />Star on GitHub<span class="n">{GITHUB.stars}</span></a>}
+	</div>
+</div></section>
+<style>
+	.cta { border-top: 1px solid var(--line); background: radial-gradient(50rem 22rem at 50% 115%, var(--sky), transparent 72%), var(--bg); padding-block: clamp(3.5rem, 7vw, 6rem); }
+	.wrap { display: flex; flex-wrap: wrap; gap: 2rem 3rem; align-items: end; justify-content: space-between; }
+	.wrap > :first-child { max-width: 36rem; }
+	p { color: var(--dim); margin-top: .9rem; font-size: var(--t-lead); line-height: 1.5; }
+	.n { font-variant-numeric: tabular-nums; color: var(--faint); font-weight: 500; }
+</style>

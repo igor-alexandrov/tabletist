@@ -1,0 +1,45 @@
+---
+import '../styles/tokens.css';
+import '../styles/site.css';
+import Boot from '../components/site/Boot.astro';
+import Header from '../components/site/Header.astro';
+import Footer from '../components/site/Footer.astro';
+import Behaviour from '../components/site/Behaviour.astro';
+import Scrollers from '../components/site/Scrollers.astro';
+interface Props { title: string; description: string; schema?: object | object[]; index?: boolean; type?: string; bare?: boolean }
+const { title, description, schema, index = true, type = 'website' } = Astro.props;
+const full = /Tabletist/.test(title) ? title : `${title} | Tabletist`;
+const url = new URL(Astro.url.pathname, Astro.site).href;
+const image = 'https://tabletist.com/assets/images/og.png';
+---
+<!doctype html>
+<html lang="en-US" data-theme="light">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>{full}</title>
+	<meta name="description" content={description} />
+	{index && <link rel="canonical" href={url} />}
+	<meta name="robots" content={index ? 'index,follow,max-image-preview:large,max-snippet:-1' : 'noindex'} />
+	<link rel="icon" href="/assets/images/tabletist.svg" type="image/svg+xml" />
+	<link rel="preload" href="/fonts/plex-sans.woff2" as="font" type="font/woff2" crossorigin />
+	<meta name="theme-color" content="#f7faff" />
+	<meta property="og:title" content={full} /><meta property="og:description" content={description} />
+	<meta property="og:type" content={type} /><meta property="og:url" content={url} /><meta property="og:image" content={image} />
+	<meta name="twitter:card" content="summary_large_image" /><meta name="twitter:creator" content="@igor_alexandrov" />
+	{schema && <script is:inline type="application/ld+json" set:html={JSON.stringify(schema)} />}
+	<Boot />
+	{/* Simple Analytics: cookie-free visit counts. */}
+	<script is:inline async defer src="https://scripts.simpleanalyticscdn.com/latest.js"></script>
+	<slot name="head" />
+</head>
+<body>
+	<a class="skip" href="#main">Skip to content</a>
+	<Header />
+	<main id="main" data-pagefind-body={index ? true : undefined}><slot /></main>
+	<Footer />
+	<Behaviour />
+	<Scrollers />
+	<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade" /></noscript>
+</body>
+</html>

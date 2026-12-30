@@ -53,32 +53,48 @@ for (const page of pages) {
 	if (html.includes('https://igor.works/tabletist') || /(?:href|src)="\/tabletist\//.test(html)) {
 		fail(`${page}: obsolete site URL`);
 	}
-	if (page !== '404.html') {
+	const search = page === 'search/index.html'; // noindex, as 404.html is
+	if (page !== '404.html' && !search) {
 		const url = 'https://tabletist.com/' + page.replace(/index\.html$/, '');
 		if (!head.includes(`rel="canonical" href="${url}"`)) fail(`${page}: wrong canonical URL`);
 	}
 }
 
-// A plain link still plays the demo without JavaScript. The animation is
-// large, so the page must not load it before the reader asks.
-const home = readFileSync(join(dist, 'index.html'), 'utf8');
-const demo = '/assets/images/macos-core-loop.webp';
-const watch = home.match(/<a\b[^>]*id="watch-demo"[^>]*>/)?.[0];
-if (!watch?.includes(`href="${demo}"`) || !home.includes('<dialog aria-labelledby="demo-title"')) {
-	fail('index.html: missing demo link or dialog');
+// The build checks links to headings on Starlight's pages alone. The pages in
+// src/pages link to those and to each other.
+const html = new Map(pages.map((page) => [page, readFileSync(join(dist, page), 'utf8')]));
+const anchors = new Map([...html].map(([page, text]) => [page, new Set([...text.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id))]));
+for (const [page, text] of html) {
+	for (const [, path, id] of text.matchAll(/<a\b[^>]*?\shref="([^"#?:]*)#([^"]+)"/g)) {
+		const to = path === '' ? page : path === '/' ? 'index.html' : `${path.slice(1)}index.html`;
+		if (anchors.has(to) && !anchors.get(to).has(decodeURIComponent(id))) fail(`${page}: ${path}#${id} is no heading or element`);
+	}
+	for (const [, picture] of text.matchAll(/\sdata-dark="\/([^"]+)"/g)) {
+		if (!existsSync(join(dist, picture))) fail(`${page}: /${picture} is not in the site`);
+	}
+	if (count(text, '<h1') !== 1) fail(`${page}: not one h1`);
 }
-if (home.includes(`src="${demo}"`)) fail('index.html: demo loads on page open');
-if (!readFileSync(join(dist, 'index.md'), 'utf8').includes(`](${demo})`)) {
-	fail('index.md: missing demo link');
+// Two pages with one title or description compete in a search.
+for (const [what, find] of [['title', /<title>([^<]*)/], ['description', /<meta name="description" content="([^"]*)"/]]) {
+	const seen = new Map();
+	for (const [page, text] of html) {
+		const words = text.match(find)?.[1];
+		if (!words) fail(`${page}: no ${what}`);
+		else if (seen.has(words)) fail(`${page}: the same ${what} as ${seen.get(words)}`);
+		else seen.set(words, page);
+	}
 }
+// src/middleware.ts leaves one side of what waits for a release.
+const waits = ['today-only', 'next-only'].filter((name) => [...html.values()].some((text) => new RegExp(`\\sclass="[^"]*\\b${name}\\b`).test(text)));
+if (waits.length > 1) fail('the text for before and for after the next release are both published');
 
 // What the Jekyll site served at these URLs stays.
 for (const file of ['llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml', 'sitemap-0.xml', 'index.md', '404.html']) {
 	if (!existsSync(join(dist, file))) fail(`${file} is not in the site`);
 }
-for (const page of pages.filter((file) => file.endsWith('/index.html'))) {
-	const markdown = `${page.slice(0, -'/index.html'.length)}.md`;
-	if (!existsSync(join(dist, markdown))) fail(`${markdown} is not in the site`);
+// Each page of the docs has its Markdown beside it.
+for (const name of readdirSync(join(dist, '..', 'src/content/docs'))) {
+	if (!existsSync(join(dist, name))) fail(`${name} is not in the site`);
 }
 
 // Crawlers and Markdown readers should go directly to the new domain.

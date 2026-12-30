@@ -1,0 +1,34 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Shot from '../components/site/Shot.astro';
+import Sql from '../components/site/Sql.astro';
+import Result from '../components/site/Result.astro';
+import Cta from '../components/site/Cta.astro';
+const formats = [['CSV, TSV', 'Yes', 'Unchanged rows stay byte for byte'], ['Parquet', 'Yes', 'Compression is kept'], ['JSON, NDJSON', 'Yes', 'When the records share the same keys'], ['DuckDB', 'Yes', 'In place, in one transaction'], ['Excel (.xlsx)', 'No', 'First sheet only']];
+const q = `SELECT r.order_id, r.reason\nFROM returns AS r\nLEFT JOIN store.sample_orders AS o\n  ON o.id = r.order_id\nWHERE o.id IS NULL;`;
+---
+<Site title="Query and edit CSV, Parquet, JSON and DuckDB files" description="Open a folder of data files as tables. Join a CSV to a live PostgreSQL, MySQL or SQLite table in one query, with no import and no staging table.">
+	<Hero title="A return for an order that isn’t there." lead="Somebody sends a CSV. The answer is in PostgreSQL. Open both, write one join and leave the server as you found it.">
+		<div slot="actions" class="row"><a class="btn primary" href="/join-csv-postgres/">Follow the tutorial</a><a class="btn" href="/examples/returns.csv" download>Download returns.csv</a></div>
+		<div class="wrap demo">
+			<div class="in"><Result cols={['order_id', 'reason']} num={[0]} rows={[[101, 'damaged'], [103, 'wrong title'], [104, 'damaged']]} caption="returns.csv, on your computer" /><Result cols={['id']} num={[0]} rows={[[101], [102], [103]]} caption="store.sample_orders, live in PostgreSQL" /></div>
+			<Sql code={q} title="One query over both" />
+			<Result cols={['order_id', 'reason']} num={[0]} rows={[[104, 'damaged']]} caption="The return with no order" />
+		</div>
+	</Hero>
+	<section class="section"><div class="wrap split"><div><h2>A folder is a database.</h2><p>Every supported file in it becomes a table named after the file. Tick the saved connections you want beside them, and each one joins as a schema, always read-only.</p><ul class="ticks" style="margin-top:1.4rem"><li>PostgreSQL, MySQL and SQLite can be attached</li><li>SSH tunnels and password commands come along</li><li>DuckDB runs in the app, on your computer</li></ul><p><a class="more" href="/connections/#files">Files connections</a></p></div><Shot name="files-join" alt="A Files connection with a CSV joined to a live Bookshop table" /></div></section>
+	<section class="section"><div class="wrap split flip top"><div><h2>Fix the file, not a copy of it.</h2><p>Turn off <b>Open read-only</b> and edit a file’s table in the grid. A save checks that the file is as you read it, writes a new one beside it and swaps them.</p><p>The whole file is written again, so a large one takes a while. Tabletist names the largest before you start.</p><p><a class="more" href="/editing-files/">What a save does to each format</a></p></div>
+		<div class="scroll"><table class="table"><thead><tr><th>Format</th><th>Edit</th><th>On save</th></tr></thead><tbody>{formats.map(([a, b, c]) => <tr><th>{a}</th><td>{b}</td><td>{c}</td></tr>)}</tbody></table></div></div></section>
+	<section class="section tint"><div class="wrap"><div class="head"><h2>One bad value is not the end.</h2><p>When a value does not fit its column, Tabletist names the file, the row, the column and the value. Then you choose.</p></div>
+		<div class="cells" style="--n:3"><div><h3>Read the column as text</h3><p>Every value stays as it was written. Cast it in SQL later.</p></div><div><h3>Read that value as empty</h3><p>The rest of the column keeps its type.</p></div><div><h3>Skip the file</h3><p>The other files in the folder still open.</p></div></div></div></section>
+	<section class="section"><div class="wrap"><div class="head"><h2>Try it with real files.</h2><p>Three small samples and four short guides.</p></div>
+		<div class="cells" style="--n:4"><a class="cell" href="/csv-sql/"><h3>Count returns by reason</h3><p>Query a CSV with SQL</p></a><a class="cell" href="/join-csv-postgres/"><h3>Find the missing order</h3><p>Join a CSV to PostgreSQL</p></a><a class="cell" href="/parquet-editor/"><h3>Correct a quantity</h3><p>Edit a Parquet file</p></a><a class="cell" href="/duckdb-gui/"><h3>Find an empty shipment</h3><p>DuckDB beside Parquet</p></a></div>
+		<p class="after"><a href="/examples/returns.csv" download>returns.csv</a><a href="/examples/shipments.parquet" download>shipments.parquet</a><a href="/examples/shop.duckdb" download>shop.duckdb</a></p></div></section>
+	<section class="section"><div class="wrap split top"><h2>Good to know</h2><ul class="ticks" style="font-size:1rem"><li class="no">Importing a file into a database table is not built yet</li><li class="no">SQL on a Files connection only reads. Edits go through the grid</li><li class="no">Agents may query files but not change them, and tables cannot be hidden from them there</li><li>The first use of Excel or an attached database downloads DuckDB’s reader for it. After that it works offline</li></ul></div></section>
+	<Cta title="Open the file you were just sent." second={['DuckDB', '/databases/duckdb/']} />
+</Site>
+<style>
+	.demo { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) minmax(0, 3.4fr); gap: 1.2rem; align-items: center; margin-top: clamp(2.2rem, 4vw, 3.5rem); } .in { display: grid; gap: 1rem; }
+	@media (max-width: 60rem) { .demo { grid-template-columns: minmax(0, 1fr); } }
+</style>

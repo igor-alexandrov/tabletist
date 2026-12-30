@@ -1,0 +1,6 @@
+---
+// A feature that main has and no release does. Shows until that release.
+import { NEXT } from '../../data/site';
+const { v = NEXT } = Astro.props;
+---
+<a class="chip amber today-only" href="/changelog/#next">Ships in {v}</a>

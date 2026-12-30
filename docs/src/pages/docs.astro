@@ -1,0 +1,23 @@
+---
+import Site from '../layouts/Site.astro';
+import Icon from '../components/site/Icon.astro';
+import { docsNav } from '../lib/docs';
+const groups = await docsNav();
+const starts: [string, string, string][] = [['Open your first database', '/getting-started/', 'The sample first, then your own'], ['Use it from the shell', '/command-line/', 'Every command, format and exit code'], ['Let an agent read', '/agents/', 'Access levels, hidden tables, the log'], ['Learn the keys', '/keyboard-shortcuts/', 'For macOS, Windows, Linux and Omarchy']];
+---
+<Site title="Documentation" description="Guides and reference for Tabletist: connections, browsing and editing data, the SQL editor, the command line, agents, keyboard shortcuts and settings.">
+	<section class="hero"><div class="wrap">
+		<h1>Documentation</h1>
+		<form action="/search/" class="s" role="search"><label class="sr" for="dq">Search the documentation</label><input class="input" id="dq" name="q" type="search" placeholder="Search, for example “masked columns”" /><button class="btn primary">Search</button></form>
+		<div class="cells" style="--n:4">{starts.map(([t, h, d]) => <a class="cell" href={h}><h2>{t}</h2><p>{d}</p></a>)}</div>
+	</div></section>
+	<section class="section tint" style="border-bottom:0"><div class="wrap groups">
+		{groups.map((g) => <div><h2>{g.label}</h2><ul>{g.pages.map((p) => <li><a href={`/${p.id}/`}>{p.title}</a><p>{p.text.split('. ')[0].replace(/\.$/, '')}.</p></li>)}</ul></div>)}
+	</div></section>
+</Site>
+<style>
+	.hero h1 { font-size: clamp(2.6rem, 5vw, 4.2rem); } .s { display: flex; gap: .6rem; max-width: 38rem; margin: 1.8rem 0 2.6rem; } .s input { min-height: 3.2rem; } .s .btn { min-height: 3.2rem; }
+	.cell h2 { font-size: 1.15rem; letter-spacing: -.015em; line-height: 1.3; } .cell p { margin-top: .4rem; }
+	.groups { display: grid; gap: 3.5rem; } .groups h2 { font-size: 1.5rem; } .groups ul { list-style: none; padding: 0; margin-top: 1rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 2.5rem; } .groups li { border-top: 1px solid var(--line); padding: 1rem 0 1.4rem; } .groups li a { font-weight: 590; text-decoration: none; } .groups li a:hover { text-decoration: underline; } .groups li p { color: var(--dim); font-size: var(--t-small); line-height: 1.5; margin-top: .25rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+	@media (max-width: 60rem) { .groups ul { grid-template-columns: 1fr 1fr; } } @media (max-width: 40rem) { .groups ul { grid-template-columns: 1fr; } }
+</style>

@@ -1,0 +1,17 @@
+---
+import Site from '../../layouts/Site.astro';
+import Hero from '../../components/site/Hero.astro';
+import Cta from '../../components/site/Cta.astro';
+---
+<Site title="Comparisons with other database clients" description="How Tabletist compares with TablePlus and DBeaver, where each one is the better choice, and where the facts come from.">
+	<Hero title="Pick the client that fits your week." lead="Each comparison starts with reasons to stay where you are. Every claim about another product links to its own page." glow={false} />
+	<section class="section flush" style="padding-top:0"><div class="wrap">
+		<div class="scroll" tabindex="0" role="region" aria-label="Summary"><table class="table big"><thead><tr><th></th><th>Tabletist</th><th>TablePlus</th><th>DBeaver Community</th></tr></thead><tbody>
+			<tr><th>License</th><td>MIT</td><td>Proprietary</td><td>Apache 2.0</td></tr><tr><th>Price</th><td>Free</td><td>From $99. Free with limits</td><td>Free</td></tr><tr><th>Databases</th><td>7</td><td>25 listed</td><td>350+ drivers</td></tr><tr><th>Join files to live tables</th><td>Yes</td><td>Not found in its docs</td><td>Not found in its docs</td></tr><tr><th>Launch on Linux, warm</th><td>89 ms</td><td>432 ms</td><td>1,979 ms</td></tr>
+			<tr><th></th><td></td><td><a class="more" href="/compare/tableplus/">Compare</a></td><td><a class="more" href="/compare/dbeaver/">Compare</a></td></tr></tbody></table></div>
+		<p class="fine" style="margin-top:1rem">Launch times from November 9, 2026: Tabletist 0.5.0, TablePlus 2.2.0 and DBeaver 26.2.4. <a href="/benchmarks/">Method and eight clients</a></p>
+	</div></section>
+	<section class="section"><div class="wrap"><div class="head"><h2>Try it on a task</h2><p>Two short guides use the sample database, so you can compare without touching your own.</p></div><div class="cells" style="--n:2"><a class="cell" href="/tableplus-alternative/"><h3>Change a name, read its SQL, then decide</h3><p>For people coming from TablePlus</p></a><a class="cell" href="/dbeaver-alternative/"><h3>Go from a schema to a CSV report</h3><p>For people coming from DBeaver</p></a></div></div></section>
+	<Cta title="See if it covers your databases." primary={['Download Tabletist', '/download/']} second={['Supported databases', '/databases/']} />
+</Site>
+<style>.big { min-width: 44rem; } .big td { width: 26%; }</style>

@@ -1,0 +1,10 @@
+---
+import Site from '../layouts/Site.astro';
+import Term from '../components/site/Term.astro';
+---
+<Site title="Page not found" description="This page does not exist on tabletist.com." index={false}>
+	<section class="hero glow"><div class="wrap split"><div><h1>No rows.</h1><p class="lead">There is no page at this address. It may have moved, or the link has a typo.</p>
+		<form action="/search/" role="search" class="row" style="flex-wrap:nowrap"><label class="sr" for="nq">Search</label><input class="input" id="nq" name="q" type="search" placeholder="Search the site" /><button class="btn primary">Search</button></form>
+		<p class="after"><a href="/">Home</a><a href="/docs/">Documentation</a><a href="/download/">Download</a></p></div>
+		<Term title="tabletist.com" copy={false} text={"SELECT * FROM pages\nWHERE url = 'the one you asked for';\n\n(0 rows)"} label="A query that finds no page" /></div></section>
+</Site>

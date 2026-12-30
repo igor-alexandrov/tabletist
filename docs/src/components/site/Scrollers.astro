@@ -1,0 +1,10 @@
+---
+// Anything that scrolls sideways can be reached with the keyboard.
+---
+<script>
+	const reach = () => document.querySelectorAll<HTMLElement>('pre, .cmd code, .scroll, .prose table, .sl-markdown-content table').forEach((e) => {
+		const on = e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
+		if (on && !e.hasAttribute('tabindex')) { e.tabIndex = 0; e.dataset.reach = ''; } else if (!on && 'reach' in e.dataset) { e.removeAttribute('tabindex'); delete e.dataset.reach; }
+	});
+	reach(); document.fonts.ready.then(reach); addEventListener('resize', reach); document.addEventListener('picked', reach, true); document.addEventListener('toggle', reach, true);
+</script>

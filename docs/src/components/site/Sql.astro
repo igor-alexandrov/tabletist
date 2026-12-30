@@ -1,0 +1,19 @@
+---
+import { Code } from 'astro:components';
+interface Props { code: string; lang?: string; title?: string }
+const { code, lang = 'sql', title } = Astro.props;
+---
+<figure class="codeblock">
+	<figcaption><span>{title ?? lang.toUpperCase()}</span><button type="button" data-copy={code.trim()}>Copy</button></figcaption>
+	<Code code={code.trim()} lang={lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} defaultColor={false} />
+</figure>
+<style is:global>
+	.codeblock { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); overflow: clip; min-width: 0; }
+	.codeblock figcaption { display: flex; justify-content: space-between; align-items: center; padding: 0 .5rem 0 1.1rem; min-height: 2.5rem; border-bottom: 1px solid var(--line-soft); font: 400 .8125rem/1 var(--mono); color: var(--faint); }
+	.codeblock button { font: 500 .78rem/1 var(--mono); color: var(--dim); background: none; border: 0; padding: .5rem .6rem; border-radius: var(--r-s); cursor: pointer; }
+	.codeblock button:hover { background: var(--surface-2); color: var(--blue); }
+	.codeblock pre { padding: 1rem 1.1rem 1.2rem; overflow-x: auto; font-size: .84rem; line-height: 1.65; margin: 0; }
+	.astro-code, .astro-code span { color: var(--shiki-light); }
+	:root[data-theme='dark'] :is(.astro-code, .astro-code span) { color: var(--shiki-dark); }
+	.codeblock .astro-code { background: transparent !important; }
+</style>

@@ -1,0 +1,32 @@
+---
+// What the same connection gives you and gives your agents.
+const rows = [
+	['Connection', 'Saved once, with its SSH tunnel and TLS', 'The same one, by name'],
+	['Password', 'In the system keyring', 'Never sent to it'],
+	['Reading', 'Everything your login may see', 'A read-only transaction, within your row and time limits'],
+	['Hidden tables', 'Visible', 'Not listed, and refused by name'],
+	['Masked columns', 'Shown', 'Every value answers •••'],
+	['Writing', 'Edit, review the SQL, save', 'Propose. You approve or reject'],
+	['Afterwards', 'Your History tab', 'Your log of its calls'],
+];
+---
+<div class="rights" role="table" aria-label="Rights on one connection">
+	<div role="row" class="h"><span role="columnheader">bookshop</span><span role="columnheader"><b>You</b><i>desktop app</i></span><span role="columnheader"><b>Your agents</b><i>command line</i></span></div>
+	{rows.map(([a, b, c]) => <div role="row"><span role="rowheader">{a}</span><span role="cell">{b}</span><span role="cell">{c}</span></div>)}
+</div>
+<style>
+	.rights { border: 1px solid var(--line); border-radius: var(--r-l); overflow: clip; background: var(--surface); }
+	[role='row'] { display: grid; grid-template-columns: 11rem 1fr 1fr; }
+	[role='row'] + [role='row'] { border-top: 1px solid var(--line-soft); }
+	[role='row'] > * { padding: .95rem 1.25rem; font-size: 1rem; line-height: 1.45; }
+	[role='row'] > * + * { border-left: 1px solid var(--line-soft); }
+	[role='rowheader'] { color: var(--dim); }
+	[role='row'] > :last-child { background: color-mix(in srgb, var(--blue-soft) 45%, transparent); }
+	.h { background: var(--surface-2); } .h > :first-child { font-family: var(--mono); font-size: .85rem; color: var(--faint); align-self: end; }
+	.h b { display: block; font-weight: 640; font-size: 1.12rem; } .h i { font: 400 .8rem var(--mono); color: var(--faint); }
+	@media (max-width: 44rem) {
+		[role='row'] { grid-template-columns: 1fr 1fr; }
+		[role='row'] > :first-child { grid-column: 1 / -1; padding: .75rem 1rem 0; font-size: .85rem; }
+		[role='row'] > * + * { padding: .35rem 1rem .9rem; font-size: .92rem; } [role='row'] > :nth-child(2) { border-left: 0; }
+	}
+</style>

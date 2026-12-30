@@ -1,0 +1,46 @@
+---
+import Site from '../layouts/Site.astro';
+---
+<Site title="Search" description="Search the Tabletist site and documentation." index={false}>
+	<section class="hero"><div class="wrap nar">
+		<h1>Search</h1>
+		<form role="search" class="row s" action="/search/"><label class="sr" for="q">Search the site and documentation</label><input class="input" id="q" name="q" type="search" autocomplete="off" placeholder="Try “masked columns”" /></form>
+		<p class="fine" id="st" role="status">Searches the documentation, guides and product pages.</p>
+		<ol id="res"></ol>
+		<div id="none" hidden><h2>Nothing found</h2><p class="dim">Try fewer words or the name of a command. These get asked for most:</p><p class="after"><a href="/getting-started/">Getting started</a><a href="/command-line/">Command line</a><a href="/connections/">Connections</a><a href="/keyboard-shortcuts/">Keyboard shortcuts</a></p></div>
+		<div id="bad" class="note red" hidden><span class="chip red">Error</span><p><strong>Search did not load.</strong> Check your connection and <button type="button" id="again" class="lk">try again</button>, or browse the <a href="/docs/">documentation</a>.</p></div>
+		<noscript><p>Search needs JavaScript. Browse the <a href="/docs/">documentation</a> instead.</p></noscript>
+	</div></section>
+</Site>
+<script>
+	const $ = (i: string) => document.getElementById(i)!;
+	const q = $('q') as HTMLInputElement, st = $('st'), res = $('res'), none = $('none'), bad = $('bad');
+	let pf: any, n = 0;
+	const url = '/pagefind/pagefind.js';
+	async function run() {
+		const me = ++n, text = q.value.trim(); bad.hidden = none.hidden = true; res.hidden = false;
+		history.replaceState(null, '', text ? `?q=${encodeURIComponent(text)}` : location.pathname);
+		if (!text) { res.replaceChildren(); st.textContent = 'Searches the documentation, guides and product pages.'; return; }
+		st.textContent = 'Searching…';
+		try {
+			pf ??= await import(/* @vite-ignore */ url);
+			const r = await pf.search(text); const top = await Promise.all(r.results.slice(0, 12).map((x: any) => x.data()));
+			if (me !== n) return;
+			st.textContent = r.results.length ? `${r.results.length} ${r.results.length === 1 ? 'page' : 'pages'}` : 'No pages';
+			none.hidden = r.results.length > 0; res.hidden = !r.results.length;
+			res.replaceChildren(...top.map((d: any) => {
+				const li = document.createElement('li'), a = document.createElement('a'), p = document.createElement('p'), u = document.createElement('span');
+				const s = (d.sub_results ?? []).find((x: any) => x.url !== d.url) ?? d;
+				a.href = s.url; a.textContent = (d.meta.title ?? d.url).replace(/ \| Tabletist$/, '') + (s !== d && s.title && s.title !== d.meta.title ? ` › ${s.title}` : '');
+				p.innerHTML = s.excerpt; u.textContent = s.url; u.className = 'mono fine'; li.append(a, p, u); return li;
+			}));
+		} catch { if (me === n) { st.textContent = ''; res.replaceChildren(); bad.hidden = false; res.hidden = true; pf = undefined; } }
+	}
+	let t = 0; q.addEventListener('input', () => { clearTimeout(t); t = window.setTimeout(run, 140); });
+	q.form!.addEventListener('submit', (e) => { e.preventDefault(); run(); }); $('again').addEventListener('click', run);
+	q.value = new URLSearchParams(location.search).get('q') ?? ''; q.focus(); if (q.value) run();
+</script>
+<style is:global>
+	.nar { max-width: 50rem; } .s input { min-height: 3.4rem; font-size: 1.15rem; } #st { margin-top: 1rem; min-height: 1.5em; } #res { list-style: none; padding: 0; margin-top: 1rem; min-height: 14rem; } #res[hidden] { display: none; } #res li { padding: 1.2rem 0; border-top: 1px solid var(--line); } #res a { font-weight: 600; font-size: 1.1rem; text-decoration: none; } #res a:hover { text-decoration: underline; } #res p { color: var(--dim); margin: .3rem 0; font-size: .97rem; } mark { background: var(--amber-soft); color: var(--ink); border-radius: 2px; }
+	#none h2 { font-size: 1.4rem; } .lk { border: 0; background: none; padding: 0; color: var(--blue); text-decoration: underline; cursor: pointer; }
+</style>

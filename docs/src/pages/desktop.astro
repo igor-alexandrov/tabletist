@@ -1,0 +1,77 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Shot from '../components/site/Shot.astro';
+import Edits from '../components/site/Edits.astro';
+import Platforms from '../components/site/Platforms.astro';
+import Since from '../components/site/Since.astro';
+import Cta from '../components/site/Cta.astro';
+---
+<Site title="Desktop app for browsing and editing databases" description="A native database client for macOS, Windows and Linux: a data grid with a row panel, SQL completion, Vim keys, reviewed saves, SSH tunnels and execution plans.">
+	<Hero title="The database client that shows its work." lead="Browse, query and edit in a native window. Every change waits for you, and every save shows its SQL first.">
+		<div slot="actions" class="row"><a class="btn primary" href="/download/">Download Tabletist</a><a class="btn" href="/getting-started/">Getting started</a></div>
+		<div class="wrap heroshot"><Shot name="books-table" alt="Tabletist on macOS with the Bookshop's books table open and one row in the row panel" eager full /></div>
+	</Hero>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>A grid for looking. A panel for reading.</h2><p>The server sorts, filters and pages, so a table of millions of rows opens on its first page. The row panel shows the fields a grid has to cut short.</p></div>
+		<div class="cells" style="--n:3">
+			<div><h3>Find the table</h3><p>Quick open takes a few letters. The sidebar groups tables by prefix and keeps views apart.</p><p><kbd>⌘P</kbd> or <kbd>Ctrl P</kbd></p></div>
+			<div><h3>Find the row</h3><p>Filter by typing a condition or from a cell’s own value. Sort on any column.</p><p><a class="more" href="/browsing-data/#filters">Filters</a></p></div>
+			<div><h3>Follow the key</h3><p>Open the row a foreign key points at, or list what points at this one.</p><p><a class="more" href="/browsing-data/#what-points-at-a-row">References</a></p></div>
+			<div><h3>Read the value</h3><p>JSON unfolds, images preview, long text wraps. Dates have a calendar.</p></div>
+			<div><h3>Add it up</h3><p>Select cells to see their sum, average and count under the grid.</p></div>
+			<div><h3>Take it with you</h3><p>Copy as CSV, TSV, JSON, Markdown or SQL INSERT. Export a table while you carry on.</p></div>
+		</div>
+	</div></section>
+
+	<section class="section"><div class="wrap split">
+		<div><h2>SQL with the schema at hand.</h2><p>Completion knows your tables, columns and aliases. Run the statement at the cursor or the whole script, stop it when it was a mistake, and find it again in History.</p>
+			<ul class="ticks" style="margin-top:1.4rem"><li>Vim keys in the editor on every system, off until you ask</li><li>Read-only or read-write, per tab. Production stays read-only</li><li>A run that would change every row asks before it starts</li><li>Row limit and timeout on each run</li></ul>
+			<p><a class="more" href="/sql-editor/">SQL editor guide</a></p></div>
+		<Shot name="macos-sql-complete" alt="The SQL editor suggesting columns of the Bookshop's tables" />
+	</div></section>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Edits wait for you.</h2><p>Change ten cells, look again, then save them as one transaction. If any row moved underneath you, none of them are written.</p></div>
+		<Edits />
+	</div></section>
+
+	<section class="section"><div class="wrap split flip">
+		<div><h2>See where the time went.</h2><p>Explain draws a PostgreSQL plan as a tree. The slowest step is marked with its share, and an estimate ten times off is marked too. Explain analyze runs the statement in a transaction and rolls it back.</p>
+			<p class="today-only"><Since /> Plan trees for MySQL, MariaDB, SQLite and DuckDB.</p><p class="next-only">Plan trees work on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB.</p>
+			<p><a class="more" href="/sql-editor/#plans">Read a plan</a></p></div>
+		<Shot name="plan-tree-duckdb" alt="An execution plan as a tree under the SQL editor, its slowest step marked in red" caption="Explain analyze over a CSV and an attached database" />
+	</div></section>
+
+	<section class="section"><div class="wrap split">
+		<div><h2>Production looks like production.</h2><p>Give each connection an environment. Its colour stays on the window’s edge, and production opens read-only until you decide otherwise.</p>
+			<ul class="ticks" style="margin-top:1.4rem"><li>Read-only is enforced by the database session</li><li>SSH tunnels through your <code>~/.ssh/config</code>, <code>ProxyJump</code> included</li><li>TLS up to <code>verify-full</code></li><li>Passwords in the system keyring, asked for each time, or from a command such as a cloud login token</li></ul>
+			<p><a class="more" href="/connections/">Connection guide</a> &nbsp; <a class="more" href="/security/">Security</a></p></div>
+		<Shot name="macos-connections" alt="The connection picker, each connection tagged with its environment" />
+	</div></section>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>One app, four ways to feel at home.</h2><p>Each system gets its own shortcuts, menus and password store. Pick another look in Settings whenever you like.</p></div>
+		<Platforms />
+		<div class="cells keys" style="--n:4">
+			<div><h3>Quick open</h3><p><kbd>⌘P</kbd> <kbd>Ctrl P</kbd></p></div><div><h3>New SQL editor</h3><p><kbd>⌘T</kbd> <kbd>Ctrl T</kbd></p></div><div><h3>Run statement</h3><p><kbd>⌘↵</kbd> <kbd>Ctrl ↵</kbd></p></div><div><h3>Everything else</h3><p><a class="more" href="/keyboard-shortcuts/">All shortcuts</a></p></div>
+		</div>
+	</div></section>
+
+	<section class="section"><div class="wrap split top">
+		<div><h2>What it does not do yet.</h2><p>Better to know now than after moving your connections.</p></div>
+		<ul class="ticks lim">
+			<li class="no">Paste rows into a table, or import a file into one</li>
+			<li class="no">Edit binary values, values over 256 KiB, views, or tables without a key</li>
+			<li class="no">Write to BigQuery or Redis, or run read-write SQL on production</li>
+			<li class="no">Connect to SQL Server, Oracle or MongoDB</li>
+			<li><a href="/what-is-tabletist/#what-it-does-not-do-yet">The full list, kept with each release</a></li>
+		</ul>
+	</div></section>
+	<Cta title="Open a table in the next five minutes." text="Start with the sample database. It touches none of your saved connections." second={['Explore the CLI', '/cli/']} />
+</Site>
+<style>
+	.heroshot { margin-top: clamp(2.2rem, 4vw, 3.5rem); }
+	.keys { margin-top: 1.5rem; } .lim { font-size: 1.02rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+</style>

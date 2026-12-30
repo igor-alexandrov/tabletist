@@ -1,0 +1,14 @@
+---
+import Site from '../layouts/Site.astro';
+import { REPO } from '../data/site';
+---
+<Site title="Contact" description="Where to report a bug in Tabletist, ask a question, suggest a feature or report a security problem.">
+	<section class="hero"><div class="wrap"><h1>Say what you need.</h1><p class="lead">Issues are answered in public, so the next person finds the answer too.</p></div></section>
+	<div class="wrap" style="padding-bottom:6rem"><div class="cells" style="--n:2">
+		<div><h2>Something broke</h2><p>Open an issue with the version, your system and the steps. Leave out hosts, passwords and rows.</p><p><a class="btn" href={`${REPO}/issues/new`}>Report a bug</a></p></div>
+		<div><h2>Something is missing</h2><p>Look for an open request first and add your case to it.</p><p><a class="btn" href={`${REPO}/issues`}>Browse requests</a></p></div>
+		<div id="security"><h2>A security problem</h2><p>Do not put the details in a public issue. Write to the author privately and say which version you tested.</p><p><a class="btn" href="https://igor.works/contact-me">Write privately</a></p></div>
+		<div><h2>Anything else</h2><p>Articles, talks, a correction to a comparison, or hello.</p><p class="row"><a class="btn" href="https://igor.works/contact-me">Contact the author</a><a class="btn quiet" href="https://x.com/igor_alexandrov">@igor_alexandrov</a></p></div>
+	</div></div>
+</Site>
+<style>.cells h2 { font-size: 1.35rem; margin-bottom: .5rem; } .cells > div > p:last-child { margin-top: 1.2rem; }</style>

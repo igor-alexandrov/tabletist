@@ -1,0 +1,50 @@
+---
+// The eight search landing pages: a hero and demo of their own, then the
+// guide's Markdown whole, so its words, anchors and URL stay.
+import { getEntry, render } from 'astro:content';
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Shot from '../components/site/Shot.astro';
+import Sql from '../components/site/Sql.astro';
+import Term from '../components/site/Term.astro';
+import Result from '../components/site/Result.astro';
+import Look from '../components/site/Look.astro';
+import Platforms from '../components/site/Platforms.astro';
+import Cta from '../components/site/Cta.astro';
+import { cli } from '../lib/cli';
+import { guides, type Guide } from '../data/guides';
+import { NEXT } from '../data/site';
+export const getStaticPaths = () => guides.map((g) => ({ params: { guide: g.slug }, props: { g } }));
+const { g } = Astro.props as { g: Guide };
+const entry = (await getEntry('docs', g.slug))!;
+const { Content, headings } = await render(entry);
+const toc = headings.filter((h) => h.depth === 2);
+const v = g.visual;
+const schema = { '@context': 'https://schema.org', '@type': 'TechArticle', headline: entry.data.title, description: entry.data.description, url: `https://tabletist.com/${g.slug}/` };
+---
+<Site title={entry.data.title} description={entry.data.description ?? ''} schema={schema} type="article">
+	<Hero title={g.h1} lead={g.lead} crumb={g.kicker} split>
+		<div slot="actions" class="row"><a class="btn primary" href={g.cta[1]}>{g.cta[0]}</a><a class="btn" href={g.second[1]} download={g.second[1].startsWith('/examples/') ? '' : undefined}>{g.second[0]}</a></div>
+		<div slot="visual" class="stack">
+			{v === 'edit' && <Shot name="edit-review" alt="Review SQL with the exact statement a save will send" eager />}
+			{v === 'report' && <Shot name="sql-query" alt="A join over the Bookshop with its result below" eager />}
+			{v === 'duck' && <><Sql title="shop.duckdb + shipments.parquet" code={`SELECT o.id, o.title, s.copies\nFROM shop.orders AS o\nJOIN shipments AS s\n  ON s.order_id = o.id\nWHERE s.copies = 0;`} /><Result cols={['id', 'title', 'copies']} num={[0, 2]} rows={[[103, 'Persuasion', 0]]} caption="The book that shipped with zero copies" /></>}
+			{v === 'parquet' && <><Result cols={['order_id', 'copies, before', 'copies, after']} num={[0, 1, 2]} rows={[[103, 0, 1]]} caption="shipments.parquet, order 103" /><Sql title="Check the save" code={`SELECT count(*) AS shipments,\n       sum(copies) AS total_copies\nFROM shipments;`} /><Result cols={['shipments', 'total_copies']} num={[0, 1]} rows={[[3, 4]]} /></>}
+			{v === 'csv' && <><Sql title="returns.csv" code={`SELECT reason, count(*) AS return_count\nFROM returns\nGROUP BY reason\nORDER BY return_count DESC, reason;`} /><Result cols={['reason', 'return_count']} num={[1]} rows={[['damaged', 2], ['wrong title', 1]]} /></>}
+			{v === 'join' && <><Sql title="returns.csv + PostgreSQL" code={`SELECT r.order_id, r.reason\nFROM returns AS r\nLEFT JOIN store.sample_orders AS o\n  ON o.id = r.order_id\nWHERE o.id IS NULL;`} /><Result cols={['order_id', 'reason']} num={[0]} rows={[[104, 'damaged']]} caption="The return with no order" /></>}
+			{v === 'linux' && <Shot name="omarchy-books-table" alt="Tabletist in its Omarchy look with the books table open" eager />}
+			{v === 'mcp' && <><Term title="Set up before (still works)" text={'$ claude mcp add tabletist -- tabletist mcp'} /><Term title="Set up now" text={cli('connections')} /><p class="fine today-only"><span class="chip amber">Ships in {NEXT}</span> The command line. Until then, use MCP.</p></>}
+		</div>
+	</Hero>
+	<section class="section flush body"><div class="wrap art">
+		<article class="prose"><Content /></article>
+		<aside data-pagefind-ignore><div class="stick"><h2>On this page</h2><ul>{toc.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}</ul><Look /><h2>Related</h2><ul>{g.more.map(([t, h]) => <li><a href={h}>{t}</a></li>)}</ul></div></aside>
+	</div></section>
+	{v === 'linux' && <section class="section" id="looks"><div class="wrap"><div class="head"><h2>Pick a look, on any system</h2></div><Platforms /></div></section>}
+	<Cta title={g.end} second={v === 'mcp' ? ['Explore the CLI', '/cli/'] : ['Getting started', '/getting-started/']} />
+</Site>
+<style is:global>
+	.art { display: grid; grid-template-columns: minmax(0, 44rem) 15rem; justify-content: space-between; gap: 3rem; } .body { border-top: 1px solid var(--line); }
+	.art .stick { position: sticky; top: calc(var(--nav-h) + 2rem); font-size: var(--t-small); } .art aside h2 { font: 600 .9rem var(--sans); letter-spacing: 0; } .art aside ul { list-style: none; padding: 0; margin: .6rem 0 1.8rem; display: grid; gap: .1rem; } .art aside li a { color: var(--dim); text-decoration: none; display: block; padding: .28rem 0; line-height: 1.4; } .art aside li a:hover { color: var(--blue); }
+	@media (max-width: 60rem) { .art { grid-template-columns: minmax(0, 1fr); } .art aside { order: -1; } .art .stick { position: static; } .art aside h2, .art aside ul { display: none; } }
+</style>

@@ -1,0 +1,74 @@
+/* Tabletist, "Native blue". One set of tokens for the marketing pages and
+   Starlight. Light is the default; dark is [data-theme='dark']. */
+@font-face { font-family: 'Plex Sans'; src: url('/fonts/plex-sans.woff2') format('woff2'); font-weight: 100 700; font-stretch: 85% 100%; font-display: swap; }
+@font-face { font-family: 'Plex Mono'; src: url('/fonts/plex-mono.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Plex Mono'; src: url('/fonts/plex-mono-500.woff2') format('woff2'); font-weight: 500 700; font-display: swap; }
+
+:root {
+	color-scheme: light;
+	--bg: #f7faff;
+	--surface: #ffffff;
+	--surface-2: #edf3fc;
+	--ink: #101e38;
+	--dim: #455976;
+	--faint: #596d8c;
+	--line: #cbd8ec;
+	--line-soft: #dfe8f5;
+	--blue: #175bdc;
+	--blue-hover: #0f49b8;
+	--on-blue: #ffffff;
+	--blue-soft: #e2ecff;
+	--sky: #ccdeff;
+	--green: #1b7040; --green-soft: #def2e6;
+	--amber: #855400; --amber-soft: #fbeed3;
+	--red: #b0261e; --red-soft: #fbe3e1;
+	/* The terminal is navy in both themes. */
+	--term: #101d35; --term-2: #172744; --term-line: #2b3d5e;
+	--term-ink: #edf4ff; --term-dim: #9db0cc; --term-blue: #8fbeff; --term-green: #a4e4bf; --term-amber: #f3cf83; --term-red: #ffa9a1;
+	--shadow: 0 1px 2px #12264914, 0 14px 36px -10px #1226492e;
+	--shadow-pop: 0 2px 6px #12264918, 0 24px 60px -16px #12264940;
+
+	--sans: 'Plex Sans', system-ui, sans-serif;
+	--mono: 'Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+	/* Type: a 1.25 scale around 17px, the two display steps fluid. */
+	--t-display: clamp(2.65rem, 1.3rem + 5.2vw, 5rem);
+	--t-title: clamp(2.3rem, 1.4rem + 3.4vw, 3.9rem);
+	--t-h2: clamp(1.75rem, 1.25rem + 1.9vw, 2.6rem);
+	--t-h3: 1.25rem;
+	--t-lead: clamp(1.09rem, 1rem + .35vw, 1.25rem);
+	--t-body: 1.0625rem;
+	--t-small: .9375rem;
+	--t-fine: .8125rem;
+
+	/* Space: 4px base. */
+	--s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem; --s7: 3rem; --s8: 4.5rem; --s9: clamp(4rem, 2.5rem + 6vw, 7.5rem);
+
+	--wrap: 77.5rem;
+	--gutter: clamp(1.125rem, 4vw, 2.5rem);
+	--r-s: 5px; --r-m: 8px; --r-l: 12px;
+	--ease: cubic-bezier(.2, .7, .2, 1);
+	--nav-h: 4rem;
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #0d1420;
+	--surface: #121c2b;
+	--surface-2: #182435;
+	--ink: #edf4ff;
+	--dim: #aabed7;
+	--faint: #8ea3c0;
+	--line: #2f4058;
+	--line-soft: #223147;
+	--blue: #85baff;
+	--blue-hover: #a9cfff;
+	--on-blue: #0b1626;
+	--blue-soft: #172c4e;
+	--sky: #152f5b;
+	--green: #82d3a2; --green-soft: #143324;
+	--amber: #ecc06c; --amber-soft: #372a10;
+	--red: #ff9f97; --red-soft: #3f1c1c;
+	--term: #0a1222; --term-2: #111c31; --term-line: #2a3b57;
+	--shadow: 0 1px 2px #0006, 0 18px 40px -12px #000a;
+	--shadow-pop: 0 2px 6px #0007, 0 28px 70px -16px #000c;
+}

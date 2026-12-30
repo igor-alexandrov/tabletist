@@ -1,0 +1,121 @@
+[
+	{
+		"id": "queries",
+		"command": "tabletist queries 'Bookshop · dev' --format table",
+		"stdout": "name            │ title                │ revision │ parameters\n────────────────┼──────────────────────┼──────────┼─────────────\nmonthly_revenue │ Revenue of one month │        1 │ month (date)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "connections",
+		"command": "tabletist connections --format table",
+		"stdout": "name                  │ engine │ environment │ rows │ timeout │ guards\n──────────────────────┼────────┼─────────────┼──────┼─────────┼─────────────────\nBookshop · dev        │ SQLite │ dev         │  500 │ 10 s    │\nBookshop · production │ SQLite │ production  │  500 │ 10 s    │ hidden or masked\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "capabilities-production",
+		"command": "tabletist capabilities 'Bookshop · production' --format table",
+		"stdout": "name              Bookshop · production\nengine            SQLite\nenvironment       production\naccess            read\nexecution         read_only_transaction\nparameters        ?\nlist_schemas      yes\nlist_tables       yes\ndescribe_tables   yes\nquery             yes\nparameters_bound  yes\nexplain           yes\nwrite             no\nrows              500\ntimeout_seconds   10\nhidden            customers\nmasked            orders.email\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "tables",
+		"command": "tabletist tables 'Bookshop · dev' --format table",
+		"stdout": "name           │ kind  │ rows │ notes\n───────────────┼───────┼──────┼──────\nauthors        │ table │      │\nbook_covers    │ table │      │\nbooks          │ table │      │\ncustomer_names │ view  │      │\ncustomers      │ table │      │\nin_stock       │ view  │      │\norder_items    │ table │      │\norders         │ table │      │\npublishers     │ table │      │\nrecent_orders  │ view  │      │\n(10 tables)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "describe",
+		"command": "tabletist describe 'Bookshop · dev' orders --format table",
+		"stdout": "main.orders (table)\n\ncolumn      │ type           │ nullable │ default │ notes\n────────────┼────────────────┼──────────┼─────────┼────────────\nid          │ INTEGER        │          │         │ primary key\ncustomer_id │ INTEGER        │ not null │         │\nemail       │ TEXT           │ not null │         │\nphone       │ TEXT           │          │         │\nplaced_at   │ DATETIME       │ not null │         │\ntotal       │ NUMERIC(10, 2) │ not null │         │\n\nForeign keys\n  (customer_id) → customers (id), on delete NO ACTION\n\nReferenced by\n  order_items (order_id), on delete CASCADE\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "search",
+		"command": "tabletist search 'Bookshop · dev' customer --format table",
+		"stdout": "schema │ table          │ kind   │ column      │ type    │ notes\n───────┼────────────────┼────────┼─────────────┼─────────┼──────\nmain   │ customer_names │ view   │             │         │\nmain   │ customers      │ table  │             │         │\nmain   │ orders         │ column │ customer_id │ INTEGER │\n(3 matches)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "query-table",
+		"command": "tabletist query 'Bookshop · dev' 'SELECT id, title, price FROM books ORDER BY id LIMIT 5' --format table",
+		"stdout": "id │ title                       │ price\n───┼─────────────────────────────┼──────\n 1 │ The Salt Road               │  18.5\n 2 │ A Field Guide to Fog        │    24\n 3 │ Lanterns                    │ 12.99\n 4 │ The Cartographer's Daughter │ 21.75\n 5 │ Small Engines               │    15\n(5 rows, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "query-csv",
+		"command": "tabletist query 'Bookshop · dev' 'SELECT id, title, price FROM books ORDER BY id LIMIT 5' --format csv",
+		"stdout": "id,title,price\n1,The Salt Road,18.5\n2,A Field Guide to Fog,24\n3,Lanterns,12.99\n4,The Cartographer's Daughter,21.75\n5,Small Engines,15\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "query-filter",
+		"command": "tabletist query 'Bookshop · dev' \"SELECT id, title, price FROM books WHERE lower(title) LIKE '%the%' ORDER BY id\" --format table",
+		"stdout": "id │ title                       │ price\n───┼─────────────────────────────┼──────\n 1 │ The Salt Road               │  18.5\n 4 │ The Cartographer's Daughter │ 21.75\n 9 │ The Quiet Ledger            │  9.99\n(3 rows, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "query-masked",
+		"command": "tabletist query 'Bookshop · production' 'SELECT id, email, total FROM orders ORDER BY id LIMIT 5' --format table",
+		"stdout": "id │ email │  total\n───┼───────┼───────\n 1 │ •••   │ 176.25\n 2 │ •••   │  201.7\n 3 │ •••   │  94.19\n 4 │ •••   │  192.5\n 5 │ •••   │    116\n(5 rows, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "query-masked-filter",
+		"command": "tabletist query 'Bookshop · production' \"SELECT id, total FROM orders WHERE email = 'emil@example.com'\" --format table",
+		"stdout": "",
+		"stderr": "tabletist: orders.email is masked on this connection. It can be selected as it is in the outermost SELECT, and not filtered, joined, sorted, grouped or computed on, and that goes for any column named email. (masked_column_used)\n",
+		"exit": 5
+	},
+	{
+		"id": "query-hidden",
+		"command": "tabletist query 'Bookshop · production' 'SELECT id, name FROM customers' --format table",
+		"stdout": "",
+		"stderr": "tabletist: customers is hidden for agents on this connection. (table_hidden)\n",
+		"exit": 5
+	},
+	{
+		"id": "query-update",
+		"command": "tabletist query 'Bookshop · dev' 'UPDATE books SET price = 17.00 WHERE id = 1' --format table",
+		"stdout": "",
+		"stderr": "tabletist: tabletist query only runs reads, and this is an UPDATE. (not_read_only)\n",
+		"exit": 5
+	},
+	{
+		"id": "propose-table",
+		"command": "tabletist propose 'Bookshop · dev' --json-stdin --format table",
+		"stdout": "proposal       prop_027c018f3953448ca9f521dff5749a81\nconnection     Bookshop · dev\nstatus         pending\ncreated_at     2026-12-24T18:08:09Z\nexpires_at     2026-12-24T18:23:09Z\noperation      update\nrows           1\noutcome\nrows_written\ndatabase_code\n",
+		"stderr": "Nothing has been written. A person must approve it in Tabletist.\n",
+		"exit": 0
+	},
+	{
+		"id": "query-params",
+		"command": "tabletist query 'Bookshop · dev' 'SELECT id, placed_at, total FROM orders WHERE customer_id = ? AND total > ? ORDER BY id' --params '[5, 50]' --format table",
+		"stdout": "id │ placed_at           │ total\n───┼─────────────────────┼──────\n 4 │ 2025-08-02 12:52:00 │ 192.5\n12 │ 2026-12-04 10:36:00 │  97.2\n(2 rows, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "run-monthly",
+		"command": "tabletist run 'Bookshop · dev' monthly_revenue --param month=2026-12-01 --format table",
+		"stdout": "orders │ revenue\n───────┼────────\n     2 │  170.92\n(1 row, 0 ms. Ran monthly_revenue, revision 1 (pub_871f79dd8cff4508976509434d53f103))\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "run-bad-param",
+		"command": "tabletist run 'Bookshop · dev' monthly_revenue --param month=December --format table",
+		"stdout": "",
+		"stderr": "tabletist: Parameter month is not a date: a date written YYYY-MM-DD. (invalid_params)\n",
+		"exit": 2
+	}
+]

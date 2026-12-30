@@ -1,0 +1,27 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Cta from '../components/site/Cta.astro';
+import { GITHUB, REPO } from '../data/site';
+const people = ['brianstarke', 'Halvanhelv', 'JoshAntBrown', '0jonjo', 'KitsuneSemCalda', 'ricardofelgueiras'];
+const past: [string, string][] = [['September 29, 2026', 'The repository opens on GitHub'], ['October 3, 2026', '0.1.0, the first release'], ['November 28, 2026', '0.8.0 opens files as tables and joins them to live ones'], ['December 16, 2026', '0.11.0 draws PostgreSQL plans as a tree'], ['December 30, 2026', '2026.12.2 brings the command line and proposed changes']];
+---
+<Site title="Community and open source" description="Tabletist is MIT licensed and built in public. Report a bug, browse open issues, translate the app or build it from source.">
+	<Hero title="Built in public. Better with company." lead="The source, the plans and the arguments are all on GitHub. Come and change something.">
+		<div slot="actions" class="row"><a class="btn primary" href={REPO}>Star on GitHub</a><a class="btn" href="/build-from-source/">Build from source</a></div>
+	</Hero>
+	<section class="num"><div class="wrap"><dl><div><dt>Stars</dt><dd>{GITHUB.stars}</dd></div><div><dt>Forks</dt><dd>{GITHUB.forks}</dd></div><div><dt>Releases</dt><dd>{GITHUB.releases}</dd></div><div><dt>License</dt><dd>MIT</dd></div></dl><p class="fine">From GitHub, {GITHUB.on}</p></div></section>
+	<section class="section tint"><div class="wrap split even top">
+		<div><h2>Report a bug</h2><p>Say what you did, what you saw and what you expected. Add the version from <b>About Tabletist</b>, your system and the database’s version.</p><p>Leave out hosts, passwords and rows. A screenshot of the sample database is perfect.</p><div class="row"><a class="btn" href={`${REPO}/issues/new`}>Open an issue</a><a class="more" href={`${REPO}/issues`}>Browse open issues</a></div></div>
+		<div><h2>Send a change</h2><p>Small fixes can come straight as a pull request. For something larger, open an issue first so nobody works on it twice.</p><p>Tests run on Linux, macOS and Windows, against real PostgreSQL, MySQL and MariaDB servers.</p><p><a class="btn" href="/build-from-source/">Set up a build</a></p></div>
+	</div></section>
+	<section class="section"><div class="wrap split top"><div><h2>Translate it</h2><p>Messages are in plain text files. Brazilian Portuguese is complete and waiting for a native speaker to read it.</p></div><p><a class="more" href="/translating/">How to translate Tabletist</a></p></div></section>
+	<section class="section"><div class="wrap split even top"><div><h2>People</h2><p>Igor Alexandrov writes and maintains Tabletist. These people have contributed code.</p><ul class="pp">{people.map((p) => <li><a href={`https://github.com/${p}`}>{p}</a></li>)}</ul></div>
+		<div><h2>So far</h2><ol class="past">{past.map(([d, t]) => <li><span class="fine">{d}</span><p>{t}</p></li>)}</ol><p><a class="more" href="/changelog/">Every release</a></p></div></div></section>
+	<Cta title="Know someone still waiting for their client to open?" text="Send them this page. A star helps other people find it too." second={['About', '/about/']} />
+</Site>
+<style>
+	.num dl { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--line); margin-bottom: .8rem; } .num dl div { padding: 1.4rem 0; } .num div + div { border-left: 1px solid var(--line-soft); padding-left: 1.4rem !important; } dt { color: var(--dim); font-size: var(--t-small); } dd { font-size: clamp(1.9rem, 4vw, 3rem); font-weight: 560; letter-spacing: -.04em; line-height: 1.2; } .num { padding-bottom: 3rem; }
+	.pp { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; margin-top: 1.2rem; } .past { list-style: none; padding: 0; margin: 1.2rem 0; } .past li { padding: .8rem 0; border-top: 1px solid var(--line-soft); } .past p { color: var(--ink); margin: 0; }
+	@media (max-width: 40rem) { .num dl { grid-template-columns: 1fr 1fr; } .num dl div:nth-child(3) { border-left: 0; padding-left: 0 !important; } .num dl div:nth-child(n+3) { border-top: 1px solid var(--line-soft); } }
+</style>

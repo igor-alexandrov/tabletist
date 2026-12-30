@@ -1,0 +1,44 @@
+---
+import { getCollection, render } from 'astro:content';
+import Site from '../layouts/Site.astro';
+import Shot from '../components/site/Shot.astro';
+import Cta from '../components/site/Cta.astro';
+import { NEXT, NEXT_MONTH, RELEASE, REPO, SHIPPED } from '../data/site';
+const all = (await getCollection('changelog')).sort((a, b) => +b.data.date - +a.data.date || b.data.version.localeCompare(a.data.version, 'en', { numeric: true }));
+const rel = await Promise.all(all.map(async (e) => ({ e, ...(await render(e)) })));
+const pics: Record<string, [string, string, string]> = { '0.8.0': ['files-join', 'A file joined to a live table in a Files connection, new in 0.8', '36% 30%'] };
+const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const long = (b: string) => b.length > 1400;
+const lead = (b: string) => { const p = b.trim().split('\n\n')[0]; return /^[#\-*>|!]/.test(p) ? '' : p.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, ''); };
+---
+<Site title="Changelog" description="What changed in every release of Tabletist, with dates, downloads and the pull requests behind each change.">
+	<section class="hero"><div class="wrap"><h1>Changelog</h1><p class="lead">{all.length} releases since October 3, 2026. The latest is {RELEASE}.</p><div class="row"><a class="btn primary" href="/download/">Download {RELEASE}</a><a class="btn" href={`${REPO}/releases`}>Releases on GitHub</a></div></div></section>
+	<div class="wrap list">
+		{!SHIPPED && <article class="rel" id="next"><div class="when"><h2>On main</h2><p class="fine">Not released yet. It will be {NEXT}</p></div>
+			<div class="prose"><Shot name="proposal-review-rows" alt="Reviewing a change an agent proposed, with the row before and after" /><p>The command line, for you and your agents.</p><p>Version numbers change with this release. They are now the year, the month and the release within that month, so {NEXT} is the first release of {NEXT_MONTH}.</p>
+				<ul>
+					<li><b>Query from the shell.</b> <code>tabletist query</code>, <code>describe</code> and <code>search</code> read your saved connections through Tabletist. <a href="/command-line/">Command line</a></li>
+					<li><b>Published queries.</b> Save a query, give its parameters types and let programs run only that. <a href="/saved-queries/">Saved queries</a></li>
+					<li><b>Proposed changes.</b> An agent submits a change. You review its rows and approve it in the app. <a href="/proposed-changes/">Proposed changes</a></li>
+					<li><b>Replay an agent’s call.</b> Find it by its reference and run it again with the agent’s rights. <a href="/agents/#replay-a-call">Replay a call</a></li>
+					<li><b>Redis keys for programs.</b> Scripts and agents read the keys under prefixes you confirm. <a href="/connections/#let-programs-read-keys">Let programs read keys</a></li>
+					<li><b>A background service.</b> Serve what you approved with no window open, from login if you like. <a href="/command-line/#the-background-service">Background service</a></li>
+					<li><b>Read-only access on a server.</b> <code>tabletist-cli</code> runs without the app on Linux, macOS and Windows, from a profile an administrator provisions. <a href="/standalone-command-line/">Standalone command line</a></li>
+					<li><b>Plan trees for more engines.</b> MySQL, MariaDB, SQLite and DuckDB join PostgreSQL. <a href="/sql-editor/#plans">Plans</a></li>
+					<li><b>Import connections.</b> Bring them in from <code>.pgpass</code>, <code>pg_service.conf</code>, pgAdmin or DBeaver, without their passwords. <a href="/connections/#import-connections">Import connections</a></li>
+					<li><b>MCP is deprecated.</b> <code>tabletist mcp</code> keeps working, and no release that removes it has been chosen. <a href="/mcp-migration/">Migration</a></li>
+				</ul>
+				<p><a href="/build-from-source/">Build it from source</a> to try these now.</p></div></article>}
+		{rel.map(({ e, Content }) => { const v = e.data.version, b = e.body ?? '', l = lead(b), pic = pics[v]; return (
+			<article class="rel" id={`v${v}`}><div class="when"><h2><a href={`#v${v}`}>{v}</a></h2><p class="fine"><time datetime={e.data.date.toISOString()}>{day(e.data.date)}</time></p><p><a class="more ext" href={`${REPO}/releases/tag/v${v}`}>{v === RELEASE ? 'Files and notes' : 'On GitHub'}</a></p></div>
+				<div class="prose">{pic && <Shot name={pic[0]} alt={pic[1]} />}{long(b) && v !== RELEASE ? <Fragment>{l && <p>{l}</p>}<details><summary>All changes in {v}</summary><Content /></details></Fragment> : <Content />}</div></article>); })}
+	</div>
+	<Cta title="Get the next one as it ships." text="Watch releases on GitHub, or let Tabletist check for you." />
+</Site>
+<style is:global>
+	.list { padding-bottom: 5rem; } .rel { display: grid; grid-template-columns: 13rem minmax(0, 46rem); gap: 1rem 4rem; padding-block: 3rem; border-top: 1px solid var(--line); scroll-margin-top: 5rem; }
+	.rel .when h2 { font-size: 1.7rem; } .rel .when h2 a { color: inherit; text-decoration: none; } .rel .when p { margin-top: .4rem; }
+	.rel .prose { font-size: 1rem; } .rel .prose h3 { font-size: 1.1rem; } .rel .prose .shot-frame { margin-bottom: 1.6rem; } .rel .prose .shot { margin: 0; }
+	.rel summary { cursor: pointer; font-weight: 580; color: var(--blue); width: fit-content; padding: .3rem 0; } .rel details[open] > :nth-child(2) { margin-top: 1rem; } .rel details > * + * { margin-top: 1rem; } .rel details h3 { margin-top: 2rem; }
+	@media (min-width: 60rem) { .rel .when { position: sticky; top: calc(var(--nav-h) + 1.5rem); align-self: start; } } @media (max-width: 60rem) { .rel { grid-template-columns: minmax(0, 1fr); } }
+</style>

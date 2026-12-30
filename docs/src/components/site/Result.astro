@@ -1,0 +1,11 @@
+---
+// A small result grid with values taken from the Bookshop or an example file.
+interface Props { cols: string[]; rows: (string | number)[][]; caption?: string; num?: number[] }
+const { cols, rows, caption, num = [] } = Astro.props;
+---
+<figure class="result"><div class="scroll" tabindex="0" role="region" aria-label={caption ?? 'Result'}><table><thead><tr>{cols.map((c, i) => <th class:list={{ num: num.includes(i) }}>{c}</th>)}</tr></thead><tbody>{rows.map((r) => <tr>{r.map((v, i) => <td class:list={{ num: num.includes(i) }}>{v}</td>)}</tr>)}</tbody></table></div>{caption && <figcaption class="fine">{caption}</figcaption>}</figure>
+<style>
+	table { width: 100%; border-collapse: collapse; font: 400 .85rem/1.4 var(--mono); }
+	th, td { text-align: left; padding: .55rem .9rem; border-bottom: 1px solid var(--line-soft); white-space: nowrap; } th { background: var(--surface-2); font-weight: 500; }
+	td + td, th + th { border-left: 1px solid var(--line-soft); } tr:last-child td { border-bottom: 0; } .num { text-align: right; } figcaption { margin-top: .6rem; }
+</style>

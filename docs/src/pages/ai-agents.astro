@@ -1,0 +1,98 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Term from '../components/site/Term.astro';
+import Shot from '../components/site/Shot.astro';
+import Cmd from '../components/site/Cmd.astro';
+import Sql from '../components/site/Sql.astro';
+import Tabs from '../components/site/Tabs.astro';
+import Panel from '../components/site/Panel.astro';
+import Rights from '../components/site/Rights.astro';
+import Since from '../components/site/Since.astro';
+import Cta from '../components/site/Cta.astro';
+import { cli } from '../lib/cli';
+import { NEXT, RELEASE } from '../data/site';
+---
+<Site title="Database access for Claude Code, Codex and other agents" description="Let coding agents read the databases you choose without giving them a password. Hide tables, mask columns, publish queries, approve changes and log every call.">
+	<Hero title="Your agent doesn’t need your database password." lead="It asks Tabletist, and Tabletist asks the database. The login stays in your keyring. The agent gets rows, within limits you set." split>
+		<div slot="actions"><div class="row"><a class="btn primary" href="#connect">Connect an agent</a><a class="btn" href="/security/#boundaries">Read the boundaries</a></div>
+			<p class="fine st today-only"><span class="chip amber">Ships in {NEXT}</span> The command line, published queries and proposed changes. Release {RELEASE} has read-only access, hidden tables, masked columns and the log over MCP.</p></div>
+		<ol slot="visual" class="flow">
+			<li><b>Agent</b><code>tabletist query "Bookshop · dev" …</code><span>Knows a connection’s name</span></li>
+			<li class="us"><b>Tabletist, on your computer</b><code>allowed? hidden? masked? within limits?</code><span>Holds the login, checks the statement, writes the log</span></li>
+			<li><b>Database</b><code>BEGIN READ ONLY … ROLLBACK</code><span>Sees your usual connection, tunnel and TLS</span></li>
+		</ol>
+	</Hero>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>One connection. Two sets of rights.</h2><p>Work side by side with an agent on the same database without giving it what you have.</p></div>
+		<Rights />
+	</div></section>
+
+	<section class="section"><div class="wrap split">
+		<div><h2>Decide what exists.</h2><p>Each connection starts at <b>Off</b>, and an agent is told nothing about it. Open it for reading, or only for the queries you publish.</p>
+			<ul class="ticks" style="margin-top:1.4rem"><li><strong>Hide tables.</strong> They are left out of listings, and a query or a view that reads one is refused.</li><li><strong>Mask columns.</strong> The name and type stay. Values answer <code>•••</code>, and filtering on them is refused.</li><li><strong>Set limits.</strong> Rows per answer and seconds per statement.</li></ul>
+			<p><a class="more" href="/agents/#allow-a-connection">Set up access</a></p></div>
+		<Shot name="agents-permissions" alt="A connection's Agents section with access Read, a hidden table and a masked column" />
+	</div></section>
+
+	<section class="section"><div class="wrap split flip">
+		<div><h2>A refusal it can act on.</h2><p>A refused statement is not run. The agent gets a code and a sentence that says what to do next, so it can ask you instead of guessing.</p></div>
+		<Term text={cli('query-masked') + '\n\n' + cli('query-hidden', { exit: true })} title="Claude Code · shell" />
+	</div></section>
+
+	<section class="section tint"><div class="wrap split">
+		<div><p><Since /></p><h2>The agent proposes. You approve.</h2><p>Let programs propose inserts, updates or deletes on tables you name. You see the reason in the agent’s words, every row before and after, and the exact statements.</p>
+			<ol class="steps" style="margin-top:1.5rem">
+				<li><div><h3>Nothing is written on submit</h3><p>A proposal waits up to 15 minutes, then expires.</p></div></li>
+				<li><div><h3>You tick, then approve</h3><p>In the app only. No command or setting approves for you.</p></div></li>
+				<li><div><h3>The rows are read again, locked</h3><p>If one changed since your review, the whole change is rolled back.</p></div></li>
+			</ol>
+			<p class="fine" style="margin-top:1rem">PostgreSQL, MySQL, MariaDB and SQLite, on local, dev and staging connections. Never production.</p></div>
+		<Shot name="proposal-review-rows" alt="Reviewing a proposed change to an order: the reason, the row before and after, and the statements to run" />
+	</div></section>
+
+	<section class="section"><div class="wrap split flip">
+		<div><p><Since /></p><h2>Approve the question once.</h2><p>Publish a query with typed parameters and an agent runs it by name. It cannot change the SQL, and it cannot read it.</p><p><a class="more" href="/saved-queries/#publish">Publish a query</a></p></div>
+		<Term text={cli('run-monthly') + '\n\n' + cli('run-bad-param', { exit: true })} />
+	</div></section>
+
+	<section class="section"><div class="wrap split">
+		<div><h2>Read what it asked.</h2><p>The Agents tab shows calls as they arrive and keeps them: the agent, the statement, how many rows, how long and how it ended. Rows are never kept. Stop a session, or shut the connection to agents, from the same place.</p><p><Since /> Replay a query from the log, with the agent’s rights and today’s rows. <a class="more" href="/agents/#replay-a-call">Replay a call</a></p><p><a class="more" href="/agents/#the-log">The log</a></p></div>
+		<Shot name="agents-log" alt="The Agents tab's log of calls, with their statements, results and times" />
+	</div></section>
+
+	<section class="section" id="connect"><div class="wrap">
+		<div class="head"><h2>Connect your agent.</h2><p>Turn on <b>Settings › Agents &amp; CLI › Allow programmatic access</b> and set one connection to <b>Read</b>. Then pick your agent.</p></div>
+		<Tabs id="ag" labels={['Claude Code', 'Codex', 'Any agent with a shell', 'MCP (legacy)']} label="Agent">
+			<Panel id="ag" i={0}><div class="two"><div><p>Paste <b>Copy agent instructions</b> into your project’s <code>CLAUDE.md</code>, or install the skill from the repository.</p></div><Cmd text="cp -r skills/tabletist ~/.claude/skills/" /></div></Panel>
+			<Panel id="ag" i={1}><div class="two"><div><p>Paste <b>Copy agent instructions</b> into <code>AGENTS.md</code>, or install the same skill where Codex looks for it.</p></div><Cmd text="cp -r skills/tabletist ~/.agents/skills/" /></div></Panel>
+			<Panel id="ag" i={2}><div class="two"><div><p>If it can run a command it can use Tabletist. The help is written for programs too.</p></div><Cmd text="tabletist help --json" /></div></Panel>
+			<Panel id="ag" i={3}><div class="two"><div><p><code>tabletist mcp</code> is deprecated and keeps working, with the same access and the same log. No release that removes it has been chosen. <a href="/mcp-migration/">Migration guide</a></p></div><Cmd text="claude mcp add tabletist -- tabletist mcp" /></div></Panel>
+		</Tabs>
+	</div></section>
+
+	<section class="section"><div class="wrap split top">
+		<div><h2>Where the protection ends.</h2><p>These controls keep an agent that asks Tabletist within what you allowed. They are not a sandbox around the agent.</p><p><a class="more" href="/security/#boundaries">All the boundaries</a></p></div>
+		<ul class="ticks lim">
+			<li class="no">What an agent reads goes to its provider, as anything else in its context does.</li>
+			<li class="no">A program running as you, with all your rights, can do what you can, including looking for other ways to a database.</li>
+			<li class="no">Hiding and masking are checked by Tabletist. A database extension’s function can still read past them.</li>
+			<li>For strict isolation, give the connection a database user that cannot reach the data at all.</li>
+		</ul>
+	</div></section>
+	<Cta title="Give your agent a connection, and keep the password." second={['Explore the CLI', '/cli/']} />
+</Site>
+<style>
+	.st { margin-top: 1.2rem; max-width: 36rem; }
+	.flow { list-style: none; padding: 0; }
+	.flow li { position: relative; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); padding: 1.15rem 1.3rem; display: grid; gap: .45rem; }
+	.flow li + li { margin-top: 2.2rem; }
+	.flow li + li::before { content: ''; position: absolute; left: 2rem; top: -2.2rem; height: 2.15rem; border-left: 1px solid var(--blue); }
+	.flow li + li::after { content: ''; position: absolute; left: calc(2rem - 3.5px); top: -.6rem; width: 8px; height: 8px; border: solid var(--blue); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+	.flow .us { background: var(--blue); color: var(--on-blue); border-color: var(--blue); } .flow .us code { background: #ffffff22; color: inherit; } .flow .us span { color: inherit; }
+	.flow b { font-weight: 620; } .flow code { justify-self: start; font-size: .84rem; } .flow span { font-size: var(--t-small); color: var(--dim); }
+	.two { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; } .two p { color: var(--dim); }
+	.lim { font-size: 1rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+	@media (max-width: 54rem) { .two { grid-template-columns: minmax(0, 1fr); gap: 1rem; } }
+</style>

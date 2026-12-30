@@ -1,0 +1,9 @@
+---
+const rows: [string, number][] = [['39a19bb0, before', 115.92], ['da94908e, after', 109.23]];
+---
+<figure class="sz"><figcaption><b>The executable, before and after</b><span>MiB, two Linux release builds one commit apart. The bars start at zero.</span></figcaption>{rows.map(([n, v], i) => <div><code>{n}</code><i class:list={{ b: i === 1 }} style={`--w:${v / 115.92 * 100}%`}></i><b>{v}</b></div>)}</figure>
+<style>
+	.sz { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); padding: clamp(1.2rem, 3vw, 2rem); max-width: 60rem; } figcaption { margin-bottom: 1.2rem; } figcaption b { display: block; } figcaption span { color: var(--dim); font-size: var(--t-small); }
+	.sz div { display: grid; grid-template-columns: 11rem 1fr 4rem; align-items: center; gap: .8rem; padding: .3rem 0; } .sz code { background: none; padding: 0; } .sz i { height: 1.6rem; width: var(--w); background: color-mix(in srgb, var(--faint) 42%, var(--surface-2)); border-radius: 0 3px 3px 0; } .sz i.b { background: var(--blue); } .sz div b { font-weight: 560; font-variant-numeric: tabular-nums; }
+	@media (max-width: 40rem) { .sz div { grid-template-columns: 1fr 4rem; } .sz code { grid-column: 1 / -1; } }
+</style>

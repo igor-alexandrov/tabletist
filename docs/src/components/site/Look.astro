@@ -1,0 +1,5 @@
+---
+const id = 'look-sel';
+---
+<div class="look"><label for={id}>Show keys for</label><select id={id} class="input" data-look-set><option value="mac">macOS</option><option value="win">Windows</option><option value="linux">Linux Classic</option><option value="omarchy">Omarchy</option></select></div>
+<style>.look { margin-bottom: 1.8rem; display: grid; gap: .4rem; font-size: var(--t-small); } label { font-weight: 600; } select { min-height: 2.5rem; }</style>

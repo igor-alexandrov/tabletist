@@ -1,0 +1,13 @@
+---
+interface Props { text: string; label?: string }
+const { text, label = 'Copy command' } = Astro.props;
+---
+<div class="cmd"><code>{text}</code><button type="button" data-copy={text} aria-label={label}>Copy</button></div>
+<style is:global>
+	.cmd { display: flex; align-items: center; gap: .5rem; background: var(--term); color: var(--term-ink); border-radius: var(--r-m); padding: .3rem .35rem .3rem 1rem; min-width: 0; border: 1px solid var(--term); }
+	:root[data-theme='dark'] .cmd { border-color: var(--term-line); }
+	.cmd code { flex: 1; background: none; padding: .45rem 0; overflow-x: auto; white-space: nowrap; font-size: .86rem; scrollbar-width: none; }
+	.cmd button { font: 500 .78rem/1 var(--mono); color: var(--term-dim); background: var(--term-2); border: 0; padding: .6rem .7rem; border-radius: var(--r-s); cursor: pointer; }
+	.cmd button:hover { color: var(--term-ink); }
+	.cmd :focus-visible { outline-color: var(--term-blue); }
+</style>

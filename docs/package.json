@@ -7,10 +7,11 @@
     "dev": "npm run assets && astro dev",
     "build": "npm run assets && astro build",
     "check": "npm test && npm run build && node scripts/check.mjs",
-    "test": "node --test src/markdown/*.test.mjs",
+    "test": "node --test src/markdown/*.test.mjs src/lib/*.test.mjs",
     "preview": "astro preview"
   },
   "dependencies": {
+    "@astrojs/sitemap": "3.7.7",
     "@astrojs/starlight": "0.43.2",
     "astro": "7.3.6",
     "github-slugger": "2.0.0",
