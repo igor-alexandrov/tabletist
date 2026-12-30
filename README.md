@@ -5,20 +5,27 @@
 <h1 align="center">Tabletist</h1>
 
 <p align="center">
-  A fast, open-source database client for Linux, macOS and Windows.<br>
-  Built in Rust with egui. Released under the MIT license.
+  <strong>A database client for you and your agents.</strong><br>
+  A native desktop app for you. A CLI for your coding agents.<br>
+  Shared database connections, permissions you control and changes you approve.
 </p>
 
 <p align="center">
   <strong><a href="https://tabletist.com/download/">Download Tabletist</a></strong> ·
   <a href="https://tabletist.com/getting-started/">Getting started</a> ·
+  <a href="#command-line">CLI</a> ·
   <a href="#performance">Benchmarks</a> ·
   <a href="https://github.com/tabletist/tabletist/releases">Releases</a> ·
   <a href="https://github.com/tabletist/tabletist/discussions">Discussions</a>
 </p>
 
-Join a spreadsheet with a live PostgreSQL table, find the slowest step in a
-query, or edit a row and review the SQL before you save.
+Tabletist is free and open source for macOS, Windows and Linux. It's built
+in Rust with egui and runs on your computer. No account, no sync and no
+server of ours in the middle.
+
+> **Release 0.11.2** gives agents read-only access over MCP. For CLI queries,
+> published queries, proposed changes, Redis commands, the background
+> service and the standalone CLI, [build from source](#build-from-source) on `main`.
 
 ![Tabletist on macOS. Filter books, edit a price, preview the UPDATE, then compare your edit with a change someone else saved.](assets/screenshots/macos-core-loop.webp)
 
@@ -39,50 +46,64 @@ substituting the version and architecture you downloaded.
 Open the `big` table to sort and filter 100,000 rows. The demo uses a
 temporary SQLite database and leaves your saved connections alone.
 
-## Why Tabletist?
+## Desktop app
 
-- **Query files alongside live data.** Open a folder of CSV, Parquet, JSON
-  or Excel files as tables. [Attach a saved connection](https://tabletist.com/connections/#files)
-  read-only to join a spreadsheet with PostgreSQL, MySQL or SQLite using DuckDB.
-- **See exactly what a save will change.** Production connections open
-  read-only by default. When you enable edits, [Review SQL](https://tabletist.com/editing-data/)
-  shows the statements before they run. If someone else changed a row, the
-  save stops and shows the original, current and proposed values side by side.
-- **Find slow queries.** Run `EXPLAIN ANALYZE` on a PostgreSQL query to see
-  a [plan tree](https://tabletist.com/sql-editor/#plans) that highlights
-  the slowest operation and flags large errors in row estimates.
-- **Stay on the keyboard.** Jump to a table with quick open, follow foreign
-  keys and write SQL with completion and optional Vim bindings. On
+- **Find the row.** Type a few letters in quick open to find a table.
+  Filter by a cell's value, follow a foreign key or open the row panel
+  to read long text and explore JSON. On
   [Omarchy](https://tabletist.com/your-look/#the-omarchy-look),
   Tabletist follows your desktop theme as you switch it.
-- **Give scripts and coding agents read-only access.** Choose which
-  connections to share, set limits and inspect the
-  [log of calls](https://tabletist.com/agents/). Agents and scripts
-  read them with the command line: `tabletist search Bookshop customer`,
-  `tabletist describe Bookshop orders`,
-  `tabletist query Bookshop --stdin --format json`,
-  through the running app and with its read-only limits. To serve them
-  with every window closed, start the
-  [background service](https://tabletist.com/command-line/#the-background-service)
-  yourself. See the
-  [command line](https://tabletist.com/command-line/), and the
-  [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP
-  server, `tabletist mcp`, is deprecated and keeps working: see the
-  [migration guide](https://tabletist.com/mcp-migration/).
-- **Publish the reports agents may run.** Save a query with typed
-  parameters, preview what programs would get, and publish that exact
-  revision. Scripts and agents run it by name with
-  `tabletist run "Bookshop · dev" monthly_revenue --param month=2026-12-01`,
-  and never see its SQL. A connection can allow its
-  [published queries](https://tabletist.com/saved-queries/) and
-  nothing else. Tabletist keeps what you approved checked against the
-  system keyring, so a program that edits its files but cannot reach
-  that keyring gets nothing more. A program running with all your rights
-  can; [what it protects against](https://tabletist.com/agents/#what-it-protects-against)
-  says where the line is.
+- **Know what a save will do.** Grid edits stay pending until you save.
+  [Review the SQL](https://tabletist.com/editing-data/) first. If someone
+  else changed a row, the whole save stops and you see the original,
+  current and proposed values side by side. Production opens read-only.
+- **Join a spreadsheet to a live table.** Open a folder of files as tables.
+  [Attach a saved connection](https://tabletist.com/connections/#files)
+  to PostgreSQL, MySQL or SQLite read-only. DuckDB runs the join inside
+  Tabletist without importing the files first.
+- **See where the time went.** The SQL editor completes table names,
+  columns and aliases and offers optional Vim keys. Run `EXPLAIN ANALYZE`
+  on PostgreSQL to see the slowest step and large errors in row estimates
+  in the [plan tree](https://tabletist.com/sql-editor/#plans).
 
-If Tabletist makes your work easier, **star it on GitHub** to help other
-developers find it.
+## Command line
+
+The app and the `tabletist` command are one program. Your agent asks
+Tabletist to open a saved connection, so it doesn't need the database
+password. [Programmatic access](https://tabletist.com/agents/) is off by
+default. You choose which tables an agent can see and which values it can
+read. The same limits apply when you run the command yourself.
+
+For example, with read access to `Bookshop · dev`, find a table, inspect
+its columns and read five rows.
+
+```sh
+tabletist connections
+tabletist search 'Bookshop · dev' customer
+tabletist describe 'Bookshop · dev' orders
+tabletist query 'Bookshop · dev' 'SELECT id, total FROM orders ORDER BY id LIMIT 5'
+```
+
+- **Publish a report.** Save a query with typed parameters and
+  [publish the revision you reviewed](https://tabletist.com/saved-queries/).
+  Scripts and agents can run it by name without seeing the SQL. You can
+  limit a connection to published queries alone.
+- **Review a proposed change.** On local, development and staging
+  connections, you can let agents [propose changes](https://tabletist.com/proposed-changes/)
+  to specific tables. You see the rows before and after. Only you can
+  approve the change in the app.
+- **Check what ran.** The [log of calls](https://tabletist.com/agents/#the-log)
+  records the statement, how it ended and how long it took. It leaves
+  out the returned rows. See [what the permissions protect against](https://tabletist.com/agents/#what-it-protects-against).
+
+Keep the app open or start the [background service](https://tabletist.com/command-line/#the-background-service)
+to serve the same connections with every window closed. On a server or CI
+runner, [`tabletist-cli`](packaging/cli/README-CLI.md) runs read-only
+commands with an administrator's profile and needs no app.
+
+[CLI reference](https://tabletist.com/command-line/) ·
+[Skill for Claude Code and Codex](skills/tabletist/SKILL.md) ·
+[Migration from the deprecated MCP server](https://tabletist.com/mcp-migration/)
 
 ## Supported databases and files
 
@@ -90,7 +111,7 @@ developers find it.
 | --- | --- |
 | PostgreSQL, MySQL, MariaDB, SQLite | Browse tables, run SQL and edit rows |
 | BigQuery | Browse, filter and run read-only queries |
-| Redis | Browse keys by prefix and inspect values on a standalone server, read-only. Let scripts and agents read the prefixes you choose |
+| Redis | Browse keys by prefix and inspect values on a standalone server, read-only. Choose which prefixes agents can read. |
 | DuckDB, CSV, TSV, Parquet, JSON, NDJSON, Excel | Query files together and [edit supported formats](https://tabletist.com/editing-files/). Excel is read-only. |
 
 <details>
@@ -128,6 +149,8 @@ Run these commands from the repository root.
 cargo build --release --locked
 ./target/release/tabletist --demo
 ```
+
+To build the standalone CLI, run `cargo build --release --locked -p tabletist-cli`.
 
 See [AGENTS.md](AGENTS.md) for the architecture, test suites and release
 process. To report a bug or suggest a feature, [open an issue](https://github.com/tabletist/tabletist/issues).
