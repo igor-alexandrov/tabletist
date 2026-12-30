@@ -1,0 +1,30 @@
+---
+import Shot from './Shot.astro';
+const steps = [
+	{ t: 'Review the SQL', shot: 'edit-review', d: 'Edits wait in the grid. Review SQL shows the exact statements a save will send, with the values each row must still hold.' },
+	{ t: 'Catch a conflict', shot: 'edit-conflict', d: 'If someone saved the row after you loaded it, nothing is written. You see the loaded, current and proposed values, then choose.' },
+	{ t: 'Confirm production', shot: 'macos-edit-production', d: 'Production opens read-only by default. Once you allow edits, each save shows its statements and asks again.' },
+];
+const { looks = false } = Astro.props;
+if (looks) steps.push({ t: 'At home on your desktop', shot: 'omarchy-books-table', d: 'Four looks: macOS, Windows, Linux Classic and Omarchy, seen here. Use any of them on any system.' });
+---
+<div class="edits" data-tabs>
+	<div role="tablist" aria-label="How a save works" aria-orientation="vertical">
+		{steps.map((s, i) => <button role="tab" id={`e-t${i}`} aria-controls={`e-p${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><b>{s.t}</b><span>{s.d}</span></button>)}
+	</div>
+	{steps.map((s, i) => <div role="tabpanel" id={`e-p${i}`} aria-labelledby={`e-t${i}`} hidden={i !== 0}><Shot name={s.shot} alt={s.d} /></div>)}
+</div>
+<style>
+	.edits { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: clamp(1.5rem, 3vw, 3rem); align-items: start; }
+	[role='tablist'] { display: grid; border-block: 1px solid var(--line); }
+	[role='tab'] { text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 1.3rem 1rem 1.3rem 1.1rem; cursor: pointer; box-shadow: inset 2px 0 0 transparent; transition: box-shadow .2s, background .2s; }
+	[role='tab']:last-child { border-bottom: 0; }
+	[role='tab'] b { display: block; font-size: 1.15rem; font-weight: 600; letter-spacing: -.015em; }
+	[role='tab'] span { display: block; margin-top: .4rem; color: var(--dim); font-size: var(--t-small); line-height: 1.5; }
+	[role='tab']:hover { background: var(--surface-2); }
+	[role='tab'][aria-selected='true'] { box-shadow: inset 2px 0 0 var(--blue); } [role='tab'][aria-selected='true'] b { color: var(--blue); }
+	[role='tab']:focus-visible { outline-offset: -3px; }
+	/* The buttons at the bottom are the point: keep the label off them. */
+	.edits :global(.grow) { bottom: auto; top: .6rem; }
+	@media (max-width: 54rem) { .edits { grid-template-columns: minmax(0, 1fr); } }
+</style>

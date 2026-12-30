@@ -312,8 +312,8 @@ uses 24).
 
 - Update the pages when user-visible behaviour, settings, files or keys
   change. The pages are `docs/src/content/docs/<name>.md`, served at
-  `/<name>/`; the home page is `index.mdx`, where every HTML
-  tag must be closed (`<img ... />`). Each page's front matter needs a
+  `/<name>/`. `index.md` is the home page's Markdown copy (`/index.md`):
+  the page itself is `docs/src/pages/index.astro`. Each page's front matter needs a
   `title` and a `description`: `llms.txt` lists them, and the build fails
   without one. The keys are `BINDINGS` in
   `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` holds
@@ -339,6 +339,23 @@ uses 24).
   page and heading where it is now, `MovedAnchors.astro` sends a link
   there, and `npm run check` fails on an entry that does not land. Read
   the old page's ids from its built HTML before the split.
+- The product pages (home, desktop, CLI, agents, databases, security,
+  benchmarks, comparisons, changelog and others) are Astro pages in
+  `docs/src/pages/`, outside Starlight, with their layout in
+  `docs/src/layouts/Site.astro` and their facts in `docs/src/data/`. They
+  repeat what the docs say, so a change in behaviour updates them too. The
+  guides and `/download/` have a page there around their Markdown
+  (`[guide].astro`, `download.astro`). Terminal output on them is recorded
+  (`docs/src/data/transcripts/`), never written by hand.
+- What main has and no release does is said to be so. Text with the class
+  `today-only` is for the latest release and `next-only` for after the next,
+  and the build publishes one of them (`docs/src/lib/release.mjs`).
+  `docs/src/components/PageTitle.astro` puts a note on the docs pages it
+  names. When a release is published, set `RELEASE` in
+  `docs/src/data/site.ts`, add its notes to `docs/src/content/changelog/`
+  and correct the file sizes in `docs/src/pages/download.astro`. When
+  `RELEASE` reaches `NEXT`, the notes about waiting go away: remove their
+  text, and set `NEXT` to the release after it when something waits again.
 - The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
   copies the icon and every picture in `assets/screenshots/` into the site
   at build time. Do not copy them into `docs/`. A page shows one as

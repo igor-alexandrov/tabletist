@@ -1,0 +1,38 @@
+---
+// One proposal from first query to written row, both sides at each step.
+// Every picture and transcript comes from one recorded run.
+import Shot from './Shot.astro';
+import Term from './Term.astro';
+import { steps } from '../../data/proposal';
+const { id } = Astro.props;
+---
+<div class="prop" data-tabs>
+	<div class="steps">
+		<h3>Your agent proposes. You approve.</h3>
+		<div role="tablist" aria-label="Steps of a proposed change">{steps.map((s, i) => <button role="tab" id={`${id}${i}`} aria-controls={`${id}${i}a ${id}${i}b`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><i aria-hidden="true">{i + 1}</i>{s.step}</button>)}</div>
+	</div>
+	<div class="pair">
+		{steps.map((s, i) => <Fragment>
+			<div class="side" role="tabpanel" id={`${id}${i}a`} aria-labelledby={`${id}${i}`} hidden={i !== 0}>
+				<p class="who"><b>You, in the app{s.state && <em class:list={['chip', s.state[0]]}>{s.state[1]}</em>}</b><span>{s.app}</span></p>
+				<Shot name={s.shot} alt={s.alt} class={s.bar ? 'cut' : undefined} frame={s.frame} crop={s.bar ? 1.396 : 1.28} mark={s.mark} />
+				{s.bar && <Shot name={s.shot} alt="The buttons under the review: Reject, and Approve and save" class="strip" frame={[1.58, 1, 0.956]} crop={14.46} />}
+			</div>
+			<div class="side" role="tabpanel" id={`${id}${i}b`} aria-labelledby={`${id}${i}`} hidden={i !== 0}>
+				<p class="who"><b>Your agent, in the shell</b><span>{s.shell}</span></p>
+				<Term text={s.text} title="Bookshop" mark={s.line} fill />
+			</div>
+		</Fragment>)}
+	</div>
+</div>
+<style>
+	.steps { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding: .7rem clamp(.9rem, 1.6vw, 1.4rem); border-bottom: 1px solid var(--line); }
+	h3 { font-size: 1.12rem; }
+	[role='tablist'] { display: flex; gap: .25rem; }
+	[role='tab'] { display: flex; align-items: center; gap: .45rem; border: 1px solid transparent; background: none; border-radius: var(--r-m); padding: .4rem .7rem .4rem .45rem; font-weight: 550; font-size: var(--t-small); color: var(--dim); cursor: pointer; }
+	[role='tab'] i { font: 500 .75rem/1.5rem var(--mono); width: 1.5rem; text-align: center; border-radius: 50%; background: var(--surface-2); }
+	[role='tab']:hover { color: var(--ink); }
+	[role='tab'][aria-selected='true'] { color: var(--blue); border-color: var(--blue); background: var(--blue-soft); } [role='tab'][aria-selected='true'] i { background: var(--blue); color: var(--on-blue); }
+	.chip { font-style: normal; margin-left: .6rem; }
+	@media (max-width: 40rem) { .steps { display: block; } [role='tablist'] { margin-top: .7rem; display: grid; grid-template-columns: repeat(4, 1fr); } [role='tab'] { flex-direction: column; gap: .3rem; padding: .5rem .1rem; font-size: .84rem; } }
+</style>

@@ -1,6 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import sitemap from '@astrojs/sitemap';
 import starlightLinksValidator from 'starlight-links-validator';
 import { tabletistMarkdown } from './src/markdown/integration.mjs';
 import { sidebar } from './src/sidebar.mjs';
@@ -11,11 +12,12 @@ export default defineConfig({
 	site: 'https://tabletist.com',
 	trailingSlash: 'always',
 	integrations: [
+		// Starlight leaves the sitemap to this one. Search is noindex.
+		sitemap({ filter: (url) => !url.endsWith('/search/') }),
 		starlight({
 			title: 'Tabletist',
 			description:
 				'A fast, open-source database client for Linux, macOS and Windows. Query databases and files together, explore query plans and review SQL before saving edits.',
-			logo: { src: '../assets/icon/tabletist.svg', alt: 'Tabletist' },
 			favicon: '/assets/images/tabletist.svg',
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/tabletist/tabletist' },
@@ -23,15 +25,20 @@ export default defineConfig({
 			editLink: {
 				baseUrl: 'https://github.com/tabletist/tabletist/edit/main/docs/',
 			},
-			customCss: ['./src/styles/tabletist.css'],
+			customCss: ['./src/styles/tokens.css', './src/styles/tabletist.css', './src/styles/docs.css'],
 			components: {
 				// Adds the Simple Analytics image for visits without JavaScript.
 				Footer: './src/components/Footer.astro',
-				// The look switch (LookSwitch.astro) before the theme menu, and
-				// the script that sets the look before the page is drawn.
-				ThemeSelect: './src/components/ThemeSelect.astro',
+				// The site's own header, with the look switch, over the docs.
+				Header: './src/components/Header.astro',
+				MobileMenuFooter: './src/components/MobileMenuFooter.astro',
+				// Says which pages describe what no release has yet.
+				PageTitle: './src/components/PageTitle.astro',
+				// Sets the appearance and the look before the page is drawn.
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
+			// src/pages/404.astro
+			disable404Route: true,
 			head: [
 				// Simple Analytics: cookie-free visit counts.
 				{
@@ -54,7 +61,9 @@ export default defineConfig({
 				frames: { extractFileNameFromCode: false },
 			},
 			// Fails the build on a link to a page or a heading that does not exist.
-			plugins: [starlightLinksValidator()],
+			// It knows only Starlight's pages: scripts/check.mjs covers the links
+			// to and on the others.
+			plugins: [starlightLinksValidator({ exclude: ['/cli/', '/desktop/'] })],
 		}),
 		// The site's own Markdown transforms: src/markdown/.
 		tabletistMarkdown(),

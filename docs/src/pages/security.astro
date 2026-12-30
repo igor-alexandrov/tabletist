@@ -1,0 +1,72 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Since from '../components/site/Since.astro';
+import Cta from '../components/site/Cta.astro';
+const where: [string, string, string][] = [
+	['Database and SSH passwords', 'Your system’s keyring', 'Keychain, Credential Manager or Secret Service. Or asked for each time, or printed by a command you choose.'],
+	['Connections and settings', 'Files in your configuration folder', 'No passwords in them.'],
+	['Query history', 'Your computer', 'The SQL you ran, by connection.'],
+	['Agent log', 'Your computer', 'Statements and their values. Never rows, never a password. Readable by your account alone.'],
+	['Rows you browse', 'Memory', 'Until you copy, export or save them somewhere.'],
+];
+const net: [string, string, string][] = [
+	['Your database servers', 'When you connect', 'Directly, over TLS or through your SSH tunnel'],
+	['GitHub', 'Update checks', 'Daily, weekly, or only when you ask'],
+	['DuckDB’s extension server', 'First use of Excel or an attached database', 'Downloads a reader once'],
+	['Anthropic', 'When you use Ask with your own API key', 'Your question, the script in the editor, and table and column names. Never rows'],
+	['Google Cloud', 'BigQuery connections', 'Your queries, billed to your project'],
+];
+---
+<Site title="Security and privacy" description="Where Tabletist keeps passwords and data, how read-only and production safeguards work, what agents may reach, which services it contacts and where its protection ends.">
+	<Hero title="Your databases stay between you and your servers." lead="Tabletist has no account, no sync and no server of ours in the middle. Here is what it stores, what it contacts and what it cannot protect you from." />
+	<section class="section flush" style="padding-top:0"><div class="wrap">
+		<div class="head"><h2>What is kept, and where</h2></div>
+		<div class="scroll" tabindex="0" role="region" aria-label="What is kept and where"><table class="table"><thead><tr><th>What</th><th>Where</th><th>Detail</th></tr></thead><tbody>{where.map((r) => <tr><th>{r[0]}</th><td>{r[1]}</td><td>{r[2]}</td></tr>)}</tbody></table></div>
+	</div></section>
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>What it contacts</h2><p>Nothing else unless you add it.</p></div>
+		<div class="scroll" tabindex="0" role="region" aria-label="Services contacted"><table class="table"><thead><tr><th>Service</th><th>When</th><th>What</th></tr></thead><tbody>{net.map((r) => <tr><th>{r[0]}</th><td>{r[1]}</td><td>{r[2]}</td></tr>)}</tbody></table></div>
+	</div></section>
+	<section class="section tint"><div class="wrap">
+		<div class="head"><h2>Between you and a mistake</h2></div>
+		<div class="cells" style="--n:3">
+			<div><h3>Read-only, kept by the database</h3><p>PostgreSQL and MySQL run a read-only session. A SQLite file is opened for reading. The words of your statement are not what decides.</p></div>
+			<div><h3>Production by default</h3><p>A production connection opens read-only. With that off, a save shows its statements and asks. SQL there stays read-only.</p></div>
+			<div><h3>All or nothing</h3><p>A save is one transaction. If a row changed since you loaded it, nothing is written.</p></div>
+			<div><h3>TLS that checks</h3><p>Use <code>verify-full</code> to check the certificate and the host name. The form warns when a mode would expose the password.</p></div>
+			<div><h3>SSH host keys</h3><p>You see the fingerprint before you trust a server. If it changes later, Tabletist refuses to connect.</p></div>
+			<div><h3>Changes to every row</h3><p>An <code>UPDATE</code> or <code>DELETE</code> with no <code>WHERE</code>, or a <code>TRUNCATE</code>, asks before it runs.</p></div>
+		</div>
+		<p class="after"><a class="more" href="/connections/#tls">TLS modes</a><a class="more" href="/connections/#host-keys">Host keys</a><a class="more" href="/connections/#open-read-only">Open read-only</a></p>
+	</div></section>
+	<section class="section"><div class="wrap split top">
+		<div><h2>What an agent may reach</h2><p>Programmatic access is off until you turn it on, then off again for each connection until you open it.</p><p><a class="more" href="/ai-agents/">Agent access</a></p></div>
+		<ul class="ticks" style="font-size:1rem">
+			<li>Statements run in a read-only transaction that is rolled back. On BigQuery, only those Tabletist can tell are reads.</li>
+			<li>Hidden tables are not listed, and a query or view that reads one is refused.</li>
+			<li>Masked columns answer <code>•••</code>.</li>
+			<li><Since /> On Redis, only the keys under the prefixes you confirm. <a href="/speed-and-security/#what-redis-still-shows">What Redis still shows</a></li>
+			<li>Changing a settings file does not widen access. Tabletist holds the change until you approve it.</li>
+			<li>On Linux and macOS an administrator’s policy file sets limits a user cannot lift.</li>
+			<li><Since /> A proposed change is written only after you approve it, and only if its rows are still as you reviewed them.</li>
+		</ul>
+	</div></section>
+	<section class="section" id="boundaries"><div class="wrap split top">
+		<div><h2>Where it stops</h2><p>No client can protect a database from everyone who can log in to it. These are the edges we know.</p></div>
+		<div class="edge">
+			<div><h3>A program with all your rights</h3><p>An agent running as you can read files you can read and run programs you can run. Tabletist governs what goes through Tabletist. To contain the agent itself, use a sandbox or another account.</p></div>
+			<div><h3>What an agent reads leaves your computer</h3><p>Rows in an answer reach the agent’s provider under its terms. Hide or mask what should not, or do not open the connection.</p></div>
+			<div><h3>Functions that see around the checks</h3><p>An extension’s function or a foreign table can still read a hidden table or a masked column.</p></div>
+			<div><h3>What a rollback cannot undo</h3><p>Explain analyze on a write rolls back its rows. Sequences stay advanced, and anything a trigger did outside the database stays done.</p></div>
+			<div class="note"><span class="chip blue">Strict isolation</span><p>Give the connection a database user that has no access to the data. That holds whatever the client does.</p></div>
+		</div>
+	</div></section>
+	<section class="section tint"><div class="wrap split top">
+		<div><h2>Check what you run</h2><p>Every release has <code>checksums.txt</code> and its signature. The macOS app is notarized by Apple. An update is checked against both before it is installed.</p><p><a class="more" href="/download/#verify">Verify a download</a></p></div>
+		<div class="stack"><p class="dim">The source is public under the MIT license. Unsafe Rust is forbidden apart from three small crates that call macOS and SQLite. Dependencies are checked against the RustSec advisory database every day.</p>
+			<p class="dim">Found a vulnerability? Please do not put the details in a public issue.</p><p><a class="btn" href="/contact/#security">How to report it</a></p></div>
+	</div></section>
+	<Cta title="Read the whole model before you trust it." primary={['Speed and security', '/speed-and-security/']} second={['Administrator’s policy', '/administrator-policy/']} />
+</Site>
+<style> .edge { display: grid; gap: 1.5rem; } .edge > div:not(.note) { padding-bottom: 1.5rem; border-bottom: 1px solid var(--line-soft); } .edge p { color: var(--dim); margin-top: .35rem; } .edge .note p { margin: 0; } </style>

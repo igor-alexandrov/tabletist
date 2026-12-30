@@ -1,0 +1,113 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+import Term from '../components/site/Term.astro';
+import Cmd from '../components/site/Cmd.astro';
+import Tabs from '../components/site/Tabs.astro';
+import Panel from '../components/site/Panel.astro';
+import Cta from '../components/site/Cta.astro';
+import Since from '../components/site/Since.astro';
+import { cli } from '../lib/cli';
+import { NEXT, RELEASE } from '../data/site';
+const cmds: [string, string][] = [
+	['connections', 'List the connections open to programs'], ['capabilities', 'What one connection allows now, with its limits'], ['schemas, tables', 'Name what is there'], ['describe', 'Columns, types, keys and comments'],
+	['search', 'Find a table or column by part of its name'], ['query', 'Run one read'], ['queries, run', 'List and run the queries you published'], ['keys, inspect, ttl', 'Read the Redis keys you chose'], ['propose, proposal', 'Submit a change, then see where it stands'], ['doctor', 'Say what is wrong and what to do about it'], ['service', 'Start or stop the background service'], ['help --json', 'Describe every command to a program'],
+];
+const exits: [string, string][] = [['0', 'It worked'], ['2', 'The arguments or the statement are wrong'], ['3', 'Tabletist is not running, or access is off'], ['4', 'No such connection, table, query or row'], ['5', 'Refused: hidden, masked or not allowed']];
+const modes: [string, string, string][] = [
+	['Asks', 'The open app, or its background service', 'A profile, named on every command. No app'],
+	['Runs on', 'macOS, Windows and Linux', 'Linux, macOS and Windows, x86_64 and ARM64'],
+	['Connections', 'The ones you saved and opened to programs', 'The ones an administrator wrote in the profile'],
+	['Databases', 'Whatever those connections reach', 'PostgreSQL, MySQL, MariaDB and SQLite snapshots'],
+	['Password', 'In your system’s keyring', 'In a file an administrator writes and the job can read'],
+	['Changes', 'Proposed here, approved by you in the app', 'Refused. A proposal needs the desktop app and a person'],
+	['Calls are kept in', 'The app’s log', 'An audit log for each profile and user'],
+];
+const ci = `$ tabletist-cli --profile ci doctor
+
+$ tabletist-cli --profile ci tables bookshop --schema public
+
+$ tabletist-cli --profile ci run bookshop monthly_revenue \\
+  --param month=2026-12-01 --format json > revenue.json`;
+---
+<Site title="Command line for databases, scripts and coding agents" description="Query PostgreSQL, MySQL, SQLite and more from the shell through Tabletist's saved connections. Read-only, with limits, JSON output and no password in the command.">
+	<Hero title="Your databases, one command away." lead="<code>tabletist</code> uses the connections you already saved. No password in the command, no connection string in the repo, and no writes without your approval." split>
+		<div slot="actions"><div class="row"><a class="btn primary" href="#setup">Set it up</a><a class="btn" href="/command-line/">CLI reference</a></div>
+			<p class="fine st today-only"><span class="chip amber">Ships in {NEXT}</span> On the main branch today. <a href="/build-from-source/">Build from source</a> to use it now.</p></div>
+		<Term slot="visual" text={cli('connections') + '\n\n' + cli('query-table')} title="zsh" />
+	</Hero>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Go from a name to an answer.</h2><p>Every command reads what the last one told you. Try them in order on a database you do not know yet.</p></div>
+		<Tabs id="ex" labels={['Find', 'Describe', 'Query', 'Pipe', 'Refused']} label="Examples">
+			<Panel id="ex" i={0}><Term text={cli('search')} /><p class="cap">Matches names of tables, views and columns. Hidden tables are never found.</p></Panel>
+			<Panel id="ex" i={1}><Term text={cli('describe')} /><p class="cap">Includes the descriptions you chose to share with programs.</p></Panel>
+			<Panel id="ex" i={2}><Term text={cli('query-params')} /><p class="cap">Values travel apart from the statement, and the database binds them.</p></Panel>
+			<Panel id="ex" i={3}><Term text={cli('query-jq')} /><p class="cap">A table on a terminal, JSON to a pipe. Ask for <code>jsonl</code> or <code>csv</code> with <code>--format</code>.</p></Panel>
+			<Panel id="ex" i={4}><Term text={cli('query-update', { exit: true })} /><p class="cap">A refusal has a code a script can test and a sentence a person can read.</p></Panel>
+		</Tabs>
+	</div></section>
+
+	<section class="section tint" id="setup"><div class="wrap split top">
+		<div><h2>Set up once.</h2><p>The command asks Tabletist, so it has to be running with programmatic access on. That is off until you turn it on.</p><p>Prefer no window? <code>tabletist service start</code> serves what you approved in the background. <a href="/command-line/#the-background-service">The background service</a></p><p>On a server or CI runner, use the <a href="#standalone">standalone command line</a>. It needs no app.</p>
+			<div class="note" style="margin-top:1.5rem"><span class="chip blue">Local</span><p>Tabletist answers through a socket, or a named pipe on Windows, that belongs to your account. Nothing listens on the network.</p></div></div>
+		<ol class="steps">
+			<li><div><h3>Install Tabletist</h3><p>The app and the command are one program.</p><Cmd text="brew install --cask tabletist" /><p><a href="/download/">Windows, Linux and direct downloads</a></p></div></li>
+			<li><div><h3>Turn on programmatic access</h3><p><b>Settings › Agents › Allow programmatic access.</b></p></div></li>
+			<li><div><h3>Open a connection to programs</h3><p>In its Agents section, choose <b>Read</b>, or <b>Published queries</b> to allow only the queries you approved.</p></div></li>
+			<li><div><h3>Check</h3><p>On macOS the program is inside the app, so give your shell its path first.</p><Cmd text="alias tabletist=/Applications/Tabletist.app/Contents/MacOS/tabletist" /><Cmd text="tabletist doctor" /></div></li>
+		</ol>
+	</div></section>
+
+	<section class="section"><div class="wrap split">
+		<div><h2>Publish a query, not a schema.</h2><p>Save a query in the app, give its parameters types, and publish it. Scripts and agents run it by name and never see the SQL. Set the connection to <b>Published queries</b> and that is all they can do there.</p>
+			<ul class="ticks" style="margin-top:1.3rem"><li>A value of the wrong type is refused before anything runs</li><li>Pin a publication and a script stops when the query changes</li></ul>
+			<p><a class="more" href="/saved-queries/">Saved and published queries</a></p></div>
+		<Term text={cli('queries') + '\n\n' + cli('run-monthly')} />
+	</div></section>
+
+	<section class="section"><div class="wrap split flip">
+		<div><h2>Ask for a write. Get a review.</h2><p><code>propose</code> submits a change to a table you opened for it. Tabletist shows you the rows before and after. Only you can approve it, in the app.</p>
+			<ul class="ticks" style="margin-top:1.3rem"><li>Local, dev and staging connections only</li><li>Up to 100 rows, in one transaction</li><li>If a row changed since, nothing is written</li></ul>
+			<p><a class="more" href="/proposed-changes/">Proposed changes</a></p></div>
+		<Term text={cli('propose-table', { command: "tabletist propose 'Bookshop · dev' --json-stdin < change.json" })} />
+	</div></section>
+
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Predictable in a script.</h2><p>The answer goes to standard output and everything else to standard error. Decimals keep every digit. Exit codes say what kind of thing went wrong.</p></div>
+		<div class="ref">
+			<div class="scroll"><table class="table"><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>{cmds.map(([a, b]) => <tr><th><code>{a}</code></th><td>{b}</td></tr>)}</tbody></table></div>
+			<div><div class="scroll"><table class="table"><thead><tr><th>Exit</th><th>Meaning</th></tr></thead><tbody>{exits.map(([a, b]) => <tr><th class="mono">{a}</th><td>{b}</td></tr>)}</tbody></table></div>
+				<p class="after"><a class="more" href="/command-line/#exit-codes">All exit codes</a><a class="more" href="/command-line/#formats">Output formats</a></p></div>
+		</div>
+	</div></section>
+
+	<section class="section tint" id="standalone"><div class="wrap">
+		<div class="split top alone">
+			<div><p class="today-only"><Since /></p><h2>On a server, without the app.</h2><p><code>tabletist-cli</code> runs the read commands on a server or CI runner, on Linux, macOS or Windows. It needs no window, no keyring and no running app.</p><p>An administrator provisions a profile. The job runs as an ordinary user, names the profile, and reads what the profile serves. It cannot widen that itself.</p>
+				<p class="after"><a class="more" href="/standalone-command-line/">Standalone command line</a><a class="more" href="/standalone-command-line/#install">Install</a><a class="more" href="/standalone-command-line/#provision-a-profile">Provision a profile</a></p></div>
+			<div><Term text={ci} title="ci runner" /><p class="cap">Check the profile, look around, then save a published query’s answer as JSON.</p></div>
+		</div>
+		<div class="scroll" tabindex="0" role="region" aria-label="The two command lines compared"><table class="table modes"><thead><tr><th></th><th><code>tabletist</code><br />On your computer</th><th><code>tabletist-cli</code><br />On a server</th></tr></thead><tbody>{modes.map((r) => <tr><th>{r[0]}</th><td>{r[1]}</td><td>{r[2]}</td></tr>)}</tbody></table></div>
+		<div class="note" style="margin-top:1.5rem"><span class="chip amber">Limit</span><p>The job can read its own password file, so it could connect without Tabletist. Give the profile a database role that may read only what the job needs. <a href="/standalone-command-line/#what-it-protects-and-what-it-does-not">What it protects, and what it does not</a></p></div>
+	</div></section>
+
+	<section class="section"><div class="wrap split top">
+		<div><h2>Teach your agent in one paste.</h2><p>Claude Code, Codex and any agent that runs shell commands can use it as it is. <b>Copy agent instructions</b> in Settings writes the lines for your <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</p><p><a class="more" href="/ai-agents/">Agent access</a></p></div>
+		<div class="cells" style="--n:2">
+			<div><h3>Limits hold for everyone</h3><p>500 rows and 10 seconds unless you change them. An answer stays under 256 kB.</p></div>
+			<div><h3>Same rights for you</h3><p>Tabletist cannot tell a person from an agent on the command line, so both get an agent’s rights.</p></div>
+			<div><h3>Every call is logged</h3><p>The statement, how it ended and its time. Never the rows. Paste a call’s reference in the log to find it and run it again. <a href="/agents/#replay-a-call">Replay a call</a></p></div>
+			<div><h3>Coming from MCP?</h3><p><code>tabletist mcp</code> keeps working. <a href="/mcp-migration/">Move when you are ready</a>.</p></div>
+		</div>
+	</div></section>
+	<Cta title="Install the app, get the command." text="They ship as one program and share one set of connections." second={['CLI reference', '/command-line/']} />
+</Site>
+<style>
+	.cap { color: var(--dim); font-size: var(--t-small); margin-top: .9rem; } .st { margin-top: 1.2rem; }
+	.alone { margin-bottom: 2.5rem; } .modes { table-layout: fixed; } .modes tr > :first-child { width: 11rem; } .modes thead th { line-height: 1.5; } .modes thead code { background: none; padding: 0; font-size: 1rem; color: var(--ink); } .modes tbody th { white-space: nowrap; }
+	.ref { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 1.5rem; align-items: start; }
+	.ref code { white-space: nowrap; background: none; padding: 0; }
+	@media (max-width: 40rem) { .modes { min-width: 0; font-size: .86rem; } .modes tr > * { padding: .65rem .5rem; } .modes tr > :first-child { width: 5.6rem; } .modes tbody th { white-space: normal; } .modes thead code { font-size: .8rem; } }
+	@media (max-width: 54rem) { .ref { grid-template-columns: minmax(0, 1fr); } }
+</style>

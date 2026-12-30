@@ -1,0 +1,96 @@
+---
+// Everything the pages do in the browser: about 3 KB, no dependency.
+---
+<dialog class="zoom" aria-label="Screenshot"><form method="dialog"><button aria-label="Close">×</button></form><div class="pan" tabindex="0" role="group" aria-label="Screenshot, scrolls when it is larger than the screen"><img alt="" width="2560" height="1600" /></div></dialog>
+<div class="sr" role="status" data-live></div>
+<script>
+	const $$ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => [...r.querySelectorAll<T>(s)];
+	const root = document.documentElement;
+	const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
+	const live = document.querySelector<HTMLElement>('[data-live]')!;
+
+	// Copy
+	document.addEventListener('click', async (e) => {
+		const b = (e.target as Element).closest<HTMLButtonElement>('[data-copy]');
+		if (!b) return;
+		const was = b.dataset.was ?? (b.dataset.was = b.textContent!);
+		try { await navigator.clipboard.writeText(b.dataset.copy!); b.textContent = 'Copied'; live.textContent = 'Copied to the clipboard'; }
+		catch { b.textContent = 'Press ⌘C'; }
+		setTimeout(() => { b.textContent = was; live.textContent = ''; }, 1800);
+	});
+
+	// Tabs: [data-tabs] holds a tablist and panels, matched by aria-controls.
+	for (const box of $$('[data-tabs]')) {
+		const tabs = $$('[role=tab]', box).filter((t) => t.closest('[data-tabs]') === box);
+		const pick = (t: HTMLElement, focus = false) => {
+			for (const x of tabs) {
+				const me = x === t;
+				x.setAttribute('aria-selected', String(me)); x.tabIndex = me ? 0 : -1;
+				for (const id of (x.getAttribute('aria-controls') ?? '').split(' ')) { const p = document.getElementById(id); if (p) p.hidden = !me; }
+			}
+			if (focus) t.focus();
+			const list = t.parentElement!; list.scrollTo({ left: t.offsetLeft - list.clientWidth / 2 + t.clientWidth / 2 });
+			box.dispatchEvent(new CustomEvent('picked', { detail: tabs.indexOf(t) }));
+		};
+		// The same choice as a menu, where the tabs do not fit.
+		const menu = box.querySelector<HTMLSelectElement>(':scope > .jump select');
+		if (menu) { const sync = () => { menu.selectedIndex = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true'); }; menu.addEventListener('change', () => pick(tabs[menu.selectedIndex])); box.addEventListener('picked', sync); sync(); }
+		tabs.forEach((t, i) => {
+			t.addEventListener('click', () => pick(t));
+			t.addEventListener('keydown', (e) => {
+				const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+				if (to === undefined) return; e.preventDefault(); pick(tabs[(to + tabs.length) % tabs.length], true);
+			});
+		});
+	}
+
+	// Menus
+	for (const b of $$<HTMLButtonElement>('.nav button[aria-controls]')) {
+		const menu = document.getElementById(b.getAttribute('aria-controls')!)!;
+		const set = (o: boolean) => { menu.hidden = !o; b.setAttribute('aria-expanded', String(o)); if (b.classList.contains('burger')) document.body.style.overflow = o ? 'hidden' : ''; };
+		b.addEventListener('click', () => set(menu.hidden));
+		document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { set(false); b.focus(); } });
+		document.addEventListener('click', (e) => { if (!menu.hidden && !b.contains(e.target as Node) && !menu.contains(e.target as Node)) set(false); });
+		menu.addEventListener('focusout', (e) => { const to = (e as FocusEvent).relatedTarget as Node | null; if (to && !menu.contains(to) && to !== b) set(false); });
+	}
+
+	// Appearance
+	const tb = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+	const say = () => tb?.setAttribute('aria-label', root.dataset.theme === 'dark' ? 'Use the light appearance' : 'Use the dark appearance');
+	say();
+	tb?.addEventListener('click', () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; keep('starlight-theme', root.dataset.theme!); say(); });
+
+	// "/" opens search
+	document.addEventListener('keydown', (e) => { if (e.key === '/' && !(e.target as Element).closest('input,textarea,select,pre') && !e.metaKey && !e.ctrlKey) { const s = document.querySelector<HTMLInputElement>('#q'); e.preventDefault(); if (s) s.focus(); else location.href = '/search/'; } });
+
+	// Screenshots open large
+	const zoom = document.querySelector<HTMLDialogElement>('dialog.zoom')!, big = zoom.querySelector('img')!;
+	document.addEventListener('click', (e) => {
+		const a = (e.target as Element).closest<HTMLAnchorElement>('a.shot');
+		if (!a || e.metaKey || e.ctrlKey || e.shiftKey || (e as MouseEvent).button) return;
+		e.preventDefault();
+		big.src = root.dataset.theme === 'dark' && a.dataset.dark ? a.dataset.dark : a.href; big.alt = a.querySelector('img')?.alt ?? ''; zoom.showModal();
+		// Where the picture is larger than the screen, start at the part that was in the frame.
+		const f = getComputedStyle(a.parentElement!), pan = zoom.querySelector<HTMLElement>('.pan')!, at = (v: string) => parseFloat(f.getPropertyValue(v)) || 0;
+		const from = (n: number, k: number) => Math.max(0, n * (1 - 1 / k)); // the frame's left or top edge, as a share of the picture
+		pan.scrollLeft = pan.scrollWidth * from(at('--x'), at('--z')); pan.scrollTop = pan.scrollHeight * from(at('--y'), at('--z') * at('--crop') / 1.6);
+	});
+	zoom.addEventListener('click', (e) => { const pan = zoom.querySelector('.pan')!; if (!pan.contains(e.target as Node) || pan.scrollWidth <= pan.clientWidth + 1) zoom.close(); });
+	zoom.addEventListener('close', () => big.removeAttribute('src'));
+
+	// The look the guides' keys are written for
+	for (const s of $$<HTMLSelectElement>('[data-look-set]')) { s.value = root.dataset.look ?? 'mac'; s.addEventListener('change', () => { root.dataset.look = s.value; keep('tabletist-look', s.value); }); }
+
+	// Quiet entrances
+	if ('IntersectionObserver' in window) {
+		const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); } }), { rootMargin: '0px 0px -8% 0px' });
+		$$('.rise').forEach((x) => io.observe(x));
+	} else $$('.rise').forEach((x) => x.classList.add('in'));
+</script>
+<style is:global>
+	.zoom { border: 0; padding: 0; background: none; max-width: 96vw; max-height: 94vh; overflow: visible; }
+	.zoom::backdrop { background: #050a14d9; }
+	.zoom .pan { max-width: 96vw; max-height: 92vh; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-m); }
+	.zoom img { display: block; max-width: none; width: max(64rem, min(96vw, 147vh)); height: auto; aspect-ratio: 1.6; background: var(--surface-2); }
+	.zoom button { position: absolute; top: .6rem; right: .6rem; width: 2.4rem; height: 2.4rem; border: 0; border-radius: 50%; background: #050a14cc; color: #fff; font-size: 1.4rem; cursor: pointer; }
+</style>

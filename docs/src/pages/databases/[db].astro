@@ -1,0 +1,39 @@
+---
+import Site from '../../layouts/Site.astro';
+import Hero from '../../components/site/Hero.astro';
+import Shot from '../../components/site/Shot.astro';
+import Term from '../../components/site/Term.astro';
+import Icon from '../../components/site/Icon.astro';
+import Since from '../../components/site/Since.astro';
+import Cta from '../../components/site/Cta.astro';
+import { dbs, type Db } from '../../data/databases';
+export const getStaticPaths = () => dbs.map((d) => ({ params: { db: d.id }, props: { d } }));
+const { d } = Astro.props as { d: Db };
+---
+<Site title={d.seo} description={d.desc}>
+	<Hero title={d.title} lead={d.lead} crumb={['Databases', '/databases/']} split>
+		<div slot="actions"><div class="row"><a class="btn primary" href="/download/">Download Tabletist</a><a class="btn" href={d.docs[0][1]}>{d.docs[0][0]}</a></div>
+			<p class="who"><Icon name={d.icon as any} size={26} /><span>{d.name}</span><span class:list={['chip', d.mode === 'Read-only' ? 'amber' : 'green']}>{d.mode}</span></p></div>
+		<Fragment slot="visual">{d.shot ? <Shot name={d.shot[0]} alt={d.shot[1]} eager /> : <Term title={d.sql![0]} text={d.sql![1]} copy={false} />}</Fragment>
+	</Hero>
+	<section class="facts"><div class="wrap"><dl>{d.facts.map(([k, v, after]) => <div><dt>{k}</dt><dd class:list={{ 'today-only': after }}>{v}</dd>{after && <dd class="next-only">{after}</dd>}</div>)}</dl></div></section>
+	<section class="section"><div class="wrap">
+		<div class="cells" style="--n:2">{d.story.map(([h, t]) => <div><h2 class="h">{h}</h2><p>{t}</p></div>)}</div>
+		{d.next && <p class="fine" style="margin-top:1rem"><Since /> <span class="today-only">{d.next}.</span></p>}
+	</div></section>
+	<section class="section tint"><div class="wrap split even top">
+		<div><h2>For scripts and agents</h2>{d.agentsNext ? <Fragment><p class="today-only">{d.agents} <Since /></p><p class="next-only">{d.agentsNext}</p></Fragment> : <p>{d.agents}</p>}<p><a class="more" href="/ai-agents/">Agent access</a></p></div>
+		<div><h2>Know before you switch</h2><ul class="ticks" style="margin-top:1.2rem">{d.limits.map((l) => <li class="no">{l}</li>)}</ul></div>
+	</div></section>
+	<section class="section"><div class="wrap"><h2>Read next</h2><div class="cells" style={`--n:${d.docs.length};margin-top:1.6rem`}>{d.docs.map(([t, h]) => <a class="cell" href={h}><h3>{t}</h3></a>)}</div>
+		<nav class="others" aria-label="Other databases">{dbs.filter((x) => x.id !== d.id).map((x) => <a href={`/databases/${x.id}/`}><Icon name={x.icon as any} size={18} />{x.name}</a>)}</nav></div></section>
+	<Cta title={`Open your ${d.name} data in Tabletist.`} second={['Getting started', '/getting-started/']} />
+</Site>
+<style>
+	.who { display: flex; align-items: center; gap: .6rem; margin-top: 1.6rem; font-weight: 560; } .who :global(svg) { color: var(--blue); }
+	.facts { border-block: 1px solid var(--line); background: var(--surface); } dl { display: grid; grid-template-columns: repeat(4, 1fr); }
+	dl div { padding: 1.3rem 1.3rem 1.3rem 0; } dl div + div { border-left: 1px solid var(--line-soft); padding-left: 1.3rem; } dt { color: var(--faint); font-size: var(--t-small); } dd { font-weight: 560; margin-top: .2rem; line-height: 1.4; }
+	.h { font-size: 1.3rem; letter-spacing: -.02em; }
+	.others { display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; margin-top: 2rem; } .others a { display: inline-flex; gap: .45rem; align-items: center; color: var(--dim); text-decoration: none; padding: .35rem 0; } .others a:hover { color: var(--blue); }
+	@media (max-width: 54rem) { dl { grid-template-columns: 1fr 1fr; } dl div:nth-child(3) { border-left: 0; padding-left: 0; } dl div:nth-child(n+3) { border-top: 1px solid var(--line-soft); } }
+</style>

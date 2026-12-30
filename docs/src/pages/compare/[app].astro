@@ -1,0 +1,35 @@
+---
+import Site from '../../layouts/Site.astro';
+import Hero from '../../components/site/Hero.astro';
+import Since from '../../components/site/Since.astro';
+import Cta from '../../components/site/Cta.astro';
+import { compares, type Cmp } from '../../data/compare';
+import { RELEASE } from '../../data/site';
+export const getStaticPaths = () => compares.map((c) => ({ params: { app: c.id }, props: { c } }));
+const { c } = Astro.props as { c: Cmp };
+---
+<Site title={c.seo} description={c.desc}>
+	<Hero title={c.title} lead={c.lead} crumb={['Comparisons', '/compare/']} glow={false}><Fragment slot="actions"><p class="fine" style="margin-top:1.4rem">Tabletist {RELEASE} and {c.name} {c.version}, from each project’s own pages on December 24, 2026.</p></Fragment></Hero>
+	<section class="section flush" style="padding-top:0"><div class="wrap"><div class="cells" style="--n:2">
+		<div><h2 class="h">Stay with {c.name} if</h2><ul class="ticks">{c.keep.map((k) => <li>{k}</li>)}</ul></div>
+		<div><h2 class="h">Try Tabletist if</h2><ul class="ticks">{c.pick.map((k) => <li>{k}</li>)}</ul></div>
+	</div></div></section>
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Side by side</h2><p>“Not found in its docs” means just that. The feature may exist. Each {c.name} entry links to its source.</p></div>
+		<div class="scroll" tabindex="0" role="region" aria-label={`Tabletist and ${c.name}, feature by feature`}><table class="table cmp"><thead><tr><td></td><th>Tabletist</th><th>{c.name}</th></tr></thead>
+			{c.groups.map(([g, rows]) => <tbody><tr class="g"><th colspan="3" scope="colgroup">{g}</th></tr>{rows.map(([k, a, b, src, next]) => <tr><th>{k}</th><td>{a} {next && <Since />}</td><td><a href={src}>{b}</a></td></tr>)}</tbody>)}
+		</table></div>
+	</div></section>
+	<section class="section tint"><div class="wrap split top">
+		<div><h2>Speed</h2><p>{c.note}</p><p><a class="more" href="/benchmarks/">How it was measured</a></p></div>
+		<div class="scroll"><table class="table"><thead><tr><th>Median</th><th class="num">Tabletist</th><th class="num">{c.name}</th></tr></thead><tbody>{c.speed.map(([k, a, b]) => <tr><th>{k}</th><td class="num">{a}</td><td class="num">{b === 'Pending' ? <span class="chip">Pending</span> : b}</td></tr>)}</tbody></table></div>
+	</div></section>
+	<section class="section"><div class="wrap split even"><div><h2>Decide on a real task.</h2><p>Ten minutes on a sample database tells you more than a table.</p></div><div class="row"><a class="btn" href={c.guide}>Try the guided task</a><a class="more ext" href="https://github.com/tabletist/tabletist/issues">Something wrong here? Tell us</a></div></div></section>
+	<Cta title="Keep both for a week." text="Tabletist changes nothing in your other client." second={['Getting started', '/getting-started/']} />
+</Site>
+<style>
+	.h { font-size: 1.3rem; margin-bottom: 1.1rem; }
+	.cmp th, .cmp td { width: 33%; } .cmp td:nth-child(2) { color: var(--ink); } .cmp td a { color: inherit; text-decoration-color: var(--line); } .cmp td a:hover { color: var(--blue); }
+	.cmp .g th { padding-top: 1.7rem; font-size: 1.02rem; font-weight: 640; border-bottom-color: var(--line); } .cmp tbody tr:last-child > * { border-bottom: 1px solid var(--line-soft); }
+	@media (max-width: 40rem) { .cmp { font-size: .86rem; } .cmp th, .cmp td { padding: .6rem .65rem; } }
+</style>

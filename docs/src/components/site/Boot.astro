@@ -1,0 +1,14 @@
+---
+// Before the page is drawn: appearance (light unless chosen), system and look.
+---
+<script is:inline>
+	(() => {
+		const r = document.documentElement, get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+		r.classList.add('js');
+		r.dataset.theme = get('starlight-theme') === 'dark' ? 'dark' : 'light';
+		const p = navigator.userAgentData?.platform || navigator.platform || '', a = navigator.userAgent;
+		r.dataset.os = /android|iphone|ipad/i.test(a) ? 'mobile' : /win/i.test(p) ? 'win' : /linux/i.test(p) ? 'linux' : 'mac';
+		const l = get('tabletist-look');
+		r.dataset.look = ['mac', 'win', 'linux', 'omarchy'].includes(l) ? l : r.dataset.os === 'win' ? 'win' : r.dataset.os === 'linux' ? 'omarchy' : 'mac';
+	})();
+</script>

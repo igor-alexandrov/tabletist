@@ -1,0 +1,30 @@
+/* Starlight in Native blue: its tokens set from ours, then a few parts. */
+@layer starlight.core;
+:root, :root[data-theme='light'], :root[data-theme='dark'] {
+	--sl-font: 'Plex Sans'; --sl-font-mono: 'Plex Mono';
+	--sl-color-white: var(--ink); --sl-color-gray-1: var(--ink); --sl-color-gray-2: color-mix(in srgb, var(--ink) 82%, var(--dim)); --sl-color-gray-3: var(--dim);
+	--sl-color-gray-4: var(--faint); --sl-color-gray-5: var(--line); --sl-color-gray-6: var(--surface-2); --sl-color-gray-7: var(--surface-2); --sl-color-black: var(--surface);
+	--sl-color-accent-low: var(--blue-soft); --sl-color-accent: var(--blue); --sl-color-accent-high: var(--blue);
+	--sl-color-text: var(--sl-color-gray-2); --sl-color-text-accent: var(--blue); --sl-color-text-invert: var(--on-blue);
+	--sl-color-bg: var(--surface); --sl-color-bg-nav: var(--bg); --sl-color-bg-sidebar: var(--bg); --sl-color-bg-inline-code: var(--surface-2); --sl-color-bg-accent: var(--blue);
+	--sl-color-hairline-light: var(--line); --sl-color-hairline: var(--line-soft); --sl-color-hairline-shade: var(--line);
+	--sl-nav-height: 4rem; --sl-nav-pad-x: 1.5rem; --sl-content-width: 46rem; --sl-sidebar-width: 17.5rem;
+	--sl-text-h1: 2.6rem; --sl-text-h2: 1.65rem; --sl-text-h3: 1.25rem; --sl-text-h4: 1.06rem; --sl-line-height: 1.68;
+	--sl-shadow-md: var(--shadow); --sl-shadow-lg: var(--shadow-pop);
+}
+body { -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4 { letter-spacing: -.024em; text-wrap: balance; }
+h1#_top { font-weight: 640; letter-spacing: -.04em; line-height: 1.05; }
+.sl-markdown-content :is(h2, h3) { font-weight: 620; }
+.sl-markdown-content a:not(.shot) { text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.sl-markdown-content table { font-size: .94rem; font-variant-numeric: tabular-nums; }
+.sl-markdown-content :is(th) { background: var(--surface-2); }
+.sl-markdown-content table:not(.options) :is(th, td) { padding: .6rem .9rem; }
+.sl-markdown-content a.shot img { border-radius: var(--r-l); box-shadow: var(--shadow); }
+header.header { border-bottom: 1px solid var(--line-soft); }
+/* The sidebar: a ruled current row, as the app's tree, not a filled pill. */
+.sidebar-content a[aria-current='page'], .sidebar-content a[aria-current='page']:hover { background: var(--blue-soft); color: var(--blue); font-weight: 600; box-shadow: inset 2px 0 0 var(--blue); border-radius: 0 var(--r-s) var(--r-s) 0; }
+.sidebar-content .large { font-size: .92rem; font-weight: 640; }
+.expressive-code { --ec-brdRad: 12px; --ec-frm-frameBoxShdCssVal: none; --ec-brdCol: var(--line); --ec-codeBg: var(--surface); }
+.expressive-code .frame.is-terminal .header { display: none; }
+.expressive-code .frame.is-terminal pre { border-radius: 12px !important; border: 1px solid var(--line) !important; }

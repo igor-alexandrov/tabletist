@@ -1,0 +1,34 @@
+---
+import Site from '../../layouts/Site.astro';
+import Hero from '../../components/site/Hero.astro';
+import Icon from '../../components/site/Icon.astro';
+import Since from '../../components/site/Since.astro';
+import Cta from '../../components/site/Cta.astro';
+import { dbs } from '../../data/databases';
+const y = 'Yes', n = 'No';
+const grid: [string, string[]][] = [
+	['Browse, filter, sort', [y, y, y, y, y, 'Keys', y]], ['Edit rows', [y, y, y, y, n, n, y]], ['SQL editor', [y, y, y, y, 'Reads', n, 'Reads']],
+	['Plan as a tree', [y, 'next', 'next', 'next', n, n, 'next']], ['SSH tunnel', [y, y, y, 'File', n, y, 'File']], ['Agents may read', [y, y, y, y, y, 'keys', y]], ['Hide tables, mask columns', [y, y, y, y, n, n, n]], ['Agents may propose', ['next', 'next', 'next', 'next', n, n, n]],
+];
+---
+<Site title="Supported databases" description="What Tabletist can do with PostgreSQL, MySQL, MariaDB, SQLite, BigQuery, Redis, DuckDB and data files, and which of them are read-only.">
+	<Hero title="Seven engines, and what each one can do." lead="Five can be edited. BigQuery and Redis are read-only. Files open as tables beside them." />
+	<section class="section flush" style="padding-top:0"><div class="wrap">
+		<div class="cells" style="--n:4">
+			{dbs.map((d) => <a class="cell" href={`/databases/${d.id}/`}><Icon name={d.icon as any} size={30} /><h2>{d.name}</h2><p><span class:list={['chip', d.mode === 'Read-only' ? 'amber' : 'green']}>{d.mode}</span></p></a>)}
+			<a class="cell" href="/files/"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" /></svg><h2>Files</h2><p><span class="chip green">Read and write</span></p></a>
+		</div>
+	</div></section>
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Feature by feature</h2><p>Edits to a DuckDB file go through the grid. Its SQL editor only reads.</p></div>
+		<div class="scroll" tabindex="0" role="region" aria-label="Features by database"><table class="table mx"><thead><tr><th></th>{dbs.map((d) => <th>{d.name}</th>)}</tr></thead>
+			<tbody>{grid.map(([k, v]) => <tr><th>{k}</th>{v.map((c) => <td class:list={{ y: c === 'Yes', n: c === 'No' }}>{c === 'next' ? <Fragment><Since /><span class="next-only y">Yes</span></Fragment> : c === 'keys' ? <Fragment><Since /><span class="next-only">Keys you choose</span></Fragment> : c}</td>)}</tr>)}</tbody></table></div>
+		<p class="after"><a class="more" href="/what-is-tabletist/#what-it-does-not-do-yet">Current limits</a><a class="more ext" href="https://github.com/tabletist/tabletist/issues/345">Ask for the next engine</a></p>
+	</div></section>
+	<section class="section"><div class="wrap split even"><div><h2>Yours is not here?</h2><p>Tabletist has no SQL Server, Oracle or MongoDB connection and no way to add a driver. If you need one of those every day, keep the client that has it.</p></div><p><a class="more" href="/compare/">See how it compares</a></p></div></section>
+	<Cta title="Bring one connection and see how it feels." second={['Getting started', '/getting-started/']} />
+</Site>
+<style>
+	.cell :global(svg) { color: var(--blue); } .cell h2 { font-size: 1.3rem; margin: 1.6rem 0 .7rem; letter-spacing: -.02em; }
+	.mx { min-width: 58rem; } .mx td.y, .mx .y { color: var(--green); font-weight: 560; } .mx td.n { color: var(--faint); } .mx tbody th { position: sticky; left: 0; background: var(--surface); }
+</style>

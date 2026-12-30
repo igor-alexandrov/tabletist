@@ -1,0 +1,9 @@
+---
+// Terminals (or anything) in tabs: slots t0, t1, …
+interface Props { id: string; labels: string[]; label: string }
+const { id, labels, label } = Astro.props;
+---
+<div data-tabs class="tabset">
+	<div class="tabs" role="tablist" aria-label={label}>{labels.map((l, i) => <button role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{l}</button>)}</div>
+	<slot />
+</div>

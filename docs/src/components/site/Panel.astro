@@ -1,0 +1,4 @@
+---
+const { id, i } = Astro.props as { id: string; i: number };
+---
+<div role="tabpanel" id={`${id}-p${i}`} aria-labelledby={`${id}-t${i}`} hidden={i !== 0} style="padding-top:1.2rem"><slot /></div>

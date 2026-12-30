@@ -1,0 +1,44 @@
+---
+// A real screenshot from public/assets/images. Its "-dark" twin, when there is
+// one, shows in the dark theme. Beside text it is framed close enough to read
+// (frames below: zoom, x, y); a click opens it whole. `full` shows all of it.
+import { existsSync } from 'node:fs';
+interface Props { name: string; alt: string; caption?: string; eager?: boolean; full?: boolean; crop?: number; class?: string; focus?: string; sizes?: string; frame?: [number, number, number]; mark?: [number, number, number, number] }
+const { name, alt, caption, eager = false, full = false, crop = full ? 1.6 : 1.3, class: k, frame, mark } = Astro.props;
+const has = (n: string) => existsSync(`public/assets/images/${n}.webp`);
+if (!has(name)) throw new Error(`Shot: no ${name}.webp`);
+const frames: Record<string, [number, number, number]> = {
+	'books-table': [1.42, 0, 0], 'books-filter': [1.36, 0, 0], 'books-structure': [1.6, 0, 0.35], 'sql-query': [1.36, 0.74, 0], 'files-join': [1.36, 0.74, 0], 'plan-tree-duckdb': [1.32, 0.8, 1],
+	'edit-review': [1.26, 1, 1], 'edit-conflict': [1.75, 0.5, 0.45], 'macos-edit-production': [1.6, 0.5, 0.5], 'agents-permissions': [1.72, 0.52, 0.8], 'proposal-review-rows': [1.5, 0.58, 0.55], 'agents-log': [1.32, 0.8, 0], 'macos-connections': [1.3, 0, 0],
+	'sql-complete': [1.4, 0.6, 0], 'macos-sql-complete': [1.4, 0.6, 0], 'macos-connection-bigquery': [1.15, 0.5, 0.4], 'macos-structure': [1.35, 0.7, 0], 'omarchy-books-table': [1.35, 0, 0],
+};
+const [z, x, y] = frame ?? (full ? [1, 0, 0] : frames[name] ?? [1.3, 0.3, 0]);
+// On a phone the crop is tighter, so it starts from the left edge of the editor.
+const mx = ({ 'sql-query': 0.44, 'files-join': 0.44, 'edit-review': 0.4, 'proposal-review-rows': 0.42, 'story-pending': 0.42, 'story-review': 0.42, 'story-saved': 0.42, 'story-log': 1 } as Record<string, number>)[name] ?? x;
+const dark = has(`${name}-dark`);
+const src = (n: string) => ({ src: `/assets/images/${n}.webp`, srcset: `/assets/images/m/${n}.webp 1280w, /assets/images/${n}.webp 2560w` });
+const sizes = full ? '(max-width: 40rem) 200vw, 78rem' : `(max-width: 40rem) 200vw, (max-width: 60rem) ${Math.round(z * 95)}vw, ${Math.round(z * 42)}rem`;
+const common = { alt, width: 2560, height: 1600, sizes, decoding: 'async' as const };
+---
+<figure class:list={['shot-frame', k]} style={`--z:${z};--x:${x};--y:${y};--crop:${crop};--mz:${Math.max(1.85, z)};--mx:${mx}`}>
+	<a class="shot" href={src(name).src} data-dark={dark ? src(`${name}-dark`).src : undefined}>
+		<img {...src(name)} {...common} loading={eager ? 'eager' : 'lazy'} fetchpriority={eager ? 'high' : undefined} class:list={{ 'dark:sl-hidden': dark }} />
+		{dark && <img {...src(`${name}-dark`)} {...common} loading="lazy" class="light:sl-hidden" />}
+		{mark && <span class="over" aria-hidden="true"><i style={`left:${mark[0]}%;top:${mark[1]}%;width:${mark[2]}%;height:${mark[3]}%`} /></span>}
+		<span class="grow"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" /></svg>Enlarge</span>
+	</a>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+<style is:global>
+	.shot-frame { min-width: 0; }
+	.shot-frame .shot { display: block; position: relative; aspect-ratio: var(--crop); overflow: clip; border-radius: var(--r-l); border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--surface); cursor: zoom-in; margin: 0; }
+	.shot-frame .shot img, .shot .over { position: absolute; max-width: none; border: 0; border-radius: 0; box-shadow: none; width: calc(100% * var(--z)); aspect-ratio: 1.6; height: auto; left: calc((1 - var(--z)) * var(--x) * 100%); top: calc(min(0, 1 - var(--z) * var(--crop) / 1.6) * var(--y) * 100%); }
+	.shot .over i { position: absolute; border: 2px solid #d99a00; border-radius: 4px; background: #ffd84d2e; }
+	.shot .grow { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .4rem; padding: .42rem .65rem; border-radius: var(--r-s); background: #101d35; color: #edf4ff; border: 1px solid #2b3d5e; font: 550 .78rem/1 var(--sans); transition: background .15s; }
+	.shot:hover .grow { background: #175bdc; }
+	.shot-frame figcaption { margin-top: .75rem; font-size: var(--t-small); color: var(--faint); }
+	@media (max-width: 40rem) { .shot-frame { --z: var(--mz) !important; --x: var(--mx) !important; --crop: 1.05 !important; }
+		.shot-frame.cut { --crop: 1.133 !important; } .shot-frame.strip { --z: 2.2 !important; --x: 1 !important; --crop: 10.4 !important; } }
+	/* A tall picture shown as its content and, joined below, its row of buttons. */
+	.shot-frame.cut .shot { border-radius: var(--r-l) var(--r-l) 0 0; } .shot-frame.strip .shot { border-radius: 0 0 var(--r-l) var(--r-l); border-top: 0; box-sizing: content-box; width: calc(100% - 2px); } .shot-frame.strip .grow { display: none; }
+</style>

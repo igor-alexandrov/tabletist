@@ -1,0 +1,44 @@
+[
+	{
+		"id": "story-query",
+		"command": "tabletist query 'Bookshop · dev' 'SELECT id, placed_at, total FROM orders WHERE customer_id = ? AND total > ? ORDER BY id' --params '[5, 50]' --format table",
+		"stdout": "id │ placed_at           │ total\n───┼─────────────────────┼──────\n 4 │ 2025-08-02 12:52:00 │ 192.5\n12 │ 2026-12-04 10:36:00 │  97.2\n(2 rows, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "story-describe",
+		"command": "tabletist describe 'Bookshop · dev' orders --format table",
+		"stdout": "main.orders (table)\n\ncolumn      │ type           │ nullable │ default │ notes\n────────────┼────────────────┼──────────┼─────────┼────────────\nid          │ INTEGER        │          │         │ primary key\ncustomer_id │ INTEGER        │ not null │         │\nemail       │ TEXT           │ not null │         │\nphone       │ TEXT           │          │         │\nplaced_at   │ DATETIME       │ not null │         │\ntotal       │ NUMERIC(10, 2) │ not null │         │\n\nForeign keys\n  (customer_id) → customers (id), on delete NO ACTION\n\nReferenced by\n  order_items (order_id), on delete CASCADE\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "story-propose",
+		"command": "tabletist propose 'Bookshop · dev' --json-stdin --format json",
+		"stdout": "{\n  \"connection\": \"Bookshop · dev\",\n  \"created_at\": \"2026-12-25T15:30:18Z\",\n  \"expires_at\": \"2026-12-25T15:45:18Z\",\n  \"impact\": {\n    \"operation\": \"update\",\n    \"rows\": 1\n  },\n  \"outcome\": null,\n  \"proposal\": \"prop_635c44545492475b92d0db59b046f0fe\",\n  \"status\": \"pending\"\n}\n",
+		"stderr": "Nothing has been written. A person must approve it in Tabletist.\n",
+		"exit": 0
+	},
+	{
+		"id": "story-status",
+		"command": "tabletist proposal prop_635c44545492475b92d0db59b046f0fe --format table",
+		"stdout": "proposal       prop_635c44545492475b92d0db59b046f0fe\nconnection     Bookshop · dev\nstatus         pending\ncreated_at     2026-12-25T15:30:18Z\nexpires_at     2026-12-25T15:45:18Z\noperation      update\nrows           1\noutcome\nrows_written\ndatabase_code\n",
+		"stderr": "Nothing has been written. A person must approve it in Tabletist.\n",
+		"exit": 0
+	},
+	{
+		"id": "story-outcome",
+		"command": "tabletist proposal prop_635c44545492475b92d0db59b046f0fe --format table",
+		"stdout": "proposal       prop_635c44545492475b92d0db59b046f0fe\nconnection     Bookshop · dev\nstatus         committed\ncreated_at     2026-12-25T15:30:18Z\nexpires_at     2026-12-25T15:45:18Z\noperation      update\nrows           1\noutcome        committed\nrows_written   1\ndatabase_code\n",
+		"stderr": "",
+		"exit": 0
+	},
+	{
+		"id": "story-after",
+		"command": "tabletist query 'Bookshop · dev' 'SELECT id, phone FROM orders WHERE id = 12' --format table",
+		"stdout": "id │ phone\n───┼────────────\n12 │ +1 555 0112\n(1 row, 0 ms)\n",
+		"stderr": "",
+		"exit": 0
+	}
+]

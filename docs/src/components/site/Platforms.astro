@@ -1,0 +1,20 @@
+---
+import Shot from './Shot.astro';
+const list = [
+	{ id: 'mac', os: 'mac', label: 'macOS', shot: 'books-table', text: 'IBM Plex, a real menu bar, and Command where your hands expect it. Follows light and dark.' },
+	{ id: 'win', os: 'win', label: 'Windows', shot: 'windows-books-table', text: 'Segoe UI, menus under the title bar, Ctrl shortcuts and passwords in Credential Manager.' },
+	{ id: 'classic', os: '', label: 'Linux Classic', shot: 'linux-books-table', text: 'The conventional interface on Linux: rounded controls, familiar shortcuts, Secret Service for passwords.' },
+	{ id: 'omarchy', os: 'linux', label: 'Omarchy', shot: 'omarchy-books-table', text: 'Square, dark and driven by the keyboard, with Vim motions. Follows your desktop theme as you switch it.' },
+];
+---
+<div class="plat" data-tabs data-platforms>
+	<div class="seg" role="tablist" aria-label="Appearance">{list.map((p, i) => <button role="tab" id={`p-${p.id}`} data-os={p.os} aria-controls={`pp-${p.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{p.label}</button>)}</div>
+	{list.map((p, i) => <div role="tabpanel" id={`pp-${p.id}`} aria-labelledby={`p-${p.id}`} hidden={i !== 0}><p class="dim">{p.text}</p><Shot name={p.shot} alt={`The Bookshop's books table in the ${p.label} appearance`} full /></div>)}
+</div>
+<script>
+	const os = document.documentElement.dataset.os;
+	document.querySelectorAll<HTMLElement>(`[data-platforms] [data-os="${os}"]`).forEach((b) => requestAnimationFrame(() => b.click()));
+</script>
+<style>
+	p { margin: 1.1rem 0 1.4rem; max-width: 44rem; min-height: 3.2em; }
+</style>

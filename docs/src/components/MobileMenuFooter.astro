@@ -1,0 +1,13 @@
+---
+import LookSwitch from './LookSwitch.astro';
+import { nav } from '../data/site';
+---
+<div class="mm">
+	<nav aria-label="Site"><a href="/">Home</a><a href="/desktop/">Product</a>{nav.map((l) => <a href={l.href}>{l.label}</a>)}<a href="/download/">Download</a></nav>
+	<div class="pr"><LookSwitch /><button type="button" data-theme-toggle>Switch appearance</button></div>
+</div>
+<style>
+	.mm { border-top: 1px solid var(--line); padding-block: 1rem; }
+	nav { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; } nav a { color: var(--dim); text-decoration: none; padding: .4rem 0; font-weight: 550; }
+	.pr { display: flex; justify-content: space-between; align-items: center; margin-top: .6rem; } button { background: none; border: 1px solid var(--line); color: inherit; border-radius: 8px; padding: .4rem .8rem; font: inherit; font-size: .9rem; }
+</style>

@@ -1,0 +1,65 @@
+---
+import { getEntry, render } from 'astro:content';
+import Site from '../layouts/Site.astro';
+import Cmd from '../components/site/Cmd.astro';
+import Icon from '../components/site/Icon.astro';
+import Look from '../components/site/Look.astro';
+import Since from '../components/site/Since.astro';
+import Cta from '../components/site/Cta.astro';
+import { DL, RELEASE, REPO, NEXT } from '../data/site';
+const { Content } = await render((await getEntry('docs', 'download'))!);
+const v = RELEASE, mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+const os = [
+	{ id: 'mac', name: 'macOS', icon: 'apple', need: 'macOS 11 or later. One app for Apple Silicon and Intel.', main: ['Download for macOS', `tabletist-v${v}-macos-universal.dmg`, 84647865], cmd: ['Homebrew', 'brew install --cask tabletist'], files: [], steps: ['Open the disk image.', 'Drag Tabletist to Applications.', 'Open it. The app is signed and notarized by Apple.'], prog: '/Applications/Tabletist.app/Contents/MacOS/tabletist' },
+	{ id: 'win', name: 'Windows', icon: '', need: 'The installer does not need administrator rights.', main: ['Download for Windows', `tabletist-v${v}-x86_64-pc-windows-msvc-setup.exe`, 24761516], cmd: null, files: [['Installer, ARM64', `tabletist-v${v}-aarch64-pc-windows-msvc-setup.exe`, 23568423], ['Portable zip, x86_64', `tabletist-v${v}-x86_64-pc-windows-msvc.zip`, 32949785], ['Portable zip, ARM64', `tabletist-v${v}-aarch64-pc-windows-msvc.zip`, 32083170]], steps: ['Run the installer. It installs for your account.', 'Open Tabletist from the Start menu.', 'Prefer no installer? Extract the zip and run tabletist.exe.'], prog: '%LOCALAPPDATA%\\Programs\\Tabletist\\tabletist' },
+	{ id: 'linux', name: 'Linux', icon: 'linux', need: 'glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 and later.', main: ['Download the AppImage', `tabletist-${v}-x86_64.AppImage`, 41773560], cmd: ['Fedora 43 and later', 'sudo dnf copr enable aleksandrov/tabletist && sudo dnf install tabletist'], files: [['AppImage, ARM64', `tabletist-${v}-aarch64.AppImage`, 38492680], ['Archive, x86_64', `tabletist-v${v}-x86_64-unknown-linux-gnu.tar.gz`, 45198965], ['Archive, ARM64', `tabletist-v${v}-aarch64-unknown-linux-gnu.tar.gz`, 41675892]], steps: [`chmod +x tabletist-${v}-x86_64.AppImage`, 'Run it. Nothing is installed.', 'To keep it in your launcher, use the archive or your package manager.'], prog: `./tabletist-${v}-x86_64.AppImage` },
+] as any[];
+---
+<Site title="Download Tabletist for macOS, Windows and Linux" description="Free downloads of Tabletist for macOS, Windows and Linux, on Intel and ARM. Homebrew and Fedora packages, portable archives, checksums and install steps.">
+	<section class="hero glow"><div class="wrap">
+		<h1>Download Tabletist</h1>
+		<p class="lead">Version {v}, free and open source. <a href="/changelog/">See what changed</a></p>
+		<div class="pick" data-tabs data-dl>
+			<div class="ostabs" role="tablist" aria-label="Operating system">{os.map((o, i) => <button role="tab" id={`o-${o.id}`} data-os={o.id} aria-controls={`op-${o.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{o.icon ? <Icon name={o.icon} size={20} /> : <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z" /></svg>}{o.name}<span class="yours">yours</span></button>)}</div>
+			{os.map((o, i) => <div role="tabpanel" id={`op-${o.id}`} aria-labelledby={`o-${o.id}`} hidden={i !== 0} class="op">
+				<div class="l"><a class="btn primary big" href={`${DL}/${o.main[1]}`}>{o.main[0]}</a><p class="fine mono nm">{o.main[1]}<br />{mb(o.main[2])}</p><p class="dim">{o.need}</p>
+					{o.cmd && <div class="or"><p><b>{o.cmd[0]}</b></p><Cmd text={o.cmd[1]} /></div>}
+					{o.files.length > 0 && <ul class="alts">{o.files.map((f: any) => <li><a href={`${DL}/${f[1]}`}>{f[0]}</a><span>{mb(f[2])}</span></li>)}</ul>}</div>
+				<div class="r"><ol class="steps">{o.steps.map((s: string) => <li><p>{s.startsWith('chmod') ? <code>{s}</code> : s}</p></li>)}</ol></div>
+			</div>)}
+		</div>
+		<p class="fine" data-mobile hidden>You are on a phone or tablet. Tabletist runs on a computer: <a href={`mailto:?subject=Tabletist&body=https://tabletist.com/download/`}>mail yourself this page</a>.</p>
+	</div></section>
+
+	<section class="section"><div class="wrap"><div class="cells two" style="--n:2">
+		<div><h2 class="h">New here?</h2><p>Open the sample database first. It lives in a temporary folder and never touches your connections.</p><Cmd text="tabletist --demo" /><p><a class="more" href="/getting-started/">Getting started</a></p></div>
+		<div><h2 class="h">Updating?</h2><p>Tabletist checks for new versions. On macOS and from the AppImage it can install them. Homebrew and Fedora update it with everything else.</p><Cmd text="brew upgrade --cask tabletist" /><p><a class="more" href={`${REPO}/releases/tag/v${v}`}>Release notes</a></p></div>
+		<div><h2 class="h">After the command?</h2><p>It is the same program. <span class="today-only">Version {v} runs <code>--demo</code> and <code>mcp</code>. The query commands ship in {NEXT}.</span><span class="next-only">Check that it reaches the app:</span></p><div class="next-only"><Cmd text="tabletist doctor" /></div><p><a class="more" href="/command-line/#where-the-program-is">Where the program is</a></p></div>
+		<div><h2 class="h">On a server or CI runner?</h2><p><Since /> <code>tabletist-cli</code> is the read-only command line alone, for Linux, macOS and Windows. It needs no app and no desktop. An administrator writes the profile it reads from. Proposals still need the app.</p><p><a class="more" href="/standalone-command-line/#install">Install tabletist-cli</a></p></div>
+	</div></div></section>
+
+	<section class="section tint" id="verify"><div class="wrap split top">
+		<div><h2>Verify a download</h2><p>Each release lists the SHA-256 of its files in <code>checksums.txt</code>. Compare the line for your file.</p><p><a class="more ext" href={`${DL}/checksums.txt`}>checksums.txt</a> &nbsp; <a class="more ext" href={`${DL}/checksums.txt.sig`}>signature</a></p></div>
+		<div class="stack"><p><b>macOS and Linux</b></p><Cmd text="shasum -a 256 -c checksums.txt --ignore-missing" /><p><b>Windows PowerShell</b></p><Cmd text={`Get-FileHash tabletist-v${v}-x86_64-pc-windows-msvc-setup.exe`} /></div>
+	</div></section>
+
+	<section class="section"><div class="wrap split top"><div class="side"><h2>Every way to install</h2><p>The reference, with each package manager, update path and removal.</p><div style="margin-top:1.4rem;max-width:15rem"><Look /></div></div><article class="prose"><p class="today-only"><Since /> The command line alone, for servers. Release {v} has no <code>tabletist-cli</code> archive.</p><Content /></article></div></section>
+	<Cta title="Installed? Open something." primary={['Getting started', '/getting-started/']} second={['Explore the CLI', '/cli/']} />
+</Site>
+<script>
+	const os = document.documentElement.dataset.os;
+	document.querySelectorAll<HTMLElement>(`[data-dl] [data-os="${os}"]`).forEach((b) => { b.classList.add('mine'); requestAnimationFrame(() => b.click()); });
+	if (os === 'mobile') document.querySelector<HTMLElement>('[data-mobile]')!.hidden = false;
+	if (/#(linux|macos|windows)$/.test(location.hash)) requestAnimationFrame(() => document.getElementById({ '#linux': 'o-linux', '#macos': 'o-mac', '#windows': 'o-win' }[location.hash]!)?.click());
+</script>
+<style>
+	.pick { margin-top: 2.4rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); overflow: clip; }
+	.ostabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); background: var(--bg); } .ostabs button { display: flex; align-items: center; justify-content: center; gap: .6rem; padding: 1.1rem .5rem; border: 0; background: none; font-weight: 580; color: var(--dim); cursor: pointer; font-size: 1.05rem; }
+	.ostabs button + button { border-left: 1px solid var(--line-soft); } .ostabs [aria-selected='true'] { background: var(--surface); color: var(--blue); box-shadow: inset 0 2px 0 var(--blue); } .ostabs :focus-visible { outline-offset: -4px; }
+	.yours { display: none; font: 500 .72rem var(--mono); background: var(--blue-soft); color: var(--blue); padding: .2rem .4rem; border-radius: 4px; } .mine .yours { display: inline; }
+	.op { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem 4rem; padding: clamp(1.4rem, 3vw, 2.6rem); } .big { min-height: 3.4rem; font-size: 1.12rem; padding-inline: 1.6rem; } .nm { margin: .8rem 0 1rem; overflow-wrap: anywhere; }
+	.or { margin-top: 1.4rem; display: grid; gap: .5rem; font-size: var(--t-small); } .alts { list-style: none; padding: 0; margin-top: 1.4rem; border-top: 1px solid var(--line-soft); } .alts li { display: flex; justify-content: space-between; padding: .55rem 0; border-bottom: 1px solid var(--line-soft); font-size: var(--t-small); } .alts span { color: var(--faint); }
+	.r .steps { border-top: 0; } .r .steps > li:first-child { padding-top: .2rem; } .r .steps p { font-size: 1rem; margin: 0; } .h { font-size: 1.3rem; } .cells .cmd { margin-top: 1rem; }
+	.hero h1 { max-width: none; }
+	@media (max-width: 54rem) { .op { grid-template-columns: minmax(0, 1fr); } } @media (max-width: 40rem) { .ostabs button { font-size: .92rem; gap: .35rem; } .mine .yours { display: none; } .big { width: 100%; } }
+</style>

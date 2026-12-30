@@ -1,0 +1,26 @@
+---
+// A terminal. `text` is a transcript as the program prints it: see lib/term.ts.
+import { term, commands } from '../../lib/term';
+interface Props { text: string; title?: string; copy?: boolean; label?: string; class?: string; fill?: boolean; mark?: string }
+const { text, title = 'zsh', copy = true, label, class: k, fill, mark } = Astro.props;
+const cmd = commands(text);
+---
+<figure class:list={['term', k, { fill }]} aria-label={label ?? 'Terminal session'}>
+	<figcaption class="bar"><span>{title}</span>{copy && cmd && <button type="button" data-copy={cmd}>Copy</button>}</figcaption>
+	<pre tabindex="0" set:html={term(text, mark)} />
+</figure>
+<style is:global>
+	.term { background: var(--term); color: var(--term-ink); border-radius: var(--r-l); box-shadow: var(--shadow); overflow: clip; border: 1px solid var(--term); min-width: 0; display: flex; flex-direction: column; }
+	:root[data-theme='dark'] .term { border-color: var(--term-line); }
+	.term .bar { display: flex; justify-content: space-between; align-items: center; min-height: 2.6rem; padding: 0 .5rem 0 1.1rem; border-bottom: 1px solid var(--term-line); font: 400 .8125rem/1 var(--mono); color: var(--term-dim); }
+	.term .bar button { font: 500 .78rem/1 var(--mono); color: var(--term-dim); background: none; border: 0; padding: .5rem .6rem; border-radius: var(--r-s); cursor: pointer; }
+	.term .bar button:hover { color: var(--term-ink); background: var(--term-2); }
+	.term pre { flex: 1; padding: 1.1rem 1.1rem 1.4rem; overflow: auto; font-size: clamp(.75rem, .7rem + .16vw, .84rem); line-height: 1.6; tab-size: 8; scrollbar-width: thin; scrollbar-color: var(--term-line) transparent; }
+	.term :focus-visible { outline-color: var(--term-blue); outline-offset: -3px; }
+	.term.fill { height: 100%; }
+	.term .w { white-space: pre-wrap; overflow-wrap: anywhere; }
+	.term mark { color: inherit; background: #ffd84d26; outline: 1.5px solid #ffd84d; outline-offset: 3px; border-radius: 2px; }
+	.term i { font-style: normal; } .term b { font-weight: 500; }
+	.term .p, .term .c { color: var(--term-dim); } .term pre b:not(.h) { color: var(--term-blue); }
+	.term .s { color: var(--term-green); } .term .f, .term .k { color: var(--term-blue); } .term .e { color: var(--term-red); } .term .m { color: var(--term-amber); }
+</style>

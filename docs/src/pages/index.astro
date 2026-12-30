@@ -1,0 +1,138 @@
+---
+import Site from '../layouts/Site.astro';
+import Demo from '../components/site/Demo.astro';
+import Icon from '../components/site/Icon.astro';
+import Shot from '../components/site/Shot.astro';
+import Sql from '../components/site/Sql.astro';
+import Edits from '../components/site/Edits.astro';
+import Rights from '../components/site/Rights.astro';
+import Since from '../components/site/Since.astro';
+import Cta from '../components/site/Cta.astro';
+import { GITHUB, REPO, RELEASE, NEXT, MEASURED } from '../data/site';
+const engines = [
+	['postgresql', 'PostgreSQL', 'read, edit'], ['mysql', 'MySQL', 'read, edit'], ['mariadb', 'MariaDB', 'read, edit'], ['sqlite', 'SQLite', 'read, edit'],
+	['duckdb', 'DuckDB', 'read, edit'], ['bigquery', 'BigQuery', 'read-only'], ['redis', 'Redis', 'read-only'],
+] as const;
+const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Tabletist', applicationCategory: 'DeveloperApplication', operatingSystem: 'macOS, Windows, Linux', softwareVersion: RELEASE, license: 'https://opensource.org/license/mit', url: 'https://tabletist.com/', downloadUrl: 'https://tabletist.com/download/', codeRepository: REPO, offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }, author: { '@type': 'Person', name: 'Igor Alexandrov', url: 'https://igor.works' } };
+---
+<Site title="Tabletist, a database client for you and your agents" description="A native desktop app for humans and a CLI for coding agents, on the same saved connections. PostgreSQL, MySQL, SQLite, DuckDB, files and more. Free and open source." schema={schema}>
+	<section class="top">
+		<div class="wrap intro">
+			<h1>A database client for <em>you and your agents.</em></h1>
+			<p class="next-only">A native desktop app for you. A CLI for your coding agents. Shared database connections, permissions you control and changes you approve.</p>
+			<p class="today-only">A native desktop app for humans. A powerful CLI for coding agents. One place to manage database connections, permissions and access.</p>
+			<div class="row">
+				<a class="btn primary" href="/download/" data-dl>Download Tabletist</a>
+				<a class="btn dark" href="/cli/"><span class="mono" aria-hidden="true">$</span>Explore the CLI</a>
+				<a class="btn quiet" href={REPO}><Icon name="github" size={18} />Star on GitHub</a>
+			</div>
+			<script is:inline>(function (n) { if (n) document.querySelector('[data-dl]').textContent = 'Download for ' + n; })({ mac: 'macOS', win: 'Windows', linux: 'Linux' }[document.documentElement.dataset.os]);</script>
+			<p class="free">Free and open source · macOS · Windows · Linux<span class="today-only"> · CLI queries <a href="/changelog/#next">ship in {NEXT}</a></span></p>
+		</div>
+		<div class="wrap stage">
+			<Demo /><Demo lead />
+			<p class="fine under today-only"><Since /> The <code>tabletist query</code> family of commands is on the main branch and ships in {NEXT}.</p>
+			<p class="fine under next-only">The app and the command line are one download.</p>
+		</div>
+	</section>
+
+	<section id="quick-far-away-careful-up-close" class="engines" aria-label="Databases and performance"><div class="wrap">
+		<ul>
+			{engines.map(([i, n, t]) => <li><a href={`/databases/${i}/`}><Icon name={i} size={22} /><b>{n}</b><span>{t}</span></a></li>)}
+			<li><a href="/files/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" /></svg><b>Files</b><span>CSV to Parquet</span></a></li>
+		</ul>
+		<dl>
+			<div><dt>to a settled window, from a warm cache</dt><dd>90 ms</dd></div>
+			<div><dt>with 100,000 rows loaded, GPU memory included</dt><dd>157.8 MiB</dd></div>
+			<div><dt>to open a table on PostgreSQL, MySQL or MariaDB, usually</dt><dd>1 round trip</dd></div>
+			<div><dt>license, with the source on GitHub</dt><dd>MIT</dd></div>
+		</dl>
+		<p class="fine how">Tabletist {MEASURED} on one Linux x86_64 machine. Medians. <a href="/benchmarks/">Method and raw results</a></p>
+	</div></section>
+
+	<section class="section"><div class="wrap">
+		<div class="head wide">
+			<h2 class="today-only">Your agent gets its own rights.</h2>
+			<h2 class="next-only">One connection. Separate permissions. You approve what your agent writes.</h2>
+			<p>A coding agent asks Tabletist, and Tabletist opens the connection. <a href="/security/#boundaries">Your agent doesn’t need the database password.</a> You decide which tables exist for it, which values it can read and whether it may propose a change.</p>
+		</div>
+		<Rights />
+		<p class="fine aside today-only"><Since /> The command line and proposals. In {RELEASE}, agents connect over MCP and can only read.</p>
+		<p class="fine aside next-only">Agents you already set up over MCP <a href="/mcp-migration/">keep working</a>. Proposing a change takes the command line.</p>
+		<p class="after"><a class="more" href="/ai-agents/">How agent access works</a> <a class="more" href="/security/#boundaries">What it does not protect against</a></p>
+	</div></section>
+
+	<section id="work-with-your-data" class="section"><div class="wrap">
+		<div class="head"><h2>Know what a save will do before it does it.</h2><p>Grid edits stay pending. A save is one transaction, checked against the rows you actually looked at.</p></div>
+		<div id="two-looks-one-app"><div id="a-closer-look"><Edits looks /></div></div>
+		<p class="after"><a class="more" href="/desktop/">Everything in the desktop app</a></p>
+	</div></section>
+
+	<section id="try-it-without-a-database" class="section tint"><div class="wrap">
+		<div class="head wide"><h2>Join the spreadsheet to the live table.</h2><p>Point Tabletist at a folder and its files become tables. Attach a saved PostgreSQL, MySQL or SQLite connection, read-only, and query both at once. DuckDB runs inside the app, so nothing is imported first.</p></div>
+		<div class="files">
+			<div class="stack">
+				<Sql code={`SELECT r.order_id, r.reason, o.email, o.total
+  FROM returns r
+  JOIN shop.orders o ON o.id = r.order_id
+ ORDER BY r.order_id;`} title="returns.csv + a saved connection" />
+				<ul class="ticks">
+					<li>CSV, TSV, Excel, JSON, NDJSON, Parquet and DuckDB files</li>
+					<li>A value that does not fit its column is named: file, row and column</li>
+					<li>Correct a CSV or Parquet file in the grid and save it back</li>
+				</ul>
+				<a class="more" href="/files/">Files and DuckDB</a>
+			</div>
+			<Shot name="files-join" alt="A CSV of returns joined to a live orders table in the SQL editor" />
+		</div>
+	</div></section>
+
+	<section id="support-tabletist" class="section"><div class="wrap oss">
+		<div>
+			<h2>Read the code that opens your database.</h2>
+			<p>Tabletist is MIT licensed and developed in public. It has no account, no sync and no server of ours in the middle. Every release lists signed checksums.</p>
+			<p class="after"><a class="more" href="/security/">Security and privacy</a> <a class="more" href="/community/">Contribute, translate or report a bug</a></p>
+		</div>
+		<a class="repo" href={REPO}>
+			<span class="r1"><Icon name="github" size={24} /><b>tabletist/tabletist</b></span>
+			<span class="r2"><span><b>{GITHUB.stars}</b> stars</span><span><b>{GITHUB.forks}</b> forks</span><span><b>{GITHUB.releases}</b> releases</span><span><b>MIT</b> license</span></span>
+			<span class="fine">GitHub, {GITHUB.on}</span>
+		</a>
+	</div></section>
+
+	<Cta title="Try it on a database you can throw away." text="Run tabletist --demo to open a temporary SQLite database with 100,000 rows. Your own connections stay untouched." second={['Explore the CLI', '/cli/']} />
+</Site>
+<style>
+	.top { padding-top: clamp(2rem, 2.8vw, 2.6rem); background: radial-gradient(72rem 34rem at 50% 62%, var(--sky), transparent 72%); }
+	.intro { text-align: center; }
+	h1 { font-size: var(--t-display); max-width: 19ch; margin-inline: auto; line-height: .98; letter-spacing: -.052em; font-weight: 640; }
+	h1 em { font-style: normal; color: var(--blue); }
+	.intro p { max-width: 50rem; margin: 1.1rem auto 0; color: var(--dim); font-size: var(--t-lead); line-height: 1.5; text-wrap: balance; }
+	.intro .row { justify-content: center; margin-top: 1.4rem; }
+	.intro .free { margin-top: .8rem; font-size: var(--t-small); max-width: none; }
+	.stage { --wrap: 86rem; margin-top: clamp(1.5rem, 2.8vw, 2.5rem); padding-bottom: 2rem; }
+	.under { text-align: center; margin-top: 1.1rem; text-wrap: balance; }
+	.engines { border-block: 1px solid var(--line); background: var(--surface); }
+	.engines ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(8, 1fr); }
+	.engines li { border-left: 1px solid var(--line-soft); } .engines li:first-child { border-left-color: transparent; }
+	.engines li a { display: grid; gap: .1rem; padding: 1.4rem 1rem 1.3rem; color: var(--ink); text-decoration: none; height: 100%; }
+	.engines li a:hover { background: var(--blue-soft); }
+	.engines :global(svg) { color: var(--blue); margin-bottom: .55rem; }
+	.engines b { font-weight: 600; font-size: .98rem; } .engines span { font: 400 .77rem var(--mono); color: var(--faint); }
+	.engines dl { margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+	.engines dl > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 1.4rem 1rem .6rem; } .engines dl > div { border-left: 1px solid var(--line-soft); } .engines dl > div:first-child { border-left-color: transparent; }
+	.engines dd { font-size: 1.6rem; font-weight: 600; letter-spacing: -.03em; line-height: 1.2; } .engines dt { color: var(--dim); font-size: var(--t-small); line-height: 1.4; margin-top: .25rem; }
+	.how { padding: .7rem 1rem 1.3rem; }
+	.aside { margin-top: 1rem; }
+	.after { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: .5rem 2rem; }
+	.files { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: clamp(1.5rem, 3vw, 3rem); align-items: start; }
+	.oss { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(2rem, 5vw, 5rem); align-items: center; }
+	.oss p { color: var(--dim); margin-top: 1rem; }
+	.repo { display: grid; gap: 1.4rem; padding: 1.7rem; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); color: var(--ink); text-decoration: none; }
+	.repo:hover { border-color: var(--blue); }
+	.r1 { display: flex; gap: .8rem; align-items: center; font-size: 1.15rem; } .r1 b { font-weight: 620; }
+	.r2 { display: flex; flex-wrap: wrap; gap: .4rem 1.8rem; color: var(--dim); } .r2 b { color: var(--ink); }
+	@media (max-width: 64rem) { .engines ul { grid-template-columns: repeat(4, 1fr); } .engines li:nth-child(n+5) { border-top: 1px solid var(--line-soft); } .engines li:nth-child(5) { border-left-color: transparent; } }
+	@media (max-width: 54rem) { .engines dl { grid-template-columns: repeat(2, 1fr); } .engines dl > div:nth-child(3) { border-left-color: transparent; } .files, .oss { grid-template-columns: minmax(0, 1fr); } }
+	@media (max-width: 40rem) { .engines ul { grid-template-columns: repeat(2, 1fr); } .engines li:nth-child(n+3) { border-top: 1px solid var(--line-soft); } .engines li:nth-child(odd) { border-left-color: transparent; } .intro .row > .btn:not(.quiet) { width: 100%; } }
+</style>
