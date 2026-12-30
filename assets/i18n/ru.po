@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 16:16-0500\n"
+"POT-Creation-Date: 2026-12-29 21:26-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6505,10 +6505,6 @@ msgid "{at} of {count}"
 msgstr "{at} из {count}"
 
 #: src/ui/connect_dialog/agents.rs
-msgid "Access through Tabletist (MCP)"
-msgstr "Доступ через Tabletist (MCP)"
-
-#: src/ui/connect_dialog/agents.rs
 msgid "Add column…"
 msgstr "Добавить столбец…"
 
@@ -6617,6 +6613,10 @@ msgstr "Выкл. · агенты не могут обратиться к это
 #: src/ui/connect_dialog/agents.rs
 msgid "Only"
 msgstr "Только"
+
+#: src/ui/connect_dialog/agents.rs src/ui/settings/terminal.rs
+msgid "Programmatic access"
+msgstr "Программный доступ"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Published queries · programs run only the queries you published"
@@ -14897,14 +14897,13 @@ msgstr ""
 "настройки › Основные › Объекты входа и расширения, затем повторите проверку"
 
 #: src/ui/settings/login.rs
+#, rust-format
 msgid ""
 "systemd keeps it from starting: its unit is masked, or changed from outside "
-"its file. See systemctl --user status dev.tabletist.Tabletist.service, then "
-"check again"
+"its file. See systemctl --user status {unit}, then check again"
 msgstr ""
 "systemd не даёт её запускать: её юнит замаскирован или изменён не в своём "
-"файле. См. systemctl --user status dev.tabletist.Tabletist.service, затем "
-"повторите проверку"
+"файле. См. systemctl --user status {unit}, затем повторите проверку"
 
 #: src/ui/settings/mod.rs src/ui/settings/sheet.rs
 msgid "A selection always wins"
@@ -15930,10 +15929,6 @@ msgstr "Открыть файл в редакторе"
 #: src/ui/settings/terminal.rs
 msgid "Palette"
 msgstr "Палитра"
-
-#: src/ui/settings/terminal.rs
-msgid "Programmatic access"
-msgstr "Программный доступ"
 
 #: src/ui/settings/terminal.rs
 msgid "Record"

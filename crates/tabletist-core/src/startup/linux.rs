@@ -13,12 +13,10 @@ use std::time::Duration;
 
 use super::unix::{Found, Ran, bounded, foreign, judged, lasting, own_text, put};
 use super::{
-    Definition, Problem, Program, Provider, Registration, State, Step, System, Unsuitable, unit,
+    Definition, Problem, Program, Provider, Registration, State, Step, System, UNIT, Unsuitable,
+    unit,
 };
 use crate::paths::AppDirs;
-
-/// The entry's name, for good: a later version finds it by this.
-const UNIT: &str = "dev.tabletist.Tabletist.service";
 
 /// How long one question to systemd may take.
 const TIME: Duration = Duration::from_secs(3);

@@ -3,6 +3,8 @@
 //! Review programmatic access never does, and turning it off takes it
 //! from programs at once (spec §2, §3 and §12). In both looks.
 
+use egui::accesskit::Role;
+
 use crate::backend::{AgentsCommand, Command};
 use crate::connections::{AgentAccess, ConnectionId};
 use crate::model::{Action, Dialog};
@@ -16,7 +18,7 @@ fn looks() -> [Look; 2] {
 
 /// A writable dev SQLite connection programs may read, approved, in
 /// `look`: nothing proposed yet.
-fn readable(look: Look) -> (Harness, ConnectionId) {
+pub(super) fn readable(look: Look) -> (Harness, ConnectionId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let mut saved = crate::testing::fixture_connection();
@@ -59,7 +61,7 @@ fn proposable(harness: &Harness, id: &ConnectionId) -> Option<Proposals> {
 }
 
 /// The files ask for proposals on `id`, as a hand or a sync might.
-fn asked_outside(harness: &mut Harness, id: &ConnectionId) {
+pub(super) fn asked_outside(harness: &mut Harness, id: &ConnectionId) {
     let mut saved = harness.app.connections.get(id).unwrap().clone();
     saved.agents.proposals = Some(orders());
     harness.app.connections.upsert(saved);
@@ -85,10 +87,16 @@ fn keep_all_never_keeps_what_programs_may_propose() {
         assert!(!harness.app.held_shown().is_empty(), "{name}");
         harness.app.apply(Action::ReviewAccess);
         harness.settle();
-        assert!(harness.has("Fixture · dev · Proposed changes"), "{name}");
+        assert!(
+            harness.has(&format!(
+                "Fixture · dev · {}",
+                look.label("Proposed changes")
+            )),
+            "{name}"
+        );
         assert!(harness.has("main.orders: update, delete"), "{name}");
         assert!(
-            harness.has("Needs its own confirmation: Keep all does not keep it."),
+            harness.has(&look.label("Needs its own confirmation: Keep all does not keep it.")),
             "{name}"
         );
         harness.click("Keep all");
@@ -117,15 +125,33 @@ fn the_confirmation_lists_it_and_keeps_exactly_that() {
             "{name}"
         );
         for said in [
-            "Let programs propose changes to these tables",
+            &*look.label("Let programs propose changes to these tables"),
             "Fixture · dev",
             "dev",
-            "Yes: the connection is not read-only",
+            &look.label("Yes: the connection is not read-only"),
             "main.orders: update, delete",
-            "At most 100 rows and 256 KB a proposal, 10 waiting at once, each expiring after 15 min",
+            &look.label("At most 100 rows and 256 KB a proposal, 10 waiting at once, each expiring after 15 min"),
         ] {
             assert!(harness.has(said), "{name}: {said}");
         }
+        // Its buttons are drawn in the look's case, and named as in every
+        // look; the connection's name keeps its own.
+        for button in ["Cancel", "Let programs propose"] {
+            assert!(
+                harness.painted_rect(&look.label(button)).is_some(),
+                "{name}: {button}"
+            );
+            assert!(harness.has(button), "{name}: {button}");
+        }
+        assert!(
+            crate::testing::labels(&harness.settle())
+                .iter()
+                .any(
+                    |said| said.starts_with(&look.label("Programs may then propose changes to"))
+                        && said.contains("Fixture · dev")
+                ),
+            "{name}"
+        );
         harness.click("Let programs propose");
         harness.settle();
         assert!(harness.app.dialog.is_none(), "{name}");
@@ -370,7 +396,7 @@ fn a_connection_pointed_elsewhere_since_it_was_shown_is_granted_nothing() {
         // Shown again, as it is now, under another token.
         assert_ne!(token(&harness), shown, "{name}");
         assert!(
-            harness.has("What it binds changed since it was shown, and nothing was kept. This is it as it is now."),
+            harness.has(&look.label("What it binds changed since it was shown, and nothing was kept. This is it as it is now.")),
             "{name}"
         );
     }
@@ -866,8 +892,55 @@ fn a_review_of_proposals_alone_offers_later_and_its_review() {
         assert!(!button("Keep all"), "{name}");
         assert!(!button("Turn off"), "{name}");
         assert!(
-            !harness.has("Needs its own confirmation: Keep all does not keep it."),
+            !harness.has(&look.label("Needs its own confirmation: Keep all does not keep it.")),
             "{name}: no Keep all to speak of"
+        );
+    }
+}
+
+/// The row that adds a table: the field, a gap, then its button, which
+/// ends where the fields under it do; and nothing touches the row over it.
+#[test]
+fn the_add_table_button_stands_apart_from_its_field() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, id) = readable(look);
+        let mut saved = harness.app.connections.get(&id).unwrap().clone();
+        saved.agents.proposals = Some(orders());
+        harness.app.connections.upsert(saved);
+        harness.app.apply(Action::EditAgents {
+            conn: id,
+            allow: false,
+        });
+        for _ in 0..20 {
+            harness.settle();
+        }
+        let tree = harness.settle();
+        let at = |label: &str, role| {
+            crate::testing::bounds(&tree, label, role).unwrap_or_else(|| panic!("{name}: {label}"))
+        };
+        let field = at(
+            &look.label("Table programs may propose changes to"),
+            Role::TextInput,
+        );
+        let add = at(&look.label("Add table"), Role::Button);
+        let remove = at("Remove main.orders", Role::Button);
+        // The limits' fields, under it: the last ends where the part does.
+        let end = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::TextInput)
+            .filter_map(|(_, node)| node.bounds())
+            .filter(|under| under.y0 as f32 >= field.bottom())
+            .fold(0.0_f32, |end, under| end.max(under.x1 as f32));
+        assert!(
+            (add.left() - field.right() - 8.0).abs() < 1.0,
+            "{name}: {field:?} {add:?}"
+        );
+        assert!((add.right() - end).abs() < 1.0, "{name}: {add:?} {end}");
+        assert!(
+            field.top() - remove.bottom() >= 4.0,
+            "{name}: {remove:?} {field:?}"
         );
     }
 }

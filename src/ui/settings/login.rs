@@ -6,9 +6,10 @@ use super::background::{Said, Tone};
 use crate::app::AtLogin;
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid};
 use crate::model::ServiceAct;
-use crate::startup::login::{Startup, Undone};
-use crate::startup::{Definition, NextLogin, Problem, Reason, Registration, Unsuitable};
+use crate::startup::login::{Seen, Startup, Undone};
+use crate::startup::{Definition, NextLogin, Problem, Reason, Registration, UNIT, Unsuitable};
 use crate::theme::Look;
+use crate::update::release::Os;
 
 /// The whole of it as a person would ask for it, over the state.
 pub(super) const TITLE: Msgid = msgid("Start the background service when I log in");
@@ -43,9 +44,7 @@ pub(super) fn said(at_login: &AtLogin, look: Look, locale: Locale) -> Option<Sai
         said.push(label(&undone_said(undone, locale)));
     }
     for words in words {
-        let path = seen.startup.path.as_deref().unwrap_or_default();
-        let words = label(&words.say(locale));
-        said.push(fill(&words, &[("{path}", path), ("{place}", &seen.place)]));
+        said.push(named(words, seen, look, locale));
     }
     Some(Said {
         state,
@@ -56,6 +55,15 @@ pub(super) fn said(at_login: &AtLogin, look: Look, locale: Locale) -> Option<Sai
         },
         acts,
     })
+}
+
+/// `words` as `look` writes them, with the names in them as they are.
+fn named(words: Msgid, seen: &Seen, look: Look, locale: Locale) -> String {
+    let path = seen.startup.path.as_deref().unwrap_or_default();
+    fill(
+        &look.label(&words.say(locale)),
+        &[("{path}", path), ("{place}", &seen.place), ("{unit}", UNIT)],
+    )
 }
 
 /// What came of a change that was not made, or not whole, without its last
@@ -143,7 +151,7 @@ fn read(startup: &Startup) -> Read {
                 // With no entry of ours, for one to come.
                 _ if blocks => (
                     msgid("Off"),
-                    vec![off, blocked()],
+                    vec![off, blocked(Os::current())],
                     Tone::Quiet,
                     vec![LoginLook],
                 ),
@@ -160,7 +168,7 @@ fn read(startup: &Startup) -> Read {
         (_, Some(Reason::Blocked)) => (
             msgid("Blocked"),
             vec![
-                blocked(),
+                blocked(Os::current()),
                 msgid("It may start again by itself once that is lifted, unless you remove it"),
             ],
             Tone::Warning,
@@ -218,19 +226,17 @@ fn read(startup: &Startup) -> Read {
     }
 }
 
-fn blocked() -> Msgid {
-    if cfg!(target_os = "macos") {
-        msgid(
+fn blocked(os: Os) -> Msgid {
+    match os {
+        Os::MacOs => msgid(
             "macOS keeps it from starting. Allow Tabletist in System Settings › General › Login Items & Extensions, then check again",
-        )
-    } else if cfg!(windows) {
-        msgid(
+        ),
+        Os::Windows => msgid(
             "Windows keeps it from starting: its task, or Task Scheduler's own settings, were changed. Look at it in Task Scheduler, then check again",
-        )
-    } else {
-        msgid(
-            "systemd keeps it from starting: its unit is masked, or changed from outside its file. See systemctl --user status dev.tabletist.Tabletist.service, then check again",
-        )
+        ),
+        Os::Linux | Os::Other => msgid(
+            "systemd keeps it from starting: its unit is masked, or changed from outside its file. See systemctl --user status {unit}, then check again",
+        ),
     }
 }
 
@@ -279,5 +285,27 @@ fn unsuitable(why: Unsuitable) -> Msgid {
         Unsuitable::NotDesktop => {
             msgid("This program cannot be started at login. Open the installed Tabletist")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::startup::State;
+
+    /// systemd tells capitals apart: the command is one to run as written.
+    #[test]
+    fn the_unit_keeps_its_capitals_in_every_look() {
+        let seen = Seen::made(State::unknown(Problem::Unreadable));
+        for look in Look::ALL {
+            for locale in Locale::ALL {
+                let said = named(blocked(Os::Linux), &seen, look, locale);
+                let runs = "systemctl --user status dev.tabletist.Tabletist.service";
+                assert!(said.contains(runs), "{}: {said}", look.name);
+            }
+        }
+        // The words around it are the look's.
+        let said = named(blocked(Os::Linux), &seen, Look::omarchy(), Locale::English);
+        assert!(said.contains("see systemctl"), "{said}");
     }
 }

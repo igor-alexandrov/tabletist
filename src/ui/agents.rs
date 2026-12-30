@@ -457,17 +457,24 @@ pub fn show(
                 AgentsHere::ServerOff => {
                     let notice = states::Notice {
                         icon: Icon::SquareTerminal,
-                        title: &gettext(locale, "Programmatic access is off"),
-                        text: &gettext(
+                        title: &look.label(&gettext(locale, "Programmatic access is off")),
+                        text: &look.label(&gettext(
                             locale,
                             "Turn it on to let scripts and coding agents read the connections you allow with the tabletist command line. It runs only while Tabletist is open, on this computer.",
-                        ),
+                        )),
                     };
-                    let (settings_label, label) =
+                    // Drawn in the look's case, and named for a screen
+                    // reader as in every look.
+                    let (settings_named, on_named) =
                         (gettext(locale, "Settings…"), gettext(locale, "Turn on"));
+                    let (settings_label, label) =
+                        (look.label(&settings_named), look.label(&on_named));
                     let buttons = vec![
-                        states::key_button(&settings_label, &settings_key, &look),
-                        states::key_button(&label, &on_key, &look).primary(),
+                        states::key_button(&settings_label, &settings_key, &look)
+                            .label(&settings_named),
+                        states::key_button(&label, &on_key, &look)
+                            .label(&on_named)
+                            .primary(),
                     ];
                     match states::empty(ui, rect, &notice, buttons, &look, &palette) {
                         Some(0) => actions.push(Action::ShowAgentSettings),
@@ -476,22 +483,29 @@ pub fn show(
                     }
                 }
                 AgentsHere::OffHere => {
-                    let title = gettext(locale, "Agents can't use {connection}")
+                    // The connection's name keeps its own case.
+                    let title = look
+                        .label(&gettext(locale, "Agents can't use {connection}"))
                         .replace("{connection}", &connection);
                     let notice = states::Notice {
                         icon: Icon::SquareTerminal,
                         title: &title,
-                        text: &gettext(
+                        text: &look.label(&gettext(
                             locale,
                             "Access is Off for this connection, so agents don't see it at all.",
-                        ),
+                        )),
                     };
-                    let (log_label, allow_label) =
+                    let (log_named, allow_named) =
                         (gettext(locale, "Show log"), gettext(locale, "Allow agents…"));
-                    let mut buttons = vec![states::key_button(&log_label, &log_key, &look)];
+                    let (log_label, allow_label) =
+                        (look.label(&log_named), look.label(&allow_named));
+                    let mut buttons =
+                        vec![states::key_button(&log_label, &log_key, &look).label(&log_named)];
                     // A connection saved no more has nothing to allow.
                     if saved.get(&conn).is_some() {
-                        let allow = states::key_button(&allow_label, &allow_key, &look).primary();
+                        let allow = states::key_button(&allow_label, &allow_key, &look)
+                            .label(&allow_named)
+                            .primary();
                         buttons.push(allow);
                     }
                     match states::empty(ui, rect, &notice, buttons, &look, &palette) {
@@ -648,8 +662,10 @@ fn none_connected(
         text.job_mut().halign = align;
         text.layout(&ctx)
     };
-    let title =
-        gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
+    // In the look's case, and the names in their own.
+    let title = look
+        .label(&gettext(locale, "No agents connected to {connection}"))
+        .replace("{connection}", connection);
     let text = match allowed {
         Some(crate::connections::AgentAccess::Published) => gettext(
             locale,
@@ -659,14 +675,17 @@ fn none_connected(
             locale,
             "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
         ),
-    }
-    .replace("{name}", name);
+    };
+    let text = look.label(&text).replace("{name}", name);
     let title_laid = lay(states::title_role(look), &title, palette.text);
     let text_laid = lay(widgets::body(look), &text, palette.secondary);
     // The command, and Copy beside it: the command gives way in its
     // middle to a window too narrow for it, and is copied whole.
-    let label = gettext(locale, "Copy");
-    let copy = states::key_button(&label, copy_key, look).icon(Icon::Copy);
+    let copy_named = gettext(locale, "Copy");
+    let label = look.label(&copy_named);
+    let copy = states::key_button(&label, copy_key, look)
+        .label(&copy_named)
+        .icon(Icon::Copy);
     let copy_width = copy.width(ui, look);
     let height = states::button_height(look);
     let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
@@ -759,12 +778,13 @@ fn none_connected(
     // Under them, how to connect other agents, and the calls agents made
     // here before.
     y += facts.height() + 18.0;
-    let (other_label, label) = (
+    let (other_named, log_named) = (
         gettext(locale, "Agent instructions…"),
         gettext(locale, "Show log"),
     );
-    let other = states::key_button(&other_label, settings_key, look);
-    let show = states::key_button(&label, log_key, look);
+    let (other_label, label) = (look.label(&other_named), look.label(&log_named));
+    let other = states::key_button(&other_label, settings_key, look).label(&other_named);
+    let show = states::key_button(&label, log_key, look).label(&log_named);
     let (other_width, width) = (other.width(ui, look), show.width(ui, look));
     let both = other_width + 8.0 + width;
     let at = Rect::from_min_size(pos2(left(both), y), vec2(other_width, height));

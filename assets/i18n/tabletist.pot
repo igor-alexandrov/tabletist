@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 16:16-0500\n"
+"POT-Creation-Date: 2026-12-29 21:26-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6360,8 +6360,8 @@ msgstr ""
 msgid "Off · agents can't reach this connection"
 msgstr ""
 
-#: src/ui/connect_dialog/agents.rs
-msgid "Access through Tabletist (MCP)"
+#: src/ui/connect_dialog/agents.rs src/ui/settings/terminal.rs
+msgid "Programmatic access"
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
@@ -13950,10 +13950,10 @@ msgid ""
 msgstr ""
 
 #: src/ui/settings/login.rs
+#, rust-format
 msgid ""
 "systemd keeps it from starting: its unit is masked, or changed from outside "
-"its file. See systemctl --user status dev.tabletist.Tabletist.service, then "
-"check again"
+"its file. See systemctl --user status {unit}, then check again"
 msgstr ""
 
 #: src/ui/settings/login.rs
@@ -15077,10 +15077,6 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "Running in the service"
-msgstr ""
-
-#: src/ui/settings/terminal.rs
-msgid "Programmatic access"
 msgstr ""
 
 #: src/ui/settings/terminal.rs

@@ -1000,7 +1000,7 @@ fn closed_summary(form: &ConnectionForm) -> Msgid {
 fn sheet_rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin { look, palette, .. } = *skin;
     let small = TextRole::Secondary;
-    let heading = skin.say(msgid("Access through Tabletist (MCP)"));
+    let heading = skin.say(msgid("Programmatic access"));
     widgets::label(ui, small, &heading, palette.secondary, look);
     ui.add_space(5.0);
     access(ui, form, &heading, Group::Track(28.0), skin, actions);

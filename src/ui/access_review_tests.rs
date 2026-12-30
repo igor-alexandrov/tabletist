@@ -15,7 +15,7 @@ fn looks() -> [Look; 2] {
 
 /// A window in `look` whose files give the Bookshop Read and turn
 /// programmatic access on, as a hand or a sync might: none of it approved.
-fn changed_outside(look: Look) -> (Harness, ConnectionId) {
+pub(super) fn changed_outside(look: Look) -> (Harness, ConnectionId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let mut saved = crate::testing::fixture_connection();
@@ -63,13 +63,27 @@ fn what_the_files_give_beyond_the_approval_is_held_and_named() {
             "{name}"
         );
         assert!(
-            harness.has("Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it."),
+            harness.has(&look.label("Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.")),
             "{name}"
         );
-        assert!(harness.has("Programmatic access is turned on."), "{name}");
-        assert!(harness.has("Bookshop · dev · Read"), "{name}");
+        assert!(
+            harness.has(&look.label("Programmatic access is turned on.")),
+            "{name}"
+        );
+        assert!(
+            harness.has(&format!("Bookshop · dev · {}", look.label("Read"))),
+            "{name}"
+        );
         assert!(harness.has("500 rows, 10 s"), "{name}");
-        for button in ["Keep all", "Turn off", "Later"] {
+        assert!(
+            harness.has(&look.label("Review programmatic access")),
+            "{name}"
+        );
+        for button in ["Keep", "Keep all", "Turn off", "Later"] {
+            assert!(
+                harness.painted_rect(&look.label(button)).is_some(),
+                "{name}: {button}"
+            );
             assert!(harness.has(button), "{name}: {button}");
         }
     }
@@ -94,7 +108,7 @@ fn keep_all_serves_it_and_the_review_has_nothing_left() {
         assert!(harness.app.held_shown().is_empty(), "{name}");
         harness.app.apply(Action::ReviewAccess);
         assert!(
-            harness.has("Nothing is waiting for your approval."),
+            harness.has(&look.label("Nothing is waiting for your approval.")),
             "{name}"
         );
     }
@@ -191,7 +205,7 @@ fn a_long_name_wraps_and_the_buttons_stay_in_a_small_window() {
         harness.app.serve_agents();
         harness.app.apply(Action::ReviewAccess);
         let tree = harness.settle();
-        let row = format!("{long} · dev · Read");
+        let row = format!("{long} · dev · {}", look.label("Read"));
         let shown = crate::testing::bounds(&tree, &row, Role::Label)
             .unwrap_or_else(|| panic!("{name}: {:?}", crate::testing::labels(&tree)));
         let keep = tree
