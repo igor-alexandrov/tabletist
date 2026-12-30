@@ -16,6 +16,13 @@ mac = jobs.dig("standalone-macos", "strategy", "matrix", "os")
 windows = jobs.dig("standalone-windows", "strategy", "matrix", "os")
 abort "Missing native macOS tests" unless mac.sort == %w[macos-15-intel macos-latest]
 abort "Missing native Windows tests" unless windows.sort == %w[windows-11-arm windows-latest]
+%w[standalone-macos startup].each do |name|
+  matrix = jobs.dig(name, "strategy", "matrix")
+  unless matrix["event"] == ['${{ github.event_name }}'] &&
+         matrix["exclude"] == [{ "os" => "macos-15-intel", "event" => "pull_request" }]
+    abort "#{name} must skip Intel Macs only on pull requests"
+  end
+end
 expected_jobs = %w[integration-build quality standalone standalone-macos standalone-windows startup test]
 abort "Unexpected CI jobs" unless jobs.keys.sort == expected_jobs
 
