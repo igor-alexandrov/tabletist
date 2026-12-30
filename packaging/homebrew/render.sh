@@ -18,7 +18,7 @@ set -euo pipefail
 template="$1"
 version="$2"
 checksums="$3"
-base="${4:-https://github.com/igor-alexandrov/tabletist/releases/download}"
+base="${4:-https://github.com/tabletist/tabletist/releases/download}"
 
 # The checksum of one file of the release.
 sum() {

@@ -19,7 +19,7 @@ version="$1"
 id=Tabletist.Tabletist
 komac_version=2.17.2
 komac_sha256=b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
-release="https://github.com/igor-alexandrov/tabletist/releases/download/v${version}"
+release="https://github.com/tabletist/tabletist/releases/download/v${version}"
 
 # The versions winget-pkgs has. A 404 means the package is not there yet.
 if ! versions="$(GH_TOKEN="$GITHUB_TOKEN" gh api \
@@ -57,5 +57,5 @@ tar -xzf "$work/komac.tar.gz" -C "$work" komac
 "$work/komac" update "$id" --version "$version" \
   --urls "$release/tabletist-v${version}-x86_64-pc-windows-msvc-setup.exe" \
   "$release/tabletist-v${version}-aarch64-pc-windows-msvc-setup.exe" \
-  --release-notes-url "https://github.com/igor-alexandrov/tabletist/releases/tag/v${version}" \
+  --release-notes-url "https://github.com/tabletist/tabletist/releases/tag/v${version}" \
   --submit

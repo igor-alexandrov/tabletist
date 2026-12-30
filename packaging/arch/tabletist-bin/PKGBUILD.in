@@ -4,7 +4,7 @@ pkgver=@VERSION@
 pkgrel=@PKGREL@
 pkgdesc="Native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files"
 arch=('x86_64' 'aarch64')
-url="https://github.com/igor-alexandrov/tabletist"
+url="https://github.com/tabletist/tabletist"
 license=('MIT')
 # winit and glutin dlopen these at startup; a GUI-only application needs
 # them all to run.
