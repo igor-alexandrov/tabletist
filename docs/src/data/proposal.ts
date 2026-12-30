@@ -3,7 +3,7 @@ type Step = { step: string; app: string; shell: string; shot: string; alt: strin
 // `mark` outlines the order in the picture: left, top, width and height, in
 // percent of it. `line` starts the matching line of the transcript.
 export const steps: Step[] = [
-	{ step: 'Query', shot: 'story-log', frame: [1.25, 1, 0], mark: [20.4, 30.9, 54.3, 3.2], app: 'Both calls are in the log. Open one to read it.', shell: 'Find the order, then look at its columns.',
+	{ step: 'Query', shot: 'story-log', frame: [1.25, 1, 0], mark: [20.4, 35.4, 54.3, 3.2], app: 'Both calls are in the log. Open one to read it.', shell: 'Find the order, then look at its columns.',
 		alt: 'The log of agent calls, with two calls from the command line, a description of orders and the query, which is selected with its values 5 and 50 and its 2 rows', text: cli('story-query') + '\n\n' + cli('story-describe'), line: '12 │' },
 	{ step: 'Propose', shot: 'story-pending', frame: [1.5, 0.58, 0.76], mark: [22.35, 62.8, 25.2, 2.9], state: ['amber', 'Pending'], app: 'The change arrives with its reason.', shell: 'Submit a new phone number. Nothing is written.',
 		alt: 'A proposed change to one order, waiting: where it writes, who sent it and why', line: '   "key"', text: `$ cat change.json
