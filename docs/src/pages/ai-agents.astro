@@ -63,7 +63,7 @@ import { NEXT, RELEASE } from '../data/site';
 	</div></section>
 
 	<section class="section" id="connect"><div class="wrap">
-		<div class="head"><h2>Connect your agent.</h2><p>Turn on <b>Settings › Agents › Allow programmatic access</b> and set one connection to <b>Read</b>. Then pick your agent.</p></div>
+		<div class="head"><h2>Connect your agent.</h2><p>Turn on <b>Settings › Agents &amp; CLI › Allow programmatic access</b> and set one connection to <b>Read</b>. Then pick your agent.</p></div>
 		<Tabs id="ag" labels={['Claude Code', 'Codex', 'Any agent with a shell', 'MCP (legacy)']} label="Agent">
 			<Panel id="ag" i={0}><div class="two"><div><p>Paste <b>Copy agent instructions</b> into your project’s <code>CLAUDE.md</code>, or install the skill from the repository.</p></div><Cmd text="cp -r skills/tabletist ~/.claude/skills/" /></div></Panel>
 			<Panel id="ag" i={1}><div class="two"><div><p>Paste <b>Copy agent instructions</b> into <code>AGENTS.md</code>, or install the same skill where Codex looks for it.</p></div><Cmd text="cp -r skills/tabletist ~/.agents/skills/" /></div></Panel>
