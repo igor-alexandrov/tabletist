@@ -1,14 +1,22 @@
 # tabletist-cli
 
-`tabletist-cli` is Tabletist's read-only command line without the app: no
-window, display, session bus, keyring or background service. An
-administrator provisions a profile. A program, CI job or agent running as
-an ordinary user of the computer then reads what that profile serves,
-with the same commands and answers as `tabletist`. Every call goes into an
-audit log.
+`tabletist-cli` runs Tabletist's read-only commands on a server or CI
+runner. It needs no window, display, session bus, keyring or running app.
+It reads PostgreSQL, MySQL, MariaDB and SQLite snapshots.
 
-It reads PostgreSQL, MySQL, MariaDB and SQLite snapshots. It writes
-nothing: no proposals, no MCP. It runs on:
+An administrator sets up a profile. A script, CI job or coding agent runs
+as an ordinary user, names the profile on every command and reads only
+what the profile allows through Tabletist. By default, each call goes
+into an audit log for that profile and user.
+
+The desktop command `tabletist` uses the connections you saved in the app.
+The standalone CLI uses only its profile. It cannot propose changes or
+serve MCP.
+
+See the [standalone guide](https://tabletist.com/standalone-command-line/)
+before you set up a profile.
+
+## Supported systems
 
 - Linux, x86_64 and aarch64, with glibc 2.39 or newer (built on Ubuntu
   24.04; Debian 13 and Fedora 40 or later have it, `ldd --version` says
@@ -18,10 +26,6 @@ nothing: no proposals, no MCP. It runs on:
   notarized.
 - Windows, x64 and ARM64. The program is not signed, so SmartScreen may
   warn about a copy downloaded with a browser.
-
-The full guide is
-https://tabletist.com/standalone-command-line/. Read its trust model
-before you provision anything.
 
 ## What it protects, and what it does not
 
@@ -118,7 +122,10 @@ in `cmd` the same without the `&` and with `%ProgramFiles%`.
 
 To uninstall, remove that folder of Program Files and its entry of the PATH.
 
-## Use
+## Run a published query
+
+For example, check the `ci` profile, list its connections and run
+`books_by_author` on `shop`. The last command returns the result as JSON.
 
 ```sh
 tabletist-cli --profile ci doctor
@@ -144,12 +151,12 @@ the workload; on Linux `root`, the workload's group, `0640`. One that is
 `root:root 0600` is root's alone, and the workload cannot read it. A refusal
 is final. It never falls back to the app, and the app never falls back to it.
 
-## Beside the app
+## Using both programs
 
 `tabletist-cli` and the desktop app `tabletist` are separate files with no
 state in common, so both can be installed. `tabletist --standalone
 --profile ci …` runs the same code as `tabletist-cli --profile ci …`, and
-`tabletist` without `--standalone` asks the running app, as before.
+`tabletist` without `--standalone` asks the running app or its background service.
 
 ## Exit codes
 
