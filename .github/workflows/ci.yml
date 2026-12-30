@@ -27,7 +27,7 @@ env:
 # .github/ci-tests.toml on all three invocations so Cargo can reuse DuckDB.
 jobs:
   quality:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -54,8 +54,6 @@ jobs:
       # Ubuntu's gettext is too old to read Rust. Use Homebrew's for these checks.
       - name: Check translations
         run: |
-          # Blacksmith preinstalls Homebrew under a different user.
-          sudo chown -R "$(id -un)" /home/linuxbrew/.linuxbrew
           export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
           brew install gettext
           export PATH="$(brew --prefix gettext)/bin:$PATH"
@@ -73,7 +71,7 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'blacksmith-2vcpu-ubuntu-2404' || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}
     # Windows also builds the relay without debug assertions. The workspace
     # tests alone have taken 79 minutes on a cold cache.
     timeout-minutes: 180
@@ -195,7 +193,7 @@ jobs:
   standalone:
     name: standalone integration
     # Pinned: the namespace step below is written for 24.04's AppArmor.
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -329,7 +327,7 @@ jobs:
   # configuration, and refuse any machine but a disposable one.
   startup:
     name: startup (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'blacksmith-2vcpu-ubuntu-2404' || matrix.os }}
+    runs-on: ${{ matrix.os }}
     # Compiles DuckDB where no cache has it.
     timeout-minutes: 120
     strategy:
@@ -377,7 +375,7 @@ jobs:
 
   integration-build:
     name: Database and SSH integration
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4

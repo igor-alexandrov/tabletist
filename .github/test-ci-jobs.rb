@@ -3,13 +3,12 @@ require "uri"
 require "yaml"
 
 jobs = YAML.safe_load_file(File.join(__dir__, "workflows/ci.yml")).fetch("jobs")
-linux = "blacksmith-2vcpu-ubuntu-2404"
-%w[quality standalone integration-build].each do |name|
-  abort "#{name} must use the Linux CI runner" unless jobs.dig(name, "runs-on") == linux
+# Keep the existing check names. Only macOS workspace tests use Blacksmith.
+runner = "${{ matrix.os == 'macos-latest' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}"
+abort "Unexpected workspace test runner" unless jobs.dig("test", "runs-on") == runner
+jobs.except("test").each do |name, job|
+  abort "#{name} must stay on GitHub" if job.fetch("runs-on").include?("blacksmith")
 end
-# Preserve the platform names in check results and route only Linux to Blacksmith.
-mixed_runner = "${{ matrix.os == 'ubuntu-latest' && '#{linux}' || matrix.os }}"
-abort "Unexpected workspace test runner" unless jobs.dig("test", "runs-on") == mixed_runner
 
 platforms = jobs.dig("test", "strategy", "matrix", "os")
 abort "Missing platform tests" unless platforms.sort == %w[macos-latest ubuntu-latest windows-latest]
@@ -40,10 +39,6 @@ unless profile&.start_with?("${{") && processes["run"].start_with?("#{driver} te
 end
 
 quality = jobs.dig("quality", "steps").filter_map { |step| step["run"] }.join("\n").lines.map(&:strip)
-ownership = quality.index('sudo chown -R "$(id -un)" /home/linuxbrew/.linuxbrew')
-install = quality.index("brew install gettext")
-abort "Make Homebrew writable before installing gettext" unless ownership && install && ownership < install
-
 ["assets/i18n/update.sh --check", "assets/i18n/update_test.sh"].each do |command|
   abort "Missing #{command}" unless quality.include?(command)
 end
@@ -60,7 +55,7 @@ end
 # Login start is tried with each system's own service manager, and only by
 # the scripts that refuse a machine in use.
 startup = jobs.fetch("startup")
-abort "Unexpected startup test runner" unless startup["runs-on"] == mixed_runner
+abort "startup must run on its matrix OS" unless startup["runs-on"] == '${{ matrix.os }}'
 abort "Missing native startup tests" unless startup.dig("strategy", "matrix", "os").sort == (platforms + ["macos-15-intel"]).sort
 { "Linux" => "startup-linux.sh", "macOS" => "startup-macos.sh", "Windows" => "startup-windows.ps1" }.each do |os, script|
   step = startup.fetch("steps").find { |s| s["run"]&.start_with?("packaging/ci/#{script} ") }
