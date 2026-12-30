@@ -97,18 +97,16 @@ jobs:
   # Homebrew formula, which no job sends anywhere, installs that archive.
   cli-macos:
     name: tabletist-cli archive (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target == 'aarch64-apple-darwin' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            other: x86_64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            other: aarch64-apple-darwin
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        event: ["${{ github.event_name }}"]
+        exclude:
+          - target: x86_64-apple-darwin
+            event: pull_request
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_ANALYTICS: 1
@@ -135,12 +133,13 @@ jobs:
         env:
           TABLETIST_STANDALONE_DISPOSABLE: "1"
         run: bash packaging/cli/smoke-macos.sh "$BASE/v$VERSION/tabletist-cli-v$VERSION-${{ matrix.target }}.tar.gz"
-      # The other processor's archive is the other job's: its sum here is a
-      # stand-in.
+      # The formula needs both checksums, but installs only the native archive.
       - name: Homebrew formula
         run: |
           (cd "$BASE/v$VERSION" && shasum -a 256 tabletist-cli-*.tar.gz) > "$RUNNER_TEMP/checksums.txt"
-          printf '%064d  tabletist-cli-v%s-${{ matrix.other }}.tar.gz\n' 0 "$VERSION" >> "$RUNNER_TEMP/checksums.txt"
+          other=x86_64-apple-darwin
+          if [ "${{ matrix.target }}" = "$other" ]; then other=aarch64-apple-darwin; fi
+          printf '%064d  tabletist-cli-v%s-%s.tar.gz\n' 0 "$VERSION" "$other" >> "$RUNNER_TEMP/checksums.txt"
           brew tap-new --no-git tabletist/test
           tap="$(brew --repository tabletist/test)"
           mkdir -p "$tap/Formula"

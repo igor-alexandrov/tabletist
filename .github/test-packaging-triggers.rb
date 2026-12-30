@@ -8,6 +8,16 @@ paths = events.fetch("pull_request").fetch("paths")
 abort "Packaging paths differ on main and PRs" unless events.dig("push", "paths") == paths
 abort "Keep manual packaging available" unless events.key?("workflow_dispatch")
 
+# Smoke-test each CLI archive on its own processor, except Intel on PRs.
+mac = workflow.dig("jobs", "cli-macos")
+matrix = mac.dig("strategy", "matrix")
+unless matrix["target"].sort == %w[aarch64-apple-darwin x86_64-apple-darwin] &&
+       matrix["event"] == ['${{ github.event_name }}'] &&
+       matrix["exclude"] == [{ "target" => "x86_64-apple-darwin", "event" => "pull_request" }] &&
+       mac["runs-on"] == "${{ matrix.target == 'aarch64-apple-darwin' && 'macos-latest' || 'macos-15-intel' }}"
+  abort "Run native macOS CLI checks on both processors except Intel on pull requests"
+end
+
 def watched?(paths, file)
   paths.any? do |pattern|
     if pattern.end_with?("/**")

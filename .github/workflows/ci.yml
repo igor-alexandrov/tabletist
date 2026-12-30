@@ -71,7 +71,7 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}
     # Windows also builds the relay without debug assertions. The workspace
     # tests alone have taken 79 minutes on a cold cache.
     timeout-minutes: 180
@@ -249,8 +249,8 @@ jobs:
         env:
           TABLETIST_STANDALONE_REQUIRED: "1"
 
-  # Standalone mode as it is installed on macOS, on Apple silicon and on
-  # Intel: the real root under /Library/Application Support, held by root,
+  # Test Apple silicon on every run and Intel on main and manual runs.
+  # Use the real root under /Library/Application Support, held by root,
   # and both programs run as an ordinary user the script makes. The trust
   # checks of the runtime crate run there too, against access control lists
   # and a volume of their own: on Intel, only here. Nothing is skipped.
@@ -262,6 +262,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, macos-15-intel]
+        event: ["${{ github.event_name }}"]
+        exclude:
+          - os: macos-15-intel
+            event: pull_request
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -334,6 +338,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+        event: ["${{ github.event_name }}"]
+        exclude:
+          - os: macos-15-intel
+            event: pull_request
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
