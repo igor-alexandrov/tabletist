@@ -220,7 +220,7 @@ mod tests {
                 "Tabletist".to_owned(),
                 format!("Version {}", version()),
                 env!("CARGO_PKG_DESCRIPTION").to_owned(),
-                "github.com/igor-alexandrov/tabletist".to_owned(),
+                "github.com/tabletist/tabletist".to_owned(),
                 format!("{COPYRIGHT} · MIT License"),
             ] {
                 assert!(harness.has(&label), "{}: {label}", look.name);
@@ -307,10 +307,10 @@ mod tests {
     fn the_repository_opens_in_the_browser() {
         let mut harness = Harness::new();
         open(&mut harness);
-        harness.click("github.com/igor-alexandrov/tabletist");
+        harness.click("github.com/tabletist/tabletist");
         assert_eq!(
             harness.opened.as_deref(),
-            Some("https://github.com/igor-alexandrov/tabletist")
+            Some("https://github.com/tabletist/tabletist")
         );
         assert!(
             matches!(harness.app.dialog, Some(Dialog::About)),
