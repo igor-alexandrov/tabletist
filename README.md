@@ -33,6 +33,7 @@ server of ours in the middle.
 | Windows | [Download the x64 or ARM64 installer](https://tabletist.com/download/#windows). No administrator rights required. |
 | Linux | [Download the AppImage or tarball](https://tabletist.com/download/) for x86_64 or aarch64. Both require glibc 2.39 or newer. |
 | Fedora 43+ | `sudo dnf copr enable aleksandrov/tabletist` then `sudo dnf install tabletist` |
+| macOS or Linux (from source) | `brew install tabletist/tap/tabletist` |
 
 **Try it without a database.** Run `tabletist --demo` from a terminal.
 For the Linux AppImage, [make it executable](https://tabletist.com/download/#try-it-the-appimage)

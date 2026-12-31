@@ -34,7 +34,7 @@ To build the `tabletist` program from source with Homebrew's Rust instead,
 install the formula of the same name, without `--cask`:
 
 ```sh
-brew install igor-alexandrov/tabletist/tabletist
+brew install tabletist/tap/tabletist
 ```
 
 It installs the program, not the app in **Applications**.
@@ -132,7 +132,7 @@ With [Homebrew](https://brew.sh) on Linux, the formula builds Tabletist from
 the release's source:
 
 ```sh
-brew install igor-alexandrov/tabletist/tabletist
+brew install tabletist/tap/tabletist
 ```
 
 It adds nothing to the app launcher. `brew upgrade tabletist` updates it,

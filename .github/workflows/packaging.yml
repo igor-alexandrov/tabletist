@@ -661,7 +661,7 @@ jobs:
           test ! -e /usr/bin/tabletist
 
   # The tap's formula as release.yml renders it, against the latest release:
-  # `brew install igor-alexandrov/tabletist/tabletist` builds that release's
+  # `brew install tabletist/tap/tabletist` builds that release's
   # source archive with Homebrew's Rust. On Linux too, where Homebrew is on
   # the runner but not on the PATH.
   homebrew-formula:

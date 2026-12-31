@@ -559,8 +559,8 @@ jobs:
             ' bash "$package" "$version"
           done
 
-  # The formula in igor-alexandrov/homebrew-tabletist, for
-  # `brew install igor-alexandrov/tabletist/tabletist` (built from the source
+  # The formula in tabletist/homebrew-tap, for
+  # `brew install tabletist/tap/tabletist` (built from the source
   # archive). The app's cask is Homebrew's own, `brew install --cask
   # tabletist` (Casks/t/tabletist.rb in Homebrew/homebrew-cask), which
   # Homebrew bumps itself. Independent of the AUR job: either can fail and be
@@ -593,13 +593,13 @@ jobs:
           version="${TAG#v}"
           # A deploy key of the tap with write access, and nothing else.
           install -d -m 700 ~/.ssh
-          (umask 077 && printf '%s\n' "$HOMEBREW_TAP_SSH_KEY" > ~/.ssh/homebrew-tabletist)
+          (umask 077 && printf '%s\n' "$HOMEBREW_TAP_SSH_KEY" > ~/.ssh/homebrew-tap)
           printf '%s\n' "$GITHUB_HOST_KEY" > ~/.ssh/known_hosts
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/homebrew-tabletist -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/homebrew-tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           curl --fail --location --retry 3 \
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/checksums.txt" \
             --output "$RUNNER_TEMP/checksums.txt"
-          git clone git@github.com:igor-alexandrov/homebrew-tabletist.git "$RUNNER_TEMP/tap"
+          git clone git@github.com:tabletist/homebrew-tap.git "$RUNNER_TEMP/tap"
           formula="$RUNNER_TEMP/tap/Formula/tabletist.rb"
           # A re-run of an older tag leaves a newer formula as it is. Its
           # version is in its source archive's name; it may be missing.
