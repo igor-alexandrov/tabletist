@@ -17,8 +17,8 @@ Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files
 License:        MIT
-URL:            https://igor.works/tabletist/
-Source0:        https://github.com/igor-alexandrov/tabletist/releases/download/v%{version}/tabletist-v%{version}-source.tar.gz
+URL:            https://tabletist.com/
+Source0:        https://github.com/tabletist/tabletist/releases/download/v%{version}/tabletist-v%{version}-source.tar.gz
 
 ExclusiveArch:  x86_64 aarch64
 

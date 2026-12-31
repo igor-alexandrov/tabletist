@@ -1,10 +1,10 @@
 class Tabletist < Formula
   desc "Native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files"
   homepage "https://tabletist.com/"
-  url "https://github.com/igor-alexandrov/tabletist/releases/download/v@VERSION@/tabletist-v@VERSION@-source.tar.gz"
+  url "https://github.com/tabletist/tabletist/releases/download/v@VERSION@/tabletist-v@VERSION@-source.tar.gz"
   sha256 "@SOURCE_SHA256@"
   license "MIT"
-  head "https://github.com/igor-alexandrov/tabletist.git", branch: "main"
+  head "https://github.com/tabletist/tabletist.git", branch: "main"
 
   livecheck do
     url :stable

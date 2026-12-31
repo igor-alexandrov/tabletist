@@ -400,7 +400,7 @@ fn a_formulas_base_url_is_put_in_as_it_is() {
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
-    let github = "https://github.com/igor-alexandrov/tabletist/releases/download";
+    let github = "https://github.com/tabletist/tabletist/releases/download";
     for (given, base) in [
         (None, github),
         (Some("file:///tmp/releases"), "file:///tmp/releases"),
@@ -435,9 +435,8 @@ fn a_winget_zip_holds_the_program_its_manifest_names() {
     assert!(made.success());
     let template = include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.installer.yaml.in")
         .replace("@VERSION@", "1.2.3");
-    let url = format!(
-        "https://github.com/igor-alexandrov/tabletist/releases/download/v1.2.3/{folder}.zip"
-    );
+    let url =
+        format!("https://github.com/tabletist/tabletist/releases/download/v1.2.3/{folder}.zip");
     let named = format!("  - RelativeFilePath: {folder}\\tabletist-cli.exe\n");
     assert_eq!(template.matches(&named).count(), 1);
     let holds = |manifest: &str, url: &str| {
@@ -474,4 +473,29 @@ fn a_winget_zip_holds_the_program_its_manifest_names() {
             .status
             .success()
     );
+}
+
+#[test]
+fn packages_link_to_the_current_project() {
+    for template in [
+        include_str!("../packaging/arch/tabletist/PKGBUILD.in"),
+        include_str!("../packaging/arch/tabletist-bin/PKGBUILD.in"),
+        include_str!("../packaging/homebrew/tabletist-formula.rb.in"),
+        include_str!("../packaging/rpm/tabletist.spec.in"),
+        include_str!("../packaging/windows/tabletist.iss"),
+        include_str!("../packaging/winget/komac.sh"),
+        include_str!("../packaging/winget/Tabletist.Tabletist.installer.yaml.in"),
+        include_str!("../packaging/winget/Tabletist.Tabletist.locale.en-US.yaml.in"),
+        include_str!("../packaging/winget/cli/Tabletist.TabletistCLI.locale.en-US.yaml.in"),
+    ] {
+        assert!(
+            template.contains("https://github.com/tabletist/tabletist"),
+            "{template}"
+        );
+        assert!(
+            !template.contains("github.com/igor-alexandrov/tabletist"),
+            "{template}"
+        );
+        assert!(!template.contains("igor.works/tabletist/"), "{template}");
+    }
 }
