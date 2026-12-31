@@ -106,6 +106,8 @@ impl Provisioned {
     pub fn driver(&self) -> Driver {
         match &self.target {
             Target::Sqlite { .. } => Driver::Sqlite,
+            // The administrator's rules know a DuckDB file as Files do.
+            Target::DuckDb { .. } => Driver::Files,
             Target::Server { engine, .. } => engine.driver(),
         }
     }
@@ -113,6 +115,7 @@ impl Provisioned {
     pub fn dialect(&self) -> Dialect {
         match &self.target {
             Target::Sqlite { .. } => Dialect::Sqlite,
+            Target::DuckDb { .. } => Dialect::DuckDb,
             Target::Server { engine, .. } => engine.dialect(),
         }
     }
@@ -156,6 +159,9 @@ impl ServerEngine {
 pub enum Target {
     /// A root-held SQLite snapshot, by its absolute path.
     Sqlite { path: PathBuf },
+    /// A root-held native DuckDB snapshot, by its absolute path: that one
+    /// file, and never a Files connection.
+    DuckDb { path: PathBuf },
     /// A PostgreSQL or MySQL server.
     Server {
         engine: ServerEngine,
@@ -435,7 +441,14 @@ fn allowed_sids(file: &File) -> Result<Vec<super::sid::Sid>, Invalid> {
     super::sid::allowed(written).map_err(whole)
 }
 
-/// The keys only a server takes, and the one only SQLite takes.
+/// The engine a profile names.
+enum Engine {
+    Sqlite,
+    DuckDb,
+    Server(ServerEngine),
+}
+
+/// The keys only a server takes, and the one only a snapshot takes.
 fn connection(
     key: &str,
     table: ConnectionTable,
@@ -444,15 +457,16 @@ fn connection(
     if !valid_key(key) {
         return Err("its name is not one a connection may have".into());
     }
-    // `None` is SQLite.
-    let server = match table.engine.as_str() {
-        "sqlite" => None,
-        "postgres" => Some(ServerEngine::Postgres),
-        "mysql" => Some(ServerEngine::MySql),
-        "files" | "duckdb" => {
+    let engine = match table.engine.as_str() {
+        "sqlite" => Engine::Sqlite,
+        "duckdb" => Engine::DuckDb,
+        "postgres" => Engine::Server(ServerEngine::Postgres),
+        "mysql" => Engine::Server(ServerEngine::MySql),
+        "files" => {
             return Err(
                 "the Files engine is not supported in standalone profiles: its extensions and \
-                 paths are not the operator's alone"
+                 paths are not the operator's alone. engine = \"duckdb\" serves one native \
+                 DuckDB file"
                     .into(),
             );
         }
@@ -467,7 +481,7 @@ fn connection(
         "clickhouse" => {
             return Err("ClickHouse is not supported in standalone profiles".into());
         }
-        _ => return Err("engine is none of sqlite, postgres and mysql".into()),
+        _ => return Err("engine is none of sqlite, duckdb, postgres and mysql".into()),
     };
     let root = Path::new(root());
     let path_of = |key: &str, written: &str| {
@@ -478,8 +492,12 @@ fn connection(
             )
         })
     };
-    let target = match server {
-        None => {
+    let target = match engine {
+        engine @ (Engine::Sqlite | Engine::DuckDb) => {
+            let label = match engine {
+                Engine::DuckDb => "DuckDB",
+                Engine::Sqlite | Engine::Server(_) => "SQLite",
+            };
             let server_keys = [
                 ("host", table.host.is_some()),
                 ("port", table.port.is_some()),
@@ -491,22 +509,27 @@ fn connection(
             ];
             if let Some((named, _)) = server_keys.iter().find(|(_, given)| *given) {
                 return Err(format!(
-                    "{named} is a server's key; a SQLite connection takes path"
+                    "{named} is a server's key; a {label} connection takes path"
                 ));
             }
             let path = table
                 .path
-                .ok_or("path is missing: the SQLite file, absolute")?;
+                .ok_or_else(|| format!("path is missing: the {label} file, absolute"))?;
             if !super::trust::absolute(&path) {
                 return Err("path is not absolute".into());
             }
-            Target::Sqlite {
-                path: path_of("path", &path)?,
+            let path = path_of("path", &path)?;
+            match engine {
+                Engine::DuckDb if let Some(why) = tabletist_db::snapshot::check_path(&path) => {
+                    return Err(format!("path {why}"));
+                }
+                Engine::DuckDb => Target::DuckDb { path },
+                Engine::Sqlite | Engine::Server(_) => Target::Sqlite { path },
             }
         }
-        Some(engine) => {
+        Engine::Server(engine) => {
             if table.path.is_some() {
-                return Err("path is SQLite's key; a server takes host and database".into());
+                return Err("path is a snapshot's key; a server takes host and database".into());
             }
             let needed = |named: &str, value: Option<String>| {
                 value

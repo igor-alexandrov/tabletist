@@ -247,6 +247,12 @@ fn connection(trust: &Trust, served: &Served) -> Check {
             }
             format!("sqlite, a {HELD} snapshot")
         }
+        Target::DuckDb { path } => {
+            if let Err(why) = super::gateway::duckdb_snapshot(trust, path) {
+                problems.push(why);
+            }
+            format!("duckdb, a {HELD} snapshot")
+        }
         Target::Server {
             engine,
             password_file,

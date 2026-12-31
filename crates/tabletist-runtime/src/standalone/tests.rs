@@ -15,6 +15,7 @@ use super::trust::{Kind, Trust, Untrusted};
 use crate::access::AgentAccess;
 use crate::policy::managed::Managed;
 
+mod duckdb;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -1491,14 +1492,7 @@ fn each_server_engine_is_named_as_itself() {
         super::token::of("bookshop", &p, Some("d"), query),
         super::token::of("bookshop", &m, Some("d"), query),
     );
-    for engine in [
-        "files",
-        "duckdb",
-        "bigquery",
-        "redis",
-        "clickhouse",
-        "sqlserver",
-    ] {
+    for engine in ["files", "bigquery", "redis", "clickhouse", "sqlserver"] {
         let refused = parsed(&text.replacen(
             "engine = \"postgres\"",
             &format!("engine = \"{engine}\""),

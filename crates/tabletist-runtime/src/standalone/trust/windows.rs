@@ -183,6 +183,15 @@ impl Trust {
         })
     }
 
+    /// Whether the file at `logical` is still the one `found` was, and still
+    /// trusted. `found`'s own handles have kept it so.
+    pub fn still(&self, logical: &Path, found: &Found) -> Result<(), Untrusted> {
+        match id(&self.leaf(logical, Role::Held, share::READ)?.is) == found.id {
+            true => Ok(()),
+            false => Err(Untrusted::Replaced(logical.to_path_buf())),
+        }
+    }
+
     /// Whether `name` is absent from the folder `logical` is in, every
     /// folder on the way trusted: a file the walk could not find there.
     pub fn absent_beside(&self, logical: &Path, name: &OsStr) -> Result<bool, Untrusted> {

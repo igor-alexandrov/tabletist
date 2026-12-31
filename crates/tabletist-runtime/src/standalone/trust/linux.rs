@@ -170,6 +170,20 @@ impl Trust {
         })
     }
 
+    /// Whether the file at `logical` is still the one `found` was, and still
+    /// trusted, without opening it to read: a process that closes a file it
+    /// opened lets go of every POSIX lock it holds on it, a database
+    /// driver's too. Closing one opened as a path (`O_PATH`) does not.
+    pub fn still(&self, logical: &Path, found: &Found) -> Result<(), Untrusted> {
+        normal(logical)?;
+        let (folder, leaf) = self.folder_of(logical)?;
+        let now = self.leaf(&folder, &leaf, logical)?;
+        match (now.st_dev, now.st_ino) == found.id {
+            true => Ok(()),
+            false => Err(Untrusted::Replaced(logical.to_path_buf())),
+        }
+    }
+
     /// Whether `name` is absent from the folder `logical` is in, every
     /// folder on the way trusted: a file the walk could not find there.
     pub fn absent_beside(&self, logical: &Path, name: &OsStr) -> Result<bool, Untrusted> {

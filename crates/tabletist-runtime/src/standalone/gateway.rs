@@ -14,7 +14,7 @@ use tabletist_access::{Failure, Gateway, Level, Listed, Offered, Schemas, Sessio
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::{
     Access, CaCertificates, CancelHandle, ColumnEntry, Connection, Error, HostKeys, ObjectInfo,
-    ObjectRef, Secrets, StopFlag, Structure,
+    ObjectRef, Secrets, StopFlag, Structure, snapshot as duckdb,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -101,7 +101,7 @@ impl StandaloneGateway {
             },
         };
         let database = match &served.provisioned.target {
-            Target::Sqlite { .. } => String::new(),
+            Target::Sqlite { .. } | Target::DuckDb { .. } => String::new(),
             Target::Server { database, .. } => database.clone(),
         };
         Ok(StandaloneSession {
@@ -189,9 +189,32 @@ impl Gateway for StandaloneGateway {
 /// not WAL (2).
 const ROLLBACK_JOURNAL: u8 = 1;
 
+/// The database a call has open.
+enum Held {
+    Connection(Box<Connection>),
+    /// A DuckDB snapshot: never a Files connection.
+    DuckDb(duckdb::Snapshot),
+}
+
+impl Held {
+    fn cancel_handle(&self) -> CancelHandle {
+        match self {
+            Self::Connection(connection) => connection.cancel_handle(),
+            Self::DuckDb(snapshot) => snapshot.cancel_handle(),
+        }
+    }
+}
+
+/// How much longer than a call DuckDB's own timeout is: the call's ends
+/// first, and says so.
+const DUCKDB_GRACE: Duration = Duration::from_secs(2);
+
+/// Said of a DuckDB snapshot that is not opened: `doctor` names its file.
+const NOT_SERVED: &str = "its DuckDB snapshot is not one that can be served: `doctor` says why";
+
 /// A connection, with what must be held as long as it.
 struct Opened {
-    connection: Connection,
+    connection: Held,
     #[cfg(windows)]
     pins: Option<super::trust::Pins>,
 }
@@ -216,7 +239,26 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Opened, String> {
             .map_err(|error| opened_not(&error))?;
             same_snapshot(connection.opened_file(), &found, path)?;
             Ok(Opened {
-                connection,
+                connection: Held::Connection(Box::new(connection)),
+                #[cfg(windows)]
+                pins: Some(found.pins),
+            })
+        }
+        Target::DuckDb { path } => {
+            let not_served = |_| NOT_SERVED.to_owned();
+            let found = duckdb_snapshot(trust, path).map_err(not_served)?;
+            let snapshot =
+                duckdb::Snapshot::open(&found.real, served.listed.limits.timeout + DUCKDB_GRACE)
+                    .await
+                    .map_err(|_| "its DuckDB snapshot could not be opened".to_owned())?;
+            // DuckDB opened the file by its name, and replays what it finds
+            // beside it: both are as they were before.
+            trust
+                .still(path, &found)
+                .map_err(|why| not_served(why.to_string()))?;
+            at_rest(trust, path, &duckdb::SIDECARS).map_err(not_served)?;
+            Ok(Opened {
+                connection: Held::DuckDb(snapshot),
                 #[cfg(windows)]
                 pins: Some(found.pins),
             })
@@ -266,7 +308,9 @@ async fn opened(trust: &Trust, served: &Served) -> Result<Opened, String> {
                 }
             };
             Ok(Opened {
-                connection: connected.map_err(|error| opened_not(&error))?,
+                connection: Held::Connection(Box::new(
+                    connected.map_err(|error| opened_not(&error))?,
+                )),
                 #[cfg(windows)]
                 pins: None,
             })
@@ -300,10 +344,31 @@ pub(crate) fn snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found
             path.display()
         ));
     }
+    at_rest(trust, path, &["-wal", "-shm", "-journal"])?;
+    Ok(found)
+}
+
+/// Checks a DuckDB snapshot without opening it as a database: the chain
+/// root's, the file a root-held regular file, DuckDB's own and not
+/// encrypted, and none of the files DuckDB would replay beside it.
+pub(crate) fn duckdb_snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found, String> {
+    let found = trust
+        .find(path, duckdb::HEADER_BYTES)
+        .map_err(|why| why.to_string())?;
+    if let Some(why) = duckdb::check_header(&found.header) {
+        return Err(format!("{} {why}", path.display()));
+    }
+    at_rest(trust, path, &duckdb::SIDECARS)?;
+    Ok(found)
+}
+
+/// Whether no file is beside the snapshot at `path` whose name is its own
+/// and one of `suffixes`: one a program that writes it leaves.
+fn at_rest(trust: &Trust, path: &Path, suffixes: &[&str]) -> Result<(), String> {
     let Some(name) = path.file_name() else {
         return Err(Untrusted::NotNormal(path.display().to_string()).to_string());
     };
-    for suffix in ["-wal", "-shm", "-journal"] {
+    for suffix in suffixes {
         let mut beside = name.to_os_string();
         beside.push(suffix);
         if !trust
@@ -316,7 +381,7 @@ pub(crate) fn snapshot(trust: &Trust, path: &Path) -> Result<super::trust::Found
             ));
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// Whether the file the driver has open, `opened`, is the one the walk
@@ -337,14 +402,14 @@ pub(crate) fn same_snapshot(
 
 /// One call's read-only session.
 pub struct StandaloneSession {
-    connection: Connection,
+    connection: Held,
     database: String,
     stop: CancellationToken,
     /// Never cancelled: a standalone process keeps its snapshot of the
     /// policy until it exits (design §9).
     revoked: CancellationToken,
     cancel: CancelHandle,
-    /// A SQLite snapshot and its folders, held so that nobody renames,
+    /// A snapshot and its folders, held so that nobody renames,
     /// removes or writes them. After the connection: dropped last.
     #[cfg(windows)]
     _pins: Option<super::trust::Pins>,
@@ -372,30 +437,48 @@ impl StandaloneSession {
 
 impl Session for StandaloneSession {
     async fn schemas(&self) -> Result<Schemas, Failure> {
-        let names = self.ended(None, self.connection.list_schemas()).await?;
+        let names = match &self.connection {
+            Held::Connection(open) => self.ended(None, open.list_schemas()).await?,
+            Held::DuckDb(open) => open.list_schemas(),
+        };
         let home = first_schema(&names, &self.database);
         Ok(Schemas { names, home })
     }
 
     async fn schema_context(&self) -> Result<Option<String>, Failure> {
-        self.ended(None, self.connection.schema_context()).await
+        match &self.connection {
+            Held::Connection(open) => self.ended(None, open.schema_context()).await,
+            Held::DuckDb(open) => Ok(open.schema_context()),
+        }
     }
 
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
-        self.ended(None, self.connection.list_objects(schema)).await
+        match &self.connection {
+            Held::Connection(open) => self.ended(None, open.list_objects(schema)).await,
+            Held::DuckDb(open) => Ok(open.list_objects(schema)),
+        }
     }
 
     async fn columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>, Failure> {
-        self.ended(None, self.connection.list_columns(schema)).await
+        match &self.connection {
+            Held::Connection(open) => self.ended(None, open.list_columns(schema)).await,
+            // Described a table at a time, as on a Files connection.
+            Held::DuckDb(_) => Ok(None),
+        }
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure, Failure> {
-        self.ended(None, self.connection.describe(object)).await
+        match &self.connection {
+            Held::Connection(open) => self.ended(None, open.describe(object)).await,
+            Held::DuckDb(open) => Ok(open.describe(object)?),
+        }
     }
 
     async fn hidden(&self, sources: &Sources) -> Result<Hidden, Failure> {
-        self.ended(None, self.connection.agent_hidden(sources))
-            .await
+        match &self.connection {
+            Held::Connection(open) => self.ended(None, open.agent_hidden(sources)).await,
+            Held::DuckDb(open) => Ok(open.agent_hidden(sources)),
+        }
     }
 
     async fn read(
@@ -405,11 +488,16 @@ impl Session for StandaloneSession {
         sources: &Sources,
     ) -> Result<Answer, Failure> {
         let flag = StopFlag::new();
-        self.ended(
-            Some(&flag),
-            self.connection.run_agent_read(read, limits, sources, &flag),
-        )
-        .await
+        match &self.connection {
+            Held::Connection(open) => {
+                let asked = open.run_agent_read(read, limits, sources, &flag);
+                self.ended(Some(&flag), asked).await
+            }
+            Held::DuckDb(open) => {
+                let asked = open.run_agent_read(read, limits, sources, &flag);
+                self.ended(Some(&flag), asked).await
+            }
+        }
     }
 }
 
