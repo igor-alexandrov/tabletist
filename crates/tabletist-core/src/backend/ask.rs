@@ -3,13 +3,14 @@
 //! request goes to the provider off the session, which runs its next
 //! command meanwhile.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tabletist_access::{Entry, Log};
-use tabletist_db::agent::Sources;
+use tabletist_db::agent::{Catalog, Hidden, Sources};
 use tabletist_db::{Connection, Dialect, Error, ObjectKind, ObjectRef, Structure};
 use tokio::sync::oneshot;
 
@@ -539,6 +540,22 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
         .driver()
         .sql_dialect()
         .ok_or(Error::Unsupported("this connection has no SQL"))?;
+    // A Files connection that hides a table by name or masks a column tells
+    // programs the rest of its schema, and a provider nothing: its entries
+    // are checked as if they named nothing there.
+    match dialect {
+        Dialect::DuckDb if job.sources.guards_anything() => {
+            Hidden::of(dialect, &Catalog::default(), &job.sources)
+                .check_settings()
+                .map_err(Error::Agent)?;
+        }
+        Dialect::DuckDb
+        | Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::ClickHouse => {}
+    }
     let hidden = connection.agent_hidden(&job.sources).await?;
     hidden.check_settings().map_err(Error::Agent)?;
     let mut tables = Vec::new();
@@ -553,7 +570,11 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
             false => {
                 described += 1;
                 let structure = connection.describe(object).await?;
-                hidden.told(&structure).into_owned()
+                let told = match hidden.told(&structure) {
+                    Cow::Owned(told) => Some(told),
+                    Cow::Borrowed(_) => None,
+                };
+                told.unwrap_or(structure)
             }
         };
         tables.push(Table {
@@ -1005,6 +1026,126 @@ mod tests {
         assert_eq!(rows[0].code, None);
         assert_eq!(rows[0].sql, None);
         assert!(!format!("{:?}", rows[0]).contains("custmers"), "{rows:?}");
+    }
+
+    /// A session on a folder with one DuckDB file, `crm`, whose types and
+    /// defaults hold values, and a backend with a key.
+    fn connected_to_files() -> (tempfile::TempDir, Backend, SessionId) {
+        let folder = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_duckdb(
+            &folder.path().join("crm.duckdb"),
+            "CREATE TABLE people (id INTEGER, email VARCHAR);
+             CREATE TABLE tickets (
+                 state ENUM('canary-open') DEFAULT 'canary-open',
+                 owner VARCHAR DEFAULT 'canary-owner');",
+        )
+        .unwrap();
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let session = SessionId(1);
+        let files = tabletist_db::files::Source::Folder(folder.path().to_owned());
+        backend.send(Command::Connect {
+            session,
+            request: RequestId(1),
+            spec: ConnectSpec::files(files),
+            secrets: Secrets::default(),
+            password_command: None,
+            host_keys: HostKeys::default(),
+            access: Access::ReadOnly,
+            attach: Vec::new(),
+        });
+        assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
+        keep_key(&mut backend);
+        (folder, backend, session)
+    }
+
+    /// An Ask about the tickets of [`connected_to_files`], under `sources`.
+    fn files_job(base: &str, sources: Sources) -> AskJob {
+        let crm = |name: &str| ObjectRef::new("crm", name);
+        AskJob {
+            engine: "DuckDB".into(),
+            listed: ["people", "tickets"].map(crm).to_vec(),
+            tables: vec![(crm("tickets"), ObjectKind::Table)],
+            sources,
+            ..job(base, &[])
+        }
+    }
+
+    /// On a Files connection a table that is hidden by its name, or a
+    /// masked column, stops the Ask and its preview, whoever set it and
+    /// though the entry is right: programs are told the rest, the provider
+    /// nothing.
+    #[test]
+    fn a_files_connection_that_hides_or_masks_sends_the_provider_nothing() {
+        use tabletist_db::agent::Source;
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected_to_files();
+        let hides = Source {
+            tables: Tables::AllExcept(vec!["crm.people".parse().unwrap()]),
+            masked: Vec::new(),
+        };
+        let masks = Source {
+            tables: Tables::All,
+            masked: vec!["crm.people.email".parse().unwrap()],
+        };
+        let both = Source {
+            tables: Tables::Only(vec!["crm.tickets".parse().unwrap()]),
+            ..masks.clone()
+        };
+        let mut request = 1;
+        for source in [hides, masks, both] {
+            let person = Sources::person(source.tables.clone(), source.masked.clone());
+            let administrator = Sources {
+                administrator: vec![source],
+                ..Sources::default()
+            };
+            for sources in [person, administrator] {
+                request += 1;
+                let said = format!("{sources:?}");
+                backend.send(ask(session, request, files_job(&base, sources.clone())));
+                let (_, result) = answer(&mut backend);
+                assert!(
+                    matches!(result, Err(AskFailure::Refused(_))),
+                    "{said}: {result:?}"
+                );
+                request += 1;
+                backend.send(Command::Preview {
+                    session,
+                    request: RequestId(request),
+                    ask: Box::new(files_job(&base, sources)),
+                });
+                match backend.wait(WAIT) {
+                    Some(Event::Previewed { result, .. }) => assert!(
+                        matches!(result, Err(AskFailure::Refused(_))),
+                        "{said}: {result:?}"
+                    ),
+                    other => panic!("{said}: {other:?}"),
+                }
+            }
+        }
+        assert_unreached(&listener);
+    }
+
+    /// A list of the tables to show alone goes on as it did, without the
+    /// values a type or a default says.
+    #[test]
+    fn a_files_connection_that_shows_some_tables_sends_names_and_types_alone() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (_folder, mut backend, session) = connected_to_files();
+        let only = Tables::Only(vec!["crm.tickets".parse().unwrap()]);
+        let job = files_job(&base(&url), Sources::person(only, Vec::new()));
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        assert_eq!(
+            result.unwrap().sent.tables,
+            [ObjectRef::new("crm", "tickets")]
+        );
+        let sent = server.join().unwrap();
+        let body = sent.last().unwrap();
+        assert!(body.contains("state ENUM"), "{body}");
+        assert!(
+            !body.contains("canary") && !body.contains("people"),
+            "{body}"
+        );
     }
 
     #[test]
