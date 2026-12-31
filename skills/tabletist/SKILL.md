@@ -411,6 +411,14 @@ serves no Redis and needs no service. A connection the profile serves as publish
 answers `queries` and `run` alone: `query`, `tables` and `describe` there
 are refused with `operations_only`. Ask `connections` which is which.
 
+A profile's DuckDB snapshot runs less SQL than a Files connection of the
+app: one `SELECT` over its own tables, with `JOIN … ON`, `WHERE`,
+`GROUP BY`, `ORDER BY`, `LIMIT`, common functions and `?`. It has no
+subquery, `WITH`, `UNION`, window or table function, and no view of the
+file is listed. Where one is refused, write it in that form or as two
+queries. While the profile hides or masks anything there, no SQL runs at
+all: say so, and do not try another form.
+
 - Never switch to `tabletist-cli` or `--standalone` to get around a
   refusal, a missing grant, Tabletist not running, or programmatic access
   being off. Say what happened and stop. The person or the administrator

@@ -82,7 +82,9 @@ without regard to case, and through an SSH tunnel it is the database's
 host. `path` is a SQLite file's. On a Files connection it matches any
 path the connection reads: its folder, or a file the pattern names
 directly in it, such as `/srv/exports/*.csv`; for a list of files, any
-one of them, or the folder it is in. In `path`, `~` is your home folder.
+one of them, or the folder it is in. A
+[DuckDB snapshot](/standalone-command-line/#duckdb-snapshots) of a
+standalone profile is matched as a Files connection of its one file. In `path`, `~` is your home folder.
 A connection's path is compared after its `.` and `..` are taken out,
 so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
 followed. `driver` is `postgres`, `mysql`, `sqlite`, `bigquery`, `files`,

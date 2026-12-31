@@ -14,8 +14,8 @@ makes that log optional (see [The audit log](#the-audit-log)).
   [Install](#install)). The commands, answers and refusals are the same.
   Where the files are, and how an administrator holds them, is each
   system's own.
-- **PostgreSQL, MySQL, MariaDB and SQLite snapshots.** Files (DuckDB),
-  BigQuery, Redis and SSH tunnels are refused, and so are `keys`,
+- **PostgreSQL, MySQL, MariaDB, and SQLite and DuckDB snapshots.** The
+  app's Files connections, BigQuery, Redis and SSH tunnels are refused, and so are `keys`,
   `inspect` and `ttl`, which read [Redis keys](/command-line/#redis-keys)
   through the app.
 - **Reads only.** `connections`, `capabilities`, `schemas`, `tables`,
@@ -239,7 +239,7 @@ sudo -u ci tabletist-cli --profile ci doctor
 ```
 
 Every folder from `/` to a profile, a CA file, a password file or a
-SQLite snapshot must be root's, with no symbolic link on the way, and
+snapshot must be root's, with no symbolic link on the way, and
 writable by nobody else. The files must be root's and not writable by
 group or others.
 
@@ -559,7 +559,7 @@ days = 30
 required = true
 
 [connections.bookshop]
-engine = "postgres"            # sqlite | postgres | mysql
+engine = "postgres"            # sqlite | duckdb | postgres | mysql
 access = "read"                # off | published | read
 host = "db.internal.example"
 port = 5432
@@ -655,6 +655,8 @@ query does too: a profile is approved whole or not at all.
   it over the old one. On Windows the rename fails while a command has the
   old one open: [try again](#provision-on-windows) once it has ended. A
   snapshot another program has open for writing is refused.
+- **A DuckDB connection** (`engine = "duckdb"`) takes `path` too: see
+  [DuckDB snapshots](#duckdb-snapshots).
 - **Queries** are published queries, as in
   [Saved queries](/saved-queries/): a name, a title, the SQL,
   typed parameters, the slots that place them, and the columns the answer
@@ -675,6 +677,75 @@ query does too: a profile is approved whole or not at all.
   shape it describes (the column names and types `describe` shows), and
   only for a `read` connection. A stale one is not sent, and neither is
   one about a hidden table or a table with a masked column. Nothing is imported from the app's `descriptions.json`.
+
+## DuckDB snapshots
+
+A profile can serve one native DuckDB file, read-only, the way it serves
+a SQLite snapshot:
+
+```toml
+[connections.sales]
+engine = "duckdb"
+access = "read"
+path = "/srv/tabletist/snapshots/sales.duckdb"
+
+[[connections.sales.queries]]
+name = "books_by_author"
+revision = 1
+title = "Books by an author"
+sql = "SELECT title FROM books WHERE author_id = ? ORDER BY title"
+parameters = [{ name = "author", type = "integer" }]
+slots = [0]
+columns = [{ name = "title", kind = "VARCHAR" }]
+```
+
+**The file.** Its name ends in `.duckdb`, and it holds a DuckDB database
+that is not encrypted. It is held as a SQLite snapshot is: an
+administrator's, in folders only administrators can change. No `.wal`,
+`.wal.checkpoint` or `.wal.recovery` file may be beside it, before it is
+opened or after: DuckDB would replay them. Run `CHECKPOINT` and close the
+database before you copy it, then rename the copy into place. `path` may
+not hold `?`, `*`, `[` or `]`.
+
+**What is served.** The file's own tables, in each of its schemas. Views,
+macros and tables with a generated column hold SQL of their own and are
+left out, and `describe` gives a column's type and never the SQL of its
+default. This is not a [Files connection](/connections/#files): no folder,
+CSV, Parquet or Excel file, attached database or extension.
+
+**What SQL runs.** Tabletist reads the statement, looks up its tables and
+columns in the snapshot, and writes the SQL that DuckDB runs itself. What
+is not in this list is refused:
+
+- one `SELECT`, or a plain `EXPLAIN` of one, with `DISTINCT`, `WHERE`,
+  `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT` and `OFFSET`
+- `JOIN` and `LEFT JOIN` with `ON`, of up to eight tables
+- arithmetic, comparisons, `AND`, `OR`, `NOT`, `||`, `LIKE`, `ILIKE`,
+  `IN` with a list, `BETWEEN`, `IS NULL`, `CASE`, `EXTRACT`, and `CAST`,
+  `TRY_CAST` or `::` to a plain type
+- `count`, `sum`, `avg`, `min`, `max`, `median`, `stddev_samp`
+- `abs`, `round`, `floor`, `ceil`, `lower`, `upper`, `length`, `trim`,
+  `ltrim`, `rtrim`, `left`, `right`, `substring`, `starts_with`,
+  `contains`, `date_trunc`, `year`, `month`, `day`, `coalesce`,
+  `nullif`, `greatest`, `least`
+- `?` for each value
+
+There are no subqueries, `WITH`, `UNION`, window functions or table
+functions. A published query with other SQL makes the profile invalid.
+
+**Hidden tables and masked columns.** As on a Files connection, no SQL
+runs while the profile or the administrator's policy hides or masks
+anything there, published queries included: `query` is refused with
+`connection_unavailable` and `run` with `operations_paused`. `tables`, `describe` and
+`search` still work, without what is hidden. To serve part of a database,
+make the snapshot of that part.
+
+**Limits.** DuckDB may use 512 MB of memory and two threads, and writes
+nothing to disk: a query that needs more fails. A long answer is cut at
+about 8 MB of values, and says it was cut.
+
+An [administrator's policy](/administrator-policy/) matches a DuckDB
+snapshot as `driver = "files"`, with its `path`.
 
 ## Run it
 
@@ -843,7 +914,7 @@ be secret, is said without them.
 | `operations_only` | 5 | The connection serves its published queries alone |
 | `table_hidden` | 5 | The profile or the policy hides that table |
 | `query_changed` | 5 | The published query changed since its token was read |
-| `connection_unavailable` | 9 | The database cannot be reached, its CA or password file is not as it must be or cannot be read, or a SQLite snapshot cannot be read, is in WAL mode or has a journal beside it. The message names the connection and the kind of problem |
+| `connection_unavailable` | 9 | The database cannot be reached, its CA or password file is not as it must be or cannot be read, or a snapshot cannot be read, is not a database of its engine or has a journal beside it. Also SQL on a DuckDB snapshot while a rule hides or masks anything there. The message names the connection and the kind of problem |
 
 `tabletist-cli --profile ci doctor` names the check that failed and what
 to do about it.
