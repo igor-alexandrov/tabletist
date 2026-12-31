@@ -277,6 +277,29 @@ impl Connection {
         })
     }
 
+    /// Wait for the PostgreSQL driver task to end without sending traffic.
+    /// Other drivers report connection loss through commands alone, so
+    /// this stays pending for them.
+    pub fn disconnected(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let ended = match &self.inner {
+            Inner::Postgres(conn) => Some(conn.ended.clone()),
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::ClickHouse(_)
+            | Inner::Files(_) => None,
+        };
+        async move {
+            match ended {
+                Some(mut ended) => {
+                    let _ = ended.changed().await;
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
     /// The access the session was opened with.
     pub fn access(&self) -> Access {
         self.access

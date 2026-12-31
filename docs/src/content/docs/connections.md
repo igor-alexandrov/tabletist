@@ -171,6 +171,19 @@ the host name. A DBeaver connection that checks the certificate alone, or
 names a CA certificate and only requires TLS, is imported as
 `verify-full`, and the review says so.
 
+## When a PostgreSQL connection drops
+
+If the server closes the connection while you are idle, Tabletist shows
+**Reconnect** as soon as the driver reports the closure. There is no
+need to refresh the tree. Tabletist sends no periodic queries to check
+the connection. A silent network failure may only become apparent when
+you next use the connection or the operating system reports an error.
+
+Choose **Reconnect** to open a new session in the same tab. Pending grid
+changes, text in the cell you were editing and SQL drafts stay in the
+window. Reconnecting does not save them or rerun SQL. If a connection
+dropped during a save, check what committed before trying again.
+
 ## Another database of the server
 
 The chip of the connection you are in (the start screen's **Switch

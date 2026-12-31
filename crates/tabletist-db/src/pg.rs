@@ -61,6 +61,8 @@ pub(crate) fn with_local_settings(start: &str) -> String {
 
 pub(crate) struct Conn {
     pub(crate) client: tokio::sync::Mutex<tokio_postgres::Client>,
+    /// The driver task owns the sole sender and never sends a value.
+    pub(crate) ended: tokio::sync::watch::Receiver<()>,
     cancel: Cancel,
     pub(crate) tls: MakeRustlsConnect,
     config: tokio_postgres::Config,
@@ -678,9 +680,13 @@ impl Conn {
                 .await
                 .map_err(|_| Error::Timeout)?
                 .map_err(connect_error)?;
+        // Closing the channel wakes an idle session even if the socket
+        // closed before the session started waiting. No query is needed.
+        let (lifetime, ended) = tokio::sync::watch::channel(());
         tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                log::info!("PostgreSQL connection ended: {error}");
+            let _lifetime = lifetime;
+            if connection.await.is_err() {
+                log::info!("PostgreSQL connection ended unexpectedly");
             }
         });
         // The server's version with the settings: one round trip for both.
@@ -694,6 +700,7 @@ impl Conn {
         };
         Ok(Self {
             client: tokio::sync::Mutex::new(client),
+            ended,
             cancel,
             tls,
             config,

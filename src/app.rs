@@ -18313,6 +18313,32 @@ masked = ["orders.email"]
     }
 
     #[test]
+    fn reconnect_never_replays_a_write_whose_outcome_is_unknown() {
+        let mut harness = Harness::new();
+        let (tab, id) = writable_sql(&mut harness);
+        let text = "INSERT INTO books (title) VALUES ('Bookshop')";
+        type_sql(&mut harness, tab, id, text, 0);
+        let before = harness.app.backend.sent.len();
+        run(&mut harness, tab, id, true);
+        assert!(sql(&harness, tab, id).is_writing());
+
+        let session = harness.app.workspace(tab).unwrap().session;
+        let error = Error::ConnectionLost("lost before the commit reply".into());
+        harness.answer_sql(Err(error.clone()), None);
+        harness
+            .app
+            .apply(Action::Backend(Event::Disconnected { session, error }));
+        assert!(sql(&harness, tab, id).lost_writing());
+        harness.app.apply(Action::Reconnect(tab));
+        assert_ne!(answer_connect(&mut harness), session);
+
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, text);
+        assert!(!editor.is_running());
+        assert_eq!(runs_since(&harness, before), 1);
+    }
+
+    #[test]
     fn a_run_that_lost_the_session_keeps_the_text_and_no_older_result() {
         let mut harness = Harness::new();
         let (tab, id) = new_sql(&mut harness);
