@@ -121,7 +121,7 @@ async fn execute(client: &tokio_postgres::Client, statement: &str) -> Result<()>
 async fn begin(client: &tokio_postgres::Client) -> Result<()> {
     execute(
         client,
-        "ROLLBACK; START TRANSACTION READ WRITE; SET LOCAL client_encoding = 'UTF8'",
+        &super::with_local_settings("ROLLBACK; START TRANSACTION READ WRITE"),
     )
     .await
 }
@@ -717,6 +717,68 @@ mod tests {
         }
     }
 
+    // Simulate a pool handing us a different backend after connect. Its
+    // defaults are lossy even though the startup SETs succeeded.
+    async fn reassigned(conn: &Conn) {
+        conn.client
+            .lock()
+            .await
+            .batch_execute(
+                "RESET extra_float_digits; RESET DateStyle; SET standard_conforming_strings = off; SET client_encoding = 'LATIN1'",
+            )
+            .await
+            .unwrap();
+        assert_eq!(setting(conn, "extra_float_digits").await, "0");
+        assert!(setting(conn, "DateStyle").await.starts_with("German"));
+    }
+
+    #[tokio::test]
+    async fn scripts_and_exports_print_exactly_after_reassignment() {
+        let Some(url) = test_url() else { return };
+        let conn = session_with(&url, Access::Writable, LOSSY).await;
+        let query = "SELECT '1.0000000000000002'::float8,
+            current_setting('DateStyle') LIKE 'ISO%',
+            current_setting('standard_conforming_strings') = 'on',
+            current_setting('client_encoding') = 'UTF8',
+            current_setting('extra_float_digits')::int";
+        let expected = vec![
+            Value::Float(1.0_f64.next_up()),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Int(3),
+        ];
+        reassigned(&conn).await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        conn.stream_statement(query, 10, &tx, &StopFlag::new())
+            .await
+            .unwrap();
+        assert!(matches!(rx.try_recv(), Ok(crate::Streamed::Columns(_))));
+        let crate::Streamed::Rows(rows) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(rows[0], expected);
+        assert_eq!(setting(&conn, "extra_float_digits").await, "0");
+        for mode in [
+            crate::ScriptMode::ReadOnly,
+            crate::ScriptMode::Write,
+            crate::ScriptMode::WriteRolledBack,
+        ] {
+            reassigned(&conn).await;
+            let run = conn
+                .script(&[query.into()], 1, mode, &StopFlag::new())
+                .await
+                .unwrap();
+            let crate::StatementOutcome::Rows { rows, .. } = &run.results[0].outcome else {
+                panic!("{run:?}")
+            };
+            assert_eq!(rows[0], expected, "{mode:?}");
+            if mode == crate::ScriptMode::ReadOnly {
+                assert_eq!(setting(&conn, "extra_float_digits").await, "0");
+            }
+        }
+    }
+
     /// Two rows whose keys a lossy session prints alike: neighbouring
     /// floats, and two times of which one, printed with its zone's
     /// abbreviation, reads back as the other. The second row's key, as the
@@ -741,6 +803,7 @@ mod tests {
                 .await
                 .unwrap();
             let conn = session_with(&url, Access::Writable, LOSSY).await;
+            reassigned(&conn).await;
             let object = ObjectRef::new("public", table);
             for (index, key, new) in [(0, "k", "by its number"), (1, "at", "by its time")] {
                 let page = conn
@@ -749,6 +812,7 @@ mod tests {
                     .unwrap();
                 // In key order: the second row is the greater float's.
                 let second = &page.rows[1];
+                assert_eq!(second[0], Value::Float(0.30000000000000004));
                 let changes = ChangeSet {
                     object: object.clone(),
                     inserts: Vec::new(),
@@ -764,10 +828,11 @@ mod tests {
                     deletes: Vec::new(),
                 };
                 let outcome = conn.write(&changes, &StopFlag::new()).await;
-                assert!(
-                    matches!(outcome, Ok(WriteOutcome::Written { .. })),
-                    "{key}: {outcome:?}"
-                );
+                let Ok(WriteOutcome::Written { rows, .. }) = outcome else {
+                    panic!("{key}: {outcome:?}");
+                };
+                assert_eq!(rows[0][..2], second[..2]);
+                assert_eq!(setting(&conn, "extra_float_digits").await, "0");
                 // Read by another session, through the protocol that
                 // carries values as they are.
                 let bodies: Vec<String> = admin

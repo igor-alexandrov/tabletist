@@ -43,6 +43,22 @@ mod write;
 /// either goes with its rollback.
 const PRINTS_EXACTLY: &str = "SET extra_float_digits = 3; SET DateStyle = 'ISO'";
 
+/// A transaction pool can assign a backend that never saw session_setup.
+/// Set these before parsing any user SQL and before the guard savepoint so
+/// rolling back to it keeps them. BEGIN decides the transaction's access.
+const LOCAL_SETTINGS: [&str; 4] = [
+    "SET LOCAL client_encoding = 'UTF8'",
+    "SET LOCAL standard_conforming_strings = on",
+    "SET LOCAL extra_float_digits = 3",
+    "SET LOCAL DateStyle = 'ISO'",
+];
+
+/// Send the settings with the existing opening message, without another
+/// round trip. Only fixed SQL precedes them.
+pub(crate) fn with_local_settings(start: &str) -> String {
+    format!("{start}; {}", LOCAL_SETTINGS.join("; "))
+}
+
 pub(crate) struct Conn {
     pub(crate) client: tokio::sync::Mutex<tokio_postgres::Client>,
     cancel: Cancel,
@@ -548,10 +564,8 @@ impl Conn {
         use futures_util::StreamExt;
 
         let client = self.client.lock().await;
-        let (begun, prepared) = tokio::join!(
-            client.batch_execute("BEGIN READ ONLY"),
-            client.prepare(text),
-        );
+        let begin = with_local_settings("BEGIN READ ONLY");
+        let (begun, prepared) = tokio::join!(client.batch_execute(&begin), client.prepare(text));
         let statement = match begun.and(prepared) {
             Ok(statement) => statement,
             Err(error) => {
@@ -1322,8 +1336,9 @@ async fn read_alongside<T>(
     alongside: impl Future<Output = T>,
 ) -> (T, Result<Answered>) {
     let run = format!("{READ_GUARD};\n{text}");
+    let begin = with_local_settings("BEGIN READ ONLY");
     let (begun, alongside, prepared, ran, rolled_back) = tokio::join!(
-        client.batch_execute("BEGIN READ ONLY"),
+        client.batch_execute(&begin),
         alongside,
         client.prepare(text),
         client.simple_query(&run),

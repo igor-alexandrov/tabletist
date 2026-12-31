@@ -69,7 +69,8 @@ pub(super) async fn run(
 /// landed on these queries; an `Err` that is not a lost session means the
 /// transaction could not start.
 async fn open(client: &tokio_postgres::Client) -> Result<Tx> {
-    for step in ["BEGIN", "SAVEPOINT tabletist_guard"] {
+    let begin = crate::pg::with_local_settings("BEGIN");
+    for step in [begin.as_str(), "SAVEPOINT tabletist_guard"] {
         match client.batch_execute(step).await.map_err(query_error) {
             Ok(()) => {}
             Err(Error::Cancelled) => return Ok(Tx::Aborted),

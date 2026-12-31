@@ -454,10 +454,10 @@ fn opening(sent: Option<Sent<'_>>) -> String {
 /// and for an agent's run its timeout and the views' question (a script's
 /// run takes the snapshot with `SELECT 1`), and last the guard's savepoint.
 fn opening_steps(sent: Option<Sent<'_>>) -> Vec<String> {
-    let mut steps = vec![
-        "BEGIN READ ONLY".to_owned(),
-        "SET LOCAL cursor_tuple_fraction = 1".to_owned(),
-    ];
+    let mut steps = vec!["BEGIN READ ONLY".to_owned()];
+    // One entry per command, so open can identify a failed views query.
+    steps.extend(super::LOCAL_SETTINGS.map(str::to_owned));
+    steps.push("SET LOCAL cursor_tuple_fraction = 1".to_owned());
     match sent {
         Some(sent) => steps.extend([
             format!("SET LOCAL statement_timeout = {}", sent.timeout_ms()),
@@ -1598,6 +1598,10 @@ mod tests {
         assert_eq!(setting(&conn, "statement_timeout").await, "0");
         {
             let client = conn.client.lock().await;
+            client
+                .batch_execute("SET extra_float_digits = 0")
+                .await
+                .unwrap();
             let sent = Sent {
                 params: &[],
                 timeout: Duration::from_millis(250),
@@ -1608,6 +1612,7 @@ mod tests {
             assert!(matches!(opened, Ok(Opened::Open(_))), "{opened:?}");
         }
         assert_eq!(setting(&conn, "statement_timeout").await, "250ms");
+        assert_eq!(setting(&conn, "extra_float_digits").await, "3");
         // A lock is waited for as long as the statement may run, no less.
         assert_eq!(setting(&conn, "lock_timeout").await, "0");
         {
@@ -1615,6 +1620,7 @@ mod tests {
             close(&client, Tx::Open).await.unwrap();
         }
         assert_eq!(setting(&conn, "statement_timeout").await, "0");
+        assert_eq!(setting(&conn, "extra_float_digits").await, "0");
     }
 
     #[tokio::test]

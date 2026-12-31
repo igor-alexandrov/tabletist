@@ -980,7 +980,7 @@ async fn in_read<T>(
     reads: impl AsyncFnOnce(&mut Session<'_>) -> Result<T, Refused>,
 ) -> Result<T, Refused> {
     let mut begun = Ok(());
-    for text in session.begin_read() {
+    for text in &session.begin_read() {
         begun = session.batch(text).await;
         if begun.is_err() {
             break;
@@ -2172,7 +2172,7 @@ impl<'a> Reads<'a> {
         }
         let begin = match engine {
             Engine::Postgres => vec![
-                "BEGIN ISOLATION LEVEL READ COMMITTED".to_owned(),
+                crate::pg::with_local_settings("BEGIN ISOLATION LEVEL READ COMMITTED"),
                 SAFE_SEARCH_PATH.to_owned(),
                 "SET LOCAL lock_timeout = '5s'".to_owned(),
                 "SET LOCAL statement_timeout = '30s'".to_owned(),
