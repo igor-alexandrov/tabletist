@@ -3,10 +3,11 @@
 //! SSH tunnel and the safety box are the other servers'.
 
 use crate::i18n::{Msgid, msgid};
-use egui::{Response, Ui};
+use egui::{Response, Ui, vec2};
 
 use crate::i18n::gettext;
 use crate::model::{Action, ConnectionForm};
+use crate::style::Icon;
 use crate::typography::{Text, TextRole};
 use crate::ui::menu;
 use crate::ui::widgets;
@@ -315,15 +316,18 @@ pub(super) fn browsing(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let line = ui.horizontal(|ui| {
+            // The bundled classic fonts have no ▾ and ▸: the chevrons the
+            // keys' tree uses, 6 before the title.
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (at, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+            let icon = if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            icon.image(palette.dim, 10.0).paint_at(ui, at);
             ui.spacing_mut().item_spacing.x = 12.0;
-            let mark = if open { "▾" } else { "▸" };
-            widgets::label(
-                ui,
-                TextRole::UiBodyStrong,
-                &format!("{mark} {title}"),
-                palette.text,
-                look,
-            );
+            widgets::label(ui, TextRole::UiBodyStrong, &title, palette.text, look);
             if !open {
                 let width = ui.available_width();
                 let shown = crate::ui::grid::ellipsize(&summary, width, false, |text| {

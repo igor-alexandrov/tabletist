@@ -14,6 +14,7 @@ use crate::backend::{Command, Event, RedisAnswer, RedisAsk};
 use crate::keyspace::{RedisAction, ScanEnd, ScanState, ScanStep};
 use crate::model::{Action, ConnTabId, Dialog, TestState};
 use crate::testing::{Harness, labels, node};
+use crate::theme::Look;
 
 /// The Redis asks sent so far, oldest first.
 fn asks(harness: &Harness) -> Vec<&RedisAsk> {
@@ -683,6 +684,30 @@ fn choosing_redis_shows_its_groups() {
     assert!(harness.has("Key separator"));
     assert!(harness.has("1,000"));
     assert!(harness.has("Key limit"));
+}
+
+/// The bundled classic fonts have no `▾` and `▸`: Browsing's arrow is an
+/// icon, closed and open.
+#[test]
+fn browsing_paints_no_character_its_fonts_lack() {
+    for look in [
+        Look::macos(),
+        Look::standard(),
+        Look::macos().with_keys(crate::keymap::Layout::Windows),
+    ] {
+        // Tall enough for the whole form: what is scrolled out is not
+        // painted.
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 1800.0));
+        harness.set_look(look);
+        redis_dialog(&mut harness);
+        harness.settle();
+        let title = |(text, _): &(String, egui::Color32)| text.ends_with("Browsing");
+        assert!(harness.painted.iter().any(title), "{:?}", harness.painted);
+        assert_eq!(harness.missing_glyphs, [], "closed");
+        harness.click("Browsing");
+        assert!(harness.has("Key separator"));
+        assert_eq!(harness.missing_glyphs, [], "open");
+    }
 }
 
 #[test]
