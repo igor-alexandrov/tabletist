@@ -30,6 +30,8 @@ connected. Both options use the same [SQL editor](/sql-editor/) and
    **Test**, then **Save & Connect**. Use **Save** to open it later
    from the picker.
 
+<a class="shot" href="/assets/images/macos-neon-direct.webp"><img src="/assets/images/macos-neon-direct.webp" alt="Bookshop Cloud with a direct Neon endpoint, verified TLS and required channel binding" width="2560" height="2320" loading="lazy"></a>
+
 These examples use fictional endpoints and omit the password.
 
 **Direct (recommended)**
@@ -70,6 +72,8 @@ floating-point output and ISO date formatting at the start of each
 transaction it opens. Other session settings you change with SQL may
 still be lost between runs. To switch modes, change **Connection pooling**
 in the Console and copy the new URL.
+
+<a class="shot" href="/assets/images/macos-neon-pooled.webp"><img src="/assets/images/macos-neon-pooled.webp" alt="The Neon pooled endpoint warning and the expanded Advanced section with port, CA certificate and SSH settings" width="2560" height="2560" loading="lazy"></a>
 
 The picker labels recognized hosts **Neon**. Editing a saved connection
 opens **PostgreSQL** with its saved settings, including any earlier TLS
