@@ -250,7 +250,7 @@ fn held(connection: &duckdb::Connection) -> Result<Held> {
             // hidden table or anything else its author wrote.
             held.tables[at].columns.push(ColumnInfo {
                 name: name.clone(),
-                type_name: type_shown(&text(3)?),
+                type_name: super::type_shown(&text(3)?),
                 nullable: row.get(4).map_err(map_error)?,
                 ..ColumnInfo::default()
             });
@@ -282,16 +282,6 @@ fn held(connection: &duckdb::Connection) -> Result<Held> {
         !generating.contains(&(at - 1))
     });
     Ok(held)
-}
-
-/// A column's type without the values an `ENUM` lists: they are data, and
-/// the column may be masked.
-fn type_shown(name: &str) -> String {
-    match name.find("ENUM(") {
-        None => name.to_owned(),
-        Some(0) => "ENUM".to_owned(),
-        Some(_) => name.split('(').next().unwrap_or_default().to_owned(),
-    }
 }
 
 /// DuckDB's error as its kind. Its words quote values, name the file and

@@ -627,3 +627,54 @@ async fn a_file_another_program_has_open_is_not_written() {
         WriteOutcome::Written { .. }
     ));
 }
+
+/// What a program may be told of a `.duckdb` file while something is hidden
+/// or masked: no view, no default and no value a type lists.
+#[tokio::test]
+async fn a_guarded_file_tells_names_and_types_alone() {
+    use tabletist_db::agent::{Sources, Tables};
+    let dir = tempfile::tempdir().unwrap();
+    tabletist_db::fixtures::write_duckdb(
+        &dir.path().join("crm.duckdb"),
+        "CREATE TABLE people (email VARCHAR, domain VARCHAR AS (split_part(email, '@', 2)));
+         CREATE TABLE tickets (
+             state ENUM('canary-open', 'canary-shut') DEFAULT 'canary-open',
+             detail STRUCT(kind ENUM('canary-kind')),
+             owner VARCHAR DEFAULT 'canary-owner');
+         CREATE VIEW addresses AS SELECT email FROM people;",
+    )
+    .unwrap();
+    let spec = ConnectSpec::files(Source::Folder(dir.path().to_owned()));
+    let connection =
+        Connection::connect_files(&spec, &[], &HostKeys::default(), Access::ReadOnly, None)
+            .await
+            .unwrap();
+    let tickets = ObjectRef::new("crm", "tickets");
+    let structure = connection.describe(&tickets).await.unwrap();
+    let raw = format!("{structure:?}");
+    assert!(
+        raw.contains("canary-open") && raw.contains("canary-owner"),
+        "{raw}"
+    );
+    let free = connection.agent_hidden(&Sources::default()).await.unwrap();
+    assert_eq!(*free.told(&structure), structure);
+    for sources in [
+        Sources::person(
+            Tables::AllExcept(vec!["crm.people".parse().unwrap()]),
+            Vec::new(),
+        ),
+        Sources::person(Tables::All, vec!["crm.people.email".parse().unwrap()]),
+    ] {
+        let hidden = connection.agent_hidden(&sources).await.unwrap();
+        assert_eq!(hidden.check_settings(), Ok(()));
+        assert!(hidden.hides("crm", "addresses"));
+        assert!(!hidden.hides("crm", "tickets"));
+        let told = hidden.told(&structure);
+        assert!(!format!("{told:?}").contains("canary"), "{told:?}");
+        assert_eq!(told.columns.len(), structure.columns.len());
+    }
+    // What is computed from a masked column is masked with it.
+    let masks = Sources::person(Tables::All, vec!["crm.people.email".parse().unwrap()]);
+    let hidden = connection.agent_hidden(&masks).await.unwrap();
+    assert!(hidden.masks(Some("crm"), "people", "domain").is_some());
+}

@@ -552,7 +552,8 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
             false if described == MAX_TABLES => break,
             false => {
                 described += 1;
-                connection.describe(object).await?
+                let structure = connection.describe(object).await?;
+                hidden.told(&structure).into_owned()
             }
         };
         tables.push(Table {

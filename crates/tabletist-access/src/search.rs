@@ -349,8 +349,8 @@ pub async fn search_described<G: Gateway>(
             let object = tabletist_db::ObjectRef::new(&note.schema, &note.table);
             let structure = session.describe(&object).await?;
             let foreign = home.as_deref() != Some(note.schema.as_str());
-            let mut table =
-                crate::operations::table(&object, object_kind, foreign, &structure, hidden);
+            let told = hidden.told(&structure);
+            let mut table = crate::operations::table(&object, object_kind, foreign, &told, hidden);
             crate::operations::noted(&mut table, note, &structure, hidden);
             // Words left out of the budget may have held the pattern.
             if table.descriptions_cut {

@@ -34,6 +34,7 @@
 
 mod masked;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 pub use masked::ColumnName;
@@ -694,6 +695,33 @@ impl Hidden {
             self.check_engine_read(Some(schema), name),
             Err(refusal) if !matches!(refusal, Refusal::MaskedColumnUsed { .. })
         )
+    }
+
+    /// `structure` as it may be told of a table that is not hidden. On a
+    /// Files connection that hides or masks anything it is names and types
+    /// alone: a default is SQL that may name what is hidden, and an `ENUM`
+    /// type lists values the masked column may share. Elsewhere it is as it
+    /// was, and what is said of a masked column is its caller's to leave
+    /// out.
+    pub fn told<'a>(&self, structure: &'a crate::Structure) -> Cow<'a, crate::Structure> {
+        match self.dialect {
+            Dialect::DuckDb if self.guards_anything() => {}
+            Dialect::DuckDb
+            | Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::ClickHouse => return Cow::Borrowed(structure),
+        }
+        let mut structure = structure.clone();
+        structure.comment = None;
+        for column in &mut structure.columns {
+            column.type_name = crate::duck::type_shown(&column.type_name);
+            column.default = None;
+            column.allowed_values = None;
+            column.comment = None;
+        }
+        Cow::Owned(structure)
     }
 
     /// Whether a column is masked.
