@@ -13,6 +13,7 @@ export const sidebar = [
 	{
 		label: 'Guides',
 		items: [
+			'neon',
 			'duckdb-gui',
 			'parquet-editor',
 			'csv-sql',

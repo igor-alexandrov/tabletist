@@ -167,7 +167,7 @@ mod tests {
           "MaintenanceDB": "reports",
           "Username": "analyst",
           "SSLMode": "verify-full",
-          "ConnectionParameters": {"sslmode": "prefer", "connect_timeout": 10},
+          "ConnectionParameters": {"sslmode": "prefer", "channel_binding": "require", "connect_timeout": 10},
           "UseSSHTunnel": 1,
           "TunnelHost": "bastion.example.com",
           "TunnelPort": 2222,
@@ -213,6 +213,10 @@ mod tests {
         assert_eq!(reports.spec.user, "analyst");
         // The legacy SSLMode is stricter than the new parameter: it stands.
         assert_eq!(reports.spec.tls, TlsMode::VerifyFull);
+        assert_eq!(
+            reports.spec.channel_binding,
+            tabletist_db::ChannelBinding::Require
+        );
         let ssh = reports.spec.ssh.as_ref().unwrap();
         assert_eq!(ssh.host, "bastion.example.com");
         assert_eq!(ssh.port, Some(2222));

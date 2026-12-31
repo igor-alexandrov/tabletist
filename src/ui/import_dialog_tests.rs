@@ -18,6 +18,7 @@ host=db.example.com
 dbname=bookshop
 user=reader
 password=hunter2
+channel_binding=require
 
 [Scratch]
 host=localhost
@@ -177,6 +178,7 @@ fn the_review_imports_the_rows_left_ticked() {
         let before = harness.app.connections.connections.len();
         harness.app.apply(Action::Import(ImportAction::Open));
         answer(&mut harness);
+        assert!(harness.has(&look.label("Channel binding: require")));
         // What was skipped says why.
         assert!(
             harness.has("It connects through a Unix socket, which Tabletist does not use.")
@@ -194,6 +196,10 @@ fn the_review_imports_the_rows_left_ticked() {
         let [shop] = added else { panic!("{added:?}") };
         assert_eq!(shop.name, "Bookshop");
         assert_eq!(shop.password, PasswordMode::Ask);
+        assert_eq!(
+            shop.spec.channel_binding,
+            tabletist_db::ChannelBinding::Require
+        );
         assert!(shop.read_only());
         assert!(!format!("{added:?}").contains("hunter2"));
     }

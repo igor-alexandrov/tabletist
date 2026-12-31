@@ -253,6 +253,20 @@ fn tunnelled() -> crate::connections::SavedConnection {
 }
 
 #[test]
+fn channel_binding_changes_are_visible_in_the_access_review() {
+    use crate::connections::target::target;
+    use crate::ui::access_review::{reaches, target_words};
+    let locale = crate::i18n::Locale::English;
+    let mut saved = tunnelled();
+    assert!(!reaches(locale, &saved).contains("Channel binding"));
+    saved.spec.channel_binding = tabletist_db::ChannelBinding::Require;
+    let target = target(&saved, &[]).unwrap();
+    for words in [reaches(locale, &saved), target_words(locale, &target)] {
+        assert!(words.contains("Channel binding: require"));
+    }
+}
+
+#[test]
 fn an_ssh_route_that_changed_but_its_host_reads_otherwise_in_the_review() {
     use crate::connections::target::target;
     use crate::ui::access_review::target_words;

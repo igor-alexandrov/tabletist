@@ -34,7 +34,7 @@ or DBeaver can be imported instead, with **Import connections**: see
 
 <a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" width="2560" height="1600" loading="lazy"></a>
 
-1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL, MySQL,
+1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL, [Neon](/neon/), MySQL,
    BigQuery, Files (a folder of data files, see
    [Files](/connections/#files)), Redis or ClickHouse.
 2. For SQLite, choose the file. For a server, fill in **Host**, **Port**,

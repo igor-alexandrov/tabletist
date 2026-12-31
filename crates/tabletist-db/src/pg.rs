@@ -340,7 +340,12 @@ pub(crate) fn config(
         .dbname(database_name(spec))
         .application_name("Tabletist")
         .connect_timeout(Duration::from_secs(10))
-        .ssl_mode(crate::tls::ssl_mode(spec.tls));
+        .ssl_mode(crate::tls::ssl_mode(spec.effective_tls()))
+        .channel_binding(match spec.channel_binding {
+            crate::ChannelBinding::Disable => tokio_postgres::config::ChannelBinding::Disable,
+            crate::ChannelBinding::Prefer => tokio_postgres::config::ChannelBinding::Prefer,
+            crate::ChannelBinding::Require => tokio_postgres::config::ChannelBinding::Require,
+        });
     if via.is_some() {
         config.hostaddr(std::net::IpAddr::from([127, 0, 0, 1]));
     }
@@ -437,6 +442,9 @@ pub(crate) fn connect_error(error: tokio_postgres::Error) -> Error {
         return Error::Tls(describe(&error));
     }
     let text = describe(&error);
+    if text.contains("server did not use channel binding") {
+        return Error::Auth("channel binding requires TLS and SCRAM-SHA-256-PLUS".into());
+    }
     if text.contains("password missing") {
         return Error::Auth("the server asks for a password".into());
     }
@@ -1887,6 +1895,27 @@ fn action(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_channel_binding_survives_direct_and_tunnelled_configs() {
+        use tokio_postgres::config::{ChannelBinding, SslMode};
+        for (query, expected) in [
+            ("", ChannelBinding::Prefer),
+            ("channel_binding=disable", ChannelBinding::Disable),
+            ("channel_binding=prefer", ChannelBinding::Prefer),
+            ("channel_binding=require", ChannelBinding::Require),
+        ] {
+            let (spec, secrets) =
+                ConnectSpec::from_url(&format!("postgres://me@db/shop?{query}")).unwrap();
+            for via in [None, Some(40001)] {
+                let cfg = config(&spec, &secrets, via);
+                assert_eq!(cfg.get_channel_binding(), expected);
+                if expected == ChannelBinding::Require {
+                    assert_eq!(cfg.get_ssl_mode(), SslMode::Require);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_tunnelled_postgres_config_keeps_the_host_name_for_tls() {

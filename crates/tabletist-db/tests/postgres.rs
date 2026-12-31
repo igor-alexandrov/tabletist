@@ -139,6 +139,42 @@ async fn a_missing_database_is_the_servers_own_error() {
 }
 
 #[tokio::test]
+async fn required_channel_binding_connects_and_reopens_over_scram_plus() {
+    let Some(url) = url() else {
+        eprintln!("skipped: TABLETIST_TEST_PG_URL is not set");
+        return;
+    };
+    let (mut spec, secrets) = ConnectSpec::from_url(&url).unwrap();
+    spec.channel_binding = tabletist_db::ChannelBinding::Require;
+    for mode in [TlsMode::Prefer, TlsMode::Require] {
+        spec.tls = mode;
+        let connection = Connection::connect(&spec, &secrets).await.unwrap();
+        assert!(connection.is_encrypted());
+        assert!(connection.list_schemas().await.is_ok());
+    }
+    spec.tls = TlsMode::Disable;
+    assert!(matches!(
+        Connection::connect(&spec, &secrets).await,
+        Err(Error::InvalidSpec(_))
+    ));
+}
+
+#[tokio::test]
+async fn required_channel_binding_rejects_password_only_authentication_over_tls() {
+    let Ok(url) = std::env::var("TABLETIST_TEST_PG_PASSWORD_URL") else {
+        eprintln!("skipped: TABLETIST_TEST_PG_PASSWORD_URL is not set");
+        return;
+    };
+    let (mut spec, secrets) = ConnectSpec::from_url(&url).unwrap();
+    spec.tls = TlsMode::Require;
+    let connection = Connection::connect(&spec, &secrets).await.unwrap();
+    assert!(connection.is_encrypted());
+    spec.channel_binding = tabletist_db::ChannelBinding::Require;
+    let refused = Connection::connect(&spec, &secrets).await;
+    assert!(matches!(refused, Err(Error::Auth(message)) if message.contains("SCRAM-SHA-256-PLUS")));
+}
+
+#[tokio::test]
 async fn tls_modes_behave_like_libpq() {
     let Some((mut spec, secrets)) = spec() else {
         return;

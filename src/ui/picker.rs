@@ -2037,7 +2037,13 @@ fn mac_row(
     }
     let files = file_row_text(connection, facts, store);
     let user = &connection.spec.user;
-    let label = connection.spec.driver.label();
+    let label = if tabletist_db::NeonEndpoint::of(connection.spec.driver, &connection.spec.host)
+        .is_some()
+    {
+        "Neon · PostgreSQL"
+    } else {
+        connection.spec.driver.label()
+    };
     let second = match &files {
         Some(files) => files.second.clone(),
         None => match (connection.spec.driver, user.is_empty()) {
@@ -2066,6 +2072,9 @@ fn mac_row(
         },
     };
     let small = TextRole::Secondary;
+    let second = crate::ui::grid::ellipsize(&second, host_x - name_x - 12.0, false, |text| {
+        small.width(ui.ctx(), look.faces, text)
+    });
     widgets::paint_label(
         ui,
         name_x,
@@ -2376,6 +2385,9 @@ fn terminal_row(
         | tabletist_db::Driver::Files
         | tabletist_db::Driver::ClickHouse => spec.summary(),
     };
+    if tabletist_db::NeonEndpoint::of(spec.driver, &spec.host).is_some() {
+        line.insert_str(0, "neon · ");
+    }
     if let Some(at) = line.find(" via ") {
         line.truncate(at);
     }
@@ -2439,9 +2451,28 @@ fn terminal_row(
             .space(small, " ")
             .add(small, &format!("· {ssh}"), palette.dim),
     };
-    widgets::paint_label(ui, text_x, bottom, said.add(small, &agents, agents_color));
     let when =
         crate::connections::when(locale, store.last_used(&connection.id), now).to_lowercase();
+    // Keep long endpoints clear of the last-use column. The galley keeps
+    // the complete label for assistive technology even when elided.
+    let room = rect.right() - side - small.width(ui.ctx(), look.faces, &when) - 12.0 - text_x;
+    let mut detail = said.add(small, &agents, agents_color);
+    let wrap = &mut detail.job_mut().wrap;
+    wrap.max_width = room.max(0.0);
+    wrap.max_rows = 1;
+    wrap.break_anywhere = true;
+    wrap.overflow_character = Some('…');
+    let detail = detail.layout(ui.ctx());
+    detail.paint_left(ui.painter(), text_x, bottom);
+    let at = pos2(text_x, bottom - detail.galley.size().y / 2.0);
+    widgets::announce(
+        ui,
+        Rect::from_min_size(at, detail.galley.size()),
+        detail.galley.text(),
+    );
+    if detail.galley.elided {
+        response.on_hover_text(detail.galley.text());
+    }
     widgets::paint_text_right(
         ui,
         rect.right() - side,

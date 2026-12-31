@@ -370,7 +370,7 @@ pub(super) fn terminal_body(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            if form.url_mode {
+            if form.url_mode && !form.neon {
                 terminal_row(ui, &skin.say(msgid("URL")), skin, |ui, label| {
                     let field = url_field(ui, form, skin, actions).labelled_by(label);
                     // The fields are in view under the URL, so they must
@@ -388,6 +388,9 @@ pub(super) fn terminal_body(
             terminal_row_of(ui, &heading, grid, skin, |ui, _| {
                 driver_choice(ui, form, &heading, skin, actions);
             });
+            if form.neon {
+                super::sheet::url_pane(ui, form, skin, actions);
+            }
             terminal_row(ui, &skin.say(msgid("Name")), skin, |ui, label| {
                 let name = ui
                     .add(input(ui, &mut form.name, role, height, skin))
@@ -423,7 +426,13 @@ pub(super) fn terminal_body(
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
                     terminal_server(ui, form, skin, actions);
                     terminal_section(ui, &skin.say(msgid("Security")), skin);
-                    terminal_security(ui, form, skin, actions);
+                    if form.neon {
+                        super::neon_security(ui, skin);
+                        ui.add_space(8.0);
+                        super::neon_advanced(ui, form, skin, actions);
+                    } else {
+                        terminal_security(ui, form, skin, actions);
+                    }
                 }
                 Driver::Redis => {
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
@@ -560,17 +569,25 @@ fn terminal_bigquery(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
 fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let role = TextRole::OBody;
     let height = skin.field_height();
-    terminal_row(ui, &skin.say(msgid("Host : Port")), skin, |ui, _| {
-        let host = ui.available_width() - 88.0;
-        let field = cell(ui, host, skin, |ui| {
+    if form.neon {
+        terminal_row(ui, &skin.say(msgid("Host")), skin, |ui, label| {
             ui.add(input(ui, &mut form.host, role, height, skin))
+                .labelled_by(label);
         });
-        named(&field, msgid("Host"), skin);
-        let field = cell(ui, 80.0, skin, |ui| {
-            ui.add(input(ui, &mut form.port, role, height, skin))
+    } else {
+        terminal_row(ui, &skin.say(msgid("Host : Port")), skin, |ui, _| {
+            let host = ui.available_width() - 88.0;
+            let field = cell(ui, host, skin, |ui| {
+                ui.add(input(ui, &mut form.host, role, height, skin))
+            });
+            named(&field, msgid("Host"), skin);
+            let field = cell(ui, 80.0, skin, |ui| {
+                ui.add(input(ui, &mut form.port, role, height, skin))
+            });
+            named(&field, msgid("Port"), skin);
         });
-        named(&field, msgid("Port"), skin);
-    });
+    }
+    super::neon_endpoint(ui, form, skin);
     terminal_row(ui, &skin.say(msgid("Database")), skin, |ui, label| {
         let hint = hint(ui, &skin.say(super::database_hint(form.driver)), role, skin);
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
@@ -640,6 +657,34 @@ fn terminal_password(
     });
 }
 
+fn certificate(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    terminal_row(ui, &skin.say(msgid("CA cert")), skin, |ui, label| {
+        ca_field(ui, form, label, skin, actions);
+    });
+}
+
+pub(super) fn advanced(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    terminal_row(ui, &skin.say(msgid("Port")), skin, |ui, label| {
+        cell(ui, 80.0, skin, |ui| {
+            ui.add(input(
+                ui,
+                &mut form.port,
+                TextRole::OBody,
+                skin.field_height(),
+                skin,
+            ))
+        })
+        .labelled_by(label);
+    });
+    certificate(ui, form, skin, actions);
+    terminal_ssh(ui, form, skin, actions);
+}
+
 /// The terminal look: the TLS mode as words, the CA file, and the tunnel.
 fn terminal_security(
     ui: &mut Ui,
@@ -663,9 +708,13 @@ fn terminal_security(
             form.set_tls(mode);
         }
     });
-    terminal_row(ui, &skin.say(msgid("CA cert")), skin, |ui, label| {
-        ca_field(ui, form, label, skin, actions);
-    });
+    certificate(ui, form, skin, actions);
+    if form.has_channel_binding() {
+        let heading = skin.say(msgid("Channel binding"));
+        terminal_row_of(ui, &heading, Group::Words.height(), skin, |ui, _| {
+            super::binding_choice(ui, form, &heading, Group::Words, skin);
+        });
+    }
     if form.password_can_be_intercepted() {
         intercept_warning(ui, skin);
         ui.add_space(8.0);

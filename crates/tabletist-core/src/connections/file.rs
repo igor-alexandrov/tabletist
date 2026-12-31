@@ -45,11 +45,14 @@ use crate::util::toml_string;
 /// whole, and never reads the connection without its limits.
 /// 16 ClickHouse connections, whose driver an older Tabletist does not
 /// know.
+/// 17 PostgreSQL channel binding. Older readers must never drop a requirement.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 16;
+pub(super) const VERSION: u32 = 17;
+
+const CLICKHOUSE_VERSION: u32 = 16;
 
 /// The version that has Redis keys for programs and no ClickHouse
 /// connection.
@@ -149,6 +152,7 @@ struct Entry {
     sqlite_path: Option<PathBuf>,
     bigquery_key: Option<PathBuf>,
     tls: Option<TlsMode>,
+    channel_binding: Option<tabletist_db::ChannelBinding>,
     ca_file: Option<PathBuf>,
     ssh: Option<Tunnel>,
     /// A Redis connection's database, TLS and browsing.
@@ -520,6 +524,24 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     let mut named = false;
     let mut connections = Vec::with_capacity(file.connections.len());
     for entry in file.connections {
+        if let Some(binding) = entry.channel_binding {
+            if file.version < VERSION {
+                return Err(whole(format!("channel_binding needs version {VERSION}")));
+            }
+            match entry.driver {
+                Driver::Postgres => binding
+                    .validate(entry.tls.unwrap_or_default())
+                    .map_err(|error| whole(error.to_string()))?,
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::ClickHouse
+                | Driver::Files
+                | Driver::Redis => {
+                    return Err(whole("channel_binding is only for PostgreSQL".into()));
+                }
+            }
+        }
         let connection = entry.connection(&mut named).map_err(&whole)?;
         if !seen.insert(connection.id.clone()) {
             return Err(whole(format!(
@@ -532,14 +554,14 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     }
     // A version before one of these never wrote it: a file that says such a
     // version and holds it is not what it says.
-    if file.version < VERSION
+    if file.version < CLICKHOUSE_VERSION
         && let Some(connection) = connections
             .iter()
             .find(|connection| is_clickhouse(connection.spec.driver))
     {
         return Err(whole(format!(
             "it says version {}, which has no ClickHouse connections; a file with one ({:?}) \
-             is version {VERSION}",
+             is version {CLICKHOUSE_VERSION}",
             file.version, connection.name
         )));
     }
@@ -821,6 +843,7 @@ impl Entry {
                 sqlite_path: self.sqlite_path,
                 bigquery_key: self.bigquery_key,
                 tls,
+                channel_binding: self.channel_binding.unwrap_or_default(),
                 ca_file: self.ca_file,
                 ssh,
                 redis,
@@ -1200,7 +1223,13 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         .iter()
         .any(|saved| is_clickhouse(saved.spec.driver));
     let version = [
-        (clickhouse, VERSION),
+        (
+            connections
+                .iter()
+                .any(|saved| saved.spec.channel_binding != tabletist_db::ChannelBinding::Prefer),
+            VERSION,
+        ),
+        (clickhouse, CLICKHOUSE_VERSION),
         (keys, KEYS_VERSION),
         (proposals, PROPOSALS_VERSION),
         (published, PUBLISHED_VERSION),
@@ -1275,6 +1304,9 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         }
         if sql && (server || spec.tls != TlsMode::default()) {
             lines.text("tls", tls(spec.tls));
+        }
+        if spec.channel_binding != tabletist_db::ChannelBinding::Prefer {
+            lines.text("channel_binding", spec.channel_binding.name());
         }
         if let Some(path) = spec.ca_file.as_ref().filter(|_| sql) {
             lines.path("ca_file", path)?;
@@ -1607,6 +1639,30 @@ sqlite_path = "/home/ada/bookshop.db"
     }
 
     #[test]
+    fn postgres_channel_binding_needs_version_seventeen_only_when_nondefault() {
+        use tabletist_db::ChannelBinding;
+        for mode in ChannelBinding::ALL {
+            let mut entry = saved("pg", "Shop", ConnectSpec::default());
+            entry.spec.channel_binding = mode;
+            let text = write(std::slice::from_ref(&entry)).unwrap();
+            assert_eq!(read_ok(&text), vec![entry]);
+            if mode == ChannelBinding::Prefer {
+                assert!(!text.contains("channel_binding"));
+                assert!(text.contains("version = 3"));
+            } else {
+                assert!(text.contains("version = 17"));
+                assert!(read(&text.replace("version = 17", "version = 16")).is_err());
+                assert!(read(&text.replace("postgres", "mysql")).is_err());
+            }
+        }
+        let entry =
+            "version = 17\n[[connections]]\nname='Shop'\ndriver='postgres'\ntls='disable'\n";
+        for value in ["require", "invalid"] {
+            assert!(read(&format!("{entry}channel_binding='{value}'")).is_err());
+        }
+    }
+
+    #[test]
     fn what_is_written_is_read_back_as_it_was() {
         let mut all = bookshop();
         let tunnel = |auth: SshAuth| SshSpec {
@@ -1887,8 +1943,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 17\n"),
-            "it is version 17 of the file, written by a newer Tabletist; this one reads version 16"
+            said("version = 18\n"),
+            "it is version 18 of the file, written by a newer Tabletist; this one reads version 17"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -1972,6 +2028,16 @@ auth = "agent"
             again.pop();
             assert_eq!(write(&again).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn a_clickhouse_connection_and_required_postgres_binding_round_trip_together() {
+        let mut pg = saved("pg", "Shop", ConnectSpec::default());
+        pg.spec.channel_binding = tabletist_db::ChannelBinding::Require;
+        let all = vec![events(), pg];
+        let text = write(&all).unwrap();
+        assert!(text.contains("\nversion = 17\n"));
+        assert_eq!(read_ok(&text), all);
     }
 
     #[test]
@@ -3193,7 +3259,7 @@ timeout_secs = 10
             );
         }
         // One of a version this Tabletist does not know is refused whole.
-        assert!(read(&text.replacen("version = 15", "version = 17", 1)).is_err());
+        assert!(read(&text.replacen("version = 15", "version = 18", 1)).is_err());
         // One that a ClickHouse connection was in keeps them.
         let newer = read(&text.replacen("version = 15", "version = 16", 1)).unwrap();
         assert_eq!(newer.connections, vec![cache_for_programs()]);

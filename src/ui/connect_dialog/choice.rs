@@ -15,15 +15,21 @@ use crate::ui::widgets;
 
 use super::Skin;
 
-/// The types the dialog offers.
-const DRIVERS: [Driver; 7] = [
-    Driver::Sqlite,
-    Driver::Postgres,
-    Driver::MySql,
-    Driver::BigQuery,
-    Driver::Files,
-    Driver::Redis,
-    Driver::ClickHouse,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectionChoice {
+    Engine(Driver),
+    Neon,
+}
+
+const DRIVERS: [ConnectionChoice; 8] = [
+    ConnectionChoice::Engine(Driver::Sqlite),
+    ConnectionChoice::Engine(Driver::Postgres),
+    ConnectionChoice::Neon,
+    ConnectionChoice::Engine(Driver::MySql),
+    ConnectionChoice::Engine(Driver::BigQuery),
+    ConnectionChoice::Engine(Driver::Files),
+    ConnectionChoice::Engine(Driver::Redis),
+    ConnectionChoice::Engine(Driver::ClickHouse),
 ];
 
 /// One choice of a [`radio_group`] or a [`radio_grid`], as it is drawn.
@@ -114,11 +120,12 @@ const MAC_GRID: GridShape = GridShape {
     row_gap: 2.0,
 };
 
-/// The terminal look: `(•) name`, three to a row in the value column's 576.
+/// Four choices fit across the terminal value column (576), including
+/// the radio mark and PostgreSQL. Narrow windows get an extra row.
 const TERMINAL_GRID: GridShape = GridShape {
-    columns: 3,
-    min: 170.0,
-    gap: 14.0,
+    columns: 4,
+    min: 134.0,
+    gap: 10.0,
     row: 23.0,
     row_gap: 0.0,
 };
@@ -492,8 +499,18 @@ pub(super) fn driver_choice(
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let labels = DRIVERS.map(|driver| skin.look.label(driver.label()));
-    let options: Vec<(Driver, Choice<'_>)> = DRIVERS
+    let selected = if form.neon {
+        ConnectionChoice::Neon
+    } else {
+        ConnectionChoice::Engine(form.driver)
+    };
+    let labels = DRIVERS.map(|choice| {
+        skin.look.label(match choice {
+            ConnectionChoice::Engine(driver) => driver.label(),
+            ConnectionChoice::Neon => "Neon",
+        })
+    });
+    let options: Vec<_> = DRIVERS
         .iter()
         .zip(&labels)
         .map(|(driver, label)| (*driver, Choice::plain(label)))
@@ -503,14 +520,17 @@ pub(super) fn driver_choice(
         "driver",
         Some(heading),
         &options,
-        form.driver,
+        selected,
         Group::Grid,
         skin,
     );
     if let Some(driver) = clicked
-        && driver != form.driver
+        && driver != selected
     {
-        actions.push(Action::SetDriver(driver));
+        actions.push(match driver {
+            ConnectionChoice::Engine(driver) => Action::SetDriver(driver),
+            ConnectionChoice::Neon => Action::ChooseNeon,
+        });
     }
 }
 

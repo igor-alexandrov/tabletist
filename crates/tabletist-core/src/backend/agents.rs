@@ -3992,7 +3992,8 @@ mod tests {
         renamed.agents.rows += 1;
         assert_eq!(of(&[renamed]), here);
         type Change = fn(&mut SavedConnection);
-        let changes: [Change; 4] = [
+        let changes: [Change; 5] = [
+            |saved| saved.spec.channel_binding = tabletist_db::ChannelBinding::Require,
             |saved| saved.spec.host = "db2.internal".into(),
             |saved| saved.spec.user = "eve".into(),
             |saved| saved.spec.database = "ledger".into(),
@@ -4506,6 +4507,39 @@ mod tests {
             .await
             .unwrap();
         assert!(read(&next, dialect, "SELECT 1").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn requiring_channel_binding_discards_a_programs_password_only_session() {
+        let Ok(url) = std::env::var("TABLETIST_TEST_PG_PASSWORD_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_PG_PASSWORD_URL is not set");
+            return;
+        };
+        let (mut spec, secrets) = ConnectSpec::from_url(&url).unwrap();
+        spec.tls = tabletist_db::TlsMode::Require;
+        let mut server = saved("server", "Server", Environment::Dev, spec);
+        server.password = PasswordMode::Keyring;
+        let keyring = Keyring::memory();
+        keyring
+            .write(
+                &password_account(&server.id),
+                SecretString(secrets.password.unwrap()),
+            )
+            .wait()
+            .await
+            .unwrap();
+        let gateway = AppGateway::new(keyring);
+        let stop = CancellationToken::new();
+        gateway.set_policy(
+            agentable(std::slice::from_ref(&server)),
+            HostKeys::default(),
+        );
+        let session = gateway.open("server", &stop).await.unwrap();
+        assert!(read(&session, Dialect::Postgres, "SELECT 1").await.is_ok());
+        drop(session);
+        server.spec.channel_binding = tabletist_db::ChannelBinding::Require;
+        gateway.set_policy(agentable(&[server]), HostKeys::default());
+        assert!(gateway.open("server", &stop).await.is_err());
     }
 
     #[tokio::test]

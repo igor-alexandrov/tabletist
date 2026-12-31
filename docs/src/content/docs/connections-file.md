@@ -75,6 +75,7 @@ Files connection has one. A file that holds a Files connection says
 | `host`, `user`, `database` | Text | Empty |
 | `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL, 6379 for Redis. [ClickHouse](#clickhouse-connections): 8123, or 8443 where `tls` is `require`, `verify-ca` or `verify-full` |
 | `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer`. ClickHouse: `disable`, or `verify-full` where `port` is 8443 |
+| `channel_binding` | PostgreSQL only. `disable`, `prefer` or `require`. See [TLS](/connections/#tls) | `prefer` |
 | `ca_file` | The path of a certificate file, PEM or DER | None |
 | `sqlite_path` | The path of a SQLite file | None |
 
@@ -236,8 +237,7 @@ programs read these keys** in Tabletist, which the file cannot do. What
 you make less here is less at once. See
 [Let programs read keys](/connections/#let-programs-read-keys).
 
-A file with this table says `version = 15`, or `version = 16` where it
-also has a ClickHouse connection. An older Tabletist refuses
+A file with this table needs at least `version = 15`. An older Tabletist refuses
 the whole file rather than read the connection without its limits: update
 every computer that shares the file first.
 
@@ -265,7 +265,7 @@ database    = "bookshop"
 tls         = "verify-full"
 ```
 
-A file that holds one says `version = 16`. An older Tabletist refuses the
+A file that holds one needs at least `version = 16`. An older Tabletist refuses the
 whole file and starts with no connections: see
 [Going back to an older version](#going-back-to-an-older-version).
 
@@ -350,7 +350,9 @@ until then, and **Keep** does not keep it. A connection that is
 read-only, at **Production** or with no environment, or not at `read`,
 takes no proposal whatever the file says.
 
-A file with a [ClickHouse connection](#clickhouse-connections) says
+A file that sets `channel_binding` needs `version = 17`. Tabletist leaves
+the key out for `prefer`. Older readers refuse a file containing the key.
+Otherwise, a file with a [ClickHouse connection](#clickhouse-connections) says
 `version = 16`. Otherwise, one with a
 [`[connections.redis.programs]`](#keys-for-programs) table says
 `version = 15`. Otherwise, one in which a connection has `propose`
@@ -427,6 +429,7 @@ installed:
 
 | The file says | Because of | Before going back |
 | --- | --- | --- |
+| `version = 17` | PostgreSQL channel binding | Set channel binding to `prefer` only if you accept the change in authentication requirements |
 | `version = 16` | A ClickHouse connection | Delete each ClickHouse connection |
 | `version = 15` | Keys programs may read on a Redis connection | Quit Tabletist, delete each `[connections.redis.programs]` table from the file, start it again and save any connection. **Programs** set to **Off** keeps the table |
 

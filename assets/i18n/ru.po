@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2027-01-01 12:33-0500\n"
+"POT-Creation-Date: 2027-01-01 21:16-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3084,6 +3084,27 @@ msgstr "Тайм-аут: число секунд от 1 до 60."
 msgid "Type the characters the keys begin with."
 msgstr "Введите символы, с которых начинаются ключи."
 
+#: crates/tabletist-core/src/model/neon.rs
+msgid "Enter a Neon endpoint or choose PostgreSQL for another host."
+msgstr ""
+"Укажите адрес сервера Neon или выберите PostgreSQL для другого сервера."
+
+#: crates/tabletist-core/src/model/neon.rs
+msgid ""
+"Paste a PostgreSQL URL from the Neon Console. Check the TLS and channel "
+"binding options."
+msgstr ""
+"Вставьте URL PostgreSQL из консоли Neon. Проверьте настройки TLS и привязки "
+"канала."
+
+#: crates/tabletist-core/src/model/neon.rs
+msgid ""
+"The Neon preset requires verify-full and channel binding. Choose PostgreSQL "
+"to use other settings."
+msgstr ""
+"Для подключения через Neon нужны verify-full и привязка канала. Для других "
+"настроек выберите PostgreSQL."
+
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
 msgstr "Только что"
@@ -4324,6 +4345,11 @@ msgstr "Одобрено: {target}"
 #, rust-format
 msgid "CA file {path}"
 msgstr "файл CA {path}"
+
+#: src/ui/access_review.rs src/ui/import_dialog.rs
+#, rust-format
+msgid "Channel binding: {mode}"
+msgstr "Привязка канала: {mode}"
 
 #: src/ui/access_review.rs src/ui/queries.rs
 #, rust-format
@@ -6807,6 +6833,10 @@ msgid "optional"
 msgstr "необязательно"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Advanced"
+msgstr "Дополнительно"
+
+#: src/ui/connect_dialog/mod.rs
 msgid ""
 "Always on: Tabletist only reads what the server has, and changes nothing on "
 "it."
@@ -6825,6 +6855,10 @@ msgstr "Выбрать сертификат CA"
 #: src/ui/connect_dialog/mod.rs
 msgid "Choose a database file"
 msgstr "Выбрать файл базы данных"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Custom CA"
+msgstr "Свой CA"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Downloading the Excel reader for DuckDB…"
@@ -6920,6 +6954,18 @@ msgid "Keyring for the SSH secret"
 msgstr "Связка ключей для секрета SSH"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Neon · Direct"
+msgstr "Neon · Прямое подключение"
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"Neon · Pooled. Session settings may change between transactions. We "
+"recommend a direct connection for interactive work."
+msgstr ""
+"Neon · Через пул. Настройки сеанса могут меняться между транзакциями. Для "
+"интерактивной работы рекомендуем прямое подключение."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "None (not checked)"
 msgstr "Нет (не проверяется)"
 
@@ -6945,6 +6991,11 @@ msgstr "Пароль из команды"
 
 #: src/ui/connect_dialog/mod.rs
 #, rust-format
+msgid "Port {port}"
+msgstr "Порт {port}"
+
+#: src/ui/connect_dialog/mod.rs
+#, rust-format
 msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
 msgstr[0] "Прочитан {n} файл · {size}"
@@ -6967,6 +7018,18 @@ msgstr "Обязательно"
 msgid "Run before each connect. What it prints is the password."
 msgstr ""
 "Запускается перед каждым подключением. То, что она выводит, и есть пароль."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "SSH off"
+msgstr "SSH выкл."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "SSH on"
+msgstr "SSH вкл."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "SSL mode: verify-full · Channel binding: require"
+msgstr "Режим SSL: verify-full · Привязка канала: require"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Same as the user"
@@ -7527,6 +7590,10 @@ msgstr ""
 "умолчанию; выключите, чтобы изменять данные."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Channel binding"
+msgstr "Привязка канала"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Choose a key file"
 msgstr "Выбрать файл ключа"
 
@@ -7537,6 +7604,10 @@ msgstr "Подключаться через SSH-туннель"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Connection URL"
 msgstr "URL подключения"
+
+#: src/ui/connect_dialog/sheet.rs
+msgid "Create a Neon database"
+msgstr "Создать базу данных Neon"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Default credentials when empty"
@@ -7553,7 +7624,7 @@ msgstr "Удалить"
 msgid "Environment"
 msgstr "Среда"
 
-#: src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/neon_tests.rs
 msgid "Fill"
 msgstr "Заполнить"
 
@@ -7580,6 +7651,10 @@ msgstr ""
 "Выполняются только команды чтения: GET, HGETALL, LRANGE, SSCAN, ZRANGE, "
 "XRANGE, SCAN, TYPE, PTTL."
 
+#: src/ui/connect_dialog/sheet.rs
+msgid "Open Neon Console"
+msgstr "Открыть консоль Neon"
+
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Open read-only"
 msgstr "Открывать только для чтения"
@@ -7591,6 +7666,16 @@ msgstr "Параметры"
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Password command"
 msgstr "Команда для пароля"
+
+#: src/ui/connect_dialog/sheet.rs
+msgid ""
+"Paste a direct or pooled URL from the Neon Console. We recommend direct "
+"connections for interactive work. Both require verify-full and channel "
+"binding."
+msgstr ""
+"Вставьте URL прямого подключения или подключения через пул из консоли Neon. "
+"Для интерактивной работы рекомендуем прямое подключение. В обоих случаях "
+"нужны verify-full и привязка канала."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "SSH host"
@@ -7609,7 +7694,7 @@ msgid "SSL mode"
 msgstr "Режим SSL"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
+#: src/ui/neon_tests.rs src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
 #: src/ui/write_prompts.rs
 msgid "Save"
 msgstr "Сохранить"
@@ -7634,12 +7719,12 @@ msgid "Sets the connection color"
 msgstr "Задаёт цвет подключения"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/assistant.rs
+#: src/ui/neon_tests.rs src/ui/settings/assistant.rs
 msgid "Test"
 msgstr "Проверить"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/structure.rs
+#: src/ui/neon_tests.rs src/ui/structure.rs
 msgid "Type"
 msgstr "Тип"
 
@@ -17839,6 +17924,10 @@ msgstr "Нажмите, чтобы переключиться на это под
 #: src/ui/workspace.rs
 msgid "Connect to"
 msgstr "Подключение к"
+
+#: src/ui/workspace.rs
+msgid "Connecting to Neon…"
+msgstr "Подключение к Neon…"
 
 #: src/ui/workspace.rs
 msgid "Connection cancelled"

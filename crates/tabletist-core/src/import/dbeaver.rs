@@ -193,7 +193,7 @@ fn connection(
                     user.or(read.user.clone())
                 };
                 for (key, value) in &read.replaced {
-                    tls.replaced(key, value, &mut notes);
+                    tls.replaced(key, value, &mut notes)?;
                 }
                 for (key, value) in &read.params {
                     tls.property(key, value, &mut notes, &mut user)?;
@@ -208,7 +208,9 @@ fn connection(
                     let written = match text(Some(value)) {
                         Some(written) => written,
                         // pgJDBC takes an empty `ssl` as turned on.
-                        None if key.eq_ignore_ascii_case("ssl") && value.is_string() => {
+                        None if (key.eq_ignore_ascii_case("ssl") || binding_key(key))
+                            && value.is_string() =>
+                        {
                             String::new()
                         }
                         None => continue,
@@ -226,7 +228,7 @@ fn connection(
                     }
                     if postgres {
                         if in_url.contains(key.as_str()) {
-                            tls.replaced(key, &written, &mut notes);
+                            tls.replaced(key, &written, &mut notes)?;
                             continue;
                         }
                         // The TLS handler's CA and another beside it: which
@@ -255,6 +257,7 @@ fn connection(
                 user: user.unwrap_or_default(),
                 database,
                 tls: mode,
+                channel_binding: super::binding_for(tls.channel_binding, mode)?,
                 ca_file,
                 ..ConnectSpec::default()
             }
@@ -408,6 +411,7 @@ struct Tls {
     /// MariaDB's driver, whose TLS properties are not Connector/J's.
     mariadb: bool,
     mode: Option<TlsMode>,
+    channel_binding: Option<tabletist_db::ChannelBinding>,
     /// TLS turned on with no mode: verify-full, as pgJDBC takes `ssl=true`
     /// and MariaDB's driver `useSsl=true`.
     ssl_on: bool,
@@ -426,6 +430,10 @@ struct Tls {
     /// A CA certificate named that cannot be carried over: why that stops
     /// a connection that checks it, and what is noted on one that does not.
     ca_left: Option<(Why, Note)>,
+}
+
+fn binding_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("channelbinding") || key.eq_ignore_ascii_case("channel_binding")
 }
 
 impl Tls {
@@ -547,8 +555,11 @@ impl Tls {
     }
 
     /// A pgJDBC setting that another of the same name stands over: only a
-    /// stricter TLS mode is kept of it.
-    fn replaced(&mut self, key: &str, value: &str, notes: &mut Vec<Note>) {
+    /// stricter TLS mode is kept of it. Binding requirements must agree.
+    fn replaced(&mut self, key: &str, value: &str, notes: &mut Vec<Note>) -> Result<(), Why> {
+        if self.postgres && binding_key(key) {
+            return super::take_binding(&mut self.channel_binding, value);
+        }
         match key {
             "sslmode" => {
                 if let Some(mode) = tls_mode(value) {
@@ -559,6 +570,7 @@ impl Tls {
             "password" if !value.is_empty() => notes.push(Note::PasswordLeft),
             _ => {}
         }
+        Ok(())
     }
 
     /// A driver property or a URL parameter. A user named there is taken.
@@ -631,6 +643,9 @@ impl Tls {
             "verifyservercertificate" if truth => self.verify_server = true,
             "sslcrl" | "sslcrldir" if !value.is_empty() => {
                 return Err(Why::Requirement(key.to_owned()));
+            }
+            _ if self.postgres && binding_key(key) => {
+                super::take_binding(&mut self.channel_binding, value)?
             }
             "channelbinding" | "channel_binding" if value.eq_ignore_ascii_case("require") => {
                 return Err(Why::Requirement(format!("{key}={value}")));
@@ -910,8 +925,15 @@ mod tests {
             Why::TlsMode("kinda".into())
         );
         assert_eq!(
-            one(r#"{"host": "h", "properties": {"channelBinding": "require"}}"#).unwrap_err(),
-            Why::Requirement("channelBinding=require".into())
+            one(r#"{"host": "h", "properties": {"channelBinding": "require"}}"#)
+                .unwrap()
+                .spec
+                .channel_binding,
+            tabletist_db::ChannelBinding::Require
+        );
+        assert_eq!(
+            one(r#"{"host": "h", "properties": {"channelBinding": "kinda"}}"#).unwrap_err(),
+            Why::Requirement("channel_binding".into())
         );
     }
 
@@ -1141,6 +1163,31 @@ mod tests {
         one(&format!(
             r#"{{"configurationType": "URL", "url": "{url}", "properties": {properties}}}"#
         ))
+    }
+
+    #[test]
+    fn pgjdbc_keeps_channel_binding_or_refuses_conflicts() {
+        let url = "jdbc:postgresql://db/shop?channelBinding=require";
+        for entry in [
+            by_url(url, "{}"),
+            by_url(
+                "jdbc:postgresql://db/shop",
+                r#"{"channel_binding":"require"}"#,
+            ),
+        ] {
+            assert_eq!(
+                entry.unwrap().spec.channel_binding,
+                tabletist_db::ChannelBinding::Require
+            );
+        }
+        for entry in [
+            by_url(url, r#"{"channelBinding":"disable"}"#),
+            by_url(url, r#"{"channel_binding":"prefer"}"#),
+            by_url(&format!("{url}&channelBinding=disable"), "{}"),
+            by_url(&format!("{url}&sslmode=disable"), "{}"),
+        ] {
+            assert!(matches!(entry, Err(Why::Requirement(_))));
+        }
     }
 
     #[test]

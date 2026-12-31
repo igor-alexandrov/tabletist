@@ -221,6 +221,47 @@ impl Default for Browsing {
     }
 }
 
+/// PostgreSQL's SCRAM channel binding policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChannelBinding {
+    Disable,
+    #[default]
+    Prefer,
+    Require,
+}
+
+impl ChannelBinding {
+    pub const ALL: [Self; 3] = [Self::Disable, Self::Prefer, Self::Require];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Disable => "disable",
+            Self::Prefer => "prefer",
+            Self::Require => "require",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.name().eq_ignore_ascii_case(value))
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::Prefer
+    }
+
+    pub fn validate(self, tls: TlsMode) -> Result<()> {
+        if self == Self::Require && tls == TlsMode::Disable {
+            return Err(Error::InvalidSpec(
+                "required channel binding needs TLS".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// libpq's `sslmode` values; MySQL's `ssl-mode` maps onto them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -287,6 +328,8 @@ pub struct ConnectSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bigquery_key: Option<PathBuf>,
     pub tls: TlsMode,
+    #[serde(skip_serializing_if = "ChannelBinding::is_default")]
+    pub channel_binding: ChannelBinding,
     pub ca_file: Option<PathBuf>,
     pub ssh: Option<SshSpec>,
     /// Redis's own settings; `None` for every other driver.
@@ -314,6 +357,7 @@ impl Default for ConnectSpec {
             sqlite_path: None,
             bigquery_key: None,
             tls: TlsMode::Prefer,
+            channel_binding: ChannelBinding::Prefer,
             ca_file: None,
             ssh: None,
             redis: None,
@@ -351,6 +395,8 @@ pub struct ParsedUrl {
     pub secrets: Secrets,
     /// Whether the URL named a TLS mode (`sslmode`, `ssl-mode`, `ssl_mode`).
     pub names_tls: bool,
+    /// An explicit `prefer` replaces the form setting. Omission keeps it.
+    pub names_channel_binding: bool,
     /// Whether the URL named a CA file (`sslrootcert`, `ssl-ca`).
     pub names_ca_file: bool,
 }
@@ -390,6 +436,7 @@ impl ParsedUrl {
                 spec: ConnectSpec::sqlite(decode(path)),
                 secrets: Secrets::default(),
                 names_tls: false,
+                names_channel_binding: false,
                 names_ca_file: false,
             });
         }
@@ -424,6 +471,7 @@ impl ParsedUrl {
                     spec: ConnectSpec::bigquery(project, key),
                     secrets: Secrets::default(),
                     names_tls: false,
+                    names_channel_binding: false,
                     names_ca_file: false,
                 });
             }
@@ -447,6 +495,17 @@ impl ParsedUrl {
             database: decode(parsed.path().trim_start_matches('/')),
             ..ConnectSpec::default()
         };
+        let postgres = match driver {
+            Driver::Postgres => true,
+            Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::ClickHouse
+            | Driver::Files => false,
+        };
+        let mut names_channel_binding = false;
+        let mut system_roots = false;
         let (mut names_tls, mut names_ca_file) = (false, false);
         for (key, value) in parsed.query_pairs() {
             let named = match key.as_ref() {
@@ -454,6 +513,15 @@ impl ParsedUrl {
                     spec.tls = TlsMode::parse(&value)
                         .ok_or_else(|| Error::InvalidSpec(format!("unknown TLS mode {value:?}")))?;
                     &mut names_tls
+                }
+                "channel_binding" if postgres => {
+                    spec.channel_binding = ChannelBinding::parse(&value)
+                        .ok_or_else(|| Error::InvalidSpec("invalid channel_binding mode".into()))?;
+                    &mut names_channel_binding
+                }
+                "sslrootcert" if postgres && value == "system" => {
+                    system_roots = true;
+                    &mut names_ca_file
                 }
                 "sslrootcert" | "ssl-ca" => {
                     spec.ca_file = Some(PathBuf::from(value.as_ref()));
@@ -470,6 +538,16 @@ impl ParsedUrl {
                 )));
             }
         }
+        if system_roots {
+            if names_tls && spec.tls != TlsMode::VerifyFull {
+                return Err(Error::InvalidSpec(
+                    "sslrootcert=system needs verify-full".into(),
+                ));
+            }
+            names_tls = true;
+            spec.tls = TlsMode::VerifyFull;
+        }
+        spec.channel_binding.validate(spec.tls)?;
         let secrets = Secrets {
             password: parsed.password().map(decode),
             ..Secrets::default()
@@ -478,6 +556,7 @@ impl ParsedUrl {
             spec,
             secrets,
             names_tls,
+            names_channel_binding,
             names_ca_file,
         })
     }
@@ -527,6 +606,7 @@ fn parse_redis_url(parsed: &url::Url) -> Result<ParsedUrl> {
             ..Secrets::default()
         },
         names_tls: true,
+        names_channel_binding: false,
         names_ca_file: false,
     })
 }
@@ -581,6 +661,7 @@ fn parse_redis_cli(line: &str) -> Result<ParsedUrl> {
         spec: ConnectSpec::redis("127.0.0.1", Driver::Redis.default_port()),
         secrets: Secrets::default(),
         names_tls: true,
+        names_channel_binding: false,
         names_ca_file: false,
     };
     let words = words(line)?;
@@ -792,6 +873,11 @@ impl ConnectSpec {
                     (true, true) => TlsMode::VerifyFull,
                     (true, false) => TlsMode::VerifyCa,
                 }
+            }
+            (Driver::Postgres, TlsMode::Prefer, _)
+                if self.channel_binding == ChannelBinding::Require =>
+            {
+                TlsMode::Require
             }
             (Driver::Postgres | Driver::ClickHouse, TlsMode::Require, Some(_)) => TlsMode::VerifyCa,
             (
@@ -1120,6 +1206,41 @@ mod tests {
         ));
         // Another program's line is no redis-cli line.
         assert!(ParsedUrl::parse("redis-client -h x").is_err());
+    }
+
+    #[test]
+    fn postgres_channel_binding_and_native_roots() {
+        let url = "postgresql://role:p%40ss@ep-example-123.us-east-2.aws.neon.tech/shop?sslmode=require&channel_binding=require";
+        let parsed = ParsedUrl::parse(url).unwrap();
+        assert!(parsed.names_channel_binding);
+        assert_eq!(parsed.spec.channel_binding, ChannelBinding::Require);
+        assert_eq!(parsed.secrets.password.as_deref(), Some("p@ss"));
+        assert!(!format!("{parsed:?}").contains("p@ss"));
+        for query in [
+            "sslrootcert=system",
+            "sslmode=verify-full&sslrootcert=system",
+        ] {
+            let parsed = ParsedUrl::parse(&format!("postgres://db/shop?{query}")).unwrap();
+            assert!(parsed.names_tls && parsed.names_ca_file && !parsed.names_channel_binding);
+            assert_eq!(parsed.spec.tls, TlsMode::VerifyFull);
+            assert!(parsed.spec.ca_file.is_none());
+        }
+        for query in [
+            "channel_binding=",
+            "channel_binding=sentinel",
+            "channel_binding=require&channel_binding=disable",
+            "sslmode=disable&channel_binding=require",
+            "sslrootcert=system&sslmode=require",
+            "sslmode=prefer&sslrootcert=system",
+        ] {
+            let err =
+                ParsedUrl::parse(&format!("postgres://me:sentinel@db/shop?{query}")).unwrap_err();
+            assert!(!err.to_string().contains("sentinel"));
+        }
+        let other =
+            ParsedUrl::parse("mysql://db/shop?channel_binding=require&sslrootcert=system").unwrap();
+        assert!(!other.names_channel_binding);
+        assert_eq!(other.spec.ca_file, Some("system".into()));
     }
 
     #[test]

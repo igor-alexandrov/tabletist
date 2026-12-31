@@ -470,6 +470,13 @@ fn details(
         tls_word(row.candidate.spec.tls)
     );
     skin.secondary(ui, &tls, palette.secondary);
+    let binding = row.candidate.spec.channel_binding;
+    if binding != tabletist_db::ChannelBinding::Prefer {
+        let text = skin
+            .say(msgid("Channel binding: {mode}"))
+            .replace("{mode}", binding.name());
+        skin.secondary(ui, &text, palette.secondary);
+    }
     ui.add_space(10.0);
     label(ui, &gettext(locale, "Environment"));
     let names = ENVIRONMENT_NAMES.map(|name| look.label(name));

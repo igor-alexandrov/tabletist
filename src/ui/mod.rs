@@ -186,6 +186,8 @@ mod language_tests;
 #[cfg(test)]
 mod look_switch_tests;
 pub mod menu;
+#[cfg(test)]
+mod neon_tests;
 pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
@@ -12284,6 +12286,24 @@ value_tags   = true
     const INTERCEPT_WARNING: &str = "The password can be intercepted on the network. \
                                      To prevent it, verify the certificate and host, \
                                      or use an SSH tunnel.";
+
+    #[test]
+    fn postgres_channel_binding_is_editable_in_every_look() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::with_size(egui::vec2(1440.0, 1200.0));
+            harness.set_look(look);
+            new_connection(&mut harness);
+            harness.click(&look.label("PostgreSQL"));
+            assert!(harness.has(&look.label("Channel binding")));
+            harness.click_lowest("require");
+            assert_eq!(
+                ssh_form(&mut harness).channel_binding,
+                tabletist_db::ChannelBinding::Require
+            );
+            harness.click(&look.label("MySQL"));
+            assert!(!harness.has(&look.label("Channel binding")));
+        }
+    }
 
     #[test]
     fn the_dialog_warns_when_a_remote_password_is_not_protected() {

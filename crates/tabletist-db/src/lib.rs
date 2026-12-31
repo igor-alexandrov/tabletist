@@ -31,6 +31,8 @@ pub mod files;
 pub mod fixtures;
 mod lookup;
 mod mysql;
+mod neon;
+pub use neon::NeonEndpoint;
 mod pg;
 pub mod plan;
 pub mod proposal;
@@ -83,8 +85,8 @@ pub use script::{
     StatementResult, StopFlag, TableOrigin,
 };
 pub use spec::{
-    Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,
-    SshSpec, TlsMode,
+    Browsing, ChannelBinding, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls,
+    Secrets, SshAuth, SshSpec, TlsMode,
 };
 pub use ssh::HostKeys;
 pub use stream::Streamed;
@@ -201,6 +203,7 @@ impl Connection {
         host_keys: &HostKeys,
         access: Access,
     ) -> Result<Self> {
+        spec.channel_binding.validate(spec.tls)?;
         // A file is opened here, whatever tunnel its spec still names.
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
