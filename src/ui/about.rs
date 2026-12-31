@@ -14,7 +14,7 @@ const ICON: &[u8] = include_bytes!("../../assets/icon/tabletist.svg");
 const ICON_SIZE: f32 = 72.0;
 
 /// As LICENSE has it.
-const COPYRIGHT: &str = "© 2026 Igor Alexandrov";
+const COPYRIGHT: &str = "© 2026 Igor Aleksandrov";
 
 /// The fonts this build bundles, each with its licence as the font's
 /// authors give it: the SIL Open Font License has its notice go with the

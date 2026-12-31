@@ -314,7 +314,7 @@ jobs:
           $strings = [ordered]@{
             ProductName     = 'Tabletist'
             FileDescription = $package.description
-            LegalCopyright  = 'Copyright (c) 2026 Igor Alexandrov'
+            LegalCopyright  = 'Copyright (c) 2026 Igor Aleksandrov'
             FileVersion     = $package.version
             ProductVersion  = $package.version
           }
