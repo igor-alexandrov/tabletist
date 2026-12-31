@@ -6903,7 +6903,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist"
-version = "2026.12.2"
+version = "2026.12.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-cli"
-version = "2026.12.2"
+version = "2026.12.3"
 dependencies = [
  "clap",
  "clap_complete",
@@ -6987,7 +6987,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-core"
-version = "2026.12.2"
+version = "2026.12.3"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
