@@ -274,12 +274,12 @@ fn a_results_copy_is_said_on_the_terminal_status_line() {
     assert!(harness.painted.iter().any(said), "{:?}", harness.painted);
 }
 
-/// Test 6: the row panel's Copy row ▾ copies the cursor's row, whole.
+/// Test 6: the row panel's Copy row copies the cursor's row, whole.
 #[test]
 fn the_row_panels_copy_row_copies_the_row_in_a_format() {
     let (mut harness, tab, id) = covers_in(Look::macos());
     rectangle(&mut harness, tab, id);
-    harness.click("Copy row ▾");
+    harness.click("Copy row");
     harness.copied = None;
     harness.click("Copy row as JSON");
     let json = harness.copied.clone().expect("JSON");
@@ -536,7 +536,7 @@ fn sql_insert_of_a_new_row_gives_unset_cells_their_default() {
     );
 }
 
-/// The row panel's title and the line under it end before Copy row ▾. In
+/// The row panel's title and the line under it end before Copy row. In
 /// a narrow window the button gives up its words, its name kept, and the
 /// title is cut only where it still does not fit.
 #[test]
@@ -546,19 +546,37 @@ fn the_row_panels_title_keeps_clear_of_copy_row() {
     harness.settle();
     let whole = "Row · id 2";
     assert!(painted(&harness, whole), "{:?}", harness.painted);
-    assert!(painted(&harness, "Copy row ▾"));
+    assert!(painted(&harness, "Copy row"));
     harness.size.x = 700.0;
     harness.settle();
-    assert!(harness.has("Copy row ▾"));
-    assert!(!painted(&harness, "Copy row ▾"), "{:?}", harness.painted);
-    assert!(painted(&harness, "▾"), "{:?}", harness.painted);
+    assert!(harness.has("Copy row"));
+    assert!(!painted(&harness, "Copy row"), "{:?}", harness.painted);
     let cut = |(text, _): &(String, egui::Color32)| text.starts_with("Ro") && text.ends_with('…');
     let shown = painted(&harness, whole) || harness.painted.iter().any(cut);
     assert!(shown, "{:?}", harness.painted);
 }
 
+/// The bundled classic fonts have no `▾`: the button's arrow is the icon,
+/// beside its words and without them.
+#[test]
+fn copy_row_paints_no_character_its_fonts_lack() {
+    for look in [
+        Look::macos(),
+        Look::standard(),
+        Look::macos().with_keys(crate::keymap::Layout::Windows),
+    ] {
+        let (mut harness, tab, id) = covers_in(look);
+        select(&mut harness, tab, id, (1, 2));
+        for width in [harness.size.x, 700.0] {
+            harness.size.x = width;
+            assert!(harness.has("Copy row"));
+            assert_eq!(harness.missing_glyphs, [], "{width} wide");
+        }
+    }
+}
+
 /// Test 6: `gy` in the row panel of a new row opens nothing, as the macOS
-/// look's Copy row ▾ is not drawn there: its TSV would copy nothing.
+/// look's Copy row is not drawn there: its TSV would copy nothing.
 #[test]
 fn gy_in_the_row_panel_of_a_new_row_opens_nothing() {
     let (mut harness, tab, id) = covers_in(Look::omarchy());
@@ -612,7 +630,7 @@ fn gy_in_the_row_panel_copies_its_row() {
 fn copy_row_as_tsv_says_so() {
     let (mut harness, tab, id) = covers_in(Look::macos());
     select(&mut harness, tab, id, (1, 2));
-    harness.click("Copy row ▾");
+    harness.click("Copy row");
     harness.click("Copy row as TSV");
     assert_eq!(said(&harness).as_deref(), Some("Copied 1 row as TSV"));
 }

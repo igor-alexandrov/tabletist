@@ -857,25 +857,26 @@ fn draw(
                     }
                 };
                 // Both lines end 8 before the buttons at the right: the
-                // three icons and, but over a new row, Copy row ▾. Where
+                // three icons and, but over a new row, Copy row. Where
                 // they do not fit beside its words, the button gives them
                 // up, its name kept; what still does not fit is cut, the
                 // title named whole.
-                let copy_text = format!("{} ▾", gettext(locale, "Copy row"));
+                let copy_text = gettext(locale, "Copy row");
                 let icons_left = header.right() - 8.0 - 3.0 * 34.0;
                 let room_beside = |button: Option<&widgets::ButtonSpec<'_>>| {
                     let buttons_left = icons_left - button.map_or(0.0, |b| b.width(ui, &look));
                     (buttons_left - 8.0 - header.left() - side).max(0.0)
                 };
-                let worded = widgets::ButtonSpec::new(&copy_text).icon(Icon::Copy);
+                let worded = widgets::ButtonSpec::new(&copy_text).icon(Icon::Copy).menu();
                 let widest = title_role
                     .width(ui.ctx(), look.faces, &title)
                     .max(sub_role.width(ui.ctx(), look.faces, &under));
                 let copy_button = if widest <= room_beside(Some(&worded)) {
                     worded
                 } else {
-                    widgets::ButtonSpec::new("▾")
+                    widgets::ButtonSpec::new("")
                         .icon(Icon::Copy)
+                        .menu()
                         .label(&copy_text)
                 };
                 let room = room_beside(fresh.is_none().then_some(&copy_button));
@@ -963,7 +964,7 @@ fn draw(
                         }
                     });
                 }
-                // Copy row ▾, left of them: the row in a format. A new row
+                // Copy row, left of them: the row in a format. A new row
                 // is no row of the page's to copy.
                 if fresh.is_none() {
                     let button = copy_button;

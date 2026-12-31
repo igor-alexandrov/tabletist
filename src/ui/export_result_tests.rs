@@ -562,7 +562,7 @@ fn quick_open_exports_the_result_in_front() {
     assert!(sheet(&harness).is_some_and(|open| open.result.is_some()));
 }
 
-/// Test 4, S8: the row panel's Copy row ▾ ends with Export row…, which
+/// Test 4, S8: the row panel's Copy row ends with Export row…, which
 /// exports the panel's row alone, whatever range stands; on a table's
 /// row and on a result's.
 #[test]
@@ -576,7 +576,7 @@ fn export_row_exports_the_panels_row_alone() {
     select(&mut harness, tab, id, (0, 1));
     harness.press(Key::ArrowDown, Modifiers::SHIFT);
     harness.press(Key::ArrowDown, Modifiers::SHIFT);
-    harness.click("Copy row ▾");
+    harness.click("Copy row");
     assert!(painted(&harness, "Export row…"), "{:?}", harness.painted);
     harness.click("Export row…");
     let open = sheet(&harness).expect("the sheet");
@@ -588,7 +588,7 @@ fn export_row_exports_the_panels_row_alone() {
     // The panel asks where; its rows are the cursor's row alone.
     assert_eq!(harness.app.backend.export_asks.len(), 1);
     harness.app.apply(Action::CloseDialog);
-    // A result's, as its panel's Copy row ▾ asks for it (its fields hold
+    // A result's, as its panel's Copy row asks for it (its fields hold
     // no keyboard: none can be edited; plan, B15).
     let (mut harness, tab, _id) = editor_in(Look::omarchy(), TEXT, covers(3, true), false);
     click_cell(&mut harness, 3);

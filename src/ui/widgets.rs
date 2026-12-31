@@ -1409,7 +1409,12 @@ pub struct ButtonSpec<'a> {
     link: bool,
     /// The text in the danger colour.
     drops: bool,
+    /// A chevron ends it: a press opens a menu under it.
+    menu: bool,
 }
+
+/// The chevron that ends a button with a menu, as wide as the others'.
+const MENU_CHEVRON: f32 = 10.0;
 
 impl<'a> ButtonSpec<'a> {
     pub fn new(text: &'a str) -> Self {
@@ -1433,7 +1438,16 @@ impl<'a> ButtonSpec<'a> {
             quiet: false,
             link: false,
             drops: false,
+            menu: false,
         }
+    }
+
+    /// A button that opens a menu under it: a chevron ends it, drawn as
+    /// an icon, since the bundled classic fonts have no `▾`. Its text may
+    /// be empty, where the icon and the chevron are all there is room for.
+    pub fn menu(mut self) -> Self {
+        self.menu = true;
+        self
     }
 
     /// For a button as wide as its container: the icon and the text start
@@ -1630,6 +1644,12 @@ impl<'a> ButtonSpec<'a> {
         Text::one(look, self.shortcut_text_role(look), keys, color)
     }
 
+    /// Space before the chevron: the icon's own gap already stands there
+    /// where no text follows the icon.
+    fn menu_gap(&self) -> f32 {
+        if self.text.is_empty() { 0.0 } else { self.gap }
+    }
+
     /// The button's width.
     pub fn width(&self, ui: &Ui, look: &Look) -> f32 {
         let mut width =
@@ -1640,6 +1660,9 @@ impl<'a> ButtonSpec<'a> {
         if let Some(shortcut) = self.shortcut {
             width +=
                 self.gap + measure(ui, self.shortcut_text(shortcut, look, Color32::PLACEHOLDER));
+        }
+        if self.menu {
+            width += self.menu_gap() + MENU_CHEVRON;
         }
         width.ceil()
     }
@@ -1820,6 +1843,19 @@ impl<'a> ButtonSpec<'a> {
             x += size + self.gap;
         }
         x += paint_text(ui, x, y, self.label_text(look, text));
+        if self.menu {
+            // Last, whatever stands before it.
+            let right = if self.justified {
+                rect.right() - self.padding
+            } else {
+                rect.center().x + content / 2.0
+            };
+            let center = egui::pos2(right - MENU_CHEVRON / 2.0, y);
+            Icon::ChevronDown.image(shortcut, MENU_CHEVRON).paint_at(
+                ui,
+                Rect::from_center_size(center, vec2(MENU_CHEVRON, MENU_CHEVRON)),
+            );
+        }
         if let Some(keys) = self.shortcut {
             let keys = self.shortcut_text(keys, look, shortcut);
             if self.justified {

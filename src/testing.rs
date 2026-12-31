@@ -36,6 +36,10 @@ pub struct Harness {
     /// Each piece of text the last frame painted, where, and the rect it
     /// was clipped to: what shows it.
     pub clipped_text: Vec<(String, egui::Rect, egui::Rect)>,
+    /// Each character the last frame painted that no font behind its text
+    /// has, with that text. The window also has the fonts of the system,
+    /// which may draw it; a computer without one shows an empty box.
+    pub missing_glyphs: Vec<(char, String)>,
     /// Where the last frame drew each row of a grid, as a screen reader
     /// has it: what [`Harness::is_row_number`] reads.
     pub grid_rows: Vec<egui::Rect>,
@@ -274,6 +278,7 @@ impl Harness {
         self.painted.clear();
         self.text_rects.clear();
         self.clipped_text.clear();
+        self.missing_glyphs.clear();
         self.slanted.clear();
         self.struck.clear();
         self.fills.clear();
@@ -310,6 +315,16 @@ impl Harness {
                 self.text_rects.push((words.to_owned(), rect));
                 self.clipped_text.push((words.to_owned(), rect, clip));
                 let sections = &text.galley.job.sections;
+                for section in sections {
+                    let piece = words.get(section.byte_range.start.0..section.byte_range.end.0);
+                    // Every face has ASCII.
+                    for character in piece.unwrap_or_default().chars().filter(|c| !c.is_ascii()) {
+                        let font = &section.format.font_id;
+                        if !self.ctx.fonts_mut(|fonts| fonts.has_glyph(font, character)) {
+                            self.missing_glyphs.push((character, words.to_owned()));
+                        }
+                    }
+                }
                 if !sections.is_empty() && sections.iter().all(|section| section.format.italics) {
                     self.slanted.push(words.to_owned());
                 }
@@ -1316,6 +1331,7 @@ impl Harness {
             painted: Vec::new(),
             text_rects: Vec::new(),
             clipped_text: Vec::new(),
+            missing_glyphs: Vec::new(),
             grid_rows: Vec::new(),
             slanted: Vec::new(),
             struck: Vec::new(),
