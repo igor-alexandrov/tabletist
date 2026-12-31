@@ -41,6 +41,32 @@ pub fn write_sqlite(path: &Path, sql: &str) -> Result<()> {
         .map_err(|error| Error::Io(error.to_string()))
 }
 
+/// The Bookshop as a DuckDB snapshot's script: its tables, a second schema,
+/// and what a snapshot leaves out, a view and a table with a generated
+/// column.
+pub const BOOKSHOP_DUCKDB_SQL: &str = include_str!("../fixtures/bookshop/duckdb.sql");
+
+/// Creates a new DuckDB file at `path` made by `sql`, at rest: closed, its
+/// changes in the file and in no other beside it. Refuses to touch an
+/// existing file, as [`write_sqlite_demo`] does.
+pub fn write_duckdb(path: &Path, sql: &str) -> Result<()> {
+    if path.exists() {
+        return Err(Error::Io(format!("{} already exists", path.display())));
+    }
+    let io = |error: duckdb::Error| Error::Io(error.to_string());
+    let connection = duckdb::Connection::open(path).map_err(io)?;
+    connection.execute_batch(sql).map_err(io)?;
+    connection.execute_batch("CHECKPOINT").map_err(io)?;
+    connection
+        .close()
+        .map_err(|(_, error)| Error::Io(error.to_string()))
+}
+
+/// Creates a new DuckDB file at `path` holding the Bookshop, at rest.
+pub fn write_duckdb_bookshop(path: &Path) -> Result<()> {
+    write_duckdb(path, BOOKSHOP_DUCKDB_SQL)
+}
+
 /// The files [`write_bookshop_files`] writes, by name.
 pub const BOOKSHOP_FILES: [&str; 7] = [
     "authors.tsv",

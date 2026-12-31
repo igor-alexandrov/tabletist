@@ -20,6 +20,7 @@
 mod attach;
 mod database;
 mod edit;
+pub mod snapshot;
 mod spill;
 
 use std::collections::HashMap;
