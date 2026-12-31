@@ -51,7 +51,7 @@ fn embed_windows_resources() {
         .set("ProductName", "Tabletist")
         .set("FileDescription", &description)
         // As in LICENSE.
-        .set("LegalCopyright", "Copyright (c) 2026 Igor Alexandrov");
+        .set("LegalCopyright", "Copyright (c) 2026 Igor Aleksandrov");
     if let Err(error) = resources.compile() {
         // A program without its icon must not pass for a good build.
         panic!(

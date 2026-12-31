@@ -16,7 +16,7 @@ const past: [string, string][] = [['September 29, 2026', 'The repository opens o
 		<div><h2>Send a change</h2><p>Small fixes can come straight as a pull request. For something larger, open an issue first so nobody works on it twice.</p><p>Tests run on Linux, macOS and Windows, against real PostgreSQL, MySQL and MariaDB servers.</p><p><a class="btn" href="/build-from-source/">Set up a build</a></p></div>
 	</div></section>
 	<section class="section"><div class="wrap split top"><div><h2>Translate it</h2><p>Messages are in plain text files. Brazilian Portuguese is complete and waiting for a native speaker to read it.</p></div><p><a class="more" href="/translating/">How to translate Tabletist</a></p></div></section>
-	<section class="section"><div class="wrap split even top"><div><h2>People</h2><p>Igor Alexandrov writes and maintains Tabletist. These people have contributed code.</p><ul class="pp">{people.map((p) => <li><a href={`https://github.com/${p}`}>{p}</a></li>)}</ul></div>
+	<section class="section"><div class="wrap split even top"><div><h2>People</h2><p>Igor Aleksandrov writes and maintains Tabletist. These people have contributed code.</p><ul class="pp">{people.map((p) => <li><a href={`https://github.com/${p}`}>{p}</a></li>)}</ul></div>
 		<div><h2>So far</h2><ol class="past">{past.map(([d, t]) => <li><span class="fine">{d}</span><p>{t}</p></li>)}</ol><p><a class="more" href="/changelog/">Every release</a></p></div></div></section>
 	<Cta title="Know someone still waiting for their client to open?" text="Send them this page. A star helps other people find it too." second={['About', '/about/']} />
 </Site>

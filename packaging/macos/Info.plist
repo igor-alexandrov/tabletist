@@ -13,6 +13,6 @@
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 Igor Alexandrov. MIT License.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 Igor Aleksandrov. MIT License.</string>
 </dict>
 </plist>

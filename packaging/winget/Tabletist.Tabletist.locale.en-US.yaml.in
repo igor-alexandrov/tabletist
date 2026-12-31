@@ -11,7 +11,7 @@ PackageName: Tabletist
 PackageUrl: https://tabletist.com/
 License: MIT
 LicenseUrl: https://github.com/tabletist/tabletist/blob/main/LICENSE
-Copyright: Copyright (c) 2026 Igor Alexandrov
+Copyright: Copyright (c) 2026 Igor Aleksandrov
 ShortDescription: A native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files
 Description: |-
   A fast, native database client for PostgreSQL, MySQL (and MariaDB), SQLite, BigQuery and Redis, and for folders of CSV, Parquet, JSON and Excel files, which it opens as tables through DuckDB.

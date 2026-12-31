@@ -13,7 +13,7 @@ const engines = [
 	['postgresql', 'PostgreSQL', 'read, edit'], ['mysql', 'MySQL', 'read, edit'], ['mariadb', 'MariaDB', 'read, edit'], ['sqlite', 'SQLite', 'read, edit'],
 	['duckdb', 'DuckDB', 'read, edit'], ['bigquery', 'BigQuery', 'read-only'], ['redis', 'Redis', 'read-only'],
 ] as const;
-const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Tabletist', applicationCategory: 'DeveloperApplication', operatingSystem: 'macOS, Windows, Linux', softwareVersion: RELEASE, license: 'https://opensource.org/license/mit', url: 'https://tabletist.com/', downloadUrl: 'https://tabletist.com/download/', codeRepository: REPO, offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }, author: { '@type': 'Person', name: 'Igor Alexandrov', url: 'https://igor.works' } };
+const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Tabletist', applicationCategory: 'DeveloperApplication', operatingSystem: 'macOS, Windows, Linux', softwareVersion: RELEASE, license: 'https://opensource.org/license/mit', url: 'https://tabletist.com/', downloadUrl: 'https://tabletist.com/download/', codeRepository: REPO, offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }, author: { '@type': 'Person', name: 'Igor Aleksandrov', url: 'https://igor.works' } };
 ---
 <Site title="Tabletist, a database client for you and your agents" description="A native desktop app for humans and a CLI for coding agents, on the same saved connections. PostgreSQL, MySQL, SQLite, DuckDB, files and more. Free and open source." schema={schema}>
 	<section class="top">
