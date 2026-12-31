@@ -137,7 +137,11 @@ impl App {
     /// The Queries section's rows for `tab`'s connection: each query's
     /// id, name, and what it is.
     pub fn query_rows(&self, tab: ConnTabId) -> Vec<(String, String, Standing)> {
-        let Some(workspace) = self.workspace(tab) else {
+        // None where there is no editor to open one in.
+        let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| !workspace.structure_only())
+        else {
             return Vec::new();
         };
         let Some(library) = self.library() else {

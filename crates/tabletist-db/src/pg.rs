@@ -1159,6 +1159,7 @@ impl Conn {
         };
         Ok(Structure {
             unedited: None,
+            engine: None,
             columns,
             primary_key,
             indexes,

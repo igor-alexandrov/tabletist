@@ -211,7 +211,7 @@ In a [ClickHouse](/connections/#clickhouse) window:
 
 | Keys | Do |
 | --- | --- |
-| Mod+R | Check the server again |
+| Mod+R | Read the table again, or with no tab open the databases and the server |
 
 ## Editing
 
@@ -461,7 +461,7 @@ cursor in full: `book_covers · table · 13 rows`.
 
 | Keys | Do |
 | --- | --- |
-| `R` | Check the server again |
+| `R` | Read the table again, or with no tab open the databases and the server |
 
 ### The start screen
 

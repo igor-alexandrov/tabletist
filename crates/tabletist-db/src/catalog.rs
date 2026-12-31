@@ -20,7 +20,7 @@ pub struct ColumnEntry {
 /// A table, view or materialized view, by schema and name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ObjectRef {
-    /// Schema (PostgreSQL), database (MySQL) or attached database (SQLite).
+    /// Schema (PostgreSQL), database (MySQL, ClickHouse) or attached database (SQLite).
     pub schema: String,
     pub name: String,
 }
@@ -38,7 +38,7 @@ impl ObjectRef {
 pub enum ObjectKind {
     Table,
     View,
-    /// PostgreSQL only.
+    /// PostgreSQL's and ClickHouse's.
     MaterializedView,
 }
 
@@ -177,6 +177,22 @@ pub struct Structure {
     /// Files connection says so: an Excel file's, a `.duckdb` file's, an
     /// attached connection's.
     pub unedited: Option<crate::Unedited>,
+    /// What keeps a ClickHouse table, and what its server left unsaid of
+    /// it; `None` on every other engine.
+    pub engine: Option<EngineFacts>,
+}
+
+/// A ClickHouse table's engine, and what the rest of its [`Structure`] may
+/// lack because of what its user is allowed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EngineFacts {
+    /// `MergeTree`, `Distributed`, `View`, `Dictionary`...
+    pub name: String,
+    /// The server did not say that the user is shown every column, so some
+    /// may be missing.
+    pub columns_unsure: bool,
+    /// The user may not read which skipping indexes there are.
+    pub skipping_refused: bool,
 }
 
 impl Structure {

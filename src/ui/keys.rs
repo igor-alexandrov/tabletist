@@ -592,15 +592,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let redis_window = app
         .workspace(active)
         .is_some_and(|workspace| workspace.redis.is_some());
-    // A window that shows its server alone has no tree for the arrows.
-    let server_window = app
-        .workspace(active)
-        .is_some_and(crate::model::Workspace::server_only);
     // The History tab's list is somewhere else: its arrows are its own,
     // unless the person went to the tree.
     let tree_arrows = !editing
         && !redis_window
-        && !server_window
         && app.workspace(active).is_some_and(|workspace| {
             let nowhere_else = !any_grid
                 && structure.is_none()
@@ -738,7 +733,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // `pane` says where the user last worked, not `tree_arrows`, which
     // also sends the arrows to the tree where there is no grid to move in.
     let on_tree = !redis_window
-        && !server_window
         && app
             .workspace(active)
             .is_some_and(|workspace| workspace.pane == crate::model::Pane::Tree);
@@ -3686,14 +3680,6 @@ fn letters(
         .is_some_and(|workspace| workspace.redis.is_some())
     {
         redis_letters(app, ctx, tab, actions);
-        return;
-    }
-    // A window that shows its server alone has the letters read above
-    // (Reload, Help) and no more: no tree, rows or `:` line.
-    if app
-        .workspace(tab)
-        .is_some_and(crate::model::Workspace::server_only)
-    {
         return;
     }
     if !terminal {

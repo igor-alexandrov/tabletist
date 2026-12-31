@@ -1,13 +1,14 @@
 //! A connection's session with ClickHouse: opened only on one server that
 //! took the login and shows the session its own statements, and asked for
-//! nothing but that so far. It lists nothing and runs nothing of a
-//! person's: each of those is refused here, below every caller.
+//! that and for what the server holds ([`catalog`]). It reads no rows and
+//! runs nothing of a person's: each of those is refused here, below every
+//! caller.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::check::{Server, TWO_SERVERS};
-use super::{Endpoint, Login, Session};
+use super::{Endpoint, Login, Session, catalog};
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
@@ -24,7 +25,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// left mid-run included.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
-const NOT_YET: &str = "a ClickHouse connection shows its server and nothing in it yet";
+const NOT_YET: &str = "a ClickHouse connection shows what the server has, and reads no rows yet";
 
 pub(crate) struct Conn {
     session: Session,
@@ -147,28 +148,34 @@ impl Adapter for Conn {
         Ok(None)
     }
 
+    /// None to switch to: its databases are the schemas, as on MySQL.
     async fn list_databases(&self) -> Result<Vec<String>> {
-        Err(Error::Unsupported(NOT_YET))
+        Ok(Vec::new())
     }
 
     async fn list_schemas(&self) -> Result<Vec<String>> {
-        Err(Error::Unsupported(NOT_YET))
+        catalog::schemas(&self.session).await
     }
 
-    async fn list_objects(&self, _schema: &str) -> Result<Vec<ObjectInfo>> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
+        catalog::objects(&self.session, schema).await
     }
 
+    /// Asked by programs alone, which no ClickHouse connection answers yet.
     async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
         Err(Error::Unsupported(NOT_YET))
     }
 
-    async fn describe(&self, _object: &ObjectRef) -> Result<Structure> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
+        catalog::structure(&self.session, object).await
     }
 
-    async fn ddl(&self, _object: &ObjectRef) -> Result<Ddl> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn ddl(&self, object: &ObjectRef) -> Result<Ddl> {
+        let server = {
+            let server = self.server.lock().unwrap_or_else(PoisonError::into_inner);
+            format!("ClickHouse {}", server.version)
+        };
+        catalog::ddl(&self.session, object, server).await
     }
 
     async fn fetch_rows(&self, _query: &RowQuery) -> Result<RowPage> {
@@ -259,6 +266,14 @@ mod tests {
         Sees(u8),
         /// Bytes sent as they are.
         Raw(&'static str),
+        /// It is the server ONE, and answers a statement that holds the
+        /// first text with the second: a body, or an error's code.
+        Has(
+            &'static [(
+                &'static str,
+                std::result::Result<&'static str, &'static str>,
+            )],
+        ),
         Nothing,
     }
 
@@ -291,15 +306,29 @@ mod tests {
                         heard.lock().unwrap().push((at, sql.clone()));
                         let id = match says {
                             Says::Is(id) => id,
-                            Says::Sees(_) | Says::Raw(_) | Says::Nothing => ONE,
+                            Says::Sees(_) | Says::Raw(_) | Says::Has(_) | Says::Nothing => ONE,
                         };
-                        let body = if sql.starts_with("KILL") {
+                        let held = match says {
+                            Says::Has(held) => held.iter().find(|(asked, _)| sql.contains(asked)),
+                            _ => None,
+                        };
+                        if let Some((_, Err(code))) = held {
+                            let refused = format!(
+                                "HTTP/1.1 500 Error\r\nX-ClickHouse-Exception-Code: {code}\r\n\
+                                 Content-Length: 7\r\n\r\nPRIVATE"
+                            );
+                            let _ = socket.write_all(refused.as_bytes()).await;
+                            continue;
+                        }
+                        let body = if let Some((_, Ok(body))) = held {
+                            (*body).to_owned()
+                        } else if sql.starts_with("KILL") {
                             String::new()
                         } else if sql.contains("countIf") {
                             format!("{id}\t0\t1\n")
                         } else {
                             let seen = match says {
-                                Says::Is(_) => 1,
+                                Says::Is(_) | Says::Has(_) => 1,
                                 Says::Sees(seen) => seen,
                                 Says::Raw(raw) => {
                                     let _ = socket.write_all(raw.as_bytes()).await;
@@ -392,7 +421,8 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), 3, "the zone asks nothing");
     }
 
-    /// Everything a connection may be asked but who its server is: refused
+    /// Everything a connection may be asked but who its server is and what it
+    /// holds: refused
     /// with no request and no connection more, on a session forced to write
     /// too, which no open gives.
     #[tokio::test]
@@ -409,7 +439,7 @@ mod tests {
             let before = sent();
             assert_eq!(before, (2, 2));
 
-            refuses_the_catalog(&connection).await;
+            refuses_programs(&connection).await;
             refuses_rows(&connection).await;
             refuses_statements(&connection).await;
             refuses_changes(&connection).await;
@@ -448,17 +478,9 @@ mod tests {
         }
     }
 
-    async fn refuses_the_catalog(connection: &Connection) {
-        unsupported(connection.list_databases().await);
-        unsupported(connection.catalog_databases().await);
-        unsupported(connection.list_schemas().await);
-        unsupported(connection.list_objects("system").await);
+    /// What only a program asks of a catalog.
+    async fn refuses_programs(connection: &Connection) {
         unsupported(connection.list_columns("system").await);
-        let (schemas, objects) = connection.list_tree("system").await;
-        unsupported(schemas);
-        unsupported(objects);
-        unsupported(connection.describe(&table()).await);
-        unsupported(connection.ddl(&table()).await);
         let origin = crate::TableOrigin::Named(table());
         assert!(connection.result_table(&origin).await.is_err());
         // Whether anything is hidden or not.
@@ -477,9 +499,6 @@ mod tests {
         query.raw_where = Some("1 = 1".into());
         let stop = StopFlag::new();
         unsupported(connection.fetch_rows(&query).await);
-        let (structure, page) = connection.open(&table(), &query, &stop).await;
-        unsupported(structure);
-        unsupported(page);
         unsupported(connection.count_rows(&query).await);
         unsupported(connection.count_up_to(&query, 5).await);
         unsupported(connection.export_statement(&query, &[]).await);
@@ -601,6 +620,183 @@ mod tests {
             let applied = proposal::apply(connection, &plan, &|_| true, &Hooks::default()).await;
             assert!(matches!(applied, Applied::Failed(_)), "{applied:?}");
         }
+    }
+
+    const NAMES: &str = "name\nString\n";
+
+    fn catalog_statements(heard: &Heard) -> Vec<String> {
+        let heard = heard.lock().unwrap();
+        // After the two checks of the connect.
+        heard[2..].iter().map(|(_, sql)| sql.clone()).collect()
+    }
+
+    /// Each read of the catalog is one of the fixed statements, with the
+    /// names it is asked of quoted.
+    #[tokio::test]
+    async fn the_catalog_is_read_by_fixed_statements() {
+        let (port, heard) = server(vec![Says::Has(&[
+            (
+                "FROM system.databases",
+                Ok("name\nString\ndefault\nit\\'s\n"),
+            ),
+            (
+                "FROM system.tables WHERE database = 'it''s \\\\' AND NOT is_temporary",
+                Ok(
+                    "name\tengine\ttotal_rows\nString\tString\tNullable(UInt64)\n\
+                    books\tMergeTree\t3\nby_day\tMaterializedView\t\\N\nnew\tView\t\\N\n",
+                ),
+            ),
+            (
+                "FROM system.tables WHERE database = 'shop' AND name = 'a`b'",
+                Ok(
+                    "engine\tsorting_key\tprimary_key\tcomment\nString\tString\tString\tString\n\
+                    MergeTree\tid, lower(a)\tid\tthe books\n",
+                ),
+            ),
+            (
+                "FROM system.columns",
+                Ok("name\ttype\tdefault_kind\tdefault_expression\tcomment\n\
+                    String\tString\tString\tString\tString\n\
+                    id\tUInt64\t\t\t\n"),
+            ),
+            (
+                "FROM system.data_skipping_indices",
+                Ok(
+                    "name\ttype_full\texpr\tgranularity\nString\tString\tString\tUInt64\n\
+                    i\tminmax\tlower(a)\t4\n",
+                ),
+            ),
+            ("CHECK GRANT", Ok("result\nUInt8\n1\n")),
+            (
+                "SHOW CREATE",
+                Ok("statement\nString\nCREATE TABLE a\\n(\\n)\n"),
+            ),
+        ])])
+        .await;
+        let conn = connect(port, SOON).await.unwrap();
+        assert_eq!(conn.list_databases().await.unwrap(), Vec::<String>::new());
+        assert_eq!(conn.list_schemas().await.unwrap(), ["default", "it's"]);
+        let objects = conn.list_objects("it's \\").await.unwrap();
+        let listed: Vec<_> = objects
+            .iter()
+            .map(|object| (object.name.as_str(), object.kind, object.estimated_rows))
+            .collect();
+        use crate::ObjectKind::{MaterializedView, Table, View};
+        assert_eq!(
+            listed,
+            [
+                ("books", Table, Some(3)),
+                ("by_day", MaterializedView, None),
+                ("new", View, None),
+            ]
+        );
+        let object = ObjectRef::new("shop", "a`b");
+        let structure = conn.describe(&object).await.unwrap();
+        assert_eq!(
+            structure.engine,
+            Some(crate::EngineFacts {
+                name: "MergeTree".into(),
+                ..crate::EngineFacts::default()
+            })
+        );
+        assert_eq!(structure.comment.as_deref(), Some("the books"));
+        assert!(structure.primary_key.is_empty() && structure.foreign_keys.is_empty());
+        let indexes: Vec<_> = structure
+            .indexes
+            .iter()
+            .map(|index| {
+                (
+                    index.name.as_str(),
+                    index.columns[0].as_str(),
+                    index.method.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            indexes,
+            [
+                ("ORDER BY", "id, lower(a)", Some("sorting key")),
+                ("PRIMARY KEY", "id", Some("sparse primary index")),
+                ("i", "lower(a)", Some("minmax GRANULARITY 4")),
+            ]
+        );
+        assert!(
+            structure
+                .indexes
+                .iter()
+                .all(|index| !index.unique && !index.primary)
+        );
+        let ddl = conn.ddl(&object).await.unwrap();
+        assert_eq!(ddl.text(), "CREATE TABLE a\n(\n);");
+        assert_eq!(ddl.server, "ClickHouse 25.8.1.1");
+        let sent = catalog_statements(&heard);
+        assert_eq!(sent.len(), 7, "{sent:?}");
+        assert_eq!(sent[5], "CHECK GRANT SHOW COLUMNS ON `shop`.`a\\`b`");
+        assert_eq!(sent[6], "SHOW CREATE TABLE `shop`.`a\\`b`");
+    }
+
+    /// Nothing a server leaves out passes for nothing being there.
+    #[tokio::test]
+    async fn what_a_user_is_not_shown_is_said() {
+        const TABLE: &str = "engine\tsorting_key\tprimary_key\tcomment\n\
+             String\tString\tString\tString\nMemory\t\t\t\n";
+        const COLUMNS: &str = "name\ttype\tdefault_kind\tdefault_expression\tcomment\n\
+             String\tString\tString\tString\tString\n";
+        let object = ObjectRef::new("shop", "books");
+        let (port, _) = server(vec![Says::Has(&[
+            ("FROM system.tables", Ok(TABLE)),
+            ("FROM system.columns", Ok(COLUMNS)),
+            ("FROM system.data_skipping_indices", Err("497")),
+            ("SHOW CREATE", Err("497")),
+            ("FROM system.databases", Err("396")),
+        ])])
+        .await;
+        let conn = connect(port, SOON).await.unwrap();
+        let facts = conn.describe(&object).await.unwrap().engine.unwrap();
+        assert!(facts.columns_unsure && facts.skipping_refused);
+        for error in [
+            conn.ddl(&object).await.unwrap_err(),
+            conn.list_schemas().await.unwrap_err(),
+        ] {
+            assert!(
+                !format!("{error:?}{error}").contains("PRIVATE"),
+                "{error:?}"
+            );
+            assert!(
+                matches!(error, Error::Query { code: Some(_), .. }),
+                "{error:?}"
+            );
+        }
+        conn.server_version().await.expect("the session goes on");
+
+        // Another error of the same reads fails the whole.
+        let (port, _) = server(vec![Says::Has(&[
+            ("FROM system.tables", Ok(TABLE)),
+            ("FROM system.columns", Ok(COLUMNS)),
+            ("FROM system.data_skipping_indices", Err("241")),
+        ])])
+        .await;
+        let conn = connect(port, SOON).await.unwrap();
+        conn.describe(&object).await.unwrap_err();
+        // No row is no table, not one with nothing in it.
+        let (port, _) = server(vec![Says::Has(&[("FROM system.tables", Ok(NAMES))])]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        let error = conn.describe(&object).await.unwrap_err();
+        assert!(error.to_string().contains("no such table"), "{error}");
+    }
+
+    /// One schema more than is taken: an error, not the first ten thousand.
+    #[tokio::test]
+    async fn a_list_that_is_cut_is_an_error() {
+        let long = format!("{NAMES}{}", "a\n".repeat(crate::MAX_LISTED as usize + 1));
+        let held: &'static [_] = Box::leak(Box::new([(
+            "FROM system.databases",
+            Ok(&*Box::leak(long.into_boxed_str())),
+        )]));
+        let (port, _) = server(vec![Says::Has(held)]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        let error = conn.list_schemas().await.unwrap_err();
+        assert!(error.to_string().contains("none of it"), "{error}");
     }
 
     #[tokio::test]

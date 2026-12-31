@@ -14,7 +14,7 @@ use super::App;
 use crate::keymap::Command;
 use crate::model::{
     Action, ConnTabId, Dialog, Found, QuickCommand, QuickGroup, QuickItem, QuickOpen, SettingsPane,
-    StartRecent, StartRow, Workspace,
+    StartRecent, StartRow,
 };
 use crate::search::{self, Tier};
 use crate::settings::OptionId;
@@ -506,11 +506,6 @@ impl App {
             self.quick_open_windows(open)
         };
         for tab in windows {
-            // Nothing in it to open, and nothing kept of the connection's
-            // tables is offered.
-            if self.workspace(tab).is_some_and(Workspace::server_only) {
-                continue;
-            }
             // A Redis window's keys and groups, by the names it holds.
             if self
                 .workspace(tab)

@@ -78,20 +78,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     // strip that says its connection was lost, with Reconnect.
     let stale = !workspace.takes_commands();
     let paint = super::Paint::of(app);
-    if workspace.server_only() {
-        let mut asked = banner(ui, paint, tab, workspace);
-        let saved = app.connections.get(&workspace.conn_id).is_some();
-        asked.extend(super::clickhouse::show(
-            ui,
-            paint,
-            tab,
-            workspace,
-            saved,
-            &app.keymap,
-        ));
-        app.actions.extend(asked);
-        return;
-    }
     if workspace.redis.is_some() {
         let asked = banner(ui, paint, tab, workspace);
         app.actions.extend(asked);
@@ -115,6 +101,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         return;
     };
     let active = workspace.active_tab;
+    let structure_only = workspace.structure_only();
     // What a lost connection left on screen reads as old. A session closed
     // while idle, or opening again for a use, left the page as it was.
     let stale = !workspace.takes_commands();
@@ -221,6 +208,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
                                 data_grid(app, ui, tab, object_tab)
                             }
                         });
+                }
+                // The server it is on, in the start screen's place.
+                None if structure_only => {
+                    let paint = super::Paint::of(app);
+                    if let Some(workspace) = app.workspace(tab) {
+                        let saved = app.connections.get(&workspace.conn_id).is_some();
+                        let asked =
+                            super::clickhouse::show(ui, paint, tab, workspace, saved, &app.keymap);
+                        app.actions.extend(asked);
+                    }
                 }
                 None => start(app, ui, tab),
             }
@@ -782,12 +779,6 @@ fn connecting(
             detail: "",
         },
     ];
-    // A window that shows its server alone has no schema to load.
-    let list = if workspace.server_only() {
-        &list[..1]
-    } else {
-        &list[..]
-    };
     let body = ui.max_rect();
     let height = states::steps_height(list.len(), &look);
     let button_height = states::button_height(&look);
@@ -817,7 +808,7 @@ fn connecting(
         // The design's 300 wide list with the button 14 under it. A step
         // that needs more (a long host, a tunnel) widens it, up to the
         // room there is.
-        let block = states::steps_width(ui, list, &look).max(300.0).min(room);
+        let block = states::steps_width(ui, &list, &look).max(300.0).min(room);
         let total = height + 14.0 + button_height;
         let top = (body.center().y - total / 2.0).max(body.top() + states::INSET);
         let center = body.center().x;
@@ -829,7 +820,7 @@ fn connecting(
             ),
         )
     };
-    states::steps(ui, steps, list, &look, &palette);
+    states::steps(ui, steps, &list, &look, &palette);
     let mut actions = Vec::new();
     if let Some(cancel) = cancel
         && cancel.show_at(ui, button, &look, &palette).clicked()
@@ -3467,6 +3458,7 @@ fn status_line(
     // row panel name their own keys in the place of the view's.
     use super::pane_hints::{self, Held};
     let held = Held::of(ui.ctx(), tab, workspace);
+    let structure_only = workspace.structure_only();
     let own = |editable: bool, pending: pane_hints::Pending| match held {
         Held::Filter => Some(pane_hints::filter(keymap, layout, locale)),
         Held::Json => Some(pane_hints::json_tree(keymap, layout, locale)),
@@ -3477,13 +3469,20 @@ fn status_line(
             locale,
             editable,
         )),
-        Held::Tree => Some(pane_hints::tree(ui.ctx(), keymap, layout, locale, pending)),
+        Held::Tree => Some(pane_hints::tree(
+            ui.ctx(),
+            keymap,
+            layout,
+            locale,
+            pending,
+            !structure_only,
+        )),
         Held::View => None,
     };
     if workspace.active_tab.is_none() {
         let tree = tree_summary(workspace, locale, settings.show_system_schemas);
         let own = own(false, pane_hints::Pending::default());
-        super::start::status_line(ui, paint, tab, keymap, tree, own.as_deref());
+        super::start::status_line(ui, paint, tab, keymap, tree, own.as_deref(), structure_only);
         return;
     }
     let read_only = workspace.access == tabletist_db::Access::ReadOnly;
@@ -3993,7 +3992,9 @@ fn status_line(
                 .zip(&ddl_words)
                 .enumerate()
                 .filter(|(index, _)| match index {
-                    2 | 3 => ddl_text,
+                    2 => ddl_text,
+                    3 => ddl_text && !structure_only,
+                    5 => !structure_only,
                     7 => ddl_visual,
                     _ => true,
                 })

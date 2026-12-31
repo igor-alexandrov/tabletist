@@ -375,8 +375,8 @@ pub enum Action {
         by: Vec<(String, String)>,
     },
     RefreshTree(ConnTabId),
-    /// Ask the server of a window that shows only its server
-    /// ([`Workspace::server_only`]) again who it is, on the session it has.
+    /// Ask the server of a window that shows its server
+    /// ([`Workspace::structure_only`]) again who it is, on the session it has.
     CheckServer(ConnTabId),
     OpenObject {
         tab: ConnTabId,
@@ -2030,16 +2030,34 @@ pub fn first_schema(schemas: &[String], database: &str) -> Option<String> {
 /// database on MySQL (its databases are its schemas), `public` on
 /// PostgreSQL, `main` on SQLite and Files. None where there is no good guess: a
 /// MySQL connection named no database, and BigQuery, whose datasets go by
-/// no default name, Redis, which has keys and no schemas, and ClickHouse,
-/// whose are not listed yet.
+/// no default name, and Redis, which has keys and no schemas. ClickHouse's is
+/// its database, or `default`, where a user is who names none.
 pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
     match driver {
         Driver::MySql if database.is_empty() => None,
         Driver::MySql => Some(database.to_owned()),
         Driver::Postgres => Some("public".to_owned()),
         Driver::Sqlite | Driver::Files => Some("main".to_owned()),
-        Driver::BigQuery | Driver::Redis | Driver::ClickHouse => None,
+        Driver::ClickHouse if database.is_empty() => Some("default".to_owned()),
+        Driver::ClickHouse => Some(database.to_owned()),
+        Driver::BigQuery | Driver::Redis => None,
     }
+}
+
+/// [`first_schema`] on a connection of `driver`: ClickHouse's `default`
+/// comes before the names other engines give theirs.
+pub fn home_schema(driver: Driver, schemas: &[String], database: &str) -> Option<String> {
+    let own = match driver {
+        Driver::ClickHouse => guessed_schema(driver, database),
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::Files => None,
+    };
+    own.filter(|own| schemas.contains(own))
+        .or_else(|| first_schema(schemas, database))
 }
 
 /// Which tables agents may read, as the editor's Tables control has it.
@@ -3049,9 +3067,9 @@ pub fn password_is_of_its_way(driver: Driver) -> bool {
     }
 }
 
-/// Whether a window of `driver` shows its server alone
-/// ([`Workspace::server_only`]).
-pub fn shows_server_only(driver: Driver) -> bool {
+/// Whether a window of `driver` shows what tables are and none of their
+/// rows ([`Workspace::structure_only`]).
+pub fn shows_structure_only(driver: Driver) -> bool {
     match driver {
         Driver::ClickHouse => true,
         Driver::Postgres
@@ -9342,24 +9360,24 @@ impl Workspace {
         match self.driver {
             // Its keys show as soon as it is up, while they are scanned.
             Driver::Redis => self.redis.is_some(),
-            // No schemas are listed on it: its server is what it shows, from
-            // the first time it is up.
-            Driver::ClickHouse => self.connected_at.is_some(),
             Driver::Postgres
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
-            | Driver::Files => {
+            | Driver::Files
+            | Driver::ClickHouse => {
                 self.tree.schemas.value.is_some() || self.tree.schemas.error.is_some()
             }
         }
     }
 
-    /// Whether the window shows its server and nothing in it: no tables,
-    /// keys, editors or history, so what is kept of those for the
-    /// connection stays kept, as it was, while it is of this type.
-    pub fn server_only(&self) -> bool {
-        shows_server_only(self.driver)
+    /// Whether the window shows what the server's tables are and nothing in
+    /// them: no rows, editors, exports or history. Its tabs are not kept
+    /// for the next launch, so what is kept of the connection from when it
+    /// was of another type stays, as it was. With no tab open it shows its
+    /// server.
+    pub fn structure_only(&self) -> bool {
+        shows_structure_only(self.driver)
     }
 
     /// The database a Redis window is on: the one switched to, else the
@@ -9466,7 +9484,7 @@ impl Workspace {
     pub fn on_start(&self) -> bool {
         // A Redis window draws its keys in that place, and a ClickHouse one
         // its server.
-        self.opened() && self.active_tab.is_none() && self.redis.is_none() && !self.server_only()
+        self.opened() && self.active_tab.is_none() && self.redis.is_none() && !self.structure_only()
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {

@@ -182,31 +182,44 @@ fn header_words(
     )
 }
 
-/// How wide the header's buttons draw, with the 12 between them.
-pub fn header_buttons_width(ui: &egui::Ui, look: &Look, locale: Locale, form: Buttons) -> f32 {
+/// How wide the header's buttons draw, with the 12 between them: Copy, and
+/// where the window has an editor to open the text in (`opens`), Open in
+/// SQL editor.
+pub fn header_buttons_width(
+    ui: &egui::Ui,
+    (look, locale): (&Look, Locale),
+    form: Buttons,
+    opens: bool,
+) -> f32 {
     let (words, keys) = header_words(ui.ctx(), look, locale);
     let [copy, open] = header_buttons(&words, &keys, form);
-    copy.width(ui, look) + 12.0 + open.width(ui, look)
+    let open = match opens {
+        true => 12.0 + open.width(ui, look),
+        false => 0.0,
+    };
+    copy.width(ui, look) + open
 }
 
-/// The header's buttons, ending at `right`, centred on `center`.
+/// The header's buttons, ending at `at`'s x, centred on its y; `opens` as
+/// for [`header_buttons_width`].
 pub fn show_header_buttons(
     ui: &mut egui::Ui,
-    right: f32,
-    center: f32,
+    at: egui::Pos2,
     form: Buttons,
+    opens: bool,
     skin: Skin,
 ) -> Asked {
     let (look, palette, locale) = skin;
     let (words, keys) = header_words(ui.ctx(), look, locale);
     let [copy, open] = header_buttons(&words, &keys, form);
     let (copy_width, open_width) = (copy.width(ui, look), open.width(ui, look));
-    let place = |x: f32, width: f32| Rect::from_min_size(pos2(x, center - 16.0), vec2(width, 32.0));
-    let open_at = place(right - open_width, open_width);
-    let copy_at = place(open_at.left() - 12.0 - copy_width, copy_width);
+    let place = |x: f32, width: f32| Rect::from_min_size(pos2(x, at.y - 16.0), vec2(width, 32.0));
+    let open_at = opens.then(|| place(at.x - open_width, open_width));
+    let copy_right = open_at.map_or(at.x, |open| open.left() - 12.0);
+    let copy_at = place(copy_right - copy_width, copy_width);
     Asked {
         copy: copy.show_at(ui, copy_at, look, palette).clicked(),
-        open: open.show_at(ui, open_at, look, palette).clicked(),
+        open: open_at.is_some_and(|at| open.show_at(ui, at, look, palette).clicked()),
     }
 }
 
@@ -229,7 +242,6 @@ fn engine(driver: Driver) -> &'static str {
         Driver::Files => "DuckDB",
         // Never shown: Redis has no DDL.
         Driver::Redis => "Redis",
-        // Nor does it here, while ClickHouse's is not read.
         Driver::ClickHouse => "ClickHouse",
     }
 }
@@ -392,7 +404,7 @@ pub fn show(
             .replace("{name}", &format::display_safe(&object.object.name));
         let id = text_id(tab, object_tab);
         // A DDL is only ever read for a SQL server.
-        let Some(dialect) = ddl.driver.sql_dialect() else {
+        let Some(dialect) = ddl.driver.dialect() else {
             return actions;
         };
         if look.terminal {
@@ -898,8 +910,11 @@ impl Outline<'_> {
             .map(|(keys, _)| TextRole::OBody.width(ui.ctx(), look.faces, keys))
             .fold(0.0, f32::max)
             + 16.0;
-        for (keys, word) in keys {
-            if keys.trim().is_empty() {
+        // Where Tabletist runs no SQL there is no editor to open it in, and
+        // no `:` line for the name of a command.
+        let runs = self.ddl.driver.sql_dialect().is_some();
+        for (index, (keys, word)) in keys.into_iter().enumerate() {
+            if keys.trim().is_empty() || (!runs && matches!(index, 2 | 4)) {
                 continue;
             }
             let word = word.say(locale);
@@ -1048,12 +1063,10 @@ impl Failed<'_> {
         match self.driver {
             Driver::MySql => matches!(named.number, Some(1044 | 1142 | 1143 | 1227)),
             Driver::Postgres => code.as_deref() == Some("42501"),
+            // ACCESS_DENIED
+            Driver::ClickHouse => code.as_deref() == Some("497"),
             // A file the session may not read never opens.
-            Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Files
-            | Driver::Redis
-            | Driver::ClickHouse => false,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
         }
     }
 
@@ -1071,13 +1084,15 @@ impl Failed<'_> {
             (Driver::MySql, ObjectKind::Table | ObjectKind::MaterializedView) => msgid(
                 "The connection's user can't run SHOW CREATE TABLE here. Rows and Structure still work.",
             ),
+            (Driver::ClickHouse, _) => {
+                msgid("The connection's user can't run SHOW CREATE here. Structure still works.")
+            }
             (
                 Driver::Postgres
                 | Driver::Sqlite
                 | Driver::BigQuery
                 | Driver::Redis
-                | Driver::Files
-                | Driver::ClickHouse,
+                | Driver::Files,
                 _,
             ) => msgid(
                 "The connection's user can't read this part of the catalog. Rows and Structure still work.",

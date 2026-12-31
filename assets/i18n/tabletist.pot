@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 21:26-0500\n"
+"POT-Creation-Date: 2026-12-31 15:48-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3518,10 +3518,6 @@ msgid "New SQL query"
 msgstr ""
 
 #: src/app/commands.rs
-msgid "Check the server again"
-msgstr ""
-
-#: src/app/commands.rs
 msgid "Reload schema"
 msgstr ""
 
@@ -6050,8 +6046,8 @@ msgstr ""
 
 #: src/ui/clickhouse.rs
 msgid ""
-"This version checks the server and nothing more: it lists no databases or "
-"tables and runs no queries."
+"This version shows the server's databases, and each table's structure and "
+"definition. It reads no rows and runs no queries."
 msgstr ""
 
 #: src/ui/clickhouse.rs
@@ -6520,7 +6516,8 @@ msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid ""
-"Always on: this version only checks the server, and changes nothing on it."
+"Always on: this version only reads what the server has, and changes nothing "
+"on it."
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -7340,7 +7337,7 @@ msgid "changes wait for {key}, which rewrites the whole file"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
-msgid "Only the server is checked"
+msgid "Only structure is read"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
@@ -8115,6 +8112,11 @@ msgstr ""
 msgid ""
 "The connection's user can't run SHOW CREATE TABLE here. Rows and Structure "
 "still work."
+msgstr ""
+
+#: src/ui/ddl.rs
+msgid ""
+"The connection's user can't run SHOW CREATE here. Structure still works."
 msgstr ""
 
 #: src/ui/ddl.rs
@@ -11406,7 +11408,7 @@ msgstr ""
 msgid "Where it writes"
 msgstr ""
 
-#: src/ui/proposals.rs
+#: src/ui/proposals.rs src/ui/structure.rs
 msgid "Engine"
 msgstr ""
 
@@ -16670,11 +16672,22 @@ msgid "Add guidance about this table"
 msgstr ""
 
 #: src/ui/structure.rs
+msgid ""
+"The server did not confirm that this user may see every column. Some may be "
+"missing here."
+msgstr ""
+
+#: src/ui/structure.rs
 msgid "Describe column…"
 msgstr ""
 
 #: src/ui/structure.rs
 msgid "Use as label"
+msgstr ""
+
+#: src/ui/structure.rs
+msgid ""
+"This user may not read the list of skipping indexes. The table may have some."
 msgstr ""
 
 #: src/ui/structure.rs

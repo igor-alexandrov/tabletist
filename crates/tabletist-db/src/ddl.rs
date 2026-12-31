@@ -1,5 +1,5 @@
 //! A table's or a view's definition as text, for the DDL view: what
-//! PostgreSQL's catalog builds, and what MySQL and SQLite keep.
+//! PostgreSQL's catalog builds, and what the other engines keep.
 
 use crate::Driver;
 
@@ -87,8 +87,7 @@ impl Ddl {
         match self.driver {
             Driver::Postgres => Source::Catalog,
             // DuckDB keeps a view's statement as it was made. Never made for
-            // Redis, which has no DDL, nor for ClickHouse, whose is not read
-            // yet.
+            // Redis, which has no DDL.
             Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery

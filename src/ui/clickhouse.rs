@@ -1,6 +1,7 @@
-//! A ClickHouse connection's window: the server it is on, as it last
-//! answered, and what this version does with it. No databases, tables or
-//! SQL yet, so nothing here offers any.
+//! What a ClickHouse connection's window shows beside its tables while no
+//! tab is open: the server it is on, as it last answered, and what this
+//! version does with it. It reads no rows and runs no SQL yet, so nothing
+//! here offers any.
 
 use egui::{Id, ScrollArea, Ui, vec2};
 use tabletist_db::Error;
@@ -27,8 +28,8 @@ fn names_width(look: &Look) -> f32 {
 /// the address: said on the page, so that nothing missing reads as broken.
 const LIMITS: [Msgid; 3] = [
     msgid(
-        "This version checks the server and nothing more: it lists no databases or tables and \
-         runs no queries.",
+        "This version shows the server's databases, and each table's structure and definition. \
+         It reads no rows and runs no queries.",
     ),
     msgid("Use a single server. If two servers answer, Tabletist refuses the connection."),
     msgid("Agents and other programs get nothing of this connection."),

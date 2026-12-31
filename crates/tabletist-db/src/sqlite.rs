@@ -1396,6 +1396,7 @@ impl Adapter for Conn {
             }
             Ok(Structure {
                 unedited: None,
+                engine: None,
                 columns,
                 primary_key: primary_key(connection, &object)?,
                 indexes: indexes(connection, &object)?,

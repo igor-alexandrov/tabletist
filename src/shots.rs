@@ -185,6 +185,7 @@ fn structure() -> Structure {
     };
     Structure {
         unedited: None,
+        engine: None,
         columns: vec![
             column(
                 "id",
@@ -2246,6 +2247,7 @@ pub(crate) mod mock {
         );
         Structure {
             unedited: None,
+            engine: None,
             columns: vec![
                 column("id", "bigint", false),
                 column("title", "text", false),
@@ -2280,6 +2282,7 @@ pub(crate) mod mock {
         };
         Structure {
             unedited: None,
+            engine: None,
             columns: vec![
                 column("id", "bigint", false),
                 column("book_id", "bigint", false),

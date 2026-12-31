@@ -1,6 +1,7 @@
 //! ClickHouse over its HTTP interface. A `Connection` opens a session of it
 //! (`conn`) on one server that shows it its own statements (`check`), and
-//! reads nothing else yet (see
+//! reads what the server holds (`catalog`), but no rows and no SQL of a
+//! person's yet (see
 //! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`).
 //!
 //! Each statement is one POST (`http`). Rows come back as
@@ -18,6 +19,7 @@
 //! and the rows among them. The app does so in `src/entrypoint.rs`
 //! (`log_filter`, and `without_agents_words` for a `RUST_LOG`).
 
+mod catalog;
 mod check;
 mod conn;
 mod http;

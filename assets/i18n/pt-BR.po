@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-29 21:26-0500\n"
+"POT-Creation-Date: 2026-12-31 15:48-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3673,10 +3673,6 @@ msgstr ""
 "programático"
 
 #: src/app/commands.rs
-msgid "Check the server again"
-msgstr "Verificar o servidor de novo"
-
-#: src/app/commands.rs
 #, rust-format
 msgid "Export result of Query {n}…"
 msgstr "Exportar resultado da Consulta {n}…"
@@ -6367,11 +6363,11 @@ msgstr "O banco de dados padrão do usuário"
 
 #: src/ui/clickhouse.rs
 msgid ""
-"This version checks the server and nothing more: it lists no databases or "
-"tables and runs no queries."
+"This version shows the server's databases, and each table's structure and "
+"definition. It reads no rows and runs no queries."
 msgstr ""
-"Esta versão só verifica o servidor: não lista bancos de dados nem tabelas e "
-"não executa consultas."
+"Esta versão mostra os bancos de dados do servidor e a estrutura e a "
+"definição de cada tabela. Ela não lê linhas nem executa consultas."
 
 #: src/ui/clickhouse.rs
 msgid "Time zone"
@@ -6774,9 +6770,11 @@ msgstr "opcional"
 
 #: src/ui/connect_dialog/mod.rs
 msgid ""
-"Always on: this version only checks the server, and changes nothing on it."
+"Always on: this version only reads what the server has, and changes nothing "
+"on it."
 msgstr ""
-"Sempre ativado: esta versão só verifica o servidor e não altera nada nele."
+"Sempre ativado: esta versão só lê o que o servidor tem e não altera nada "
+"nele."
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
@@ -7638,8 +7636,8 @@ msgid "Only read commands run"
 msgstr "Só comandos de leitura são executados"
 
 #: src/ui/connect_dialog/terminal.rs
-msgid "Only the server is checked"
-msgstr "Só o servidor é verificado"
+msgid "Only structure is read"
+msgstr "Só a estrutura é lida"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Paste URL"
@@ -8375,6 +8373,13 @@ msgid ""
 msgstr ""
 "O usuário da conexão não pode executar SHOW CREATE VIEW aqui. Linhas e "
 "Estrutura continuam funcionando."
+
+#: src/ui/ddl.rs
+msgid ""
+"The connection's user can't run SHOW CREATE here. Structure still works."
+msgstr ""
+"O usuário da conexão não pode executar SHOW CREATE aqui. Estrutura continua "
+"funcionando."
 
 #: src/ui/ddl.rs
 msgid "Triggers"
@@ -11907,7 +11912,7 @@ msgstr ""
 "Cada instrução como o Tabletist vai enviá-la, cada marcador com o valor "
 "vinculado a ele. Nada é escrito dentro do SQL."
 
-#: src/ui/proposals.rs
+#: src/ui/proposals.rs src/ui/structure.rs
 msgid "Engine"
 msgstr "Motor"
 
@@ -17432,6 +17437,21 @@ msgstr "Compartilhada com os programas"
 #: src/ui/structure.rs
 msgid "Share…"
 msgstr "Compartilhar…"
+
+#: src/ui/structure.rs
+msgid ""
+"The server did not confirm that this user may see every column. Some may be "
+"missing here."
+msgstr ""
+"O servidor não confirmou que este usuário pode ver todas as colunas. Algumas "
+"podem não aparecer aqui."
+
+#: src/ui/structure.rs
+msgid ""
+"This user may not read the list of skipping indexes. The table may have some."
+msgstr ""
+"Este usuário não pode ler a lista de índices de salto de dados. A tabela "
+"pode ter alguns."
 
 #: src/ui/structure.rs
 msgid "Unique"

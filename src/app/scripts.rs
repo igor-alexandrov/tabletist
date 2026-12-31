@@ -59,12 +59,12 @@ impl App {
     }
 
     /// The windows whose editors are kept, in the bar's order: those of
-    /// saved connections. One that shows its server alone has none, and
+    /// saved connections. One that shows structures alone has none, and
     /// kept as empty it would be what the next launch opens, over what its
     /// connection left as another type.
     fn kept_windows(&self) -> impl Iterator<Item = &Workspace> {
         self.tabs.iter().filter_map(|tab| match &tab.content {
-            ConnTabContent::Workspace(workspace) if workspace.server_only() => None,
+            ConnTabContent::Workspace(workspace) if workspace.structure_only() => None,
             ConnTabContent::Workspace(workspace) => {
                 self.connections.get(&workspace.conn_id)?;
                 Some(&**workspace)

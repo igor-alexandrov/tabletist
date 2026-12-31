@@ -245,12 +245,18 @@ pub fn show(
     } = around;
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
-    let hints = HINTS.map(|(command, label)| {
-        (
-            keymap.key(layout, command),
-            label.say(paint.locale).into_owned(),
-        )
-    });
+    // Without rows there is nothing to export, and no SQL to write.
+    let structure_only = workspace.structure_only();
+    let hints: Vec<(Written, String)> = HINTS
+        .iter()
+        .filter(|(command, _)| !structure_only || *command != Command::Export)
+        .map(|(command, label)| {
+            (
+                keymap.key(layout, *command),
+                label.say(paint.locale).into_owned(),
+            )
+        })
+        .collect();
     // Quick open's key: on the find button (macOS and Windows), or on the
     // terminal look's line over the hints.
     let find_key = keymap.key(layout, Command::FindObject);
@@ -489,7 +495,10 @@ pub fn show(
                     &palette,
                 )
             });
-            let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
+            let footer = match structure_only && terminal_hints.is_none() {
+                true => 0.0,
+                false => footer_height(terminal_hints.as_ref(), agents.is_some()),
+            };
             // The saved queries take a strip under the tree, as tall as
             // they are and at most a third of the sidebar: they scroll
             // past it.
@@ -559,6 +568,7 @@ pub fn show(
                                     keys,
                                     lit,
                                     flat,
+                                    exports: !structure_only,
                                 },
                                 locale,
                                 Skin {
@@ -605,7 +615,7 @@ pub fn show(
                         &mut actions,
                     );
                 }
-            } else {
+            } else if !structure_only {
                 let keys = (&sql_key, &history_key, history_front);
                 sql_button(ui, full, tab, keys, skin, &mut actions);
                 if let Some((here, key)) = &agents {
@@ -677,7 +687,7 @@ impl TerminalHints {
 fn terminal_hints(
     ctx: &egui::Context,
     width: f32,
-    (find, hints, keys): (&(Written, String), &[(Written, String); 4], bool),
+    (find, hints, keys): (&(Written, String), &[(Written, String)], bool),
     look: &Look,
     palette: &Palette,
 ) -> TerminalHints {
@@ -1342,6 +1352,8 @@ struct Marks<'a> {
     lit: bool,
     /// The objects are one flat list: no groups, no indent.
     flat: bool,
+    /// An object's menu offers its rows' export.
+    exports: bool,
 }
 
 /// How rows are drawn: the platform look and the colour palette.
@@ -1698,15 +1710,24 @@ fn tree_row(
         _ => {}
     }
     if let TreeNode::Object(object, kind) = &row.node {
-        object_menu(&response, (tab, object, *kind), locale, skin, actions);
+        object_menu(
+            &response,
+            (tab, object, *kind),
+            marks.exports,
+            locale,
+            skin,
+            actions,
+        );
     }
 }
 
 /// The menu a secondary click on a table's or view's row opens (spec 3b,
-/// R5): Open, Structure, DDL, Copy name, Export…, and Import… greyed.
+/// R5): Open, Structure, DDL, Copy name, and where its rows can be read
+/// (`exports`) Export…, and Import… greyed.
 fn object_menu(
     response: &egui::Response,
     (tab, object, kind): (ConnTabId, &ObjectRef, ObjectKind),
+    exports: bool,
     locale: Locale,
     skin: Skin<'_>,
     actions: &mut Vec<Action>,
@@ -1747,18 +1768,20 @@ fn object_menu(
         if row(ui, &copy, &Written::default()) {
             picked = Some(TreePick::CopyName);
         }
-        menu::separator(ui, palette);
-        let export = word(msgid("Export…"));
-        if row(ui, &export, &key(Command::Export)) {
-            picked = Some(TreePick::Export);
+        if exports {
+            menu::separator(ui, palette);
+            let export = word(msgid("Export…"));
+            if row(ui, &export, &key(Command::Export)) {
+                picked = Some(TreePick::Export);
+            }
+            let import = word(msgid("Import…"));
+            let later = word(msgid("later"));
+            let why = gettext(locale, "Import comes after Export");
+            menu::Item::action(&import)
+                .detail(&later)
+                .disabled(&why)
+                .show(ui, look, palette);
         }
-        let import = word(msgid("Import…"));
-        let later = word(msgid("later"));
-        let why = gettext(locale, "Import comes after Export");
-        menu::Item::action(&import)
-            .detail(&later)
-            .disabled(&why)
-            .show(ui, look, palette);
         if let Some(pick) = picked {
             actions.push(Action::FromTree {
                 tab,

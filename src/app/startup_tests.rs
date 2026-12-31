@@ -1274,9 +1274,9 @@ fn a_launch_opens_no_editor_on_clickhouse_and_keeps_its_text() {
         assert!(nothing(&app), "{updated}");
         assert!(!app.backend.sent.iter().any(|sent| matches!(
             sent,
-            Command::ListTree { .. }
-                | Command::ListSchemas { .. }
+            Command::Describe { .. }
                 | Command::Open { .. }
+                | Command::FetchRows { .. }
                 | Command::RunSql { .. }
         )));
         quit(&mut app);

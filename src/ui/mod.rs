@@ -9916,6 +9916,7 @@ value_tags   = true
         harness.click("Structure");
         let structure = tabletist_db::Structure {
             unedited: None,
+            engine: None,
             columns: vec![tabletist_db::ColumnInfo {
                 name: "email".into(),
                 type_name: "TEXT".into(),
@@ -14322,6 +14323,7 @@ value_tags   = true
             .collect();
         harness.answer_structure(Structure {
             unedited: None,
+            engine: None,
             columns: names
                 .iter()
                 .map(|name| ColumnInfo {

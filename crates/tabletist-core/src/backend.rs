@@ -5640,9 +5640,33 @@ mod tests {
             session,
             request: RequestId(3),
         });
+        let Some(Event::Schemas {
+            result: Ok(schemas),
+            ..
+        }) = backend.wait(WAIT)
+        else {
+            panic!("expected its databases");
+        };
+        assert!(schemas.iter().any(|schema| schema == "system"));
+        // What it is, and none of what it holds.
+        let object = tabletist_db::ObjectRef::new("system", "one");
+        backend.send(Command::Describe {
+            session,
+            request: RequestId(5),
+            object: object.clone(),
+        });
         assert!(matches!(
             backend.wait(WAIT),
-            Some(Event::Schemas {
+            Some(Event::Structure { result: Ok(structure), .. }) if structure.columns.len() == 1
+        ));
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(6),
+            query: tabletist_db::RowQuery::new(object, 1),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Rows {
                 result: Err(Error::Unsupported(_)),
                 ..
             })

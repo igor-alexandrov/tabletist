@@ -584,6 +584,7 @@ impl Described {
         }
         Structure {
             unedited: None,
+            engine: None,
             columns,
             primary_key: self.primary_key,
             indexes,

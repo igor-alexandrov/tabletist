@@ -873,7 +873,8 @@ async fn every_engine_reads_book_covers() {
             Driver::BigQuery => None,
             // Redis has no SQL, so no DDL.
             Driver::Redis => None,
-            // No session opens one yet.
+            // The Bookshop has no ClickHouse fixture: `tests/clickhouse.rs`
+            // reads one of its own.
             Driver::ClickHouse => None,
             Driver::MySql => match mysql::bookshop().await {
                 Some((connection, _, _)) => Some(
