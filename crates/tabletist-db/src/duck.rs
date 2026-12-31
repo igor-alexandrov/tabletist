@@ -20,6 +20,7 @@
 mod attach;
 mod database;
 mod edit;
+mod spill;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -108,7 +109,7 @@ pub enum Unedited {
 
 /// An open Files connection.
 pub(crate) struct Conn {
-    inner: Arc<Mutex<duckdb::Connection>>,
+    inner: Arc<Mutex<spill::Session>>,
     interrupt: Arc<duckdb::InterruptHandle>,
     /// The call whose work holds the session now (0 for none), so that a
     /// call given up on interrupts its own statement and no other's.
@@ -530,7 +531,7 @@ fn header_of(
 /// (where it was told to go on past them), the saved connections it
 /// attached and DuckDB's version.
 type Made = (
-    duckdb::Connection,
+    spill::Session,
     Vec<Opened>,
     Vec<crate::files::Failure>,
     Vec<Attached>,
@@ -820,13 +821,33 @@ fn opened(
         }
     }
     run(&format!("SET allowed_paths = [{}]", allowed.join(", ")))?;
+    // The extensions are here, and nothing else is downloaded: SQL cannot
+    // read from the setting the proxy the environment names, which may hold
+    // a password.
+    run("SET http_proxy = ''")?;
+    // DuckDB's own folder for what does not fit in memory is `.tmp` where
+    // the process was started, and SQL may read whatever is in it.
+    let spill = spill::Folder::new(match writable {
+        true => Access::Writable,
+        false => Access::ReadOnly,
+    });
+    run(&format!(
+        "SET temp_directory = {}",
+        match &spill {
+            Some(folder) => literal(&path_text(folder.at())?),
+            None => literal(""),
+        }
+    ))?;
     run("SET enable_external_access = false")?;
     run("SET lock_configuration = true")?;
     let version: String = connection
         .query_row("SELECT version()", [], |row| row.get(0))
         .map_err(map_error)?;
     Ok((
-        connection,
+        spill::Session {
+            connection,
+            _spill: spill,
+        },
         opened,
         failures,
         joined,
