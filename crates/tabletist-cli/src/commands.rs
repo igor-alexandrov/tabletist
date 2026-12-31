@@ -9,6 +9,10 @@ use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use crate::help;
 
 /// What `tabletist` can be asked to do besides opening its window.
+///
+/// A command of more than a few flags takes them in a struct of its own
+/// (`QueryArgs`): a build that is not optimized holds every flag written out
+/// here in one frame, on a main thread's stack that may be small.
 #[derive(Debug, Subcommand)]
 pub enum Sub {
     /// Connect an MCP agent to the running Tabletist, over stdin and
@@ -77,64 +81,13 @@ pub enum Sub {
     /// Find tables, views and columns whose names hold a piece of text, or
     /// whose descriptions the person shared with programs do.
     #[command(after_help = help::SEARCH_EXAMPLES)]
-    Search {
-        /// The connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// A piece of a name, matched without case: no wildcards.
-        pattern: String,
-        /// Search this schema only: every schema but the system's without it.
-        #[arg(long)]
-        schema: Option<String>,
-        /// Find only tables, views or columns.
-        #[arg(long = "type", value_enum, value_name = "TYPE")]
-        kind: Option<KindArg>,
-        /// Return at most this many matches.
-        #[arg(
-            long,
-            value_name = "MATCHES",
-            default_value_t = tabletist_access::search::DEFAULT_LIMIT,
-            value_parser = clap::value_parser!(u32).range(1..=i64::from(tabletist_access::search::MAX_LIMIT))
-        )]
-        limit: u32,
-        /// Look in the descriptions the person shared with programs,
-        /// instead of in names.
-        #[arg(long)]
-        descriptions: bool,
-        #[command(flatten)]
-        tracking: TrackingArgs,
-        #[command(flatten)]
-        common: Common,
-    },
+    Search(SearchArgs),
     /// Run one statement that reads, with its values bound as parameters.
     #[command(
         group(ArgGroup::new("input").required(true).args(["sql", "file", "stdin"])),
         after_help = help::QUERY_EXAMPLES
     )]
-    Query {
-        /// The connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// The statement: one SELECT, WITH, VALUES or EXPLAIN of one.
-        sql: Option<String>,
-        /// Read the statement from this file.
-        #[arg(long, value_name = "PATH")]
-        file: Option<PathBuf>,
-        /// Read the statement from standard input.
-        #[arg(long)]
-        stdin: bool,
-        /// The statement's parameters, as a JSON array: '[42, "Dune", null]'.
-        #[arg(long, value_name = "JSON")]
-        params: Option<String>,
-        /// Return at most this many rows (never more than the connection allows).
-        #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
-        limit: Option<u32>,
-        /// Stop the statement after this many seconds (never later than the connection allows).
-        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
-        timeout: Option<u64>,
-        #[command(flatten)]
-        tracking: TrackingArgs,
-        #[command(flatten)]
-        common: Common,
-    },
+    Query(QueryArgs),
     /// List the queries published on a connection, or show one: its parameters, columns and revision.
     #[command(after_help = help::QUERIES_EXAMPLES)]
     Queries {
@@ -152,64 +105,14 @@ pub enum Sub {
         group(ArgGroup::new("values").multiple(false).args(["param", "params_json", "params_stdin"])),
         after_help = help::RUN_EXAMPLES
     )]
-    Run {
-        /// The connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// The query's name, as `tabletist queries` lists it.
-        query: String,
-        /// One value, as NAME=VALUE; repeat it for each parameter.
-        #[arg(long, value_name = "NAME=VALUE")]
-        param: Vec<String>,
-        /// The values as one JSON object: '{"month": "2026-12-01"}'.
-        #[arg(long, value_name = "JSON")]
-        params_json: Option<String>,
-        /// Read the values as one JSON object from standard input.
-        #[arg(long)]
-        params_stdin: bool,
-        /// Run only if this is the query's revision now; only with --publication.
-        #[arg(long, value_name = "N")]
-        revision: Option<u64>,
-        /// Run only if this is the query's publication now.
-        #[arg(long, value_name = "TOKEN")]
-        publication: Option<String>,
-        /// Return at most this many rows (never more than the query allows).
-        #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
-        limit: Option<u32>,
-        /// Stop the query after this many seconds (never later than the query allows).
-        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
-        timeout: Option<u64>,
-        #[command(flatten)]
-        tracking: TrackingArgs,
-        #[command(flatten)]
-        common: Common,
-    },
+    Run(RunArgs),
     /// Propose changes to a connection's rows, or one statement, read from
     /// standard input: nothing is written until a person approves them in Tabletist.
     #[command(
         group(ArgGroup::new("input").required(true).args(["json_stdin", "sql_stdin"])),
         after_help = help::PROPOSE_EXAMPLES
     )]
-    Propose {
-        /// The connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// Read the proposal as one JSON object from standard input: keyed
-        /// changes, or a statement with its values.
-        #[arg(long)]
-        json_stdin: bool,
-        /// Read one INSERT, UPDATE or DELETE from standard input, its values
-        /// with --params and why with --reason.
-        #[arg(long, visible_alias = "stdin", requires = "reason")]
-        sql_stdin: bool,
-        /// Why, for the person who approves it: with --sql-stdin.
-        #[arg(long, value_name = "TEXT", requires = "sql_stdin")]
-        reason: Option<String>,
-        /// The statement's values as one JSON list: '[3, "x", null]'. They
-        /// are in the process list: --json-stdin keeps them out of it.
-        #[arg(long, value_name = "JSON", requires = "sql_stdin")]
-        params: Option<String>,
-        #[command(flatten)]
-        common: Common,
-    },
+    Propose(ProposeArgs),
     /// Show where a proposal stands: pending, approved and written, or why not.
     Proposal {
         /// The proposal's id, as `tabletist propose` gave it.
@@ -219,83 +122,17 @@ pub enum Sub {
     },
     /// List the keys of a Redis connection, a page at a time: only those under the prefixes the person lets programs read.
     #[command(after_help = help::KEYS_EXAMPLES)]
-    Keys {
-        /// The Redis connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// List only the keys this glob matches: *, ?, [a-z] and \ to escape one.
-        #[arg(long, value_name = "GLOB")]
-        pattern: Option<String>,
-        /// Give the page after the one that gave this continuation.
-        #[arg(long = "continue", value_name = "TOKEN", conflicts_with = "pattern")]
-        continuation: Option<String>,
-        /// Return at most this many keys (never more than the connection allows).
-        #[arg(long, value_name = "KEYS", value_parser = clap::value_parser!(u32).range(1..))]
-        limit: Option<u32>,
-        /// Stop after this many seconds (never later than the connection allows).
-        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
-        timeout: Option<u64>,
-        #[command(flatten)]
-        common: Common,
-    },
+    Keys(KeysArgs),
     /// Show one Redis key: its type, length and expiry, and a part of its value where the person allows values.
     #[command(after_help = help::INSPECT_EXAMPLES)]
-    Inspect {
-        /// The Redis connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// The key's exact name.
-        key: String,
-        /// KEY is written in base64: for a name that is not UTF-8.
-        #[arg(long)]
-        base64: bool,
-        /// Stop after this many seconds (never later than the connection allows).
-        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
-        timeout: Option<u64>,
-        #[command(flatten)]
-        common: Common,
-    },
+    Inspect(KeyArgs),
     /// Show when one Redis key expires, if it does.
     #[command(after_help = help::TTL_EXAMPLES)]
-    Ttl {
-        /// The Redis connection's name, as `tabletist connections` lists it.
-        connection: String,
-        /// The key's exact name.
-        key: String,
-        /// KEY is written in base64: for a name that is not UTF-8.
-        #[arg(long)]
-        base64: bool,
-        /// Stop after this many seconds (never later than the connection allows).
-        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
-        timeout: Option<u64>,
-        #[command(flatten)]
-        common: Common,
-    },
+    Ttl(KeyArgs),
     /// Serve the connections you opened to programs with no window, until it
     /// is stopped: Ctrl+C, or `tabletist service stop`.
     #[command(after_help = help::SERVE_AFTER)]
-    Serve {
-        /// How to say that it is ready. Default: table on a terminal, json otherwise.
-        #[arg(long, value_enum)]
-        format: Option<ReportFormat>,
-        /// Leave the terminal, and say one line to the start that launched it.
-        #[arg(long, hide = true)]
-        detached: bool,
-        /// Started by the system at login: stay, paused, while the keyring
-        /// gives nothing without asking, and serve once it does.
-        #[arg(long, hide = true, conflicts_with_all = ["detached", "check"])]
-        at_login: bool,
-        /// Say in one line whether a service could verify what was approved,
-        /// and serve and write nothing.
-        #[arg(long, hide = true, conflicts_with = "detached")]
-        check: bool,
-        /// Where that start waits for the line: Windows hands a detached
-        /// program no output to write it on.
-        #[cfg(windows)]
-        #[arg(long, hide = true, requires = "detached", value_name = "TOKEN")]
-        line: Option<String>,
-        /// The folder of the app's socket and key, for tests.
-        #[arg(long, hide = true)]
-        endpoint: Option<PathBuf>,
-    },
+    Serve(ServeArgs),
     /// Start, look at or stop the background service, which serves the
     /// connections you opened to programs with no window, or have it start
     /// at login.
@@ -327,6 +164,188 @@ pub enum Sub {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// What `tabletist search` takes.
+#[derive(Debug, Args)]
+pub struct SearchArgs {
+    /// The connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// A piece of a name, matched without case: no wildcards.
+    pub pattern: String,
+    /// Search this schema only: every schema but the system's without it.
+    #[arg(long)]
+    pub schema: Option<String>,
+    /// Find only tables, views or columns.
+    #[arg(long = "type", value_enum, value_name = "TYPE")]
+    pub kind: Option<KindArg>,
+    /// Return at most this many matches.
+    #[arg(
+        long,
+        value_name = "MATCHES",
+        default_value_t = tabletist_access::search::DEFAULT_LIMIT,
+        value_parser = clap::value_parser!(u32).range(1..=i64::from(tabletist_access::search::MAX_LIMIT))
+    )]
+    pub limit: u32,
+    /// Look in the descriptions the person shared with programs,
+    /// instead of in names.
+    #[arg(long)]
+    pub descriptions: bool,
+    #[command(flatten)]
+    pub tracking: TrackingArgs,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What `tabletist query` takes.
+#[derive(Debug, Args)]
+pub struct QueryArgs {
+    /// The connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// The statement: one SELECT, WITH, VALUES or EXPLAIN of one.
+    pub sql: Option<String>,
+    /// Read the statement from this file.
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+    /// Read the statement from standard input.
+    #[arg(long)]
+    pub stdin: bool,
+    /// The statement's parameters, as a JSON array: '[42, "Dune", null]'.
+    #[arg(long, value_name = "JSON")]
+    pub params: Option<String>,
+    /// Return at most this many rows (never more than the connection allows).
+    #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Stop the statement after this many seconds (never later than the connection allows).
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    pub timeout: Option<u64>,
+    #[command(flatten)]
+    pub tracking: TrackingArgs,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What `tabletist run` takes.
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// The query's name, as `tabletist queries` lists it.
+    pub query: String,
+    /// One value, as NAME=VALUE; repeat it for each parameter.
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub param: Vec<String>,
+    /// The values as one JSON object: '{"month": "2026-12-01"}'.
+    #[arg(long, value_name = "JSON")]
+    pub params_json: Option<String>,
+    /// Read the values as one JSON object from standard input.
+    #[arg(long)]
+    pub params_stdin: bool,
+    /// Run only if this is the query's revision now; only with --publication.
+    #[arg(long, value_name = "N")]
+    pub revision: Option<u64>,
+    /// Run only if this is the query's publication now.
+    #[arg(long, value_name = "TOKEN")]
+    pub publication: Option<String>,
+    /// Return at most this many rows (never more than the query allows).
+    #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Stop the query after this many seconds (never later than the query allows).
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    pub timeout: Option<u64>,
+    #[command(flatten)]
+    pub tracking: TrackingArgs,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What `tabletist propose` takes.
+#[derive(Debug, Args)]
+pub struct ProposeArgs {
+    /// The connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// Read the proposal as one JSON object from standard input: keyed
+    /// changes, or a statement with its values.
+    #[arg(long)]
+    pub json_stdin: bool,
+    /// Read one INSERT, UPDATE or DELETE from standard input, its values
+    /// with --params and why with --reason.
+    #[arg(long, visible_alias = "stdin", requires = "reason")]
+    pub sql_stdin: bool,
+    /// Why, for the person who approves it: with --sql-stdin.
+    #[arg(long, value_name = "TEXT", requires = "sql_stdin")]
+    pub reason: Option<String>,
+    /// The statement's values as one JSON list: '[3, "x", null]'. They
+    /// are in the process list: --json-stdin keeps them out of it.
+    #[arg(long, value_name = "JSON", requires = "sql_stdin")]
+    pub params: Option<String>,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What `tabletist keys` takes.
+#[derive(Debug, Args)]
+pub struct KeysArgs {
+    /// The Redis connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// List only the keys this glob matches: *, ?, [a-z] and \ to escape one.
+    #[arg(long, value_name = "GLOB")]
+    pub pattern: Option<String>,
+    /// Give the page after the one that gave this continuation.
+    #[arg(long = "continue", value_name = "TOKEN", conflicts_with = "pattern")]
+    pub continuation: Option<String>,
+    /// Return at most this many keys (never more than the connection allows).
+    #[arg(long, value_name = "KEYS", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Stop after this many seconds (never later than the connection allows).
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    pub timeout: Option<u64>,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What a command on one Redis key takes, `inspect` and `ttl`.
+#[derive(Debug, Args)]
+pub struct KeyArgs {
+    /// The Redis connection's name, as `tabletist connections` lists it.
+    pub connection: String,
+    /// The key's exact name.
+    pub key: String,
+    /// KEY is written in base64: for a name that is not UTF-8.
+    #[arg(long)]
+    pub base64: bool,
+    /// Stop after this many seconds (never later than the connection allows).
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    pub timeout: Option<u64>,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// What `tabletist serve` takes.
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// How to say that it is ready. Default: table on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    pub format: Option<ReportFormat>,
+    /// Leave the terminal, and say one line to the start that launched it.
+    #[arg(long, hide = true)]
+    pub detached: bool,
+    /// Started by the system at login: stay, paused, while the keyring
+    /// gives nothing without asking, and serve once it does.
+    #[arg(long, hide = true, conflicts_with_all = ["detached", "check"])]
+    pub at_login: bool,
+    /// Say in one line whether a service could verify what was approved,
+    /// and serve and write nothing.
+    #[arg(long, hide = true, conflicts_with = "detached")]
+    pub check: bool,
+    /// Where that start waits for the line: Windows hands a detached
+    /// program no output to write it on.
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "detached", value_name = "TOKEN")]
+    pub line: Option<String>,
+    /// The folder of the app's socket and key, for tests.
+    #[arg(long, hide = true)]
+    pub endpoint: Option<PathBuf>,
 }
 
 /// What `tabletist service` does.
