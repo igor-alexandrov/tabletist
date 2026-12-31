@@ -684,10 +684,15 @@ A profile can serve one native DuckDB file, read-only, the way it serves
 a SQLite snapshot:
 
 ```toml
+# /etc/tabletist/standalone/profiles/sales.toml   root:root 0644
+version = 1
+description = "CI reads of the sales snapshot"
+allowed_uids = [997]
+
 [connections.sales]
 engine = "duckdb"
 access = "read"
-path = "/srv/tabletist/snapshots/sales.duckdb"
+path = "/srv/tabletist/snapshots/sales.duckdb"   # root:tabletist-ci 0640, chain root's
 
 [[connections.sales.queries]]
 name = "books_by_author"

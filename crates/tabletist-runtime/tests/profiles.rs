@@ -54,7 +54,7 @@ fn each_refused_case_is_refused() {
 #[test]
 fn the_websites_profiles_are_read() {
     let page = include_str!("../../../docs/src/content/docs/standalone-command-line.md");
-    let mut read = 0;
+    let mut read = Vec::new();
     for block in page.split("```toml\n").skip(1) {
         let (text, _) = block.split_once("```").unwrap();
         let Some(first) = text.lines().next() else {
@@ -75,7 +75,8 @@ fn the_websites_profiles_are_read() {
             let fixture = std::fs::read_to_string(fixtures().join("ci.toml")).unwrap();
             assert_eq!(fixture, text, "ci.toml is not the website's profile");
         }
-        read += 1;
+        read.push(name);
     }
-    assert!(read >= 1);
+    // One of a server and SQLite, and one of DuckDB.
+    assert_eq!(read, ["ci", "sales"]);
 }
