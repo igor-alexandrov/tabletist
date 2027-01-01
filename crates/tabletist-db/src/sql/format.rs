@@ -187,6 +187,18 @@ pub fn format(
     format_with(dialect, script, selection, cursor, Style::default())
 }
 
+/// Whether [`format()`] does anything to `dialect`'s SQL.
+pub fn formats(dialect: Dialect) -> bool {
+    match dialect {
+        Dialect::ClickHouse => false,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => true,
+    }
+}
+
 /// [`format()`], in `style`. ClickHouse's SQL is left as typed: it compares
 /// names with their case and reserves next to no word, so one of
 /// [`UPPERCASED`] may be a column (`table` in `system.parts`).
@@ -197,13 +209,8 @@ pub fn format_with(
     cursor: usize,
     style: Style,
 ) -> Option<Formatted> {
-    match dialect {
-        Dialect::ClickHouse => return None,
-        Dialect::Postgres
-        | Dialect::MySql
-        | Dialect::Sqlite
-        | Dialect::BigQuery
-        | Dialect::DuckDb => {}
+    if !formats(dialect) {
+        return None;
     }
     let tokens = tokenize(dialect, script);
     let (region, laid) = laid_out(dialect, script, &tokens, selection, style)?;

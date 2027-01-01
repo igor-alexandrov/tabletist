@@ -376,7 +376,7 @@ pub enum Action {
     },
     RefreshTree(ConnTabId),
     /// Ask the server of a window that shows its server
-    /// ([`Workspace::structure_only`]) again who it is, on the session it has.
+    /// ([`Workspace::shows_server`]) again who it is, on the session it has.
     CheckServer(ConnTabId),
     OpenObject {
         tab: ConnTabId,
@@ -3056,20 +3056,6 @@ pub enum SourceFacts {
 /// and not for the server and user alone: ClickHouse takes it with every
 /// request over HTTP, in plain text where TLS is off.
 pub fn password_is_of_its_way(driver: Driver) -> bool {
-    match driver {
-        Driver::ClickHouse => true,
-        Driver::Postgres
-        | Driver::MySql
-        | Driver::Sqlite
-        | Driver::BigQuery
-        | Driver::Files
-        | Driver::Redis => false,
-    }
-}
-
-/// Whether a window of `driver` shows what tables are and none of their
-/// rows ([`Workspace::structure_only`]).
-pub fn shows_structure_only(driver: Driver) -> bool {
     match driver {
         Driver::ClickHouse => true,
         Driver::Postgres
@@ -7892,9 +7878,12 @@ impl RunMode {
         match writes {
             Ok(()) if !environment.read_only_by_default() => Self::ReadWrite,
             Ok(())
-            | Err(NoWrites::Files | NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => {
-                Self::ReadOnly
-            }
+            | Err(
+                NoWrites::Files
+                | NoWrites::ReadOnlyConnection
+                | NoWrites::ReadOnlyEngine
+                | NoWrites::Unconfirmed,
+            ) => Self::ReadOnly,
         }
     }
 }
@@ -7907,6 +7896,9 @@ pub enum NoWrites {
     Files,
     /// The session was opened read-only.
     ReadOnlyConnection,
+    /// ClickHouse, which Tabletist only reads, whatever the connection
+    /// says. Its statements run one by one and in no transaction.
+    ReadOnlyEngine,
     /// The connection's environment asks before a write, and the question
     /// for a script is not built yet: no read-write run goes to production
     /// without it.
@@ -9323,10 +9315,9 @@ impl Workspace {
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
         match self.driver {
             tabletist_db::Driver::Files => return Err(NoWrites::Files),
-            // No SQL editor opens on Redis, and ClickHouse is only read.
-            tabletist_db::Driver::Redis | tabletist_db::Driver::ClickHouse => {
-                return Err(NoWrites::ReadOnlyConnection);
-            }
+            // No SQL editor opens on Redis.
+            tabletist_db::Driver::Redis => return Err(NoWrites::ReadOnlyConnection),
+            tabletist_db::Driver::ClickHouse => return Err(NoWrites::ReadOnlyEngine),
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
@@ -9371,13 +9362,26 @@ impl Workspace {
         }
     }
 
-    /// Whether the window shows what the server's tables are and nothing in
-    /// them: no rows, editors, exports or history. Its tabs are not kept
-    /// for the next launch, so what is kept of the connection from when it
-    /// was of another type stays, as it was. With no tab open it shows its
-    /// server.
-    pub fn structure_only(&self) -> bool {
-        shows_structure_only(self.driver)
+    /// Whether the window shows what its server is while no tab is open, in
+    /// the start screen's place: ClickHouse's, which can be asked again.
+    pub fn shows_server(&self) -> bool {
+        match self.driver {
+            Driver::ClickHouse => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis => false,
+        }
+    }
+
+    /// Whether the rows of `object`'s page may be in other places on the
+    /// next: its table's key orders them only where there is one and the
+    /// person set no sort, and a sort only where a key can finish it.
+    pub fn order_unsure(&self, object: &ObjectTab) -> bool {
+        let unordered = object.page().is_some_and(|page| !page.ordered_by_key);
+        unordered && (object.query.sort.is_empty() || !self.driver.has_keys())
     }
 
     /// The database a Redis window is on: the one switched to, else the
@@ -9484,7 +9488,7 @@ impl Workspace {
     pub fn on_start(&self) -> bool {
         // A Redis window draws its keys in that place, and a ClickHouse one
         // its server.
-        self.opened() && self.active_tab.is_none() && self.redis.is_none() && !self.structure_only()
+        self.opened() && self.active_tab.is_none() && self.redis.is_none() && !self.shows_server()
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
@@ -9803,7 +9807,8 @@ impl Workspace {
     }
 
     /// The schema a statement's bare names are looked up in: `public` on
-    /// PostgreSQL, the connection's database on MySQL, `main` on SQLite.
+    /// PostgreSQL, the connection's database on MySQL and ClickHouse, `main`
+    /// on SQLite.
     /// `None` when the server has no such schema: then a completion
     /// inserts every name with its schema.
     pub fn bare_schema(&self) -> Option<&str> {
@@ -9811,9 +9816,12 @@ impl Workspace {
             Driver::Postgres => "public",
             Driver::MySql => self.spec.database.as_str(),
             Driver::Sqlite | Driver::Files => "main",
+            // Where the connection names none, the user's own default is the
+            // server's to know: no name is then bare.
+            Driver::ClickHouse => self.spec.database.as_str(),
             // BigQuery names resolve dataset-less in no dataset; Redis
-            // has no SQL, and ClickHouse runs none yet.
-            Driver::BigQuery | Driver::Redis | Driver::ClickHouse => return None,
+            // has no SQL.
+            Driver::BigQuery | Driver::Redis => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);
@@ -10879,6 +10887,27 @@ mod tests {
         assert_eq!(workspace.bare_schema(), Some("audit"));
         workspace.spec.database = String::new();
         assert_eq!(workspace.bare_schema(), None, "no database chosen");
+        workspace.driver = Driver::ClickHouse;
+        assert_eq!(workspace.bare_schema(), None, "its user's own default");
+        workspace.spec.database = "audit".into();
+        assert_eq!(workspace.bare_schema(), Some("audit"));
+    }
+
+    /// Every run on ClickHouse reads, whatever its session and its editor
+    /// say, and the reason is not that of a connection that may be changed.
+    #[test]
+    fn clickhouse_only_reads_whatever_the_session_says() {
+        let mut workspace = crate::fixtures::workspace();
+        workspace.driver = Driver::ClickHouse;
+        workspace.access = tabletist_db::Access::Writable;
+        assert_eq!(workspace.sql_writes(), Err(NoWrites::ReadOnlyEngine));
+        let id = TabId(77);
+        workspace.push_sql_tab(id, 10, None).mode = RunMode::ReadWrite;
+        let mode = workspace.run_mode(workspace.sql_tab(id).unwrap());
+        assert_eq!(mode, RunMode::ReadOnly);
+        assert!(workspace.shows_server());
+        workspace.driver = Driver::Postgres;
+        assert!(!workspace.shows_server());
     }
 
     #[test]

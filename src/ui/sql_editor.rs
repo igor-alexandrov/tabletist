@@ -385,6 +385,8 @@ struct Bar<'a> {
     /// Ask is offered here: the assistant is on, and the connection has
     /// SQL to write.
     asks: bool,
+    /// Format does anything to the connection's SQL.
+    formats: bool,
     /// The transaction the editor's runs are in now.
     mode: RunMode,
     /// Whether the switch changes that, or why the editor cannot write.
@@ -481,6 +483,10 @@ fn toolbar(
             }
         },
         asks: crate::app::ask::offered(settings, workspace),
+        formats: workspace
+            .driver
+            .sql_dialect()
+            .is_some_and(tabletist_db::sql::format::formats),
         mode,
         writes,
         explain: workspace
@@ -642,6 +648,7 @@ fn no_writes(no: NoWrites) -> Msgid {
     match no {
         NoWrites::Files => msgid("A file is edited in its table, then saved."),
         NoWrites::ReadOnlyConnection => msgid("This connection opens read-only."),
+        NoWrites::ReadOnlyEngine => msgid("Tabletist only reads ClickHouse."),
         NoWrites::Unconfirmed => UNCONFIRMED,
     }
 }
@@ -659,6 +666,15 @@ fn switch_tip(bar: &Bar<'_>) -> String {
                 "Every query runs in a read-only transaction that is rolled back"
             )),
             say(no_writes(no))
+        ),
+        // No transaction is promised where there is none.
+        Err(no @ NoWrites::ReadOnlyEngine) => format!(
+            "{} {}",
+            say(no_writes(no)),
+            say(msgid(
+                "A script runs only when every statement in it is one that reads. They run one \
+                 by one, and not in one transaction."
+            ))
         ),
         Err(no @ NoWrites::Unconfirmed) => format!("{does} {}", say(no_writes(no))),
     }
@@ -735,9 +751,12 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
     // A control that is off, as the design's: all of it at 45 %.
     let fade = |color: Color32| match writes {
         Ok(()) => color,
-        Err(NoWrites::Files | NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => {
-            color.gamma_multiply(0.45)
-        }
+        Err(
+            NoWrites::Files
+            | NoWrites::ReadOnlyConnection
+            | NoWrites::ReadOnlyEngine
+            | NoWrites::Unconfirmed,
+        ) => color.gamma_multiply(0.45),
     };
     let painter = ui.painter().clone();
     let (pad, gap) = if look.terminal {
@@ -1009,7 +1028,7 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let needs =
         |(shape, switch, keys, format, asks, explains): (usize, bool, bool, bool, bool, bool)| {
             let [run, all, format_width] = widths[usize::from(keys)];
-            let format = if format {
+            let format = if format && bar.formats {
                 8.0 + divider + 8.0 + format_width
             } else {
                 0.0
@@ -1080,7 +1099,7 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
         }
         lead = ask_place.right();
     }
-    if formats {
+    if formats && bar.formats {
         let rule = lead + 8.0 + divider / 2.0;
         widgets::vline(
             ui,
@@ -1474,8 +1493,15 @@ fn run_summary(sql: &SqlTab, locale: Locale, lower: bool) -> Option<String> {
 /// how it ended. Where the database could not undo everything, that is
 /// what is said, whatever the end; and a commit that failed after the
 /// database had committed part by itself reads as what it left, partly
-/// committed.
-fn end_words(run: &crate::model::SqlRun) -> Msgid {
+/// committed. Nothing where no run has a transaction (ClickHouse).
+fn end_words(run: &crate::model::SqlRun, writes: Result<(), NoWrites>) -> Option<Msgid> {
+    if writes == Err(NoWrites::ReadOnlyEngine) {
+        return None;
+    }
+    Some(end_of(run))
+}
+
+fn end_of(run: &crate::model::SqlRun) -> Msgid {
     use tabletist_db::ScriptEnd;
     if run.mode == tabletist_db::ScriptMode::ReadOnly {
         return match run.chosen {
@@ -1497,7 +1523,7 @@ fn end_words(run: &crate::model::SqlRun) -> Msgid {
 /// "Read-only · rolled back", "Read-write · committed", "Read-write ·
 /// nothing to commit": the footer's note of the last run, by the mode the
 /// switch showed when it was sent.
-fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
+fn end_note(sql: &SqlTab, writes: Result<(), NoWrites>, locale: Locale) -> Option<String> {
     let run = sql.last_run().filter(|_| ran(sql))?;
     let chosen = match run.chosen {
         RunMode::ReadOnly => msgid("Read-only"),
@@ -1505,14 +1531,11 @@ fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
     };
     // A run from the Explain button says only the switch: its summary
     // says what became of it.
-    if run.explain.is_some() {
-        return Some(chosen.say(locale).into_owned());
-    }
-    Some(format!(
-        "{} · {}",
-        chosen.say(locale),
-        end_words(run).say(locale)
-    ))
+    let end = end_words(run, writes).filter(|_| run.explain.is_none());
+    Some(match end {
+        Some(end) => format!("{} · {}", chosen.say(locale), end.say(locale)),
+        None => chosen.say(locale).into_owned(),
+    })
 }
 
 /// The macOS and standard footer: the result's rows and time and what
@@ -1554,7 +1577,11 @@ fn footer(
             Some(mode_name(workspace.run_mode(sql)).say(locale).into_owned()),
         ),
         Some((whose, facts)) => (Some(whose), Some(facts), None),
-        None => (None, run_summary(sql, locale, false), end_note(sql, locale)),
+        None => (
+            None,
+            run_summary(sql, locale, false),
+            end_note(sql, workspace.sql_writes(), locale),
+        ),
     };
     // How much of the result is selected, and what its numbers come to.
     let shows = super::keys::shows_grid(sql) && !asking;
@@ -1716,7 +1743,8 @@ pub fn status_summary(workspace: &Workspace, locale: Locale, asking: bool) -> Op
         .last_run()
         .filter(|run| ran(sql) && run.explain.is_none())
     {
-        parts.push(end_words(run).say(locale).into_owned());
+        let end = end_words(run, workspace.sql_writes());
+        parts.extend(end.map(|end| end.say(locale).into_owned()));
     }
     Some(parts.join(" · "))
 }

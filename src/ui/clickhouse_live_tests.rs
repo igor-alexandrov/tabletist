@@ -1,6 +1,7 @@
 //! ClickHouse in the window against a real server, through the app's own
 //! backend: the dialog's Test and Save & Connect, the page's Check again, a
-//! table's structure and definition, and Close connection.
+//! table's rows, structure and definition, the SQL editor from its keys to
+//! its results, and Close connection.
 //!
 //! `docker compose up -d --build --wait clickhouse ssh` and set
 //! TABLETIST_TEST_CLICKHOUSE_URL, and TABLETIST_TEST_CLICKHOUSE_HTTPS_URL
@@ -9,10 +10,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use tabletist_db::{Driver, TlsMode};
+use egui::{Key, Modifiers};
+use tabletist_db::{Driver, StatementOutcome, TlsMode, Value};
 
 use crate::backend::{Backend, Waker};
-use crate::model::{Action, ConnectionForm, Dialog, TestState};
+use crate::model::{Action, ConnTabId, ConnectionForm, Dialog, TabId, TestState};
 use crate::secrets::Keyring;
 use crate::testing::{Harness, labels};
 use crate::theme::Look;
@@ -144,6 +146,16 @@ fn opens_and_checks(variable: &str, look: Look, mode: TlsMode, security: &str) {
         object.structure.value.is_some()
     });
     assert!(read, "its structure is read");
+    let read = harness.run_until(WAIT, |app| {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        object.page().is_some()
+    });
+    assert!(read, "its rows are read");
+    harness.app.apply(Action::SetView {
+        tab,
+        object_tab: id,
+        view: crate::model::ObjectView::Structure,
+    });
     let shown = labels(&harness.settle()).join("\n");
     assert!(shown.contains("SystemOne") && shown.contains("dummy"));
     harness.app.apply(Action::SetView {
@@ -157,12 +169,186 @@ fn opens_and_checks(variable: &str, look: Look, mode: TlsMode, security: &str) {
     });
     assert!(read, "its definition is read");
     let object = harness.app.workspace(tab).unwrap().object_tab(id).unwrap();
-    assert!(object.rows.value.is_none() && object.count.value.is_none());
+    assert!(object.page().is_some(), "its rows were read as it opened");
+    assert!(object.count.value.is_none() && !object.count.is_loading());
     harness.app.apply(Action::CloseTab { tab, id });
+    runs_what_is_typed(&mut harness, tab);
+    drops_what_comes_late(&mut harness, tab);
 
     harness.click("Close connection");
     harness.settle();
     assert!(harness.app.workspace(tab).is_none());
+}
+
+/// Longer than any test waits on its own, in little memory; the editor's
+/// time limit ends it if nothing else does.
+const SLOW: &str = "SELECT sum(number) AS slow FROM numbers(100000000000)";
+
+fn editor(harness: &mut Harness, tab: ConnTabId) -> TabId {
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.settle();
+    let workspace = harness.app.workspace(tab).unwrap();
+    workspace
+        .active_sql_tab()
+        .expect("an editor is in front")
+        .id
+}
+
+/// Replaces the editor's text with `text`, through its keys.
+fn type_over(harness: &mut Harness, text: &str) {
+    harness.press(Key::A, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Text(text.into())]);
+    harness.settle();
+    // The completions a word opened are not asked for.
+    harness.press(Key::ArrowLeft, Modifiers::NONE);
+    harness.press(Key::ArrowRight, Modifiers::NONE);
+    harness.settle();
+}
+
+fn running(app: &crate::app::App, tab: ConnTabId, sql: TabId) -> bool {
+    let editor = app.workspace(tab).unwrap().sql_tab(sql);
+    editor.is_some_and(crate::model::SqlTab::is_running)
+}
+
+/// Runs by the key what the editor would, and waits for its end: a short
+/// one may be there with the key. What it gave says that it ran.
+fn run(harness: &mut Harness, tab: ConnTabId, sql: TabId) {
+    harness.press(Key::Enter, Modifiers::COMMAND);
+    ended(harness, tab, sql);
+}
+
+fn ended(harness: &mut Harness, tab: ConnTabId, sql: TabId) {
+    let ended = harness.run_until(WAIT, |app| !running(app, tab, sql));
+    assert!(ended, "the run did not end");
+}
+
+/// The columns and the first row of each result the last run gave.
+fn results(harness: &Harness, tab: ConnTabId, sql: TabId) -> Vec<(String, Value)> {
+    let editor = harness.app.workspace(tab).unwrap().sql_tab(sql).unwrap();
+    let run = editor.last_run().expect("it ran");
+    let results = run.outcome.results.iter();
+    results
+        .map(|result| match &result.outcome {
+            StatementOutcome::Rows { columns, rows, .. } => {
+                (columns[0].name.clone(), rows[0][0].clone())
+            }
+            _ => panic!("a statement gave no rows"),
+        })
+        .collect()
+}
+
+/// The statement at the caret, what is selected, and the whole script, each
+/// by its key, to the grid; and a script that does not only read, of which
+/// nothing runs.
+fn runs_what_is_typed(harness: &mut Harness, tab: ConnTabId) {
+    let sql = editor(harness, tab);
+    type_over(harness, "SELECT 1 AS first;\nSELECT 22222 AS second");
+    run(harness, tab, sql);
+    let second = || ("second".to_owned(), Value::Int(22222));
+    assert_eq!(results(harness, tab, sql), [second()]);
+    let painted = harness.text_rects.iter();
+    let grid = painted.filter(|(text, _)| text.replace(',', "") == "22222");
+    assert!(grid.count() >= 1, "the result shows in the grid");
+
+    // The selection alone: of the second line, its statement's start.
+    type_over(
+        harness,
+        "SELECT 1 AS first;\nSELECT 7 AS chosen, 8 AS left_out",
+    );
+    for _ in 0..", 8 AS left_out".len() {
+        harness.press(Key::ArrowLeft, Modifiers::NONE);
+    }
+    for _ in 0.."SELECT 7 AS chosen".len() {
+        harness.press(Key::ArrowLeft, Modifiers::SHIFT);
+    }
+    harness.settle();
+    let editor = harness.app.workspace(tab).unwrap().sql_tab(sql).unwrap();
+    let range = editor.selected.clone().expect("it is selected");
+    assert_eq!(&editor.text[range], "SELECT 7 AS chosen");
+    run(harness, tab, sql);
+    assert_eq!(
+        results(harness, tab, sql),
+        [("chosen".to_owned(), Value::Int(7))]
+    );
+    let (columns, rows, _) = {
+        let workspace = harness.app.workspace(tab).unwrap();
+        workspace.sql_tab(sql).unwrap().shown_rows().unwrap()
+    };
+    assert_eq!((columns.len(), rows.len()), (1, 1), "nothing around it ran");
+
+    // The whole script.
+    type_over(harness, "SELECT 1 AS first;\nSELECT 22222 AS second");
+    harness.app.apply(Action::RunSql {
+        tab,
+        sql_tab: sql,
+        all: true,
+    });
+    ended(harness, tab, sql);
+    let first = ("first".to_owned(), Value::Int(1));
+    assert_eq!(results(harness, tab, sql), [first, second()]);
+
+    // One statement that does not read keeps the other from running.
+    type_over(harness, "SELECT 1 AS first;\nDROP TABLE PRIVATE");
+    harness.app.apply(Action::RunSql {
+        tab,
+        sql_tab: sql,
+        all: true,
+    });
+    ended(harness, tab, sql);
+    let shown = labels(&harness.settle()).join("\n");
+    assert!(shown.contains("nothing was run"), "the refusal is said");
+    harness.app.apply(Action::CloseTab { tab, id: sql });
+}
+
+/// A run cancelled, one whose editor is closed and one whose connection is
+/// closed: what comes of it later is shown in no other editor, and the next
+/// run gives its own.
+fn drops_what_comes_late(harness: &mut Harness, tab: ConnTabId) {
+    let own = [("own".to_owned(), Value::Int(5))];
+    let sql = editor(harness, tab);
+    let start_slow = |harness: &mut Harness, sql: TabId| {
+        type_over(harness, SLOW);
+        harness.press(Key::Enter, Modifiers::COMMAND);
+        // On its way to the server.
+        harness.run_until(std::time::Duration::from_millis(300), |_| false);
+        assert!(running(&harness.app, tab, sql), "it runs still");
+    };
+    start_slow(harness, sql);
+    harness.app.apply(Action::CancelQuery(tab));
+    ended(harness, tab, sql);
+    let editor_ = harness.app.workspace(tab).unwrap().sql_tab(sql).unwrap();
+    assert!(
+        editor_.shown_rows().is_none(),
+        "a cancelled run has no rows"
+    );
+    type_over(harness, "SELECT 5 AS own");
+    run(harness, tab, sql);
+    assert_eq!(results(harness, tab, sql), own);
+
+    start_slow(harness, sql);
+    harness.app.apply(Action::CloseTab { tab, id: sql });
+    let next = editor(harness, tab);
+    type_over(harness, "SELECT 5 AS own");
+    run(harness, tab, next);
+    assert_eq!(results(harness, tab, next), own);
+    // Long enough for the cancelled run to have answered.
+    harness.run_until(std::time::Duration::from_millis(500), |_| false);
+    assert_eq!(results(harness, tab, next), own);
+
+    start_slow(harness, next);
+    let before = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Reconnect(tab));
+    let back = harness.run_until(WAIT, |app| {
+        let workspace = app.workspace(tab).unwrap();
+        workspace.session != before
+            && matches!(workspace.status, crate::model::SessionStatus::Connected)
+    });
+    assert!(back, "it connects again");
+    type_over(harness, "SELECT 5 AS own");
+    run(harness, tab, next);
+    harness.run_until(std::time::Duration::from_millis(500), |_| false);
+    assert_eq!(results(harness, tab, next), own);
+    harness.app.apply(Action::CloseTab { tab, id: next });
 }
 
 #[test]

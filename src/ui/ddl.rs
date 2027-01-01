@@ -183,43 +183,25 @@ fn header_words(
 }
 
 /// How wide the header's buttons draw, with the 12 between them: Copy, and
-/// where the window has an editor to open the text in (`opens`), Open in
-/// SQL editor.
-pub fn header_buttons_width(
-    ui: &egui::Ui,
-    (look, locale): (&Look, Locale),
-    form: Buttons,
-    opens: bool,
-) -> f32 {
+/// Open in SQL editor.
+pub fn header_buttons_width(ui: &egui::Ui, (look, locale): (&Look, Locale), form: Buttons) -> f32 {
     let (words, keys) = header_words(ui.ctx(), look, locale);
     let [copy, open] = header_buttons(&words, &keys, form);
-    let open = match opens {
-        true => 12.0 + open.width(ui, look),
-        false => 0.0,
-    };
-    copy.width(ui, look) + open
+    copy.width(ui, look) + 12.0 + open.width(ui, look)
 }
 
-/// The header's buttons, ending at `at`'s x, centred on its y; `opens` as
-/// for [`header_buttons_width`].
-pub fn show_header_buttons(
-    ui: &mut egui::Ui,
-    at: egui::Pos2,
-    form: Buttons,
-    opens: bool,
-    skin: Skin,
-) -> Asked {
+/// The header's buttons, ending at `at`'s x, centred on its y.
+pub fn show_header_buttons(ui: &mut egui::Ui, at: egui::Pos2, form: Buttons, skin: Skin) -> Asked {
     let (look, palette, locale) = skin;
     let (words, keys) = header_words(ui.ctx(), look, locale);
     let [copy, open] = header_buttons(&words, &keys, form);
     let (copy_width, open_width) = (copy.width(ui, look), open.width(ui, look));
     let place = |x: f32, width: f32| Rect::from_min_size(pos2(x, at.y - 16.0), vec2(width, 32.0));
-    let open_at = opens.then(|| place(at.x - open_width, open_width));
-    let copy_right = open_at.map_or(at.x, |open| open.left() - 12.0);
-    let copy_at = place(copy_right - copy_width, copy_width);
+    let open_at = place(at.x - open_width, open_width);
+    let copy_at = place(open_at.left() - 12.0 - copy_width, copy_width);
     Asked {
         copy: copy.show_at(ui, copy_at, look, palette).clicked(),
-        open: open_at.is_some_and(|at| open.show_at(ui, at, look, palette).clicked()),
+        open: open.show_at(ui, open_at, look, palette).clicked(),
     }
 }
 

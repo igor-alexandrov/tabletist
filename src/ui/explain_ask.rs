@@ -37,7 +37,10 @@ fn words(engine: Engine, writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
                 "MySQL refused it in a read-only transaction, so it writes. Explain analyze won't run it: on MySQL a rollback does not undo every write.",
             ),
         ),
-        (Engine::MySql, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
+        (
+            Engine::MySql,
+            Err(NoWrites::ReadOnlyConnection | NoWrites::ReadOnlyEngine | NoWrites::Files),
+        ) => (
             msgid("This connection is read-only"),
             msgid(
                 "MySQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
@@ -49,7 +52,10 @@ fn words(engine: Engine, writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
                 "MariaDB refused it in a read-only transaction, so it writes. Explain analyze won't run it: on MariaDB a rollback does not undo every write.",
             ),
         ),
-        (Engine::MariaDb, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
+        (
+            Engine::MariaDb,
+            Err(NoWrites::ReadOnlyConnection | NoWrites::ReadOnlyEngine | NoWrites::Files),
+        ) => (
             msgid("This connection is read-only"),
             msgid(
                 "MariaDB refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
@@ -63,7 +69,7 @@ fn words(engine: Engine, writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
                 "PostgreSQL refused it in a read-only transaction, so it writes. Explain analyze can run it in a write transaction and roll it back.",
             ),
         ),
-        (_, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
+        (_, Err(NoWrites::ReadOnlyConnection | NoWrites::ReadOnlyEngine | NoWrites::Files)) => (
             msgid("This connection is read-only"),
             msgid(
                 "PostgreSQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",

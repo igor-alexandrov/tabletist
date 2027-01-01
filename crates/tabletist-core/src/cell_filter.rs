@@ -25,6 +25,9 @@ pub enum Unfit {
     Empty,
     /// The bar trims a value.
     Spaces,
+    /// Either of the two, where no condition is typed as SQL to look for it
+    /// with ([`tabletist_db::Driver::takes_conditions`]).
+    Bare,
     /// Over `MAX_EDIT_BYTES` as the bar would hold it.
     TooLarge,
     /// What was read may not be what is stored, or is equal to nothing.
@@ -122,8 +125,18 @@ fn bar_text(dialect: Dialect, column: &ColumnMeta, value: &Value) -> Result<Stri
     } else {
         text
     };
+    let typed = match dialect {
+        Dialect::ClickHouse => false,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => true,
+    };
     if text.contains('\u{FFFD}') {
         Err(Unfit::Inexact)
+    } else if !typed && (text.is_empty() || text.trim() != text) {
+        Err(Unfit::Bare)
     } else if text.trim().is_empty() {
         Err(Unfit::Empty)
     } else if text.trim() != text {
@@ -154,8 +167,31 @@ fn compares(dialect: Dialect, column: &ColumnMeta, value: &Value) -> Result<(), 
         Dialect::Sqlite => sqlite(&name, value),
         Dialect::BigQuery => bigquery(&name, column.kind, value),
         Dialect::DuckDb => duckdb(&name, column.kind),
-        // None is offered until its types are known.
-        Dialect::ClickHouse => Err(Unfit::Type),
+        Dialect::ClickHouse => clickhouse(&name, column.kind, value),
+    }
+}
+
+/// ClickHouse's values are bound as text and read as the column's type. An
+/// `Array`, a `Map` or a `Tuple` is compared as the text it is shown as,
+/// which another version may write in another way, and an aggregate
+/// function's state equals nothing. A float is compared as the server reads
+/// its shortest text, which names one number of the column's width; NaN
+/// equals nothing.
+fn clickhouse(name: &str, kind: ValueKind, value: &Value) -> Result<(), Unfit> {
+    match kind {
+        ValueKind::Json | ValueKind::Other | ValueKind::Binary => return Err(Unfit::Type),
+        ValueKind::Numeric | ValueKind::Text | ValueKind::Temporal | ValueKind::Bool => {}
+    }
+    match value {
+        // A `FixedString` is compared without the zeros it ends in.
+        Value::Text(text) if name.contains("fixedstring") && text.contains('\0') => {
+            Err(Unfit::Inexact)
+        }
+        Value::Float(number) if number.is_nan() => Err(Unfit::Inexact),
+        Value::Text(text) if kind == ValueKind::Numeric && text.eq_ignore_ascii_case("nan") => {
+            Err(Unfit::Inexact)
+        }
+        _ => Ok(()),
     }
 }
 

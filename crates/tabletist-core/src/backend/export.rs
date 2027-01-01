@@ -47,9 +47,11 @@ async fn open(
     keyring: &crate::secrets::Keyring,
 ) -> tabletist_db::Result<Connection> {
     // Refused before its password's command runs or its server is asked
-    // anything: there is no statement to read its rows by.
-    if open.spec.driver.sql_dialect().is_none() {
-        return Err(Error::Unsupported("this connection has no SQL"));
+    // anything: what is loaded is all there is of it to export.
+    if !open.spec.driver.streams() {
+        return Err(Error::Unsupported(
+            "only the rows already loaded are exported from this connection",
+        ));
     }
     if open.attach.is_empty() {
         let mut secrets = open.secrets.clone();
@@ -917,7 +919,8 @@ mod tests {
         );
     }
 
-    /// Nothing of ClickHouse is exported: its server hears nothing, and the
+    /// No more of ClickHouse is exported than is loaded: its server hears
+    /// nothing, and the
     /// password's command, which here would leave a file, is not run.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -936,7 +939,7 @@ mod tests {
         job.open.password_command = Some(vec!["touch".into(), command_ran.display().to_string()]);
         let (last, _) = ran(job).await;
         assert!(
-            matches!(&last, ExportState::Failed(ExportFailure::Other(why)) if why.contains("no SQL")),
+            matches!(&last, ExportState::Failed(ExportFailure::Other(why)) if why.contains("already loaded")),
             "{last:?}"
         );
         assert!(!command_ran.exists(), "the command ran");

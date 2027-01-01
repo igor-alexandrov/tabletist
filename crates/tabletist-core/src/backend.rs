@@ -5683,6 +5683,41 @@ mod tests {
                 ..
             })
         ));
+        // A person's script reads, or none of it runs.
+        for (at, (text, runs)) in [
+            ("SELECT 1; SELECT 2", true),
+            ("SELECT 1; SELECT url('PRIVATE')", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = RequestId(20 + at as u64);
+            backend.send(Command::RunSql {
+                session,
+                request,
+                statements: tabletist_db::sql::statements(tabletist_db::Dialect::ClickHouse, text),
+                limit: 10,
+                timeout: Some(WAIT),
+                mode: ScriptMode::ReadOnly,
+            });
+            match backend.wait(WAIT) {
+                Some(Event::SqlRan {
+                    request: answered,
+                    result,
+                    ..
+                }) => {
+                    assert_eq!(answered, request);
+                    match result {
+                        Ok(ran) => assert!(runs && ran.results.len() == 2),
+                        Err(error) => {
+                            assert!(!runs);
+                            assert!(!error.to_string().contains("PRIVATE"));
+                        }
+                    }
+                }
+                _ => panic!("expected SqlRan"),
+            }
+        }
         for (password, passes) in [(secrets.password.unwrap(), true), ("PRIVATE".into(), false)] {
             backend.send(Command::Test {
                 request: RequestId(4),

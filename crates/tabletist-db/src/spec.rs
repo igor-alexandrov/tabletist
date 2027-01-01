@@ -80,9 +80,9 @@ impl Driver {
     }
 
     /// The SQL dialect the driver speaks: none for Redis, which has no
-    /// SQL. It says whose SQL it is, and not that Tabletist runs any: ask
-    /// [`Self::sql_dialect`] before anything that writes or reads SQL is
-    /// offered.
+    /// SQL. It says whose SQL it is, and not who may run it: ask
+    /// [`Self::sql_dialect`] before the window offers any, and
+    /// [`Self::program_dialect`] before anyone else is.
     pub fn dialect(self) -> Option<crate::Dialect> {
         match self {
             Self::Postgres => Some(crate::Dialect::Postgres),
@@ -95,11 +95,49 @@ impl Driver {
         }
     }
 
-    /// The dialect of the SQL a session of this driver runs: none for
-    /// Redis, and none for ClickHouse while Tabletist runs no statement of
-    /// it ([`crate::Dialect::executable`]).
+    /// The dialect of the SQL a person runs in the window of this driver:
+    /// none for Redis. ClickHouse's runs there once its whole script is
+    /// checked to only read (`sql::clickhouse`).
     pub fn sql_dialect(self) -> Option<crate::Dialect> {
-        self.dialect().filter(|dialect| dialect.executable())
+        match self {
+            Self::Postgres
+            | Self::MySql
+            | Self::Sqlite
+            | Self::BigQuery
+            | Self::Files
+            | Self::ClickHouse => self.dialect(),
+            Self::Redis => None,
+        }
+    }
+
+    /// Whether an export can read more than the window has loaded: all of a
+    /// table, or a result without its limit. ClickHouse's are of the rows
+    /// that are loaded.
+    pub fn streams(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::Files => true,
+            Self::Redis | Self::ClickHouse => false,
+        }
+    }
+
+    /// Whether a table's rows can be kept by a condition typed as SQL. On
+    /// ClickHouse one could call what reads a file or another server, which
+    /// a read-only session does not stop.
+    pub fn takes_conditions(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::Files => true,
+            Self::Redis | Self::ClickHouse => false,
+        }
+    }
+
+    /// Whether a sort can be finished by a key of the table's, so that rows
+    /// equal in what they are sorted by keep their places between pages.
+    /// Nothing of a ClickHouse table is unique.
+    pub fn has_keys(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::Files => true,
+            Self::Redis | Self::ClickHouse => false,
+        }
     }
 
     /// The dialect of the SQL that someone other than the person in the
@@ -853,17 +891,36 @@ mod tests {
     ];
 
     #[test]
-    fn a_dialect_is_not_yet_sql_that_runs() {
+    fn a_window_runs_the_sql_of_every_driver_that_has_any() {
         for driver in EVERY {
             let runs = match driver {
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files => driver.dialect(),
-                Driver::Redis | Driver::ClickHouse => None,
+                | Driver::Files
+                | Driver::ClickHouse => driver.dialect(),
+                Driver::Redis => None,
             };
             assert_eq!(driver.sql_dialect(), runs, "{driver:?}");
+        }
+    }
+
+    /// What the window leaves out of ClickHouse, though it runs its SQL.
+    #[test]
+    fn clickhouse_has_no_streams_conditions_or_keys() {
+        for driver in EVERY {
+            let has = match driver {
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => true,
+                Driver::Redis | Driver::ClickHouse => false,
+            };
+            assert_eq!(driver.streams(), has, "{driver:?}");
+            assert_eq!(driver.takes_conditions(), has, "{driver:?}");
+            assert_eq!(driver.has_keys(), has, "{driver:?}");
         }
     }
 

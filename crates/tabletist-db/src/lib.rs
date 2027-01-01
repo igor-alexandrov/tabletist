@@ -858,6 +858,11 @@ impl Connection {
         stop: &StopFlag,
     ) -> Result<u64> {
         let dialect = self.sql_dialect()?;
+        if !self.driver().streams() {
+            return Err(Error::Unsupported(
+                "only the rows already loaded are exported from this connection",
+            ));
+        }
         let refused = |what: String| Error::Refused {
             line: statement.first_line,
             what,

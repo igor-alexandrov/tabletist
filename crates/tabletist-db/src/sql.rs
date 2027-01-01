@@ -800,7 +800,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         Dialect::Sqlite => refused_pragma(statement, &tokens).map(|name| format!("PRAGMA {name}")),
         // GoogleSQL has neither executable comments, escape names nor pragmas.
         Dialect::BigQuery => None,
-        // No statement of ClickHouse's runs yet, whatever it is.
+        // What may run is told by its own checker, which a person's script
+        // passes before it is sent. Whoever asks here has not asked it.
         Dialect::ClickHouse => return Some("ClickHouse SQL".to_owned()),
     };
     if hidden.is_some() {
@@ -1296,10 +1297,8 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
                             "FROM" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT"
                         )
                     }
-                    Dialect::Postgres
-                    | Dialect::MySql
-                    | Dialect::BigQuery
-                    | Dialect::ClickHouse => false,
+                    Dialect::ClickHouse => word == "EXISTS",
+                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
                 }
         }
         None => &statement[first.range.clone()] == "(",
@@ -3114,6 +3113,9 @@ mod tests {
         // Elsewhere it is a comment like any other.
         assert_eq!(kind(Dialect::Postgres, text), StatementKind::Read);
         assert_eq!(kind(Dialect::Sqlite, text), StatementKind::Read);
+        let exists = "EXISTS TABLE orders";
+        assert_eq!(kind(Dialect::ClickHouse, exists), StatementKind::Read);
+        assert_eq!(kind(Dialect::Postgres, exists), StatementKind::Write);
     }
 
     #[test]

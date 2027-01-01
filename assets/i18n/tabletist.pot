@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-31 15:48-0500\n"
+"POT-Creation-Date: 2027-01-01 12:33-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3161,6 +3161,10 @@ msgid "-- INSERT --"
 msgstr ""
 
 #: src/app.rs
+msgid "SQL is not formatted on this connection"
+msgstr ""
+
+#: src/app.rs
 #, rust-format
 msgid ""
 "{names} changed again since it was shown. Look at what it asks now, then "
@@ -3513,7 +3517,7 @@ msgid ""
 "review them."
 msgstr ""
 
-#: src/app/commands.rs src/ui/start.rs
+#: src/app/commands.rs src/ui/clickhouse.rs src/ui/start.rs
 msgid "New SQL query"
 msgstr ""
 
@@ -6046,8 +6050,8 @@ msgstr ""
 
 #: src/ui/clickhouse.rs
 msgid ""
-"This version shows the server's databases, and each table's structure and "
-"definition. It reads no rows and runs no queries."
+"Tabletist only reads ClickHouse. It shows tables and their rows, and runs "
+"scripts whose every statement is one that reads."
 msgstr ""
 
 #: src/ui/clickhouse.rs
@@ -6516,8 +6520,8 @@ msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid ""
-"Always on: this version only reads what the server has, and changes nothing "
-"on it."
+"Always on: Tabletist only reads what the server has, and changes nothing on "
+"it."
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -7337,7 +7341,7 @@ msgid "changes wait for {key}, which rewrites the whole file"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
-msgid "Only structure is read"
+msgid "Only reads are run"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
@@ -7499,6 +7503,33 @@ msgid "Full precision"
 msgstr ""
 
 #: src/ui/data_view.rs
+msgid "Unordered"
+msgstr ""
+
+#: src/ui/data_view.rs
+msgid "This object has no primary key, so rows may move between pages."
+msgstr ""
+
+#: src/ui/data_view.rs
+msgid "Order may change"
+msgstr ""
+
+#: src/ui/data_view.rs
+msgid ""
+"ClickHouse has no unique key to sort by. Rows that sort equal may move "
+"between pages, so a row may show twice or not at all."
+msgstr ""
+
+#: src/ui/data_view.rs
+msgid "filter rows"
+msgstr ""
+
+#: src/ui/data_view.rs
+#, rust-format
+msgid "Edit filters: {filters}"
+msgstr ""
+
+#: src/ui/data_view.rs
 msgid "a condition, then Enter"
 msgstr ""
 
@@ -7543,20 +7574,12 @@ msgid "Count"
 msgstr ""
 
 #: src/ui/data_view.rs
-msgid "Unordered"
-msgstr ""
-
-#: src/ui/data_view.rs
 #, rust-format
 msgid "{key} edits the filter"
 msgstr ""
 
 #: src/ui/data_view.rs src/ui/export.rs
 msgid "Count the rows exactly"
-msgstr ""
-
-#: src/ui/data_view.rs
-msgid "This object has no primary key, so rows may move between pages."
 msgstr ""
 
 #: src/ui/data_view.rs src/ui/sql_results.rs
@@ -8578,6 +8601,14 @@ msgid "no filter, primary key order"
 msgstr ""
 
 #: src/ui/export.rs
+msgid "not on this connection"
+msgstr ""
+
+#: src/ui/export.rs
+msgid "Not offered: only rows already loaded are exported here"
+msgstr ""
+
+#: src/ui/export.rs
 msgid "Selected rows"
 msgstr ""
 
@@ -8966,6 +8997,10 @@ msgid "A filter drops the spaces around a value: use Raw WHERE"
 msgstr ""
 
 #: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text or for spaces around a value"
+msgstr ""
+
+#: src/ui/filter_bar.rs
 msgid "Values over 256 KiB cannot be filtered by"
 msgstr ""
 
@@ -9003,6 +9038,10 @@ msgstr ""
 
 #: src/ui/filter_bar.rs
 msgid "Raw WHERE"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "Conditions written in SQL are not run on ClickHouse."
 msgstr ""
 
 #: src/ui/filter_bar.rs src/ui/start.rs
@@ -16054,7 +16093,17 @@ msgid "This connection opens read-only."
 msgstr ""
 
 #: src/ui/sql_editor.rs
+msgid "Tabletist only reads ClickHouse."
+msgstr ""
+
+#: src/ui/sql_editor.rs
 msgid "Every query runs in a read-only transaction that is rolled back"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+msgid ""
+"A script runs only when every statement in it is one that reads. They run "
+"one by one, and not in one transaction."
 msgstr ""
 
 #: src/ui/sql_editor.rs

@@ -761,7 +761,7 @@ impl App {
     }
 
     /// Whether `tab` is a connection that runs SQL: what an editor, the
-    /// history, agents and exports of tables are offered on. Not Redis.
+    /// history and exports of tables are offered on. Not Redis.
     pub fn has_sql(&self, tab: ConnTabId) -> bool {
         self.workspace(tab)
             .is_some_and(|workspace| workspace.driver.sql_dialect().is_some())
@@ -1263,42 +1263,7 @@ impl App {
         }
     }
 
-    /// Whether `action` is of a table's rows, on a window that shows
-    /// structures alone: whatever asked (a key, a menu, quick open), it is
-    /// dropped, and moves nothing.
-    fn wants_rows_of_none(&self, action: &Action) -> bool {
-        let tab = match action {
-            Action::SetView {
-                tab,
-                view: ObjectView::Data,
-                ..
-            }
-            | Action::ToggleFilterBar(tab)
-            | Action::FocusFilterBar(tab)
-            | Action::OpenFiltered { tab, .. }
-            | Action::AddRow { tab, .. }
-            | Action::CountRows { tab, .. }
-            | Action::OpenExport { tab, .. }
-            | Action::ExportFromTree(tab)
-            | Action::PickTableToExport(tab)
-            | Action::OpenDdlInEditor { tab, .. }
-            | Action::OpenProposal { tab, .. }
-            | Action::ToggleRowPanel(tab)
-            | Action::FromTree {
-                tab,
-                pick: crate::model::TreePick::Export,
-                ..
-            } => *tab,
-            Action::ExportSelection(offer) => offer.tab,
-            _ => return false,
-        };
-        self.workspace(tab).is_some_and(Workspace::structure_only)
-    }
-
     fn apply_action(&mut self, action: Action) {
-        if self.wants_rows_of_none(&action) {
-            return;
-        }
         // What a prompt asks about must not change under it. The keys still
         // run while a dialog is open, and a click can be a frame behind it.
         if matches!(
@@ -1662,7 +1627,20 @@ impl App {
                 }
             }
             Action::FocusWhere(tab) => {
-                if let Some(workspace) = self.workspace_mut(tab) {
+                let takes = self
+                    .workspace(tab)
+                    .is_some_and(|workspace| workspace.driver.takes_conditions());
+                if !takes {
+                    // No line to type one on: the bar of conditions.
+                    let open = self
+                        .active_object()
+                        .and_then(|(tab, id)| self.workspace(tab)?.object_tab(id))
+                        .is_some_and(|object| object.filter.open);
+                    self.apply(match open {
+                        true => Action::FocusFilterBar(tab),
+                        false => Action::ToggleFilterBar(tab),
+                    });
+                } else if let Some(workspace) = self.workspace_mut(tab) {
                     workspace.focus_where = true;
                 }
             }
@@ -1680,11 +1658,7 @@ impl App {
                 if self.dialog.is_some() {
                     return;
                 }
-                // Its lines are of rows or of an editor, and a window that
-                // shows structures alone has neither.
-                if let Some(workspace) = self.workspace_mut(tab)
-                    && !workspace.structure_only()
-                {
+                if let Some(workspace) = self.workspace_mut(tab) {
                     workspace.command_returns = None;
                     workspace.command = Some(String::new());
                     workspace.focus_command = true;
@@ -3084,7 +3058,17 @@ impl App {
             | Action::RemoveAskTable { .. }
             | Action::RefineAi { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
-                if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
+                let formats = self
+                    .workspace(tab)
+                    .and_then(|workspace| workspace.driver.sql_dialect())
+                    .is_some_and(tabletist_db::sql::format::formats);
+                if !formats {
+                    let said = crate::i18n::gettext(
+                        self.locale,
+                        "SQL is not formatted on this connection",
+                    );
+                    self.said = Some(self.look.label(&said));
+                } else if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
                     // The keys go back to the editor after a click on the
                     // toolbar's button.
@@ -4696,11 +4680,6 @@ impl App {
         let Some(saved) = self.connections.get(&workspace.conn_id) else {
             return false;
         };
-        // Its tables are not kept: what its connection kept as another type
-        // stays.
-        if workspace.structure_only() {
-            return true;
-        }
         let id = workspace.conn_id.clone();
         let own = crate::session::database_of(&saved.spec);
         if crate::session::database_of(&workspace.spec) != own {
@@ -4859,14 +4838,8 @@ impl App {
         // A relaunch after an update puts back what the restart took away,
         // whatever the settings reopen.
         let restore = self.settings.restore_tabs || self.relaunch.is_some();
-        // A connection whose window keeps no tabs now (it was of another
-        // type) gets none back: they stay kept for when it does.
-        let opens_tabs = !crate::model::shows_structure_only(saved.spec.driver);
         let tables = kept.filter(|kept| {
-            opens_tabs
-                && tables_back
-                && restore
-                && kept.database == crate::session::database_of(&saved.spec)
+            tables_back && restore && kept.database == crate::session::database_of(&saved.spec)
         });
         let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) else {
             return;
@@ -4876,16 +4849,14 @@ impl App {
         workspace.zone = zone;
         workspace.tree.flat = flat;
         workspace.row_panel = row_panel;
-        if tables_back && opens_tabs {
+        if tables_back {
             workspace.closed = self.closed_tabs.remove(&conn).unwrap_or_default();
         }
         entry.content = ConnTabContent::Workspace(Box::new(workspace));
         if let Some(kept) = tables {
             self.reopen_tabs(tab, &kept);
         }
-        if !opens_tabs {
-            self.keep_claimed_scripts(tab);
-        } else if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
+        if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
             self.reopen_editors(tab, window);
         }
         if replaced {
@@ -5859,11 +5830,7 @@ impl App {
                         .map(|objects| objects.iter().map(|info| info.name.clone()).collect())
                         .unwrap_or_default();
                     let present = |name: &str| listed_names.iter().any(|known| known == name);
-                    // Not of a window that notes none: what is kept is of
-                    // the connection's other type.
-                    let notes = !workspace.structure_only();
                     if listed
-                        && notes
                         && self
                             .recents
                             .drop_missing(&conn, &database, &schema, present)
@@ -6776,12 +6743,7 @@ impl App {
     /// the window's database, those whose kind this version knows, and the
     /// window's SQL editors closed with a script.
     pub fn start_recents(&self, tab: ConnTabId) -> Vec<StartRecent> {
-        // A window that shows structures alone notes none: what is kept is
-        // of the connection's other type.
-        let Some(workspace) = self
-            .workspace(tab)
-            .filter(|workspace| !workspace.structure_only())
-        else {
+        let Some(workspace) = self.workspace(tab) else {
             return Vec::new();
         };
         let database = crate::session::database_of(&workspace.spec);
@@ -8015,10 +7977,10 @@ impl App {
     /// Asks the server again who it is, on the session the window has. A
     /// session closed while idle opens again for it; a lost one is the
     /// person's to connect again. Only a window that shows it: see
-    /// [`Workspace::structure_only`].
+    /// [`Workspace::shows_server`].
     fn check_server(&mut self, tab: ConnTabId) {
         let ready = self.workspace(tab).is_some_and(|workspace| {
-            workspace.structure_only()
+            workspace.shows_server()
                 && workspace.takes_commands()
                 && !workspace.server_version.is_loading()
         });
@@ -8551,8 +8513,12 @@ impl App {
     /// strip where it is not open yet. Only what the person does calls
     /// it: nothing the server says opens the tab or brings it forward.
     fn show_agents(&mut self, tab: ConnTabId) {
-        // Nor is a connection with no SQL (Redis) an agent's yet.
-        if !crate::endpoint::AVAILABLE || !self.has_sql(tab) {
+        // Nor is a connection whose SQL is no program's (Redis, ClickHouse)
+        // an agent's.
+        let programs = self
+            .workspace(tab)
+            .is_some_and(|workspace| workspace.driver.program_dialect().is_some());
+        if !crate::endpoint::AVAILABLE || !programs {
             return;
         }
         let id = TabId(self.next_id());
@@ -9013,9 +8979,18 @@ impl App {
 
     /// What the workspace's Agents entry and tab say of its connection.
     pub fn agents_here(&self, tab: ConnTabId) -> Option<crate::model::AgentsHere> {
+        // None of it on ClickHouse, which programs get nothing of.
         let workspace = self
             .workspace(tab)
-            .filter(|workspace| !workspace.structure_only())?;
+            .filter(|workspace| match workspace.driver {
+                Driver::ClickHouse => false,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis => true,
+            })?;
         let conn = &workspace.conn_id;
         let access = self
             .connections
@@ -10030,12 +10005,11 @@ impl App {
         let new_id = TabId(self.next_id());
         // Opened, it is the connection's newest recent, whether its tab
         // was open already or not. A connection deleted while its window
-        // is open keeps nothing: its entry went with it. Nor is one noted
-        // of a window whose tabs are not kept: the list is of the
-        // connection's other type.
-        if let Some(workspace) = self.workspace(tab).filter(|workspace| {
-            !workspace.structure_only() && self.connections.get(&workspace.conn_id).is_some()
-        }) {
+        // is open keeps nothing: its entry went with it.
+        if let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| self.connections.get(&workspace.conn_id).is_some())
+        {
             let database = crate::session::database_of(&workspace.spec);
             let conn = workspace.conn_id.0.clone();
             let now = crate::util::now_secs();
@@ -10062,10 +10036,7 @@ impl App {
             .tree
             .object_info(&object)
             .and_then(|info| info.estimated_rows);
-        let mut opened = ObjectTab::new(new_id, object, kind, pin, page_size, estimate);
-        if workspace.structure_only() {
-            opened.view = ObjectView::Structure;
-        }
+        let opened = ObjectTab::new(new_id, object, kind, pin, page_size, estimate);
         let preview = if pin {
             None
         } else {
@@ -10243,9 +10214,6 @@ impl App {
         id: TabId,
         limit: u32,
     ) -> Option<(SessionId, RequestId, tabletist_db::RowQuery)> {
-        if self.workspace(tab)?.structure_only() {
-            return None;
-        }
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
         let workspace = self.workspace_mut(tab)?;
@@ -10437,9 +10405,6 @@ impl App {
     }
 
     pub fn count_rows(&mut self, tab: ConnTabId, id: TabId) {
-        if self.workspace(tab).is_some_and(Workspace::structure_only) {
-            return;
-        }
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
         let Some(workspace) = self.workspace_mut(tab) else {

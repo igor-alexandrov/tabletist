@@ -152,26 +152,6 @@ impl App {
             ));
         }
         let workspace = self.workspace(tab)?;
-        // A window that shows structures alone has no rows, editors, history
-        // or agents for the others to act on.
-        if workspace.structure_only() {
-            let offered = matches!(
-                command,
-                Command::Reload
-                    | Command::EditConnection
-                    | Command::CloseConnection
-                    | Command::NextConnection
-                    | Command::PreviousConnection
-                    | Command::ToggleSidebar
-                    | Command::CloseTab
-                    | Command::ReopenClosedTab
-                    | Command::NextTab
-                    | Command::PreviousTab
-            );
-            if !offered {
-                return None;
-            }
-        }
         // The tab in front, and the object or SQL editor it is.
         let front = workspace.active_tab.and_then(|id| workspace.tab(id));
         let object = front.and_then(Tab::as_object);
@@ -206,7 +186,7 @@ impl App {
             }
             // Where agents can reach the app.
             Command::ShowAgents => {
-                if !crate::endpoint::AVAILABLE {
+                if !crate::endpoint::AVAILABLE || workspace.driver.program_dialect().is_none() {
                     return None;
                 }
                 (
@@ -389,6 +369,9 @@ impl App {
             }
             Command::Format => {
                 let sql = sql.filter(|sql| !sql.text.trim().is_empty())?;
+                if !tabletist_db::sql::format::formats(workspace.driver.sql_dialect()?) {
+                    return None;
+                }
                 let format = Action::FormatSql {
                     tab,
                     sql_tab: sql.id,

@@ -157,7 +157,11 @@ impl<'a> Table<'a> {
     /// `None` while it has no page.
     pub fn of(workspace: &'a Workspace, object: &'a ObjectTab) -> Option<Self> {
         Some(Self {
-            access: workspace.access,
+            // Of an engine nothing is written to, whatever its session says.
+            access: match workspace.driver.writes() {
+                true => workspace.access,
+                false => tabletist_db::Access::ReadOnly,
+            },
             kind: object.kind,
             dialect: workspace.driver.sql_dialect()?,
             structure: object.structure.value.as_ref(),

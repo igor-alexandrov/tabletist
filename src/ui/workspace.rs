@@ -101,7 +101,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         return;
     };
     let active = workspace.active_tab;
-    let structure_only = workspace.structure_only();
+    let shows_server = workspace.shows_server();
+    let takes_conditions = workspace.driver.takes_conditions();
     // What a lost connection left on screen reads as old. A session closed
     // while idle, or opening again for a use, left the page as it was.
     let stale = !workspace.takes_commands();
@@ -192,8 +193,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
                                                 workspace.object_tab_mut(object_tab)
                                             })
                                         {
-                                            let asked =
-                                                super::filter_bar::show(ui, paint, tab, object);
+                                            let asked = super::filter_bar::show(
+                                                ui,
+                                                paint,
+                                                tab,
+                                                object,
+                                                takes_conditions,
+                                            );
                                             app.actions.extend(asked);
                                         }
                                         let rect = ui.max_rect().expand2(vec2(12.0, 8.0));
@@ -210,7 +216,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
                         });
                 }
                 // The server it is on, in the start screen's place.
-                None if structure_only => {
+                None if shows_server => {
                     let paint = super::Paint::of(app);
                     if let Some(workspace) = app.workspace(tab) {
                         let saved = app.connections.get(&workspace.conn_id).is_some();
@@ -3458,7 +3464,7 @@ fn status_line(
     // row panel name their own keys in the place of the view's.
     use super::pane_hints::{self, Held};
     let held = Held::of(ui.ctx(), tab, workspace);
-    let structure_only = workspace.structure_only();
+    let shows_server = workspace.shows_server();
     let own = |editable: bool, pending: pane_hints::Pending| match held {
         Held::Filter => Some(pane_hints::filter(keymap, layout, locale)),
         Held::Json => Some(pane_hints::json_tree(keymap, layout, locale)),
@@ -3469,20 +3475,13 @@ fn status_line(
             locale,
             editable,
         )),
-        Held::Tree => Some(pane_hints::tree(
-            ui.ctx(),
-            keymap,
-            layout,
-            locale,
-            pending,
-            !structure_only,
-        )),
+        Held::Tree => Some(pane_hints::tree(ui.ctx(), keymap, layout, locale, pending)),
         Held::View => None,
     };
     if workspace.active_tab.is_none() {
         let tree = tree_summary(workspace, locale, settings.show_system_schemas);
         let own = own(false, pane_hints::Pending::default());
-        super::start::status_line(ui, paint, tab, keymap, tree, own.as_deref(), structure_only);
+        super::start::status_line(ui, paint, tab, keymap, tree, own.as_deref(), shows_server);
         return;
     }
     let read_only = workspace.access == tabletist_db::Access::ReadOnly;
@@ -3575,6 +3574,15 @@ fn status_line(
                 crate::i18n::number(locale, last),
                 crate::format::elapsed(locale, page.elapsed)
             );
+            // Said here where no sort settles it: this look has no footer.
+            let settled = workspace.driver.has_keys() || !workspace.order_unsure(object);
+            let rows = match settled || object.view != ObjectView::Data {
+                true => rows,
+                false => {
+                    let (said, _) = super::data_view::order_words(workspace, locale);
+                    format!("{} · {rows}", look.label(&said))
+                }
+            };
             // The columns in view first, while some are out of it.
             let columns = (object.view == ObjectView::Data)
                 .then(|| {
@@ -3993,8 +4001,7 @@ fn status_line(
                 .enumerate()
                 .filter(|(index, _)| match index {
                     2 => ddl_text,
-                    3 => ddl_text && !structure_only,
-                    5 => !structure_only,
+                    3 => ddl_text,
                     7 => ddl_visual,
                     _ => true,
                 })
