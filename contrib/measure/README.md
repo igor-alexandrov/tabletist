@@ -597,3 +597,41 @@ The commands, with `Q` the query typed key by key:
       --steps "wait:6;settle;sample:connected" -- <pkgs>/usr/bin/sqlitebrowser bench.sqlite
     contrib/measure/measure.py memory <the same options> \
       --steps "wait:6;settle;sample:all 100,000 rows loaded" -- <pkgs>/usr/bin/sqlitebrowser -t big bench.sqlite
+
+## Engineering audit
+
+See [the runner and isolation notes](AUDIT.md) and the [Phase 4.8.1
+report](results/2027-01-01-phase-4-8-1/report.md). These comparisons are
+separate from the figures above. Start in the repository root with Python
+3.11 or newer, Rust and the Linux build dependencies installed.
+
+```sh
+python3 contrib/measure/build_audit.py 4c01db4798285bc8e4bc46e69909655086e87167
+python3 contrib/measure/audit.py prepare
+python3 contrib/measure/audit.py run --out target/audit/run
+python3 contrib/measure/audit.py report target/audit/run
+```
+
+The first command requires a fresh `target/phase481`. It exports the three
+tags and the supplied candidate (labelled HEAD), builds each in its own
+directory and writes the manifest. Keep those directories for the runner.
+Use a fresh checkout for a different candidate. The release builds use the
+host target. Match the recorded compiler and clear local flag overrides
+when comparing two campaigns.
+
+For the optional server probes, after preparation, use rootless Podman
+with the official PostgreSQL 17 and MySQL 8.4 images already present.
+
+```sh
+for engine in postgres mysql; do
+  python3 contrib/measure/audit_servers.py "$engine" target/phase481/build-HEAD/release/tabletist-cli
+done
+```
+
+Each command starts a disposable server on a dynamically assigned loopback
+port, sets up a read-only account and runs one warm-up then 32 fresh CLI
+processes in the trusted standalone jail. The query returns 50 ordered
+pairs from a 1,000-row table. All 100 values must match. Server startup,
+namespace creation and validation are outside command timing. The test
+uses plain TCP locally, with a generated password and an isolated audit
+log. Save stdout separately and repeat if `excluded` is non-null.
