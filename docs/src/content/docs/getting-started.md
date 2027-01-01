@@ -36,12 +36,13 @@ or DBeaver can be imported instead, with **Import connections**: see
 
 1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL, MySQL,
    BigQuery, Files (a folder of data files, see
-   [Files](/connections/#files)) or Redis.
+   [Files](/connections/#files)), Redis or ClickHouse.
 2. For SQLite, choose the file. For a server, fill in **Host**, **Port**,
    **Database** and **User**. For BigQuery, fill in the **Project** and
    the service-account **Key file**, or leave the key empty to use Google
    Cloud's default credentials. For Redis, fill in **Host**, **Port** and
-   the **Database**; see [Redis](/connections/#redis).
+   the **Database**; see [Redis](/connections/#redis). ClickHouse is reached
+   over its HTTP port; see [ClickHouse](/connections/#clickhouse).
 3. Pick an **Environment**. It sets the connection's color, and production
    opens read-only unless you turn that off.
 4. Press **Test** to check it, then **Save & Connect**.

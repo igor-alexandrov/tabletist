@@ -25,8 +25,8 @@ A connection takes proposals when all of these are true:
   read-only or forbids proposals;
 - its environment is **Local**, **Dev** or **Staging**: never
   **Production**, and never a connection with no environment;
-- it is PostgreSQL, MySQL, MariaDB or SQLite: Files, BigQuery and Redis
-  take none;
+- it is PostgreSQL, MySQL, MariaDB or SQLite: Files, BigQuery, Redis and
+  ClickHouse take none;
 - the system keyring answers: what you let programs do is kept in the
   [approval record](/agents/#the-approval-record), and without
   a keyring proposals are off.

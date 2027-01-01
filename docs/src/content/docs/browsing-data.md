@@ -76,7 +76,7 @@ an operator and a value:
 | Operator | Matches |
 | --- | --- |
 | `=`, `≠`, `<`, `>`, `≤`, `≥` | A comparison with the value |
-| `contains` | The value anywhere in the text. PostgreSQL ignores letter case, MySQL follows the column's collation, and SQLite ignores the case of ASCII letters |
+| `contains` | The value anywhere in the text. PostgreSQL ignores letter case, MySQL follows the column's collation, SQLite ignores the case of ASCII letters, and ClickHouse ignores letter case |
 | `starts with` | Text that begins with the value |
 | `in (a, b, …)` | Any of the values, separated by commas |
 | `is NULL`, `is not NULL` | Whether there is a value at all |
@@ -90,6 +90,7 @@ id > 10 AND name LIKE 'A%'
 <a class="shot" href="/assets/images/macos-filter.webp"><img src="/assets/images/macos-filter.webp" alt="The filter bar open above the grid, with one condition being written" width="2560" height="1600" loading="lazy"></a>
 
 On MySQL, a raw WHERE reads `"..."` as a string, and names take backticks.
+[ClickHouse](#clickhouse-tables) has no raw WHERE.
 
 ### Filter by a cell's value
 
@@ -432,6 +433,72 @@ SQL INSERT writes into a table named `result`, with no `CREATE TABLE`
 runs, nor a result with no rows. :look[`:w ~/Downloads/query-1.csv` writes the rows already loaded, at once.]{omarchy all} Running it again is recorded in
 the history as an **Export** of the editor ("Query 1"); exporting the
 loaded or selected rows records nothing.
+
+## ClickHouse tables
+
+A [ClickHouse](/connections/#clickhouse) table is browsed like any other,
+and never edited. These are the differences.
+
+- **Order.** Rows come in the order of the columns the table's sorting key
+  starts with, or of your sort. Neither is unique, so the footer always says
+  **Order may change**: rows that are equal in it may move between pages, and
+  a row may show twice or not at all.
+- **Counts.** Nothing is counted until you click **Count**.
+- **Columns.** `ALIAS` and `MATERIALIZED` columns are in **Structure** and
+  not among the rows. Name them in the [SQL editor](/sql-editor/#sql-on-clickhouse)
+  to read them.
+- **Size.** A page takes up to 64 MiB of memory. A larger one is an error
+  and not a part of the page: set fewer
+  [rows per page](/settings-window/#rows-per-page), or name the columns you
+  need in the SQL editor.
+
+### ClickHouse filters
+
+Every condition but **Raw WHERE** works. Conditions written in SQL are not
+run on ClickHouse, as one could read a file of the server's or another
+server.
+
+A value goes to the server beside the statement and never in it. It has to
+be one the column can hold: `300` for a `UInt8` or `2026-02-30` for a `Date`
+is refused, where ClickHouse would quietly compare with another value.
+
+| Column | Write the value as |
+| --- | --- |
+| Integers, `Decimal` | Digits, with no exponent |
+| `Float32`, `Float64` | A number, with an exponent if you like, or `inf` |
+| `Bool` | `true` or `false` |
+| `Date`, `Date32` | `2026-01-31`, from 1900 to 2299 |
+| `DateTime`, `DateTime64` | `2026-01-31 12:30:00.123456789`, in the column's time zone. The seconds and the fraction may be left out. From 1900 to 2299, or to 2261 with nine digits of a fraction |
+| `UUID`, `IPv4`, `IPv6` | The whole value |
+| `Array`, `Map`, `Tuple`, `JSON` and others | The text ClickHouse writes for it. `<`, `>`, `≤` and `≥` are refused |
+
+An aggregate function's state (`AggregateFunction`) equals nothing you can
+type. **Filter by** is greyed on one, and on JSON, an array, a map, a tuple,
+an interval, a `NaN` and a `FixedString` that ends in zero bytes.
+
+### ClickHouse values
+
+Values are shown as the server holds them: integers and decimals of any
+size with every digit. Bytes that are not text show as their size in the
+grid, and are copied in hex.
+
+- **Dates and times** are shown in the time zone their column names, or in
+  the server's where it names none. The
+  [Time zone for timestamptz](/settings-window/#time-zone-for-timestamptz)
+  setting does not move them. ClickHouse writes no offset, so in the hour a
+  clock change repeats, two different moments read the same.
+- **Fractions** are kept to the nanosecond. The grid leaves them out unless
+  [Timestamps](/settings-window/#timestamps) says full precision. The row
+  panel, a copy and an export have all of it.
+- **Intervals** are a number, with the unit in the column's type.
+
+### ClickHouse exports
+
+Copying works as [above](#copying). **Export…** writes only rows that are
+already loaded: the page, the rows you selected, or a SQL result as it is
+shown. The choices that would read the table again are greyed: "Not offered:
+only rows already loaded are exported here". For more rows, raise the SQL
+editor's **Limit** and export its result, up to 64 MiB.
 
 ## Next
 

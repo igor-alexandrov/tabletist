@@ -163,6 +163,8 @@ What each engine can do:
 
 A BigQuery query is a job like any other, billed for the bytes it scans.
 A Redis connection takes no query: see [Redis keys](#redis-keys).
+A [ClickHouse](/connections/#clickhouse) connection is for the app's windows
+alone: no command lists it or reads it.
 
 ## Schemas and tables
 

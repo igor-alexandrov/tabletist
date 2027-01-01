@@ -207,7 +207,8 @@ In a [Redis](/connections/#redis) window:
 | Mod+Shift+D | Switch database |
 | Mod+C | Copy the value's selected cell |
 
-In a [ClickHouse](/connections/#clickhouse) window:
+In a [ClickHouse](/connections/#clickhouse) window the keys of tables and the
+SQL editor are the same, and this one does more:
 
 | Keys | Do |
 | --- | --- |
@@ -459,8 +460,11 @@ cursor in full: `book_covers · table · 13 rows`.
 
 ### A ClickHouse window
 
+The keys of tables and the SQL editor are the same, but for these:
+
 | Keys | Do |
 | --- | --- |
+| `/` | On the rows, open the filter bar: a WHERE line is not run on ClickHouse |
 | `R` | Read the table again, or with no tab open the databases and the server |
 
 ### The start screen

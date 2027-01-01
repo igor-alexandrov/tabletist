@@ -124,6 +124,12 @@ See [Let programs read keys](/connections/#let-programs-read-keys). MCP,
 the standalone command line and an older command line see no Redis
 connection.
 
+### ClickHouse
+
+Programs get nothing of a [ClickHouse connection](/connections/#clickhouse).
+It has no access level to set, and the command line, MCP and the standalone
+command line neither list it nor open it.
+
 ## Turn it on
 
 Programmatic access is off until you turn it on, in either place:
