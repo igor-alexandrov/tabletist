@@ -152,9 +152,9 @@ impl App {
             ));
         }
         let workspace = self.workspace(tab)?;
-        // A window that shows only its server has no tables, editors,
-        // history or agents for the others to act on.
-        if workspace.server_only() {
+        // A window that shows structures alone has no rows, editors, history
+        // or agents for the others to act on.
+        if workspace.structure_only() {
             let offered = matches!(
                 command,
                 Command::Reload
@@ -162,6 +162,11 @@ impl App {
                     | Command::CloseConnection
                     | Command::NextConnection
                     | Command::PreviousConnection
+                    | Command::ToggleSidebar
+                    | Command::CloseTab
+                    | Command::ReopenClosedTab
+                    | Command::NextTab
+                    | Command::PreviousTab
             );
             if !offered {
                 return None;
@@ -214,11 +219,6 @@ impl App {
                 msgid("History"),
                 About::Connection,
                 vec![Action::ShowHistory(tab)],
-            ),
-            Command::Reload if workspace.server_only() => (
-                msgid("Check the server again"),
-                About::Connection,
-                vec![Action::CheckServer(tab)],
             ),
             Command::Reload => (
                 msgid("Reload schema"),

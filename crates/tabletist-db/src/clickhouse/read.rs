@@ -251,7 +251,7 @@ fn exception(rest: &[u8], tag: Option<&str>) -> Error {
 }
 
 /// A field of TSV as the bytes it stands for.
-fn unescape(field: &[u8]) -> Vec<u8> {
+pub(super) fn unescape(field: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(field.len());
     let mut bytes = field.iter().copied();
     while let Some(byte) = bytes.next() {
@@ -276,7 +276,7 @@ fn unescape(field: &[u8]) -> Vec<u8> {
 }
 
 /// `Nullable(T)` and `LowCardinality(T)`, in either order, as `T`.
-fn bare(type_name: &str) -> &str {
+pub(super) fn bare(type_name: &str) -> &str {
     let mut name = type_name.trim();
     loop {
         let inner = ["Nullable(", "LowCardinality("]

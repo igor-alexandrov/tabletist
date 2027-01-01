@@ -8,11 +8,13 @@ It builds on the research and the HTTP spike of pull request 246:
 `2026-10-30-clickhouse-connection-research.md` and
 `crates/tabletist-db/src/clickhouse.rs`.
 
-## Current state (2026-12-28)
+## Current state (2026-12-31)
 
-The transport and connections are built. A person can save, test and open a
-ClickHouse connection in the app, whose window shows the server's version,
-time zone and encryption and checks it again. It has no catalog and no SQL.
+The transport, connections and the desktop's catalog are built. A person can
+save, test and open a ClickHouse connection in the app, whose window lists
+its databases and objects and shows a table's structure and DDL, and with no
+tab open the server's version, time zone and encryption. It reads no rows
+and runs no SQL.
 `Driver::sql_dialect()` and `Driver::agent_support()` give nothing for it,
 so the command line, the service and MCP are told of none, and standalone
 profiles refuse one by name. What was decided on the way is in
@@ -29,7 +31,7 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | --- | --- | --- |
 | 5.2.1 | The transport (built) | 1 |
 | 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
-| 5.2.3 | The catalog | 2, 3 |
+| 5.2.3 | The catalog, in the desktop (built) | 2, 3 |
 | 5.2.4 | SQL and grids | 2, 3 |
 | 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
 | 5.2.6 | Standalone mode | none |
@@ -37,6 +39,22 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 MCP is deprecated and gains nothing here: what "Agents (MCP)" says of
 checks, limits and refusals is for `tabletist-access`. The website's pages
 come with what they describe, and name no phase and no pull request.
+
+### The catalog as built
+
+- `Structure::engine` holds the engine's name and what the user is not
+  shown: the skipping indexes (refused with 497), or columns, where
+  `CHECK GRANT SHOW COLUMNS` does not confirm the whole table.
+- The primary key is an `IndexInfo` of its own (`PRIMARY KEY`) beside the
+  sorting key (`ORDER BY`). `EPHEMERAL` is written before a default as
+  `ALIAS` and `MATERIALIZED` are, and is not `generated`.
+- `SHOW CREATE TABLE` answers for a dictionary too, and is the only
+  statement sent for DDL.
+- A list is whole or an error: the overflow modes are sent as `throw`, and
+  `limit` and `offset` as 0. The user's own caps are left as they are.
+- A name that is not UTF-8 is refused. Mended, it could name another table.
+- An error is the app's own sentence and the server's code. The server's
+  words can quote names and values.
 
 ### Sending and stopping a statement
 

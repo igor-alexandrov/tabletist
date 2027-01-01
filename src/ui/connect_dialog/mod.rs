@@ -122,7 +122,7 @@ fn user_hint(driver: Driver) -> Msgid {
 /// What the box of a ClickHouse connection says, which cannot be turned
 /// off.
 const CLICKHOUSE_READ_ONLY_NOTE: Msgid =
-    msgid("Always on: this version only checks the server, and changes nothing on it.");
+    msgid("Always on: this version only reads what the server has, and changes nothing on it.");
 
 /// What a Files connection's read-only box says while it is on.
 const FILES_READ_ONLY_NOTE: Msgid = msgid(

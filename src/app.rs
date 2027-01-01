@@ -826,7 +826,7 @@ impl App {
             // is not known.
             tables.schemas_cut |= schemas.len() >= tabletist_db::MAX_LISTED as usize;
             if tables.home.is_none() {
-                tables.home = crate::model::first_schema(&schemas, &workspace.spec.database);
+                tables.home = crate::model::home_schema(driver, &schemas, &workspace.spec.database);
             }
             for schema in schemas.into_iter().filter(user) {
                 if schemas_in.insert(schema.clone()) {
@@ -1263,7 +1263,42 @@ impl App {
         }
     }
 
+    /// Whether `action` is of a table's rows, on a window that shows
+    /// structures alone: whatever asked (a key, a menu, quick open), it is
+    /// dropped, and moves nothing.
+    fn wants_rows_of_none(&self, action: &Action) -> bool {
+        let tab = match action {
+            Action::SetView {
+                tab,
+                view: ObjectView::Data,
+                ..
+            }
+            | Action::ToggleFilterBar(tab)
+            | Action::FocusFilterBar(tab)
+            | Action::OpenFiltered { tab, .. }
+            | Action::AddRow { tab, .. }
+            | Action::CountRows { tab, .. }
+            | Action::OpenExport { tab, .. }
+            | Action::ExportFromTree(tab)
+            | Action::PickTableToExport(tab)
+            | Action::OpenDdlInEditor { tab, .. }
+            | Action::OpenProposal { tab, .. }
+            | Action::ToggleRowPanel(tab)
+            | Action::FromTree {
+                tab,
+                pick: crate::model::TreePick::Export,
+                ..
+            } => *tab,
+            Action::ExportSelection(offer) => offer.tab,
+            _ => return false,
+        };
+        self.workspace(tab).is_some_and(Workspace::structure_only)
+    }
+
     fn apply_action(&mut self, action: Action) {
+        if self.wants_rows_of_none(&action) {
+            return;
+        }
         // What a prompt asks about must not change under it. The keys still
         // run while a dialog is open, and a click can be a frame behind it.
         if matches!(
@@ -1645,10 +1680,10 @@ impl App {
                 if self.dialog.is_some() {
                     return;
                 }
-                // Its lines are a table's or an editor's, and a window
-                // that shows its server alone has neither.
+                // Its lines are of rows or of an editor, and a window that
+                // shows structures alone has neither.
                 if let Some(workspace) = self.workspace_mut(tab)
-                    && !workspace.server_only()
+                    && !workspace.structure_only()
                 {
                     workspace.command_returns = None;
                     workspace.command = Some(String::new());
@@ -1726,7 +1761,16 @@ impl App {
                     self.follow_foreign_key(tab, holder.table, by);
                 }
             }
-            Action::RefreshTree(tab) => self.refresh_tree(tab),
+            Action::RefreshTree(tab) => {
+                self.refresh_tree(tab);
+                // With no tab open the server shows, and is checked with it.
+                if self
+                    .workspace(tab)
+                    .is_some_and(|workspace| workspace.active_tab.is_none())
+                {
+                    self.check_server(tab);
+                }
+            }
             Action::CheckServer(tab) => self.check_server(tab),
             Action::OpenObject {
                 tab,
@@ -2601,11 +2645,6 @@ impl App {
                 }
             }
             Action::Refresh(tab) => {
-                // Its server is all such a window has to read again.
-                if self.workspace(tab).is_some_and(Workspace::server_only) {
-                    self.check_server(tab);
-                    return;
-                }
                 // A SQL editor has nothing to fetch again: its text runs
                 // only when asked.
                 if self
@@ -2643,7 +2682,11 @@ impl App {
                             self.describe(tab, id);
                         }
                     }
-                    None => self.refresh_tree(tab),
+                    None => {
+                        self.refresh_tree(tab);
+                        // Where the server shows, it is checked with it.
+                        self.check_server(tab);
+                    }
                 }
             }
             Action::CancelQuery(tab) => {
@@ -4653,9 +4696,9 @@ impl App {
         let Some(saved) = self.connections.get(&workspace.conn_id) else {
             return false;
         };
-        // It had no tables to keep: what its connection kept as another
-        // type stays.
-        if workspace.server_only() {
+        // Its tables are not kept: what its connection kept as another type
+        // stays.
+        if workspace.structure_only() {
             return true;
         }
         let id = workspace.conn_id.clone();
@@ -4816,9 +4859,9 @@ impl App {
         // A relaunch after an update puts back what the restart took away,
         // whatever the settings reopen.
         let restore = self.settings.restore_tabs || self.relaunch.is_some();
-        // A connection that opens no tables or editors now (it was of
-        // another type) gets none back: they stay kept for when it does.
-        let opens_tabs = !crate::model::shows_server_only(saved.spec.driver);
+        // A connection whose window keeps no tabs now (it was of another
+        // type) gets none back: they stay kept for when it does.
+        let opens_tabs = !crate::model::shows_structure_only(saved.spec.driver);
         let tables = kept.filter(|kept| {
             opens_tabs
                 && tables_back
@@ -5743,7 +5786,7 @@ impl App {
                     return;
                 }
                 workspace.catalog_changed();
-                let database = workspace.spec.database.clone();
+                let (driver, database) = (workspace.driver, workspace.spec.database.clone());
                 // A guessed schema the listing does not have was asked for
                 // with it (see `load_tree`): its node goes, and the answer
                 // of its objects finds none, unless the person unfolded it.
@@ -5766,7 +5809,7 @@ impl App {
                     .schemas
                     .value
                     .as_ref()
-                    .and_then(|schemas| crate::model::first_schema(schemas, &database));
+                    .and_then(|schemas| crate::model::home_schema(driver, schemas, &database));
                 if let Some(schema) = default {
                     self.expand_schema(tab, &schema);
                 }
@@ -5816,7 +5859,11 @@ impl App {
                         .map(|objects| objects.iter().map(|info| info.name.clone()).collect())
                         .unwrap_or_default();
                     let present = |name: &str| listed_names.iter().any(|known| known == name);
+                    // Not of a window that notes none: what is kept is of
+                    // the connection's other type.
+                    let notes = !workspace.structure_only();
                     if listed
+                        && notes
                         && self
                             .recents
                             .drop_missing(&conn, &database, &schema, present)
@@ -6729,7 +6776,12 @@ impl App {
     /// the window's database, those whose kind this version knows, and the
     /// window's SQL editors closed with a script.
     pub fn start_recents(&self, tab: ConnTabId) -> Vec<StartRecent> {
-        let Some(workspace) = self.workspace(tab) else {
+        // A window that shows structures alone notes none: what is kept is
+        // of the connection's other type.
+        let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| !workspace.structure_only())
+        else {
             return Vec::new();
         };
         let database = crate::session::database_of(&workspace.spec);
@@ -7962,10 +8014,11 @@ impl App {
 
     /// Asks the server again who it is, on the session the window has. A
     /// session closed while idle opens again for it; a lost one is the
-    /// person's to connect again.
+    /// person's to connect again. Only a window that shows it: see
+    /// [`Workspace::structure_only`].
     fn check_server(&mut self, tab: ConnTabId) {
         let ready = self.workspace(tab).is_some_and(|workspace| {
-            workspace.server_only()
+            workspace.structure_only()
                 && workspace.takes_commands()
                 && !workspace.server_version.is_loading()
         });
@@ -8042,18 +8095,12 @@ impl App {
                     self.redis_after_connect(tab);
                     return;
                 }
-                // It lists no catalog and runs no SQL: only its server says
-                // what it is.
-                Driver::ClickHouse => {
-                    self.ask_server_version(tab);
-                    self.ask_session_zone(tab);
-                    return;
-                }
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files => {}
+                | Driver::Files
+                | Driver::ClickHouse => {}
             }
         }
         self.ask_server_version(tab);
@@ -8076,8 +8123,7 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                // Redis went to its browser above, and ClickHouse has no
-                // tree.
+                // Redis went to its browser above.
                 Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
@@ -8432,9 +8478,6 @@ impl App {
     }
 
     fn refresh_tree(&mut self, tab: ConnTabId) {
-        if self.workspace(tab).is_some_and(Workspace::server_only) {
-            return;
-        }
         // The schema the schemas' answer will unfold is listed with them:
         // the default of the schemas listed already, or, before any are
         // (at connect), a guess at it. A wrong guess costs the round trip
@@ -8442,7 +8485,9 @@ impl App {
         let guess = self
             .workspace(tab)
             .and_then(|workspace| match &workspace.tree.schemas.value {
-                Some(schemas) => crate::model::first_schema(schemas, &workspace.spec.database),
+                Some(schemas) => {
+                    crate::model::home_schema(workspace.driver, schemas, &workspace.spec.database)
+                }
                 None => crate::model::guessed_schema(workspace.driver, &workspace.spec.database),
             });
         self.load_tree(tab, guess.clone());
@@ -8968,7 +9013,9 @@ impl App {
 
     /// What the workspace's Agents entry and tab say of its connection.
     pub fn agents_here(&self, tab: ConnTabId) -> Option<crate::model::AgentsHere> {
-        let workspace = self.workspace(tab)?;
+        let workspace = self
+            .workspace(tab)
+            .filter(|workspace| !workspace.structure_only())?;
         let conn = &workspace.conn_id;
         let access = self
             .connections
@@ -9979,18 +10026,16 @@ impl App {
     }
 
     pub fn open_object(&mut self, tab: ConnTabId, object: ObjectRef, kind: ObjectKind, pin: bool) {
-        if self.workspace(tab).is_some_and(Workspace::server_only) {
-            return;
-        }
         let page_size = self.settings.page_size;
         let new_id = TabId(self.next_id());
         // Opened, it is the connection's newest recent, whether its tab
         // was open already or not. A connection deleted while its window
-        // is open keeps nothing: its entry went with it.
-        if let Some(workspace) = self
-            .workspace(tab)
-            .filter(|workspace| self.connections.get(&workspace.conn_id).is_some())
-        {
+        // is open keeps nothing: its entry went with it. Nor is one noted
+        // of a window whose tabs are not kept: the list is of the
+        // connection's other type.
+        if let Some(workspace) = self.workspace(tab).filter(|workspace| {
+            !workspace.structure_only() && self.connections.get(&workspace.conn_id).is_some()
+        }) {
             let database = crate::session::database_of(&workspace.spec);
             let conn = workspace.conn_id.0.clone();
             let now = crate::util::now_secs();
@@ -10017,7 +10062,10 @@ impl App {
             .tree
             .object_info(&object)
             .and_then(|info| info.estimated_rows);
-        let opened = ObjectTab::new(new_id, object, kind, pin, page_size, estimate);
+        let mut opened = ObjectTab::new(new_id, object, kind, pin, page_size, estimate);
+        if workspace.structure_only() {
+            opened.view = ObjectView::Structure;
+        }
         let preview = if pin {
             None
         } else {
@@ -10195,6 +10243,9 @@ impl App {
         id: TabId,
         limit: u32,
     ) -> Option<(SessionId, RequestId, tabletist_db::RowQuery)> {
+        if self.workspace(tab)?.structure_only() {
+            return None;
+        }
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
         let workspace = self.workspace_mut(tab)?;
@@ -10386,6 +10437,9 @@ impl App {
     }
 
     pub fn count_rows(&mut self, tab: ConnTabId, id: TabId) {
+        if self.workspace(tab).is_some_and(Workspace::structure_only) {
+            return;
+        }
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
         let Some(workspace) = self.workspace_mut(tab) else {

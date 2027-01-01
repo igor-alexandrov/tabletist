@@ -63,8 +63,8 @@ pub type DatabaseProbe =
 
 use adapter::Adapter;
 pub use catalog::{
-    Acts, ColumnEntry, ColumnInfo, ForeignKeyInfo, IndexInfo, MAX_COLUMNS_LISTED, MAX_LISTED,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Structure,
+    Acts, ColumnEntry, ColumnInfo, EngineFacts, ForeignKeyInfo, IndexInfo, MAX_COLUMNS_LISTED,
+    MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Structure,
 };
 pub use class::{ColumnClass, Temporal, column_class, temporal};
 pub use ddl::Ddl;

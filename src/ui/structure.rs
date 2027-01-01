@@ -148,10 +148,9 @@ const COMMENT_WIDTH: f32 = 320.0;
 fn keeps_comments(driver: Driver) -> bool {
     match driver {
         // BigQuery's column descriptions are its comments.
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => true,
-        // A file keeps none, Redis has no structure to show, and
-        // ClickHouse's is not read yet.
-        Driver::Sqlite | Driver::Files | Driver::Redis | Driver::ClickHouse => false,
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::ClickHouse => true,
+        // A file keeps none, and Redis has no structure to show.
+        Driver::Sqlite | Driver::Files | Driver::Redis => false,
     }
 }
 
@@ -734,7 +733,7 @@ pub fn show(
     // The view's cursor shows while the view has the keys.
     let cursor = (workspace.pane == Pane::Grid).then_some(object.structure_cursor);
     // Nothing of a structure without SQL (Redis).
-    let Some(dialect) = workspace.driver.sql_dialect() else {
+    let Some(dialect) = workspace.driver.dialect() else {
         return Vec::new();
     };
     // Where the engine keeps no comment, the view has no place for one.
@@ -768,6 +767,11 @@ pub fn show(
                         }
                         if let Some(file) = &structure.file {
                             file_part(ui, file, &look, &palette, locale);
+                        }
+                        if let Some(engine) = &structure.engine {
+                            heading(ui, &gettext(locale, "Engine"), &look, &palette);
+                            cell(ui, &display_safe(&engine.name), true, &look, &palette);
+                            ui.add_space(16.0);
                         }
                         if let Some(label) = &label {
                             let table = (object.object.name.as_str(), refused.as_deref());
@@ -838,6 +842,16 @@ pub fn show(
                             })
                             .response
                             .rect;
+                        let engine = structure.engine.as_ref();
+                        if engine.is_some_and(|engine| engine.columns_unsure) {
+                            ui.add_space(6.0);
+                            let text = gettext(
+                                locale,
+                                "The server did not confirm that this user may see every \
+                                 column. Some may be missing here.",
+                            );
+                            quiet(ui, &text, &look, &palette);
+                        }
                         // The columns are one Tab stop, not one for each
                         // line: with the keyboard on it the view has the
                         // keys, and its cursor shows where they are. The
@@ -992,9 +1006,21 @@ pub fn show(
                         }
                         ui.add_space(16.0);
                         heading(ui, &gettext(locale, "Indexes"), &look, &palette);
-                        if structure.indexes.is_empty() {
-                            let text = gettext(locale, "No indexes");
+                        let refused = engine.is_some_and(|engine| engine.skipping_refused);
+                        if refused {
+                            let text = gettext(
+                                locale,
+                                "This user may not read the list of skipping indexes. The \
+                                 table may have some.",
+                            );
                             quiet(ui, &text, &look, &palette);
+                            ui.add_space(6.0);
+                        }
+                        if structure.indexes.is_empty() {
+                            if !refused {
+                                let text = gettext(locale, "No indexes");
+                                quiet(ui, &text, &look, &palette);
+                            }
                         } else {
                             egui::Grid::new(("structure-indexes", object_tab.0))
                                 .striped(true)

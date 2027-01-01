@@ -200,13 +200,15 @@ pub struct Pending {
 
 /// The tree's: j/k move · enter open · / filter · t tree · za fold ·
 /// ctrl+h/l panes · (:w write · :diff review, while something is pending)
-/// · E export table. Export gives way first, then the pending keys.
+/// · E export table (`exports`: where its rows can be). Export gives way
+/// first, then the pending keys.
 pub fn tree(
     ctx: &egui::Context,
     keymap: &Keymap,
     layout: Layout,
     locale: Locale,
     pending: Pending,
+    exports: bool,
 ) -> Vec<Owned> {
     let tree = |command| keymap.key_in(layout, command, Scope::Sidebar);
     let word = |word: Msgid| word.say(locale).into_owned();
@@ -234,7 +236,9 @@ pub fn tree(
             word(msgid("review")),
         ));
     }
-    hints.push((tree(Command::Export), word(msgid("export table"))));
+    if exports {
+        hints.push((tree(Command::Export), word(msgid("export table"))));
+    }
     hints.retain(|(key, _)| !key.is_empty());
     hints
 }

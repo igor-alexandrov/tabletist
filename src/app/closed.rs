@@ -11,9 +11,13 @@ use super::App;
 impl App {
     /// Keeps the tabs closed in `tab`'s window for the next one of its
     /// connection: before the window closes, or has another connection put
-    /// in its place.
+    /// in its place. Not one that shows structures alone: what is kept is
+    /// of the connection's other type.
     pub(super) fn leave_closed_tabs(&mut self, tab: ConnTabId) {
-        let Some(workspace) = self.workspace_mut(tab) else {
+        let Some(workspace) = self
+            .workspace_mut(tab)
+            .filter(|workspace| !workspace.structure_only())
+        else {
             return;
         };
         let mut closed = std::mem::take(&mut workspace.closed);

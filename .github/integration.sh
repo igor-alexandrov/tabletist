@@ -12,7 +12,8 @@ bin="${RUNNER_TEMP:?}/integration"
 build() {
     local targets=("${common[@]}" files_attach mysql postgres service ssh)
     local tests=() name path
-    # ClickHouse only connects yet: only its own suite runs these.
+    # ClickHouse shows its catalog and no rows yet, so the suites the other
+    # servers share do not run on it: only its own does.
     targets+=(clickhouse)
     mkdir "$bin"
     for name in "${targets[@]}"; do
@@ -45,6 +46,9 @@ case "$1" in
         # the tunnel's test has to be among those the filter runs.
         : "${TABLETIST_TEST_CLICKHOUSE_URL:?}" "${TABLETIST_TEST_CLICKHOUSE_HTTPS_URL:?}"
         : "${TABLETIST_TEST_SSH_URL:?}"
+        # Its tests that make users and databases skip where the server is
+        # not the compose file's own: here that fails them.
+        export TABLETIST_TEST_CLICKHOUSE_STRICT=1
         # The core's session on it: a connect, its checks and a Test.
         (
             cd crates/tabletist-core

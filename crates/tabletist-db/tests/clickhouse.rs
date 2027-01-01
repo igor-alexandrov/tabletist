@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
 use tabletist_db::{
-    Access, ConnectSpec, Connection, Driver, Error, HostKeys, Secrets, SshAuth, SshSpec, SshStage,
-    TlsMode, Value,
+    Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectRef, Secrets, SshAuth, SshSpec,
+    SshStage, TlsMode, Value,
 };
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
@@ -111,6 +111,13 @@ async fn says_its_server(connection: Connection, encrypted: bool) {
     assert!(version.starts_with("ClickHouse 2"), "{version}");
     let zone = connection.session_zone().await.unwrap();
     assert_eq!(zone.as_deref(), Some("UTC"));
+
+    // The catalog is read by the way the connection has: this one's.
+    let schemas = connection.list_schemas().await.unwrap();
+    assert!(schemas.iter().any(|schema| schema == "system"));
+    let one = ObjectRef::new("system", "one");
+    assert_eq!(connection.describe(&one).await.unwrap().columns.len(), 1);
+    assert!(connection.ddl(&one).await.unwrap().text().contains("one"));
 
     // Nothing runs: there is nothing to cancel, and that is no error.
     connection.cancel_handle().cancel().await.unwrap();
@@ -211,19 +218,39 @@ async fn a_connection_opens_through_ssh() {
 /// The compose file's disposable server, the only one a test may change.
 const FIXTURE_URL: &str = "http://tabletist:tabletist@localhost:58123/tabletist";
 
-/// The compose server, proven, to make users on.
-struct Fixture(());
+/// Held by the one test that changes the compose server: a database made
+/// for one would pass for someone's to another.
+static CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The compose server, proven, to make users and tables on.
+struct Fixture {
+    _alone: tokio::sync::MutexGuard<'static, ()>,
+}
 
 impl Fixture {
+    /// [`Fixture::found`], which CI may not go without: with
+    /// `TABLETIST_TEST_CLICKHOUSE_STRICT=1` a server that is not it fails
+    /// the test, and elsewhere the test is skipped.
+    async fn proven() -> Option<Self> {
+        let found = Self::found().await;
+        let strict = std::env::var("TABLETIST_TEST_CLICKHOUSE_STRICT").as_deref() == Ok("1");
+        assert!(
+            found.is_some() || !strict,
+            "the server is not the compose file's own, or holds a database of someone's"
+        );
+        found
+    }
+
     /// `None` wherever the tests' URL leads but there, or where what
     /// answers there is not the compose server: one that serves the
     /// certificate made for it on its HTTPS port, says the same
     /// `serverUUID()` on both, and has its settings, its user and no
     /// database of anyone's.
-    async fn proven() -> Option<Self> {
+    async fn found() -> Option<Self> {
         if std::env::var("TABLETIST_TEST_CLICKHOUSE_URL").as_deref() != Ok(FIXTURE_URL) {
             return None;
         }
+        let alone = CHANGES.lock().await;
         let mut answers = Vec::new();
         for (port, tls) in [(58123, TlsMode::Disable), (58443, TlsMode::VerifyFull)] {
             let endpoint = Endpoint {
@@ -258,7 +285,7 @@ impl Fixture {
         let text = |text: &str| Value::Text(text.into());
         let is_it = answers[0] == answers[1]
             && answers[0][1..] == [text("tabletist"), text("tabletist"), text("5"), text("0")];
-        is_it.then_some(Self(()))
+        is_it.then_some(Self { _alone: alone })
     }
 
     /// Runs `sql` there, over a request of its own: a session only reads.
@@ -386,6 +413,394 @@ async fn a_user_whose_statements_could_not_be_stopped_is_refused() {
     refused(2, "sets readonly");
     refused(3, "does not show this user");
     assert_eq!(opened[4], Ok(()), "that one grant is all a user needs");
+}
+
+/// A database whose name holds every character that ends or escapes a
+/// quote, as SQL writes it and as it is.
+const ODD: (&str, &str) = (r#"`ch523 \\ \` ' "" ю`"#, r#"ch523 \ ` ' "" ю"#);
+
+/// A name of keywords and quotes for a table, the same two ways.
+const ODD_TABLE: (&str, &str) = (r"`select \` 'from' \\n`", r"select ` 'from' \n");
+
+/// What the catalog tests read, in the database [`ODD`].
+fn representative() -> Vec<String> {
+    let db = ODD.0;
+    let odd = ODD_TABLE.0;
+    vec![
+        format!(
+            r"CREATE TABLE {db}.books (
+                id UInt64 COMMENT 'the \\ id',
+                title String DEFAULT 'x\\y',
+                upper String MATERIALIZED upper(title),
+                lower String ALIAS lower(title),
+                draft UInt8 EPHEMERAL 3,
+                kind Enum8('a\'b' = 1, 'c\\d, e)' = 2, 'ю\n' = -3),
+                wide Enum16('one' = 1000),
+                code LowCardinality(Nullable(String)),
+                marks Array(Nullable(UInt8)),
+                size Tuple(`w x` UInt8, h Decimal(10, 2)),
+                notes Map(String, UInt8),
+                parts Nested(page UInt8),
+                at DateTime64(3, 'UTC'),
+                key UUID,
+                from4 IPv4,
+                from6 IPv6,
+                INDEX by_title (lower(title), id) TYPE bloom_filter(0.01) GRANULARITY 3
+            ) ENGINE = MergeTree PRIMARY KEY id
+              ORDER BY (id, lower(title), cityHash64(title, 'x, y'))
+              COMMENT 'every book'"
+        ),
+        format!("INSERT INTO {db}.books (id) VALUES (1), (1)"),
+        format!("CREATE TABLE {db}.plain (id UInt8) ENGINE = MergeTree ORDER BY tuple()"),
+        format!("CREATE VIEW {db}.a_view AS SELECT id FROM {db}.books"),
+        format!(
+            "CREATE MATERIALIZED VIEW {db}.by_id TO {db}.plain AS SELECT toUInt8(id) AS id \
+             FROM {db}.books"
+        ),
+        format!(
+            r"CREATE TABLE {db}.everywhere (id UInt64)
+              ENGINE = Distributed('default', '{}', 'books')",
+            r#"ch523 \\ ` \' "" ю"#
+        ),
+        format!(
+            "CREATE DICTIONARY {db}.words (id UInt64, title String DEFAULT 'q') PRIMARY KEY id \
+             SOURCE(CLICKHOUSE(USER 'u' PASSWORD 'PRIVATE-word' TABLE 'books')) \
+             LAYOUT(FLAT()) LIFETIME(10)"
+        ),
+        format!("CREATE TABLE {db}.{odd} (`order by` UInt8, `a\\\\ \\`` UInt8) ENGINE = Memory"),
+    ]
+}
+
+const READER: &str = "ch523_reader";
+const CAPPED: &str = "ch523_capped";
+
+/// The whole catalog of a real server, by the user who made it, by one who
+/// was given a part of it, and by one whose profile would cut the answers.
+#[tokio::test]
+async fn the_catalog_is_read_whole_or_said_not_to_be() {
+    let Some(fixture) = Fixture::proven().await else {
+        eprintln!("skipped: making a database needs the compose file's own server");
+        return;
+    };
+    let db = ODD.0;
+    // Each `CREATE` is plain, so it fails where the name is taken, and what
+    // drops a thing is kept once this run made it: nothing else is dropped.
+    let creates = [
+        (
+            format!("CREATE DATABASE {db}"),
+            format!("DROP DATABASE {db} SYNC"),
+        ),
+        (
+            format!("CREATE USER {READER} IDENTIFIED BY '{TEST_KEY}'"),
+            format!("DROP USER {READER}"),
+        ),
+        (
+            format!("CREATE USER {CAPPED} IDENTIFIED BY '{TEST_KEY}'"),
+            format!("DROP USER {CAPPED}"),
+        ),
+    ];
+    let mut made = Ok(());
+    let mut owned = Vec::new();
+    for (create, drop) in creates {
+        if made.is_ok() {
+            made = fixture.administer(&create).await;
+            if made.is_ok() {
+                owned.push(drop);
+            }
+        }
+    }
+    let mut statements = representative();
+    statements.extend([
+        format!("GRANT SELECT ON system.processes TO {READER}"),
+        format!("GRANT SELECT(id) ON {db}.books TO {READER}"),
+        format!("GRANT SHOW TABLES ON {db}.a_view TO {READER}"),
+        format!("GRANT SELECT ON *.* TO {CAPPED}"),
+        format!("ALTER USER {CAPPED} SETTINGS limit = 1, max_result_bytes = 100000000"),
+    ]);
+    for sql in &statements {
+        if made.is_ok() {
+            made = fixture.administer(sql).await;
+        }
+    }
+    // In tasks of their own, so that what was made goes whatever they find.
+    let mut read = Ok(());
+    let mut cut = None;
+    if made.is_ok() {
+        read = tokio::spawn(reads_the_catalog()).await;
+        // A cap of the user's own that the answers do not fit in.
+        made = fixture
+            .administer(&format!(
+                "ALTER USER {CAPPED} SETTINGS max_result_bytes = 1, \
+                 result_overflow_mode = 'break'"
+            ))
+            .await;
+    }
+    if made.is_ok() {
+        let listed = tokio::spawn(async {
+            let connection = open_as(CAPPED, TEST_KEY).await;
+            connection.list_schemas().await
+        });
+        cut = Some(listed.await);
+    }
+    let mut dropped = Ok(());
+    for sql in owned.iter().rev() {
+        dropped = dropped.and(fixture.administer(sql).await);
+    }
+    assert_eq!((made, dropped), (Ok(()), Ok(())));
+    if let Err(failed) = read {
+        std::panic::resume_unwind(failed.into_panic());
+    }
+    let error = cut.expect("it was listed").unwrap().unwrap_err();
+    assert!(error.to_string().contains("none of it"), "{error}");
+}
+
+async fn open_as(user: &str, password: &str) -> Connection {
+    let spec = ConnectSpec {
+        driver: Driver::ClickHouse,
+        host: "127.0.0.1".into(),
+        port: 58123,
+        user: user.into(),
+        tls: TlsMode::Disable,
+        ..ConnectSpec::default()
+    };
+    let secrets = Secrets {
+        password: Some(password.into()),
+        ..Secrets::default()
+    };
+    Connection::connect(&spec, &secrets).await.unwrap()
+}
+
+async fn reads_the_catalog() {
+    let connection = open_as("tabletist", "tabletist").await;
+    reads_every_kind(&connection).await;
+    reads_every_definition(&connection).await;
+    names_what_is_not_there(&connection).await;
+    connection.close().await.unwrap();
+    sees_no_more_than_it_may(open_as(READER, TEST_KEY).await).await;
+
+    // A profile's `limit` cuts nothing.
+    let connection = open_as(CAPPED, TEST_KEY).await;
+    assert!(connection.list_schemas().await.unwrap().len() > 3);
+    connection.close().await.unwrap();
+}
+
+async fn reads_every_kind(connection: &Connection) {
+    assert_eq!(
+        connection.list_databases().await.unwrap(),
+        Vec::<String>::new()
+    );
+    let schemas = connection.list_schemas().await.unwrap();
+    for schema in [ODD.1, "default", "system", "tabletist"] {
+        assert!(schemas.iter().any(|listed| listed == schema), "{schemas:?}");
+    }
+    let objects = connection.list_objects(ODD.1).await.unwrap();
+    let kinds: Vec<_> = objects
+        .iter()
+        .map(|object| (object.name.as_str(), object.kind))
+        .collect();
+    use tabletist_db::ObjectKind::{MaterializedView, Table, View};
+    assert_eq!(
+        kinds,
+        [
+            ("a_view", View),
+            ("books", Table),
+            ("by_id", MaterializedView),
+            ("everywhere", Table),
+            ("plain", Table),
+            (ODD_TABLE.1, Table),
+            ("words", Table),
+        ]
+    );
+    let estimate = |name: &str| {
+        let object = objects.iter().find(|object| object.name == name);
+        object.unwrap().estimated_rows
+    };
+    assert_eq!(estimate("books"), Some(2));
+    for unknown in ["a_view", "everywhere", "words"] {
+        assert_eq!(estimate(unknown), None, "{unknown}");
+    }
+    assert_eq!(connection.list_objects("tabletist").await.unwrap(), []);
+
+    let books = describe(connection, "books").await;
+    let engine = books.engine.as_ref().unwrap();
+    assert_eq!(engine.name, "MergeTree");
+    assert!(!engine.columns_unsure && !engine.skipping_refused);
+    assert_eq!(books.comment.as_deref(), Some("every book"));
+    assert!(books.primary_key.is_empty() && books.foreign_keys.is_empty());
+    assert_eq!(books.row_key(), None);
+    let indexes: Vec<_> = books
+        .indexes
+        .iter()
+        .map(|index| (index.name.as_str(), index.columns.concat()))
+        .collect();
+    assert_eq!(
+        indexes,
+        [
+            (
+                "ORDER BY",
+                "id, lower(title), cityHash64(title, 'x, y')".to_owned()
+            ),
+            ("PRIMARY KEY", "id".to_owned()),
+            ("by_title", "lower(title), id".to_owned()),
+        ]
+    );
+    assert_eq!(
+        books.indexes[2].method.as_deref(),
+        Some("bloom_filter(0.01) GRANULARITY 3")
+    );
+    assert!(books.indexes.iter().all(|index| !index.unique));
+    let column = |name: &str| {
+        let column = books.columns.iter().find(|column| column.name == name);
+        column.unwrap_or_else(|| panic!("no {name}"))
+    };
+    assert_eq!(column("id").comment.as_deref(), Some(r"the \ id"));
+    for (name, default, generated) in [
+        ("id", None, false),
+        ("title", Some(r"'x\\y'"), false),
+        ("upper", Some("MATERIALIZED upper(title)"), true),
+        ("lower", Some("ALIAS lower(title)"), true),
+        ("draft", Some("EPHEMERAL 3"), false),
+    ] {
+        let column = column(name);
+        assert_eq!(column.default.as_deref(), default, "{name}");
+        assert_eq!(column.generated, generated, "{name}");
+    }
+    assert_eq!(
+        column("kind").allowed_values.as_deref().unwrap(),
+        ["ю\n", "a'b", r"c\d, e)"]
+    );
+    assert_eq!(column("wide").allowed_values.as_deref().unwrap(), ["one"]);
+    for (name, type_name, nullable) in [
+        ("code", "LowCardinality(Nullable(String))", true),
+        ("marks", "Array(Nullable(UInt8))", false),
+        ("size", "Tuple(`w x` UInt8, h Decimal(10, 2))", false),
+        ("notes", "Map(String, UInt8)", false),
+        ("parts.page", "Array(UInt8)", false),
+        ("at", "DateTime64(3, 'UTC')", false),
+        ("key", "UUID", false),
+        ("from4", "IPv4", false),
+        ("from6", "IPv6", false),
+    ] {
+        let column = column(name);
+        assert_eq!(
+            (column.type_name.as_str(), column.nullable),
+            (type_name, nullable)
+        );
+    }
+
+    let odd = describe(connection, ODD_TABLE.1).await;
+    let names: Vec<_> = odd
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(names, ["order by", r"a\ `"]);
+    assert!(odd.indexes.is_empty());
+    // `ORDER BY tuple()` is no key.
+    assert!(describe(connection, "plain").await.indexes.is_empty());
+    for (name, engine) in [
+        ("a_view", "View"),
+        ("by_id", "MaterializedView"),
+        ("everywhere", "Distributed"),
+        ("words", "Dictionary"),
+    ] {
+        let structure = describe(connection, name).await;
+        assert_eq!(structure.engine.unwrap().name, engine);
+        assert_eq!(structure.columns[0].name, "id", "{name}");
+    }
+}
+
+async fn describe(connection: &Connection, name: &str) -> tabletist_db::Structure {
+    let object = ObjectRef::new(ODD.1, name);
+    connection.describe(&object).await.unwrap()
+}
+
+async fn reads_every_definition(connection: &Connection) {
+    for (name, starts) in [
+        ("books", "CREATE TABLE "),
+        ("plain", "CREATE TABLE "),
+        ("a_view", "CREATE VIEW "),
+        ("by_id", "CREATE MATERIALIZED VIEW "),
+        ("everywhere", "CREATE TABLE "),
+        ("words", "CREATE DICTIONARY "),
+        (ODD_TABLE.1, "CREATE TABLE "),
+    ] {
+        let object = ObjectRef::new(ODD.1, name);
+        let ddl = connection.ddl(&object).await.unwrap();
+        let text = ddl.text();
+        assert!(text.starts_with(starts), "{name}: {text}");
+        assert!(text.ends_with(';'), "{name}");
+        // The server's own redaction stands.
+        assert!(!text.contains("PRIVATE"), "{name}: a password is shown");
+        assert!(ddl.server.starts_with("ClickHouse 2"));
+    }
+}
+
+async fn names_what_is_not_there(connection: &Connection) {
+    for object in [
+        ObjectRef::new(ODD.1, "PRIVATE_gone"),
+        ObjectRef::new("PRIVATE_nowhere", "PRIVATE_gone"),
+    ] {
+        for error in [
+            connection.describe(&object).await.unwrap_err(),
+            connection.ddl(&object).await.unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("no such"), "{error}");
+            assert!(!format!("{error:?}").contains("PRIVATE"), "{error:?}");
+        }
+    }
+}
+
+/// One column of a table, the name of a view, and nothing more.
+async fn sees_no_more_than_it_may(connection: Connection) {
+    // `system` for its one grant there, which every user needs.
+    assert_eq!(connection.list_schemas().await.unwrap(), [ODD.1, "system"]);
+    let objects = connection.list_objects(ODD.1).await.unwrap();
+    let names: Vec<_> = objects.iter().map(|object| object.name.as_str()).collect();
+    assert_eq!(names, ["a_view", "books"]);
+    let books = describe(&connection, "books").await;
+    assert_eq!(books.columns.len(), 1);
+    let engine = books.engine.unwrap();
+    assert!(engine.columns_unsure, "the other columns are not spoken of");
+    assert!(engine.skipping_refused, "nor the index");
+    let view = describe(&connection, "a_view").await;
+    assert!(view.columns.is_empty() && view.engine.unwrap().columns_unsure);
+    let error = connection
+        .ddl(&ObjectRef::new(ODD.1, "books"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::Query { code: Some(code), .. } if code == "497"),
+        "{error:?}"
+    );
+    assert!(!format!("{error:?}").contains(READER), "{error:?}");
+    connection.close().await.unwrap();
+}
+
+/// A name of bytes that are no text: its list is refused, and no other
+/// object is read in its place.
+#[tokio::test]
+async fn a_name_that_is_no_text_is_not_mended() {
+    let Some(fixture) = Fixture::proven().await else {
+        eprintln!("skipped: making a table needs the compose file's own server");
+        return;
+    };
+    let made = fixture
+        .administer(r"CREATE TABLE tabletist.`ch523_\xFF` (id UInt8) ENGINE = Memory")
+        .await;
+    assert_eq!(made, Ok(()));
+    // From here the table is this test's to drop.
+    let listed = tokio::spawn(async {
+        let connection = open_as("tabletist", "tabletist").await;
+        connection.list_objects("tabletist").await
+    })
+    .await;
+    let dropped = fixture
+        .administer(r"DROP TABLE tabletist.`ch523_\xFF` SYNC")
+        .await;
+    assert_eq!(dropped, Ok(()));
+    let error = listed.unwrap().unwrap_err();
+    assert!(error.to_string().contains("UTF-8"), "{error}");
 }
 
 #[tokio::test]

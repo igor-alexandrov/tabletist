@@ -1,6 +1,6 @@
 //! ClickHouse in the window against a real server, through the app's own
-//! backend: the dialog's Test and Save & Connect, the page's Check again
-//! and Close connection.
+//! backend: the dialog's Test and Save & Connect, the page's Check again, a
+//! table's structure and definition, and Close connection.
 //!
 //! `docker compose up -d --build --wait clickhouse ssh` and set
 //! TABLETIST_TEST_CLICKHOUSE_URL, and TABLETIST_TEST_CLICKHOUSE_HTTPS_URL
@@ -124,6 +124,41 @@ fn opens_and_checks(variable: &str, look: Look, mode: TlsMode, security: &str) {
     assert!(again, "it is checked again");
     let workspace = harness.app.workspace(tab).unwrap();
     assert!(workspace.session == session, "on the same session");
+
+    // A table every server has, which its user may read.
+    let listed = harness.run_until(WAIT, |app| {
+        let tree = &app.workspace(tab).unwrap().tree;
+        tree.schemas.value.is_some() && !tree.schemas.is_loading()
+    });
+    assert!(listed, "its databases are listed");
+    harness.app.apply(Action::OpenObject {
+        tab,
+        object: tabletist_db::ObjectRef::new("system", "one"),
+        kind: tabletist_db::ObjectKind::Table,
+        pin: true,
+    });
+    let front = |app: &crate::app::App| app.workspace(tab).unwrap().active_tab.unwrap();
+    let id = front(&harness.app);
+    let read = harness.run_until(WAIT, |app| {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        object.structure.value.is_some()
+    });
+    assert!(read, "its structure is read");
+    let shown = labels(&harness.settle()).join("\n");
+    assert!(shown.contains("SystemOne") && shown.contains("dummy"));
+    harness.app.apply(Action::SetView {
+        tab,
+        object_tab: id,
+        view: crate::model::ObjectView::Ddl,
+    });
+    let read = harness.run_until(WAIT, |app| {
+        let object = app.workspace(tab).unwrap().object_tab(id).unwrap();
+        object.ddl.value.is_some()
+    });
+    assert!(read, "its definition is read");
+    let object = harness.app.workspace(tab).unwrap().object_tab(id).unwrap();
+    assert!(object.rows.value.is_none() && object.count.value.is_none());
+    harness.app.apply(Action::CloseTab { tab, id });
 
     harness.click("Close connection");
     harness.settle();

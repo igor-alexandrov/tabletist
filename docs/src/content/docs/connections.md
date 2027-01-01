@@ -545,15 +545,37 @@ program as `denied_by_server`.
 
 ## ClickHouse
 
-This version checks a ClickHouse server and nothing more. The window shows
-the server's version and time zone, whether the session is encrypted, and
-when it was last checked. It lists no databases or tables, runs no SQL,
-and gives [agents](/agents/) and scripts nothing. **Open read-only** is
-always on.
+Browsing the catalog is on the main branch and waits for a release: until
+then the window shows the server alone.
+[Build from source](/build-from-source/) to use it now.
 
-**Check again** asks the server once more
-(:key[Mod+R]{omarchy="`R`"}). After an idle session was closed, the button
-is **Reconnect**.
+Tabletist shows what a ClickHouse server has, and none of its rows yet. The
+sidebar lists the tables, views, materialized views and dictionaries of one
+database, and its schema menu switches to another. A table opens on its structure:
+
+- **Engine**, and the table's comment.
+- **Columns:** the type as ClickHouse writes it, the default, and the
+  comment. A default that starts with `ALIAS`, `MATERIALIZED` or
+  `EPHEMERAL` is of a column of that kind.
+- **Indexes:** the sorting key as `ORDER BY`, the primary key as
+  `PRIMARY KEY`, and the skipping indexes. None of them is unique: a
+  ClickHouse primary key allows duplicates.
+
+**DDL** shows what `SHOW CREATE` returns. ClickHouse masks passwords it
+recognizes there, but the text can still hold sensitive values, in a comment
+or a URL for example. Read it before you share it.
+
+There is no data grid, SQL editor, export or history on ClickHouse, and
+[agents](/agents/) and scripts get nothing. **Open read-only** is always on.
+
+With no tab open the window shows the server: its version and time zone,
+whether the session is encrypted, and when it was last checked. **Check
+again** asks it once more. After an idle session was closed, the button is
+**Reconnect**. :key[Mod+R]{omarchy="`R`"} reads the table in front again. In
+the sidebar it reads the list of databases again, and with no tab open the
+server too.
+
+Open tables are not kept for the next launch.
 
 - **Port:** Tabletist speaks ClickHouse's HTTP interface, not the native
   protocol of port 9000. The port is 8123 with `disable` and `prefer`, and
@@ -590,6 +612,15 @@ GRANT SELECT ON system.processes TO tabletist
 | "ClickHouse does not show this user its own statements" | A row policy on `system.processes` hides them |
 | "the user's settings profile sets readonly" | The profile has `readonly` 1 or 2. Tabletist sends `readonly = 1` with every statement itself, and such a profile takes no settings with it. Use a user whose profile does not set it, and limit that user with grants |
 | "the server has no such database" | The **Database** is not on the server |
+
+The sidebar and the structure hold what the server shows this user. A user
+who may read some columns of a table sees those, with a line that others
+may be missing. The list of skipping indexes needs
+`GRANT SELECT ON system.data_skipping_indices`, and **DDL** needs
+`GRANT SHOW COLUMNS` on the whole table.
+
+A list too large for the limits of the user's settings profile is an error,
+never a part of the list. So is a name that is not UTF-8.
 
 ### ClickHouse URLs
 

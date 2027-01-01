@@ -442,11 +442,12 @@ pub(super) fn terminal_body(
                 // A Files connection's says what a save does to its files,
                 // and while it edits, in the warning's colour.
                 // Redis's and ClickHouse's are fixed on: this version sends
-                // Redis only reads, and ClickHouse only its own checks.
+                // Redis only reads, and ClickHouse only its own reads of the
+                // catalog.
                 let fixed = super::read_only_fixed(form);
                 let (promise, note, tone) = match (form.driver, form.read_only()) {
                     (Driver::ClickHouse, _) => (
-                        skin.say(msgid("Only the server is checked")),
+                        skin.say(msgid("Only structure is read")),
                         format!("· {}", skin.say(msgid("Always on"))),
                         palette.dim,
                     ),

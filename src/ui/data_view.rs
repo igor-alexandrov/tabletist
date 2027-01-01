@@ -212,8 +212,9 @@ fn view_tab(ui: &egui::Ui, response: &egui::Response, selected: bool) {
     });
 }
 
-/// The object's name and counts, the Rows · Structure · DDL switch, and
-/// Add row (none in the DDL view).
+/// The object's name and counts, the Rows · Structure · DDL switch (no Rows
+/// on a window that shows structures alone), and Add row (none in the DDL
+/// view, nor there).
 pub fn header(
     ui: &mut egui::Ui,
     paint: Paint,
@@ -237,6 +238,9 @@ pub fn header(
     // whether its text is there to copy and to open.
     let reading = object.ddl.running_for();
     let ddl_ready = view == ObjectView::Ddl && object.ddl_shown().is_some();
+    // Rows to switch to, to add to and to export, and an editor for the
+    // definition.
+    let has_rows = !workspace.structure_only();
     // Production is named beside the table's name, in the looks with a
     // pointer: the terminal's bar says it in its own tag.
     let production =
@@ -274,6 +278,8 @@ pub fn header(
         crate::keymap::Command::ShowDdl,
     ]
     .map(|command| crate::ui::keys::written(ui.ctx(), &look, command));
+    let first_view = usize::from(!has_rows);
+    let view_keys = &view_keys[first_view..];
     // macOS: 14 above and 12 below the title and its line, 2 apart.
     // Terminal: 12 above and 10 below a line holding a 2 pt underline.
     let title_role = TextRole::pick(&look, TextRole::TableTitle, TextRole::OTableTitle);
@@ -311,6 +317,7 @@ pub fn header(
                 ),
                 (ObjectView::Ddl, gettext(locale, "DDL"), "ddl"),
             ];
+            let views = &views[first_view..];
             let width = |role: TextRole, text: &str| role.width(ui.ctx(), look.faces, text);
             if look.terminal {
                 let center = rect.top() + (rect.height() - 1.0 + 2.0) / 2.0;
@@ -319,7 +326,7 @@ pub fn header(
                 let words = |keyed: bool| -> Vec<String> {
                     views
                         .iter()
-                        .zip(&view_keys)
+                        .zip(view_keys)
                         .map(|((_, label, _), key)| match keyed && !key.is_empty() {
                             true => format!("{} {}", &**key, label.to_lowercase()),
                             false => label.to_lowercase(),
@@ -367,8 +374,7 @@ pub fn header(
                 tab_list(&list, locale);
                 let ui = &list;
                 let mut x = start;
-                for (((target, label, salt), width), key) in
-                    views.iter().zip(widths).zip(&view_keys)
+                for (((target, label, salt), width), key) in views.iter().zip(widths).zip(view_keys)
                 {
                     let label = label.to_lowercase();
                     let hit = Rect::from_min_size(
@@ -476,7 +482,7 @@ pub fn header(
             use super::ddl::Buttons;
             let wait = |form: Option<Buttons>| match view {
                 ObjectView::Ddl if ddl_ready => form.map_or(0.0, |form| {
-                    12.0 + super::ddl::header_buttons_width(ui, &look, locale, form)
+                    12.0 + super::ddl::header_buttons_width(ui, (&look, locale), form, has_rows)
                 }),
                 ObjectView::Ddl => {
                     let skin = (&look, &palette, locale);
@@ -514,7 +520,7 @@ pub fn header(
                 free - button - wait
             };
             // The DDL view has no Add row.
-            let rows = if view == ObjectView::Ddl {
+            let rows = if view == ObjectView::Ddl || !has_rows {
                 &[None][..]
             } else {
                 &[
@@ -558,7 +564,7 @@ pub fn header(
             let header = &mut *ui;
             let ui = &mut list;
             for (index, (((target, label, _), width), key)) in
-                views.iter().zip(widths).zip(&view_keys).enumerate()
+                views.iter().zip(widths).zip(view_keys).enumerate()
             {
                 let cell = Rect::from_min_size(pos2(x, track.top() + 3.0), vec2(width, 28.0));
                 x += width;
@@ -627,8 +633,10 @@ pub fn header(
                 if ddl_ready {
                     // None where the header has no room for them: the keys
                     // still copy and open.
-                    let asked = form
-                        .map(|form| super::ddl::show_header_buttons(ui, right, center, form, skin));
+                    let asked = form.map(|form| {
+                        let at = pos2(right, center);
+                        super::ddl::show_header_buttons(ui, at, form, has_rows, skin)
+                    });
                     let asked = asked.unwrap_or_default();
                     copy_ddl = asked.copy;
                     if asked.open {
