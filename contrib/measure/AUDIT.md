@@ -2,10 +2,14 @@
 
 `audit.py` compares release builds of several versions: the window, the
 background service, the commands programs use, and standalone mode. It needs
-the tested Arch Linux environment with UID 1000, Hyprland, `bwrap`, `grim`,
+the tested Arch Linux environment, a user whose UID is 1000, Hyprland, `bwrap`, `grim`,
 `gnome-keyring`, D-Bus, `sqlite3`, `pacman`, `powerprofilesctl`, a C compiler,
 Rust, Python 3.11+ and subordinate IDs for `unshare --map-auto`. The audit uses
 the window handling and memory measurements from `measure.py`.
+
+UID 1000 is not a default that can be changed: the runtime folder inside the
+namespaces is `/run/user/1000`, standalone mode is run as that user, and the
+scenarios stop under any other.
 
 ## Running it
 
@@ -54,8 +58,18 @@ and approvals it writes are the ones that version writes itself.
 
 A run's folder holds one campaign: its plan, programs, data, tools and machine.
 The same command goes on with it and runs only the blocks that are lacking; a
-changed tool or program needs a new folder. Use a fresh output directory to preserve previous generated summaries and pictures.
+changed tool or program needs a new folder, and so does a change to the report
+alone, as `audit.py` and `audit_stats.py` are among the tools. Use a fresh output directory to preserve previous generated summaries and pictures.
 `report` refuses a campaign that is not whole.
+
+`report` can be run again on a finished run after its own code has changed. It
+checks each block against the campaign kept beside it, and not against the
+tools as they are now. The hashes in `summary.json` are therefore of the tools
+that collected the blocks, not of those that wrote the summary.
+For the run of 2027-01-01 the report was changed after its blocks were
+collected and looked at: wakeups and the peak of a live process were left out,
+and two verdicts got other names. The samples, the thresholds, the intervals
+and the rules of the verdicts stayed as they were.
 
 ## What keeps it from your own Tabletist
 
@@ -75,9 +89,17 @@ does not start while a Tabletist is open.
 
 ## What a number is
 
-- A block is one version's run of a whole set of scenarios. Versions take
-  turns in an order in which each follows each other one equally often.
-- The first round of every operation in a block is a warm-up and is left out.
+- A block is one version's run of a whole set of scenarios, and versions take
+  turns. The window's four versions in four blocks are balanced: each has each
+  place once and follows each other one once. Three versions in four blocks
+  cannot be: in service and standalone mode HEAD goes first twice,
+  v2026.12.3 second twice and v2026.12.2 last twice, and HEAD never comes
+  straight after v2026.12.2. Six blocks would balance them.
+- The first round of starts, tables and pages, commands and workflows in a
+  block is a warm-up and is left out. These have none, and all they measure
+  counts: SQL run in the window and the loading of 100,000 rows, two rounds
+  each; the readers, whose query the commands before them have run already;
+  and idle and memory readings, which are taken once at each point.
   Nothing here is a cold start from disk.
 - A command's time is from its `fork` to its exit, measured by
   `clock.c`; its CPU and its peak memory are that command's alone. Each answer
@@ -94,6 +116,11 @@ does not start while a Tabletist is open.
   PSS. Graphics memory is counted apart, and `pss_gpu` is both.
 - "After the commands" and "closed" are read a second or so later: memory the
   process keeps then, which is not by itself a leak.
+- The blocks keep two figures that the summary leaves out. `wakeups_per_s`
+  compares sums over the threads alive at each reading, so it is wrong, even
+  negative, when one ends in between. `peak_rss` of a live process (`VmHWM`)
+  was seen to fall later in the same process, as a peak cannot. A command's
+  `peak_rss`, which the kernel gives at its exit, stays.
 
 A block does not count if a compiler ran in it, if more than 6 CPUs were busy
 for over a tenth of it, if memory was short, or if pages came back from swap.
@@ -104,6 +131,17 @@ Intervals are bootstrapped over blocks and then the samples in them. With four
 blocks they are exploratory. A 95th percentile is given from 100 samples on.
 A change counts when it passes both its share and its amount
 (`THRESHOLDS` in `audit_stats.py`), which were set before any data was taken.
+The verdict is about the whole interval against that threshold:
+
+| Verdict | The interval |
+| --- | --- |
+| regression, improvement | is past the threshold |
+| below threshold, interval excludes zero | is inside the threshold, on one side of zero |
+| within threshold | is inside the threshold, with zero in it |
+| inconclusive | crosses the threshold |
+
+"Within threshold" does not say that nothing changed. For a command of 3 ms the
+threshold is 0.5 ms, a sixth of it: read the interval too.
 
 ## What is compared with what
 
@@ -115,8 +153,8 @@ A change counts when it passes both its share and its amount
 - The window with programs off and the one with them on are each the first in
   a home and a keyring made for it, before any call, so the setting is all that
   differs.
-- From HEAD's structure page a table can be described, which v0.11.2 cannot do:
-  its picture has more in it, and "show the structure" is not like for like.
+- From v2026.12.2 on the structure page describes a table, and v0.11.2's does not:
+  the newer picture has more in it, and "show the structure" is not like for like.
 - `sqlite3`'s own shell runs the same SQL on the same file, for scale.
 - PostgreSQL and MySQL are measured apart, by `audit_servers.py`.
 
@@ -129,14 +167,19 @@ A change counts when it passes both its share and its amount
 - The machine is a desktop in use. The gate rejects compilers, load, short
   memory and swapping; it does not reject heat or clock changes, though each
   second's temperature is kept with its block. Taking turns spreads them over
-  the versions.
+  the versions, but not evenly where there are three, nor when rejected blocks
+  put the versions of one round far apart in time.
+- Every block runs the same one copy of each program. Blocks repeat the starts
+  and not the copy, so an interval on RSS, PSS or `private` does not cover what
+  depends on the file: where it lies, or how the kernel has cached it. Compare
+  several fresh copies before a difference in memory is put down to the code.
 - A block that needed a second try says so in the summary. Every rejected
   attempt is kept and listed; none is dropped for its figures.
 - Idle figures are of 5 seconds in each of three blocks for the starts, and
   four for the service: enough to see a busy loop, not a rare timer. Browsing
   is in two blocks, and its memory figures are two samples. Read a verdict on
   those as a hint, whatever its interval.
-- There are hundreds of comparisons, and no correction for that. Some will pass
+- There are well over a thousand comparisons, and no correction for that. Some will pass
   a threshold by chance: a finding needs a second look, such as the same
   change in related operations or a run of its own.
 - `SELECT` answers are checked in full. What the window shows is checked by
@@ -146,3 +189,36 @@ A change counts when it passes both its share and its amount
   throughput and the same for every version.
 - The seeder is built from each version's code but is not one of its programs,
   and its hash is not in the campaign.
+
+## Controlling file placement
+
+Use `run --tmpfs` with a new output directory for the controlled comparison
+in the January report. It requires an executable tmpfs mounted at /tmp.
+It verifies a fresh copy of the programs for every block, before the quiet
+check. The data and profiles have the same placement in both campaigns.
+
+`python3 contrib/measure/audit_maps.py` reads Linux smaps after a fresh
+window settles and one more second passes. It alternates version order over
+three rounds. For each version it runs the existing copy, a new copy under
+target and a new copy on /tmp, in that order. Check the filesystem types
+with `df -T target /tmp`. Both diagnostics print one JSON object per
+observation to stdout, in KiB. Keep these separate from latency runs.
+The `anonymous` group includes bracketed mappings and those with no path.
+
+`python3 contrib/measure/audit_maps.py --cycles` instead compares the
+oldest and newest version on /tmp, three sessions each. It records mappings
+before, during and after five loads of the 100,000-row result and after
+another five seconds. This diagnostic starts from a single connection with
+no prior browsing. The main campaign loads two such results after browsing
+several tables. The different histories can lead to different retention.
+
+Pass `--cycles --loads 15` to repeat the longer follow-up. Both mapping
+diagnostics wait for a quiet machine before each process. They do not
+record second-by-second interference, so use them to examine mappings,
+never to infer timings.
+
+To investigate glibc retention, run `audit_maps.py --cycles --loads 15
+--one-arena` through Python. It runs only the candidate, with
+`MALLOC_ARENA_MAX=1` set inside the new namespace. This is a diagnostic
+intervention. Do not mix these samples with default memory or latency
+measurements. The setting is not a recommended production change.

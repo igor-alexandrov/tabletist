@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -155,9 +156,9 @@ def prepare(args):
 # The namespaces.
 
 
-def programs(ref, manifest):
+def programs(ref, manifest, directory=None):
     """A folder of the version's programs, each the file the manifest says."""
-    folder = os.path.join(WORK, "programs", ref)
+    folder = os.path.join(directory or os.path.join(WORK, "programs"), ref)
     os.makedirs(folder, exist_ok=True)
     found = {name: os.path.join(ROOT, one["path"]) for name, one in manifest[ref]["binaries"].items()}
     for name, path in found.items():
@@ -171,6 +172,8 @@ def programs(ref, manifest):
         if not os.path.exists(copy) or sha256(copy) != sha256(path):
             shutil.copy(path, copy)
             os.chmod(copy, 0o755)
+            if sha256(copy) != sha256(path):
+                sys.exit(f"copy of {name} differs from source")
     return folder
 
 
@@ -371,6 +374,7 @@ def campaign_of(args, manifest):
     tools = ("audit.py", "audit_inside.py", "audit_stats.py", "measure.py", "clock.c", "seed.rs", "standalone-jail.sh", "private-bus.conf")
     return {
         "schema": "tabletist-audit/1", "quick": args.quick, "blocks": args.blocks, "plan": plan,
+        "placement": "fresh tmpfs" if args.tmpfs else "reused disk",
         "versions": {ref: {"commit": manifest[ref]["commit"], "binaries": {name: one["sha256"] for name, one in manifest[ref]["binaries"].items()}} for ref in refs},
         "data": {name: sha256(os.path.join(data, name)) for name in sorted(os.listdir(data))},
         "tools": {name: sha256(os.path.join(HERE, name)) for name in tools},
@@ -416,9 +420,19 @@ def rejected_path(folder, name, status):
 
 
 def one_block(kind, ref, block, manifest, campaign, args):
+    if not args.tmpfs:
+        return measure_block(kind, ref, block, manifest, campaign, args, None)
+    # Reuse the fixtures, but give every block fresh executable mappings.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="tabletist-audit-") as folder:
+        if subprocess.check_output(["stat", "-f", "-c", "%T", folder], text=True).strip() != "tmpfs":
+            sys.exit("--tmpfs requires /tmp on tmpfs")
+        return measure_block(kind, ref, block, manifest, campaign, args, folder)
+
+
+def measure_block(kind, ref, block, manifest, campaign, args, directory):
     if running := tabletist_runs():
         sys.exit(f"a Tabletist is open (process {running}): close it first")
-    apps = programs(ref, manifest)
+    apps = programs(ref, manifest, directory)
     waited = 0 if args.quick else wait_quiet(args.patience)
     if kind == "standalone":
         command = [
@@ -502,6 +516,15 @@ def kind_of(metric, scenario):
     return None
 
 
+def reported(metrics):
+    """A sample's metrics without those its blocks keep but that do not hold:
+    wakeups, which go wrong when a thread ends between the two readings, and
+    the peak of a live process (it has `rss`), which the kernel can report
+    lower later on. An ended command's peak stays."""
+    left_out = {"wakeups_per_s"} | ({"peak_rss"} if "rss" in metrics else set())
+    return {name: value for name, value in metrics.items() if value is not None and name not in left_out}
+
+
 def summarize(blocks):
     """{kind, scenario, operation, metric}: each version's figures, and the
     comparisons agreed beforehand."""
@@ -509,10 +532,9 @@ def summarize(blocks):
     for one in blocks:
         for sample in one["samples"]:
             if not sample["warmup"]:
-                for metric, value in sample["metrics"].items():
-                    if value is not None:
-                        key = (one["kind"], sample["scenario"], sample["operation"], metric)
-                        table.setdefault(key, {}).setdefault(one["ref"], {}).setdefault(one["block"], []).append(value)
+                for metric, value in reported(sample["metrics"]).items():
+                    key = (one["kind"], sample["scenario"], sample["operation"], metric)
+                    table.setdefault(key, {}).setdefault(one["ref"], {}).setdefault(one["block"], []).append(value)
     lines = []
     for (kind, scenario, operation, metric), refs in table.items():
         line = {"kind": kind, "scenario": scenario, "operation": operation, "metric": metric, "versions": {}, "comparisons": []}
@@ -620,6 +642,7 @@ def main():
     one.set_defaults(do=prepare)
     one = commands.add_parser("run")
     one.add_argument("--out", required=True)
+    one.add_argument("--tmpfs", action="store_true", help="copy programs to fresh tmpfs files for each block")
     one.add_argument("--manifest", default=os.path.join(BUILDS, "manifest.json"))
     one.add_argument("--ref", action="append", choices=REFS)
     one.add_argument("--kind", action="append", choices=list(KINDS))

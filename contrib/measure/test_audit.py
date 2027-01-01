@@ -41,14 +41,14 @@ class Figures(unittest.TestCase):
 
     def test_a_change_needs_both_its_share_and_its_amount(self):
         # 20% of 2 ms is under half a millisecond; 2% of 200 is under a tenth.
-        self.assertEqual(audit_stats.verdict(2.0, 0.39, 0.41, "cli_ms"), "small but real")
-        self.assertEqual(audit_stats.verdict(200.0, 3.9, 4.1, "cli_ms"), "small but real")
+        self.assertEqual(audit_stats.verdict(2.0, 0.39, 0.41, "cli_ms"), "below threshold, interval excludes zero")
+        self.assertEqual(audit_stats.verdict(200.0, 3.9, 4.1, "cli_ms"), "below threshold, interval excludes zero")
         self.assertEqual(audit_stats.verdict(2.0, 0.6, 0.8, "cli_ms"), "regression")
         self.assertEqual(audit_stats.verdict(2.0, -0.8, -0.6, "cli_ms"), "improvement")
 
-    def test_a_wide_interval_is_never_unchanged(self):
+    def test_a_wide_interval_is_never_within_the_threshold(self):
         self.assertEqual(audit_stats.verdict(2.0, -0.1, 0.9, "cli_ms"), "inconclusive")
-        self.assertEqual(audit_stats.verdict(2.0, -0.1, 0.1, "cli_ms"), "unchanged")
+        self.assertEqual(audit_stats.verdict(2.0, -0.1, 0.1, "cli_ms"), "within threshold")
 
     def test_more_throughput_is_better(self):
         self.assertEqual(audit_stats.verdict(100.0, 20, 30, "per_second"), "improvement")
@@ -252,6 +252,21 @@ class Data(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
+    def test_wakeups_and_a_live_process_peak_are_left_out(self):
+        window = {"rss": 5, "peak_rss": 6, "pss": 4, "wakeups_per_s": -84.4, "idle_cpu_percent": 0.0}
+        command = {"wall_ms": 3.0, "peak_rss": 7, "first_byte_ms": None}
+        block = {"kind": "service", "ref": "HEAD", "block": 0, "samples": [
+            {"scenario": name, "operation": "one", "warmup": False, "metrics": metrics}
+            for name, metrics in (("window", window), ("command", command))
+        ]}
+        lines = {(line["scenario"], line["metric"]): line["versions"]["HEAD"]["median"] for line in audit.summarize([block])}
+        self.assertEqual(lines, {
+            ("window", "rss"): 5, ("window", "pss"): 4, ("window", "idle_cpu_percent"): 0.0,
+            ("command", "wall_ms"): 3.0, ("command", "peak_rss"): 7,
+        })
+        # The block itself keeps them.
+        self.assertEqual((window["peak_rss"], window["wakeups_per_s"]), (6, -84.4))
+
     def test_what_it_writes(self):
         with tempfile.TemporaryDirectory() as made:
             folder = os.path.join(made, "run")
@@ -281,7 +296,7 @@ class Report(unittest.TestCase):
         (one,) = settled["comparisons"]
         self.assertEqual((one["from"], one["to"], one["difference"], one["verdict"]), ("v0.11.2", "HEAD", 30.0, "regression"))
         self.assertAlmostEqual(one["relative"], 0.3)
-        self.assertEqual(lines["pss"]["comparisons"][0]["verdict"], "unchanged")
+        self.assertEqual(lines["pss"]["comparisons"][0]["verdict"], "within threshold")
         self.assertIn("| launch | settled_ms | 6/6 | 100.0 ms ± 0.00 ms | 130.0 ms ± 0.00 ms | v0.11.2: +30.0 ms (+30.0%) | regression |", text)
         self.assertIn("80.0 MiB", text)
         self.assertNotIn("PILOT", text)

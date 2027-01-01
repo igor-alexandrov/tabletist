@@ -88,7 +88,7 @@ def verdict(base, low, high, kind):
     if high < -limit:
         return better
     if -limit <= low and high <= limit:
-        return "small but real" if low > 0 or high < 0 else "unchanged"
+        return "below threshold, interval excludes zero" if low > 0 or high < 0 else "within threshold"
     return "inconclusive"
 
 
