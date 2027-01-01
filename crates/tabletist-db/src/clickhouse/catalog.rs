@@ -11,7 +11,8 @@
 use std::time::Duration;
 
 use super::Session;
-use super::read::{bare, unescape};
+use super::read::{TOO_LARGE, unescape};
+use super::types::bare;
 use crate::ddl::{Part, PartKind};
 use crate::{
     ColumnInfo, Ddl, Dialect, Driver, EngineFacts, Error, IndexInfo, MAX_COLUMNS_LISTED,
@@ -23,13 +24,11 @@ use crate::{
 /// of the user's profile.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Beside what every statement has, whose `result_overflow_mode` this one's
-/// replaces: the last of a repeated setting counts. The user's own caps (on
-/// bytes, time or rows read) stay as they are, and one that is met is an
-/// error here, where a profile's `break` or `limit` would cut the answer
-/// short and say nothing.
+/// Beside what every statement has. The user's own caps (on bytes, time or
+/// rows read) stay as they are, and one that is met is an error here, where
+/// a profile's `break` or `limit` would cut the answer short and say
+/// nothing.
 const SETTINGS: &[(&str, &str)] = &[
-    ("result_overflow_mode", "throw"),
     ("read_overflow_mode", "throw"),
     ("read_overflow_mode_leaf", "throw"),
     ("sort_overflow_mode", "throw"),
@@ -234,6 +233,11 @@ const ACCESS_DENIED: &str = "497";
 /// `error` with its code and none of the server's words.
 fn quiet(error: Error, asked: Asked) -> Error {
     match error {
+        // Our own word, for an answer past what is kept of one.
+        Error::Query { message, .. } if message == TOO_LARGE => Error::query(format!(
+            "{} is larger than Tabletist reads, so none of it is shown",
+            asked.name()
+        )),
         Error::Query { code, .. } => refused(code.as_deref().filter(|code| code.len() <= 6), asked),
         // A login taken when the connection opened: its words are the
         // server's too.

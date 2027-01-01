@@ -73,8 +73,8 @@ pub fn column_class(dialect: Dialect, type_name: &str) -> ColumnClass {
         Dialect::MySql => mysql(&name),
         Dialect::BigQuery => bigquery(&name),
         Dialect::DuckDb => duckdb(&name),
-        // Its catalog is not read yet, and a type's class comes with it.
-        Dialect::ClickHouse => ColumnClass::Other,
+        // Its names tell types apart by their case.
+        Dialect::ClickHouse => crate::clickhouse::types::class(type_name),
     }
 }
 
@@ -139,7 +139,7 @@ fn unsigned(bytes: u32) -> ColumnClass {
 /// either side of zero. MySQL's own limits are well inside them.
 const MAX_DIGITS: i32 = 1000;
 
-fn decimal(name: &str) -> ColumnClass {
+pub(crate) fn decimal(name: &str) -> ColumnClass {
     let unstated = ColumnClass::Decimal {
         precision: None,
         scale: None,

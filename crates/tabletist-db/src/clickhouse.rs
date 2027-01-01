@@ -24,6 +24,7 @@ mod check;
 mod conn;
 mod http;
 mod read;
+pub(crate) mod types;
 
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +37,7 @@ pub use check::Server;
 pub(crate) use conn::Conn;
 use http::Http;
 pub use http::{Endpoint, Login};
-use read::read_tsv;
+use read::{MAX_HELD, Read, read_tsv};
 
 use crate::{Error, Result, RowPage, Value};
 
@@ -63,6 +64,34 @@ pub struct Canceller {
     http: Arc<Http>,
     running: Arc<Mutex<Option<String>>>,
 }
+
+/// What a page of rows is read with, beside what every statement has. The
+/// connection's own statements go without: an older server may not know one
+/// of these, and still opens.
+const ROWS: &[(&str, &str)] = &[
+    // How a cell is written, whatever the user's profile says: a moment as
+    // the server's clock shows it, an interval as its number, and a decimal
+    // with every digit of its scale.
+    ("date_time_output_format", "simple"),
+    ("interval_output_format", "numeric"),
+    ("output_format_decimal_trailing_zeros", "1"),
+    // A cap of the user's that is met is an error, where `break` or `any`
+    // would give a part of the rows, or a sum of a part of them, and say
+    // nothing. The caps stay as they are.
+    ("read_overflow_mode", "throw"),
+    ("read_overflow_mode_leaf", "throw"),
+    ("timeout_overflow_mode", "throw"),
+    ("timeout_overflow_mode_leaf", "throw"),
+    ("group_by_overflow_mode", "throw"),
+    ("sort_overflow_mode", "throw"),
+    ("distinct_overflow_mode", "throw"),
+    ("set_overflow_mode", "throw"),
+    ("join_overflow_mode", "throw"),
+    ("transfer_overflow_mode", "throw"),
+    // Not caps: rows left out of every answer.
+    ("limit", "0"),
+    ("offset", "0"),
+];
 
 impl Session {
     /// Opens the transport, and says nothing to the server yet: the login is
@@ -131,11 +160,15 @@ impl Session {
     /// still run, and `SELECT file('…')` reads a server's file, so `sql`
     /// must be a read we trust.
     ///
+    /// A result is whole or an error. One that would hold more than 64 MiB
+    /// here is an error, and so is one that a cap of the user's profile cuts
+    /// short, whatever the profile makes of it.
+    ///
     /// A page that fills before the answer ends comes back at once, and the
     /// rest of its statement is stopped behind it: the session's next
     /// statement waits for that.
     pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
-        self.run(|_| sql.to_owned(), limit, &[]).await
+        self.run(|_| sql.to_owned(), limit, ROWS).await
     }
 
     /// [`Self::select_page`] of the statement `sql` writes for its own
@@ -181,13 +214,15 @@ impl Session {
             // session's turn held meanwhile.
             drop(running);
         }
-        let (columns, mut rows) = read?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
+        let Read {
+            columns,
+            rows,
+            more,
+        } = read?;
         Ok(RowPage {
             columns,
             rows,
-            has_more,
+            has_more: more,
             ordered_by_key: false,
             elapsed: started.elapsed(),
             positions: None,
@@ -203,11 +238,7 @@ impl Session {
         id: &str,
         more: &[(&str, &str)],
         ended: &mut bool,
-    ) -> Result<(Vec<crate::ColumnMeta>, read::Rows)> {
-        // One row past the page says whether another page exists. The
-        // server stops at about that many too, a block past it at most.
-        let wanted = u64::from(limit) + 1;
-        let wanted_text = wanted.to_string();
+    ) -> Result<Read> {
         let settings = [
             ("query_id", id),
             ("readonly", "1"),
@@ -218,10 +249,12 @@ impl Session {
             ("bool_true_representation", "true"),
             ("bool_false_representation", "false"),
             ("output_format_tsv_crlf_end_of_line", "0"),
-            ("max_result_rows", &wanted_text),
-            ("result_overflow_mode", "break"),
-            // Their rows follow an empty line, which `read_tsv`
-            // cannot tell from an empty cell of one column.
+            // No cap of ours on the result: reading stops where a page is
+            // full, and the statement is stopped there. One of the user's
+            // that is met is an error, where `break` would give what came
+            // before it for the whole.
+            ("result_overflow_mode", "throw"),
+            // Rows that are none of the result's, which `read_tsv` refuses.
             ("extremes", "0"),
             // The server cancels the statement when its connection
             // closes, as when its future is dropped, even if the
@@ -236,7 +269,14 @@ impl Session {
             // The server's error, or no connection to send it on.
             .inspect_err(|failure| *ended = failure.ended)?;
         let tag = answer.header("x-clickhouse-exception-tag");
-        read_tsv(BufReader::new(answer.body), wanted, tag.as_deref(), ended).await
+        read_tsv(
+            BufReader::new(answer.body),
+            limit,
+            MAX_HELD,
+            tag.as_deref(),
+            ended,
+        )
+        .await
     }
 }
 
@@ -791,9 +831,9 @@ mod tests {
                 true,
             ),
             (
-                "totals",
+                "an empty row where none can be",
                 "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx\nUInt8\n1\n\n",
-                true,
+                false,
             ),
             (
                 "names and types that disagree",

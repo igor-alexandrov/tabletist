@@ -224,9 +224,13 @@ a `param_p<n>` part for each value; one without them is the statement as
 the body. Phase 2's server tests show 25.8 binding parts from the body
 before anything relies on it. Phase 1 sends no `param_*`. Settings go in
 the URL: `readonly` (per the table above), `query_id`, `session_id` for
-a script, and for the editor and agents `max_result_rows` with
-`result_overflow_mode=break` and `max_execution_time`. Rows come back as
-`TabSeparatedWithNamesAndTypes`.
+a script, and for the editor and agents `max_execution_time`. Every
+overflow mode is `throw`, `result_overflow_mode` with them: `break` would
+also end a result at a cap of the user's profile (`max_result_bytes`) and
+say nothing. So no `max_result_rows` is sent: the reader stops where the
+page is full and the statement is killed there. Rows come back as
+`TabSeparatedWithNamesAndTypes`, and one result holds at most 64 MiB in
+memory: past it the result is an error, not a part of itself.
 
 A user whose own profile is `readonly=1` already has `readonly=1` in
 force, and is refused every setting. `connect` asks
@@ -238,8 +242,7 @@ drops the connection: a dropped connection does not stop a query, and
 nothing on the server caps this user's rows) and the timeout from the
 client (it cancels with `KILL QUERY`), and a script's `SET` fails with
 the server's own error. The editor's reader stops at the cap the same
-way for every user: under `readonly=2` a top-level `SETTINGS` lifts
-`max_result_rows`. `KILL QUERY` runs under every `readonly` level (the
+way for every user. `KILL QUERY` runs under every `readonly` level (the
 table above).
 
 ## The engine in `tabletist-db`

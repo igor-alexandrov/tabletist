@@ -524,10 +524,13 @@ async fn the_catalog_is_read_whole_or_said_not_to_be() {
     }
     // In tasks of their own, so that what was made goes whatever they find.
     let mut read = Ok(());
+    let mut opened = None;
     let mut cut = None;
     if made.is_ok() {
         read = tokio::spawn(reads_the_catalog()).await;
-        // A cap of the user's own that the answers do not fit in.
+        opened = Some(tokio::spawn(open_as(CAPPED, TEST_KEY)).await);
+        // A cap of the user's own that the answers do not fit in, met by
+        // the statements after it: the connection's check would be refused.
         made = fixture
             .administer(&format!(
                 "ALTER USER {CAPPED} SETTINGS max_result_bytes = 1, \
@@ -535,12 +538,10 @@ async fn the_catalog_is_read_whole_or_said_not_to_be() {
             ))
             .await;
     }
-    if made.is_ok() {
-        let listed = tokio::spawn(async {
-            let connection = open_as(CAPPED, TEST_KEY).await;
-            connection.list_schemas().await
-        });
-        cut = Some(listed.await);
+    if made.is_ok()
+        && let Some(Ok(connection)) = opened
+    {
+        cut = Some(tokio::spawn(async move { connection.list_schemas().await }).await);
     }
     let mut dropped = Ok(());
     for sql in owned.iter().rev() {
@@ -840,6 +841,208 @@ async fn a_page_keeps_its_rows_and_says_whether_more_follow() {
     assert!(!page.has_more);
 }
 
+/// Each type a result commonly has, as the server writes it and as it is
+/// read: every number in full, and a type's name as the server has it.
+#[tokio::test]
+async fn cells_keep_what_their_types_hold() {
+    let Some(session) = session().await else {
+        return;
+    };
+    let text = |text: &str| Value::Text(text.into());
+    let bytes = |bytes: &[u8]| Value::Bytes(bytes.into());
+    let least = "-57896044618658097711785492504343953926634992332820282019728792003956564819968";
+    let most = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    let cells = [
+        // Numbers: a number here only where it is exactly that.
+        ("toInt8(-128)", "Int8", Value::Int(-128)),
+        (
+            "toInt64('-9223372036854775808')",
+            "Int64",
+            Value::Int(i64::MIN),
+        ),
+        (
+            "toUInt64('9223372036854775807')",
+            "UInt64",
+            Value::Int(i64::MAX),
+        ),
+        (
+            "toUInt64('18446744073709551615')",
+            "UInt64",
+            text("18446744073709551615"),
+        ),
+        (
+            "toInt128('-170141183460469231731687303715884105728')",
+            "Int128",
+            text("-170141183460469231731687303715884105728"),
+        ),
+        (
+            "toUInt128('340282366920938463463374607431768211455')",
+            "UInt128",
+            text("340282366920938463463374607431768211455"),
+        ),
+        (&format!("toInt256('{least}')"), "Int256", text(least)),
+        (&format!("toUInt256('{most}')"), "UInt256", text(most)),
+        ("toUInt256(7)", "UInt256", Value::Int(7)),
+        ("toDecimal64('1.10', 4)", "Decimal(18, 4)", text("1.1000")),
+        (
+            "toDecimal256('-0.1', 30)",
+            "Decimal(76, 30)",
+            text("-0.100000000000000000000000000000"),
+        ),
+        ("toFloat64(0.1) + 0.2", "Float64", Value::Float(0.1 + 0.2)),
+        ("toFloat32(0.1)", "Float32", Value::Float(0.1)),
+        ("-inf", "Float64", Value::Float(f64::NEG_INFINITY)),
+        ("true", "Bool", Value::Bool(true)),
+        // Moments, with their fraction and as the type's own zone has them.
+        ("toDate('2026-01-02')", "Date", text("2026-01-02")),
+        ("toDate32('1900-01-01')", "Date32", text("1900-01-01")),
+        (
+            "toDateTime('2026-01-02 03:04:05', 'Asia/Tokyo')",
+            "DateTime('Asia/Tokyo')",
+            text("2026-01-02 03:04:05"),
+        ),
+        (
+            "toDateTime64('2026-07-01 00:00:00.000001', 6, 'America/New_York')",
+            "DateTime64(6, 'America/New_York')",
+            text("2026-07-01 00:00:00.000001"),
+        ),
+        (
+            "toDateTime64('2026-01-02 03:04:05.123456789', 9, 'UTC')",
+            "DateTime64(9, 'UTC')",
+            text("2026-01-02 03:04:05.123456789"),
+        ),
+        (
+            "toTimeZone(toDateTime('2026-01-02 00:00:00', 'UTC'), 'Asia/Tokyo')",
+            "DateTime('Asia/Tokyo')",
+            text("2026-01-02 09:00:00"),
+        ),
+        ("toIntervalMonth(-2)", "IntervalMonth", text("-2")),
+        // Text, and bytes that are none.
+        (r"'a\t\\N\n\0ю'", "String", text("a\t\\N\n\0ю")),
+        (r"'\\N'", "String", text("\\N")),
+        ("''", "String", text("")),
+        ("unhex('FF00')", "String", bytes(&[0xff, 0])),
+        ("toFixedString('x', 3)", "FixedString(3)", text("x\0\0")),
+        (
+            "toFixedString(unhex('FF'), 2)",
+            "FixedString(2)",
+            bytes(&[0xff, 0]),
+        ),
+        (
+            "toUUID('bfe604b9-c12a-49aa-9bc1-73c64d3921bf')",
+            "UUID",
+            text("bfe604b9-c12a-49aa-9bc1-73c64d3921bf"),
+        ),
+        ("toIPv4('1.2.3.4')", "IPv4", text("1.2.3.4")),
+        ("toIPv6('::1')", "IPv6", text("::1")),
+        (
+            r"CAST('a)\'' AS Enum8('' = 0, 'a)\'' = 1))",
+            r"Enum8('' = 0, 'a)\'' = 1)",
+            text("a)'"),
+        ),
+        (
+            "CAST('a' AS LowCardinality(Nullable(String)))",
+            "LowCardinality(Nullable(String))",
+            text("a"),
+        ),
+        // No value.
+        ("NULL", "Nullable(Nothing)", Value::Null),
+        (
+            "CAST(NULL AS Nullable(Int256))",
+            "Nullable(Int256)",
+            Value::Null,
+        ),
+        ("CAST(NULL AS Dynamic)", "Dynamic", Value::Null),
+        // What holds others, as the server writes it.
+        (
+            r"[NULL, 'a\tb']",
+            "Array(Nullable(String))",
+            text(r"[NULL,'a\tb']"),
+        ),
+        ("tuple(1, 'x')", "Tuple(UInt8, String)", text("(1,'x')")),
+        (
+            "map('k', [1, 2])",
+            "Map(String, Array(UInt8))",
+            text("{'k':[1,2]}"),
+        ),
+        (
+            "CAST([(1, 'x')] AS Nested(a UInt8, b String))",
+            "Nested(a UInt8, b String)",
+            text("[(1,'x')]"),
+        ),
+        (
+            r#"CAST('{"a":{"b":9007199254740993},"c":"x"}' AS JSON(max_dynamic_paths=8))"#,
+            "JSON(max_dynamic_paths=8)",
+            text(r#"{"a":{"b":9007199254740993},"c":"x"}"#),
+        ),
+        (
+            "CAST(toUInt8(7) AS Variant(String, UInt8))",
+            "Variant(String, UInt8)",
+            text("7"),
+        ),
+        ("CAST('x' AS Dynamic)", "Dynamic", text("x")),
+        // With the escapes of what they hold, which say where a string ends.
+        (
+            r"['it\'s', 'a\\b']",
+            "Array(String)",
+            text(r"['it\'s','a\\b']"),
+        ),
+        (r"map('q\'', 1)", "Map(String, UInt8)", text(r"{'q\'':1}")),
+        (r"CAST(['it\'s'] AS Dynamic)", "Dynamic", text(r"['it\'s']")),
+        ("CAST((1.5, 2) AS Point)", "Point", text("(1.5,2)")),
+        // A state is bytes, whether they are text (this one is) or not.
+        (
+            "sumState(toUInt64(65))",
+            "AggregateFunction(sum, UInt64)",
+            bytes(&[65, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        (
+            "sumState(toUInt64(255))",
+            "AggregateFunction(sum, UInt64)",
+            bytes(&[255, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        (
+            "CAST(sum(3) AS SimpleAggregateFunction(sum, UInt64))",
+            "SimpleAggregateFunction(sum, UInt64)",
+            Value::Int(3),
+        ),
+    ];
+    for (expression, type_name, expected) in cells {
+        // Alone and beside another: a row of one cell can be an empty line.
+        for beside in ["", ", 1"] {
+            let sql = format!("SELECT {expression} AS cell{beside}");
+            let page = session.select_page(&sql, 10).await;
+            let page = page.unwrap_or_else(|error| panic!("{sql}: {error}"));
+            assert_eq!(page.columns[0].type_name, type_name, "{sql}");
+            assert_eq!(page.rows.len(), 1, "{sql}");
+            assert_eq!(page.rows[0][0], expected, "{sql}");
+        }
+    }
+}
+
+/// A result past what is kept of one is an error, and the next statement
+/// runs: many short cells, few long ones, and more columns than fit.
+#[tokio::test]
+async fn a_result_too_large_to_keep_is_an_error_and_leaves_the_session_working() {
+    let Some(session) = session().await else {
+        return;
+    };
+    for sql in [
+        "SELECT number FROM numbers(3000000)",
+        "SELECT repeat('x', 1000000) FROM numbers(101)",
+    ] {
+        let error = session.select_page(sql, u32::MAX).await.unwrap_err();
+        assert!(error.to_string().contains("64 MiB"), "{sql}: {error}");
+        assert!(!session.server_version().await.unwrap().is_empty());
+    }
+    // As many rows as are asked for, where those fit.
+    let page = session
+        .select_page("SELECT repeat('x', 1000000) FROM numbers(101)", 50)
+        .await
+        .unwrap();
+    assert_eq!((page.rows.len(), page.has_more), (50, true));
+}
+
 /// The server repeats a statement it cannot read in its error.
 #[tokio::test]
 async fn an_error_longer_than_is_read_leaves_the_session_working() {
@@ -853,6 +1056,95 @@ async fn an_error_longer_than_is_read_leaves_the_session_working() {
     };
     assert_eq!(code.as_deref(), Some("47"));
     assert!(!session.server_version().await.unwrap().is_empty());
+}
+
+/// A user whose profile writes cells another way and cuts answers short
+/// without a word: the cells are as anyone's, and a cut is an error.
+#[tokio::test]
+async fn a_profile_neither_rewrites_cells_nor_cuts_a_result() {
+    let Some(fixture) = Fixture::proven().await else {
+        eprintln!("skipped: making a user needs the compose file's own server");
+        return;
+    };
+    const USER: &str = "ch524_capped";
+    let made = fixture
+        .administer(&format!(
+            "CREATE USER {USER} IDENTIFIED BY '{TEST_KEY}' SETTINGS \
+             date_time_output_format = 'unix_timestamp', interval_output_format = 'kusto', \
+             output_format_decimal_trailing_zeros = 0, limit = 1, \
+             max_block_size = 20, max_result_bytes = 1000, result_overflow_mode = 'break', \
+             max_rows_to_read = 100000, read_overflow_mode = 'break', \
+             max_rows_to_group_by = 10, group_by_overflow_mode = 'any', \
+             max_rows_in_distinct = 10, distinct_overflow_mode = 'break'"
+        ))
+        .await;
+    assert_eq!(made, Ok(()));
+    let granted = fixture
+        .administer(&format!("GRANT SELECT ON system.* TO {USER}"))
+        .await;
+    // Judged after, so that the user goes whatever is said.
+    let asked = tokio::spawn(async {
+        let (endpoint, _) = plain().unwrap();
+        let login = Login {
+            user: USER.into(),
+            password: TEST_KEY.into(),
+            database: String::new(),
+        };
+        let session = Session::connect(endpoint, login).await.unwrap();
+        session.check().await.unwrap();
+        let mut answers = Vec::new();
+        for sql in [
+            "SELECT toDateTime('2026-01-02 03:04:05', 'UTC'), toIntervalDay(3), \
+             toDecimal64('1.10', 4) UNION ALL SELECT toDateTime('2026-01-02 03:04:05', 'UTC'), \
+             toIntervalDay(3), toDecimal64('1.10', 4)",
+            // `max_result_bytes`, after some blocks were sent or before any.
+            "SELECT number FROM system.numbers LIMIT 501",
+            "SELECT sum(number) FROM (SELECT number FROM system.numbers LIMIT 1000000)",
+            "SELECT number % 100 AS k, count() FROM \
+             (SELECT number FROM system.numbers LIMIT 1000) GROUP BY k",
+            "SELECT DISTINCT number FROM (SELECT number FROM system.numbers LIMIT 1000)",
+        ] {
+            answers.push(session.select_page(sql, 1000).await);
+        }
+        answers
+    })
+    .await;
+    let dropped = fixture
+        .administer(&format!("DROP USER IF EXISTS {USER}"))
+        .await;
+    assert_eq!((granted, dropped), (Ok(()), Ok(())));
+
+    let mut answers = asked.unwrap().into_iter();
+    let cells = ["2026-01-02 03:04:05", "3", "1.1000"].map(|text| Value::Text(text.into()));
+    assert_eq!(
+        answers.next().unwrap().unwrap().rows,
+        [cells.to_vec(), cells.to_vec()]
+    );
+    for cut in answers {
+        let Err(Error::Query { code, .. }) = cut else {
+            panic!("a part was taken for the whole: {cut:?}");
+        };
+        // TOO_MANY_ROWS_OR_BYTES, TOO_MANY_ROWS, or SET_SIZE_LIMIT_EXCEEDED
+        // of a DISTINCT.
+        let met = matches!(code.as_deref(), Some("396" | "158" | "191"));
+        assert!(met, "{code:?}");
+    }
+}
+
+/// The totals of a statement are no rows of it, and are not dropped unsaid.
+#[tokio::test]
+async fn totals_are_refused_and_not_dropped() {
+    let Some(session) = session().await else {
+        return;
+    };
+    for sql in [
+        "SELECT number % 2 AS k, count() FROM numbers(4) GROUP BY k WITH TOTALS",
+        "SELECT count() FROM numbers(4) GROUP BY number % 2 WITH TOTALS",
+    ] {
+        let error = session.select_page(sql, 10).await.unwrap_err();
+        assert!(error.to_string().contains("WITH TOTALS"), "{error}");
+        assert!(!session.server_version().await.unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -877,10 +1169,9 @@ async fn the_page_limit_does_not_cut_a_subquery_short() {
     let Some(session) = session().await else {
         return;
     };
-    // `max_result_rows` with `result_overflow_mode=break` caps the page.
-    // The documentation says it is checked for subqueries too, which would
-    // let one stop at its first block and the page show a wrong answer:
-    // each subquery here is far past the page and past a block.
+    // Reading stops where the page is full, which is no cap on what the
+    // statement computes: each subquery here is far past the page and past a
+    // block.
     for (subquery, sql, expected) in [
         (
             "SELECT number FROM numbers(1000000) SETTINGS max_block_size = 1000",
