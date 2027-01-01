@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
 use tabletist_db::{
-    Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectRef, Secrets, SshAuth, SshSpec,
-    SshStage, TlsMode, Value,
+    Access, ConnectSpec, Connection, Driver, Error, Filter, FilterOp, HostKeys, ObjectRef, RowPage,
+    RowQuery, Secrets, Sort, SortDir, SshAuth, SshSpec, SshStage, TlsMode, Value,
 };
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
@@ -775,6 +775,481 @@ async fn sees_no_more_than_it_may(connection: Connection) {
         "{error:?}"
     );
     assert!(!format!("{error:?}").contains(READER), "{error:?}");
+    connection.close().await.unwrap();
+}
+
+/// The database of the row tests, as SQL writes it and as it is.
+const SHOP: (&str, &str) = (r"`ch524 \` shop`", "ch524 ` shop");
+const PART_READER: &str = "ch524_part";
+const POLICED: &str = "ch524_policed";
+
+/// One row with a value of each type, as SQL, and the columns' types.
+const OF_EACH_TYPE: [(&str, &str, &str); 27] = [
+    ("tiny", "UInt8", "255"),
+    ("least", "Int64", "-9223372036854775808"),
+    ("large", "UInt64", "18446744073709551615"),
+    (
+        "huge",
+        "Int256",
+        "toInt256('-57896044618658097711785492504343953926634992332820282019728792003956564819968')",
+    ),
+    (
+        "most",
+        "UInt256",
+        "toUInt256('115792089237316195423570985008687907853269984665640564039457584007913129639935')",
+    ),
+    ("price", "Decimal(9, 2)", "'-9999999.90'"),
+    (
+        "exact",
+        "Decimal(76, 30)",
+        "'1234567890123456789012345678901234567890123456.000000000000000000000000000001'",
+    ),
+    ("ratio", "Float64", "0.1 + 0.2"),
+    ("rough", "Float32", "0.1"),
+    ("open", "Bool", "true"),
+    ("day", "Date", "'2149-06-06'"),
+    ("far", "Date32", "'2299-12-31'"),
+    ("here", "DateTime", "'2026-01-02 03:04:05'"),
+    ("at", "DateTime('Asia/Tokyo')", "'2026-01-02 03:04:05'"),
+    (
+        "nano",
+        "DateTime64(9, 'America/New_York')",
+        "'2026-07-01 03:04:05.000000001'",
+    ),
+    ("text", "String", r"'it\'s \\N %_ \t\n\r\0 \x01 ю'"),
+    ("hex", "String", "'0xFF00'"),
+    ("code", "LowCardinality(Nullable(String))", "'NULL'"),
+    ("fixed", "FixedString(4)", "'ab'"),
+    ("kind", "Enum8('a\\'b' = 1, 'c' = 2)", r"'a\'b'"),
+    ("id", "UUID", "'bfe604b9-c12a-49aa-9bc1-73c64d3921bf'"),
+    ("from4", "IPv4", "'1.2.3.4'"),
+    ("from6", "IPv6", "'2001:db8::1'"),
+    ("tags", "Array(String)", r"['it\'s', 'b']"),
+    ("pairs", "Map(String, UInt8)", "map('k', 1)"),
+    ("both", "Tuple(UInt8, String)", "(1, 'x')"),
+    ("maybe", "Nullable(UInt8)", "7"),
+];
+
+fn shop_tables() -> Vec<String> {
+    let db = SHOP.0;
+    let columns: Vec<_> = OF_EACH_TYPE
+        .iter()
+        .map(|(name, kind, _)| format!("`{name}` {kind}"))
+        .collect();
+    let values: Vec<_> = OF_EACH_TYPE.iter().map(|(_, _, value)| *value).collect();
+    vec![
+        // Four rows to each pair of the sorting key.
+        format!(
+            r"CREATE TABLE {db}.`bo\`oks` (
+                shelf UInt8, `order, by` UInt32, n UInt32, note Nullable(String),
+                twice UInt32 ALIAS n * 2, kept UInt32 MATERIALIZED n + 1, gone UInt8 EPHEMERAL
+            ) ENGINE = MergeTree ORDER BY (shelf, `order, by`, intDiv(n, 7))"
+        ),
+        format!(
+            r"INSERT INTO {db}.`bo\`oks` (shelf, `order, by`, n, note)
+              SELECT number % 3, intDiv(number, 12), number, if(number % 10 = 0, NULL, 'n' || number)
+              FROM numbers(240)"
+        ),
+        format!(
+            "CREATE TABLE {db}.types ({}) ENGINE = Memory",
+            columns.join(", ")
+        ),
+        format!("INSERT INTO {db}.types VALUES ({})", values.join(", ")),
+        format!("CREATE TABLE {db}.bytes (b String) ENGINE = Memory"),
+        format!("INSERT INTO {db}.bytes SELECT unhex('FF00') UNION ALL SELECT '0xff00'"),
+        format!(r"CREATE VIEW {db}.a_view AS SELECT n, note FROM {db}.`bo\`oks` WHERE n < 50"),
+        format!(
+            r"CREATE MATERIALIZED VIEW {db}.sums ENGINE = AggregatingMergeTree ORDER BY shelf
+              POPULATE AS SELECT shelf, sumState(n) AS state, count() AS c
+              FROM {db}.`bo\`oks` GROUP BY shelf"
+        ),
+        // Ten seconds at the most, asleep.
+        format!(
+            "CREATE VIEW {db}.slow AS SELECT number FROM numbers(200) \
+             WHERE sleepEachRow(0.05) = 0 SETTINGS max_block_size = 1"
+        ),
+        format!("GRANT SELECT ON system.processes TO {PART_READER}, {POLICED}"),
+        format!(r"GRANT SELECT(n, note) ON {db}.`bo\`oks` TO {PART_READER}"),
+        format!(r"GRANT SELECT ON {db}.`bo\`oks` TO {POLICED}"),
+        format!(r"CREATE ROW POLICY ch524 ON {db}.`bo\`oks` USING shelf = 1 TO {POLICED}"),
+        format!(
+            r"CREATE ROW POLICY ch524_all ON {db}.`bo\`oks` USING 1 TO tabletist, {PART_READER}"
+        ),
+    ]
+}
+
+/// A table's rows, by page, filtered, sorted and counted, on a real server.
+#[tokio::test]
+async fn rows_are_browsed() {
+    let Some(fixture) = Fixture::proven().await else {
+        eprintln!("skipped: making tables needs the compose file's own server");
+        return;
+    };
+    let db = SHOP.0;
+    let mut made = Ok(());
+    let mut owned = Vec::new();
+    for (create, drop) in [
+        (
+            format!("CREATE DATABASE {db}"),
+            vec![
+                format!(r"DROP ROW POLICY IF EXISTS ch524 ON {db}.`bo\`oks`"),
+                format!(r"DROP ROW POLICY IF EXISTS ch524_all ON {db}.`bo\`oks`"),
+                format!("DROP DATABASE {db} SYNC"),
+            ],
+        ),
+        (
+            format!("CREATE USER {PART_READER} IDENTIFIED BY '{TEST_KEY}'"),
+            vec![format!("DROP USER {PART_READER}")],
+        ),
+        (
+            format!("CREATE USER {POLICED} IDENTIFIED BY '{TEST_KEY}'"),
+            vec![format!("DROP USER {POLICED}")],
+        ),
+    ] {
+        if made.is_ok() {
+            made = fixture.administer(&create).await;
+            if made.is_ok() {
+                owned.push(drop);
+            }
+        }
+    }
+    let mut failed = None;
+    for sql in shop_tables() {
+        if made.is_ok() {
+            made = fixture.administer(&sql).await;
+            if made.is_err() {
+                failed = Some(sql);
+            }
+        }
+    }
+    // In a task of its own, so that what was made goes whatever it finds.
+    let browsed = match made {
+        Ok(()) => tokio::spawn(browses()).await,
+        Err(_) => Ok(()),
+    };
+    let mut dropped = Ok(());
+    for sql in owned.iter().rev().flatten() {
+        dropped = dropped.and(fixture.administer(sql).await);
+    }
+    assert_eq!((made, dropped), (Ok(()), Ok(())), "{failed:?}");
+    if let Err(failed) = browsed {
+        std::panic::resume_unwind(failed.into_panic());
+    }
+}
+
+async fn browses() {
+    let connection = open_as("tabletist", "tabletist").await;
+    pages_follow_the_sort(&connection).await;
+    filters_keep_what_they_say(&connection).await;
+    a_cell_is_found_by_what_it_shows(&connection).await;
+    a_filters_value_is_not_made_another(&connection).await;
+    views_are_read_as_tables_are(&connection).await;
+    rows_are_counted_when_asked(&connection).await;
+    a_page_and_a_count_are_cancelled(&connection).await;
+    refusals_hold_no_word_of_the_servers(&connection).await;
+    connection.close().await.unwrap();
+    restricted_users_see_their_own().await;
+}
+
+fn books() -> RowQuery {
+    RowQuery::new(ObjectRef::new(SHOP.1, "bo`oks"), 100)
+}
+
+fn of(table: &str) -> RowQuery {
+    RowQuery::new(ObjectRef::new(SHOP.1, table), 100)
+}
+
+fn where_(mut query: RowQuery, filters: &[(&str, FilterOp, &str)]) -> RowQuery {
+    query.filters = filters
+        .iter()
+        .map(|(column, op, value)| Filter {
+            column: (*column).into(),
+            op: *op,
+            value: (*value).into(),
+        })
+        .collect();
+    query
+}
+
+fn sorted(mut query: RowQuery, by: &[(&str, SortDir)]) -> RowQuery {
+    query.sort = by
+        .iter()
+        .map(|(column, dir)| Sort {
+            column: (*column).into(),
+            dir: *dir,
+        })
+        .collect();
+    query
+}
+
+/// A column of whole numbers.
+fn numbers(page: &RowPage, name: &str) -> Vec<i64> {
+    let at = page.columns.iter().position(|column| column.name == name);
+    let at = at.unwrap_or_else(|| panic!("no {name}: {:?}", page.columns));
+    page.rows
+        .iter()
+        .map(|row| match row[at] {
+            Value::Int(number) => number,
+            ref other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+async fn pages_follow_the_sort(connection: &Connection) {
+    // With no sort, in the order of the key's plain columns. Rows repeat
+    // it, so the page does not say that its order is one of rows.
+    let page = connection.fetch_rows(&books()).await.unwrap();
+    assert_eq!((page.rows.len(), page.has_more), (100, true));
+    assert!(!page.ordered_by_key && page.positions.is_none());
+    let names: Vec<_> = page.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["shelf", "order, by", "n", "note"]);
+    let keys: Vec<_> = numbers(&page, "shelf")
+        .into_iter()
+        .zip(numbers(&page, "order, by"))
+        .collect();
+    assert!(keys.is_sorted(), "{keys:?}");
+
+    // Every page once, by two columns that tell all rows apart.
+    let mut query = sorted(
+        books(),
+        &[("order, by", SortDir::Desc), ("n", SortDir::Asc)],
+    );
+    let mut seen = Vec::new();
+    for (offset, rows, more) in [(0, 100, true), (100, 100, true), (200, 40, false)] {
+        query.offset = offset;
+        let page = connection.fetch_rows(&query).await.unwrap();
+        assert_eq!((page.rows.len(), page.has_more), (rows, more), "{offset}");
+        seen.extend(
+            numbers(&page, "order, by")
+                .into_iter()
+                .zip(numbers(&page, "n")),
+        );
+    }
+    let mut expected: Vec<_> = (0..240).map(|n| (n / 12, n)).collect();
+    expected.sort_by_key(|(by, n)| (-by, *n));
+    assert_eq!(seen, expected);
+    // A page that ends with the rows, and one past them.
+    query.offset = 140;
+    let page = connection.fetch_rows(&query).await.unwrap();
+    assert_eq!((page.rows.len(), page.has_more), (100, false));
+    query.offset = 240;
+    let page = connection.fetch_rows(&query).await.unwrap();
+    assert!(page.rows.is_empty() && !page.has_more && page.columns.len() == 4);
+    // By a column that `*` leaves out.
+    let page = connection
+        .fetch_rows(&sorted(books(), &[("twice", SortDir::Desc)]))
+        .await
+        .unwrap();
+    assert_eq!(numbers(&page, "n")[..3], [239, 238, 237]);
+}
+
+async fn filters_keep_what_they_say(connection: &Connection) {
+    use FilterOp::{Contains, Eq, Ge, Gt, In, IsNotNull, IsNull, Le, Lt, Ne, StartsWith};
+    for (filters, rows) in [
+        (&[("n", Eq, "7")][..], 1),
+        (&[("n", Ne, "7")], 239),
+        (&[("n", Ge, "230"), ("n", Lt, "235")], 5),
+        (&[("n", Gt, "230"), ("n", Le, "235")], 5),
+        (&[("n", In, "1, 2, 2, 999")], 2),
+        (&[("note", IsNull, "")], 24),
+        // A NULL is neither equal to a value nor unlike it.
+        (&[("note", IsNotNull, "")], 216),
+        (&[("note", Ne, "n7")], 215),
+        (&[("note", Contains, "N23")], 10),
+        (&[("note", Contains, "23")], 12),
+        (&[("note", StartsWith, "n23")], 10),
+        (&[("n", Contains, "23")], 13),
+        (&[("note", Contains, "%")], 0),
+        (&[("twice", Eq, "14"), ("kept", Eq, "8")], 1),
+        (
+            &[
+                ("shelf", Eq, "1"),
+                ("order, by", In, "0,1"),
+                ("note", IsNotNull, ""),
+            ],
+            7,
+        ),
+        (&[("note", Eq, "' OR 1 = 1 --")], 0),
+        (&[("note", Eq, "{p1:String}")], 0),
+    ] {
+        let mut query = where_(books(), filters);
+        query.limit = 500;
+        let page = connection.fetch_rows(&query).await.unwrap();
+        assert_eq!(page.rows.len(), rows, "{filters:?}");
+        let counted = connection.count_rows(&query).await.unwrap();
+        assert_eq!(counted, rows as u64, "{filters:?}");
+    }
+}
+
+/// `value` as a person copies it from its cell.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Bool(value) => value.to_string(),
+        Value::Int(number) => number.to_string(),
+        Value::Float(number) => number.to_string(),
+        Value::Text(text) => text.to_string(),
+        Value::Null | Value::Bytes(_) => panic!("{value:?}"),
+    }
+}
+
+async fn a_cell_is_found_by_what_it_shows(connection: &Connection) {
+    let page = connection.fetch_rows(&of("types")).await.unwrap();
+    assert_eq!(page.columns.len(), OF_EACH_TYPE.len());
+    for (column, value) in page.columns.iter().zip(&page.rows[0]) {
+        let (name, value) = (column.name.as_str(), shown(value));
+        for (op, rows) in [(FilterOp::Eq, 1), (FilterOp::Ne, 0)] {
+            let query = where_(of("types"), &[(name, op, &value)]);
+            let counted = connection.count_rows(&query).await;
+            assert_eq!(counted, Ok(rows), "{name} {op:?} {value}");
+        }
+    }
+    // Wider than the column's type, and so none of its values: the server's
+    // own cast would have met the row.
+    for (name, op, value, rows) in [
+        ("day", FilterOp::Eq, "2200-01-01", 0),
+        ("day", FilterOp::Lt, "2200-01-01", 1),
+        ("day", FilterOp::In, "2200-01-01, 2149-06-06", 1),
+        ("here", FilterOp::Eq, "2026-01-02 03:04:05.5", 0),
+        ("here", FilterOp::Lt, "2026-01-02 03:04:05.5", 1),
+        ("at", FilterOp::Gt, "1900-01-01", 1),
+        (
+            "at",
+            FilterOp::In,
+            "2026-01-02 03:04:05.5, 2026-01-02 03:04:05",
+            1,
+        ),
+        ("nano", FilterOp::Eq, "2026-07-01 03:04:05", 0),
+        ("text", FilterOp::Contains, "%_ \t\n\r\0 \u{1} Ю", 1),
+        ("text", FilterOp::Contains, r"\n %", 1),
+        ("text", FilterOp::StartsWith, "IT'S", 1),
+        ("code", FilterOp::IsNull, "", 0),
+    ] {
+        let query = where_(of("types"), &[(name, op, value)]);
+        let counted = connection.count_rows(&query).await;
+        assert_eq!(counted, Ok(rows), "{name} {op:?} {value:?}");
+    }
+    // The text of a hex is not the bytes it spells.
+    let query = where_(of("bytes"), &[("b", FilterOp::Eq, "0xff00")]);
+    let page = connection.fetch_rows(&query).await.unwrap();
+    assert_eq!(page.rows, [vec![Value::Text("0xff00".into())]]);
+}
+
+async fn a_filters_value_is_not_made_another(connection: &Connection) {
+    for (name, value) in [
+        // 255, 1970-01-01, the 2nd of March, -9999999.90 to the server.
+        ("tiny", "511"),
+        ("here", "1800-01-01 00:00:00"),
+        ("day", "2026-02-30"),
+        ("price", "-9999999.909"),
+        ("least", "-9223372036854775809"),
+        ("rough", "1e40"),
+    ] {
+        let query = where_(of("types"), &[(name, FilterOp::Ne, value)]);
+        let error = connection.fetch_rows(&query).await.unwrap_err();
+        assert!(error.to_string().starts_with(name), "{error}");
+    }
+    let long = "x".repeat(200_000);
+    let query = where_(of("types"), &[("text", FilterOp::Eq, &long)]);
+    let error = connection.count_rows(&query).await.unwrap_err();
+    assert!(error.to_string().contains("128 KiB"), "{error}");
+}
+
+async fn views_are_read_as_tables_are(connection: &Connection) {
+    let query = sorted(
+        where_(of("a_view"), &[("n", FilterOp::Ge, "45")]),
+        &[("n", SortDir::Desc)],
+    );
+    let page = connection.fetch_rows(&query).await.unwrap();
+    assert_eq!(numbers(&page, "n"), [49, 48, 47, 46, 45]);
+
+    let sums = sorted(of("sums"), &[("shelf", SortDir::Asc)]);
+    let page = connection.fetch_rows(&sums).await.unwrap();
+    assert_eq!(numbers(&page, "c"), [80, 80, 80]);
+    assert!(matches!(page.rows[0][1], Value::Bytes(_)));
+    let query = where_(of("sums"), &[("state", FilterOp::Eq, "1")]);
+    let error = connection.fetch_rows(&query).await.unwrap_err();
+    assert!(error.to_string().contains("state"), "{error}");
+}
+
+async fn rows_are_counted_when_asked(connection: &Connection) {
+    assert_eq!(connection.count_rows(&books()).await, Ok(240));
+    for (most, rows, more) in [(50, 50, true), (240, 240, false), (1000, 240, false)] {
+        let counted = connection.count_up_to(&books(), most).await.unwrap();
+        assert_eq!((counted.rows, counted.more), (rows, more));
+    }
+}
+
+async fn a_page_and_a_count_are_cancelled(connection: &Connection) {
+    let cancel = connection.cancel_handle();
+    let slow = of("slow");
+    for counts in [false, true] {
+        let asked = async {
+            match counts {
+                true => connection.count_rows(&slow).await.map(|_| ()),
+                false => connection.fetch_rows(&slow).await.map(|_| ()),
+            }
+        };
+        tokio::pin!(asked);
+        // Until one lands: a cancel before the statement stops nothing.
+        let outcome = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                tokio::select! {
+                    outcome = &mut asked => return outcome,
+                    () = tokio::time::sleep(Duration::from_millis(300)) => {
+                        cancel.cancel().await.unwrap();
+                    }
+                }
+            }
+        })
+        .await
+        .expect("it was not stopped");
+        assert_eq!(outcome, Err(Error::Cancelled), "counts: {counts}");
+        assert_eq!(connection.count_rows(&books()).await, Ok(240));
+    }
+}
+
+async fn refusals_hold_no_word_of_the_servers(connection: &Connection) {
+    let mut raw = books();
+    raw.raw_where = Some("PRIVATE = 1".into());
+    let gone = of("PRIVATE_gone");
+    for query in [
+        raw,
+        gone.clone(),
+        where_(gone, &[("PRIVATE_column", FilterOp::IsNull, "")]),
+        where_(books(), &[("PRIVATE_column", FilterOp::Eq, "PRIVATE")]),
+        where_(books(), &[("gone", FilterOp::Eq, "1")]),
+    ] {
+        for error in [
+            connection.fetch_rows(&query).await.err(),
+            connection.count_rows(&query).await.err(),
+        ] {
+            let error = error.expect("it was answered");
+            let said = format!("{error:?}{error}");
+            assert!(
+                !said.contains("PRIVATE") && !said.contains("DB::"),
+                "{said}"
+            );
+        }
+    }
+    let by_gone = sorted(books(), &[("PRIVATE_column", SortDir::Asc)]);
+    let error = connection.fetch_rows(&by_gone).await.unwrap_err();
+    assert!(!format!("{error:?}").contains("PRIVATE"), "{error:?}");
+}
+
+async fn restricted_users_see_their_own() {
+    // Two columns of four: no page that says nothing of the others.
+    let connection = open_as(PART_READER, TEST_KEY).await;
+    let error = connection.fetch_rows(&books()).await.unwrap_err();
+    assert!(error.to_string().contains("every column"), "{error}");
+    assert!(!format!("{error:?}").contains(PART_READER), "{error:?}");
+    let query = where_(books(), &[("n", FilterOp::Lt, "10")]);
+    assert_eq!(connection.count_rows(&query).await, Ok(10));
+    connection.close().await.unwrap();
+
+    let connection = open_as(POLICED, TEST_KEY).await;
+    let page = connection.fetch_rows(&books()).await.unwrap();
+    assert_eq!((page.rows.len(), page.has_more), (80, false));
+    assert_eq!(connection.count_rows(&books()).await, Ok(80));
     connection.close().await.unwrap();
 }
 

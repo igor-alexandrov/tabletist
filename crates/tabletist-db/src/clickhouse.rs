@@ -24,6 +24,7 @@ mod check;
 mod conn;
 mod http;
 mod read;
+mod rows;
 pub(crate) mod types;
 
 use std::hash::{BuildHasher, RandomState};
@@ -126,6 +127,7 @@ impl Session {
         let page = self
             .run(
                 check::statement,
+                &[],
                 1,
                 &[("max_execution_time", check::MAX_SECONDS)],
             )
@@ -168,14 +170,17 @@ impl Session {
     /// rest of its statement is stopped behind it: the session's next
     /// statement waits for that.
     pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
-        self.run(|_| sql.to_owned(), limit, ROWS).await
+        self.run(|_| sql.to_owned(), &[], limit, ROWS).await
     }
 
     /// [`Self::select_page`] of the statement `sql` writes for its own
-    /// `query_id`, with `settings` beside those every statement has.
+    /// `query_id`, with `settings` beside those every statement has. Each
+    /// of `params` is the text that a `{p1:String}` of it stands for, in
+    /// their order.
     async fn run(
         &self,
         sql: impl FnOnce(&str) -> String,
+        params: &[String],
         limit: u32,
         settings: &[(&str, &str)],
     ) -> Result<RowPage> {
@@ -203,7 +208,7 @@ impl Session {
         };
         let mut ended = false;
         let read = self
-            .read_rows(&sql(&id), limit, &id, settings, &mut ended)
+            .read_rows(&sql(&id), params, limit, &id, settings, &mut ended)
             .await;
         if ended {
             running.ended();
@@ -234,6 +239,7 @@ impl Session {
     async fn read_rows(
         &self,
         sql: &str,
+        params: &[String],
         limit: u32,
         id: &str,
         more: &[(&str, &str)],
@@ -264,7 +270,7 @@ impl Session {
         ];
         let answer = self
             .http
-            .post(sql, &[&settings, more].concat())
+            .post_with(sql, params, &[&settings, more].concat())
             .await
             // The server's error, or no connection to send it on.
             .inspect_err(|failure| *ended = failure.ended)?;

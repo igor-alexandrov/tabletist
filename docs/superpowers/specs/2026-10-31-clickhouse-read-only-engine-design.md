@@ -299,26 +299,38 @@ Databases are schemas, as on MySQL.
 
 ### Rows
 
-- `fetch_rows` and `count_rows` build their SQL in `dialect.rs` for
-  `Dialect::ClickHouse`: identifiers in backticks (a backtick doubled),
-  `ILIKE` for contains, `LIMIT n + 1 OFFSET m` in the SQL. `LIMIT`,
-  not `max_result_rows`: a sort on a column outside the key is then a
-  top-N partial sort on the server, not a sort of the whole table.
+- `fetch_rows` and `count_rows` build their SQL in `clickhouse/rows.rs`:
+  identifiers in backticks (a backtick and a backslash escaped), `ILIKE`
+  for contains, `LIMIT n + 1 OFFSET m` in the SQL. `LIMIT`, not
+  `max_result_rows`: a sort on a column outside the key is then a top-N
+  partial sort on the server, not a sort of the whole table.
+- Each page first asks for the table's columns, their types and its
+  sorting key. A column is named only where that list has it.
 - Values are never spliced into SQL. A filter's value is a parameter
-  `{p1:String}` sent as the body's `param_p1` part, cast to the
-  column's type in the SQL where the operator needs it.
-- With no sort chosen, rows are ordered by the sorting key's expression
-  as `system.tables.sorting_key` gives it (the server's own text; none
-  for `tuple()`), so the server reads in order
-  and pages mostly keep their rows. `ordered_by_key` stays false: the
-  key allows duplicates, so `OFFSET` over ties is not stable, and the
-  grid keeps its unordered notice.
-- `raw_where` goes on its own lines as on the other engines, and the
-  request runs under `readonly=1`. Before it is sent, the ClickHouse
-  lexer refuses in it a `;`, a `FORMAT`, `SETTINGS` or `INTO OUTFILE`
-  word outside strings and comments, a parenthesis it closes that it did
-  not open, and text ending inside a string or a comment. The sentence
-  says a column of that name is written in backticks.
+  `{p1:String}` sent as the body's `param_p1` part, in the escapes of
+  `TabSeparated`, and cast to the column's type in the SQL. A statement
+  takes at most 2,000 of them, 128 KiB each (the server's own limit for a
+  field) and 4 MiB in all.
+- A cast makes another value of one that does not fit (`300` is the
+  `UInt8` 44, `2200-01-01` the `Date` 2149-06-06, 30 February 2 March), so
+  a value is checked against the type before anything is sent, and one
+  that does not fit is refused. A day or a moment past `Date` or
+  `DateTime` is compared as `Date32` or `DateTime64`.
+- `Array`, `Tuple`, `Map`, `JSON`, `Variant`, `Dynamic`, `Time`, intervals
+  and types not known are compared as the text `toString` gives, with no
+  order. An aggregate function's state is compared with nothing.
+- With no sort chosen, and after the sort that is, rows are ordered by the
+  plain columns the sorting key starts with (none for `tuple()` or a key
+  that starts with an expression): the key's own text goes into no
+  statement. `ordered_by_key` stays false: the key allows duplicates, so
+  `OFFSET` over ties is not stable, and the grid keeps its unordered
+  notice.
+- `*` leaves `ALIAS` and `MATERIALIZED` columns out. They can be filtered
+  and sorted by.
+- `raw_where` is refused, and nothing is sent, until the checker of 5.2.4's
+  SQL reads it: `readonly=1` does not stop `file()`.
+- No row is shown to a user who may not read every column: the error says
+  so.
 - `lookup` answers an empty page: there are no foreign keys to look up.
 
 ### Types

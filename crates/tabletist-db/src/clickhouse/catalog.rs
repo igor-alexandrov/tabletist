@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use super::Session;
+use super::http::TOO_LONG;
 use super::read::{TOO_LARGE, unescape};
 use super::types::bare;
 use crate::ddl::{Part, PartKind};
@@ -44,11 +45,13 @@ const DIALECT: Dialect = Dialect::ClickHouse;
 
 /// What was asked for, for its errors to name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asked {
+pub(super) enum Asked {
     Schemas,
     Objects,
     Structure,
     Ddl,
+    Rows,
+    Count,
 }
 
 impl Asked {
@@ -58,6 +61,8 @@ impl Asked {
             Self::Objects => "the database's list of tables",
             Self::Structure => "the table's structure",
             Self::Ddl => "the table's definition",
+            Self::Rows => "the table's rows",
+            Self::Count => "the number of the table's rows",
         }
     }
 }
@@ -201,10 +206,13 @@ pub(super) async fn ddl(session: &Session, object: &ObjectRef, server: String) -
 
 /// Every row `sql` answers with, at most `most` of them.
 async fn read(session: &Session, sql: &str, most: u32, asked: Asked) -> Result<Vec<Vec<Value>>> {
-    let page = tokio::time::timeout(TIMEOUT, session.run(|_| sql.to_owned(), most, SETTINGS))
-        .await
-        .unwrap_or(Err(Error::Timeout))
-        .map_err(|error| quiet(error, asked))?;
+    let page = tokio::time::timeout(
+        TIMEOUT,
+        session.run(|_| sql.to_owned(), &[], most, SETTINGS),
+    )
+    .await
+    .unwrap_or(Err(Error::Timeout))
+    .map_err(|error| quiet(error, asked))?;
     whole(page, most, asked)
 }
 
@@ -218,7 +226,7 @@ fn whole(page: RowPage, most: u32, asked: Asked) -> Result<Vec<Vec<Value>>> {
     Ok(page.rows)
 }
 
-fn identifier(object: &ObjectRef) -> String {
+pub(super) fn identifier(object: &ObjectRef) -> String {
     format!(
         "{}.{}",
         DIALECT.quote_ident(&object.schema),
@@ -226,18 +234,26 @@ fn identifier(object: &ObjectRef) -> String {
     )
 }
 
-const UNKNOWN_TABLE: &str = "60";
+pub(super) const UNKNOWN_TABLE: &str = "60";
 const SYNTAX_ERROR: &str = "62";
 const ACCESS_DENIED: &str = "497";
 
 /// `error` with its code and none of the server's words.
-fn quiet(error: Error, asked: Asked) -> Error {
+pub(super) fn quiet(error: Error, asked: Asked) -> Error {
     match error {
         // Our own word, for an answer past what is kept of one.
         Error::Query { message, .. } if message == TOO_LARGE => Error::query(format!(
-            "{} is larger than Tabletist reads, so none of it is shown",
-            asked.name()
+            "{} is larger than Tabletist reads, so none of it is shown{}",
+            asked.name(),
+            match asked {
+                Asked::Rows => "; ask for a smaller page",
+                Asked::Schemas | Asked::Objects | Asked::Structure | Asked::Ddl | Asked::Count => {
+                    ""
+                }
+            }
         )),
+        // Ours too, from before anything was sent.
+        Error::Query { message, .. } if message == TOO_LONG => Error::query(TOO_LONG),
         Error::Query { code, .. } => refused(code.as_deref().filter(|code| code.len() <= 6), asked),
         // A login taken when the connection opened: its words are the
         // server's too.
@@ -246,7 +262,7 @@ fn quiet(error: Error, asked: Asked) -> Error {
     }
 }
 
-fn refused(code: Option<&str>, asked: Asked) -> Error {
+pub(super) fn refused(code: Option<&str>, asked: Asked) -> Error {
     let what = asked.name();
     let message = match code {
         // CANNOT_GET_CREATE_TABLE_QUERY is what a missing table is to
@@ -257,6 +273,16 @@ fn refused(code: Option<&str>, asked: Asked) -> Error {
         // UNKNOWN_DATABASE
         Some("81") => {
             "the server has no such database, or does not show it to this user".to_owned()
+        }
+        // The page is of every column: one that may not be read is not left
+        // out without a word.
+        Some(ACCESS_DENIED) if asked == Asked::Rows => {
+            "the user may not read every column of the table, so no row is shown (error 497)"
+                .to_owned()
+        }
+        // TIMEOUT_EXCEEDED, TOO_SLOW
+        Some(code @ ("159" | "160")) => {
+            format!("{what} took longer than the user's settings profile allows (error {code})")
         }
         Some(ACCESS_DENIED) => format!("the user may not read {what} (error 497)"),
         // TOO_MANY_ROWS, TOO_MANY_BYTES, TOO_MANY_ROWS_OR_BYTES
@@ -282,7 +308,7 @@ fn refused(code: Option<&str>, asked: Asked) -> Error {
 }
 
 /// A row's cells, as many as were asked for.
-fn cells<const N: usize>(row: &[Value]) -> Result<[&Value; N]> {
+pub(super) fn cells<const N: usize>(row: &[Value]) -> Result<[&Value; N]> {
     let cells: Vec<&Value> = row.iter().collect();
     cells
         .try_into()
@@ -293,7 +319,7 @@ fn cells<const N: usize>(row: &[Value]) -> Result<[&Value; N]> {
 /// a name. One that is no text is refused, and the read with it: written
 /// with U+FFFD it could be another object's name, which would then be read
 /// in its place.
-fn text(value: &Value) -> Result<String> {
+pub(super) fn text(value: &Value) -> Result<String> {
     match value {
         Value::Text(text) => Ok(text.to_string()),
         Value::Int(number) => Ok(number.to_string()),
@@ -536,7 +562,14 @@ mod tests {
 
     #[test]
     fn a_refusal_says_its_code_and_no_word_of_the_servers() {
-        for asked in [Asked::Schemas, Asked::Objects, Asked::Structure, Asked::Ddl] {
+        for asked in [
+            Asked::Schemas,
+            Asked::Objects,
+            Asked::Structure,
+            Asked::Ddl,
+            Asked::Rows,
+            Asked::Count,
+        ] {
             for code in [
                 None,
                 Some("60"),

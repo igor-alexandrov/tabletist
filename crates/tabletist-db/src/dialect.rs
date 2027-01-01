@@ -245,7 +245,7 @@ fn bytes_from_text(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The values of an In filter: split on commas, blanks dropped.
-fn in_values(value: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn in_values(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(',')
         .map(str::trim)

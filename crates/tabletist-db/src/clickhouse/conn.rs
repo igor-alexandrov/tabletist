@@ -1,14 +1,14 @@
 //! A connection's session with ClickHouse: opened only on one server that
 //! took the login and shows the session its own statements, and asked for
-//! that and for what the server holds ([`catalog`]). It reads no rows and
-//! runs nothing of a person's: each of those is refused here, below every
-//! caller.
+//! that, for what the server holds ([`catalog`]) and for a table's rows
+//! ([`rows`]). It runs no SQL of a person's or a program's: that is refused
+//! here, below every caller.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::check::{Server, TWO_SERVERS};
-use super::{Endpoint, Login, Session, catalog};
+use super::{Endpoint, Login, Session, catalog, rows};
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
@@ -25,7 +25,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// left mid-run included.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
-const NOT_YET: &str = "a ClickHouse connection shows what the server has, and reads no rows yet";
+const NOT_YET: &str = "Tabletist does not do this on a ClickHouse connection yet";
 
 pub(crate) struct Conn {
     session: Session,
@@ -178,12 +178,12 @@ impl Adapter for Conn {
         catalog::ddl(&self.session, object, server).await
     }
 
-    async fn fetch_rows(&self, _query: &RowQuery) -> Result<RowPage> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn fetch_rows(&self, query: &RowQuery) -> Result<RowPage> {
+        rows::page(&self.session, query).await
     }
 
-    async fn count_rows(&self, _query: &RowQuery, _most: Option<u64>) -> Result<u64> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
+        rows::count(&self.session, query, most).await
     }
 
     async fn export_statement(&self, _query: &RowQuery, _columns: &[String]) -> Result<String> {
@@ -440,7 +440,7 @@ mod tests {
             assert_eq!(before, (2, 2));
 
             refuses_programs(&connection).await;
-            refuses_rows(&connection).await;
+            refuses_sql_and_exports_of_rows(&connection).await;
             refuses_statements(&connection).await;
             refuses_changes(&connection).await;
             // Not this engine's at all: nothing to say, and nothing asked.
@@ -494,7 +494,7 @@ mod tests {
         );
     }
 
-    async fn refuses_rows(connection: &Connection) {
+    async fn refuses_sql_and_exports_of_rows(connection: &Connection) {
         let mut query = RowQuery::new(table(), 10);
         query.raw_where = Some("1 = 1".into());
         let stop = StopFlag::new();

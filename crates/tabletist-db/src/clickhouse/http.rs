@@ -123,6 +123,78 @@ impl Answer {
     }
 }
 
+/// The longest field of a form that a server takes unless it was told
+/// otherwise (`http_max_field_value_size`).
+const MAX_FIELD: usize = 128 * 1024;
+
+/// The most values of one statement, and the most bytes of them all: the
+/// body is made whole in memory. Ours, and well inside the server's own.
+pub(super) const MAX_PARAMS: usize = 2_000;
+const MAX_VALUES: usize = 4 * 1024 * 1024;
+
+pub(super) const TOO_LONG: &str = "the filters are longer than one statement takes: at most \
+                                   2,000 values, of 128 KiB each and 4 MiB together";
+
+/// A statement and its values as a `multipart/form-data` body.
+struct Form {
+    content_type: String,
+    body: Vec<u8>,
+}
+
+impl Form {
+    fn of(sql: &str, params: &[String]) -> Result<Self> {
+        // Before any of it is written again.
+        let all: usize = params.iter().map(String::len).sum();
+        if params.len() > MAX_PARAMS || all > MAX_VALUES || sql.len() > MAX_FIELD {
+            return Err(Error::query(TOO_LONG));
+        }
+        let mut fields = vec![("query".to_owned(), sql.to_owned())];
+        for (at, value) in params.iter().enumerate() {
+            fields.push((format!("param_p{}", at + 1), escaped(value)));
+        }
+        if fields.iter().any(|(_, value)| value.len() > MAX_FIELD) {
+            return Err(Error::query(TOO_LONG));
+        }
+        // What ends a field may stand in none of them.
+        let boundary = loop {
+            let boundary = super::query_id();
+            if !fields.iter().any(|(_, value)| value.contains(&boundary)) {
+                break boundary;
+            }
+        };
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            let head =
+                format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n");
+            body.extend_from_slice(head.as_bytes());
+            body.extend_from_slice(value.as_bytes());
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        Ok(Self {
+            content_type: format!("multipart/form-data; boundary={boundary}"),
+            body,
+        })
+    }
+}
+
+/// `value` as the server reads a parameter: a field of `TabSeparated`. It
+/// would take a tab or a line's end for the field's, and `\N` for NULL.
+fn escaped(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\0' => escaped.push_str("\\0"),
+            character => escaped.push(character),
+        }
+    }
+    escaped
+}
+
 impl Http {
     /// Opens the first connection. Under `prefer` it decides TLS for the
     /// session: a server that answers the handshake with anything but TLS
@@ -187,11 +259,32 @@ impl Http {
         sql: &str,
         settings: &[(&str, &str)],
     ) -> std::result::Result<Answer, Failure> {
+        self.post_with(sql, &[], settings).await
+    }
+
+    /// [`Self::post`] of a statement with the values its `{p1:String}`,
+    /// `{p2:String}` and on stand for. They go in the body with it, as a
+    /// form's fields: an address is what proxies and servers log.
+    pub async fn post_with(
+        &self,
+        sql: &str,
+        params: &[String],
+        settings: &[(&str, &str)],
+    ) -> std::result::Result<Answer, Failure> {
+        let form = match params {
+            [] => None,
+            _ => Some(Form::of(sql, params)?),
+        };
+        let (body, content_type) = match &form {
+            Some(form) => (form.body.as_slice(), Some(form.content_type.as_str())),
+            None => (sql.as_bytes(), None),
+        };
         let stream = match self.take() {
             Some(kept) => kept,
             None => self.open().await.map_err(Opening::into_error)?,
         };
-        let (status, headers, mut body) = self.exchange(stream, sql, settings).await?;
+        let (status, headers, mut body) =
+            self.exchange(stream, body, content_type, settings).await?;
         if status == 200 {
             return Ok(Answer { headers, body });
         }
@@ -217,13 +310,17 @@ impl Http {
     async fn exchange(
         &self,
         mut stream: Stream,
-        sql: &str,
+        sent_body: &[u8],
+        content_type: Option<&str>,
         settings: &[(&str, &str)],
     ) -> Result<(u16, HeaderMap, Body)> {
         let mut request = Request::post(self.uri(settings))
             .header("X-ClickHouse-User", &self.login.user)
             .header("X-ClickHouse-Key", &self.login.password)
-            .header("Content-Length", sql.len());
+            .header("Content-Length", sent_body.len());
+        if let Some(content_type) = content_type {
+            request = request.header("Content-Type", content_type);
+        }
         if !self.login.database.is_empty() {
             request = request.header("X-ClickHouse-Database", &self.login.database);
         }
@@ -247,12 +344,10 @@ impl Http {
         };
         let mut sent = 0;
         loop {
-            let (used, n) = call
-                .write(&sql.as_bytes()[sent..], &mut out)
-                .map_err(protocol)?;
+            let (used, n) = call.write(&sent_body[sent..], &mut out).map_err(protocol)?;
             sent += used;
             stream.write_all(&out[..n]).await.map_err(lost)?;
-            if sent == sql.len() && call.can_proceed() {
+            if sent == sent_body.len() && call.can_proceed() {
                 break;
             }
         }
@@ -1128,5 +1223,66 @@ mod tests {
             };
             assert_eq!((code.as_deref(), message.len()), (Some("62"), cap));
         }
+    }
+
+    #[test]
+    fn a_value_is_a_field_of_its_own_and_ends_no_other() {
+        let value = "a\tb\nc\r\0\\N \u{1} 'x' ю\r\n--tabletist";
+        let form = Form::of("SELECT {p1:String}", &[value.into(), String::new()]).unwrap();
+        let boundary = form.content_type.split_once("boundary=").unwrap().1;
+        let field = |name: &str, value: &str| {
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+        };
+        let expected = [
+            field("query", "SELECT {p1:String}"),
+            field(
+                "param_p1",
+                "a\\tb\\nc\\r\\0\\\\N \u{1} 'x' ю\\r\\n--tabletist",
+            ),
+            field("param_p2", ""),
+            format!("--{boundary}--\r\n"),
+        ]
+        .concat();
+        assert_eq!(String::from_utf8(form.body).unwrap(), expected);
+
+        // By what is sent: a line's end is two bytes there.
+        let long = |length| Form::of("SELECT 1", &["\n".repeat(length)]);
+        assert!(long(MAX_FIELD / 2).is_ok());
+        assert_eq!(long(MAX_FIELD / 2 + 1).err(), Some(Error::query(TOO_LONG)));
+        let many = |count, length| Form::of("SELECT 1", &vec!["x".repeat(length); count]);
+        assert!(many(MAX_PARAMS, 1).is_ok());
+        assert!(many(MAX_PARAMS + 1, 1).is_err());
+        assert!(many(MAX_VALUES / MAX_FIELD, MAX_FIELD).is_ok());
+        assert!(many(MAX_VALUES / MAX_FIELD + 1, MAX_FIELD).is_err());
+    }
+
+    /// What a proxy or a server may log is the address.
+    #[tokio::test]
+    async fn a_value_is_in_the_body_alone() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"--\r\n") {
+                let mut chunk = [0; 1024];
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(n, 0, "the request was cut");
+                request.extend_from_slice(&chunk[..n]);
+            }
+            socket.write_all(OK).await.unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        let http = connect(port).await;
+        http.post_with("SELECT {p1:String}", &["PRIVATE".into()], &[("limit", "0")])
+            .await
+            .unwrap();
+        let request = asked.await.unwrap();
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /?limit=0 HTTP/1.1"), "{head}");
+        assert!(!head.contains("PRIVATE") && !head.contains("SELECT"));
+        assert!(body.contains("PRIVATE"));
     }
 }

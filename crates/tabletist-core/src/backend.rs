@@ -5648,7 +5648,7 @@ mod tests {
             panic!("expected its databases");
         };
         assert!(schemas.iter().any(|schema| schema == "system"));
-        // What it is, and none of what it holds.
+        // What it is and what it holds, and nothing by SQL of a person's.
         let object = tabletist_db::ObjectRef::new("system", "one");
         backend.send(Command::Describe {
             session,
@@ -5659,10 +5659,22 @@ mod tests {
             backend.wait(WAIT),
             Some(Event::Structure { result: Ok(structure), .. }) if structure.columns.len() == 1
         ));
+        let mut query = tabletist_db::RowQuery::new(object, 1);
         backend.send(Command::FetchRows {
             session,
             request: RequestId(6),
-            query: tabletist_db::RowQuery::new(object, 1),
+            query: query.clone(),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Rows { result: Ok(page), .. })
+                if page.rows == [[tabletist_db::Value::Int(0)]] && !page.has_more
+        ));
+        query.raw_where = Some("dummy = 0".into());
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(7),
+            query,
         });
         assert!(matches!(
             backend.wait(WAIT),

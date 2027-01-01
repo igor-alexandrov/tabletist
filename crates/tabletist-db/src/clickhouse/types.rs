@@ -95,7 +95,7 @@ pub(super) fn is_type(type_name: &str) -> bool {
 
 /// The type's name up to its parameters: `DateTime64(3, 'UTC')` is
 /// `DateTime64`.
-fn family(type_name: &str) -> &str {
+pub(super) fn family(type_name: &str) -> &str {
     let bare = bare(type_name);
     bare.split_once('(').map_or(bare, |(family, _)| family)
 }
