@@ -565,7 +565,7 @@ fn in_force(
     agentable: &Agentable,
     target: Option<&Target>,
 ) -> Option<Operation> {
-    let dialect = agentable.spec.driver.sql_dialect()?;
+    let dialect = agentable.spec.driver.program_dialect()?;
     if publication.dialect != dialect_key(dialect) || target != Some(&publication.target) {
         return None;
     }
@@ -756,5 +756,18 @@ mod tests {
         let mut dialect = publication(&shop);
         dialect.dialect = "postgres".into();
         assert!(in_force(&dialect, &on, Some(&target(&shop))).is_none());
+    }
+
+    /// Approved as ClickHouse's, on a ClickHouse connection, whose SQL the
+    /// person runs in the window: in force for nobody.
+    #[test]
+    fn nothing_is_in_force_on_clickhouse() {
+        let shop = saved("/tmp/bookshop.db");
+        let mut approved = publication(&shop);
+        let mut on = agentable(&shop);
+        assert!(in_force(&approved, &on, Some(&target(&shop))).is_some());
+        approved.dialect = dialect_key(tabletist_db::Dialect::ClickHouse).into();
+        on.spec.driver = tabletist_db::Driver::ClickHouse;
+        assert!(in_force(&approved, &on, Some(&target(&shop))).is_none());
     }
 }

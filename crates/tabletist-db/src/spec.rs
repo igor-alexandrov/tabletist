@@ -101,6 +101,21 @@ impl Driver {
     pub fn sql_dialect(self) -> Option<crate::Dialect> {
         self.dialect().filter(|dialect| dialect.executable())
     }
+
+    /// The dialect of the SQL that someone other than the person in the
+    /// window may have a part in: a program, through any of the ways it has
+    /// to a connection, the assistant, and a query published to either. A
+    /// question of its own, and not [`Self::sql_dialect`]: SQL a person runs
+    /// on ClickHouse is theirs alone, and what starts to run there gives
+    /// nobody else anything.
+    pub fn program_dialect(self) -> Option<crate::Dialect> {
+        match self {
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::Files => {
+                self.dialect()
+            }
+            Self::Redis | Self::ClickHouse => None,
+        }
+    }
 }
 
 /// What a Redis connection has beside its host, port and user: the
@@ -850,6 +865,25 @@ mod tests {
             };
             assert_eq!(driver.sql_dialect(), runs, "{driver:?}");
         }
+    }
+
+    /// By name, so that SQL which starts to run on an engine is not a
+    /// program's by that alone.
+    #[test]
+    fn programs_have_the_sql_of_five_drivers() {
+        let given = EVERY.map(Driver::program_dialect);
+        assert_eq!(
+            given,
+            [
+                Some(crate::Dialect::Postgres),
+                Some(crate::Dialect::MySql),
+                Some(crate::Dialect::Sqlite),
+                Some(crate::Dialect::BigQuery),
+                None,
+                Some(crate::Dialect::DuckDb),
+                None,
+            ]
+        );
     }
 
     #[test]

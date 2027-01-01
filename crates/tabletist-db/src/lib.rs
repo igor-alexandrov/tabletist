@@ -341,6 +341,15 @@ impl Connection {
             .ok_or(Error::Unsupported("this connection has no SQL"))
     }
 
+    /// The dialect of a session whose SQL programs and the assistant may
+    /// have a part in ([`Driver::program_dialect`]), or the refusal of one
+    /// whose is the person's alone.
+    fn program_dialect(&self) -> Result<Dialect> {
+        self.driver().program_dialect().ok_or(Error::Unsupported(
+            "programs get nothing of this connection",
+        ))
+    }
+
     /// Runs `statements` in order in one transaction, keeping at most
     /// `limit` rows per statement. In [`ScriptMode::ReadOnly`] the
     /// transaction is read-only and always rolled back. In
@@ -470,6 +479,7 @@ impl Connection {
                 "the statement was checked for another kind of database",
             ));
         }
+        self.program_dialect()?;
         // No rule of a policy that could not be read is among the
         // sources, so no engine's check would stop the read.
         if sources.policy_unread {
@@ -498,6 +508,7 @@ impl Connection {
     /// leaves the hidden out. The catalog is read only where something is
     /// hidden or masked.
     pub async fn agent_hidden(&self, sources: &agent::Sources) -> Result<agent::Hidden> {
+        let dialect = self.program_dialect()?;
         let catalog = match sources.guards_anything() {
             true => {
                 let masked = sources.masked();
@@ -513,7 +524,7 @@ impl Connection {
             }
             false => agent::Catalog::default(),
         };
-        Ok(agent::Hidden::of(self.sql_dialect()?, &catalog, sources))
+        Ok(agent::Hidden::of(dialect, &catalog, sources))
     }
 
     /// The server's name and version for the footer: `PostgreSQL 17.2`,

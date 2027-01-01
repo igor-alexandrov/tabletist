@@ -190,7 +190,7 @@ impl Sessions {
             .agentable
             .spec
             .driver
-            .sql_dialect()
+            .program_dialect()
             .ok_or(RunFailure::NoSql)?;
         // Checked here again: what the app sends is not trusted.
         let read = agent::check_read(dialect, &run.sql, &run.params)
@@ -435,6 +435,23 @@ mod tests {
         let sessions = Sessions::default();
         let ran = sessions.run(8, hidden, &Keyring::memory()).await;
         assert_eq!(ran.unwrap_err(), RunFailure::Unguarded);
+    }
+
+    /// Before its text is read or a session is opened, whatever it reads.
+    #[tokio::test]
+    async fn a_library_query_is_not_run_on_clickhouse() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut events = shop(dir.path());
+        events.spec.driver = tabletist_db::Driver::ClickHouse;
+        let sessions = Sessions::default();
+        let ran = sessions
+            .run(
+                11,
+                run(events, "SELECT 1 AS one", Vec::new()),
+                &Keyring::memory(),
+            )
+            .await;
+        assert_eq!(ran.unwrap_err(), RunFailure::NoSql);
     }
 
     #[tokio::test]

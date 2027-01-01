@@ -140,7 +140,7 @@ impl App {
         // None where there is no editor to open one in.
         let Some(workspace) = self
             .workspace(tab)
-            .filter(|workspace| !workspace.structure_only())
+            .filter(|workspace| workspace.driver.program_dialect().is_some())
         else {
             return Vec::new();
         };
@@ -509,7 +509,7 @@ impl App {
     }
 
     fn dialect_of(&self, tab: ConnTabId) -> Option<tabletist_db::Dialect> {
-        self.workspace(tab)?.driver.sql_dialect()
+        self.workspace(tab)?.driver.program_dialect()
     }
 
     /// Sends `change` of the library, refused at once where the library
@@ -585,7 +585,7 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
-        let Some(dialect) = workspace.driver.sql_dialect() else {
+        let Some(dialect) = workspace.driver.program_dialect() else {
             return;
         };
         let Some(sql) = workspace.sql_tab(editor) else {

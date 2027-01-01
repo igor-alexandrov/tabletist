@@ -538,7 +538,7 @@ pub(super) fn unrun(
 async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent), Error> {
     let dialect = connection
         .driver()
-        .sql_dialect()
+        .program_dialect()
         .ok_or(Error::Unsupported("this connection has no SQL"))?;
     // A Files connection that hides a table by name or masks a column tells
     // programs the rest of its schema, and a provider nothing: its entries
