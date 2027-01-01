@@ -10,7 +10,7 @@ import Cta from '../components/site/Cta.astro';
 import { GITHUB, REPO, RELEASE, MEASURED } from '../data/site';
 const engines = [
 	['postgresql', 'PostgreSQL', 'read, edit'], ['mysql', 'MySQL', 'read, edit'], ['mariadb', 'MariaDB', 'read, edit'], ['sqlite', 'SQLite', 'read, edit'],
-	['duckdb', 'DuckDB', 'read, edit'], ['bigquery', 'BigQuery', 'read-only'], ['redis', 'Redis', 'read-only'],
+	['duckdb', 'DuckDB', 'read, edit'], ['bigquery', 'BigQuery', 'read-only'], ['redis', 'Redis', 'read-only'], ['clickhouse', 'ClickHouse', 'read-only'],
 ] as const;
 const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Tabletist', applicationCategory: 'DeveloperApplication', operatingSystem: 'macOS, Windows, Linux', softwareVersion: RELEASE, license: 'https://opensource.org/license/mit', url: 'https://tabletist.com/', downloadUrl: 'https://tabletist.com/download/', codeRepository: REPO, offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }, author: { '@type': 'Person', name: 'Igor Aleksandrov', url: 'https://igor.works' } };
 ---
@@ -35,7 +35,7 @@ const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication
 
 	<section id="quick-far-away-careful-up-close" class="engines" aria-label="Databases and performance"><div class="wrap">
 		<ul>
-			{engines.map(([i, n, t]) => <li><a href={`/databases/${i}/`}><Icon name={i} size={22} /><b>{n}</b><span>{t}</span></a></li>)}
+			{engines.map(([i, n, t]) => <li class:list={{ 'next-only': i === 'clickhouse' }}><a href={`/databases/${i}/`}><Icon name={i} size={22} /><b>{n}</b><span>{t}</span></a></li>)}
 			<li><a href="/files/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" /></svg><b>Files</b><span>CSV to Parquet</span></a></li>
 		</ul>
 		<dl>

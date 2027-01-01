@@ -42,7 +42,7 @@ const net: [string, string, string][] = [
 	<section class="section"><div class="wrap split top">
 		<div><h2>What an agent may reach</h2><p>Programmatic access is off until you turn it on, then off again for each connection until you open it.</p><p><a class="more" href="/ai-agents/">Agent access</a></p></div>
 		<ul class="ticks" style="font-size:1rem">
-			<li>Statements run in a read-only transaction that is rolled back. On BigQuery, only those Tabletist can tell are reads.</li>
+			<li>Statements run in a read-only transaction that is rolled back. On BigQuery, only those Tabletist can tell are reads. ClickHouse connections are closed to agents.</li>
 			<li>Hidden tables are not listed, and a query or view that reads one is refused.</li>
 			<li>Masked columns answer <code>•••</code>.</li>
 			<li>On Redis, only the keys under the prefixes you confirm. <a href="/speed-and-security/#what-redis-still-shows">What Redis still shows</a></li>
