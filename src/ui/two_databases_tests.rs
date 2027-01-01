@@ -27,6 +27,7 @@ fn bookshop_saved() -> SavedConnection {
         password: PasswordMode::Ask,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     }

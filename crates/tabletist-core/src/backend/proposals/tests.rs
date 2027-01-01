@@ -55,6 +55,7 @@ pub(crate) fn served(path: &Path) -> Agentable {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::sqlite(path),
         agents: AgentSettings {
             access: AgentAccess::Read,
@@ -418,6 +419,36 @@ async fn status_is_told_only_while_the_connection_is_served_as_it_was() {
     );
 }
 
+/// The connection moved to 1Password with a proposal waiting: it is no
+/// program's any more, and approving it writes nothing. Given to the
+/// gateway with its grant all the same, no proposal opens it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_to_1password_revokes_what_waits_and_takes_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let before = phones(&path);
+    let served = served(&path);
+    let moved = Agentable {
+        password: PasswordMode::OnePassword,
+        ..served.clone()
+    };
+    for policy in [Vec::new(), vec![moved.clone()]] {
+        let gateway = gateway(&served);
+        let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+        let digest = digest_of(&gateway, &id);
+        gateway.set_policy(policy, HostKeys::default());
+        assert_eq!(
+            gateway.proposal(&id).unwrap_err().code,
+            code::UNKNOWN_PROPOSAL
+        );
+        assert!(gateway.approve_proposal(&id, &digest).is_err());
+        assert_eq!(finished(&gateway, &id).await, Status::Revoked);
+    }
+    let gateway = gateway(&moved);
+    assert!(propose(&gateway, &phones_off()).await.is_err());
+    assert_eq!(phones(&path), before);
+}
+
 /// The grant withdrawn, or the guards changed with the table still
 /// visible: the connection is the same one, the proposal is revoked, and a
 /// program that may read the connection is told so.
@@ -704,6 +735,7 @@ async fn an_environment_that_takes_no_proposals_is_refused_in_the_backend() {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::sqlite(&path),
         agents: AgentSettings {
             access: AgentAccess::Read,

@@ -16,6 +16,8 @@ use tabletist_db::{
 };
 
 use crate::export::{self, Columns, Copied, Format, Options, Target, Writer};
+use crate::onepassword_cli::Cli;
+use crate::password_from::PasswordFrom;
 
 /// One export, from the sheet that asked for it to its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,10 +32,10 @@ pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 pub struct Opener {
     pub spec: ConnectSpec,
     pub secrets: Secrets,
-    /// The command that prints the password, where the tab's connection
-    /// gets it so: run again as the export's session opens, as for every
-    /// connect, since the tab never holds what it printed.
-    pub password_command: Option<Vec<String>>,
+    /// Where the tab's connection gets its password: a command is run, and
+    /// 1Password asked, again as the export's session opens, as for every
+    /// connect, since the tab never holds what they gave.
+    pub password_from: PasswordFrom,
     pub host_keys: HostKeys,
     /// What a Files connection attaches, as the tab opened it: their
     /// secrets are read from the keyring as the export's session opens.
@@ -45,6 +47,7 @@ pub struct Opener {
 async fn open(
     open: &Opener,
     keyring: &crate::secrets::Keyring,
+    onepassword: &Cli,
 ) -> tabletist_db::Result<Connection> {
     // Refused before its password's command runs or its server is asked
     // anything: there is no statement to read its rows by.
@@ -53,7 +56,7 @@ async fn open(
     }
     if open.attach.is_empty() {
         let mut secrets = open.secrets.clone();
-        crate::password_command::fill(&mut secrets, open.password_command.as_deref()).await?;
+        open.password_from.fill(&mut secrets, onepassword).await?;
         return Connection::connect_with(
             &open.spec,
             &secrets,
@@ -62,7 +65,7 @@ async fn open(
         )
         .await;
     }
-    let attaching = super::attach::attaching(open.attach.clone(), keyring).await?;
+    let attaching = super::attach::attaching(open.attach.clone(), keyring, onepassword).await?;
     Connection::connect_files(
         &open.spec,
         &attaching,
@@ -275,21 +278,24 @@ fn folder_of(path: &Path) -> &Path {
 
 /// Runs `job` to its end, telling `report` each state as it goes, and
 /// returns the last. Every path out of it leaves no temporary file. The
-/// secrets of what a Files connection attaches come from `keyring`.
+/// secrets of what a Files connection attaches come from `keyring`, and
+/// what is in 1Password from `onepassword`.
 pub async fn run(
     job: ExportJob,
     stopper: Stopper,
     keyring: &crate::secrets::Keyring,
+    onepassword: &Cli,
     report: impl Fn(ExportState),
 ) -> ExportState {
     let started = Instant::now();
     let reading = match &job.rows {
         ExportRows::Loaded { .. } if !creates(&job) => None,
-        // A Cancel while it opens, which a password command can make take
-        // up to its 30 seconds, lets the open go at once, the command
-        // with it, and is what ended it, whatever the open would say.
+        // A Cancel while it opens, which a password command or 1Password
+        // can make take up to its 30 seconds, lets the open go at once,
+        // the program with it, and is what ended it, whatever the open
+        // would say.
         _ => match tokio::select! {
-            opened = open(&job.open, keyring) => opened,
+            opened = open(&job.open, keyring, onepassword) => opened,
             () = stopper.asking() => return ended(&report, ExportState::Cancelled, None).await,
         } {
             Ok(connection) => Some(connection),
@@ -849,7 +855,7 @@ mod tests {
             open: Opener {
                 spec: ConnectSpec::sqlite(&path),
                 secrets: Secrets::default(),
-                password_command: None,
+                password_from: PasswordFrom::Given,
                 host_keys: HostKeys::default(),
                 attach: Vec::new(),
             },
@@ -870,9 +876,14 @@ mod tests {
 
     /// Runs `job`, keeping each state it told.
     async fn ran(job: ExportJob) -> (ExportState, Vec<ExportState>) {
+        ran_with(job, &Cli::installed()).await
+    }
+
+    /// [`ran`], with 1Password's command line at `cli`.
+    async fn ran_with(job: ExportJob, cli: &Cli) -> (ExportState, Vec<ExportState>) {
         let told = StdMutex::new(Vec::new());
         let keyring = crate::secrets::Keyring::memory();
-        let last = run(job, Stopper::default(), &keyring, |state| {
+        let last = run(job, Stopper::default(), &keyring, cli, |state| {
             told.lock().unwrap().push(state)
         })
         .await;
@@ -898,12 +909,13 @@ mod tests {
     async fn an_export_runs_the_password_command_as_it_opens() {
         let (dir, mut job) = bookshop(0);
         let runs = dir.path().join("runs");
-        let sh = |script: String| Some(vec!["sh".to_owned(), "-c".to_owned(), script]);
-        job.open.password_command = sh(format!("echo run >> '{}'; echo t0ken", runs.display()));
+        let sh =
+            |script: String| PasswordFrom::Command(vec!["sh".to_owned(), "-c".to_owned(), script]);
+        job.open.password_from = sh(format!("echo run >> '{}'; echo t0ken", runs.display()));
         let (last, _) = ran(job.clone()).await;
         assert!(matches!(last, ExportState::Done { .. }), "{last:?}");
         assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
-        job.open.password_command = sh("echo 'ERROR: log in' >&2; exit 1".into());
+        job.open.password_from = sh("echo 'ERROR: log in' >&2; exit 1".into());
         job.destination = Destination::File {
             path: dir.path().join("again.csv"),
             replace: false,
@@ -933,7 +945,8 @@ mod tests {
             tls: tabletist_db::TlsMode::Disable,
             ..ConnectSpec::default()
         };
-        job.open.password_command = Some(vec!["touch".into(), command_ran.display().to_string()]);
+        job.open.password_from =
+            PasswordFrom::Command(vec!["touch".into(), command_ran.display().to_string()]);
         let (last, _) = ran(job).await;
         assert!(
             matches!(&last, ExportState::Failed(ExportFailure::Other(why)) if why.contains("no SQL")),
@@ -943,17 +956,78 @@ mod tests {
         assert!(listener.accept().is_err(), "the server was asked");
     }
 
+    /// The export of a connection whose password 1Password does not give
+    /// opens nothing and leaves no file, though this one needs no password.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_opens_nothing_where_1password_gives_no_password() {
+        let place = crate::connections::onepassword::fixture();
+        for (from, said) in [
+            (
+                PasswordFrom::OnePassword(place),
+                "the 1Password command line (op) was not found",
+            ),
+            (
+                PasswordFrom::Nowhere,
+                "the password's place in 1Password is missing",
+            ),
+        ] {
+            let (dir, mut job) = bookshop(0);
+            job.open.password_from = from;
+            let (last, _) = ran(job).await;
+            assert_eq!(last, ExportState::Failed(ExportFailure::Other(said.into())));
+            assert_eq!(left(dir.path()), Vec::<String>::new());
+        }
+    }
+
+    /// The export's own session asks 1Password as it opens, once for each
+    /// export.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_asks_1password_as_it_opens() {
+        let fake = crate::onepassword_cli::fake::Fake::new("echo run >> runs; printf s3cret");
+        for runs in ["run\n", "run\nrun\n"] {
+            let (_dir, mut job) = bookshop(0);
+            job.open.password_from =
+                PasswordFrom::OnePassword(crate::connections::onepassword::fixture());
+            let (last, _) = ran_with(job, &fake.cli()).await;
+            assert!(matches!(last, ExportState::Done { .. }), "{last:?}");
+            assert_eq!(fake.text("runs"), runs);
+        }
+    }
+
+    /// A Cancel while 1Password waits for the person ends the export at
+    /// once, and its program with it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancel_while_1password_is_asked_ends_its_program() {
+        let fake = crate::onepassword_cli::fake::Fake::new("echo $$ > pid; exec sleep 60");
+        let (_dir, mut job) = bookshop(0);
+        job.open.password_from =
+            PasswordFrom::OnePassword(crate::connections::onepassword::fixture());
+        let stopper = Stopper::default();
+        let (stopping, cli) = (stopper.clone(), fake.cli());
+        let running = tokio::spawn(async move {
+            let keyring = crate::secrets::Keyring::memory();
+            run(job, stopper, &keyring, &cli, |_| {}).await
+        });
+        let pid = fake.pid().await;
+        stopping.stop().await;
+        assert_eq!(running.await.unwrap(), ExportState::Cancelled);
+        crate::onepassword_cli::fake::gone(pid).await;
+    }
+
     /// A Cancel while the export opened ends it as cancelled, though the
     /// open then failed: here a password command that fails after it.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_cancel_while_it_opens_ends_it_as_cancelled() {
         let (_dir, mut job) = bookshop(0);
-        job.open.password_command = Some(vec!["sh".into(), "-c".into(), "exit 1".into()]);
+        job.open.password_from =
+            PasswordFrom::Command(vec!["sh".into(), "-c".into(), "exit 1".into()]);
         let stopper = Stopper::default();
         stopper.stop().await;
         let keyring = crate::secrets::Keyring::memory();
-        let last = run(job, stopper, &keyring, |_| {}).await;
+        let last = run(job, stopper, &keyring, &Cli::installed(), |_| {}).await;
         assert_eq!(last, ExportState::Cancelled);
     }
 
@@ -963,7 +1037,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_cancel_while_the_password_command_runs_ends_it_at_once() {
         let (_dir, mut job) = bookshop(0);
-        job.open.password_command = Some(vec!["sleep".into(), "20".into()]);
+        job.open.password_from = PasswordFrom::Command(vec!["sleep".into(), "20".into()]);
         let stopper = Stopper::default();
         let stopping = stopper.clone();
         tokio::spawn(async move {
@@ -972,7 +1046,7 @@ mod tests {
         });
         let keyring = crate::secrets::Keyring::memory();
         let started = Instant::now();
-        let last = run(job, stopper, &keyring, |_| {}).await;
+        let last = run(job, stopper, &keyring, &Cli::installed(), |_| {}).await;
         assert_eq!(last, ExportState::Cancelled);
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -993,7 +1067,7 @@ mod tests {
         job.open = Opener {
             spec: ConnectSpec::files(tabletist_db::files::Source::Folder(exports)),
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             attach: vec![super::super::attach::AttachTo {
                 name: "shop".into(),
@@ -1004,6 +1078,7 @@ mod tests {
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
                     password_command: Vec::new(),
+                    onepassword: None,
                 }),
             }],
         };
@@ -1227,7 +1302,8 @@ mod tests {
         let stopper = Stopper::default();
         let stopping = stopper.clone();
         let told = StdMutex::new(Vec::new());
-        let last = run(job, stopper, &crate::secrets::Keyring::memory(), |state| {
+        let keyring = crate::secrets::Keyring::memory();
+        let last = run(job, stopper, &keyring, &Cli::installed(), |state| {
             if matches!(state, ExportState::Started { .. }) {
                 stopping.stop.stop();
             }

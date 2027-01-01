@@ -19,11 +19,11 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, environment_choice};
 use super::{
-    Column, Skin, StatusAt, TLS_MODES, ca_field, command_box_hover, command_box_label,
-    command_note, connection_line, field_with_button, file_field, forget_saved_password, hint,
-    input, intercept_warning, keeps, named, note, paint_check, paint_status, row, set_keeps,
-    show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint, ssh_secret_name,
-    ssh_user_hint, subtitle, title, url_field,
+    Column, Skin, StatusAt, TLS_MODES, ca_field, command_note, command_use, connection_line,
+    field_with_button, file_field, forget_saved_password, hint, input, intercept_warning, keeps,
+    named, note, paint_check, paint_status, row, set_keeps, show_url, ssh_host_field,
+    ssh_host_note, ssh_key_hint, ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title,
+    url_field,
 };
 
 /// The stripe in the environment's colour along the macOS dialog's top.
@@ -107,6 +107,15 @@ pub(super) fn header(
     );
     if let Some(url) = clicked {
         show_url(ui.ctx(), form, url);
+    }
+    // Beside them, for a new connection: another way to fill it in.
+    if form.editing.is_none() {
+        tabs_ui.add_space(12.0);
+        let text = skin.say(super::FROM_ONEPASSWORD);
+        let from = super::side_button(&text, &text, skin)
+            .keyed("from-1password")
+            .show(&mut tabs_ui, skin.field_height(), look, palette);
+        super::from_onepassword(form, &from, actions);
     }
     let tabs_left = tabs_ui.min_rect().left();
     let mut close_ui = ui.new_child(
@@ -450,23 +459,76 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
     });
     ui.add_space(10.0);
-    row(ui, 12.0, &columns, |ui, column| {
+    // Where the password comes from stands beside the user, on a line the
+    // form has anyway: a line of its own would push what is under it (the
+    // warning of an unprotected password) out of a window that held it.
+    let heading = skin.say(super::SOURCE_HEADING);
+    let sources = super::sources(skin);
+    let labels = sources.iter().map(|(_, label)| label.as_str());
+    let source = super::choice::track_width(ui, labels, skin);
+    let user_columns = [Column::Fr(1.0), Column::Px(source)];
+    row(ui, 12.0, &user_columns, |ui, column| {
         if column == 0 {
             let nobody = skin.say(super::user_hint(form.driver));
             labelled(ui, &skin.say(msgid("User")), small, skin, |ui| {
                 let hint = hint(ui, &nobody, role, skin);
                 ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             });
+        } else {
+            widgets::label(ui, small, &heading, skin.palette.secondary, skin.look);
+            ui.add_space(5.0);
+            // As tall as the field beside it, with the track's edge.
+            let track = Group::Track(height - 6.0);
+            super::source_choice(ui, form, &heading, track, skin, actions);
         }
     });
     ui.add_space(10.0);
     if form.runs_command() {
         command_field(ui, form, skin);
+    } else if form.uses_onepassword() {
+        onepassword_fields(ui, form, skin, actions);
     } else {
         password_row(ui, form, &columns, skin, actions);
     }
+}
+
+/// macOS: the account and the reference of a password in 1Password, in
+/// place of the Password row, and the check that 1Password gives it.
+fn onepassword_fields(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let role = skin.value_role();
+    let small = TextRole::Secondary;
+    let height = skin.field_height();
+    labelled(
+        ui,
+        &skin.say(msgid("1Password account")),
+        small,
+        skin,
+        |ui| {
+            let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
+            ui.add(input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint))
+        },
+    );
+    ui.add_space(10.0);
+    labelled(
+        ui,
+        &skin.say(msgid("Secret reference")),
+        small,
+        skin,
+        |ui| {
+            let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
+            ui.add(input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint))
+        },
+    );
+    ui.add_space(4.0);
+    let text = super::ONEPASSWORD_NOTE.say(skin.locale);
+    note(ui, &text, skin.palette.dim, skin);
     ui.add_space(8.0);
-    command_box(ui, form, skin);
+    ui.horizontal(|ui| super::access_row(ui, form, skin, actions));
 }
 
 /// macOS: the field of the command that prints the password, in place of
@@ -483,21 +545,10 @@ fn command_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     );
     ui.add_space(4.0);
     note(ui, &skin.say(command_note()), skin.palette.dim, skin);
+    note(ui, &skin.say(command_use()), skin.palette.dim, skin);
 }
 
-/// macOS: the box that gets the password from a command.
-fn command_box(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
-    let Skin { look, palette, .. } = *skin;
-    let mut runs = form.runs_command();
-    let text = skin.say(command_box_label());
-    let hover = skin.say(command_box_hover());
-    let response = widgets::checkbox(ui, &mut runs, &text, look, palette).on_hover_text(hover);
-    if response.changed() {
-        form.set_runs_command(runs);
-    }
-}
-
-/// macOS: the Password field and the Keychain box beside it.
+/// macOS: the Password field.
 fn password_row(
     ui: &mut Ui,
     form: &mut ConnectionForm,
@@ -530,8 +581,6 @@ fn password_row(
                     )
                 },
             ));
-        } else {
-            keyring_box(ui, &mut form.password_mode, skin.keyring(), true, skin);
         }
     });
     if let Some(field) = field {

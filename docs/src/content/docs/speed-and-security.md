@@ -85,10 +85,18 @@ to a CSV file in about 1.8 seconds, the connection included.
 
 Passwords are never written to Tabletist's files or its log. They are
 kept in the system keyring (the Keychain on macOS, Credential Manager on
-Windows, the Secret Service on Linux), or asked for each time you
-connect. A password you type when asked is saved only once the server
+Windows, the Secret Service on Linux), asked for each time you connect,
+or read for each new connection from a command or from 1Password. A password you type when asked is saved only once the server
 accepted it, and agents never get it.
 [Read about passwords](/connections/#passwords).
+
+With [1Password](/connections/#a-password-from-1password), Tabletist saves
+where the password is, not the password. It starts 1Password's own command
+line from a fixed place, without a shell, and only for a connection you
+open in its window: not as it starts, and never for an agent or the
+command line. An answer about a whole item can hold secrets in plain text;
+Tabletist discards what it does not need before anything reaches the
+window. [What it reads, and what it keeps](/connections/#what-tabletist-reads-from-1password).
 
 ### Read-only, kept by the database
 

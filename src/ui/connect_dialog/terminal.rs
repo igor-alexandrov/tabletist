@@ -14,15 +14,20 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, driver_height, environment_choice};
 use super::{
-    Skin, StatusAt, TLS_MODES, ca_field, command_box_label, command_note, connection_line,
-    field_with_button, file_field, forget_saved_password, hint, input, intercept_warning, keeps,
-    named, note, paint_status, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint,
-    ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
+    Skin, StatusAt, TLS_MODES, ca_field, command_note, connection_line, field_with_button,
+    file_field, forget_saved_password, hint, input, intercept_warning, keeps, named, note,
+    paint_status, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint,
+    ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
 };
 
 /// The terminal look: one tinted line with the title, the connection, and
 /// the key that shows the URL field.
-pub(super) fn terminal_header(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+pub(super) fn terminal_header(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
     let Skin { look, palette, .. } = *skin;
     let rect = terminal_dialog::head(ui, skin.inner_radius(), skin.env.bar_bg(), palette);
     let y = terminal_dialog::head_line(rect);
@@ -46,7 +51,21 @@ pub(super) fn terminal_header(ui: &mut Ui, form: &mut ConnectionForm, skin: &Ski
         pos2(rect.right() - 14.0 - width, rect.top()),
         vec2(width, 40.0),
     );
-    // The title, then the connection, which ends before the hint.
+    // A new connection's other way in, left of it, with its own key.
+    let mut hints_left = place.left();
+    if form.editing.is_none() {
+        let label = skin.say(super::FROM_ONEPASSWORD);
+        let key = crate::ui::keys::written(ui.ctx(), look, Command::FormFromOnePassword);
+        let hint = [(&key, label.as_str(), true)];
+        let width = widgets::key_hints_width(ui, &hint, 0.0, look, palette);
+        hints_left -= width + 16.0;
+        let place = Rect::from_min_size(pos2(hints_left, rect.top()), vec2(width, 40.0));
+        widgets::key_hints(ui, (place.left(), y), &hint, 0.0, look, palette);
+        let name = gettext(skin.locale, "From 1Password…");
+        let button = ButtonSpec::new(&name).hidden_at(ui, place);
+        super::from_onepassword(form, &button, actions);
+    }
+    // The title, then the connection, which ends before the hints.
     let mut x = rect.left() + 14.0;
     x += widgets::paint_label(
         ui,
@@ -59,7 +78,7 @@ pub(super) fn terminal_header(ui: &mut Ui, form: &mut ConnectionForm, skin: &Ski
             palette.text,
         ),
     ) + 12.0;
-    let room = place.left() - 12.0 - x;
+    let room = hints_left - 12.0 - x;
     connection_line(
         ui,
         (x, y),
@@ -582,7 +601,13 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
         ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             .labelled_by(label);
     });
-    if form.runs_command() {
+    let heading = skin.say(super::SOURCE_HEADING);
+    terminal_row_of(ui, &heading, Group::Words.height(), skin, |ui, _| {
+        super::source_choice(ui, form, &heading, Group::Words, skin, actions);
+    });
+    if form.uses_onepassword() {
+        terminal_onepassword(ui, form, skin, actions);
+    } else if form.runs_command() {
         terminal_row(
             ui,
             &skin.say(msgid("Password command")),
@@ -599,17 +624,59 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
     } else {
         terminal_password(ui, form, skin, actions);
     }
+}
+
+/// The terminal look's rows of a password in 1Password: its account, its
+/// reference, where to find them, and the check that 1Password gives it.
+fn terminal_onepassword(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let role = TextRole::OBody;
+    let height = skin.field_height();
+    terminal_row(
+        ui,
+        &skin.say(msgid("1Password account")),
+        skin,
+        |ui, label| {
+            let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
+            ui.add(input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint))
+                .labelled_by(label);
+        },
+    );
+    terminal_row(
+        ui,
+        &skin.say(msgid("Secret reference")),
+        skin,
+        |ui, label| {
+            let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
+            ui.add(input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint))
+                .labelled_by(label);
+        },
+    );
+    // The note keeps the case of what is typed in a shell, and takes the
+    // lines it needs.
+    let text = super::ONEPASSWORD_NOTE.say(skin.locale);
+    let lines = Text::one(
+        skin.look,
+        widgets::secondary(skin.look),
+        &text,
+        skin.palette.dim,
+    )
+    .wrap(ui.available_width() - 164.0)
+    .layout(ui.ctx())
+    .height();
+    terminal_row_of(ui, "", lines, skin, |ui, _| {
+        note(ui, &text, skin.palette.dim, skin);
+    });
     terminal_row(ui, "", skin, |ui, _| {
-        let mut runs = form.runs_command();
-        let text = skin.say(command_box_label());
-        let name = command_box_label().say(skin.locale);
-        if terminal_check(ui, &mut runs, &text, &name, skin.palette.success, skin).changed() {
-            form.set_runs_command(runs);
-        }
+        super::access_row(ui, form, skin, actions);
     });
 }
 
-/// The terminal look's Password row: the field, and the keyring check.
+/// The terminal look's Password row: the field.
 fn terminal_password(
     ui: &mut Ui,
     form: &mut ConnectionForm,
@@ -625,18 +692,14 @@ fn terminal_password(
         String::new()
     };
     terminal_row(ui, &skin.say(msgid("Password")), skin, |ui, label| {
-        let field = ui.available_width() - terminal_keyring_width(ui, skin) - 10.0;
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let field = cell(ui, field, skin, |ui| {
-            let hint = hint(ui, &saved, role, skin);
-            ui.add(
+        let hint = hint(ui, &saved, role, skin);
+        let field = ui
+            .add(
                 input(ui, &mut form.password, role, height, skin)
                     .password(true)
                     .hint_text(hint),
             )
-        })
-        .labelled_by(label);
-        terminal_keyring(ui, &mut form.password_mode, skin.keyring(), skin);
+            .labelled_by(label);
         forget_saved_password(ui, &field, forgettable, skin, actions);
     });
 }

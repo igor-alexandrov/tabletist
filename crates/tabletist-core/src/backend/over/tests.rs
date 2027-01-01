@@ -12,6 +12,7 @@ pub(in crate::backend) fn shop(id: &str) -> SavedConnection {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: tabletist_db::ConnectSpec::sqlite("/tmp/none.db"),
         agents: Agents {
             access: AgentAccess::Read,

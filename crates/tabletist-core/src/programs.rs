@@ -26,7 +26,7 @@ use crate::approvals::{
 };
 use crate::backend::{Agentable, NotesById, Offering, Operation, RedisServed};
 use crate::connections::target::{Target, keys_target};
-use crate::connections::{AgentAccess, ConnectionId, SavedConnection};
+use crate::connections::{AgentAccess, ConnectionId, SavedConnection, uses_onepassword};
 use crate::descriptions::Descriptions;
 use crate::managed::{Floor, Managed};
 use crate::queries::desk::dialect_key;
@@ -224,8 +224,12 @@ impl<'a> Inputs<'a> {
     /// where a change made outside the app is held. A change of its masked
     /// columns held against a shown entry that does not read leaves it Off
     /// meanwhile: what that entry masked cannot be said, so it cannot be
-    /// kept masked.
+    /// kept masked. One that takes a password from 1Password, itself or
+    /// through what it attaches, is Off whatever was approved.
     pub fn access(&self, saved: &SavedConnection) -> AgentAccess {
+        if uses_onepassword(saved, self.files.connections) {
+            return AgentAccess::Off;
+        }
         let masked = self.held_on(saved, |raise| matches!(raise, Raised::Masked { .. }));
         if masked && self.shown.masked_of(&saved.id).unread {
             return AgentAccess::Off;
@@ -470,9 +474,12 @@ impl<'a> Inputs<'a> {
     /// of what the file asks, the administrator lets through and the
     /// verified record grants, on the target it was confirmed for.
     fn redis_served(&self) -> Vec<RedisServed> {
-        let saved = self.files.connections;
+        let all = self.files.connections;
         let mut served = Vec::new();
-        for (saved, name) in saved.iter().zip(crate::backend::agent_names(saved)) {
+        for (saved, name) in all.iter().zip(crate::backend::agent_names(all)) {
+            if uses_onepassword(saved, all) {
+                continue;
+            }
             let Some(KeysAsked { target, now, .. }) = self.keys_asked(saved) else {
                 continue;
             };
@@ -638,6 +645,7 @@ mod tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(path),
             agents: crate::connections::Agents {
                 access: AgentAccess::Published,
@@ -742,6 +750,112 @@ mod tests {
         ];
         let operation = in_force(&approved, &reaching, Some(&target(&shop))).unwrap();
         assert_eq!(operation.attached, ["warehouse"]);
+    }
+
+    /// The ids of what programs may read, and of what they may run
+    /// published queries on, where the person approved everything `all`
+    /// asks, exactly as it is.
+    fn given(all: &[SavedConnection]) -> (Vec<String>, Vec<String>) {
+        approved(all, |inputs| {
+            let programs = inputs.programs();
+            let readable = programs.readable.iter();
+            let offered = programs.offered.iter();
+            (
+                readable.map(|each| each.id.0.clone()).collect(),
+                offered.map(|each| each.agentable.id.0.clone()).collect(),
+            )
+        })
+    }
+
+    /// What `read` finds where the person approved everything `all` asks,
+    /// exactly as it is.
+    fn approved<T>(all: &[SavedConnection], read: impl FnOnce(&Inputs) -> T) -> T {
+        use crate::approvals::Granted;
+
+        let files = Files {
+            enabled: true,
+            keep_values: false,
+            connections: all,
+            managed: &Managed::None,
+            home: None,
+            descriptions: None,
+        };
+        let mut edits = vec![Edit::Server(true)];
+        for saved in all {
+            let now = files.now(saved);
+            edits.push(Edit::Grant {
+                connection: saved.id.0.clone(),
+                granted: Box::new(Granted {
+                    level: Level::Read,
+                    target: now.target.unwrap(),
+                    guards: Guards::of(&now.sources).unwrap(),
+                    limits: now.limits,
+                }),
+            });
+        }
+        let record = Record::empty().apply(&edits, 1).unwrap();
+        let standing = files.standing(Some(&record));
+        assert!(standing.held.is_empty(), "{:?}", standing.held);
+        let approvals = Approvals {
+            record: Some(&record),
+            authority: Authority::Anchored,
+        };
+        read(&Inputs::new(files, approvals, &standing))
+    }
+
+    /// An approval, even of the very target, gives programs neither a
+    /// connection with its password in 1Password nor a Files connection
+    /// that attaches it.
+    #[test]
+    fn an_approval_gives_programs_nothing_that_uses_1password() {
+        use tabletist_db::Driver;
+        use tabletist_db::files::{Attach, Source};
+
+        let mut shop = saved("/tmp/unused.db");
+        shop.agents.access = AgentAccess::Read;
+        shop.agents.tables = Tables::All;
+        shop.password = PasswordMode::Keyring;
+        shop.spec = ConnectSpec {
+            driver: Driver::Postgres,
+            host: "db.example.invalid".into(),
+            ..ConnectSpec::default()
+        };
+        let mut lake = shop.clone();
+        lake.id = ConnectionId("lake".into());
+        lake.name = "Lake".into();
+        lake.password = PasswordMode::None;
+        lake.spec = ConnectSpec {
+            driver: Driver::Files,
+            files: Some(Source::Folder("/data/shop".into())),
+            attach: vec![Attach {
+                connection: "shop".into(),
+                name: "shop".into(),
+            }],
+            ..ConnectSpec::default()
+        };
+        let mut plain = shop.clone();
+        plain.id = ConnectionId("plain".into());
+        plain.name = "Plain".into();
+        let mut all = [shop, lake, plain];
+        let names = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() };
+        let every = names(&["shop", "lake", "plain"]);
+        assert_eq!(given(&all), (every.clone(), every));
+        all[0].password = PasswordMode::OnePassword;
+        all[0].onepassword = Some(crate::connections::onepassword::fixture());
+        assert_eq!(given(&all), (names(&["plain"]), names(&["plain"])));
+        // Nor is there anything to publish on, propose to or show as open.
+        approved(&all, |inputs| {
+            for (saved, uses) in all.iter().zip([true, true, false]) {
+                let id = &saved.id;
+                assert_eq!(inputs.effective(id).is_none(), uses, "{id:?}");
+                let access = match uses {
+                    true => AgentAccess::Off,
+                    false => AgentAccess::Read,
+                };
+                assert_eq!(inputs.access(saved), access, "{id:?}");
+                assert!(inputs.proposable(saved).allowed.is_err(), "{id:?}");
+            }
+        });
     }
 
     #[test]

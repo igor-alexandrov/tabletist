@@ -28,9 +28,10 @@ use crate::env::{EnvColors, Environment, Platform, env_colors};
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext};
 use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{
-    Action, ConnectionForm, FilesFound, FilesKind, LoadedTables, SourceNames, SshAuthKind,
-    SshHints, TestState,
+    AccessState, Action, ConnectionForm, FilesFound, FilesKind, LoadedTables, SourceNames,
+    SshAuthKind, SshHints, TestState,
 };
+use crate::onepassword_picker::Browse;
 use crate::style::Icon;
 use crate::theme::{self, Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -470,6 +471,8 @@ pub fn show(
     let measuring = placement.top.is_none();
     // A frame that is not shown cannot keep the keyboard, so Name is given
     // it again on each one, and a last time on the first frame shown.
+    // Under the picker it is not: that keeps the keyboard in its search.
+    form.focus_name &= form.picker.is_none();
     let focus_name = form.focus_name;
     form.focus_name &= measuring;
     // So with Group's field, when the form opens at it (New group… in a
@@ -505,7 +508,9 @@ pub fn show(
     // button would read the chord that saves and connects as a press of
     // itself. An open list keeps them, as it keeps Escape. A press of its
     // own each: a held chord saves once.
-    if !egui::Popup::is_any_open(ctx) {
+    // The picker over the form has the keys, from the frame it opens on.
+    let browsing = form.picker.is_some();
+    if !egui::Popup::is_any_open(ctx) && !browsing {
         // A Test that is running is not started again by its key.
         let testing = matches!(form.test, TestState::Running(_));
         ctx.input_mut(|input| {
@@ -562,7 +567,7 @@ pub fn show(
         ui.set_max_height(screen.height());
         style_controls(ui, &skin);
         if look.terminal {
-            terminal_header(ui, form, &skin);
+            terminal_header(ui, form, &skin, &mut actions);
         } else {
             header(ui, form, &skin, &mut actions);
         }
@@ -581,6 +586,21 @@ pub fn show(
                 } else {
                     body(ui, form, &skin, focus_name, &mut actions);
                 }
+                // Tab can reach fields below the fixed footer. Bring the
+                // new focus into view once, leaving wheel scrolling alone.
+                if let Some(id) = ui.memory(|memory| memory.focused())
+                    && let Some(control) = ui.ctx().read_response(id)
+                    && control.gained_focus()
+                    && control.layer_id == ui.layer_id()
+                    && ui.min_rect().contains(control.rect.center())
+                    && !ui.clip_rect().contains_rect(control.rect)
+                {
+                    ui.scroll_to_rect_animation(
+                        control.rect,
+                        None,
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
             });
         form.focus_group |= keep_group;
         messages.show(ui, &skin, &mut actions);
@@ -594,6 +614,9 @@ pub fn show(
         let hidden = (fields.content_size.y - fields.inner_rect.height()).max(0.0);
         (!ui.is_sizing_pass()).then_some(hidden)
     });
+    // Another dialog was over it, whose close put the keyboard in Name: it
+    // is given again once this one may have it.
+    form.focus_name |= focus_name && !modal.is_top_modal;
     // A form taller than the room kept for it (a tunnel's fields) is
     // centred on its own height; the edge stays put from then on.
     if measuring {
@@ -605,7 +628,7 @@ pub fn show(
         // Shown from the next frame on.
         ctx.request_repaint();
     }
-    if modal.is_top_modal && !modal.any_popup_open {
+    if modal.is_top_modal && !modal.any_popup_open && !browsing {
         let typing = ctx.text_edit_focused();
         // The override whose row has the keyboard, which `R` resets (the
         // terminal look's key).
@@ -651,6 +674,13 @@ pub fn show(
                     match command {
                         Some(Command::FormPasteUrl) if !files => {
                             toggled = true;
+                            false
+                        }
+                        // Held, it opens the picker once.
+                        Some(Command::FormFromOnePassword) if form.editing.is_none() => {
+                            if !*repeat {
+                                actions.push(Action::BrowseOnePassword(Browse::OpenDatabases));
+                            }
                             false
                         }
                         Some(Command::FormAddFiles) if listed => {
@@ -723,11 +753,25 @@ pub fn show(
             ctx.memory_mut(|memory| memory.request_focus(id));
         }
     }
+    if form.test_is_stale() || form.access_is_stale() {
+        actions.insert(0, Action::ConnectionEdited);
+    }
     resets_once(&mut actions);
-    // A save goes last: what the same frame changed in the form (a key's
-    // Reset, a choice) is saved with it, not dropped with the dialog.
-    actions.sort_by_key(|action| matches!(action, Action::SaveConnection { .. }));
+    in_order(&mut actions);
     actions
+}
+
+/// The password's source goes first: the keys are read before the choices
+/// are drawn, and a Test, Test access or a save of the same frame is of the
+/// source chosen in it. A save goes last: what the same frame changed in
+/// the form (a key's Reset, a choice) is saved with it, not dropped with
+/// the dialog.
+fn in_order(actions: &mut [Action]) {
+    actions.sort_by_key(|action| match action {
+        Action::SetPasswordSource(_) => 0,
+        Action::SaveConnection { .. } => 2,
+        _ => 1,
+    });
 }
 
 /// What the dialog does on a frame it is not open: the next one opened
@@ -1043,14 +1087,158 @@ fn forget_saved_password(
     }
 }
 
-/// The box that gets the password from a command, in place of the
-/// Password field.
-fn command_box_label() -> Msgid {
-    msgid("Password from a command")
+/// The heading of the four places a PostgreSQL or MySQL connection's
+/// password comes from.
+const SOURCE_HEADING: Msgid = msgid("Password from");
+
+/// Those places in their order, as the look says them.
+fn sources(skin: &Skin) -> [(PasswordMode, String); 4] {
+    [
+        (PasswordMode::Keyring, skin.keyring()),
+        (PasswordMode::Ask, msgid("Ask each time")),
+        (PasswordMode::Command, msgid("Command")),
+        (PasswordMode::OnePassword, Msgid::as_is("1Password")),
+    ]
+    .map(|(source, label)| (source, skin.say(label)))
 }
 
-/// What the box is for, where it says so on hover.
-fn command_box_hover() -> Msgid {
+/// Those places, one of which is chosen. The fields under them are its
+/// own.
+fn source_choice(
+    ui: &mut Ui,
+    form: &ConnectionForm,
+    heading: &str,
+    group: choice::Group,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let sources = sources(skin);
+    let options = sources
+        .each_ref()
+        .map(|(source, label)| (*source, choice::Choice::plain(label)));
+    let options = match form.driver {
+        Driver::Postgres | Driver::MySql => &options[..],
+        Driver::ClickHouse | Driver::Redis | Driver::Files | Driver::Sqlite | Driver::BigQuery => {
+            &options[..3]
+        }
+    };
+    let chosen = form.password_source();
+    let clicked = choice::choose(
+        ui,
+        "password-source",
+        Some(heading),
+        options,
+        chosen,
+        group,
+        skin,
+    );
+    if let Some(source) = clicked.filter(|source| *source != chosen) {
+        actions.push(Action::SetPasswordSource(source));
+    }
+}
+
+/// What the account's field says while it is empty.
+const ACCOUNT_HINT: Msgid = msgid("Account UUID, 26 letters and digits");
+
+/// The form of a secret reference, the same in every language.
+const REFERENCE_HINT: Msgid = Msgid::as_is("op://vault/item/field");
+
+/// Where to find both, and what becomes of the password.
+const ONEPASSWORD_NOTE: Msgid = msgid(
+    "The account_uuid is in op account list --format=json. The password is read at each connect \
+     and never saved.",
+);
+
+/// What starts a new connection from a Database item of 1Password's.
+const FROM_ONEPASSWORD: Msgid = msgid("From 1Password…");
+
+/// Its button, drawn: asks for the picker, and takes the keyboard back
+/// once that closed.
+fn from_onepassword(form: &mut ConnectionForm, button: &Response, actions: &mut Vec<Action>) {
+    if button.clicked() {
+        actions.push(Action::BrowseOnePassword(Browse::OpenDatabases));
+    }
+    if form.focus_from {
+        if button.has_focus() {
+            form.focus_from = false;
+        } else {
+            button.request_focus();
+        }
+    }
+}
+
+/// Browse…, which picks the place in 1Password. Then Test access, or
+/// Cancel while 1Password is waited for, and beside it what came of it.
+/// Why it failed is said above the footer, as a Test's failure is.
+fn access_row(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    let Skin { look, palette, .. } = *skin;
+    let browse = skin.say(msgid("Browse…"));
+    let opener = side_button(&browse, &msgid("Browse 1Password").say(skin.locale), skin)
+        .keyed("password-browse")
+        .show(ui, skin.field_height(), look, palette);
+    if opener.clicked() {
+        actions.push(Action::BrowseOnePassword(Browse::Open));
+    }
+    // Asked until it has it: on the frame the picker closed, the form was
+    // still under it.
+    if form.focus_browse {
+        if opener.has_focus() {
+            form.focus_browse = false;
+        } else {
+            opener.request_focus();
+        }
+    }
+    let running = matches!(form.access, AccessState::Running(_));
+    let (text, name, action) = if running {
+        (
+            msgid("Cancel"),
+            msgid("Cancel the 1Password check"),
+            Action::CancelPasswordAccess,
+        )
+    } else {
+        (
+            msgid("Test access"),
+            msgid("Test access"),
+            Action::TestPasswordAccess,
+        )
+    };
+    let (text, name) = (skin.say(text), name.say(skin.locale));
+    // One button under one key, so that the keyboard stays on it.
+    let clicked = side_button(&text, &name, skin)
+        .keyed("password-access")
+        .show(ui, skin.field_height(), look, palette)
+        .clicked();
+    // Held down, the key that pressed it must not press what it became.
+    let held = ui.input(|input| {
+        input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Key { repeat: true, .. }))
+    });
+    if clicked && !held {
+        actions.push(action);
+    }
+    let (said, color) = match form.access {
+        AccessState::Running(_) => (msgid("Asking 1Password…"), palette.dim),
+        AccessState::Passed => (msgid("1Password gave the password"), palette.success),
+        AccessState::Idle | AccessState::Failed(_) => return,
+    };
+    ui.add_space(2.0);
+    let mark = if look.terminal { 10.0 } else { 12.0 };
+    let (place, _) = ui.allocate_exact_size(vec2(mark, mark), Sense::hover());
+    if running {
+        ui.put(place, egui::Spinner::new().size(mark).color(color));
+    } else {
+        paint_check(ui.painter(), place, color);
+    }
+    let laid = Text::one(look, widgets::secondary(look), &skin.say(said), color).layout(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(laid.size(), Sense::hover());
+    laid.paint(ui.painter(), rect.min);
+    widgets::announce_polite(ui, rect, laid.galley.text());
+}
+
+/// What a command is for, under its field.
+fn command_use() -> Msgid {
     msgid("For a token that expires, such as gcloud sql generate-login-token.")
 }
 
@@ -1432,6 +1620,9 @@ impl Messages {
         let mut texts: Vec<(std::borrow::Cow<'_, str>, Color32)> = Vec::new();
         if let Some(message) = &form.message {
             texts.push((message.into(), palette.danger));
+        }
+        if let AccessState::Failed(why) = &form.access {
+            texts.push((why.into(), palette.danger));
         }
         let mut untrusted = false;
         let mut refused = None;

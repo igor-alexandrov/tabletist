@@ -17,6 +17,7 @@ mod desktops;
 mod freshness;
 mod lifecycle;
 mod login;
+mod onepassword;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod processes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

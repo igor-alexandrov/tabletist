@@ -171,6 +171,9 @@ pub fn target_words(
         crate::connections::PasswordMode::Command => {
             Some(gettext(locale, "password from a command"))
         }
+        crate::connections::PasswordMode::OnePassword => {
+            Some(gettext(locale, "password from 1Password"))
+        }
     };
     parts.extend(password.map(std::borrow::Cow::into_owned));
     for attached in &target.attach {
@@ -272,6 +275,9 @@ fn ssh_words(
         }
         crate::connections::PasswordMode::Command => {
             Some(gettext(locale, "SSH secret from a command"))
+        }
+        crate::connections::PasswordMode::OnePassword => {
+            Some(gettext(locale, "SSH secret from 1Password"))
         }
     };
     parts.extend(secret.map(std::borrow::Cow::into_owned));

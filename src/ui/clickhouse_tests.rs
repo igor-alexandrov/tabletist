@@ -79,6 +79,7 @@ fn connecting_to_clickhouse_gets_its_password_first() {
         let sent = harness.app.backend.sent[before..].last();
         let asked = harness.app.dialog.is_some();
         match password {
+            PasswordMode::OnePassword => unreachable!("ClickHouse has no 1Password source"),
             PasswordMode::Keyring => {
                 assert!(matches!(sent, Some(Command::LoadSecret { .. })) && !asked);
             }
@@ -532,7 +533,7 @@ fn a_command_saved_for_one_server_is_not_run_for_another() {
             harness.app.apply(Action::TestConnection);
             assert!(matches!(
                 harness.app.backend.sent.last(),
-                Some(Command::Test { password_command: Some(words), .. })
+                Some(Command::Test { password_from: crate::password_from::PasswordFrom::Command(words), .. })
                     if words == &saved.password_command
             ));
         }

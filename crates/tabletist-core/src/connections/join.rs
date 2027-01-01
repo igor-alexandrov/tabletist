@@ -161,6 +161,7 @@ mod tests {
             password: PasswordMode::Keyring,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Agents::default(),
         }

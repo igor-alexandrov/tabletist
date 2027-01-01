@@ -896,6 +896,10 @@ fn failure_title(
             Icon::SquareTerminal,
             say(msgid("The password command failed")),
         ),
+        Error::OnePassword(_) => (
+            Icon::Lock,
+            say(msgid("The password was not read from 1Password")),
+        ),
         _ => (Icon::CircleAlert, say(msgid("Could not connect"))),
     }
 }
@@ -4735,7 +4739,9 @@ pub(super) fn tls_status(mode: TlsMode, encrypted: Option<bool>) -> (Msgid, bool
 /// The strip over a tab whose connection was lost: what happened, the way
 /// back (Reconnect) and the way out (Close, or Disconnect while it
 /// reconnects). What was on screen stays under it. While a reconnect is
-/// on its way the strip says so.
+/// on its way the strip says so. A session closed while idle opens again
+/// without a strip, unless 1Password may be asked for it: then it says that,
+/// and Cancel leaves the tab idle, with what it shows.
 fn banner(
     ui: &mut egui::Ui,
     paint: super::Paint,
@@ -4754,10 +4760,18 @@ fn banner(
         // Closed on purpose: nothing went wrong, and the next use connects,
         // with no strip of its own.
         SessionStatus::Connected | SessionStatus::Idle => return Vec::new(),
-        SessionStatus::Connecting { .. } if workspace.woken => return Vec::new(),
+        SessionStatus::Connecting { .. }
+            if workspace.woken && !workspace.reopens_with_onepassword() =>
+        {
+            return Vec::new();
+        }
         SessionStatus::Connecting { .. } => (
             say(msgid("Reconnecting to {name}…")).replace("{name}", &name),
-            String::new(),
+            if workspace.needs_onepassword() {
+                say(msgid("1Password may ask you to allow it."))
+            } else {
+                String::new()
+            },
             String::new(),
             true,
         ),
@@ -4778,13 +4792,15 @@ fn banner(
             } else {
                 crate::format::describe_error(locale, error)
             };
-            (
-                say(msgid("Connection to {connection} lost."))
+            // One that could not open again was not lost.
+            let lead = match error {
+                tabletist_db::Error::OnePassword(_) => {
+                    say(msgid("The password was not read from 1Password"))
+                }
+                _ => say(msgid("Connection to {connection} lost."))
                     .replace("{connection}", &format!("{name}{env}")),
-                sentence,
-                error.to_string(),
-                false,
-            )
+            };
+            (lead, sentence, error.to_string(), false)
         }
         SessionStatus::Cancelled => (
             say(msgid("Connection cancelled.")),
@@ -4794,8 +4810,9 @@ fn banner(
         ),
     };
     let tone = states::Tone::Warning;
+    let reopening = workspace.reopens_with_onepassword();
     let mut reconnect = false;
-    let mut disconnect = false;
+    let mut leaves = false;
     let shown = Frame::new()
         .fill(tone.fill(&look, &palette))
         .inner_margin(Margin::symmetric(12, 8))
@@ -4805,7 +4822,10 @@ fn banner(
                 let height = if look.terminal { 24.0 } else { 28.0 };
                 // Reconnecting, there is a session to end; lost or
                 // cancelled, the way out closes the tab, as the bar's does.
-                let (out, name) = if reconnecting {
+                // Opening again after it was idle, it can stay idle.
+                let (out, name) = if reopening {
+                    (msgid("Cancel"), "Cancel reconnecting")
+                } else if reconnecting {
                     (msgid("Disconnect"), "Disconnect")
                 } else {
                     (msgid("Close"), "Close")
@@ -4852,7 +4872,7 @@ fn banner(
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    disconnect = leave.show(ui, height, &look, &palette).clicked();
+                    leaves = leave.show(ui, height, &look, &palette).clicked();
                     if let Some(again) = again {
                         reconnect = again.show(ui, height, &look, &palette).clicked();
                     }
@@ -4870,8 +4890,11 @@ fn banner(
     if reconnect {
         actions.push(Action::Reconnect(tab));
     }
-    if disconnect {
-        actions.push(Action::Disconnect(tab));
+    if leaves {
+        actions.push(match reopening {
+            true => Action::CancelReopening(tab),
+            false => Action::Disconnect(tab),
+        });
     }
     actions
 }

@@ -18,6 +18,7 @@ use tabletist_db::{Browsing, ConnectSpec, Driver, RedisSpec, RedisTls, SshAuth, 
 
 use tabletist_runtime::keys::{KeysAccess, KeysAllowed, KeysLimits};
 
+use super::onepassword::{Account, OnePassword, Reference};
 use super::{
     AgentAccess, Agents, ConnectionId, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS, PasswordMode,
     SavedConnection,
@@ -45,15 +46,20 @@ use crate::util::toml_string;
 /// whole, and never reads the connection without its limits.
 /// 16 ClickHouse connections, whose driver an older Tabletist does not
 /// know.
+/// 17 reserved for PostgreSQL channel binding.
+/// 18 a password kept in 1Password (`password = "1password"`,
+/// `password_account`, `password_reference`).
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 16;
+pub(super) const VERSION: u32 = 18;
 
-/// The version that has Redis keys for programs and no ClickHouse
-/// connection.
-const KEYS_VERSION: u32 = 15;
+/// The version that has a password kept in 1Password.
+const ONEPASSWORD_VERSION: u32 = 18;
+
+const REDIS_PROGRAMS_VERSION: u32 = 15;
+const CLICKHOUSE_VERSION: u32 = 16;
 
 /// The version that has proposals and no Redis keys for programs.
 const PROPOSALS_VERSION: u32 = 14;
@@ -138,6 +144,10 @@ struct Entry {
     #[serde(default)]
     ssh_secret: PasswordMode,
     password_command: Option<Vec<String>>,
+    /// The 1Password account's UUID and the secret reference in it, as
+    /// written: [`Entry::onepassword`] checks them.
+    password_account: Option<String>,
+    password_reference: Option<String>,
     driver: Driver,
     #[serde(default)]
     host: String,
@@ -520,6 +530,13 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     let mut named = false;
     let mut connections = Vec::with_capacity(file.connections.len());
     for entry in file.connections {
+        if file.version < ONEPASSWORD_VERSION && entry.names_onepassword() {
+            return Err(whole(format!(
+                "it says version {}, which has no 1Password; a file with a password kept there \
+                 is version {ONEPASSWORD_VERSION}",
+                file.version
+            )));
+        }
         let connection = entry.connection(&mut named).map_err(&whole)?;
         if !seen.insert(connection.id.clone()) {
             return Err(whole(format!(
@@ -532,25 +549,25 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     }
     // A version before one of these never wrote it: a file that says such a
     // version and holds it is not what it says.
-    if file.version < VERSION
+    if file.version < CLICKHOUSE_VERSION
         && let Some(connection) = connections
             .iter()
             .find(|connection| is_clickhouse(connection.spec.driver))
     {
         return Err(whole(format!(
             "it says version {}, which has no ClickHouse connections; a file with one ({:?}) \
-             is version {VERSION}",
+             is version {CLICKHOUSE_VERSION}",
             file.version, connection.name
         )));
     }
-    if file.version < KEYS_VERSION
+    if file.version < REDIS_PROGRAMS_VERSION
         && connections
             .iter()
             .any(|connection| connection.agents.keys.is_some())
     {
         return Err(whole(format!(
             "it says version {}, which has no [connections.redis.programs]; a file that lets \
-             programs read a Redis connection's keys is version {KEYS_VERSION}",
+             programs read a Redis connection's keys is version {REDIS_PROGRAMS_VERSION}",
             file.version
         )));
     }
@@ -581,12 +598,23 @@ impl Entry {
             ));
         }
         let password_command = self.password_command(&self.name)?;
-        if self.ssh_secret == PasswordMode::Command {
-            return Err(format!(
-                "connection {:?}: `ssh_secret` cannot be \"command\"; a command prints the \
-                 database password only",
-                self.name
-            ));
+        let onepassword = self.onepassword(&self.name)?;
+        match self.ssh_secret {
+            PasswordMode::Command => {
+                return Err(format!(
+                    "connection {:?}: `ssh_secret` cannot be \"command\"; a command prints the \
+                     database password only",
+                    self.name
+                ));
+            }
+            PasswordMode::OnePassword => {
+                return Err(format!(
+                    "connection {:?}: `ssh_secret` cannot be \"1password\"; only the database \
+                     password comes from there",
+                    self.name
+                ));
+            }
+            PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => {}
         }
         let id = match self.id {
             Some(id) if !id.trim().is_empty() => ConnectionId(id),
@@ -812,6 +840,7 @@ impl Entry {
             password: self.password,
             ssh_secret: self.ssh_secret,
             password_command,
+            onepassword,
             spec: ConnectSpec {
                 driver: self.driver,
                 host: self.host,
@@ -861,16 +890,110 @@ impl Entry {
                 ))
             }
             (PasswordMode::Command, Some(words)) => Ok(words.clone()),
-            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, Some(_)) => {
-                Err(format!(
-                    "connection {connection:?}: a `password_command` is run only with \
-                     `password = \"command\"`"
-                ))
-            }
-            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, None) => {
-                Ok(Vec::new())
+            (
+                PasswordMode::None
+                | PasswordMode::Keyring
+                | PasswordMode::Ask
+                | PasswordMode::OnePassword,
+                Some(_),
+            ) => Err(format!(
+                "connection {connection:?}: a `password_command` is run only with \
+                 `password = \"command\"`"
+            )),
+            (
+                PasswordMode::None
+                | PasswordMode::Keyring
+                | PasswordMode::Ask
+                | PasswordMode::OnePassword,
+                None,
+            ) => Ok(Vec::new()),
+        }
+    }
+
+    /// Whether the entry says anything of 1Password, right or wrong.
+    fn names_onepassword(&self) -> bool {
+        [self.password, self.ssh_secret].contains(&PasswordMode::OnePassword)
+            || self.password_account.is_some()
+            || self.password_reference.is_some()
+    }
+
+    /// Where in 1Password the password is, as `password`,
+    /// `password_account` and `password_reference` say together. What was
+    /// written is not repeated in a problem: it may be a password.
+    fn onepassword(&self, connection: &str) -> Result<Option<OnePassword>, String> {
+        match self.password {
+            PasswordMode::OnePassword => {}
+            PasswordMode::None
+            | PasswordMode::Keyring
+            | PasswordMode::Ask
+            | PasswordMode::Command => {
+                return match (&self.password_account, &self.password_reference) {
+                    (None, None) => Ok(None),
+                    (Some(_), _) | (_, Some(_)) => Err(format!(
+                        "connection {connection:?}: `password_account` and `password_reference` \
+                         go with `password = \"1password\"`"
+                    )),
+                };
             }
         }
+        if !takes_onepassword(self.driver) {
+            return Err(only_a_server(connection));
+        }
+        let (Some(account), Some(reference)) = (&self.password_account, &self.password_reference)
+        else {
+            return Err(format!(
+                "connection {connection:?}: `password = \"1password\"` needs a \
+                 `password_account` and a `password_reference`"
+            ));
+        };
+        let account = Account::try_from(account.clone())
+            .map_err(|why| format!("connection {connection:?}: `password_account`: {why}"))?;
+        let reference = Reference::try_from(reference.clone())
+            .map_err(|why| format!("connection {connection:?}: `password_reference`: {why}"))?;
+        Ok(Some(OnePassword { account, reference }))
+    }
+}
+
+/// Whether a connection of `driver` may have its password in 1Password.
+fn takes_onepassword(driver: Driver) -> bool {
+    match driver {
+        Driver::Postgres | Driver::MySql => true,
+        Driver::ClickHouse | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => {
+            false
+        }
+    }
+}
+
+fn only_a_server(connection: &str) -> String {
+    format!(
+        "connection {connection:?}: only a PostgreSQL or MySQL connection gets its password \
+         from 1Password"
+    )
+}
+
+/// Where in 1Password `connection`'s password is, for the writer: `None`
+/// where it is not there. What the reader would refuse is not written: the
+/// whole file would be kept aside at the next start.
+fn written_onepassword(connection: &SavedConnection) -> std::io::Result<Option<&OnePassword>> {
+    let refused = |what: String| Err(std::io::Error::other(what));
+    let name = &connection.name;
+    if connection.ssh_secret == PasswordMode::OnePassword {
+        return refused(format!(
+            "connection {name:?}: an SSH secret is not taken from 1Password"
+        ));
+    }
+    match (connection.password, &connection.onepassword) {
+        (PasswordMode::OnePassword, _) if !takes_onepassword(connection.spec.driver) => {
+            refused(only_a_server(name))
+        }
+        (PasswordMode::OnePassword, None) => refused(format!(
+            "connection {name:?}: its place in 1Password is missing"
+        )),
+        (PasswordMode::OnePassword, Some(source)) => Ok(Some(source)),
+        (
+            PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask | PasswordMode::Command,
+            _,
+        ) => Ok(None),
     }
 }
 
@@ -1109,6 +1232,7 @@ fn password(mode: PasswordMode) -> &'static str {
         PasswordMode::Keyring => "keyring",
         PasswordMode::Ask => "ask",
         PasswordMode::Command => "command",
+        PasswordMode::OnePassword => "1password",
     }
 }
 
@@ -1199,9 +1323,13 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let clickhouse = connections
         .iter()
         .any(|saved| is_clickhouse(saved.spec.driver));
+    let onepassword = connections
+        .iter()
+        .any(|saved| saved.password == PasswordMode::OnePassword);
     let version = [
-        (clickhouse, VERSION),
-        (keys, KEYS_VERSION),
+        (onepassword, ONEPASSWORD_VERSION),
+        (clickhouse, CLICKHOUSE_VERSION),
+        (keys, REDIS_PROGRAMS_VERSION),
         (proposals, PROPOSALS_VERSION),
         (published, PUBLISHED_VERSION),
         (redis, REDIS_VERSION),
@@ -1250,6 +1378,10 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         if let Some(command) = connection.command() {
             let words: Vec<String> = command.iter().map(|word| toml_string(word)).collect();
             lines.bare("password_command", format!("[{}]", words.join(", ")));
+        }
+        if let Some(source) = written_onepassword(connection)? {
+            lines.text("password_account", source.account.as_str());
+            lines.text("password_reference", source.reference.as_str());
         }
         if spec.ssh.is_some() || connection.ssh_secret != PasswordMode::None {
             lines.text("ssh_secret", password(connection.ssh_secret));
@@ -1494,6 +1626,7 @@ mod tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         }
@@ -1887,8 +2020,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 17\n"),
-            "it is version 17 of the file, written by a newer Tabletist; this one reads version 16"
+            said("version = 19\n"),
+            "it is version 19 of the file, written by a newer Tabletist; this one reads version 18"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -3128,6 +3261,136 @@ as         = "development"
         );
     }
 
+    /// The Bookshop, its production password in 1Password.
+    fn in_onepassword() -> Vec<SavedConnection> {
+        let mut connections = bookshop();
+        connections[0].password = PasswordMode::OnePassword;
+        connections[0].onepassword = Some(crate::connections::onepassword::fixture());
+        connections
+    }
+
+    #[test]
+    fn a_password_in_1password_is_written_in_version_eighteen() {
+        let mut connections = in_onepassword();
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 18\n"), "{text}");
+        assert!(
+            text.contains(
+                "password           = \"1password\"\n\
+                 password_account   = \"BOOKSHOPBOOKSHOPBOOKSHOP22\"\n\
+                 password_reference = \"op://Bookshop/Database/password\"\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read_ok(&text), connections);
+        assert_eq!(write(&read_ok(&text)).unwrap(), text);
+        // Kept in the keyring again: neither is written, and the file is
+        // as old as the rest lets it be, byte for byte.
+        connections[0].password = PasswordMode::Keyring;
+        assert_eq!(write(&connections).unwrap(), write(&bookshop()).unwrap());
+    }
+
+    #[test]
+    fn an_older_version_with_1password_is_refused() {
+        let text = write(&in_onepassword()).unwrap();
+        for older in [17, 11, 3] {
+            let smuggled = text.replacen("version = 18", &format!("version = {older}"), 1);
+            let said = read(&smuggled).unwrap_err().to_string();
+            assert!(said.contains("has no 1Password"), "{older}: {said}");
+        }
+        // One of its keys alone is no older file's either.
+        for line in [
+            "password_account = \"x\"",
+            "password_reference = \"x\"",
+            "ssh_secret = \"1password\"",
+        ] {
+            let text = format!(
+                "version = 17\n[[connections]]\nname = \"Shop\"\ndriver = \"postgres\"\n{line}\n"
+            );
+            let said = read(&text).unwrap_err().to_string();
+            assert!(said.contains("has no 1Password"), "{line}: {said}");
+        }
+    }
+
+    /// The mode, the account and the reference go together, on a server,
+    /// for the database's password alone; a problem repeats no value.
+    #[test]
+    fn a_1password_source_is_whole_and_unmixed_on_a_server() {
+        let problem = |driver: &str, lines: &str| {
+            let text = format!(
+                "version = 18\n[[connections]]\nid = \"a\"\nname = \"Prod\"\n\
+                 driver = \"{driver}\"\n{lines}\n"
+            );
+            let said = read(&text).unwrap_err().to_string();
+            assert!(!said.contains("hunter2"), "{said}");
+            said
+        };
+        let mode = "password = \"1password\"\n";
+        let account = "password_account = \"BOOKSHOPBOOKSHOPBOOKSHOP22\"\n";
+        let reference = "password_reference = \"op://Bookshop/Database/password\"\n";
+        for (lines, says) in [
+            (mode.to_owned(), "needs a `password_account`"),
+            (format!("{mode}{account}"), "needs a `password_account`"),
+            (format!("{mode}{reference}"), "needs a `password_account`"),
+            (format!("{account}{reference}"), "go with `password ="),
+            (
+                format!("password = \"ask\"\n{reference}"),
+                "go with `password =",
+            ),
+            (
+                format!("password = \"command\"\npassword_command = [\"hunter2\"]\n{account}"),
+                "go with `password =",
+            ),
+            (
+                format!("{mode}{account}{reference}password_command = [\"hunter2\"]\n"),
+                "only with `password = \"command\"`",
+            ),
+            (
+                format!("{mode}{account}{reference}ssh_secret = \"1password\"\n"),
+                "`ssh_secret` cannot be",
+            ),
+            (
+                format!("{mode}{reference}password_account = \"hunter2\"\n"),
+                "`password_account`: a 1Password account is",
+            ),
+            (
+                format!("{mode}{account}password_reference = \"hunter2\"\n"),
+                "`password_reference`: a 1Password reference is",
+            ),
+        ] {
+            let said = problem("postgres", &lines);
+            assert!(said.contains(says), "{lines}: {said}");
+        }
+        let whole = format!("{mode}{account}{reference}");
+        for driver in ["sqlite", "bigquery", "files", "redis"] {
+            let said = problem(driver, &whole);
+            assert!(said.contains("only a PostgreSQL or MySQL"), "{said}");
+        }
+        let mysql = format!(
+            "version = 18\n[[connections]]\nid = \"a\"\nname = \"Prod\"\ndriver = \"mysql\"\n{whole}"
+        );
+        assert_eq!(
+            read_ok(&mysql)[0].onepassword,
+            Some(crate::connections::onepassword::fixture())
+        );
+    }
+
+    /// The writer refuses what the reader would: a file it could not read
+    /// back would be kept aside whole at the next start.
+    #[test]
+    fn a_1password_source_the_reader_refuses_is_not_written() {
+        let changes: [fn(&mut SavedConnection); 3] = [
+            |saved| saved.onepassword = None,
+            |saved| saved.ssh_secret = PasswordMode::OnePassword,
+            |saved| saved.spec = ConnectSpec::sqlite("/shop.db"),
+        ];
+        for change in changes {
+            let mut connections = in_onepassword();
+            change(&mut connections[0]);
+            assert!(write(&connections).is_err(), "{:?}", connections[0]);
+        }
+    }
+
     /// The Bookshop's cache, asking for what programs may read of it.
     fn cache_for_programs() -> SavedConnection {
         let mut saved = cache();
@@ -3193,7 +3456,7 @@ timeout_secs = 10
             );
         }
         // One of a version this Tabletist does not know is refused whole.
-        assert!(read(&text.replacen("version = 15", "version = 17", 1)).is_err());
+        assert!(read(&text.replacen("version = 15", "version = 19", 1)).is_err());
         // One that a ClickHouse connection was in keeps them.
         let newer = read(&text.replacen("version = 15", "version = 16", 1)).unwrap();
         assert_eq!(newer.connections, vec![cache_for_programs()]);

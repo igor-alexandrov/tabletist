@@ -15,6 +15,7 @@ use crate::paths::AppDirs;
 pub(crate) mod file;
 pub mod groups;
 pub mod join;
+pub mod onepassword;
 pub mod target;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -42,6 +43,25 @@ pub enum PasswordMode {
     /// database connection (`crate::password_command`). The database
     /// password's only: an SSH secret is kept or asked for.
     Command,
+    /// Kept in 1Password, where the connection's `onepassword` says. The
+    /// database password's only, as a command's is. Read anew for each
+    /// connection the person opens in the app's window
+    /// (`crate::onepassword_cli`), never at its start; programs get none
+    /// ([`uses_onepassword`]).
+    #[serde(rename = "1password")]
+    OnePassword,
+}
+
+impl PasswordMode {
+    /// Whether the password is fetched anew for each connect: never typed,
+    /// held by a tab or written to the keyring, and nobody is asked for it
+    /// where the server refuses it.
+    pub fn is_fetched(self) -> bool {
+        match self {
+            Self::Command | Self::OnePassword => true,
+            Self::None | Self::Keyring | Self::Ask => false,
+        }
+    }
 }
 
 // What agents may do on a connection, and its ordering: shared with the
@@ -123,6 +143,10 @@ pub struct SavedConnection {
     /// `PasswordMode::Command`; empty for every other mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub password_command: Vec<String>,
+    /// Where in 1Password the password is, for
+    /// `PasswordMode::OnePassword`; `None` for every other mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onepassword: Option<onepassword::OnePassword>,
     pub spec: ConnectSpec,
     /// What agents may do on it. The JSON of older versions has none, and
     /// reads as Off.
@@ -154,8 +178,34 @@ impl SavedConnection {
 pub fn command_of(mode: PasswordMode, command: &[String]) -> Option<&[String]> {
     match mode {
         PasswordMode::Command => Some(command),
-        PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => None,
+        PasswordMode::None
+        | PasswordMode::Keyring
+        | PasswordMode::Ask
+        | PasswordMode::OnePassword => None,
     }
+}
+
+/// Whether opening `saved` takes a password from 1Password: its own, or
+/// that of a connection it attaches among `all`, however deep. Programs get
+/// no such connection, a Files connection whole and not only the part it
+/// attaches: only the person, at the desktop, may have 1Password asked.
+pub fn uses_onepassword(saved: &SavedConnection, all: &[SavedConnection]) -> bool {
+    let mut seen: Vec<&ConnectionId> = Vec::new();
+    let mut waiting = vec![saved];
+    while let Some(next) = waiting.pop() {
+        if [next.password, next.ssh_secret].contains(&PasswordMode::OnePassword) {
+            return true;
+        }
+        if seen.contains(&&next.id) {
+            continue;
+        }
+        seen.push(&next.id);
+        waiting.extend(all.iter().filter(|other| {
+            let attached = &next.spec.attach;
+            attached.iter().any(|each| each.connection == other.id.0)
+        }));
+    }
+    false
 }
 
 /// Whether a connection of `driver` is read-only: as the box says, else as
@@ -367,16 +417,17 @@ impl StoredConnection {
             group: None,
             environment,
             read_only: self.read_only,
-            // A file of that age had no command to give one.
+            // A file of that age had no command or 1Password source.
             password: match self.password {
-                PasswordMode::Command => PasswordMode::Ask,
+                PasswordMode::Command | PasswordMode::OnePassword => PasswordMode::Ask,
                 mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
             },
             ssh_secret: match self.ssh_secret {
-                PasswordMode::Command => PasswordMode::Ask,
+                PasswordMode::Command | PasswordMode::OnePassword => PasswordMode::Ask,
                 mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
             },
             password_command: Vec::new(),
+            onepassword: None,
             spec: self.spec,
             agents: Default::default(),
         };
@@ -803,6 +854,7 @@ mod tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(file),
             agents: Default::default(),
         }
@@ -1173,6 +1225,65 @@ mod tests {
         assert!(store.remove(&original.id).is_some());
         assert!(store.get(&original.id).is_none());
         assert!(store.duplicate(&original.id).is_none());
+    }
+
+    /// Its own password, or an attachment's however deep; a loop of
+    /// attachments ends.
+    #[test]
+    fn a_connection_uses_1password_through_what_it_attaches() {
+        use tabletist_db::files::{Attach, Source};
+        let files = |name: &str, attach: &[&SavedConnection]| {
+            let mut files = saved(name, "/unused.db");
+            files.spec = ConnectSpec::files(Source::Folder("/data".into()));
+            files.spec.attach = attach
+                .iter()
+                .map(|each| Attach {
+                    connection: each.id.0.clone(),
+                    name: "shop".into(),
+                })
+                .collect();
+            files
+        };
+        let plain = saved("Plain", "/plain.db");
+        let mut linked = saved("Linked", "/linked.db");
+        linked.password = PasswordMode::OnePassword;
+        let beside = files("Beside", &[&plain]);
+        let over = files("Over", &[&plain, &linked]);
+        let deeper = files("Deeper", &[&over]);
+        let mut looped = files("Looped", &[]);
+        looped.spec = files("Itself", &[&looped]).spec;
+        let all = [
+            plain.clone(),
+            linked.clone(),
+            beside.clone(),
+            over.clone(),
+            deeper.clone(),
+            looped.clone(),
+        ];
+        for (connection, uses) in [
+            (&plain, false),
+            (&linked, true),
+            (&beside, false),
+            (&over, true),
+            (&deeper, true),
+            (&looped, false),
+        ] {
+            assert_eq!(uses_onepassword(connection, &all), uses, "{connection:?}");
+        }
+    }
+
+    /// The JSON a connection had before 1Password is what it still has.
+    #[test]
+    fn the_json_of_a_connection_names_1password_only_where_it_uses_it() {
+        let mut connection = saved("Bookshop", "/bookshop.db");
+        let json = serde_json::to_string(&connection).unwrap();
+        assert!(!json.contains("onepassword"), "{json}");
+        connection.password = PasswordMode::OnePassword;
+        connection.onepassword = Some(onepassword::fixture());
+        let json = serde_json::to_string(&connection).unwrap();
+        assert!(json.contains("\"password\":\"1password\""), "{json}");
+        let back: SavedConnection = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, connection);
     }
 
     #[test]

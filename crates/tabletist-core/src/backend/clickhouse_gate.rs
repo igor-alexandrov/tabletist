@@ -37,6 +37,7 @@ mod tests {
             read_only: Some(false),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            onepassword: None,
             password_command: Vec::new(),
             spec: ConnectSpec::sqlite(file),
             agents: Agents {

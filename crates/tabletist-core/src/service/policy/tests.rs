@@ -76,6 +76,7 @@ impl Kept {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: tabletist_db::ConnectSpec::sqlite(root.path().join("shop.db")),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -285,6 +286,53 @@ fn access_seen_off_does_not_come_back_with_the_file() {
     kept.settings(ON);
     kept.connections(AgentAccess::Read);
     assert_eq!(kept.served(), Ok(0));
+}
+
+/// Approved before it moved to 1Password, or as it is there: the service
+/// serves it neither way, now or after a restart, asks the person nothing
+/// (its keyring reads are quiet), and keeps the place in no file but the
+/// connections'. Moved back, it waits for its own approval.
+#[test]
+fn a_connection_in_1password_is_not_served_whatever_was_approved() {
+    let runtime = runtime();
+    let mut kept = Kept::new(runtime.handle());
+    let approve = |kept: &Kept| {
+        let approved = kept.window_approves(&kept.window_reads());
+        assert!(approved.lasted, "{:?}", approved.failure);
+    };
+    kept.saved.spec = tabletist_db::ConnectSpec {
+        driver: tabletist_db::Driver::Postgres,
+        host: "db.example.invalid".into(),
+        port: 5432,
+        user: "reader".into(),
+        database: "bookshop".into(),
+        ..tabletist_db::ConnectSpec::default()
+    };
+    kept.saved.password = PasswordMode::Keyring;
+    kept.connections(AgentAccess::Read);
+    approve(&kept);
+    assert_eq!(kept.served(), Ok(1));
+
+    let place = crate::connections::onepassword::fixture();
+    kept.saved.password = PasswordMode::OnePassword;
+    kept.saved.onepassword = Some(place.clone());
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(0));
+    approve(&kept);
+    assert_eq!(kept.served(), Ok(0));
+    kept.restart();
+    assert_eq!(kept.served(), Ok(0));
+    let record = String::from_utf8(kept.record()).unwrap();
+    for part in [place.account.as_str(), place.reference.as_str()] {
+        assert!(!record.contains(part), "{record}");
+    }
+
+    kept.saved.password = PasswordMode::Keyring;
+    kept.saved.onepassword = None;
+    kept.connections(AgentAccess::Read);
+    assert_eq!(kept.served(), Ok(0));
+    approve(&kept);
+    assert_eq!(kept.served(), Ok(1));
 }
 
 const KEEPS: &str = "[mcp]\nenabled = true\nkeep_published_values = true\n";

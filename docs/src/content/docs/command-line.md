@@ -599,7 +599,9 @@ stops it at the database, as it does a query.
 A connection at **Off**, or one whose grants are held until you review
 them in Tabletist (its target changed, it hides or masks less than you
 approved, or a file raised its level), is answered as a connection that
-does not exist, `unknown_connection`.
+does not exist, `unknown_connection`. So is one with its password
+[in 1Password](/connections/#a-password-from-1password), or a Files
+connection that attaches one, whatever you approved.
 
 ## Propose a change
 
@@ -1513,7 +1515,7 @@ Run `tabletist doctor` first: it says what is wrong, and what to do.
 | --- | --- |
 | `not_running` | Open Tabletist, and turn on **Allow programmatic access** in **Settings › Agents & CLI**. Or start [the background service](#the-background-service). If the service is paused, the message gives the reason. If Tabletist is already open, check the status in **Settings › Agents & CLI** |
 | `app_too_old` | The running Tabletist or background service does not support what this command needs. If you updated Tabletist, restart the one that is running. This code says nothing about your approvals |
-| `unknown_connection` | Run `tabletist connections` for the names, and quote one with spaces. A connection whose access is **Off** is not listed |
+| `unknown_connection` | Run `tabletist connections` for the names, and quote one with spaces. A connection whose access is **Off** is not listed, nor is one with its password [in 1Password](/connections/#a-password-from-1password) |
 | `connection_unavailable` | Tabletist could not open the connection without you: a password asked for each time, a locked keyring, or an SSH host not trusted yet. Open it in Tabletist to see why |
 | `busy` | Another call was using the connection for as long as this one could wait: try again |
 | `table_hidden`, `masked_column_used` | The connection's Agents tab, or the administrator's policy, keeps it from agents |

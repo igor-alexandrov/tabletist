@@ -12,7 +12,9 @@ the query on your saved connection, with that connection's own login and
 its limits. Passwords stay in the system keyring, or come from the
 connection's
 [password command](/connections/#a-password-from-a-command),
-and never reach the agent.
+and never reach the agent. A connection whose password is
+[in 1Password](/connections/#a-password-from-1password) is not open to
+agents at all, nor is a Files connection that attaches one.
 
 Programmatic access works on Linux, macOS and Windows. Agents that were
 set up with Tabletist's MCP server, `tabletist mcp`, keep working: see

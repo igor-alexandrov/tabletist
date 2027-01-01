@@ -1012,7 +1012,7 @@ mod tests {
             open: crate::backend::export::Opener {
                 spec: tabletist_db::ConnectSpec::sqlite("bookshop.db"),
                 secrets: tabletist_db::Secrets::default(),
-                password_command: None,
+                password_from: crate::password_from::PasswordFrom::Given,
                 host_keys: tabletist_db::HostKeys::default(),
                 attach: Vec::new(),
             },

@@ -31,6 +31,10 @@ makes that log optional (see [The audit log](#the-audit-log)).
   neither is running it says so and stops. Neither mode ever falls back to
   the other.
 
+A profile's database password comes from its own password file. Standalone
+mode does not read the system keyring, a connection's password command or
+1Password.
+
 ## What it protects, and what it does not
 
 A profile is the administrator's: root's on Linux and macOS, and on

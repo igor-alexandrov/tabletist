@@ -68,8 +68,9 @@ Files connection has one. A file that holds a Files connection says
 | `group` | Text: the group the picker lists the connection under. A file that holds one says `version = 9` | The picker's own: a name the connection shares with another that has no group (or that name as its group), else Local or Remote |
 | `environment` | `local`, `dev`, `staging`, `production`, `none` | `none` |
 | `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
-| `password` | `none`, `keyring`, `ask`, `command` | `none` |
+| `password` | `none`, `keyring`, `ask`, `command`, `1password` | `none` |
 | `password_command` | With `password = "command"`, and only then: the program that prints the password and its arguments, a list of strings. A file that holds one says `version = 11` | None |
+| `password_account`, `password_reference` | With `password = "1password"`, and only then, both: the 1Password account's UUID and the password's secret reference (`op://vault/item/field`). PostgreSQL and MySQL only. A file that holds them says `version = 18` | None |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
 | `driver` | `postgres`, `mysql`, `sqlite`, `bigquery`, `files`, `redis`, `clickhouse` | Required |
 | `host`, `user`, `database` | Text | Empty |
@@ -161,6 +162,32 @@ For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
 "--query", "accessToken", "-o", "tsv"]`. The SSH secret is never a
 command's.
 
+A PostgreSQL or MySQL connection can name where in 1Password its password
+is (see [A password from 1Password](/connections/#a-password-from-1password)).
+The file then has the place and never the password:
+
+```toml
+version = 18
+
+[[connections]]
+name               = "Bookshop production"
+environment        = "production"
+password           = "1password"
+password_account   = "BOOKSHOPBOOKSHOPBOOKSHOP22"
+password_reference = "op://Bookshop/Orders database/password"
+driver             = "postgres"
+host               = "bookshop.db.example.com"
+user               = "ada"
+database           = "bookshop"
+tls                = "verify-full"
+```
+
+Both are required, and neither goes with another `password`. The account is
+its UUID, 26 letters and digits, not its sign-in address. `ssh_secret`
+cannot be `1password`. Such a connection is not open to agents, whatever
+its `[connections.agents]` table says, nor is a Files connection that
+attaches it.
+
 A Redis connection keeps its `user` (empty for the default user) beside
 its host and port, and the rest in tables of its own: no `tls`,
 `ca_file` or `database` at its top, and no `[connections.agents]` table:
@@ -236,8 +263,8 @@ programs read these keys** in Tabletist, which the file cannot do. What
 you make less here is less at once. See
 [Let programs read keys](/connections/#let-programs-read-keys).
 
-A file with this table says `version = 15`, or `version = 16` where it
-also has a ClickHouse connection. An older Tabletist refuses
+A file with this table needs at least `version = 15`.
+An older Tabletist refuses
 the whole file rather than read the connection without its limits: update
 every computer that shares the file first.
 
@@ -265,7 +292,7 @@ database    = "bookshop"
 tls         = "verify-full"
 ```
 
-A file that holds one says `version = 16`. An older Tabletist refuses the
+A file that holds one needs at least `version = 16`. An older Tabletist refuses the
 whole file and starts with no connections: see
 [Going back to an older version](#going-back-to-an-older-version).
 
@@ -350,7 +377,8 @@ until then, and **Keep** does not keep it. A connection that is
 read-only, at **Production** or with no environment, or not at `read`,
 takes no proposal whatever the file says.
 
-A file with a [ClickHouse connection](#clickhouse-connections) says
+A file with a password kept in 1Password says `version = 18`, and an older
+Tabletist refuses it. Otherwise, a file with a [ClickHouse connection](#clickhouse-connections) says
 `version = 16`. Otherwise, one with a
 [`[connections.redis.programs]`](#keys-for-programs) table says
 `version = 15`. Otherwise, one in which a connection has `propose`
@@ -427,6 +455,7 @@ installed:
 
 | The file says | Because of | Before going back |
 | --- | --- | --- |
+| `version = 18` | A password in 1Password | Choose another password source |
 | `version = 16` | A ClickHouse connection | Delete each ClickHouse connection |
 | `version = 15` | Keys programs may read on a Redis connection | Quit Tabletist, delete each `[connections.redis.programs]` table from the file, start it again and save any connection. **Programs** set to **Off** keeps the table |
 

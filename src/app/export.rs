@@ -1122,17 +1122,15 @@ impl App {
                 *slot = None;
             }
         }
-        let password_command =
-            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
-                .map(<[String]>::to_vec);
-        // The command's answer is the only password sent with it.
-        if password_command.is_some() {
+        let password_from = workspace.password_from();
+        // What the backend fetches is the only password it has.
+        if !password_from.is_given() {
             secrets.password = None;
         }
         Opener {
             spec: workspace.spec.clone(),
             secrets,
-            password_command,
+            password_from,
             host_keys: self.host_keys.clone(),
             // What the tab's session attached, as it connected.
             attach: workspace.attached.clone(),

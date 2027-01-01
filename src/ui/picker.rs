@@ -2476,6 +2476,7 @@ mod tests {
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: tabletist_db::ConnectSpec::sqlite("/tmp/fixture.db"),
             agents: Default::default(),
         };
@@ -2520,6 +2521,7 @@ mod tests {
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         }

@@ -501,6 +501,21 @@ impl Picker {
             .collect()
     }
 
+    /// Nothing will answer what this picker waits for, with `error` as the
+    /// reason: it stops waiting, searches nothing by itself, and a kept
+    /// Enter or Tab is dropped. The text typed stays.
+    pub fn give_up(&mut self, error: &Error) {
+        self.kept = None;
+        self.due = None;
+        if self.label == Columns::Waiting {
+            self.failed = Some(error.clone());
+            self.chooser = None;
+        }
+        for request in self.in_flight() {
+            self.answered(request, Err(error.clone()));
+        }
+    }
+
     /// Whether `key` is the row the cell pointed at when the editor
     /// opened.
     pub fn is_current(&self, key: &Value) -> bool {

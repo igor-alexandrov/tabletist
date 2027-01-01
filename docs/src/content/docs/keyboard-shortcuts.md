@@ -114,6 +114,15 @@ In the connection dialog:
 | Up, Down | In Add table…'s or Add column…'s list: move. :key[Enter] adds the one chosen, or in Add column…'s puts a table chosen in the field for its columns, and :key[Esc] closes the field |
 | Esc | Cancel |
 
+In [Browse…](/connections/#a-password-from-1password)'s lists of 1Password:
+
+| Keys | Do |
+| --- | --- |
+| Up, Down | Move the highlight; the search keeps the keyboard |
+| Enter | Open the highlighted account, vault or item, or put the highlighted field in the form |
+| Mod+[ | Back to the list before |
+| Esc | Close the lists. The form stays open |
+
 ## The window
 
 | Keys | Do |
@@ -407,6 +416,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | --- | --- |
 | Tab | Next field |
 | `u` | Paste a URL |
+| `p` | [Start a new connection from a 1Password item](/connections/#start-from-a-1password-item) |
 | Ctrl+T | Test |
 | Ctrl+S | Save |
 | Ctrl+Enter | Save and connect |
@@ -420,6 +430,15 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `R` | A Files connection's reading csv: take the override the cursor is on off. Other overrides still apply |
 | `t`, `e`, `s` | A Files connection's partial Test: read the column of the value that could not be read as text, read that value as empty, or skip the file. Each is saved as an override under reading csv, and the Test runs again |
 | Esc | Cancel. In new group…'s field: back to the list of groups |
+
+In browse…'s lists of 1Password:
+
+| Keys | Do |
+| --- | --- |
+| Ctrl+N, Ctrl+P | Move the highlight (Down and Up too); the search keeps the keyboard |
+| Enter | Open the highlighted account, vault or item, or put the highlighted field in the form |
+| Ctrl+O | Back to the list before |
+| Esc | Close the lists. The form stays open |
 
 <a class="shot" href="/assets/images/omarchy-connection-edit.webp"><img src="/assets/images/omarchy-connection-edit.webp" alt="The connection form in the Omarchy look, for a production database behind an SSH tunnel" width="2200" height="2032" loading="lazy"></a>
 

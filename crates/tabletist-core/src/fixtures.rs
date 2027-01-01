@@ -100,6 +100,7 @@ pub fn fixture_connection() -> SavedConnection {
         password: crate::connections::PasswordMode::None,
         ssh_secret: crate::connections::PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::sqlite("/tmp/fixture.db"),
         agents: Default::default(),
     }
@@ -118,6 +119,7 @@ pub fn bookshop_cache() -> SavedConnection {
         password: crate::connections::PasswordMode::None,
         ssh_secret: crate::connections::PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::redis("localhost", 6379),
         agents: Default::default(),
     }

@@ -873,6 +873,7 @@ impl Row {
             password,
             ssh_secret: self.candidate.ssh_secret,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: crate::connections::Agents::default(),
         }
@@ -999,6 +1000,7 @@ mod tests {
             password: PasswordMode::Keyring,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: pg("db.example.com"),
             agents: crate::connections::Agents::default(),
         };

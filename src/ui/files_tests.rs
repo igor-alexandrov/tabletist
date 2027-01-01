@@ -762,6 +762,7 @@ fn harness_saved(id: &ConnectionId) -> SavedConnection {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     }
@@ -780,6 +781,7 @@ fn used_bookshop(harness: &mut Harness) -> ConnectionId {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     };
@@ -997,6 +999,7 @@ fn saved_exports(harness: &mut Harness, source: Source) -> ConnectionId {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::files(source),
         agents: Default::default(),
     };
@@ -1060,6 +1063,7 @@ fn the_list_says_what_a_files_connection_opens() {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::sqlite("/code/bookshop/storage/development.sqlite3"),
         agents: Default::default(),
     };

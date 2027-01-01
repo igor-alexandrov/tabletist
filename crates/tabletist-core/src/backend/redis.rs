@@ -332,7 +332,7 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::redis("127.0.0.1", server.port),
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: crate::password_from::PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),

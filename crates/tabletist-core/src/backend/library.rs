@@ -330,6 +330,7 @@ mod tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(path),
             agents: AgentSettings {
                 access: AgentAccess::Read,

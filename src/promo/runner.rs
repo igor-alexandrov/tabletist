@@ -854,6 +854,7 @@ fn connect(
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -886,6 +887,7 @@ fn connect(
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: tabletist_db::ConnectSpec::sqlite(&database),
             agents: Default::default(),
         });
@@ -900,6 +902,7 @@ fn connect(
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     };
@@ -952,6 +955,7 @@ fn save(harness: &mut Harness, saved: &[Attachable]) -> HashMap<ConnectionId, Se
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };

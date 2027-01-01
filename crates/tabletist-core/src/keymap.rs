@@ -244,6 +244,8 @@ pub enum When {
     FileFailed,
     /// The connection form.
     ConnectionForm,
+    /// The picker of a password's place in 1Password, over the form.
+    BrowsingOnePassword,
     /// The Settings screen.
     SettingsScreen,
     /// The Settings screen shows its Updates pane, where the history's
@@ -861,11 +863,17 @@ commands! {
     ConflictKeepMine = "conflict_keep_mine",
     ConflictDiscard = "conflict_discard",
     FormPasteUrl = "form_paste_url",
+    FormFromOnePassword = "form_from_1password",
     FormNextField = "form_next_field",
     FormTest = "form_test",
     FormSave = "form_save",
     FormSaveAndConnect = "form_save_and_connect",
     FormForgetPassword = "form_forget_password",
+    BrowseNext = "browse_next",
+    BrowsePrevious = "browse_previous",
+    BrowseChoose = "browse_choose",
+    BrowseBack = "browse_back",
+    CloseBrowse = "close_browse",
     FormCancel = "form_cancel",
     FormTableMove = "form_table_move",
     FormChoose = "form_choose",
@@ -1510,12 +1518,22 @@ impl Command {
             C::ConflictKeepMine => info(msgid("Keep mine and reload"), "", Prompts),
             C::ConflictDiscard => info(msgid("Discard my changes"), "", Prompts),
             C::FormPasteUrl => info(msgid("Paste a URL"), "", Prompts),
+            C::FormFromOnePassword => info(msgid("Start a connection from 1Password"), "", Prompts),
             C::FormNextField => info(msgid("Next field"), "", Prompts),
             C::FormTest => info(msgid("Test the connection"), "", Prompts),
             C::FormSave => info(msgid("Save the connection"), "", Prompts),
             C::FormSaveAndConnect => info(msgid("Save and connect"), "", Prompts),
             C::FormForgetPassword => info(msgid("Forget the saved password"), "", Prompts),
             C::FormCancel => info(msgid("Cancel"), "", Prompts),
+            C::BrowseNext => info(msgid("Next row of 1Password's list"), "", Prompts),
+            C::BrowsePrevious => info(msgid("Previous row of 1Password's list"), "", Prompts),
+            C::BrowseChoose => info(
+                msgid("Choose the highlighted row of 1Password's list"),
+                "",
+                Prompts,
+            ),
+            C::BrowseBack => info(msgid("Back to 1Password's list before"), "", Prompts),
+            C::CloseBrowse => info(msgid("Close 1Password's lists"), "", Prompts),
             C::FormTableMove => info(
                 msgid("Move in Add table…'s or Add column…'s list, or a Files connection's files"),
                 "",
@@ -3431,6 +3449,7 @@ pub const BINDINGS: &[Binding] = {
         .when(When::Conflict),
         bind(C::ConflictDiscard, PROMPT, NONE, keys(&[k("d")])).when(When::Conflict),
         bind(C::FormPasteUrl, PROMPT, NONE, keys(&[k("u")])).when(When::ConnectionForm),
+        bind(C::FormFromOnePassword, PROMPT, NONE, keys(&[k("p")])).when(When::ConnectionForm),
         bind(
             C::FormNextField,
             PROMPT,
@@ -3470,6 +3489,38 @@ pub const BINDINGS: &[Binding] = {
         .when(When::ConnectionForm),
         bind(C::FormCancel, PROMPT, keys(&[k("esc")]), keys(&[k("esc")]))
             .when(When::ConnectionForm),
+        // The picker of a password's place in 1Password, whose search keeps
+        // the keyboard.
+        bind(
+            C::BrowseNext,
+            PROMPT,
+            keys(&[k("down")]),
+            keys(&[k("ctrl+n"), k("down")]),
+        )
+        .when(When::BrowsingOnePassword),
+        bind(
+            C::BrowsePrevious,
+            PROMPT,
+            keys(&[k("up")]),
+            keys(&[k("ctrl+p"), k("up")]),
+        )
+        .when(When::BrowsingOnePassword),
+        bind(
+            C::BrowseChoose,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::BrowsingOnePassword),
+        bind(
+            C::BrowseBack,
+            PROMPT,
+            keys(&[k("cmd+[")]),
+            keys(&[k("ctrl+o")]),
+        )
+        .when(When::BrowsingOnePassword),
+        bind(C::CloseBrowse, PROMPT, keys(&[k("esc")]), keys(&[k("esc")]))
+            .when(When::BrowsingOnePassword),
         // In Add table…'s field, while its list of the window's tables
         // shows: up moves up it, and down down. And through a Files
         // connection's list of files, in the terminal look.

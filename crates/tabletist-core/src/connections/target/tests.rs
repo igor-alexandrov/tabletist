@@ -126,6 +126,57 @@ fn a_password_command_is_kept_as_a_hash_of_its_arguments() {
     assert_ne!(one.password_command, other.password_command);
 }
 
+/// Another account or another reference is another target, through a
+/// Files connection that attaches it too, and what is kept shows neither.
+#[test]
+fn a_1password_source_is_kept_as_a_digest_of_both_parts() {
+    use crate::connections::onepassword::{Account, OnePassword, Reference, fixture};
+
+    let mut shop = postgres();
+    shop.password = PasswordMode::OnePassword;
+    shop.onepassword = Some(fixture());
+    let lake = files(&[&shop]);
+    let of = |source: Option<OnePassword>| {
+        let mut shop = shop.clone();
+        shop.onepassword = source;
+        let direct = target(&shop, &[])?;
+        target(&lake, &[shop, lake.clone()]).map(|attached| (direct, attached))
+    };
+    let (direct, attached) = of(Some(fixture())).unwrap();
+    assert_eq!(
+        of(Some(fixture())),
+        Ok((direct.clone(), attached.clone())),
+        "the same source is the same target"
+    );
+    for written in [&direct, &attached] {
+        let text = serde_json::to_string(written).unwrap();
+        assert!(!text.contains("BOOKSHOPBOOKSHOP"), "{text}");
+        assert!(!text.contains("op://"), "{text}");
+        assert_eq!(&serde_json::from_str::<Target>(&text).unwrap(), written);
+    }
+    for changed in [
+        OnePassword {
+            account: Account::try_from("BOOKSHOPBOOKSHOPBOOKSHOP33".to_owned()).unwrap(),
+            ..fixture()
+        },
+        OnePassword {
+            reference: Reference::try_from("op://Bookshop/Database/reader".to_owned()).unwrap(),
+            ..fixture()
+        },
+    ] {
+        let (other, through) = of(Some(changed)).unwrap();
+        assert_ne!(other, direct);
+        assert_ne!(through, attached);
+    }
+    // The mode alone names no password.
+    assert_eq!(of(None), Err(TargetError::Unwritable));
+    // A source left behind by another mode is no part of the target.
+    shop.password = PasswordMode::Keyring;
+    let left = target(&shop, &[]).unwrap();
+    shop.onepassword = None;
+    assert_eq!(target(&shop, &[]).unwrap(), left);
+}
+
 #[test]
 fn an_attachment_is_followed_to_its_own_target() {
     let shop = postgres();
