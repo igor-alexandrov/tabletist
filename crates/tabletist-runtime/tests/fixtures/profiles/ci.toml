@@ -13,7 +13,7 @@ days = 30
 required = true
 
 [connections.bookshop]
-engine = "postgres"            # sqlite | postgres | mysql
+engine = "postgres"            # sqlite | duckdb | postgres | mysql
 access = "read"                # off | published | read
 host = "db.internal.example"
 port = 5432

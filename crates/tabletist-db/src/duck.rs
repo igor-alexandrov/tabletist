@@ -20,6 +20,8 @@
 mod attach;
 mod database;
 mod edit;
+pub mod snapshot;
+mod spill;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -32,7 +34,7 @@ use duckdb::arrow::datatypes::{DataType, Field};
 use duckdb::arrow::util::display::{ArrayFormatter, FormatOptions};
 
 use crate::adapter::Adapter;
-use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Refusal, Sources};
+use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Refusal, Relation, Sources};
 use crate::files::{
     Attaching, Change, Downloading, Format, Found, Header, Reader, Reading, SAMPLE_ROWS, Source,
     Types,
@@ -108,7 +110,7 @@ pub enum Unedited {
 
 /// An open Files connection.
 pub(crate) struct Conn {
-    inner: Arc<Mutex<duckdb::Connection>>,
+    inner: Arc<Mutex<spill::Session>>,
     interrupt: Arc<duckdb::InterruptHandle>,
     /// The call whose work holds the session now (0 for none), so that a
     /// call given up on interrupts its own statement and no other's.
@@ -144,6 +146,9 @@ pub(crate) struct Conn {
 struct Attached {
     name: String,
     schema: String,
+    /// Whether DuckDB says which of its relations are views: SQLite's it
+    /// does. A server's are not relied on for it.
+    tells_views: bool,
 }
 
 /// A file as the session opened it.
@@ -530,7 +535,7 @@ fn header_of(
 /// (where it was told to go on past them), the saved connections it
 /// attached and DuckDB's version.
 type Made = (
-    duckdb::Connection,
+    spill::Session,
     Vec<Opened>,
     Vec<crate::files::Failure>,
     Vec<Attached>,
@@ -635,6 +640,15 @@ fn attached(
         Attached {
             name: name.clone(),
             schema: crate::files::attached_schema(&attaching.spec),
+            tells_views: match attaching.spec.driver {
+                crate::Driver::Sqlite => true,
+                crate::Driver::Postgres
+                | crate::Driver::MySql
+                | crate::Driver::BigQuery
+                | crate::Driver::Files
+                | crate::Driver::Redis
+                | crate::Driver::ClickHouse => false,
+            },
         },
         made.file,
     ))
@@ -820,13 +834,33 @@ fn opened(
         }
     }
     run(&format!("SET allowed_paths = [{}]", allowed.join(", ")))?;
+    // The extensions are here, and nothing else is downloaded: SQL cannot
+    // read from the setting the proxy the environment names, which may hold
+    // a password.
+    run("SET http_proxy = ''")?;
+    // DuckDB's own folder for what does not fit in memory is `.tmp` where
+    // the process was started, and SQL may read whatever is in it.
+    let spill = spill::Folder::new(match writable {
+        true => Access::Writable,
+        false => Access::ReadOnly,
+    });
+    run(&format!(
+        "SET temp_directory = {}",
+        match &spill {
+            Some(folder) => literal(&path_text(folder.at())?),
+            None => literal(""),
+        }
+    ))?;
     run("SET enable_external_access = false")?;
     run("SET lock_configuration = true")?;
     let version: String = connection
         .query_row("SELECT version()", [], |row| row.get(0))
         .map_err(map_error)?;
     Ok((
-        connection,
+        spill::Session {
+            connection,
+            _spill: spill,
+        },
         opened,
         failures,
         joined,
@@ -1511,6 +1545,94 @@ fn catalog_of<'a>(object: &'a ObjectRef, attached: &'a [Attached]) -> (&'a str, 
             None => (schema, MAIN),
         },
     }
+}
+
+/// A column's type without the values an `ENUM` lists: they are data, and
+/// the column may be masked.
+pub(crate) fn type_shown(name: &str) -> String {
+    match name.find("ENUM(") {
+        None => name.to_owned(),
+        Some(0) => "ENUM".to_owned(),
+        Some(_) => name.split('(').next().unwrap_or_default().to_owned(),
+    }
+}
+
+/// The catalog of [`Conn::agents_catalog`]: `files`, the tables of `main`,
+/// and the relations of `others`, each by DuckDB's catalog and schema, the
+/// name it is listed by and whether its views are told from its tables. The
+/// columns are read only of the tables `masked` names.
+fn agents_catalog(
+    connection: &duckdb::Connection,
+    files: Vec<String>,
+    others: &[(String, String, String, bool)],
+    masked: &[ColumnName],
+) -> Result<Catalog> {
+    let relation = |schema: &str, name: String, view: bool, opaque: bool| Relation {
+        schema: schema.to_owned(),
+        name,
+        depends_on: Vec::new(),
+        opaque,
+        part: false,
+        view,
+    };
+    let mut catalog = Catalog {
+        relations: files
+            .into_iter()
+            .map(|name| relation(MAIN, name, false, false))
+            .collect(),
+        ..Catalog::default()
+    };
+    let mut listed = connection
+        .prepare(
+            "SELECT table_name, table_type = 'VIEW' FROM information_schema.tables \
+             WHERE table_catalog = ? AND table_schema = ?",
+        )
+        .map_err(map_error)?;
+    for (database, schema, name, tells_views) in others {
+        let found = listed
+            .query_map([database, schema], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(map_error)?
+            .collect::<std::result::Result<Vec<(String, bool)>, _>>()
+            .map_err(map_error)?;
+        catalog.relations.extend(
+            found
+                .into_iter()
+                .map(|(table, view)| relation(name, table, view, view || !tells_views)),
+        );
+    }
+    let mut columns = connection
+        .prepare(
+            "SELECT column_name, coalesce(is_generated, false) FROM duckdb_columns() \
+             WHERE database_name = ? AND schema_name = ? AND table_name = ?",
+        )
+        .map_err(map_error)?;
+    for relation in catalog.relations.iter().filter(|relation| {
+        masked
+            .iter()
+            .any(|entry| entry.names_table(Some(&relation.schema), &relation.name))
+    }) {
+        let (database, schema) = others
+            .iter()
+            .find(|(_, _, name, _)| *name == relation.schema)
+            .map_or((MEMORY, MAIN), |(database, schema, _, _)| {
+                (database, schema)
+            });
+        let found = columns
+            .query_map([database, schema, &relation.name], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(map_error)?
+            .collect::<std::result::Result<Vec<(String, bool)>, _>>()
+            .map_err(map_error)?;
+        for (column, generated) in found {
+            let named = (relation.schema.clone(), relation.name.clone(), column);
+            if generated {
+                catalog.generated.push(named.clone());
+            }
+            catalog.columns.push(named);
+        }
+    }
+    Ok(catalog)
 }
 
 /// The columns of `object`, as DuckDB's catalog has them.
@@ -2443,10 +2565,42 @@ impl Adapter for Conn {
         .await
     }
 
-    /// Nothing to read: nothing is hidden or masked here (see
-    /// `run_read`).
-    async fn agents_catalog(&self, _masked: &[ColumnName]) -> Result<Catalog> {
-        Ok(Catalog::default())
+    /// What [`Self::list_objects`] lists, for leaving out what is hidden:
+    /// no statement runs while anything is. DuckDB does not say what a view
+    /// reads, so each is opaque, as is all of an attached server's, where a
+    /// view may be listed as a table. A file's own view is its table.
+    async fn agents_catalog(&self, masked: &[ColumnName]) -> Result<Catalog> {
+        let files: Vec<String> = self
+            .files
+            .iter()
+            .filter(|file| !file.found.format.is_database())
+            .map(|file| file.found.name.clone())
+            .collect();
+        // Each other schema, where DuckDB keeps it, and whether its views
+        // are told from its tables.
+        let others: Vec<(String, String, String, bool)> = self
+            .list_schemas()
+            .await?
+            .into_iter()
+            .filter(|name| name != MAIN)
+            .map(|name| {
+                let object = ObjectRef::new(&name, "");
+                let (catalog, schema) = catalog_of(&object, &self.attached);
+                let tells_views = self
+                    .attached
+                    .iter()
+                    .find(|each| each.name == name)
+                    .is_none_or(|each| each.tells_views);
+                (catalog.to_owned(), schema.to_owned(), name, tells_views)
+            })
+            .collect();
+        let masked = masked.to_vec();
+        self.run(move |connection| {
+            read_only(connection, |connection| {
+                agents_catalog(connection, files, &others, &masked)
+            })
+        })
+        .await
     }
 
     /// Saves `changes` to the copy of the file their table reads, then to
@@ -2553,6 +2707,61 @@ mod tests {
                     Value::Bytes(Box::default()),
                 ]
             );
+        }
+    }
+
+    /// An attached server's relations, where a view may be listed as a
+    /// table, are all hidden while anything is; an entry that names one is
+    /// not stale for it, and one that names nothing still is.
+    #[test]
+    fn an_attached_server_is_left_out_whole_while_anything_is_guarded() {
+        use crate::agent::{Hidden, Refusal, Source, Sources, Tables};
+        let connection = duckdb::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "ATTACH ':memory:' AS shop;
+                 CREATE TABLE shop.customers (email VARCHAR);
+                 CREATE TABLE shop.books (title VARCHAR);",
+            )
+            .unwrap();
+        let ruled = |tells_views: bool, tables: Tables, masked: &[&str]| {
+            let source = Source {
+                tables,
+                masked: masked.iter().map(|name| name.parse().unwrap()).collect(),
+            };
+            let others = [("shop".into(), "main".into(), "shop".into(), tells_views)];
+            let files = vec!["orders".to_owned()];
+            let catalog = agents_catalog(&connection, files, &others, &source.masked).unwrap();
+            let sources = Sources {
+                administrator: vec![source],
+                ..Sources::default()
+            };
+            Hidden::of(Dialect::DuckDb, &catalog, &sources)
+        };
+        let except = |name: &str| Tables::AllExcept(vec![name.parse().unwrap()]);
+        for (tables, masked) in [
+            (except("shop.customers"), &[][..]),
+            (Tables::Only(vec!["shop.books".parse().unwrap()]), &[]),
+            (Tables::All, &["shop.customers.email"]),
+        ] {
+            let server = ruled(false, tables.clone(), masked);
+            assert_eq!(server.check_settings(), Ok(()));
+            assert!(server.hides("shop", "books") && server.hides("shop", "customers"));
+            // One whose views are told apart keeps its tables.
+            let told = ruled(true, tables, masked);
+            assert_eq!(told.check_settings(), Ok(()));
+            assert!(!told.hides("shop", "books"));
+        }
+        for tells_views in [false, true] {
+            for (tables, masked) in [
+                (except("shop.custmers"), &[][..]),
+                (Tables::All, &["shop.customers.emial"]),
+            ] {
+                assert_eq!(
+                    ruled(tells_views, tables, masked).check_settings(),
+                    Err(Refusal::PolicyNeedsFixing)
+                );
+            }
         }
     }
 

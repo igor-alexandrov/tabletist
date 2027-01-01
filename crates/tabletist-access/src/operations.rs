@@ -693,7 +693,8 @@ pub async fn describe_noted<G: Gateway>(
             }
             let structure = session.describe(&object).await?;
             let foreign = home.as_deref() != Some(object.schema.as_str());
-            let mut table = table(&object, object_kind, foreign, &structure, hidden);
+            let told = hidden.told(&structure);
+            let mut table = table(&object, object_kind, foreign, &told, hidden);
             if let Some(note) = notes.and_then(|notes| notes.of(&object.schema, &object.name)) {
                 noted(&mut table, note, &structure, hidden);
             }

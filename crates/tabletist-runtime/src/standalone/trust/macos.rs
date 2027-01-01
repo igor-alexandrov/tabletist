@@ -210,6 +210,19 @@ impl Trust {
         })
     }
 
+    /// Whether the file at `logical` is still the one `found` was, and still
+    /// trusted, without opening it: a process that closes a file it opened
+    /// lets go of every POSIX lock it holds on it, a database driver's too.
+    /// So the folders are opened and checked again, the file is only looked
+    /// at, and its access control list, which takes a descriptor of it, is
+    /// as `find` read it: only root could have changed it since.
+    pub fn still(&self, logical: &Path, found: &Found) -> Result<(), Untrusted> {
+        match id(&self.leaf(logical, Role::Held)?.stat) == found.id {
+            true => Ok(()),
+            false => Err(Untrusted::Replaced(logical.to_path_buf())),
+        }
+    }
+
     /// Whether `name` is absent from the folder `logical` is in, every
     /// folder on the way trusted: a file the walk could not find there.
     pub fn absent_beside(&self, logical: &Path, name: &OsStr) -> Result<bool, Untrusted> {

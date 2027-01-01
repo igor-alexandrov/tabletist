@@ -82,7 +82,9 @@ without regard to case, and through an SSH tunnel it is the database's
 host. `path` is a SQLite file's. On a Files connection it matches any
 path the connection reads: its folder, or a file the pattern names
 directly in it, such as `/srv/exports/*.csv`; for a list of files, any
-one of them, or the folder it is in. In `path`, `~` is your home folder.
+one of them, or the folder it is in. A
+[DuckDB snapshot](/standalone-command-line/#duckdb-snapshots) of a
+standalone profile is matched as a Files connection of its one file. In `path`, `~` is your home folder.
 A connection's path is compared after its `.` and `..` are taken out,
 so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
 followed. `driver` is `postgres`, `mysql`, `sqlite`, `bigquery`, `files`,
@@ -92,7 +94,11 @@ match. Every rule that
 matches a connection applies. A Files or BigQuery connection can hide
 no table and mask no column: while a rule that matches one has `hidden`,
 `visible_only` or `masked`, agents may not query it, and on BigQuery not
-list or describe it either.
+list or describe it either. Of a Files connection they are still told the
+other tables, with no default and no value an `ENUM` lists. Left out too
+are the views of a `.duckdb` file or an attached connection, and all of an
+attached PostgreSQL or MySQL connection: what a view reads is not known
+there.
 
 A rule's tables and columns apply beside your own. A table is visible
 to agents only if your Tables setting and every matching rule let it be

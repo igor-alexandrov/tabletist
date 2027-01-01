@@ -12,7 +12,10 @@ use tabletist_access::wire::{self, Request};
 use tabletist_db::redis::bytes::KeyBytes;
 
 use crate::called::Tracking;
-use crate::commands::{Common, Sub, TrackingArgs};
+use crate::commands::{
+    Common, KeyArgs, KeysArgs, ProposeArgs, QueryArgs, RunArgs, SearchArgs, ServeArgs, Sub,
+    TrackingArgs,
+};
 use crate::front::{self, Failed, Format, Invocation, Pins, Source, ValuesFrom};
 
 /// What a command comes to before it is asked.
@@ -34,15 +37,15 @@ fn common_of(sub: &Sub) -> Option<&Common> {
         | Sub::Schemas { common, .. }
         | Sub::Tables { common, .. }
         | Sub::Describe { common, .. }
-        | Sub::Search { common, .. }
-        | Sub::Query { common, .. }
+        | Sub::Search(SearchArgs { common, .. })
+        | Sub::Query(QueryArgs { common, .. })
         | Sub::Queries { common, .. }
-        | Sub::Run { common, .. }
-        | Sub::Propose { common, .. }
+        | Sub::Run(RunArgs { common, .. })
+        | Sub::Propose(ProposeArgs { common, .. })
         | Sub::Proposal { common, .. }
-        | Sub::Keys { common, .. }
-        | Sub::Inspect { common, .. }
-        | Sub::Ttl { common, .. } => Some(common),
+        | Sub::Keys(KeysArgs { common, .. })
+        | Sub::Inspect(KeyArgs { common, .. })
+        | Sub::Ttl(KeyArgs { common, .. }) => Some(common),
         Sub::Mcp { .. }
         | Sub::Doctor { .. }
         | Sub::Serve { .. }
@@ -57,7 +60,7 @@ fn common_of(sub: &Sub) -> Option<&Common> {
 /// what is said before anything is read.
 pub fn format_of(sub: &Sub) -> Format {
     let given = match sub {
-        Sub::Doctor { format, .. } | Sub::Serve { format, .. } => format.map(Into::into),
+        Sub::Doctor { format, .. } | Sub::Serve(ServeArgs { format, .. }) => format.map(Into::into),
         Sub::Service { command } => command.given().0.map(Into::into),
         sub => common_of(sub).and_then(given_format),
     };
@@ -74,9 +77,9 @@ fn given_format(common: &Common) -> Option<Format> {
 /// standalone mode.
 pub fn endpoint_of(sub: &Sub) -> Option<&std::path::Path> {
     match sub {
-        Sub::Mcp { endpoint } | Sub::Doctor { endpoint, .. } | Sub::Serve { endpoint, .. } => {
-            endpoint.as_deref()
-        }
+        Sub::Mcp { endpoint }
+        | Sub::Doctor { endpoint, .. }
+        | Sub::Serve(ServeArgs { endpoint, .. }) => endpoint.as_deref(),
         Sub::Service { command } => command.given().1,
         sub => common_of(sub).and_then(|common| common.endpoint.as_deref()),
     }
@@ -88,10 +91,10 @@ pub fn tracking_of(sub: &Sub) -> Option<&TrackingArgs> {
         Sub::Schemas { tracking, .. }
         | Sub::Tables { tracking, .. }
         | Sub::Describe { tracking, .. }
-        | Sub::Search { tracking, .. }
-        | Sub::Query { tracking, .. }
+        | Sub::Search(SearchArgs { tracking, .. })
+        | Sub::Query(QueryArgs { tracking, .. })
         | Sub::Queries { tracking, .. }
-        | Sub::Run { tracking, .. } => tracking,
+        | Sub::Run(RunArgs { tracking, .. }) => tracking,
         Sub::Connections { .. }
         | Sub::Capabilities { .. }
         | Sub::Propose { .. }
@@ -185,7 +188,7 @@ pub fn build(sub: Sub) -> Built {
         | Sub::Serve { .. }
         | Sub::Service { .. }
         | Sub::Completions { .. }) => return Built::Own(sub),
-        Sub::Search {
+        Sub::Search(SearchArgs {
             connection,
             pattern,
             schema,
@@ -194,7 +197,7 @@ pub fn build(sub: Sub) -> Built {
             descriptions,
             tracking: _,
             common,
-        } => invocation(
+        }) => invocation(
             Request::Search {
                 connection,
                 asked: tabletist_access::search::Asked {
@@ -220,7 +223,7 @@ pub fn build(sub: Sub) -> Built {
             };
             invocation(request, common)
         }
-        Sub::Run {
+        Sub::Run(RunArgs {
             connection,
             query,
             param,
@@ -232,7 +235,7 @@ pub fn build(sub: Sub) -> Built {
             timeout,
             tracking: _,
             common,
-        } => {
+        }) => {
             // Before anything is read or asked.
             let pins = match (Pins {
                 revision,
@@ -268,14 +271,14 @@ pub fn build(sub: Sub) -> Built {
             invocation.pins = pins;
             invocation
         }
-        Sub::Propose {
+        Sub::Propose(ProposeArgs {
             connection,
             json_stdin: _,
             sql_stdin,
             reason,
             params,
             common,
-        } => {
+        }) => {
             let stdin = &mut std::io::stdin().lock();
             let read = match (sql_stdin, reason) {
                 (true, Some(reason)) => front::sql_proposal(stdin, reason, params.as_deref()),
@@ -298,14 +301,14 @@ pub fn build(sub: Sub) -> Built {
             Request::Proposal(tabletist_access::proposed::ProposalAsked { id }),
             common,
         ),
-        Sub::Keys {
+        Sub::Keys(KeysArgs {
             connection,
             pattern,
             continuation,
             limit,
             timeout,
             common,
-        } => invocation(
+        }) => invocation(
             Request::Keys(wire::KeysAsked {
                 connection,
                 pattern: pattern.map(KeyBytes::Text),
@@ -315,13 +318,13 @@ pub fn build(sub: Sub) -> Built {
             }),
             common,
         ),
-        Sub::Inspect {
+        Sub::Inspect(KeyArgs {
             connection,
             key,
             base64,
             timeout,
             common,
-        } => match front::key(key, base64) {
+        }) => match front::key(key, base64) {
             Ok(key) => invocation(
                 Request::InspectKey(wire::InspectKeyAsked {
                     connection,
@@ -332,13 +335,13 @@ pub fn build(sub: Sub) -> Built {
             ),
             Err(failed) => return Built::Done(front::failed(format, &failed)),
         },
-        Sub::Ttl {
+        Sub::Ttl(KeyArgs {
             connection,
             key,
             base64,
             timeout,
             common,
-        } => match front::key(key, base64) {
+        }) => match front::key(key, base64) {
             Ok(key) => invocation(
                 Request::KeyTtl(wire::KeyTtlAsked {
                     connection,
@@ -377,7 +380,7 @@ pub fn build(sub: Sub) -> Built {
             };
             invocation(request, common)
         }
-        Sub::Query {
+        Sub::Query(QueryArgs {
             connection,
             sql,
             file,
@@ -387,7 +390,7 @@ pub fn build(sub: Sub) -> Built {
             timeout,
             tracking: _,
             common,
-        } => {
+        }) => {
             // clap lets exactly one of the three through.
             let source = match (sql, file, stdin) {
                 (Some(sql), _, _) => Source::Text(sql),

@@ -5413,6 +5413,183 @@ mod operation_tests {
         assert_eq!(ran["answer"], "ran", "{ran}");
     }
 
+    /// The Bookshop's files at Read, attaching the SQLite Bookshop as
+    /// `shop`, under one administrator's `rule`: what a program is told by
+    /// the service, as the app's gateway serves it.
+    async fn ruled_files(
+        dir: &Path,
+        rule: tabletist_db::agent::Source,
+    ) -> (tabletist_access::Service<AppGateway>, String) {
+        let exports = dir.join("exports");
+        std::fs::create_dir(&exports).unwrap();
+        tabletist_db::fixtures::write_bookshop_files(&exports).unwrap();
+        let mut attached = shop(dir, "shop", "shop.sqlite3");
+        attached.agents.access = AgentAccess::Read;
+        let mut files = shop(dir, "files", "unused.sqlite3");
+        files.spec = ConnectSpec::files(tabletist_db::files::Source::Folder(exports));
+        files.spec.attach = vec![Attach {
+            connection: "shop".into(),
+            name: "shop".into(),
+        }];
+        files.agents.access = AgentAccess::Read;
+        let shown = [attached, files];
+        let mut readable = agentable(&shown);
+        for each in &mut readable {
+            if each.id.0 == "files" {
+                each.sources.administrator = vec![rule.clone()];
+            }
+        }
+        reach_attachments(&mut readable, &shown);
+        let name = readable
+            .iter()
+            .find(|each| each.id.0 == "files")
+            .unwrap()
+            .name
+            .clone();
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(readable, HostKeys::default());
+        let log = Log::open(&dir.join("agents.sqlite3")).unwrap().log;
+        (
+            tabletist_access::Service::new(gateway, log, "0.0.0-test"),
+            name,
+        )
+    }
+
+    /// A rule that hides or masks something on a Files connection leaves it
+    /// out of what programs are told of the schema, and closes no more of
+    /// it than that; SQL stays refused, whatever it reads.
+    #[tokio::test]
+    async fn a_rule_on_a_files_connection_leaves_the_schema_without_what_it_hides() {
+        use tabletist_access::wire::Request;
+        use tabletist_db::agent::{Source, Tables};
+        let except = |names: &[&str]| Source {
+            tables: Tables::AllExcept(names.iter().map(|name| name.parse().unwrap()).collect()),
+            masked: Vec::new(),
+        };
+        let only = |names: &[&str]| Source {
+            tables: Tables::Only(names.iter().map(|name| name.parse().unwrap()).collect()),
+            masked: Vec::new(),
+        };
+        let masks = |name: &str| Source {
+            tables: Tables::All,
+            masked: vec![name.parse().unwrap()],
+        };
+        // Each rule, what `main` and `shop` lose or alone keep by it, and
+        // the table described after.
+        for (rule, gone, kept) in [
+            (
+                except(&["main.customers"]),
+                &["main.customers", "shop.customer_names"][..],
+                &["main.books", "shop.customers", "bookshop.order_items"][..],
+            ),
+            (
+                except(&["shop.customers"]),
+                &["shop.customers", "shop.customer_names"],
+                &["main.customers", "shop.books"],
+            ),
+            (
+                masks("shop.customers.email"),
+                &["shop.customer_names"],
+                &["main.customers", "shop.customers", "shop.books"],
+            ),
+            (
+                masks("main.customers.email"),
+                &["shop.customer_names"],
+                &["main.customers", "shop.customers"],
+            ),
+            (
+                only(&["shop.books", "shop.customer_names"]),
+                &["main.books", "shop.customers", "shop.customer_names"],
+                &["shop.books"],
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let said = format!("{rule:?}");
+            let masked = rule.masked.first().map(ToString::to_string);
+            let (server, files) = ruled_files(dir.path(), rule).await;
+            let mut listed = Vec::new();
+            for schema in ["main", "bookshop", "shop"] {
+                let tables = Request::Tables {
+                    connection: files.clone(),
+                    schema: Some(schema.into()),
+                };
+                let answer = line(&server, &tables).await;
+                assert_eq!(answer["answer"], "tables", "{said}: {answer}");
+                for table in answer["tables"].as_array().unwrap() {
+                    listed.push(format!("{schema}.{}", table["name"].as_str().unwrap()));
+                }
+            }
+            for table in gone {
+                assert!(
+                    !listed.iter().any(|name| name == table),
+                    "{said}: {listed:?}"
+                );
+                let answer = line(
+                    &server,
+                    &Request::Describe {
+                        connection: files.clone(),
+                        table: (*table).into(),
+                    },
+                )
+                .await;
+                assert_eq!(answer["code"], "table_hidden", "{said}: {answer}");
+            }
+            for table in kept {
+                assert!(
+                    listed.iter().any(|name| name == table),
+                    "{said}: {listed:?}"
+                );
+                let answer = line(
+                    &server,
+                    &Request::Describe {
+                        connection: files.clone(),
+                        table: (*table).into(),
+                    },
+                )
+                .await;
+                assert_eq!(answer["answer"], "described", "{said}: {answer}");
+                for column in answer["table"]["columns"].as_array().unwrap() {
+                    let name = format!("{table}.{}", column["name"].as_str().unwrap());
+                    assert_eq!(column["masked"], masked.as_deref() == Some(&name), "{name}");
+                    assert!(column["default"].is_null(), "{column}");
+                }
+            }
+            for sql in ["SELECT 1 AS one", "SELECT title FROM shop.books"] {
+                let query = Request::Query {
+                    connection: files.clone(),
+                    sql: sql.into(),
+                    params: Vec::new(),
+                    asked: tabletist_access::Asked::default(),
+                };
+                let answer = line(&server, &query).await;
+                assert_eq!(answer["code"], "connection_unavailable", "{said}: {answer}");
+                assert!(
+                    answer["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("cannot hide tables"),
+                    "{answer}"
+                );
+            }
+        }
+        // An entry that names nothing there still closes all of it.
+        for rule in [
+            except(&["main.custmers"]),
+            except(&["main.customers", "archive.books"]),
+            masks("shop.customers.emial"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let said = format!("{rule:?}");
+            let (server, files) = ruled_files(dir.path(), rule).await;
+            let tables = Request::Tables {
+                connection: files,
+                schema: Some("main".into()),
+            };
+            let answer = line(&server, &tables).await;
+            assert_eq!(answer["code"], "connection_unavailable", "{said}: {answer}");
+        }
+    }
+
     #[test]
     fn published_is_never_served_for_sql_and_offered_with_read() {
         let dir = tempfile::tempdir().unwrap();

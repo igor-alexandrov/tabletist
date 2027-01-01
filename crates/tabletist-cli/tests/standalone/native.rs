@@ -15,7 +15,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::PROGRAM;
-use crate::jail::{SENTINEL, args, bookshop_profile, json, refused, slow_sql, untimed};
+use crate::jail::{
+    SENTINEL, args, bookshop_profile, duckdb_profile, json, refused, slow_sql, untimed,
+};
 
 #[path = "transcript.rs"]
 mod transcript;
@@ -120,7 +122,12 @@ impl World {
 
     /// The shared profile, for this system's user and places.
     fn bookshop(&self, audit: &str) -> String {
-        bookshop_profile(audit)
+        self.placed(bookshop_profile(audit))
+    }
+
+    /// `profile` for this system's user and places.
+    fn placed(&self, profile: String) -> String {
+        profile
             .replace("[1000]", &format!("[{}]", self.runner.uid))
             .replace("/srv/tabletist/snapshots", &format!("{ROOT}/snapshots"))
     }
@@ -340,6 +347,50 @@ fn doctor_reads_and_published_runs_are_served() {
     );
     let stale = world.refusal("bookshop", &pinned);
     assert!(is(&stale, (Some(5), "query_changed")), "{stale:?}");
+}
+
+/// A DuckDB snapshot, on this system's own files and locks: read, a
+/// published query run, its bytes as they were, and not opened with a file
+/// DuckDB would replay beside it.
+#[test]
+fn a_duckdb_snapshot_is_served() {
+    let world = world!();
+    let at = format!("{ROOT}/snapshots/sales.duckdb");
+    let dir = tempfile::tempdir().unwrap();
+    let made = dir.path().join("sales.duckdb");
+    tabletist_db::fixtures::write_duckdb_bookshop(&made).unwrap();
+    let bytes = std::fs::read(made).unwrap();
+    world.put(&at, &bytes, "644");
+    world.profile("bookshop", &world.placed(duckdb_profile()));
+    let report = json(&world.run("bookshop", &["doctor", "--format", "json"]));
+    assert_eq!(report["status"], "ready", "{report}");
+    let count = ["query", "sales", "SELECT count(*) AS n FROM books"];
+    let answer = json(&world.run("bookshop", &count));
+    assert_eq!(answer["rows"][0][0], 12, "{answer}");
+    let run = ["run", "published", "books_by_author", "--param", "author=1"];
+    let run = json(&world.run("bookshop", &run));
+    assert_eq!(run["rows"].as_array().unwrap().len(), 2, "{run}");
+    let file = "SELECT * FROM read_text('sales.duckdb')";
+    assert!(
+        !world
+            .run("bookshop", &["query", "sales", file])
+            .status
+            .success()
+    );
+    let guarded = ["query", "guarded", "SELECT 1 AS one"];
+    assert_eq!(world.run("bookshop", &guarded).status.code(), Some(9));
+    assert!(bytes == std::fs::read(&at).unwrap());
+    for suffix in [".wal", ".wal.checkpoint", ".wal.recovery"] {
+        let beside = format!("{at}{suffix}");
+        world.put(&beside, "", "644");
+        let refused = world.refusal("bookshop", &count);
+        assert!(
+            is(&refused, (Some(9), "connection_unavailable")),
+            "{refused:?}"
+        );
+        as_root(r#"rm "$1""#, &[&beside]);
+    }
+    assert!(world.run("bookshop", &count).status.success());
 }
 
 /// Each way a profile or a folder above it could be someone else's.

@@ -678,3 +678,34 @@ mod serving {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod stack_tests {
+    /// The arguments are read on the main thread, before anything else, and
+    /// a build that is not optimized once held every command's flags in one
+    /// frame of 560 KiB for it: a program with a small stack died there now
+    /// and then. Unix alone: the frames measured are its.
+    #[test]
+    fn the_arguments_are_read_on_a_small_stack() {
+        const STACK: usize = 448 * 1024;
+        for asked in [
+            &["query", "shop", "SELECT 1", "--limit", "5"][..],
+            &["run", "shop", "one", "--param", "a=1"],
+            &["search", "shop", "book", "--type", "table"],
+            &["describe", "shop", "books"],
+            &["connections"],
+        ] {
+            let arguments: Vec<std::ffi::OsString> = ["tabletist-cli", "--profile", "ci"]
+                .iter()
+                .chain(asked)
+                .map(Into::into)
+                .collect();
+            std::thread::Builder::new()
+                .stack_size(STACK)
+                .spawn(move || drop(super::parse(&arguments)))
+                .unwrap()
+                .join()
+                .unwrap();
+        }
+    }
+}

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value as Json, json};
-use tabletist_cli::commands::{ServiceSub, Sub};
+use tabletist_cli::commands::{ServeArgs, ServiceSub, Sub};
 
 use super::launch::{self, Counts, Restarted, Said, Started, Starter, Stopped};
 use super::readiness::Readiness;
@@ -36,7 +36,7 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup, login: fn(&AppDirs) -> Logi
     let format = tabletist_cli::dispatch::format_of(&sub);
     match sub {
         // Before a folder is made or a terminal left: it changes nothing.
-        Sub::Serve { check: true, .. } => {
+        Sub::Serve(ServeArgs { check: true, .. }) => {
             let Setup { dirs, keyring, .. } = setup();
             match on_runtime(format, super::readiness::snapshot(&dirs, &keyring)) {
                 Ok(readiness) => {
@@ -46,14 +46,14 @@ pub fn main(sub: Sub, setup: impl FnOnce() -> Setup, login: fn(&AppDirs) -> Logi
                 Err(code) => code,
             }
         }
-        Sub::Serve {
+        Sub::Serve(ServeArgs {
             detached,
             at_login,
             endpoint,
             #[cfg(windows)]
                 line: token,
             ..
-        } => {
+        }) => {
             let starter = detached.then_some(Starter {
                 #[cfg(windows)]
                 token,

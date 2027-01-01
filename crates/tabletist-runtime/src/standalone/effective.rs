@@ -10,6 +10,7 @@ use std::time::Duration;
 use tabletist_access::notes::Notes;
 use tabletist_access::{Approved, Level, Listed};
 use tabletist_db::agent::{Limits, Sources};
+use tabletist_db::files::Source;
 use tabletist_db::{ConnectSpec, Driver, TlsMode};
 
 use super::profile::{Profile, Provisioned, Query, Target, Tls};
@@ -125,6 +126,7 @@ pub fn spec_of(provisioned: &Provisioned) -> ConnectSpec {
             sqlite_path: Some(path.clone()),
             ..ConnectSpec::default()
         },
+        Target::DuckDb { path } => ConnectSpec::files(Source::Files(vec![path.clone()])),
         Target::Server {
             engine,
             host,
@@ -172,6 +174,18 @@ fn serve(
                 provisioned.key, query.name
             )));
         }
+        // A snapshot runs less SQL than a Files connection does.
+        match &provisioned.target {
+            Target::DuckDb { .. } => {
+                if tabletist_db::snapshot::check(&query.sql).is_err() {
+                    return Err(Refusal::Invalid(format!(
+                        "connections.{}: query {} has SQL a DuckDB snapshot does not run",
+                        provisioned.key, query.name
+                    )));
+                }
+            }
+            Target::Sqlite { .. } | Target::Server { .. } => {}
+        }
     }
     let spec = spec_of(provisioned);
     let ceiling = managed.ceiling(&spec, None);
@@ -213,7 +227,7 @@ fn serve(
             tls: Tls::VerifyFull { ca_file },
             ..
         } => Some(ca(ca_file)),
-        Target::Server { .. } | Target::Sqlite { .. } => None,
+        Target::Server { .. } | Target::Sqlite { .. } | Target::DuckDb { .. } => None,
     };
     let operations = provisioned
         .queries

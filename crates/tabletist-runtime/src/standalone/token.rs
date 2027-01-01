@@ -24,6 +24,10 @@ pub fn of(
             "engine": "sqlite",
             "path": path.to_string_lossy(),
         }),
+        Target::DuckDb { path } => serde_json::json!({
+            "engine": "duckdb",
+            "path": path.to_string_lossy(),
+        }),
         Target::Server {
             engine,
             host,

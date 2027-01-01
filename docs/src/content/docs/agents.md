@@ -111,7 +111,9 @@ that one is at **Read** and hides and masks nothing.
 
 A Files or BigQuery connection cannot keep tables hidden or columns
 masked: while its settings or a rule hide or mask anything, agents may not
-query it, and on BigQuery not list or describe it either.
+query it, and on BigQuery not list or describe it either. A Files
+connection still lists its other tables, but no view and nothing of an
+attached PostgreSQL or MySQL connection.
 
 ### Redis
 

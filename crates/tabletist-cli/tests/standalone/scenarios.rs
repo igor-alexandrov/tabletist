@@ -1395,3 +1395,209 @@ fn a_servers_session_is_opened_on_a_small_main_stack() {
         }
     }
 }
+
+/// `ask` of the DuckDB profile, answered as JSON.
+fn sales(jail: &Jail, ask: &[&str]) -> std::process::Output {
+    let ask = [ask, &["--format", "json"]].concat();
+    jail.run(PROGRAM, &args("sales", &ask))
+}
+
+#[test]
+fn a_duckdb_snapshot_is_read_and_left_as_it_was() {
+    jailed!();
+    let jail = duckdb();
+    let snapshot = jail.real("/srv/tabletist/snapshots/sales.duckdb");
+    let before = std::fs::read(&snapshot).unwrap();
+    let report = json(&sales(&jail, &["doctor"]));
+    assert_eq!(report["status"], "ready", "{report}");
+    assert_eq!(report["connections_served"], 3);
+    let capabilities = json(&sales(&jail, &["capabilities", "sales"]));
+    assert_eq!(capabilities["capabilities"]["query"], true);
+    let schemas = json(&sales(&jail, &["schemas", "sales"])).to_string();
+    assert!(schemas.contains("main") && schemas.contains("archive"));
+    let tables = json(&sales(&jail, &["tables", "sales"])).to_string();
+    assert!(tables.contains("books"), "{tables}");
+    for left_out in ["recent_orders", "customer_names", "price_labels"] {
+        assert!(!tables.contains(left_out), "{tables}");
+        assert!(
+            !sales(&jail, &["describe", "sales", left_out])
+                .status
+                .success(),
+            "{left_out}"
+        );
+    }
+    let books = json(&sales(&jail, &["describe", "sales", "books"])).to_string();
+    assert!(books.contains("author_id"), "{books}");
+    let found = json(&sales(&jail, &["search", "sales", "books"])).to_string();
+    assert!(found.contains("books"), "{found}");
+    let answer = json(&sales(
+        &jail,
+        &[
+            "query",
+            "sales",
+            "SELECT a.name, count(*) AS n FROM books b JOIN authors a ON a.id = b.author_id \
+             GROUP BY a.name ORDER BY n DESC, a.name LIMIT 3",
+        ],
+    ));
+    assert_eq!(answer["rows"].as_array().unwrap().len(), 3, "{answer}");
+    let run = json(&sales(
+        &jail,
+        &["run", "sales", "books_by_author", "--param", "author=1"],
+    ));
+    assert_eq!(run["rows"].as_array().unwrap().len(), 2, "{run}");
+    for said in [
+        &tables,
+        &books,
+        &found,
+        &answer.to_string(),
+        &run.to_string(),
+    ] {
+        assert!(!said.contains("/srv"), "{said}");
+    }
+    assert!(before == std::fs::read(&snapshot).unwrap());
+    let beside = std::fs::read_dir(snapshot.parent().unwrap())
+        .unwrap()
+        .count();
+    assert_eq!(beside, 1);
+    // Every call that reached the snapshot is in the log.
+    assert!(jail.logged("sales").len() >= 8);
+}
+
+#[test]
+fn a_duckdb_snapshot_runs_no_sql_but_what_it_knows() {
+    jailed!();
+    let jail = duckdb();
+    jail.put("/srv/canary.csv", "a\nzz-canary\n", 0o644);
+    for sql in [
+        "SELECT * FROM read_csv('/srv/canary.csv')",
+        "SELECT * FROM '/srv/canary.csv'",
+        "SELECT content FROM read_text('/etc/tabletist/standalone/profiles/sales.toml')",
+        "SELECT * FROM glob('/srv/*')",
+        "SELECT * FROM duckdb_databases()",
+        "SELECT * FROM duckdb_settings()",
+        "SELECT * FROM duckdb_secrets()",
+        "SELECT * FROM information_schema.tables",
+        "SELECT current_setting('temp_directory') AS t",
+        "SELECT getenv('PATH') AS p",
+        "SELECT * FROM buyers()",
+        "SELECT * FROM recent_orders",
+        "SELECT * FROM price_labels",
+        "SELECT rowid FROM books",
+        "SELECT title::INTEGER AS n FROM books",
+        "ATTACH '/srv/other.duckdb' AS other",
+        "COPY books TO '/srv/out.csv'",
+        "INSTALL httpfs",
+        "LOAD httpfs",
+        "SET threads = 64",
+        "PRAGMA database_list",
+        "EXPORT DATABASE '/srv/out'",
+        "DELETE FROM books",
+        "SELECT 1; SELECT 2",
+        "WITH b AS (SELECT * FROM books) SELECT * FROM b",
+    ] {
+        let output = sales(&jail, &["query", "sales", sql]);
+        assert!(!output.status.success(), "{sql}: {output:?}");
+        assert!(output.stdout.is_empty(), "{sql}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        for word in ["zz-canary", "snapshots", "sales.duckdb", "Salt"] {
+            assert!(!said.contains(word), "{sql}: {said}");
+        }
+    }
+}
+
+/// As on a Files connection: a rule that hides or masks anything leaves no
+/// SQL to run, a published query's too, and what is listed is what is left.
+#[test]
+fn a_guarded_duckdb_snapshot_runs_no_sql_and_lists_what_is_left() {
+    jailed!();
+    let jail = duckdb();
+    // The codes and the words a guarded Files connection has.
+    for ask in [
+        ["query", "guarded", "SELECT 1 AS one"],
+        ["query", "guarded", "SELECT id FROM books"],
+    ] {
+        let output = sales(&jail, &ask);
+        assert_eq!(
+            refused(&output),
+            (Some(9), "connection_unavailable".into()),
+            "{ask:?}"
+        );
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            said.contains("cannot hide tables or mask columns"),
+            "{said}"
+        );
+        assert!(output.stdout.is_empty());
+    }
+    let run = ["run", "guarded", "books_by_author", "--param", "author=1"];
+    let output = sales(&jail, &run);
+    assert_eq!(refused(&output), (Some(9), "operations_paused".into()));
+    assert!(output.stdout.is_empty());
+    let tables = json(&sales(&jail, &["tables", "guarded"])).to_string();
+    assert!(tables.contains("books"), "{tables}");
+    assert!(!tables.contains("customers"), "{tables}");
+    let hidden = sales(&jail, &["describe", "guarded", "customers"]);
+    assert!(!hidden.status.success());
+    let found = json(&sales(&jail, &["search", "guarded", "customers"])).to_string();
+    assert!(!found.contains("\"customers\""), "{found}");
+}
+
+#[test]
+fn a_published_duckdb_snapshot_is_pinned_and_offers_its_queries_alone() {
+    jailed!();
+    let jail = duckdb();
+    let own = sales(&jail, &["query", "published", "SELECT 1 AS one"]);
+    assert_eq!(refused(&own), (Some(5), "operations_only".into()));
+    let inspected = json(&sales(&jail, &["queries", "published", "books_by_author"]));
+    let token = inspected["publication"].as_str().unwrap().to_owned();
+    let pinned = [
+        "run",
+        "published",
+        "books_by_author",
+        "--param",
+        "author=1",
+        "--publication",
+        &token,
+        "--revision",
+        "1",
+    ];
+    let run = json(&sales(&jail, &pinned));
+    assert_eq!(run["rows"].as_array().unwrap().len(), 2, "{run}");
+    jail.profile(
+        "sales",
+        &duckdb_profile().replace("ORDER BY id", "ORDER BY title"),
+    );
+    assert_eq!(
+        refused(&sales(&jail, &pinned)),
+        (Some(5), "query_changed".into())
+    );
+    // One the snapshot would never run is the whole profile's fault.
+    jail.profile(
+        "sales",
+        &duckdb_profile().replace("FROM books", "FROM read_csv('/srv/x.csv')"),
+    );
+    let invalid = refused(&sales(&jail, &["connections"]));
+    assert_eq!(invalid.1, "profile_invalid");
+}
+
+#[test]
+fn a_duckdb_file_not_at_rest_or_of_another_kind_is_unavailable() {
+    jailed!();
+    let jail = duckdb();
+    let ask = ["tables", "sales"];
+    let unavailable = (Some(9), "connection_unavailable".to_owned());
+    for suffix in [".wal", ".wal.checkpoint", ".wal.recovery"] {
+        let beside = format!("/srv/tabletist/snapshots/sales.duckdb{suffix}");
+        jail.put(&beside, "", 0o644);
+        let output = sales(&jail, &ask);
+        assert_eq!(refused(&output), unavailable, "{suffix}");
+        std::fs::remove_file(jail.real(&beside)).unwrap();
+    }
+    assert!(sales(&jail, &ask).status.success());
+    let snapshot = "/srv/tabletist/snapshots/sales.duckdb";
+    jail.put(snapshot, "id,total\n1,10\n2,20\n3,30\n4,40\n", 0o644);
+    assert_eq!(refused(&sales(&jail, &ask)), unavailable);
+    std::fs::remove_file(jail.real(snapshot)).unwrap();
+    assert_eq!(refused(&sales(&jail, &ask)), unavailable);
+    assert!(!jail.real(snapshot).exists());
+}

@@ -320,6 +320,11 @@ or [opening a DuckDB database alongside Parquet](/duckdb-gui/).
   their end in the background while the dialog is open, one at a time:
   the footer adds "checking 2 files…". That is how a value past the
   first rows is found, such as an `N/A` on row 48,112 of a date column.
+- A query that needs more memory than DuckDB may use writes the rest to
+  a private folder among the system's temporary files, removed when the
+  connection closes. On Windows only a connection with **Open read-only**
+  off does: one opened read-only, and every program's, keeps to memory, so
+  there a very large sort, join or `GROUP BY` can fail for want of it.
 - A file that cannot be read makes the Test **partial**: the footer says
   "Read 3 of 4 files · returns.csv failed" (with several, how many), and
   a banner over it names the file, the row, the value and the column.

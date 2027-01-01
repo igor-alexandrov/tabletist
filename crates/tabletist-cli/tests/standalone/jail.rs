@@ -444,6 +444,52 @@ access = "off"
     )
 }
 
+/// A profile of DuckDB snapshots: one for reading, one whose rules hide a
+/// table and mask a column, and one that offers its queries alone.
+pub fn duckdb_profile() -> String {
+    let query = r#"name = "books_by_author"
+revision = 1
+title = "Books by an author"
+sql = "SELECT title FROM books WHERE author_id = ? ORDER BY id"
+parameters = [{ name = "author", type = "integer" }]
+slots = [0]
+columns = [{ name = "title", kind = "VARCHAR" }]
+"#;
+    format!(
+        r#"version = 1
+allowed_uids = [{UID}]
+
+[audit]
+days = 30
+
+[connections.sales]
+engine = "duckdb"
+path = "/srv/tabletist/snapshots/sales.duckdb"
+access = "read"
+rows = 100
+timeout_secs = 5
+
+[[connections.sales.queries]]
+{query}
+[connections.guarded]
+engine = "duckdb"
+path = "/srv/tabletist/snapshots/sales.duckdb"
+access = "read"
+hidden = ["customers"]
+masked = ["orders.email"]
+
+[[connections.guarded.queries]]
+{query}
+[connections.published]
+engine = "duckdb"
+path = "/srv/tabletist/snapshots/sales.duckdb"
+access = "published"
+
+[[connections.published.queries]]
+{query}"#
+    )
+}
+
 /// The books table's columns, as the catalog has them.
 pub const BOOKS_SHAPE: &str = r#"[
   { name = "id", kind = "INTEGER" }, { name = "title", kind = "TEXT" },
@@ -471,6 +517,18 @@ pub fn bookshop() -> Jail {
     jail.bookshop("/srv/tabletist/snapshots/reports.sqlite3");
     jail.profile("bookshop", &bookshop_profile(""));
     jail.audit("bookshop");
+    jail
+}
+
+#[cfg(unix)]
+/// A jail serving [`duckdb_profile`].
+pub fn duckdb() -> Jail {
+    let mut jail = Jail::new();
+    let real = jail.real("/srv/tabletist/snapshots/sales.duckdb");
+    tabletist_db::fixtures::write_duckdb_bookshop(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+    jail.profile("sales", &duckdb_profile());
+    jail.audit("sales");
     jail
 }
 
