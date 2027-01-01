@@ -105,8 +105,8 @@ A process that leaves the tree (a daemon that forks away, such as the
 AppImage runtime's FUSE server or a crash reporter) is not counted.
 
 **Sizes** (`measure.py sizes <tag>`) downloads a release's assets with `gh`
-and reports each one's size, and the size of the binary inside each Linux
-`.tar.gz` and Windows `.zip`. The macOS `.dmg` is not opened.
+and reports each one's size, and the size of the binary inside each desktop or standalone
+Linux or macOS `.tar.gz` and Windows `.zip`. The macOS `.dmg` is not opened.
 
 ## Running it
 

@@ -763,6 +763,24 @@ def run_memory(args):
     )
 
 
+def archived_size(path):
+    """Read the expected executable without unpacking or running it."""
+    name = os.path.basename(path)
+    program = "tabletist-cli" if name.startswith("tabletist-cli-") else "tabletist"
+    if name.endswith(".tar.gz") and "-source" not in name:
+        with tarfile.open(path) as archive:
+            sizes = [m.size for m in archive if m.isfile() and os.path.basename(m.name) == program]
+    elif name.endswith(".zip"):
+        with zipfile.ZipFile(path) as archive:
+            sizes = [m.file_size for m in archive.infolist()
+                     if os.path.basename(m.filename) == program + ".exe"]
+    else:
+        return None
+    if len(sizes) != 1 or not sizes[0]:
+        raise ValueError(f"{name}: expected one nonempty {program} executable")
+    return sizes[0]
+
+
 def run_sizes(args):
     """Each release asset's download size, and the size of the binary inside
     the archives that can be read here (tar.gz and zip)."""
@@ -774,14 +792,9 @@ def run_sizes(args):
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             asset = {"asset": name, "download": os.path.getsize(path)}
-            if name.endswith(".tar.gz") and "-source" not in name:
-                with tarfile.open(path) as archive:
-                    member = next(m for m in archive.getmembers() if m.name.endswith("/tabletist"))
-                    asset["binary"] = member.size
-            elif name.endswith(".zip"):
-                with zipfile.ZipFile(path) as archive:
-                    member = next(m for m in archive.infolist() if m.filename.endswith("tabletist.exe"))
-                    asset["binary"] = member.file_size
+            binary = archived_size(path)
+            if binary is not None:
+                asset["binary"] = binary
             assets.append(asset)
     for asset in assets:
         binary = f"  binary {mib(asset['binary'])}" if "binary" in asset else ""
@@ -844,7 +857,7 @@ def main():
 
     sizes = commands.add_parser("sizes", help="download and binary sizes of a release")
     sizes.add_argument("tag")
-    sizes.add_argument("--repo", default="igor-alexandrov/tabletist")
+    sizes.add_argument("--repo", default="tabletist/tabletist")
     sizes.set_defaults(run=run_sizes)
 
     args = parser.parse_args()
