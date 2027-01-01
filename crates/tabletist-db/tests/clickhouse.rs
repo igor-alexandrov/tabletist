@@ -2178,3 +2178,6 @@ async fn verify_full_checks_the_chain_and_the_name() {
     let session = Session::connect(endpoint, login).await.unwrap();
     assert!(!session.server_version().await.unwrap().is_empty());
 }
+
+#[path = "clickhouse/measure.rs"]
+mod measure;
