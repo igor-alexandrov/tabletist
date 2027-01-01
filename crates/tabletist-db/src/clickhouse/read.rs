@@ -14,6 +14,8 @@ pub(super) struct Read {
     pub rows: Vec<Vec<Value>>,
     /// Whether a row follows those kept.
     pub more: bool,
+    /// What of the budget they took.
+    pub held: usize,
 }
 
 /// The most memory that one statement's columns and rows may hold here,
@@ -135,6 +137,7 @@ pub(super) async fn read_tsv(
     tag: Option<&str>,
     ended: &mut bool,
 ) -> Result<Read> {
+    let whole = budget;
     let mut budget = Budget(budget);
     let mut pace = Pace::default();
     let mut line = Vec::new();
@@ -190,6 +193,7 @@ pub(super) async fn read_tsv(
                         columns,
                         rows,
                         more: true,
+                        held: whole - budget.0,
                     });
                 }
                 // Twice its place among the rows: a list that grows holds
@@ -217,6 +221,7 @@ pub(super) async fn read_tsv(
         columns,
         rows,
         more: false,
+        held: whole - budget.0,
     })
 }
 
@@ -229,10 +234,10 @@ fn may_be_empty(columns: &[ColumnMeta]) -> bool {
     }
 }
 
-const EMPTY_ROW: &str = "ClickHouse sent an empty row where none can be, as it does before the \
+pub(super) const EMPTY_ROW: &str = "ClickHouse sent an empty row where none can be, as it does before the \
      totals of WITH TOTALS, which Tabletist does not read";
 
-const BAD_HEADER: &str = "ClickHouse sent column names or types that cannot be read";
+pub(super) const BAD_HEADER: &str = "ClickHouse sent column names or types that cannot be read";
 
 /// A column's name or type. One that is no text is refused, not mended: it
 /// could pass for another column's.

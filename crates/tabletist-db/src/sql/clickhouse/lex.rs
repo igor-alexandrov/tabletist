@@ -166,6 +166,15 @@ fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     (bytes.get(end) == Some(&b'$')).then_some(end + 1)
 }
 
+/// What the string token `written` holds, where it is a heredoc.
+pub(super) fn heredoc(written: &str) -> Option<&str> {
+    if !written.starts_with('$') {
+        return None;
+    }
+    let tag = tag_end(written.as_bytes(), 0)?;
+    written.get(tag..written.len().checked_sub(tag)?)
+}
+
 /// `1_000`, `1.5e-3`, `.5`, `0xff`, `0b11`.
 fn number_end(bytes: &[u8], start: usize) -> usize {
     let digits = |from| scan(bytes, from, |byte| byte.is_ascii_digit() || byte == b'_');

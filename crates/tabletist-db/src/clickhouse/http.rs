@@ -69,7 +69,7 @@ type Kept = Arc<Mutex<Vec<Stream>>>;
 /// The server's HTTP interface, and the connections kept to it.
 pub(crate) struct Http {
     endpoint: Endpoint,
-    login: Login,
+    pub(super) login: Login,
     /// `None` for plain HTTP: `disable`, or a `prefer` the server did not
     /// take up.
     tls: Option<TlsConnector>,

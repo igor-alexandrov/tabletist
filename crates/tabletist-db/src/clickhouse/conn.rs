@@ -1,14 +1,15 @@
 //! A connection's session with ClickHouse: opened only on one server that
 //! took the login and shows the session its own statements, and asked for
-//! that, for what the server holds ([`catalog`]) and for a table's rows
-//! ([`rows`]). It runs no SQL of a person's or a program's: that is refused
-//! here, below every caller.
+//! that, for what the server holds ([`catalog`]), for a table's rows
+//! ([`rows`]) and for a person's script, once all of it was checked
+//! ([`script`]). It runs no SQL of a program's: that is refused here, below
+//! every caller.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::check::{Server, TWO_SERVERS};
-use super::{Endpoint, Login, Session, catalog, rows};
+use super::{Endpoint, Login, Session, catalog, rows, script};
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
@@ -217,12 +218,18 @@ impl Adapter for Conn {
 
     async fn run_script(
         &self,
-        _texts: Vec<String>,
-        _limit: u32,
-        _mode: ScriptMode,
-        _stop: &StopFlag,
+        texts: Vec<String>,
+        limit: u32,
+        mode: ScriptMode,
+        stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
-        Err(Error::Unsupported(NOT_YET))
+        match mode {
+            ScriptMode::ReadOnly => script::run(&self.session, &texts, limit, stop).await,
+            ScriptMode::Write => Err(Error::ReadOnly),
+            ScriptMode::WriteRolledBack => {
+                Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES))
+            }
+        }
     }
 
     async fn run_read(
@@ -518,14 +525,24 @@ mod tests {
     async fn refuses_statements(connection: &Connection) {
         let stop = StopFlag::new();
         let (to, _from) = tokio::sync::mpsc::channel(1);
-        for text in ["SELECT 1", "DROP TABLE one", ""] {
-            // As another engine's rules cut it: ClickHouse's are not here.
-            let statements = crate::sql::statements(crate::Dialect::Sqlite, text);
-            unsupported(
-                connection
-                    .run_script(&statements, 10, ScriptMode::ReadOnly, &stop)
-                    .await,
-            );
+        for text in [
+            "DROP TABLE one",
+            "SELECT 1; SELECT file('PRIVATE')",
+            "SELECT 1; SELECT 2 SETTINGS a = 1; SELECT 3",
+            "",
+        ] {
+            let statements = crate::sql::statements(crate::Dialect::ClickHouse, text);
+            let ran = connection
+                .run_script(&statements, 10, ScriptMode::ReadOnly, &stop)
+                .await;
+            match ran {
+                Ok(ran) => assert!(text.is_empty() && ran.results.is_empty(), "{text}"),
+                Err(error) => {
+                    let said = error.to_string();
+                    assert!(said.contains("nothing was run"), "{said}");
+                    assert!(!said.contains("PRIVATE"), "{said}");
+                }
+            }
             for mode in [ScriptMode::Write, ScriptMode::WriteRolledBack] {
                 assert!(
                     matches!(
@@ -558,10 +575,13 @@ mod tests {
         };
         unsupported(conn.run_read(&read, limits, &sources, &stop).await);
         let mode = ScriptMode::Write;
-        unsupported(
-            conn.run_script(vec!["SELECT 1".into()], 1, mode, &stop)
-                .await,
-        );
+        let wrote = conn.run_script(vec!["SELECT 1".into()], 1, mode, &stop);
+        assert_eq!(wrote.await, Err(Error::ReadOnly));
+        // Checked under every caller too.
+        let texts = vec!["SELECT 1".into(), "SELECT url('a')".into()];
+        conn.run_script(texts, 1, ScriptMode::ReadOnly, &stop)
+            .await
+            .unwrap_err();
         unsupported(conn.stream_statement("SELECT 1", 1, &to, &stop).await);
     }
 
@@ -797,6 +817,106 @@ mod tests {
         let conn = connect(port, SOON).await.unwrap();
         let error = conn.list_schemas().await.unwrap_err();
         assert!(error.to_string().contains("none of it"), "{error}");
+    }
+
+    /// What the server says of a script's functions, and its database.
+    const OWN: &str = "of\tcalled\tmade_by\tany_case\taggregate\n\
+         String\tString\tString\tString\tString\n\
+         database\tdefault\t\t\t\n\
+         function\tsum\tSystem\t1\t1\nfunction\tlower\tSystem\t1\t0\n";
+
+    async fn ran(
+        answers: &'static [(&str, std::result::Result<&str, &str>)],
+        script: &[&str],
+        stop: &StopFlag,
+    ) -> (Result<ScriptOutcome>, Vec<String>) {
+        let (port, heard) = server(vec![Says::Has(answers)]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        let texts = script.iter().map(|text| (*text).to_owned()).collect();
+        let outcome = conn.run_script(texts, 10, ScriptMode::ReadOnly, stop).await;
+        (outcome, catalog_statements(&heard))
+    }
+
+    #[tokio::test]
+    async fn a_script_runs_in_order_once_each_until_one_fails() {
+        let (outcome, sent) = ran(
+            &[
+                ("AS called", Ok(OWN)),
+                ("SELECT SUM", Ok("a\nUInt8\n7\n")),
+                ("SELECT nope", Err("47")),
+            ],
+            &["SELECT SUM(1) /* first */ AS a", "SELECT nope", "SELECT 3"],
+            &StopFlag::new(),
+        )
+        .await;
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.results.len(), 2);
+        assert!(matches!(
+            &outcome.results[0].outcome,
+            crate::StatementOutcome::Rows { rows, truncated: false, .. }
+                if *rows == [[Value::Int(7)]]
+        ));
+        let crate::StatementOutcome::Error { error, .. } = &outcome.results[1].outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(!format!("{error:?}").contains("PRIVATE"), "{error:?}");
+        assert!(error.to_string().contains("(error 47)"), "{error}");
+        assert!(!outcome.was_cancelled());
+        // The question, and each of the two once, as it was typed.
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[0].contains("system.functions"));
+        assert_eq!(sent[1..], ["SELECT SUM(1) AS a", "SELECT nope"]);
+    }
+
+    #[tokio::test]
+    async fn a_function_a_user_made_keeps_the_whole_script_from_running() {
+        const SHADOWED: &str = "of\tcalled\tmade_by\tany_case\taggregate\n\
+             String\tString\tString\tString\tString\n\
+             database\tdefault\t\t\t\nfunction\tsum\tSystem\t1\t1\n\
+             function\tSUM\tSQLUserDefined\t0\t0\n";
+        for answer in [Ok(SHADOWED), Err("497"), Ok(NAMES)] {
+            let answers: &'static [_] = Box::leak(Box::new([("AS called", answer)]));
+            let script = ["SELECT 1", "SELECT SUM(1)"];
+            let (outcome, sent) = ran(answers, &script, &StopFlag::new()).await;
+            let error = outcome.unwrap_err();
+            assert!(!format!("{error:?}").contains("PRIVATE"), "{error:?}");
+            assert_eq!(sent.len(), 1, "{sent:?}");
+        }
+    }
+
+    /// Each result would fit alone: the second is over what is left.
+    #[tokio::test]
+    async fn a_scripts_results_are_held_to_one_total() {
+        let wide: &'static str = Box::leak(format!("a\nString\n{}\n", "x".repeat(1000)).into());
+        let answers: &'static [_] =
+            Box::leak(Box::new([("AS called", Ok(OWN)), ("SELECT SUM", Ok(wide))]));
+        let (port, heard) = server(vec![Says::Has(answers)]).await;
+        let conn = connect(port, SOON).await.unwrap();
+        let texts = vec!["SELECT SUM(1)".to_owned(); 3];
+        for (total, ran) in [(1500, 2), (100_000, 3)] {
+            let stop = StopFlag::new();
+            let outcome = script::run_holding(&conn.session, &texts, 10, &stop, total)
+                .await
+                .unwrap();
+            assert_eq!(outcome.results.len(), ran, "{outcome:?}");
+            let crate::StatementOutcome::Error { error, .. } = &outcome.results[ran - 1].outcome
+            else {
+                assert_eq!(ran, 3, "{outcome:?}");
+                continue;
+            };
+            assert!(error.to_string().contains("256 MiB"), "{error}");
+        }
+        assert!(catalog_statements(&heard).len() >= 7);
+    }
+
+    #[tokio::test]
+    async fn a_script_stopped_before_it_starts_sends_nothing() {
+        let stop = StopFlag::new();
+        stop.stop();
+        let (outcome, sent) = ran(&[], &["SELECT 1"], &stop).await;
+        let outcome = outcome.unwrap();
+        assert!(outcome.was_cancelled() && outcome.results.is_empty());
+        assert_eq!(sent, [""; 0]);
     }
 
     #[tokio::test]

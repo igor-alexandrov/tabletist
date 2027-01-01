@@ -121,13 +121,11 @@ where under `readonly=2` one could change what the rows are read as. One in
 a subquery still runs, and does not reach how the answer is written.
 
 `readonly=1` is no fence either: `BACKUP` and `KILL` run, and the scalar
-`file('…')` reads a server's file (the probe table below). 5.2.4 needs the
-editor's allowlist, and 5.2.5 and 5.2.6 the checks and the policy of
-`tabletist-access`, before any of them takes a statement from anyone.
+`file('…')` reads a server's file (the probe table below). The editor's
+statements pass the checker below first, and 5.2.5 and 5.2.6 need the checks
+and the policy of `tabletist-access` before they take one from a program.
 
-The `readonly=2` that this design gives the SQL editor is not built. It
-needs a design and an authorization of its own, which says how the settings
-that change the rows' text are kept out.
+The `readonly=2` that this design first gave the SQL editor is not built.
 
 ### Tests
 
@@ -147,7 +145,7 @@ Asked and answered on 2026-10-31.
 | Which URLs are read | `clickhouse://` with `sslmode` and `sslrootcert`, and `http://` and `https://` as ClickHouse Cloud shows them |
 | What TLS `prefer` means without an in-protocol upgrade | Try a TLS handshake once at connect (no certificate check, as libpq's `prefer`); if the server does not speak TLS, plain HTTP for the session |
 | Transport | Our own: tokio, tokio-rustls with `tls::client_config`, HTTP/1.1 by ureq-proto. Not the spike's ureq, not the official `clickhouse` crate |
-| The SQL editor's fence | The server's `readonly=2` behind an allowlist of our own, so `SET` and `SETTINGS` work |
+| The SQL editor's fence | The server's `readonly=2` behind an allowlist of our own, so `SET` and `SETTINGS` work. Changed in 5.2.4: `readonly=1` and a checker, without either |
 
 ## What the server does under `readonly`
 
@@ -180,8 +178,8 @@ the editor and agents get an allowlist of our own in front:
 
 | Request | Level | Our check |
 | --- | --- | --- |
-| Browsing: catalog, rows, counts, DDL, `raw_where` | `readonly=1` | SQL built by `dialect.rs`; `raw_where` checked (below) |
-| SQL editor | `readonly=2` | the allowlist |
+| Browsing: catalog, rows, counts, DDL, `raw_where` | `readonly=1` | SQL built by `dialect.rs`; `raw_where` refused (below) |
+| SQL editor | `readonly=1` (5.2.4; first planned as 2) | the checker |
 | Agents | `readonly=1` | the allowlist without `SET` and `USE`, `check_read`, `effects` |
 
 ## Architecture
@@ -327,8 +325,9 @@ Databases are schemas, as on MySQL.
   notice.
 - `*` leaves `ALIAS` and `MATERIALIZED` columns out. They can be filtered
   and sorted by.
-- `raw_where` is refused, and nothing is sent, until the checker of 5.2.4's
-  SQL reads it: `readonly=1` does not stop `file()`.
+- `raw_where` is refused, and nothing is sent: `readonly=1` does not stop
+  `file()`. The checker below reads whole statements; the grid's own
+  condition is not put through it yet.
 - No row is shown to a user who may not read every column: the error says
   so.
 - `lookup` answers an empty page: there are no foreign keys to look up.
@@ -363,51 +362,81 @@ A lost connection is `ConnectionLost`.
 
 As probed on 25.8:
 
-- Comments: `--` (no space needed after it), `#` followed by a space or
-  `!`, and `/* */`, which nest as on PostgreSQL. `/*! */` is a comment,
-  not run as on MySQL.
+- Comments: `--` (no space needed after it), `//`, `#` followed by a space
+  or `!`, and `/* */`, which nest as on PostgreSQL. `/*! */` is a comment,
+  not run as on MySQL. Any other `#` is an error.
 - Strings: single quotes, with backslash escapes and a doubled quote.
-  Heredocs `$$…$$` and `$tag$…$tag$`, as PostgreSQL's dollar quotes.
+  Heredocs `$$…$$` and `$tag$…$tag$`, whose tag may start with a digit. A
+  tag with no end starts a name.
 - Names: backticks (a backtick doubled) and double quotes. `$` may be
   part of a word.
-- `{name:Type}` is one token, a placeholder: its `:` is not a named
-  parameter's. The token is a name, a colon and a type (names,
-  parentheses, commas, numbers and quoted strings) and nothing else; any
-  other text in braces is not a placeholder.
+- After a name or a closing bracket a dot is a part's (`t.1.2`), and not a
+  number's.
 
-### The allowlist (`sql::refusal`)
+The splitter, the highlighter and the checker read one lexer
+(`sql/clickhouse/lex.rs`), which passes over a text once.
 
-Refused before anything is sent, the sentence naming what it refused:
+### The checker (`sql/clickhouse`)
 
-- a statement whose first keyword is not `SELECT`, `WITH`, `SHOW`,
-  `DESC`, `DESCRIBE`, `EXISTS`, `EXPLAIN`, `SET` or `USE`;
-- an `EXPLAIN` whose explained statement does not begin with `SELECT` or
-  `WITH`, after `EXPLAIN`'s own kind (`AST`, `SYNTAX`, `QUERY TREE`,
-  `PLAN`, `PIPELINE`, `ESTIMATE`, `TABLE OVERRIDE`) and its
-  `name = value` options;
-- a statement that names a `FORMAT` or `INTO OUTFILE` of its own.
+This replaces the allowlist of first keywords and the `readonly=2` planned
+here at first: under `readonly=1` the server still ran `file()`,
+`* APPLY(file)`, `EXPLAIN SELECT file()` and `DESCRIBE TABLE url()`.
 
-`readonly=2` is sent with every editor statement behind it, as
-`query_only` backs SQLite's authorizer. Tests cover every row of the
-probe table, so a server that changes one fails a test.
+- A statement is read by a grammar of its own, and each token must have a
+  place in it. What the grammar does not know is refused. The refusal
+  gives the line and column and repeats nothing that was typed.
+- It takes `SELECT` with `WITH`, joins, `UNION`, `EXCEPT`, `INTERSECT`,
+  grouping, windows and limits; `EXPLAIN` of one with options that are 0
+  or 1; `DESCRIBE` and `EXISTS` of a table by name; `SHOW DATABASES`,
+  `TABLES`, `DICTIONARIES`, `COLUMNS` and `CREATE TABLE`.
+- It has no place for `SETTINGS`, `FORMAT`, `INTO`, `WITH TOTALS`, `APPLY`,
+  `{name:Type}`, `SET` or `USE`.
+- A function is called only by an unquoted name on a fixed list
+  (`functions.rs`), at any depth. Table functions are `numbers`, `zeros`
+  and `generateSeries` alone. Where a function takes another
+  (`arrayMap`), that one is written out (`x -> …`): the server reads a
+  bare name there as a user's function.
+- What is sent is written again from the tokens: no comments, and a
+  heredoc as a plain string. Names and functions keep their spelling.
+- At most 256 KiB a statement, 48 levels, 100 statements and 1 MiB a
+  script.
+
+A user can make a function of any name the server does not itself
+register: `SUM` beside `sum`, or `sumIf`. So before a script runs, one
+statement asks the server, and the script is refused unless:
+
+- each listed function is registered as the server's own;
+- one in other letters (`COUNT`) is of a function read in any case;
+- one with a combinator (`sumIf`, and what the server makes of `DISTINCT`
+  and `FILTER`) is of an aggregate and of combinators the server lists;
+- none of these names is listed as a user's.
+
+The last point assumes that `system.functions` shows the user every row and
+stays as it was until the script has run. A row policy on that table, or a
+function made meanwhile, would get past it. Whoever can do that could as
+well change a view: what a view, or a table of an engine such as `URL`,
+reads is not checked either.
+
+`sql::refusal` still refuses all of ClickHouse's SQL, and so does every
+path of a program's.
 
 ### Running a script
 
-- A script run has its own fresh `session_id`, so a `SET` reaches the
-  run's later statements and never browsing; the session expires on the
-  server. Statements run in order, each a POST, `limit` rows kept per
-  statement. The outcome ends `ScriptEnd::RolledBack`: nothing the run
-  did remains, as on every read-only run.
+- Every statement is checked before the first is sent. They run in order,
+  each one POST under `readonly=1`, sent once, with `limit` rows kept. There
+  is no server session, so nothing passes from one to the next. The same
+  question as above checks that they run in the connection's database.
+- The first error ends the run, and what ran before keeps its result. An
+  error is said by its code in our words; of a syntax error the place is
+  kept.
+- One result holds at most 64 MiB here, and a script's 256 MiB together.
+  The server's own memory has no cap of ours.
 - Cancel: `KILL QUERY WHERE query_id = '…' ASYNC` on the pool's second
-  connection; `StopFlag` is read between statements. Every statement
-  sets `cancel_http_readonly_queries_on_client_close`, so one whose
-  connection closes before the server registered it (where a kill finds
-  nothing) is cancelled by the server. A killed statement
-  ends with code 394, `Error::Cancelled`.
-- `reserved.rs` and `sql::keywords` gain ClickHouse's keywords, which
-  highlighting and completion read. The formatter keeps every word's
-  case outside its keywords (`structure` false, as on MySQL: ClickHouse
-  names and many functions are case-sensitive), and `dashes` is false.
+  connection; `StopFlag` is read before each statement and while it runs.
+  One that has not ended five seconds after a stop is left, and the
+  session stops it before it sends anything else. A killed statement ends
+  with code 394, `Error::Cancelled`; 159 is `Error::Timeout`.
+- The formatter leaves ClickHouse's SQL as it is.
 
 ## Agents (MCP)
 

@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::Dialect;
 
-mod clickhouse;
+pub(crate) mod clickhouse;
 pub mod format;
 mod shape;
 pub use shape::{NotDeletable, OneTable, Run, shown_key, shown_table};

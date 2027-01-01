@@ -353,7 +353,9 @@ impl Connection {
     /// [`Error::ReadOnly`], with nothing sent.
     ///
     /// Refuses the whole script, running nothing, when a statement could
-    /// leave the transaction (see [`sql::refusal`]). `stop` ends the run
+    /// leave the transaction (see [`sql::refusal`]), or on ClickHouse, which
+    /// has none, when one is not wholly of the grammar that only reads
+    /// (`sql::clickhouse`). `stop` ends the run
     /// between statements (and, on SQLite, inside one); the caller also
     /// fires [`CancelHandle::cancel`] for a statement already running.
     pub async fn run_script(
@@ -382,6 +384,15 @@ impl Connection {
                     return Err(Error::Unsupported(script::ROLLED_BACK_WRITES));
                 }
             }
+        }
+        if let Inner::ClickHouse(conn) = &self.inner {
+            if writes {
+                return Err(Error::ReadOnly);
+            }
+            // By the whole of its grammar, and not by what its words refuse.
+            sql::clickhouse::check_script(statements)?;
+            let texts = statements.iter().map(|s| s.text.clone()).collect();
+            return conn.run_script(texts, limit, mode, stop).await;
         }
         let dialect = self.sql_dialect()?;
         for statement in statements {

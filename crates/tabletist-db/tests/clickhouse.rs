@@ -13,7 +13,8 @@ use std::time::Duration;
 use tabletist_db::clickhouse::{Endpoint, Login, Session};
 use tabletist_db::{
     Access, ConnectSpec, Connection, Driver, Error, Filter, FilterOp, HostKeys, ObjectRef, RowPage,
-    RowQuery, Secrets, Sort, SortDir, SshAuth, SshSpec, SshStage, TlsMode, Value,
+    RowQuery, ScriptMode, ScriptOutcome, Secrets, Sort, SortDir, SshAuth, SshSpec, SshStage,
+    StatementOutcome, StopFlag, TlsMode, Value,
 };
 
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
@@ -871,6 +872,8 @@ fn shop_tables() -> Vec<String> {
         format!("GRANT SELECT ON system.processes TO {PART_READER}, {POLICED}"),
         format!(r"GRANT SELECT(n, note) ON {db}.`bo\`oks` TO {PART_READER}"),
         format!(r"GRANT SELECT ON {db}.`bo\`oks` TO {POLICED}"),
+        format!("GRANT SELECT ON {db}.slow TO {POLICED}"),
+        format!("ALTER USER {POLICED} SETTINGS max_execution_time = 2"),
         format!(r"CREATE ROW POLICY ch524 ON {db}.`bo\`oks` USING shelf = 1 TO {POLICED}"),
         format!(
             r"CREATE ROW POLICY ch524_all ON {db}.`bo\`oks` USING 1 TO tabletist, {PART_READER}"
@@ -947,6 +950,9 @@ async fn browses() {
     rows_are_counted_when_asked(&connection).await;
     a_page_and_a_count_are_cancelled(&connection).await;
     refusals_hold_no_word_of_the_servers(&connection).await;
+    scripts_run(&connection).await;
+    a_script_says_what_failed(&connection).await;
+    a_script_is_stopped(&connection).await;
     connection.close().await.unwrap();
     restricted_users_see_their_own().await;
 }
@@ -1236,6 +1242,206 @@ async fn refusals_hold_no_word_of_the_servers(connection: &Connection) {
     assert!(!format!("{error:?}").contains("PRIVATE"), "{error:?}");
 }
 
+async fn script_with(
+    connection: &Connection,
+    text: &str,
+    stop: &StopFlag,
+) -> tabletist_db::Result<ScriptOutcome> {
+    let statements = tabletist_db::sql::statements(tabletist_db::Dialect::ClickHouse, text);
+    connection
+        .run_script(&statements, 5, ScriptMode::ReadOnly, stop)
+        .await
+}
+
+async fn script(connection: &Connection, text: &str) -> ScriptOutcome {
+    let outcome = script_with(connection, text, &StopFlag::new()).await;
+    outcome.unwrap_or_else(|error| panic!("{text}: {error:?}"))
+}
+
+/// The last statement's rows, as they are shown.
+#[track_caller]
+fn rows(outcome: &ScriptOutcome) -> Vec<Vec<String>> {
+    match &outcome.results.last().unwrap().outcome {
+        StatementOutcome::Rows { rows, .. } => rows
+            .iter()
+            .map(|row| {
+                let cells = row.iter().map(|cell| match cell {
+                    Value::Null => "NULL".to_owned(),
+                    cell => shown(cell),
+                });
+                cells.collect()
+            })
+            .collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[track_caller]
+fn failed(outcome: &ScriptOutcome) -> &Error {
+    match &outcome.results.last().unwrap().outcome {
+        StatementOutcome::Error { error, .. } => error,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn scripts_run(connection: &Connection) {
+    let books = format!(r"{}.`bo\`oks`", SHOP.0);
+    for (text, expected) in [
+        ("SELECT 1 // one\n + 2 # two\n", "3"),
+        (r"SELECT $a$it's \n$a$ || $$;$$", r"it's \n;"),
+        (
+            "SELECT SUM(n), COUNT(*), count(DISTINCT shelf) FROM @",
+            "28680,240,3",
+        ),
+        (
+            "SELECT sumIf(n, n < 3), SUM(n) FILTER (WHERE n < 3) FROM @",
+            "3,3",
+        ),
+        ("SELECT quantileExact(0.5)(n) FROM @", "120"),
+        (
+            "WITH top AS (SELECT shelf, max(n) AS most FROM @ GROUP BY shelf HAVING most > 237) \
+             SELECT shelf, most, row_number() OVER (ORDER BY most DESC) FROM top ORDER BY most",
+            "1,238,2;2,239,1",
+        ),
+        (
+            "SELECT a.n, b.n FROM @ AS a INNER JOIN @ AS b ON a.n = b.n + 1 \
+             WHERE a.n < 3 ORDER BY a.n",
+            "1,0;2,1",
+        ),
+        ("SELECT n FROM @ ORDER BY n LIMIT 1 BY shelf LIMIT 2", "0;1"),
+        (
+            "SELECT number FROM numbers(4) ORDER BY number DESC LIMIT 2 OFFSET 1",
+            "2;1",
+        ),
+        (
+            "SELECT shelf, count() FROM @ GROUP BY shelf WITH ROLLUP ORDER BY ALL LIMIT 2",
+            "0,80;0,240",
+        ),
+        ("(SELECT 1 AS a UNION ALL SELECT 2) EXCEPT SELECT 2", "1"),
+        (
+            "SELECT arraySum(arrayMap(x -> x * 2, [1, 2])), [3, 4][2], (5, 6).1",
+            "6,4,5",
+        ),
+        (
+            "SELECT CASE WHEN 1 THEN 'a' ELSE 'b' END, CAST('7', 'Nullable(UInt8)'), '8'::UInt8",
+            "a,7,8",
+        ),
+        (
+            "SELECT toDate('2026-01-31') + INTERVAL 1 DAY, 1 ? 2 : 3",
+            "2026-02-01,2",
+        ),
+        ("EXISTS TABLE @", "1"),
+        (
+            "SELECT x FROM (SELECT 1 AS x) ARRAY JOIN [1, 2] AS y",
+            "1;1",
+        ),
+        ("SELECT currentDatabase()", "default"),
+    ] {
+        let text = text.replace('@', &books);
+        let outcome = script(connection, &text).await;
+        let found: Vec<_> = rows(&outcome).iter().map(|row| row.join(",")).collect();
+        assert_eq!(found.join(";"), expected, "{text}");
+    }
+    for text in [
+        "EXPLAIN SELECT n FROM @",
+        "EXPLAIN PLAN indexes = 1, actions = 1 SELECT n FROM @ WHERE shelf = 1",
+        "EXPLAIN PIPELINE SELECT n FROM @",
+        "EXPLAIN AST SELECT n FROM @",
+        "EXPLAIN SYNTAX SELECT n FROM @",
+        "EXPLAIN QUERY TREE SELECT n FROM @",
+        "EXPLAIN ESTIMATE SELECT n FROM @",
+        "DESCRIBE TABLE @",
+        "SHOW CREATE TABLE @",
+        "SHOW COLUMNS FROM @",
+        "SHOW TABLES FROM system LIKE 'on%'",
+        "SHOW DATABASES",
+    ] {
+        let outcome = script(connection, &text.replace('@', &books)).await;
+        assert!(!rows(&outcome).is_empty(), "{text}");
+    }
+
+    // In order, each cut at its own limit, and the next waits for none.
+    let outcome = script(
+        connection,
+        "SELECT 1; SELECT number FROM numbers(9);; SELECT 3;",
+    )
+    .await;
+    let cut: Vec<_> = outcome
+        .results
+        .iter()
+        .map(|result| match &result.outcome {
+            StatementOutcome::Rows {
+                rows, truncated, ..
+            } => (rows.len(), *truncated),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(cut, [(1, false), (5, true), (1, false)]);
+}
+
+async fn a_script_says_what_failed(connection: &Connection) {
+    let gone = format!(
+        "SELECT 1; SELECT PRIVATE_gone FROM {}.a_view; SELECT 2",
+        SHOP.0
+    );
+    for (text, code) in [
+        (gone.as_str(), "47"),
+        ("SELECT 1; SELECT * FROM PRIVATE_gone.PRIVATE", "81"),
+        ("SELECT 1; SELECT toUInt8('PRIVATE')", "6"),
+        ("SELECT 1; SELECT lower('PRIVATE', 1)", "42"),
+    ] {
+        let outcome = script(connection, text).await;
+        assert_eq!(outcome.results.len(), 2, "{outcome:?}");
+        let error = failed(&outcome);
+        let said = format!("{error:?}{error}");
+        assert!(said.contains(&format!("(error {code})")), "{said}");
+        assert!(
+            !said.contains("PRIVATE") && !said.contains("DB::"),
+            "{said}"
+        );
+    }
+    // The checker leaves what binds to what to the server. The place it
+    // gives is that in what was typed.
+    let text = "/* é */ SELECT 1 NOT IN 2 BETWEEN 3";
+    let outcome = script(connection, text).await;
+    let StatementOutcome::Error { error, position } = &outcome.results[0].outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(error.to_string().contains("(error 62)"), "{error}");
+    let place = position.unwrap();
+    assert!(place > "/* é */ SELECT 1".chars().count(), "{place}");
+    assert!(place <= text.chars().count() + 1, "{place}");
+    rows(&script(connection, "SELECT 1").await);
+}
+
+async fn a_script_is_stopped(connection: &Connection) {
+    let text = format!("SELECT 1; SELECT count() FROM {}.slow; SELECT 2", SHOP.0);
+    // With the cancel a caller sends beside the stop, and without.
+    for cancels in [true, false] {
+        let stop = StopFlag::new();
+        let cancel = connection.cancel_handle();
+        let stopping = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            stop.stop();
+            if cancels {
+                cancel.cancel().await.unwrap();
+            }
+        };
+        let started = std::time::Instant::now();
+        let (outcome, ()) = tokio::join!(script_with(connection, &text, &stop), stopping);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.results.len(), 2, "{outcome:?}");
+        assert_eq!(outcome.results[1].outcome, StatementOutcome::Cancelled);
+        let most = if cancels { 4 } else { 8 };
+        assert!(
+            started.elapsed() < Duration::from_secs(most),
+            "cancels: {cancels}"
+        );
+        // The session goes on, and none of the script did.
+        rows(&script(connection, "SELECT 1").await);
+    }
+}
+
 async fn restricted_users_see_their_own() {
     // Two columns of four: no page that says nothing of the others.
     let connection = open_as(PART_READER, TEST_KEY).await;
@@ -1250,6 +1456,12 @@ async fn restricted_users_see_their_own() {
     let page = connection.fetch_rows(&books()).await.unwrap();
     assert_eq!((page.rows.len(), page.has_more), (80, false));
     assert_eq!(connection.count_rows(&books()).await, Ok(80));
+    // Two seconds are all that this user's profile gives a statement.
+    let slow = format!("SELECT COUNT(*) FROM {}.slow", SHOP.0);
+    let outcome = script(&connection, &format!("SELECT 1; {slow}; SELECT 2")).await;
+    assert_eq!(outcome.results.len(), 2, "{outcome:?}");
+    assert_eq!(failed(&outcome), &Error::Timeout);
+    rows(&script(&connection, "SELECT 1").await);
     connection.close().await.unwrap();
 }
 

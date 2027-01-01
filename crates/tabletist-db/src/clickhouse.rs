@@ -1,7 +1,7 @@
 //! ClickHouse over its HTTP interface. A `Connection` opens a session of it
 //! (`conn`) on one server that shows it its own statements (`check`), and
-//! reads what the server holds (`catalog`), but no rows and no SQL of a
-//! person's yet (see
+//! reads what the server holds (`catalog`), a table's rows (`rows`) and a
+//! script that `sql::clickhouse` has checked (`script`) (see
 //! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`).
 //!
 //! Each statement is one POST (`http`). Rows come back as
@@ -25,6 +25,7 @@ mod conn;
 mod http;
 mod read;
 mod rows;
+mod script;
 pub(crate) mod types;
 
 use std::hash::{BuildHasher, RandomState};
@@ -184,6 +185,21 @@ impl Session {
         limit: u32,
         settings: &[(&str, &str)],
     ) -> Result<RowPage> {
+        self.run_within(sql, params, limit, settings, MAX_HELD)
+            .await
+            .map(|(page, _)| page)
+    }
+
+    /// [`Self::run`] of an answer that may hold `budget` bytes here, and
+    /// what it holds.
+    async fn run_within(
+        &self,
+        sql: impl FnOnce(&str) -> String,
+        params: &[String],
+        limit: u32,
+        settings: &[(&str, &str)],
+        budget: usize,
+    ) -> Result<(RowPage, usize)> {
         let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
         // A statement left mid-run that could not be stopped then: it is
         // stopped now, or nothing else runs.
@@ -208,7 +224,14 @@ impl Session {
         };
         let mut ended = false;
         let read = self
-            .read_rows(&sql(&id), params, limit, &id, settings, &mut ended)
+            .read_rows(
+                &sql(&id),
+                params,
+                (limit, budget),
+                &id,
+                settings,
+                &mut ended,
+            )
             .await;
         if ended {
             running.ended();
@@ -223,15 +246,17 @@ impl Session {
             columns,
             rows,
             more,
+            held,
         } = read?;
-        Ok(RowPage {
+        let page = RowPage {
             columns,
             rows,
             has_more: more,
             ordered_by_key: false,
             elapsed: started.elapsed(),
             positions: None,
-        })
+        };
+        Ok((page, held))
     }
 
     /// `ended` is set once the statement is known to have ended, or never
@@ -240,7 +265,7 @@ impl Session {
         &self,
         sql: &str,
         params: &[String],
-        limit: u32,
+        (limit, budget): (u32, usize),
         id: &str,
         more: &[(&str, &str)],
         ended: &mut bool,
@@ -278,7 +303,7 @@ impl Session {
         read_tsv(
             BufReader::new(answer.body),
             limit,
-            MAX_HELD,
+            budget,
             tag.as_deref(),
             ended,
         )
