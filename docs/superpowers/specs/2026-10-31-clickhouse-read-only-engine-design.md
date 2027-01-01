@@ -32,9 +32,17 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | 5.2.1 | The transport (built) | 1 |
 | 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
 | 5.2.3 | The catalog, in the desktop (built) | 2, 3 |
-| 5.2.4 | SQL and grids, in the desktop (built; measured and hardened last) | 2, 3 |
+| 5.2.4 | SQL and grids, in the desktop (built) | 2, 3 |
 | 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
 | 5.2.6 | Standalone mode | none |
+
+5.2.5 and 5.2.6 open nothing by themselves. Until `Driver::program_dialect()`
+names ClickHouse, a program is told of no such connection. Before it does,
+each needs, beside the checker: the limits and the log of
+`tabletist-access`, an answer to what a view or a table's engine reads behind
+its name (the checker does not look there, and a person's trust in the server
+is not a program's), and a refusal for a connection that hides a table or
+masks a column.
 
 MCP is deprecated and gains nothing here: what "Agents (MCP)" says of
 checks, limits and refusals is for `tabletist-access`. The website's pages
@@ -127,8 +135,15 @@ come with what they describe, and name no phase and no pull request.
   proof of a single server, and nothing says so to the person.
 - A user whose profile sets `readonly`, 1 or 2, is refused: the server
   takes no setting from it, and no statement goes without `readonly=1`.
-- The row bound is not a page's: many long rows in one page have no bound
-  together.
+- One result holds at most 64 MiB here and a script's 256 MiB together, as
+  errors and never as parts. Nothing caps what a statement takes on the
+  server: its memory is the user's settings profile's to limit. Whether
+  Tabletist should send a cap of its own is not decided.
+- What a view or a table of an engine such as `URL` reads is not checked, and
+  that a function is the server's own rests on `system.functions` as the user
+  is shown it. A person connects to a server whose administrators they trust.
+- Pages are `LIMIT` and `OFFSET` over an order that is not unique, so a row can
+  show twice or not at all, and a late page costs the server the ones before.
 - At trace, `ureq_proto` logs every byte sent and read, the password among
   them. The app turns those lines off, and where a `RUST_LOG` lets one
   through it is written without its contents. Any other program that uses
@@ -157,7 +172,8 @@ The `readonly=2` that this design first gave the SQL editor is not built.
 CI runs the library's, the server's and the core's ClickHouse tests against the
 compose server (25.8), over HTTP, HTTPS and an SSH tunnel, in the
 integration job's ClickHouse step. It fails if a URL is missing. This
-replaces what these files say of ClickHouse not being in CI. The Bookshop
+replaces what these files say of ClickHouse not being in CI. The window's
+live tests (`src/ui/clickhouse_live_tests.rs`) run by hand. The Bookshop
 fixture and the `agent` and `ddl` suites are not part of it yet.
 
 ## Decisions taken with the user
@@ -553,11 +569,14 @@ path of a program's.
 
 ## Website
 
-`_reference/connections.md` (the engine, its URLs, read-only),
-`_reference/settings-and-files.md` (the `clickhouse` driver key), and the
-guides that list engines: getting started, the SQL editor (the
-allowlist), browsing data, agents (no hiding or masking yet). No version
-is named.
+As built: `docs/src/content/docs/connections.md` (the engine, its rights, its
+URLs, what stays with the server), `browsing-data.md` (order, filters, values,
+exports), `sql-editor.md` (what runs, the functions, the limits) and a line
+where the other pages list engines. The product page is an entry of
+`docs/src/data/databases.ts`. No docs page names a version. What no release
+has is marked by `NEXT` in `docs/src/data/site.ts`, the notes of
+`PageTitle.astro`, and one sentence in `connections.md` and one in the README,
+which go when it ships.
 
 ## Phases, a plan each
 
