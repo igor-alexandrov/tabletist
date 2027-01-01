@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use crate::Dialect;
 
+mod clickhouse;
 pub mod format;
 mod shape;
 pub use shape::{NotDeletable, OneTable, Run, shown_key, shown_table};
@@ -271,6 +272,15 @@ impl Dialect {
 
 /// Splits `text` into tokens that cover it end to end.
 pub fn tokenize(dialect: Dialect, text: &str) -> Vec<Token> {
+    match dialect {
+        // Its rules look at the token before, and differ in most.
+        Dialect::ClickHouse => return clickhouse::lex::tokenize(text),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -2136,7 +2146,12 @@ mod tests {
                 .collect();
             texts.extend(level.iter().cloned());
         }
-        for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
+        for dialect in [
+            Dialect::Postgres,
+            Dialect::MySql,
+            Dialect::Sqlite,
+            Dialect::ClickHouse,
+        ] {
             for text in &texts {
                 let mut at = 0;
                 for token in tokenize(dialect, text) {
