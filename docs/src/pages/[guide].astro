@@ -13,7 +13,6 @@ import Platforms from '../components/site/Platforms.astro';
 import Cta from '../components/site/Cta.astro';
 import { cli } from '../lib/cli';
 import { guides, type Guide } from '../data/guides';
-import { NEXT } from '../data/site';
 export const getStaticPaths = () => guides.map((g) => ({ params: { guide: g.slug }, props: { g } }));
 const { g } = Astro.props as { g: Guide };
 const entry = (await getEntry('docs', g.slug))!;
@@ -33,7 +32,7 @@ const schema = { '@context': 'https://schema.org', '@type': 'TechArticle', headl
 			{v === 'csv' && <><Sql title="returns.csv" code={`SELECT reason, count(*) AS return_count\nFROM returns\nGROUP BY reason\nORDER BY return_count DESC, reason;`} /><Result cols={['reason', 'return_count']} num={[1]} rows={[['damaged', 2], ['wrong title', 1]]} /></>}
 			{v === 'join' && <><Sql title="returns.csv + PostgreSQL" code={`SELECT r.order_id, r.reason\nFROM returns AS r\nLEFT JOIN store.sample_orders AS o\n  ON o.id = r.order_id\nWHERE o.id IS NULL;`} /><Result cols={['order_id', 'reason']} num={[0]} rows={[[104, 'damaged']]} caption="The return with no order" /></>}
 			{v === 'linux' && <Shot name="omarchy-books-table" alt="Tabletist in its Omarchy look with the books table open" eager />}
-			{v === 'mcp' && <><Term title="Set up before (still works)" text={'$ claude mcp add tabletist -- tabletist mcp'} /><Term title="Set up now" text={cli('connections')} /><p class="fine today-only"><span class="chip amber">Ships in {NEXT}</span> The command line. Until then, use MCP.</p></>}
+			{v === 'mcp' && <><Term title="Set up before (still works)" text={'$ claude mcp add tabletist -- tabletist mcp'} /><Term title="Set up now" text={cli('connections')} /></>}
 		</div>
 	</Hero>
 	<section class="section flush body"><div class="wrap art">

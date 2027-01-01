@@ -4,9 +4,8 @@ import Site from '../layouts/Site.astro';
 import Cmd from '../components/site/Cmd.astro';
 import Icon from '../components/site/Icon.astro';
 import Look from '../components/site/Look.astro';
-import Since from '../components/site/Since.astro';
 import Cta from '../components/site/Cta.astro';
-import { DL, RELEASE, REPO, NEXT } from '../data/site';
+import { DL, RELEASE, REPO } from '../data/site';
 const { Content } = await render((await getEntry('docs', 'download'))!);
 const v = RELEASE, mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 const os = [
@@ -34,8 +33,8 @@ const os = [
 	<section class="section"><div class="wrap"><div class="cells two" style="--n:2">
 		<div><h2 class="h">New here?</h2><p>Open the sample database first. It lives in a temporary folder and never touches your connections.</p><Cmd text="tabletist --demo" /><p><a class="more" href="/getting-started/">Getting started</a></p></div>
 		<div><h2 class="h">Updating?</h2><p>Tabletist checks for new versions. On macOS and from the AppImage it can install them. Homebrew and Fedora update it with everything else.</p><Cmd text="brew upgrade --cask tabletist" /><p><a class="more" href={`${REPO}/releases/tag/v${v}`}>Release notes</a></p></div>
-		<div><h2 class="h">After the command?</h2><p>It is the same program. <span class="today-only">Version {v} runs <code>--demo</code> and <code>mcp</code>. The query commands ship in {NEXT}.</span><span class="next-only">Check that it reaches the app:</span></p><div class="next-only"><Cmd text="tabletist doctor" /></div><p><a class="more" href="/command-line/#where-the-program-is">Where the program is</a></p></div>
-		<div><h2 class="h">On a server or CI runner?</h2><p><Since /> <code>tabletist-cli</code> is the read-only command line alone, for Linux, macOS and Windows. It needs no app and no desktop. An administrator writes the profile it reads from. Proposals still need the app.</p><p><a class="more" href="/standalone-command-line/#install">Install tabletist-cli</a></p></div>
+		<div><h2 class="h">After the command?</h2><p>It is the same program. Check that it reaches the app:</p><Cmd text="tabletist doctor" /><p><a class="more" href="/command-line/#where-the-program-is">Where the program is</a></p></div>
+		<div><h2 class="h">On a server or CI runner?</h2><p><code>tabletist-cli</code> is the read-only command line alone, for Linux, macOS and Windows. It needs no app and no desktop. An administrator writes the profile it reads from. Proposals still need the app.</p><p><a class="more" href="/standalone-command-line/#install">Install tabletist-cli</a></p></div>
 	</div></div></section>
 
 	<section class="section tint" id="verify"><div class="wrap split top">
@@ -43,7 +42,7 @@ const os = [
 		<div class="stack"><p><b>macOS and Linux</b></p><Cmd text="shasum -a 256 -c checksums.txt --ignore-missing" /><p><b>Windows PowerShell</b></p><Cmd text={`Get-FileHash tabletist-v${v}-x86_64-pc-windows-msvc-setup.exe`} /></div>
 	</div></section>
 
-	<section class="section"><div class="wrap split top"><div class="side"><h2>Every way to install</h2><p>The reference, with each package manager, update path and removal.</p><div style="margin-top:1.4rem;max-width:15rem"><Look /></div></div><article class="prose"><p class="today-only"><Since /> The command line alone, for servers. Release {v} has no <code>tabletist-cli</code> archive.</p><Content /></article></div></section>
+	<section class="section"><div class="wrap split top"><div class="side"><h2>Every way to install</h2><p>The reference, with each package manager, update path and removal.</p><div style="margin-top:1.4rem;max-width:15rem"><Look /></div></div><article class="prose"><Content /></article></div></section>
 	<Cta title="Installed? Open something." primary={['Getting started', '/getting-started/']} second={['Explore the CLI', '/cli/']} />
 </Site>
 <script>

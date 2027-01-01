@@ -6,9 +6,8 @@ import Shot from '../components/site/Shot.astro';
 import Sql from '../components/site/Sql.astro';
 import Edits from '../components/site/Edits.astro';
 import Rights from '../components/site/Rights.astro';
-import Since from '../components/site/Since.astro';
 import Cta from '../components/site/Cta.astro';
-import { GITHUB, REPO, RELEASE, NEXT, MEASURED } from '../data/site';
+import { GITHUB, REPO, RELEASE, MEASURED } from '../data/site';
 const engines = [
 	['postgresql', 'PostgreSQL', 'read, edit'], ['mysql', 'MySQL', 'read, edit'], ['mariadb', 'MariaDB', 'read, edit'], ['sqlite', 'SQLite', 'read, edit'],
 	['duckdb', 'DuckDB', 'read, edit'], ['bigquery', 'BigQuery', 'read-only'], ['redis', 'Redis', 'read-only'],
@@ -19,20 +18,18 @@ const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication
 	<section class="top">
 		<div class="wrap intro">
 			<h1>A database client for <em>you and your agents.</em></h1>
-			<p class="next-only">A native desktop app for you. A CLI for your coding agents. Shared database connections, permissions you control and changes you approve.</p>
-			<p class="today-only">A native desktop app for humans. A powerful CLI for coding agents. One place to manage database connections, permissions and access.</p>
+			<p>A native desktop app for you. A CLI for your coding agents. Shared database connections, permissions you control and changes you approve.</p>
 			<div class="row">
 				<a class="btn primary" href="/download/" data-dl>Download Tabletist</a>
 				<a class="btn dark" href="/cli/"><span class="mono" aria-hidden="true">$</span>Explore the CLI</a>
 				<a class="btn quiet" href={REPO}><Icon name="github" size={18} />Star on GitHub</a>
 			</div>
 			<script is:inline>(function (n) { if (n) document.querySelector('[data-dl]').textContent = 'Download for ' + n; })({ mac: 'macOS', win: 'Windows', linux: 'Linux' }[document.documentElement.dataset.os]);</script>
-			<p class="free">Free and open source · macOS · Windows · Linux<span class="today-only"> · CLI queries <a href="/changelog/#next">ship in {NEXT}</a></span></p>
+			<p class="free">Free and open source · macOS · Windows · Linux</p>
 		</div>
 		<div class="wrap stage">
-			<Demo /><Demo lead />
-			<p class="fine under today-only"><Since /> The <code>tabletist query</code> family of commands is on the main branch and ships in {NEXT}.</p>
-			<p class="fine under next-only">The app and the command line are one download.</p>
+			<Demo />
+			<p class="fine under">The app and the command line are one download.</p>
 		</div>
 	</section>
 
@@ -52,13 +49,11 @@ const schema = { '@context': 'https://schema.org', '@type': 'SoftwareApplication
 
 	<section class="section"><div class="wrap">
 		<div class="head wide">
-			<h2 class="today-only">Your agent gets its own rights.</h2>
-			<h2 class="next-only">One connection. Separate permissions. You approve what your agent writes.</h2>
+			<h2>One connection. Separate permissions. You approve what your agent writes.</h2>
 			<p>A coding agent asks Tabletist, and Tabletist opens the connection. <a href="/security/#boundaries">Your agent doesn’t need the database password.</a> You decide which tables exist for it, which values it can read and whether it may propose a change.</p>
 		</div>
 		<Rights />
-		<p class="fine aside today-only"><Since /> The command line and proposals. In {RELEASE}, agents connect over MCP and can only read.</p>
-		<p class="fine aside next-only">Agents you already set up over MCP <a href="/mcp-migration/">keep working</a>. Proposing a change takes the command line.</p>
+		<p class="fine aside">Agents you already set up over MCP <a href="/mcp-migration/">keep working</a>. Proposing a change takes the command line.</p>
 		<p class="after"><a class="more" href="/ai-agents/">How agent access works</a> <a class="more" href="/security/#boundaries">What it does not protect against</a></p>
 	</div></section>
 

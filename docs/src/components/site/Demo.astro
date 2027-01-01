@@ -4,12 +4,11 @@
 import Shot from './Shot.astro';
 import Proposal from './Proposal.astro';
 import Term from './Term.astro';
-import { proposalFirst, scenarios } from '../../data/scenarios';
-// `lead` opens with a proposal. Only one of the two is published.
-const { lead = false } = Astro.props;
-const list = lead ? proposalFirst : scenarios, id = lead ? 'n' : 'd';
+import { scenarios } from '../../data/scenarios';
+// It opens with the proposal, the last of the scenarios.
+const list = [scenarios[5], ...scenarios.slice(0, 5)], id = 'd';
 ---
-<div class:list={['demo', lead ? 'next-only' : 'today-only']} data-tabs>
+<div class="demo" data-tabs>
 	<div class="tabs" role="tablist" aria-label="Bookshop walkthrough">
 		{list.map((s, i) => <button role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{s.tab}</button>)}
 	</div>
@@ -17,7 +16,7 @@ const list = lead ? proposalFirst : scenarios, id = lead ? 'n' : 'd';
 	{list.map((s, i) => (
 		<div role="tabpanel" id={`${id}-p${i}`} aria-labelledby={`${id}-t${i}`} hidden={i !== 0} class="panel">
 			{s.shot ? <div class="pair">
-				<div class="side"><p class="who"><b>You, in the app</b><span>{s.app}</span></p><Shot name={s.shot} alt={s.alt!} crop={1.28} eager={i === 0 && !lead} /></div>
+				<div class="side"><p class="who"><b>You, in the app</b><span>{s.app}</span></p><Shot name={s.shot} alt={s.alt!} crop={1.28} /></div>
 				<div class="side"><p class="who"><b>Your agent, in the shell</b><span>{s.shell}</span></p><Term text={s.text!} title="Bookshop" fill /></div>
 			</div> : <Proposal id={`${id}-s`} />}
 		</div>

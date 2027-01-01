@@ -2,7 +2,7 @@
 // Starlight's title, then a line on pages about what no release has yet.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
 import { NEXT, RELEASE } from '../data/site';
-const next = { 'standalone-command-line': 'The standalone command line and its archives', connections: 'Connection imports, ClickHouse and Redis keys for programs', 'getting-started': 'Connection imports', 'keyboard-shortcuts': 'The shortcuts for importing connections, replaying a call and ClickHouse', 'files-and-command-line': 'The read commands, the background service and the standalone command line', 'administrator-policy': 'The rules for Redis keys and the standalone command line', 'command-line': 'The commands on this page', 'saved-queries': 'Saved and published queries', 'proposed-changes': 'Proposed changes', 'mcp-migration': 'The command line this guide moves to', agents: 'The command line, published queries, proposed changes, replays and Redis keys on this page', 'settings-window': 'The background service, start at login and the command line test' } as Record<string, string>;
+const next = {} as Record<string, string>;
 const what = next[Astro.locals.starlightRoute.id];
 ---
 <Default />
