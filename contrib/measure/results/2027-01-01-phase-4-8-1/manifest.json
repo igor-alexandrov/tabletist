@@ -1,0 +1,247 @@
+{
+  "HEAD": {
+    "commit": "4c01db4798285bc8e4bc46e69909655086e87167",
+    "version": "2026.12.3",
+    "lock_sha256": "581439921036f3243d8288aefb52e9719c87a2824496f6042d059638a50c98d8",
+    "binaries": {
+      "tabletist": {
+        "path": "target/phase481/build-HEAD/release/tabletist",
+        "sha256": "7992d801869ad58f84e921310b743e94bb911812f52f3102720952c49ac86567",
+        "bytes": 122785032,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/HEAD/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-HEAD",
+          "-p",
+          "tabletist",
+          "--bin",
+          "tabletist"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      },
+      "tabletist-cli": {
+        "path": "target/phase481/build-HEAD/release/tabletist-cli",
+        "sha256": "393eadeab915c396eb5863b49111eb35d178163b167b837c3f2e7c8bfa92726b",
+        "bytes": 81758912,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/HEAD/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-HEAD",
+          "-p",
+          "tabletist-cli",
+          "--bin",
+          "tabletist-cli"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      }
+    },
+    "profile": {
+      "lto": "thin",
+      "codegen-units": 1,
+      "strip": true,
+      "panic": "abort"
+    },
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)\nbinary: rustc\ncommit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea\ncommit-date: 2026-08-18\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.0\nLLVM version: 22.1.8"
+  },
+  "v0.11.2": {
+    "commit": "90dd0ef3f379aac04d3316f1ae6bd7c2d10a55d7",
+    "version": "0.11.2",
+    "lock_sha256": "e77a5604589cb6190e049054188157ab0d63f73df5113b37762f81554f5ea5fa",
+    "binaries": {
+      "tabletist": {
+        "path": "target/phase481/build-v0.11.2/release/tabletist",
+        "sha256": "a6938132ea1b4fa61f6878efeb7992f7b7ec4d7e47a8dc08ded64824647249ad",
+        "bytes": 121551424,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/v0.11.2/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-v0.11.2",
+          "-p",
+          "tabletist",
+          "--bin",
+          "tabletist"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      }
+    },
+    "profile": {
+      "lto": "thin",
+      "codegen-units": 1,
+      "strip": true,
+      "panic": "abort"
+    },
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)\nbinary: rustc\ncommit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea\ncommit-date: 2026-08-18\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.0\nLLVM version: 22.1.8"
+  },
+  "v2026.12.2": {
+    "commit": "a5102484d5f542af5c9bb0a0872250462ad6e04d",
+    "version": "2026.12.2",
+    "lock_sha256": "f59c7972bd1c43fab9b1bd2cdf1f9cb6e98ce597a38912f1a044b30cbee95d8d",
+    "binaries": {
+      "tabletist": {
+        "path": "target/phase481/build-v2026.12.2/release/tabletist",
+        "sha256": "c1ac2bc68eed9e4c6382e4de61d42208931d8156adcd3764e18cf27474e0cc94",
+        "bytes": 122497544,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/v2026.12.2/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-v2026.12.2",
+          "-p",
+          "tabletist",
+          "--bin",
+          "tabletist"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      },
+      "tabletist-cli": {
+        "path": "target/phase481/build-v2026.12.2/release/tabletist-cli",
+        "sha256": "9a1e786b848dec8726ed3f0a6ee93b1f0ca2d0db367b6c1379e735dc9bf85f71",
+        "bytes": 81524032,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/v2026.12.2/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-v2026.12.2",
+          "-p",
+          "tabletist-cli",
+          "--bin",
+          "tabletist-cli"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      }
+    },
+    "profile": {
+      "lto": "thin",
+      "codegen-units": 1,
+      "strip": true,
+      "panic": "abort"
+    },
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)\nbinary: rustc\ncommit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea\ncommit-date: 2026-08-18\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.0\nLLVM version: 22.1.8"
+  },
+  "v2026.12.3": {
+    "commit": "3b86e19e03a0126be2a9d8acd16297f9d4e9ac72",
+    "version": "2026.12.3",
+    "lock_sha256": "581439921036f3243d8288aefb52e9719c87a2824496f6042d059638a50c98d8",
+    "binaries": {
+      "tabletist": {
+        "path": "target/phase481/build-v2026.12.3/release/tabletist",
+        "sha256": "b086e4a19608e1ccf5c2981676dc1331b99a1502346179fb38186adf59ce3a60",
+        "bytes": 122530696,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/v2026.12.3/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-v2026.12.3",
+          "-p",
+          "tabletist",
+          "--bin",
+          "tabletist"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      },
+      "tabletist-cli": {
+        "path": "target/phase481/build-v2026.12.3/release/tabletist-cli",
+        "sha256": "92bc71ae51746aaccec79fa550bade8f8a0cf5323c04ca03d08d36cc0f9d256b",
+        "bytes": 81530816,
+        "command": [
+          "cargo",
+          "build",
+          "--manifest-path",
+          "target/phase481/v2026.12.3/Cargo.toml",
+          "-j16",
+          "--locked",
+          "--release",
+          "--target-dir",
+          "target/phase481/build-v2026.12.3",
+          "-p",
+          "tabletist-cli",
+          "--bin",
+          "tabletist-cli"
+        ],
+        "libraries": [
+          "/lib64/ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libstdc++.so.6"
+        ]
+      }
+    },
+    "profile": {
+      "lto": "thin",
+      "codegen-units": 1,
+      "strip": true,
+      "panic": "abort"
+    },
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)\nbinary: rustc\ncommit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea\ncommit-date: 2026-08-18\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.0\nLLVM version: 22.1.8"
+  }
+}

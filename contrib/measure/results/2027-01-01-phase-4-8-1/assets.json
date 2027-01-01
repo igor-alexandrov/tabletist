@@ -1,0 +1,272 @@
+{
+  "v0.11.2": [
+    {
+      "digest": "sha256:27df24277d4a3d370c8cbe5bf031a2a2641cebe821a161fb3bd71fd525b9ad17",
+      "name": "checksums.txt",
+      "size": 1092
+    },
+    {
+      "digest": "sha256:efdda8b9cc651dc198282fce7b5b3744bbccdff5bcf7bfd13d8d4dd0365268f8",
+      "name": "checksums.txt.sig",
+      "size": 64
+    },
+    {
+      "digest": "sha256:32a4621a5b83ffee76f87cace027de0e05040d2c2f6fa1f9f6012ffdddd63125",
+      "name": "tabletist-0.11.2-aarch64.AppImage",
+      "size": 38492680
+    },
+    {
+      "digest": "sha256:3fc0e40ab90a0f4cfcf75473bbd4e0e4c8ca3a8b4ef137f0a09abe810559bd34",
+      "name": "tabletist-0.11.2-x86_64.AppImage",
+      "size": 41773560
+    },
+    {
+      "digest": "sha256:1f17763810383e8ff3a3796b5ce8b5e5e33396678606f272924242151da401d4",
+      "name": "tabletist-v0.11.2-aarch64-pc-windows-msvc-setup.exe",
+      "size": 23568423
+    },
+    {
+      "digest": "sha256:e0eda0caaaa27e536b85feed63b4835b73c5d1b234adc8f6df12b5b287634861",
+      "name": "tabletist-v0.11.2-aarch64-pc-windows-msvc.zip",
+      "size": 32083170,
+      "binary": 86476800
+    },
+    {
+      "digest": "sha256:99e200380107e5cd8b64f821c0caf978b00ec31d98fb06aad9590f685d4fe8e9",
+      "name": "tabletist-v0.11.2-aarch64-unknown-linux-gnu.tar.gz",
+      "size": 41675892,
+      "binary": 102884056
+    },
+    {
+      "digest": "sha256:4000268a2e94ddc83f16e462d24d71ca74b6a339e5ee9402ca598eb1b4c83d59",
+      "name": "tabletist-v0.11.2-macos-universal.dmg",
+      "size": 84647865
+    },
+    {
+      "digest": "sha256:493dc8f28ef1378ae8b4a941a3c6f0fc27f755b3f6bf3ee93704c85a8534dc2d",
+      "name": "tabletist-v0.11.2-source.tar.gz",
+      "size": 26322043
+    },
+    {
+      "digest": "sha256:9e649dd9a96d97406830f90ff8a8c5f057381df3b235376bdfcf5d869037311a",
+      "name": "tabletist-v0.11.2-x86_64-pc-windows-msvc-setup.exe",
+      "size": 24761516
+    },
+    {
+      "digest": "sha256:9bea265c663429d3da42507c7ac620681590d3aef00d8ceb3d387c0ca189aeb4",
+      "name": "tabletist-v0.11.2-x86_64-pc-windows-msvc.zip",
+      "size": 32949785,
+      "binary": 88931840
+    },
+    {
+      "digest": "sha256:516e5595c401591f8832d2b8dce533436939b369996e178d8d537c9bf972509d",
+      "name": "tabletist-v0.11.2-x86_64-unknown-linux-gnu.tar.gz",
+      "size": 45198965,
+      "binary": 116894840
+    }
+  ],
+  "v2026.12.2": [
+    {
+      "digest": "sha256:3287bcb95d3022893ae1b200a5792f7eb77830aee42277ae481525440a37075a",
+      "name": "checksums.txt",
+      "size": 1843
+    },
+    {
+      "digest": "sha256:66e644e92e99eeb9d1c333f171f3c4430323a55b8394560436c02d0944ac7776",
+      "name": "checksums.txt.sig",
+      "size": 64
+    },
+    {
+      "digest": "sha256:72bf418cf581dc1535483a64e476fc10fedc5051246d6b255f59877b01f1c9b9",
+      "name": "tabletist-2026.12.2-aarch64.AppImage",
+      "size": 41105928
+    },
+    {
+      "digest": "sha256:fdcf7ab7c762fe420999a3e0c5b0bf3c519ad466d43b11158543f59b2744f744",
+      "name": "tabletist-2026.12.2-x86_64.AppImage",
+      "size": 44116472
+    },
+    {
+      "digest": "sha256:cf3dd7fb099a81a3a852ab17b743058b9d13cce65416fd2befa1b837e354f3d0",
+      "name": "tabletist-cli-v2026.12.2-aarch64-apple-darwin.tar.gz",
+      "size": 23915390,
+      "binary": 64624880
+    },
+    {
+      "digest": "sha256:a6a780d022444aad5653910b70260b1a5008a9bb9c218c148b649abc21e8cdba",
+      "name": "tabletist-cli-v2026.12.2-aarch64-pc-windows-msvc.zip",
+      "size": 21929546,
+      "binary": 61146624
+    },
+    {
+      "digest": "sha256:fcf55dc7474ea5827975f6823a10f53191e6182c37a12680619b188073a4f5f7",
+      "name": "tabletist-cli-v2026.12.2-aarch64-unknown-linux-gnu.tar.gz",
+      "size": 27060590,
+      "binary": 69310040
+    },
+    {
+      "digest": "sha256:ebdf5d0c032874a3c0a3af64a7d9a4c8e0273d2d92b858f39ceaa4a8ea1f4fdd",
+      "name": "tabletist-cli-v2026.12.2-x86_64-apple-darwin.tar.gz",
+      "size": 26705516,
+      "binary": 69378736
+    },
+    {
+      "digest": "sha256:44d0ad0ef1652e332543cf7524314a5ee6cd2723c8514bacc5bc6759b7ed745b",
+      "name": "tabletist-cli-v2026.12.2-x86_64-pc-windows-msvc.zip",
+      "size": 21786284,
+      "binary": 58845696
+    },
+    {
+      "digest": "sha256:e800b8816bcadf97ca1159ef08d95f1fd78286e94cde88126ea00018942babfa",
+      "name": "tabletist-cli-v2026.12.2-x86_64-unknown-linux-gnu.tar.gz",
+      "size": 29198158,
+      "binary": 76795256
+    },
+    {
+      "digest": "sha256:ffbd0a529915b3a9fe14f64bb9c072ba7d68ae89bcd4665d103084e1796bea07",
+      "name": "tabletist-v2026.12.2-aarch64-pc-windows-msvc-setup.exe",
+      "size": 40950000
+    },
+    {
+      "digest": "sha256:86c1658a8511e6a434548585bdeddc2c1dce9871d388966f14c64bc8808f81ef",
+      "name": "tabletist-v2026.12.2-aarch64-pc-windows-msvc.zip",
+      "size": 58846167,
+      "binary": 90032128
+    },
+    {
+      "digest": "sha256:6e3b00e071d64cefd6c973fa2dcfdaf0a7d5b2afc78cf10738d4c0bc23379d30",
+      "name": "tabletist-v2026.12.2-aarch64-unknown-linux-gnu.tar.gz",
+      "size": 44401128,
+      "binary": 106619992
+    },
+    {
+      "digest": "sha256:9083a8fd268ebb06792b8d2a3101ea9287f9209732fe27b9cc791f4a1f4b8421",
+      "name": "tabletist-v2026.12.2-macos-universal.dmg",
+      "size": 90208638
+    },
+    {
+      "digest": "sha256:72f158e45951cf519a0bcdf8252069a85f0524e6369e25c16a696c9fdbde0a65",
+      "name": "tabletist-v2026.12.2-source.tar.gz",
+      "size": 28539052
+    },
+    {
+      "digest": "sha256:48fa60bbdc0bf530f2161657bb50643c527c9230f8b5ebc9d61fb6ff4709f90f",
+      "name": "tabletist-v2026.12.2-x86_64-pc-windows-msvc-setup.exe",
+      "size": 42909126
+    },
+    {
+      "digest": "sha256:645b678b6e034a203b8df285a9edd8fb622ce2393e1c7fd71eabe46c46b869fe",
+      "name": "tabletist-v2026.12.2-x86_64-pc-windows-msvc.zip",
+      "size": 59911977,
+      "binary": 92480512
+    },
+    {
+      "digest": "sha256:1976b645bf8b76540f35341b8589940471dd34550bed3f91f255da40985863cd",
+      "name": "tabletist-v2026.12.2-x86_64-unknown-linux-gnu.tar.gz",
+      "size": 47652330,
+      "binary": 117756352
+    }
+  ],
+  "v2026.12.3": [
+    {
+      "digest": "sha256:81f2c24d02f774aebf61eea3d51bf5d44a11c92a3b80e2e4be69109aedea2416",
+      "name": "checksums.txt",
+      "size": 1843
+    },
+    {
+      "digest": "sha256:31e9a14354b630453343b03e62ebdc14d120f0489073e77544c2f83b26a9cbc4",
+      "name": "checksums.txt.sig",
+      "size": 64
+    },
+    {
+      "digest": "sha256:2f4298430e144f14ff86bd059b4097e8634cd362b365b53e8fc11e25f8ccd30a",
+      "name": "tabletist-2026.12.3-aarch64.AppImage",
+      "size": 41073160
+    },
+    {
+      "digest": "sha256:4349f98299ba5fd0a256c7b291cf4f758a3f94fe43872e0ede05d7707b08255a",
+      "name": "tabletist-2026.12.3-x86_64.AppImage",
+      "size": 44186104
+    },
+    {
+      "digest": "sha256:7e55b343462b6c44eea48fa4ca0b9b771a47bf6f11c644c1a153065121f8f3c2",
+      "name": "tabletist-cli-v2026.12.3-aarch64-apple-darwin.tar.gz",
+      "size": 23915926,
+      "binary": 64625440
+    },
+    {
+      "digest": "sha256:8336e92ced95314db5a757eebe7b99edaea9c729f65bd9e84e0980b51ba6f28c",
+      "name": "tabletist-cli-v2026.12.3-aarch64-pc-windows-msvc.zip",
+      "size": 21919088,
+      "binary": 61141504
+    },
+    {
+      "digest": "sha256:179804f320e001f6278641add29235cd62fc126ab6bab29334511e4bbda4f7a5",
+      "name": "tabletist-cli-v2026.12.3-aarch64-unknown-linux-gnu.tar.gz",
+      "size": 27048216,
+      "binary": 69310040
+    },
+    {
+      "digest": "sha256:51baee9a7175757d3aac33770c70b22c674063cdb423b80337e26eae38e5edc6",
+      "name": "tabletist-cli-v2026.12.3-x86_64-apple-darwin.tar.gz",
+      "size": 26704695,
+      "binary": 69363136
+    },
+    {
+      "digest": "sha256:59a2bcbbb708a6586ccbbbbc41479386ea029aaa71d4995ee3d6d1a244d53322",
+      "name": "tabletist-cli-v2026.12.3-x86_64-pc-windows-msvc.zip",
+      "size": 21797515,
+      "binary": 58860544
+    },
+    {
+      "digest": "sha256:c5a0890fc9a4d5e0c8381aacd0dc79d51bb1ba7d7934f170157ec16aad7d25d1",
+      "name": "tabletist-cli-v2026.12.3-x86_64-unknown-linux-gnu.tar.gz",
+      "size": 29201796,
+      "binary": 76808824
+    },
+    {
+      "digest": "sha256:1a23bf92fdf33de7367f587c82505ac8617e6e9fa175be3272667e2dc44c5fb5",
+      "name": "tabletist-v2026.12.3-aarch64-pc-windows-msvc-setup.exe",
+      "size": 40971442
+    },
+    {
+      "digest": "sha256:d39e493d2c4b42acbdaae9c10ba8334d096ce2f854aa82eae68fdc0463f8d697",
+      "name": "tabletist-v2026.12.3-aarch64-pc-windows-msvc.zip",
+      "size": 58853760,
+      "binary": 90069504
+    },
+    {
+      "digest": "sha256:0181b492c055ccc19010059be1a6c7cdf71cdd5f684821864e7edd41c2c02e48",
+      "name": "tabletist-v2026.12.3-aarch64-unknown-linux-gnu.tar.gz",
+      "size": 44385278,
+      "binary": 106685528
+    },
+    {
+      "digest": "sha256:94084d006371b93bc9fbfd6237b9b4a9cfda6ae1c8dc6629c6b4495bfffae3ec",
+      "name": "tabletist-v2026.12.3-macos-universal.dmg",
+      "size": 90216721
+    },
+    {
+      "digest": "sha256:456e9ec480948329ded068d19c17030d1a999180768d10d0fb82f599bce5a119",
+      "name": "tabletist-v2026.12.3-source.tar.gz",
+      "size": 31814521
+    },
+    {
+      "digest": "sha256:64ead119506f3ec70fe5ffbe5b4535a488828a0607b8d9d207480125fd20ee11",
+      "name": "tabletist-v2026.12.3-x86_64-pc-windows-msvc-setup.exe",
+      "size": 42955994
+    },
+    {
+      "digest": "sha256:c5f675bf8f8116d10a8a90e1f37f477893ff750dafaf1469ce687ac01e9fe43e",
+      "name": "tabletist-v2026.12.3-x86_64-pc-windows-msvc.zip",
+      "size": 59957583,
+      "binary": 92538368
+    },
+    {
+      "digest": "sha256:d14f2daa44b127aee34d0e4956096f9d74e9b27730c6b276a0f87015c01fdd9c",
+      "name": "tabletist-v2026.12.3-x86_64-unknown-linux-gnu.tar.gz",
+      "size": 47703935,
+      "binary": 117870528
+    }
+  ]
+}
