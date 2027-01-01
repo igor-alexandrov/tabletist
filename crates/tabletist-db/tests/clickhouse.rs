@@ -840,6 +840,21 @@ async fn a_page_keeps_its_rows_and_says_whether_more_follow() {
     assert!(!page.has_more);
 }
 
+/// The server repeats a statement it cannot read in its error.
+#[tokio::test]
+async fn an_error_longer_than_is_read_leaves_the_session_working() {
+    let Some(session) = session().await else {
+        return;
+    };
+    let sql = format!("SELECT '{}' + nothing_of_the_name", "x".repeat(150_000));
+    let error = session.select_page(&sql, 1).await.unwrap_err();
+    let Error::Query { code, .. } = error else {
+        panic!("not the server's error");
+    };
+    assert_eq!(code.as_deref(), Some("47"));
+    assert!(!session.server_version().await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_page_stopped_early_leaves_the_session_working() {
     let Some(session) = session().await else {

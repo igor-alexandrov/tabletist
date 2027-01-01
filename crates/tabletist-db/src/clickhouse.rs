@@ -234,7 +234,7 @@ impl Session {
             .post(sql, &[&settings, more].concat())
             .await
             // The server's error, or no connection to send it on.
-            .inspect_err(|error| *ended = !error.is_connection_lost())?;
+            .inspect_err(|failure| *ended = failure.ended)?;
         let tag = answer.header("x-clickhouse-exception-tag");
         read_tsv(BufReader::new(answer.body), wanted, tag.as_deref(), ended).await
     }

@@ -85,6 +85,35 @@ pub(crate) struct Answer {
     pub body: Body,
 }
 
+/// The most read of an answer that is the server's error.
+const MAX_ERROR: u64 = 64 * 1024;
+
+/// Why a statement has no answer.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub error: Error,
+    /// Whether the statement is known to have ended, or never to have been
+    /// sent.
+    pub ended: bool,
+}
+
+/// An error of the connection's, which says nothing of a statement sent on
+/// it, or one from before there was any to send it on.
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            ended: !error.is_connection_lost(),
+            error,
+        }
+    }
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        failure.error
+    }
+}
+
 impl Answer {
     pub fn header(&self, name: &str) -> Option<String> {
         self.headers
@@ -144,14 +173,20 @@ impl Http {
     }
 
     /// Sends `sql` with `settings` in the URL. Any status but 200 is the
-    /// server's error, read here; one cut short is a `ConnectionLost`.
+    /// server's error, read here; one cut short is a `ConnectionLost`. One
+    /// longer than [`MAX_ERROR`] is the server's error still, by what was
+    /// read of it, and says that its answer did not end.
     ///
     /// It is sent once, on a kept connection or a new one. The server closes
     /// a connection idle past its `keep_alive_timeout`: `take` drops those it
     /// sees closed, but one can close as we write. That is a
     /// `ConnectionLost`, as any later failure is, and it does not say
     /// whether the statement ran: sending it again could run it twice.
-    pub async fn post(&self, sql: &str, settings: &[(&str, &str)]) -> Result<Answer> {
+    pub async fn post(
+        &self,
+        sql: &str,
+        settings: &[(&str, &str)],
+    ) -> std::result::Result<Answer, Failure> {
         let stream = match self.take() {
             Some(kept) => kept,
             None => self.open().await.map_err(Opening::into_error)?,
@@ -165,15 +200,18 @@ impl Http {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let mut message = Vec::new();
+        // A byte past the cap says that there is more.
         (&mut body)
-            .take(64 * 1024)
+            .take(MAX_ERROR + 1)
             .read_to_end(&mut message)
             .await
             .map_err(lost)?;
-        Err(server_error(
-            code.as_deref(),
-            &String::from_utf8_lossy(&message),
-        ))
+        let ended = message.len() as u64 <= MAX_ERROR;
+        message.truncate(MAX_ERROR as usize);
+        Err(Failure {
+            error: server_error(code.as_deref(), &String::from_utf8_lossy(&message)),
+            ended,
+        })
     }
 
     async fn exchange(
@@ -707,7 +745,7 @@ mod tests {
         let requests = Arc::new(AtomicUsize::new(0));
         let http = connect(silent_server(Arc::clone(&requests)).await).await;
         post_ok(&http).await;
-        let cut = http.post("go", &[]).await;
+        let cut = http.post("go", &[]).await.map_err(Error::from);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         assert!(matches!(cut, Err(Error::ConnectionLost(_))));
@@ -725,7 +763,10 @@ mod tests {
             let endless = tokio::time::timeout(Duration::from_secs(10), http.post("go", &[]))
                 .await
                 .expect("the head was read without a bound");
-            assert!(matches!(endless, Err(Error::ConnectionLost(_))));
+            assert!(matches!(
+                endless.map_err(Error::from),
+                Err(Error::ConnectionLost(_))
+            ));
             tokio::time::sleep(Duration::from_millis(50)).await;
             // Bytes of an answer came, so the statement may have run: not
             // sent again.
@@ -819,7 +860,7 @@ mod tests {
             if taken {
                 post_ok(&http).await;
             } else {
-                let refused = http.post("go", &[]).await.map(|_| ());
+                let refused = http.post("go", &[]).await.map(|_| ()).map_err(Error::from);
                 assert!(
                     matches!(refused, Err(Error::ConnectionLost(_))),
                     "{refused:?}"
@@ -981,7 +1022,7 @@ mod tests {
         assert_eq!((seen.counts(), kept(&http)), ((1, 1), 1));
 
         // The kept connection takes the request, which may run, and closes.
-        let cut = http.post("go", &[]).await.map(|_| ());
+        let cut = http.post("go", &[]).await.map(|_| ()).map_err(Error::from);
         assert_eq!(seen.counts(), (1, 2), "sent again: {cut:?}");
         assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
         assert_eq!(kept(&http), 0);
@@ -1000,7 +1041,7 @@ mod tests {
                 taken: Arc::clone(&taken),
             })];
 
-            let cut = http.post("go", &[]).await.map(|_| ());
+            let cut = http.post("go", &[]).await.map(|_| ()).map_err(Error::from);
             let until = String::from_utf8_lossy(until);
             assert!(
                 matches!(cut, Err(Error::ConnectionLost(_))),
@@ -1019,7 +1060,7 @@ mod tests {
         let (port, seen) = cutting_server(b"HTTP/1.1 200 OK\r\nContent-Le").await;
         let http = connect(port).await;
         post_ok(&http).await;
-        let cut = http.post("go", &[]).await.map(|_| ());
+        let cut = http.post("go", &[]).await.map(|_| ()).map_err(Error::from);
         assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
         assert_eq!((seen.counts(), kept(&http)), ((1, 2), 0));
 
@@ -1042,7 +1083,7 @@ mod tests {
         let (port, seen) = cutting_server(b"").await;
         let http = connect(port).await;
         post_ok(&http).await;
-        let cut = http.post("go", &[]).await.map(|_| ());
+        let cut = http.post("go", &[]).await.map(|_| ()).map_err(Error::from);
         assert!(matches!(cut, Err(Error::ConnectionLost(_))), "{cut:?}");
         assert_eq!((seen.counts(), kept(&http)), ((1, 2), 0));
 
@@ -1057,5 +1098,35 @@ mod tests {
     fn an_ipv6_host_is_bracketed() {
         assert_eq!(authority_host("::1"), "[::1]");
         assert_eq!(authority_host("db.example.com"), "db.example.com");
+    }
+
+    /// A statement whose error is cut at the cap may not be over: the rest
+    /// of its answer was never seen to end.
+    #[tokio::test]
+    async fn an_error_read_to_the_cap_does_not_say_that_it_ended() {
+        let cap = MAX_ERROR as usize;
+        for (length, sent, ended) in [
+            (cap, cap, true),
+            (cap + 1, cap + 1, false),
+            // The server stops past the cap, short of what it declared.
+            (4 * cap, cap + 1, false),
+        ] {
+            let head = format!(
+                "HTTP/1.1 500 Error\r\nX-ClickHouse-Exception-Code: 62\r\n\
+                 Content-Length: {length}\r\n\r\n"
+            );
+            let answer = [head.as_bytes(), &vec![b'x'; sent]].concat();
+            let (port, _) = cutting_server(answer.leak()).await;
+            let http = connect(port).await;
+            post_ok(&http).await;
+            let Err(failure) = http.post("go", &[]).await else {
+                panic!("{length}: answered");
+            };
+            assert_eq!(failure.ended, ended, "{length}");
+            let Error::Query { code, message, .. } = failure.error else {
+                panic!("{length}: not the server's error");
+            };
+            assert_eq!((code.as_deref(), message.len()), (Some("62"), cap));
+        }
     }
 }
