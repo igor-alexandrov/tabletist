@@ -8,14 +8,14 @@ It builds on the research and the HTTP spike of pull request 246:
 `2026-10-30-clickhouse-connection-research.md` and
 `crates/tabletist-db/src/clickhouse.rs`.
 
-## Current state (2026-12-31)
+## Current state (2027-01-01)
 
-The transport, connections and the desktop's catalog are built. A person can
-save, test and open a ClickHouse connection in the app, whose window lists
-its databases and objects and shows a table's structure and DDL, and with no
-tab open the server's version, time zone and encryption. It reads no rows
-and runs no SQL.
-`Driver::sql_dialect()` and `Driver::agent_support()` give nothing for it,
+The transport, connections and the desktop are built. A person can save, test
+and open a ClickHouse connection in the app, whose window lists its databases
+and objects, shows a table's rows, structure and DDL, and runs scripts that
+read in the SQL editor. With no tab open it says the server's version, time
+zone and encryption. Nothing in it writes.
+`Driver::program_dialect()` and `Driver::agent_support()` give nothing for it,
 so the command line, the service and MCP are told of none, and standalone
 profiles refuse one by name. What was decided on the way is in
 `../plans/2026-12-28-clickhouse-connections.md`. The rest of this file is the
@@ -32,7 +32,7 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | 5.2.1 | The transport (built) | 1 |
 | 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
 | 5.2.3 | The catalog, in the desktop (built) | 2, 3 |
-| 5.2.4 | SQL and grids | 2, 3 |
+| 5.2.4 | SQL and grids, in the desktop (built; measured and hardened last) | 2, 3 |
 | 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
 | 5.2.6 | Standalone mode | none |
 
@@ -55,6 +55,31 @@ come with what they describe, and name no phase and no pull request.
 - A name that is not UTF-8 is refused. Mended, it could name another table.
 - An error is the app's own sentence and the server's code. The server's
   words can quote names and values.
+
+### The desktop as built
+
+- **Who may ask.** `Driver::sql_dialect()` is the window's question, and names
+  ClickHouse. `Driver::program_dialect()` is everyone else's, and does not.
+  Code that serves a program asks the second.
+- **Rows.** A table opens on a page of them. Nothing is counted until the
+  person asks. A condition typed as SQL is not taken
+  (`Driver::takes_conditions`): it could call what reads a file or another
+  server. The filter bar says so, and `/` opens it. A cell's value is offered
+  as a filter where the server finds the row again by it: not an array, a map,
+  a tuple, an aggregate state, a NaN, or a `FixedString` that ends in zeros.
+- **Order.** Nothing of a table is unique, so a sort leaves rows that are equal
+  in it anywhere. The page says "Order may change", sorted or not
+  (`Driver::has_keys`), and no key is claimed.
+- **Scripts.** The run switch is fixed on read-only, and the window promises no
+  transaction, as there is none (`NoWrites::ReadOnlyEngine`). The checker runs
+  with the script and not on the window's thread.
+- **Exports** are of what is loaded: a table's page, the rows selected, a
+  result (`Driver::streams`). The choices that would read more are greyed with
+  the reason, and refused again below the window.
+- **Left out:** Format (it could change what a statement means), Explain, Ask,
+  saved queries, labels of foreign keys, lookups, edits and imports.
+- **Unqualified names** are completed for the connection's database. Where it
+  names none, the user's default is the server's to know, and none is assumed.
 
 ### Sending and stopping a statement
 
