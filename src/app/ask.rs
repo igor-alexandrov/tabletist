@@ -38,6 +38,7 @@ fn engine_name(engine: Engine) -> &'static str {
         Engine::Sqlite => "SQLite",
         Engine::BigQuery => "BigQuery",
         Engine::DuckDb => "DuckDB",
+        Engine::ClickHouse => "ClickHouse",
     }
 }
 
@@ -49,7 +50,8 @@ fn version_of(named: &str, engine: &str) -> Option<String> {
 }
 
 /// Whether Ask is offered on `workspace`: where the assistant is on, and
-/// the assistant may write the connection's SQL (not Redis's or ClickHouse's). The toolbar's button, the
+/// the assistant may write the connection's SQL (not Redis's or
+/// ClickHouse's). The toolbar's button, the
 /// key, quick open's command and the field all ask this.
 pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
     settings.ai_enabled && workspace.driver.program_dialect().is_some()
