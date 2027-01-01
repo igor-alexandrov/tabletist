@@ -24,8 +24,8 @@ pub enum Driver {
     Redis,
     /// Data files read as tables, through DuckDB in the app's process.
     Files,
-    /// A ClickHouse server, over its HTTP interface. A session says which
-    /// server it is on, and reads nothing in it yet.
+    /// A ClickHouse server over HTTP. Only the desktop reads its tables
+    /// and runs checked, read-only SQL.
     ClickHouse,
 }
 

@@ -433,9 +433,9 @@ What a view or a table's engine reads behind its name is not checked: see
 - A result takes up to 64 MiB of memory, and a script's results 256 MiB
   together, whatever **Limit** and **Show all** ask for. A result past that
   is an error, and no part of it is shown.
-- Cancel and the timeout stop the statement on the server. Nothing else goes
-  to the server on that connection until the statement is known to have
-  ended, and when that cannot be confirmed the next one fails and says so.
+- Cancel and the timeout ask the server to stop the statement. Tabletist
+  checks that it has stopped before sending another statement on the same
+  connection. If the check fails, the next statement fails too.
 - An error is in Tabletist's words with ClickHouse's error code, as the
   server's own text can repeat values of your data.
 

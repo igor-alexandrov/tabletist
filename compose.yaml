@@ -6,7 +6,7 @@
 #   TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 \
 #     cargo test --workspace
 #
-# ClickHouse (not an engine yet; CI's ClickHouse step runs these), with SSH for its tunnel test:
+# ClickHouse, with SSH for its tunnel test:
 #   docker compose up -d --build --wait clickhouse ssh
 #   TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@localhost:58123/tabletist \
 #   TABLETIST_TEST_CLICKHOUSE_HTTPS_URL=https://tabletist:tabletist@localhost:58443/tabletist \
@@ -79,7 +79,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 90
-  # ClickHouse over HTTP, for the spike in crates/tabletist-db/src/clickhouse.rs.
+  # ClickHouse over HTTP and HTTPS for the driver and desktop tests.
   clickhouse:
     image: clickhouse/clickhouse-server:25.8
     environment:
