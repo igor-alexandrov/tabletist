@@ -208,6 +208,41 @@ impl Shop {
             .retain(|(kept, _, _)| kept.listed.name != name);
     }
 
+    /// Lists a connection as one of `dialect`'s, over the same file: for
+    /// what is decided by the dialect, before a database is asked or
+    /// beside it.
+    pub fn speak(&self, name: &str, dialect: Dialect) {
+        let mut connections = self.inner.connections.lock().unwrap();
+        for kept in connections
+            .iter_mut()
+            .filter(|kept| kept.listed.name == name)
+        {
+            kept.listed.dialect = dialect;
+        }
+    }
+
+    /// [`Self::speak`], for a connection that is offered.
+    pub fn speak_offered(&self, name: &str, dialect: Dialect) {
+        let mut offered = self.inner.offered.lock().unwrap();
+        for (kept, _, _) in offered.iter_mut() {
+            if kept.listed.name == name {
+                kept.listed.dialect = dialect;
+            }
+        }
+    }
+
+    /// Says of a listed connection that the administrator's policy could
+    /// not be read.
+    pub fn unread_policy(&self, name: &str) {
+        let mut connections = self.inner.connections.lock().unwrap();
+        for kept in connections
+            .iter_mut()
+            .filter(|kept| kept.listed.name == name)
+        {
+            kept.listed.sources.policy_unread = true;
+        }
+    }
+
     /// Sets what agents may not read of a listed connection.
     pub fn hide(&self, name: &str, tables: Tables) {
         let mut connections = self.inner.connections.lock().unwrap();

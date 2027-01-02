@@ -160,11 +160,12 @@ What each engine can do:
 | SQLite | `?` | Yes | Kept | Read-only transaction, rolled back |
 | Files (DuckDB) | `?` | Yes | No query while anything is | Read-only transaction, rolled back |
 | BigQuery | `?` | No | Nothing while anything is | A query job, with no transaction |
+| ClickHouse | `{p1:UInt32}`, `{p2:String}` | Yes | Nothing while anything is | A read-only query, with no transaction |
 
 A BigQuery query is a job like any other, billed for the bytes it scans.
 A Redis connection takes no query: see [Redis keys](#redis-keys).
-A [ClickHouse](/connections/#clickhouse) connection is for the app's windows
-alone: no command lists it or reads it.
+What a command reads on ClickHouse is in
+[Agents and programs](/agents/#clickhouse).
 
 ## Schemas and tables
 
@@ -275,8 +276,21 @@ tabletist query "Bookshop · production" \
   --params '[42, "2026-01-01"]' --format json
 ```
 
-PostgreSQL's placeholders are `$1`, `$2`; the others' are `?`. A whole
-number past 64 bits goes as a string.
+PostgreSQL's placeholders are `$1`, `$2`, ClickHouse's are `{p1:Type}`, and
+the others' are `?`. A whole number past 64 bits goes as a string.
+
+On ClickHouse a placeholder names the value by its place in `--params`, from
+1, and the type it is read as:
+
+```sh
+tabletist query "Bookshop events · production" \
+  'SELECT count() FROM page_views WHERE kind = {p1:String} AND user_id > {p2:UInt64}' \
+  --params '["view", 100]' --format json
+```
+
+To use a value twice, write its placeholder twice with the same type. A
+value that may be `null` needs a `Nullable` type. A value its type does not
+hold is refused before anything is sent.
 
 ### Limits
 

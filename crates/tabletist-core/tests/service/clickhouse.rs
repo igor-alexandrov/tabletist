@@ -1,10 +1,11 @@
 //! A connection programs read, retyped to ClickHouse in the file: the
 //! record still approves what it was, and nothing of it is served, asked or
-//! brought back.
+//! brought back. And one approved as ClickHouse's, which the command line
+//! reads and nothing else does.
 
 use std::net::TcpListener;
 
-use tabletist_core::connections::SavedConnection;
+use tabletist_core::connections::{AgentAccess, Agents, SavedConnection};
 use tabletist_db::{ConnectSpec, Driver, TlsMode};
 
 use crate::place::{COUNTER, Place, SHOP};
@@ -13,6 +14,12 @@ use crate::place::{COUNTER, Place, SHOP};
 /// were, now a ClickHouse server at `port`.
 fn retyped(place: &Place, port: u16) -> Vec<SavedConnection> {
     let mut connections = place.with_proposals();
+    // Asked to be read, as the file may: it is the approval that is not
+    // this server's.
+    connections[0].agents = Agents {
+        access: AgentAccess::Read,
+        ..Agents::default()
+    };
     connections[0].spec = ConnectSpec {
         driver: Driver::ClickHouse,
         host: "127.0.0.1".into(),
@@ -65,13 +72,17 @@ fn a_connection_retyped_to_clickhouse_is_no_programs() {
     let run = ["run", COUNTER, "book_by_id", "--param", "id=1"];
     assert_eq!(place.run(&run).code, 0);
 
-    // A grant written beside it by hand: the file does not read, and what
-    // was served before it is not served from memory.
+    // A grant written by hand as the version before this one had none, or
+    // at a level it has not: the file does not read, and what was served
+    // before it is not served from memory.
     place.save(&retyped(&place, port)[..1]);
     let file = place.dirs.connections_file();
     let text = std::fs::read_to_string(&file).unwrap();
-    for access in ["read", "published"] {
-        let granted = format!("{text}\n[connections.agents]\naccess = \"{access}\"\n");
+    assert!(text.contains("\nversion = 17\n"), "{text}");
+    for (access, granted) in [
+        ("old", text.replacen("version = 17", "version = 16", 1)),
+        ("published", text.replacen("\"read\"", "\"published\"", 1)),
+    ] {
         place.write(&file, &granted);
         for connection in [SHOP, "shop", COUNTER] {
             assert_ne!(place.query(connection, "SELECT 1").code, 0, "{access}");
@@ -79,11 +90,125 @@ fn a_connection_retyped_to_clickhouse_is_no_programs() {
         assert_ne!(place.run(&run).code, 0, "{access}");
     }
 
-    // The SQLite file put back by the file alone is held, as any other
-    // change of target is.
+    // Retyped as the app does it, its access is off, and that is taken
+    // into the record: the SQLite file put back by the file alone is held.
+    let mut off = retyped(&place, port);
+    off[0].agents = Agents::default();
+    place.save(&off);
+    assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
     place.save(&place.with_proposals());
     assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
     assert_eq!(place.title(), "Emma");
     assert_eq!(place.prompts(), 0);
+    assert!(listener.accept().is_err(), "its server was asked");
+}
+
+/// Approved for its server, it is listed, and its statement is checked
+/// before the server is asked; then the server is, once.
+#[test]
+fn an_approved_clickhouse_connection_is_read_by_the_command_line() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let place = Place::unapproved();
+    let connections = retyped(&place, port);
+    place.save(&connections);
+    place.approve_all(&connections[1..]);
+    place.start().json();
+    // Asked for by the file alone.
+    assert_eq!(
+        place.query(SHOP, "SELECT 1").refusal(),
+        "unknown_connection"
+    );
+
+    place.approve_all(&connections);
+    let listed = place.run(&["connections", "--format", "json"]).json();
+    let row = listed["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == SHOP)
+        .unwrap();
+    assert_eq!(row["engine"], "ClickHouse");
+    assert_eq!(row["execution"], "read_only_query");
+    assert_eq!(row["capabilities"]["query"], true);
+    assert_eq!(row["capabilities"]["write"], false);
+    for sql in ["DROP TABLE books", "SELECT 1 SETTINGS readonly = 0"] {
+        assert_ne!(place.query(SHOP, sql).code, 0, "{sql}");
+    }
+    let queries = place.run(&["queries", SHOP, "--format", "json"]).json();
+    assert_eq!(queries["queries"], serde_json::json!([]));
+    assert_ne!(place.proposes("Emma, 1816").code, 0);
+    assert!(listener.accept().is_err(), "its server was asked");
+
+    // It says nothing and is closed: the connection is unavailable.
+    let server = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + crate::place::WAIT;
+        while std::time::Instant::now() < deadline {
+            if listener.accept().is_ok() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    });
+    let said = place.query(SHOP, "SELECT 1");
+    assert_eq!(said.refusal(), "connection_unavailable");
+    assert!(server.join().unwrap(), "its server was not asked");
+
+    // Turned off in the file, it is gone at once.
+    let mut off = connections;
+    off[0].agents = Agents::default();
+    place.save(&off);
+    assert_eq!(
+        place.query(SHOP, "SELECT 1").refusal(),
+        "unknown_connection"
+    );
+}
+
+/// An administrator's rule that hides or masks anything of it closes it:
+/// what a ClickHouse table holds is not followed through its engine. No
+/// name of the rule's is told, and its server is not asked.
+#[test]
+fn a_rule_that_hides_or_masks_closes_a_clickhouse_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let place = Place::unapproved();
+    let connections = retyped(&place, port);
+    place.save(&connections);
+    place.approve_all(&connections);
+    place.start().json();
+    for (holds, by) in [
+        ("hidden = [\"payroll\"]", "connection_unavailable"),
+        ("visible_only = [\"payroll\"]", "connection_unavailable"),
+        ("masked = [\"payroll.salary\"]", "connection_unavailable"),
+        ("access_max = \"published\"", "unknown_connection"),
+        ("access_max = \"off\"", "unknown_connection"),
+    ] {
+        place.write(
+            place.dirs.managed.as_ref().unwrap(),
+            &format!(
+                "version = 1\n\n[[rules]]\nname = \"Events\"\n\
+                 match = {{ driver = \"clickhouse\" }}\n{holds}\n"
+            ),
+        );
+        let listed = place.run(&["connections", "--format", "json"]);
+        assert!(!listed.stdout.contains("payroll"), "{holds}: {listed:?}");
+        for words in [
+            &["query", SHOP, "SELECT 1"][..],
+            &["schemas", SHOP],
+            &["tables", SHOP],
+            &["describe", SHOP, "payroll"],
+            &["search", SHOP, "salary"],
+        ] {
+            let said = place.run(&[words, &["--format", "json"]].concat());
+            assert_eq!(said.refusal(), by, "{holds} {words:?}: {said:?}");
+            assert!(!said.stderr.contains("payroll"), "{said:?}");
+        }
+    }
+    // A policy that does not read closes everything.
+    place.write(place.dirs.managed.as_ref().unwrap(), "version = ");
+    assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
     assert!(listener.accept().is_err(), "its server was asked");
 }

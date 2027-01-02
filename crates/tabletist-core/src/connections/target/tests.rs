@@ -369,12 +369,33 @@ fn only_a_redis_connection_has_a_target_for_its_keys() {
     }
 }
 
-/// Nothing of it can be approved, so no approval can serve it.
+/// Its target names all that its session is opened with, so an approval
+/// serves no other server, database, user or way there.
 #[test]
-fn a_clickhouse_connection_has_no_target() {
+fn a_clickhouse_target_names_what_is_reached_and_none_is_attached() {
     let mut saved = postgres();
     saved.spec.driver = Driver::ClickHouse;
-    assert_eq!(target(&saved, &[]), Err(TargetError::ClickHouse));
+    let approved = target(&saved, &[]).unwrap();
+    assert_eq!(approved.driver, serde_json::json!("clickhouse"));
+    assert!(approved.resolved());
+    assert_ne!(Ok(&approved), target(&postgres(), &[]).as_ref());
+    let changes: [fn(&mut SavedConnection); 7] = [
+        |saved| saved.spec.host = "other.example.com".into(),
+        |saved| saved.spec.port += 1,
+        |saved| saved.spec.user.push('x'),
+        |saved| saved.spec.database.push('x'),
+        |saved| saved.spec.tls = tabletist_db::TlsMode::Disable,
+        |saved| saved.spec.ca_file = Some("/etc/other.pem".into()),
+        |saved| {
+            saved.password = PasswordMode::Command;
+            saved.password_command = vec!["token".into()];
+        },
+    ];
+    for (at, change) in changes.iter().enumerate() {
+        let mut moved = saved.clone();
+        change(&mut moved);
+        assert_ne!(target(&moved, &[]).unwrap(), approved, "{at}");
+    }
     let lake = files(&[&saved]);
     assert_eq!(
         target(&lake, &[saved, lake.clone()]),

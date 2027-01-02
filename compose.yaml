@@ -11,7 +11,7 @@
 #   TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@localhost:58123/tabletist \
 #   TABLETIST_TEST_CLICKHOUSE_HTTPS_URL=https://tabletist:tabletist@localhost:58443/tabletist \
 #   TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 \
-#     sh -c 'cargo test -p tabletist-db --lib clickhouse && cargo test -p tabletist-db --test clickhouse'
+#     sh -c 'cargo test --locked -p tabletist-db --lib clickhouse && cargo test --locked -p tabletist-db --test clickhouse'
 #
 # Ports are published on 127.0.0.1 only: the credentials are public.
 services:

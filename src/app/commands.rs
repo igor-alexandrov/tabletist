@@ -186,7 +186,8 @@ impl App {
             }
             // Where agents can reach the app.
             Command::ShowAgents => {
-                if !crate::endpoint::AVAILABLE || workspace.driver.program_dialect().is_none() {
+                if !crate::endpoint::AVAILABLE || workspace.driver.command_line_dialect().is_none()
+                {
                     return None;
                 }
                 (

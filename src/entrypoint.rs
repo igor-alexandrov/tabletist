@@ -943,8 +943,11 @@ mod tests {
         // The flags of Phase 4.5, and the examples that show them.
         fn since(item: &Json) -> bool {
             const FLAGS: [&str; 3] = ["--compact", "--investigation", "--reference"];
+            // The one example of ClickHouse's own placeholders.
+            const TYPED: &str = "tabletist query Events 'SELECT count() FROM views \
+                                 WHERE id = {p1:UInt64}' --params '[42]'";
             let said = item.as_str().or_else(|| item.get("long")?.as_str());
-            said.is_some_and(|said| FLAGS.iter().any(|flag| said.contains(flag)))
+            said.is_some_and(|said| said == TYPED || FLAGS.iter().any(|flag| said.contains(flag)))
         }
         fn kept(mut value: Json) -> Json {
             fn without(value: &mut Json) {

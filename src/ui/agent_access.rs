@@ -21,12 +21,13 @@ const LEVELS: [(AgentAccess, Msgid); 3] = [
 
 /// Draws the box over the window, and returns what it asks for.
 /// `current` is the level in force on its connection, `None` where the
-/// connection is gone.
+/// connection is gone; `offered` are those its type may be given.
 pub fn show(
     ctx: &egui::Context,
     paint: Paint,
     asked: &AgentAccessBox,
     current: Option<AgentAccess>,
+    offered: &[AgentAccess],
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -110,7 +111,10 @@ pub fn show(
             widgets::announce(ui, head, &title);
             ui.add_space(8.0);
             let row = TextRole::OBody.row_height(ui.ctx(), look.faces) + 6.0;
-            for (level, word) in LEVELS {
+            for (level, word) in LEVELS
+                .into_iter()
+                .filter(|(level, _)| offered.contains(level))
+            {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::click());
                 if level == chosen {

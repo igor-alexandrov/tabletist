@@ -44,12 +44,18 @@ use crate::util::toml_string;
 /// (`[connections.redis.programs]`): an older Tabletist refuses the file
 /// whole, and never reads the connection without its limits.
 /// 16 ClickHouse connections, whose driver an older Tabletist does not
-/// know.
+/// know. 17 what programs may do on one of them: its `[connections.agents]`
+/// table, which version 16 refuses, so that no grant written before there
+/// was one to give is taken for the person's now.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 16;
+pub(super) const VERSION: u32 = 17;
+
+/// The version that has ClickHouse connections and nothing programs may do
+/// on one.
+const CLICKHOUSE_VERSION: u32 = 16;
 
 /// The version that has Redis keys for programs and no ClickHouse
 /// connection.
@@ -520,6 +526,16 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     let mut named = false;
     let mut connections = Vec::with_capacity(file.connections.len());
     for entry in file.connections {
+        // Before what it says is read: a version before this one never
+        // wrote it, whatever level it gives.
+        if file.version < VERSION && is_clickhouse(entry.driver) && entry.agents.is_some() {
+            return Err(whole(format!(
+                "connection {:?}: a ClickHouse connection has no [connections.agents] table \
+                 in version {} of the file; remove the table, and let programs read the \
+                 connection in Tabletist",
+                entry.name, file.version
+            )));
+        }
         let connection = entry.connection(&mut named).map_err(&whole)?;
         if !seen.insert(connection.id.clone()) {
             return Err(whole(format!(
@@ -532,14 +548,14 @@ pub(super) fn read(text: &str) -> Result<Read, Problem> {
     }
     // A version before one of these never wrote it: a file that says such a
     // version and holds it is not what it says.
-    if file.version < VERSION
+    if file.version < CLICKHOUSE_VERSION
         && let Some(connection) = connections
             .iter()
             .find(|connection| is_clickhouse(connection.spec.driver))
     {
         return Err(whole(format!(
             "it says version {}, which has no ClickHouse connections; a file with one ({:?}) \
-             is version {VERSION}",
+             is version {CLICKHOUSE_VERSION}",
             file.version, connection.name
         )));
     }
@@ -572,14 +588,6 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
-        // Refused whatever it says, Off too: programs get nothing of it, and
-        // what a person wrote here would be theirs the day they do.
-        if is_clickhouse(self.driver) && self.agents.is_some() {
-            return Err(format!(
-                "connection {:?}: a ClickHouse connection has no [connections.agents] table",
-                self.name
-            ));
-        }
         let password_command = self.password_command(&self.name)?;
         if self.ssh_secret == PasswordMode::Command {
             return Err(format!(
@@ -681,6 +689,23 @@ impl Entry {
         // A Files connection keeps neither: nothing could hold a statement
         // to them, and the dialog has no control to take them off.
         let guards = agents.tables.hides_anything() || !agents.masked.is_empty();
+        if is_clickhouse(self.driver) {
+            // Nor does a ClickHouse one: programs would get nothing of it.
+            if guards {
+                return Err(format!(
+                    "connection {:?}: a ClickHouse connection cannot hide tables from agents \
+                     or mask columns",
+                    self.name
+                ));
+            }
+            if !AgentAccess::levels(self.driver).contains(&agents.access) {
+                return Err(format!(
+                    "connection {:?}: no query is published on a ClickHouse connection; its \
+                     `access` is \"off\" or \"read\"",
+                    self.name
+                ));
+            }
+        }
         let files = match (self.driver, self.source) {
             (Driver::Files, Some(_)) if guards => {
                 return Err(format!(
@@ -1199,8 +1224,12 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let clickhouse = connections
         .iter()
         .any(|saved| is_clickhouse(saved.spec.driver));
+    let clickhouse_agents = connections
+        .iter()
+        .any(|saved| is_clickhouse(saved.spec.driver) && !saved.agents.is_default());
     let version = [
-        (clickhouse, VERSION),
+        (clickhouse_agents, VERSION),
+        (clickhouse, CLICKHOUSE_VERSION),
         (keys, KEYS_VERSION),
         (proposals, PROPOSALS_VERSION),
         (published, PUBLISHED_VERSION),
@@ -1220,6 +1249,20 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let mut out = format!("{HEADER}version = {version}\n");
     for connection in connections {
         let spec = &connection.spec;
+        // What the reader would refuse is not written: the whole file would
+        // be lost to it.
+        if is_clickhouse(spec.driver) {
+            let agents = &connection.agents;
+            if !AgentAccess::levels(spec.driver).contains(&agents.access)
+                || agents.tables.hides_anything()
+                || !agents.masked.is_empty()
+                || agents.proposals.is_some()
+            {
+                return Err(std::io::Error::other(
+                    "a ClickHouse connection lets programs read, whole, or do nothing",
+                ));
+            }
+        }
         let server = match spec.driver {
             Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => true,
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
@@ -1320,9 +1363,8 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
                 lines.write(&mut out);
             }
         }
-        // Neither a Redis connection nor a ClickHouse one has an agents'
-        // table (the reader refuses one).
-        if sql && !is_clickhouse(spec.driver) && !connection.agents.is_default() {
+        // A Redis connection has no agents' table (the reader refuses one).
+        if sql && !connection.agents.is_default() {
             let mut lines = Lines::default();
             lines.text("access", connection.agents.access.key());
             lines.bare("rows", connection.agents.rows);
@@ -1887,8 +1929,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 17\n"),
-            "it is version 17 of the file, written by a newer Tabletist; this one reads version 16"
+            said("version = 18\n"),
+            "it is version 18 of the file, written by a newer Tabletist; this one reads version 17"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -2024,31 +2066,104 @@ auth = "agent"
         assert_eq!((spec.tls, spec.port), (TlsMode::Prefer, 8443));
     }
 
-    /// No table of programs' is taken by hand, whatever it asks, and none
-    /// is written that would not be read again.
+    /// Version 17, and only for it: a ClickHouse connection programs do
+    /// nothing on stays in a file the versions before this one read.
     #[test]
-    fn a_file_grants_programs_nothing_of_a_clickhouse_connection() {
+    fn what_programs_may_do_on_clickhouse_is_version_seventeen_and_only_then() {
+        let mut granted = events();
+        granted.agents.access = AgentAccess::Read;
+        granted.agents.rows = 7;
+        let text = write(std::slice::from_ref(&granted)).unwrap();
+        assert!(text.contains("\nversion = 17\n"), "{text}");
+        assert!(
+            text.ends_with(
+                "\n[connections.agents]\naccess       = \"read\"\nrows         = 7\n\
+                 timeout_secs = 10\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, vec![granted.clone()]);
+        // Taken back, the file is what it was.
+        granted.agents = Agents::default();
+        let text = write(&[granted]).unwrap();
+        assert_eq!(text, write(&[events()]).unwrap());
+        assert!(text.contains("\nversion = 16\n"), "{text}");
+        // Another engine's grant beside one asks for no more.
+        let mut all = bookshop();
+        all.push(events());
+        assert!(write(&all).unwrap().contains("\nversion = 16\n"));
+    }
+
+    /// A grant in a file of a version that had none to give is nobody's:
+    /// the file is refused, whatever the table says.
+    #[test]
+    fn a_grant_on_clickhouse_from_before_there_was_one_is_refused() {
         for table in [
-            "[connections.agents]\naccess = \"off\"\n",
-            "[connections.agents]\naccess = \"read\"\n",
-            "[connections.agents]\naccess = \"published\"\n",
-            "[connections.agents]\naccess = \"off\"\nhidden = [\"PRIVATE\"]\n",
-            "[connections.agents]\naccess = \"read\"\npropose = \
+            "access = \"off\"\n",
+            "access = \"read\"\n",
+            "access = \"published\"\n",
+            "access = \"off\"\nhidden = [\"PRIVATE\"]\n",
+            "access = \"read\"\npropose = \
              [{ table = \"PRIVATE.orders\", operations = [\"update\"] }]\n",
+            "",
         ] {
-            let said = by_hand(table).unwrap_err();
+            let said = by_hand(&format!("[connections.agents]\n{table}")).unwrap_err();
             assert!(said.contains("has no [connections.agents]"), "{said}");
             assert!(!said.contains("PRIVATE"), "{said}");
         }
         let said = by_hand("[connections.redis.programs]\naccess = \"values\"\n").unwrap_err();
         assert!(said.contains("only a Redis connection"), "{said}");
-        let mut granted = events();
-        granted.agents.access = AgentAccess::Read;
-        granted.agents.rows = 7;
-        let text = write(&[granted]).unwrap();
-        assert!(!text.contains("[connections.agents]"), "{text}");
-        let read = read(&text).unwrap().connections;
-        assert_eq!(read, vec![events()]);
+    }
+
+    /// Only what can be kept is taken, by hand or from the app.
+    #[test]
+    fn a_clickhouse_connection_is_read_whole_or_not_at_all() {
+        for (table, refused) in [
+            ("access = \"off\"\n", None),
+            ("access = \"read\"\nrows = 9\n", None),
+            ("access = \"published\"\n", Some("no query is published")),
+            (
+                "access = \"read\"\nhidden = [\"PRIVATE\"]\n",
+                Some("cannot hide"),
+            ),
+            (
+                "access = \"read\"\nonly = [\"PRIVATE\"]\n",
+                Some("cannot hide"),
+            ),
+            (
+                "access = \"off\"\nmasked = [\"PRIVATE.email\"]\n",
+                Some("cannot hide"),
+            ),
+            (
+                "access = \"read\"\npropose = \
+                 [{ table = \"PRIVATE.orders\", operations = [\"update\"] }]\n",
+                Some("takes no proposals"),
+            ),
+        ] {
+            let text = format!(
+                "version = 17\n\n[[connections]]\nid = \"a\"\nname = \"Events\"\n\
+                 driver = \"clickhouse\"\nhost = \"ch\"\n[connections.agents]\n{table}"
+            );
+            let said = read(&text).map_err(|problem| problem.to_string());
+            match (said, refused) {
+                (Ok(_), None) => {}
+                (Err(said), Some(why)) => {
+                    assert!(said.contains(why), "{table}: {said}");
+                    assert!(!said.contains("PRIVATE"), "{said}");
+                }
+                (said, _) => panic!("{table}: {said:?}"),
+            }
+        }
+        let changes: [fn(&mut Agents); 3] = [
+            |agents| agents.access = AgentAccess::Published,
+            |agents| agents.tables = Tables::AllExcept(vec!["orders".parse().unwrap()]),
+            |agents| agents.masked = vec!["orders.email".parse().unwrap()],
+        ];
+        for change in changes {
+            let mut saved = events();
+            change(&mut saved.agents);
+            assert!(write(&[saved]).is_err());
+        }
     }
 
     #[test]
@@ -3193,7 +3308,7 @@ timeout_secs = 10
             );
         }
         // One of a version this Tabletist does not know is refused whole.
-        assert!(read(&text.replacen("version = 15", "version = 17", 1)).is_err());
+        assert!(read(&text.replacen("version = 15", "version = 18", 1)).is_err());
         // One that a ClickHouse connection was in keeps them.
         let newer = read(&text.replacen("version = 15", "version = 16", 1)).unwrap();
         assert_eq!(newer.connections, vec![cache_for_programs()]);

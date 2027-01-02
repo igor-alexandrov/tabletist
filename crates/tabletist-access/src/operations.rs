@@ -138,6 +138,9 @@ pub struct ConnectionInfo {
 impl ConnectionInfo {
     pub fn of(listed: &Listed) -> Self {
         let support = listed.dialect.agent_support();
+        // The names say what to leave out of a statement. Where none may
+        // run because of them they would only tell what is hidden.
+        let named = agent::withheld(listed.dialect, &listed.sources).is_none();
         Self {
             name: listed.name.clone(),
             engine: support.engine.to_owned(),
@@ -147,12 +150,15 @@ impl ConnectionInfo {
             capabilities: Capabilities::of(listed),
             rows: listed.limits.rows,
             timeout_ms: u64::try_from(listed.limits.timeout.as_millis()).unwrap_or(u64::MAX),
-            person: Guard::of(&listed.sources.person),
+            person: match named {
+                true => Guard::of(&listed.sources.person),
+                false => Guard::default(),
+            },
             administrator: listed
                 .sources
                 .administrator
                 .iter()
-                .filter(|rule| rule.guards_anything())
+                .filter(|rule| named && rule.guards_anything())
                 .map(Guard::of)
                 .collect(),
         }
@@ -331,6 +337,18 @@ pub struct TableDescription {
     /// [`MAX_NOTES_BYTES`] together, as JSON writes them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub descriptions_cut: bool,
+    /// What keeps a ClickHouse table (`MergeTree`, `Distributed`). None on
+    /// every other engine, as the two after it are false there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_engine: Option<String>,
+    /// The server did not say that `columns` are all of them: the
+    /// connection's user may not be shown some.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub columns_incomplete: bool,
+    /// The connection's user may not read which skipping indexes there
+    /// are, so `indexes` names none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub indexes_incomplete: bool,
 }
 
 impl TableDescription {
@@ -386,6 +404,17 @@ impl TableDescription {
         }
         if !self.indexes.is_empty() {
             entry.insert("indexes".into(), json!(self.indexes));
+        }
+        if let Some(engine) = &self.table_engine {
+            entry.insert("table_engine".into(), json!(engine));
+        }
+        for (key, incomplete) in [
+            ("columns_incomplete", self.columns_incomplete),
+            ("indexes_incomplete", self.indexes_incomplete),
+        ] {
+            if incomplete {
+                entry.insert(key.into(), json!(true));
+            }
         }
         Json::Object(entry)
     }
@@ -547,6 +576,9 @@ where
     G: Gateway,
     F: AsyncFnOnce(&G::Session, &Hidden) -> Result<T, Failure>,
 {
+    if let Some(refusal) = agent::withheld(listed.dialect, &listed.sources) {
+        return Err(refusal.into());
+    }
     let session = open(gateway, stop, listed, listed.limits).await?;
     let work = Box::pin(async {
         let hidden = session.hidden(&listed.sources).await?;
@@ -973,6 +1005,15 @@ pub(crate) fn table(
         indexes,
         description: None,
         descriptions_cut: false,
+        table_engine: structure.engine.as_ref().map(|engine| engine.name.clone()),
+        columns_incomplete: structure
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.columns_unsure),
+        indexes_incomplete: structure
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.skipping_refused),
     }
 }
 
@@ -1066,7 +1107,9 @@ pub async fn read<G: Gateway>(
     let limits = asked.within(listed.limits);
     // An engine that cannot keep what is hidden reads nothing while
     // anything is: no session is opened to be told so.
-    if let Some(refusal) = agent::unguarded(listed.dialect, &listed.sources) {
+    let refusal = agent::withheld(listed.dialect, &listed.sources)
+        .or_else(|| agent::unguarded(listed.dialect, &listed.sources));
+    if let Some(refusal) = refusal {
         return Err(refusal.into());
     }
     // The check parses on a thread of its own and blocks until it has.
@@ -1594,6 +1637,52 @@ mod tests {
         assert_eq!(entry["columns"][1]["masked"], json!(true));
         assert!(entry["columns"][1].get("comment").is_none());
         assert!(entry.get("comment").is_none(), "{entry}");
+    }
+
+    #[test]
+    fn a_clickhouse_tables_keys_are_indexes_and_what_its_server_left_unsaid_is_said() {
+        use tabletist_db::agent::{Catalog, Sources};
+        use tabletist_db::{EngineFacts, IndexInfo};
+        let hidden = Hidden::of(
+            Dialect::ClickHouse,
+            &Catalog::default(),
+            &Sources::default(),
+        );
+        let told = |engine: Option<EngineFacts>| {
+            let structure = Structure {
+                indexes: vec![IndexInfo {
+                    name: "ORDER BY".into(),
+                    columns: vec!["id, lower(title)".into()],
+                    ..IndexInfo::default()
+                }],
+                engine,
+                ..Structure::default()
+            };
+            let books = ObjectRef::new("shop", "books");
+            table(&books, ObjectKind::Table, false, &structure, &hidden).json()
+        };
+        let whole = told(Some(EngineFacts {
+            name: "MergeTree".into(),
+            ..EngineFacts::default()
+        }));
+        assert!(whole.get("primary_key").is_none(), "{whole}");
+        assert_eq!(whole["indexes"][0]["unique"], json!(false));
+        assert_eq!(whole["table_engine"], "MergeTree");
+        assert!(whole.get("columns_incomplete").is_none(), "{whole}");
+        assert!(whole.get("indexes_incomplete").is_none(), "{whole}");
+        let part = told(Some(EngineFacts {
+            name: "Distributed".into(),
+            columns_unsure: true,
+            skipping_refused: true,
+        }));
+        assert_eq!(part["columns_incomplete"], json!(true));
+        assert_eq!(part["indexes_incomplete"], json!(true));
+        // Another engine's answer has none of the three.
+        let other = told(None).to_string();
+        assert!(
+            !other.contains("engine") && !other.contains("incomplete"),
+            "{other}"
+        );
     }
 
     #[test]

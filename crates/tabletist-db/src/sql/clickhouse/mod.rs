@@ -14,6 +14,7 @@
 
 mod functions;
 pub(super) mod lex;
+pub(crate) mod program;
 
 use std::collections::BTreeSet;
 
@@ -170,14 +171,15 @@ impl Refusal {
 
 type Parse<T = ()> = Result<T, Refusal>;
 
+/// Whether `name` before a bracket is a function on the lists, one that
+/// makes rows, or a type with what it is given.
+pub(crate) fn is_called(name: &str) -> bool {
+    meaning(name).is_some() || functions::TABLES.contains(&name) || TYPES.contains(&name)
+}
+
 /// Reads `text`, one statement with no `;`.
 pub(crate) fn check(text: &str) -> Parse<Checked> {
-    if text.len() > MAX_BYTES {
-        return refuse("a statement longer than 256 KiB", 0);
-    }
-    if let Some(at) = text.find('\0') {
-        return refuse("a statement with a NUL in it", at);
-    }
+    check_whole(text)?;
     let tokens = lex::tokenize(text);
     let mut parser = Parser::new(text, code(text, &tokens)?);
     parser.statement()?;
@@ -188,6 +190,16 @@ pub(crate) fn check(text: &str) -> Parse<Checked> {
         functions,
         places,
     })
+}
+
+fn check_whole(text: &str) -> Parse {
+    if text.len() > MAX_BYTES {
+        return refuse("a statement longer than 256 KiB", 0);
+    }
+    if let Some(at) = text.find('\0') {
+        return refuse("a statement with a NUL in it", at);
+    }
+    Ok(())
 }
 
 fn refuse<T>(what: &str, at: usize) -> Parse<T> {
@@ -547,6 +559,10 @@ struct Parser<'a> {
     at: usize,
     depth: usize,
     functions: BTreeSet<String>,
+    /// Whether the statement is a program's, which may hold `{p1:Type}`
+    /// and is a query or an `EXPLAIN` of one.
+    is_program: bool,
+    gathered: program::Gathered,
 }
 
 impl<'a> Parser<'a> {
@@ -557,6 +573,8 @@ impl<'a> Parser<'a> {
             at: 0,
             depth: 0,
             functions: BTreeSet::new(),
+            is_program: false,
+            gathered: program::Gathered::default(),
         }
     }
 
@@ -685,6 +703,11 @@ impl<'a> Parser<'a> {
             self.query()?;
         } else if self.take("EXPLAIN") {
             self.explain()?;
+        } else if let Some(kind) = ["SHOW", "DESCRIBE", "DESC", "EXISTS"]
+            .iter()
+            .find(|kind| self.is_program && self.is(0, kind))
+        {
+            return self.refuse(format!("{kind} statements"));
         } else if self.take("SHOW") {
             self.show()?;
         } else if self.take_one_of(&["DESCRIBE", "DESC"]) {
@@ -729,6 +752,7 @@ impl<'a> Parser<'a> {
                 Ok(())
             })?;
         }
+        self.gathered.explained = Some(self.place());
         self.query()
     }
 
@@ -768,6 +792,7 @@ impl<'a> Parser<'a> {
 
     /// `SELECT`s and what joins them.
     fn query(&mut self) -> Parse {
+        self.gathered.queries += 1;
         self.deeper(|this| {
             loop {
                 if this.take_mark("(") {
@@ -840,6 +865,7 @@ impl<'a> Parser<'a> {
             && self.is_mark(2, "(")
             && (self.starts_query(3) || self.is_mark(3, "("));
         if is_named {
+            self.note_defined();
             self.name()?;
             self.expect("AS")?;
             self.expect_mark("(")?;
@@ -1007,10 +1033,11 @@ impl<'a> Parser<'a> {
             self.deeper(|this| this.list(Self::expression))?;
             self.expect_mark(")")?;
         } else {
+            self.note_table();
             self.object()?;
         }
         self.alias()?;
-        self.take("FINAL");
+        self.take_final();
         if self.take("SAMPLE") {
             self.ratio()?;
             if self.take("OFFSET") {
@@ -1130,13 +1157,21 @@ impl<'a> Parser<'a> {
                 self.expect_mark(":")?;
                 return Ok(true);
             }
+            if self.take("IN") {
+                self.note_in();
+                return Ok(true);
+            }
             if self.take_one_of(&[
-                "AND", "OR", "XOR", "DIV", "MOD", "LIKE", "ILIKE", "REGEXP", "IN", "BETWEEN",
+                "AND", "OR", "XOR", "DIV", "MOD", "LIKE", "ILIKE", "REGEXP", "BETWEEN",
             ]) {
                 return Ok(true);
             }
             if self.take("NOT") {
-                if self.take_one_of(&["LIKE", "ILIKE", "REGEXP", "IN", "BETWEEN"]) {
+                if self.take("IN") {
+                    self.note_in();
+                    return Ok(true);
+                }
+                if self.take_one_of(&["LIKE", "ILIKE", "REGEXP", "BETWEEN"]) {
                     return Ok(true);
                 }
                 return self.unread();
@@ -1146,6 +1181,7 @@ impl<'a> Parser<'a> {
                 self.at += 1;
                 self.take("NOT");
                 self.expect("IN")?;
+                self.note_in();
                 return Ok(true);
             }
             if !self.take("IS") {
@@ -1239,6 +1275,8 @@ impl<'a> Parser<'a> {
                         self.arguments()?;
                     }
                     self.expect_mark(")")
+                } else if self.is_program && self.is_mark(0, "{") {
+                    self.slot()
                 } else {
                     self.unread()
                 }

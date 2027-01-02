@@ -1,7 +1,8 @@
-//! Programs get no ClickHouse connection: the desktop's gateway handed one
-//! all the same, as no code of the app hands it, tells nobody of it and
-//! opens it for nobody. The service's processes, which work out what
-//! programs get from the files, are in `tests/service/clickhouse.rs`.
+//! Programs read a ClickHouse connection with the command line alone: an
+//! MCP agent is told of none, and nobody runs a published query or proposes
+//! a change there, whoever hands the desktop's gateway one. The service's
+//! processes, which work out what programs get from the files, are in
+//! `tests/service/clickhouse.rs`.
 
 #[cfg(test)]
 mod tests {
@@ -155,7 +156,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_clickhouse_connection_handed_to_the_gateway_is_nobodys() {
+    async fn a_clickhouse_connection_is_the_command_lines_and_nobody_elses() {
         let dir = tempfile::tempdir().unwrap();
         let shop = served(dir.path(), "shop", "Shop");
         let was = served(dir.path(), "events", "Events");
@@ -169,6 +170,7 @@ mod tests {
             tls: TlsMode::Disable,
             ..ConnectSpec::default()
         };
+        let (was_plain, forged_spec) = (was.clone(), forged.spec.clone());
         forged.password = PasswordMode::Command;
         forged.password_command = vec!["touch".into(), command_ran.display().to_string()];
 
@@ -184,7 +186,7 @@ mod tests {
 
         let gate = gateway(&[forged, shop.clone()]);
         let names: Vec<String> = gate.connections().into_iter().map(|each| each.id).collect();
-        assert_eq!(names, ["shop"]);
+        assert_eq!(names, ["events", "shop"]);
         let offered: Vec<String> = gate
             .offered()
             .into_iter()
@@ -193,7 +195,6 @@ mod tests {
         assert_eq!(offered, ["shop"]);
         assert!(gate.redis().is_empty());
         // By its id, past every listing, and as who read it before.
-        assert!(gate.open("events", &stop).await.is_err());
         let operation = gate.open_operation("events", PUBLICATION, &stop);
         assert!(operation.await.is_err());
         let proposal = Proposal::Sql(SqlRequest {
@@ -209,7 +210,8 @@ mod tests {
 
         // An MCP agent is told what it is where there is none.
         let without = told(gateway(&[shop]), &dir.path().join("without.sqlite3")).await;
-        assert_eq!(told(gate, &dir.path().join("with.sqlite3")).await, without);
+        let agent = told(gate.clone(), &dir.path().join("with.sqlite3")).await;
+        assert_eq!(agent, without);
         for refused in &without[3..] {
             let code = &refused["result"]["structuredContent"]["refused"];
             assert_eq!(code, "unknown_connection", "{refused}");
@@ -218,5 +220,32 @@ mod tests {
         assert!(!command_ran.exists(), "its password was asked for");
         let asked = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
         assert!(asked.is_err(), "its server was asked");
+
+        // The command line is told of it, and opens it: its server is asked.
+        let log = Log::open(&dir.path().join("cli.sqlite3")).unwrap().log;
+        let service = Service::new(gate.clone(), log, "test");
+        let origin = Origin {
+            transport: Transport::Cli,
+            project: None,
+        };
+        let revision = tabletist_access::wire::REVISION;
+        let listing = tabletist_access::wire::Request::Connections;
+        let listed = service
+            .serve_request(origin, revision, &listing, &stop)
+            .await;
+        assert!(json!(listed).to_string().contains("ClickHouse"));
+        let mut plain = was_plain;
+        plain.spec = forged_spec;
+        gate.set_policies(vec![plain], Vec::new(), HostKeys::default());
+        let (opened, accepted) = tokio::join!(
+            async {
+                tokio::select! {
+                    opened = gate.open("events", &stop) => opened.is_ok(),
+                    () = tokio::time::sleep(Duration::from_millis(300)) => false,
+                }
+            },
+            tokio::time::timeout(Duration::from_secs(5), listener.accept()),
+        );
+        assert!(!opened && accepted.is_ok(), "its server was not asked");
     }
 }

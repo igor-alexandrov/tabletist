@@ -17,6 +17,11 @@ use tabletist_db::{
     StatementOutcome, StopFlag, TlsMode, Value,
 };
 
+#[path = "clickhouse/fixture.rs"]
+mod fixture;
+
+use fixture::{Fixture, fixture_port};
+
 /// The endpoint and login from `http(s)://user:password@host:port/database`.
 fn from_url(variable: &str, tls: TlsMode) -> Option<(Endpoint, Login)> {
     let Some(url) = std::env::var(variable)
@@ -216,107 +221,6 @@ async fn a_connection_opens_through_ssh() {
     }
 }
 
-/// The compose file's disposable server, the only one a test may change.
-const FIXTURE_URL: &str = "http://tabletist:tabletist@localhost:58123/tabletist";
-
-/// Held by the one test that changes the compose server: a database made
-/// for one would pass for someone's to another.
-static CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// The compose server, proven, to make users and tables on.
-struct Fixture {
-    _alone: tokio::sync::MutexGuard<'static, ()>,
-}
-
-impl Fixture {
-    /// [`Fixture::found`], which CI may not go without: with
-    /// `TABLETIST_TEST_CLICKHOUSE_STRICT=1` a server that is not it fails
-    /// the test, and elsewhere the test is skipped.
-    async fn proven() -> Option<Self> {
-        let found = Self::found().await;
-        let strict = std::env::var("TABLETIST_TEST_CLICKHOUSE_STRICT").as_deref() == Ok("1");
-        assert!(
-            found.is_some() || !strict,
-            "the server is not the compose file's own, or holds a database of someone's"
-        );
-        found
-    }
-
-    /// `None` wherever the tests' URL leads but there, or where what
-    /// answers there is not the compose server: one that serves the
-    /// certificate made for it on its HTTPS port, says the same
-    /// `serverUUID()` on both, and has its settings, its user and no
-    /// database of anyone's.
-    async fn found() -> Option<Self> {
-        if std::env::var("TABLETIST_TEST_CLICKHOUSE_URL").as_deref() != Ok(FIXTURE_URL) {
-            return None;
-        }
-        let alone = CHANGES.lock().await;
-        let mut answers = Vec::new();
-        for (port, tls) in [(58123, TlsMode::Disable), (58443, TlsMode::VerifyFull)] {
-            let endpoint = Endpoint {
-                // Where compose publishes it, and nowhere a name leads.
-                host: "127.0.0.1".into(),
-                port,
-                via: None,
-                tls,
-                ca_file: (tls == TlsMode::VerifyFull).then(ca_file),
-            };
-            let login = Login {
-                user: "tabletist".into(),
-                password: "tabletist".into(),
-                database: "tabletist".into(),
-            };
-            let asked = tokio::time::timeout(Duration::from_secs(10), async {
-                let session = Session::connect(endpoint, login).await?;
-                session
-                    .select_page(
-                        "SELECT toString(serverUUID()), currentUser(), currentDatabase(), \
-                         toString(getSetting('http_receive_timeout')), \
-                         (SELECT toString(count()) FROM system.databases WHERE lower(name) \
-                          NOT IN ('tabletist', 'default', 'system', 'information_schema'))",
-                        1,
-                    )
-                    .await
-            })
-            .await;
-            let mut page = asked.ok()?.ok()?;
-            answers.push(page.rows.pop()?);
-        }
-        let text = |text: &str| Value::Text(text.into());
-        let is_it = answers[0] == answers[1]
-            && answers[0][1..] == [text("tabletist"), text("tabletist"), text("5"), text("0")];
-        is_it.then_some(Self { _alone: alone })
-    }
-
-    /// Runs `sql` there, over a request of its own: a session only reads.
-    /// A failure says no more than that, for what was sent and what came
-    /// back hold names and passwords.
-    async fn administer(&self, sql: &str) -> Result<(), &'static str> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let request = format!(
-            "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
-             X-ClickHouse-User: tabletist\r\nX-ClickHouse-Key: tabletist\r\n\
-             Content-Length: {}\r\n\r\n{sql}",
-            sql.len()
-        );
-        let answered = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", 58123)).await?;
-            socket.write_all(request.as_bytes()).await?;
-            let mut start = [0; 12];
-            socket.read_exact(&mut start).await?;
-            Ok::<_, std::io::Error>(start)
-        })
-        .await;
-        match answered {
-            Ok(Ok(start)) if &start == b"HTTP/1.1 200" => Ok(()),
-            Ok(Ok(_)) => Err("the fixture refused a statement"),
-            Ok(Err(_)) => Err("the fixture could not be asked"),
-            Err(_) => Err("the fixture did not answer in time"),
-        }
-    }
-}
-
 const TEST_KEY: &str = "PRIVATE-key";
 
 /// Why `spec` was refused. Neither the server's words nor a name of ours
@@ -381,7 +285,7 @@ async fn a_user_whose_statements_could_not_be_stopped_is_refused() {
             let spec = ConnectSpec {
                 driver: Driver::ClickHouse,
                 host: "127.0.0.1".into(),
-                port: 58123,
+                port: fixture_port().unwrap(),
                 user: name.clone(),
                 tls: TlsMode::Disable,
                 ..ConnectSpec::default()
@@ -560,7 +464,7 @@ async fn open_as(user: &str, password: &str) -> Connection {
     let spec = ConnectSpec {
         driver: Driver::ClickHouse,
         host: "127.0.0.1".into(),
-        port: 58123,
+        port: fixture_port().unwrap(),
         user: user.into(),
         tls: TlsMode::Disable,
         ..ConnectSpec::default()
@@ -622,6 +526,20 @@ async fn reads_every_kind(connection: &Connection) {
         assert_eq!(estimate(unknown), None, "{unknown}");
     }
     assert_eq!(connection.list_objects("tabletist").await.unwrap(), []);
+
+    // Each column of each of them, for a search, in the table's order.
+    let columns = connection.list_columns(ODD.1).await.unwrap().unwrap();
+    let of = |table: &str| -> Vec<(&str, &str)> {
+        let of_it = columns.iter().filter(|column| column.table == table);
+        of_it
+            .map(|column| (column.name.as_str(), column.type_name.as_str()))
+            .collect()
+    };
+    assert_eq!(of("a_view"), [("id", "UInt64")]);
+    assert_eq!(of(ODD_TABLE.1), [("order by", "UInt8"), (r"a\ `", "UInt8")]);
+    assert_eq!(of("books")[..2], [("id", "UInt64"), ("title", "String")]);
+    let nowhere = connection.list_columns("nowhere").await.unwrap();
+    assert_eq!(nowhere, Some(Vec::new()));
 
     let books = describe(connection, "books").await;
     let engine = books.engine.as_ref().unwrap();
@@ -864,6 +782,8 @@ fn shop_tables() -> Vec<String> {
               POPULATE AS SELECT shelf, sumState(n) AS state, count() AS c
               FROM {db}.`bo\`oks` GROUP BY shelf"
         ),
+        format!(r#"CREATE TABLE {db}.`two "quotes` (n UInt8) ENGINE = Memory"#),
+        format!(r#"INSERT INTO {db}.`two "quotes` VALUES (7)"#),
         // Ten seconds at the most, asleep.
         format!(
             "CREATE VIEW {db}.slow AS SELECT number FROM numbers(200) \
@@ -940,6 +860,80 @@ async fn rows_are_browsed() {
     }
 }
 
+/// A program's statement, by the same two calls the access service makes:
+/// checked, then run within its limits, and the session goes on after each.
+async fn programs_read(connection: &Connection) {
+    // Discovery says the names as they are, with no quotes of its own.
+    let objects = connection.list_objects(SHOP.1).await.unwrap();
+    for name in ["bo`oks", "two \"quotes"] {
+        assert!(objects.iter().any(|object| object.name == name), "{name}");
+    }
+    use tabletist_db::agent::{Answer, Limits, Param, Sources, check_read};
+    let read = async |sql: &str, params: &[Param], seconds: u64| -> Result<Answer, Error> {
+        let read =
+            check_read(tabletist_db::Dialect::ClickHouse, sql, params).map_err(Error::Agent)?;
+        let limits = Limits {
+            rows: 3,
+            timeout: Duration::from_secs(seconds),
+        };
+        let sources = Sources::default();
+        connection
+            .run_agent_read(&read, limits, &sources, &StopFlag::new())
+            .await
+    };
+    // The database's name has a backtick in it, too.
+    let db = format!("\"{}\"", SHOP.1);
+    // In double quotes, where a backtick is a character as any other.
+    let books = format!("{db}.\"bo`oks\"");
+    let sql = format!(
+        "WITH few AS (SELECT shelf, n FROM {books} WHERE n < {{p1:UInt32}}) \
+         SELECT shelf, count() AS c, sum(n) FROM few GROUP BY shelf ORDER BY shelf"
+    );
+    let answer = read(&sql, &[Param::Int(9)], 10).await.unwrap();
+    assert!(!answer.truncated);
+    let counts: Vec<String> = answer.rows.iter().map(|row| shown(&row[1])).collect();
+    assert_eq!(counts, ["3", "3", "3"]);
+    let plan = read(&format!("EXPLAIN {sql}"), &[Param::Int(9)], 10).await;
+    assert!(!plan.unwrap().rows.is_empty());
+    let cut = read(&format!("SELECT n FROM {books} ORDER BY n"), &[], 10)
+        .await
+        .unwrap();
+    assert!(cut.truncated && cut.rows.len() == 3);
+    // A quote is doubled, in either kind of them, and never escaped: what a
+    // backslash makes of a name is not the same to every reader.
+    for (written, count) in [
+        (format!("{db}.`bo``oks`"), "240"),
+        (format!("{db}.\"two \"\"quotes\""), "1"),
+        (format!("{db}.`two \"quotes`"), "1"),
+    ] {
+        let sql = format!("SELECT count() FROM {written}");
+        let answer = read(&sql, &[], 10).await.unwrap();
+        assert_eq!(shown(&answer.rows[0][0]), count, "{written}");
+    }
+    for escaped in [
+        format!(r"{db}.`bo\`oks`"),
+        format!(r#"{db}."two \"quotes""#),
+        format!(r#"{db}."bo\x60oks""#),
+    ] {
+        let said = read(&format!("SELECT 1 FROM {escaped}"), &[], 10).await;
+        let said = said.unwrap_err();
+        assert!(matches!(said, Error::Agent(_)), "{escaped}: {said:?}");
+    }
+    // A view is refused, whoever may read it, and what is refused by the
+    // check is never sent.
+    for refused in [
+        format!("SELECT * FROM {db}.a_view"),
+        format!("DROP TABLE {books}"),
+        format!("SELECT * FROM merge('{db}', '.*')"),
+    ] {
+        let said = read(&refused, &[], 10).await.unwrap_err();
+        assert!(matches!(said, Error::Agent(_)), "{refused}: {said:?}");
+    }
+    let sql = format!("SELECT count() FROM {books}");
+    let answer = read(&sql, &[], 10).await.unwrap();
+    assert_eq!(shown(&answer.rows[0][0]), "240");
+}
+
 async fn browses() {
     let connection = open_as("tabletist", "tabletist").await;
     pages_follow_the_sort(&connection).await;
@@ -953,6 +947,7 @@ async fn browses() {
     scripts_run(&connection).await;
     a_script_says_what_failed(&connection).await;
     a_script_is_stopped(&connection).await;
+    programs_read(&connection).await;
     connection.close().await.unwrap();
     restricted_users_see_their_own().await;
 }

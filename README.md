@@ -109,7 +109,7 @@ commands with an administrator's profile and needs no app.
 | PostgreSQL, MySQL, MariaDB, SQLite | Browse tables, run SQL and edit rows |
 | BigQuery | Browse, filter and run read-only queries |
 | Redis | Browse keys by prefix and inspect values on a standalone server, read-only. Choose which prefixes agents can read. |
-| ClickHouse | Browse, filter and run SQL that reads, in the desktop app only. On the main branch and not released yet: the releases so far only check the server. |
+| ClickHouse | Browse, filter and run SQL that reads. Scripts and agents can read its tables through the command line, where you allow it. On the main branch and not released yet: the releases so far only check the server. |
 | DuckDB, CSV, TSV, Parquet, JSON, NDJSON, Excel | Query files together and [edit supported formats](https://tabletist.com/editing-files/). Excel is read-only. |
 
 <details>

@@ -30,6 +30,7 @@ mod refusal;
 pub mod requests;
 pub mod scans;
 pub mod search;
+mod served;
 mod service;
 mod stop;
 pub mod tracked;
@@ -45,6 +46,7 @@ pub use operations::{
     GuidanceInfo, Index, Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
 };
 pub use refusal::{Refused, code};
+pub use served::Served;
 pub use service::{
     APP_AGENT, CALL_CHARS, CLI_AGENT, Call, Done, Live, MAX_CALLS_AT_ONCE, MAX_MESSAGE_BYTES, Note,
     Origin, REPLAY, Service, SessionGuard, SessionInfo, Transport, project,

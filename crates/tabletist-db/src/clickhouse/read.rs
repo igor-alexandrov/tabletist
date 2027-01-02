@@ -27,6 +27,16 @@ pub(super) const MAX_HELD: usize = 64 * 1024 * 1024;
 pub(super) const TOO_LARGE: &str = "the result takes more memory than Tabletist keeps of one \
      (64 MiB), so none of it is shown; ask for fewer rows, fewer columns or shorter values";
 
+/// How much of an answer is kept, and what becomes of one that is more.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Room {
+    /// The bytes that its columns and rows may hold here.
+    pub held: usize,
+    /// Whether the rows that fit are kept and said to be cut, where there
+    /// is at least one; else there is no result.
+    pub cuts: bool,
+}
+
 /// What may still be held of an answer. Everything is charged before it is
 /// kept, and what comes by the cell before any cell of it is read: a cell
 /// of one digit is two bytes as sent and a whole [`Value`] here.
@@ -130,15 +140,36 @@ pub(super) fn server_error(code: Option<&str>, message: &str) -> Error {
 /// the server's error. Left unset, on a full page as on an error of ours,
 /// the statement may still run: nothing more is read to find out, for that
 /// read could wait as long as the statement runs.
+#[cfg(test)]
 pub(super) async fn read_tsv(
-    mut body: impl AsyncBufRead + Unpin,
+    body: impl AsyncBufRead + Unpin,
     limit: u32,
     budget: usize,
     tag: Option<&str>,
     ended: &mut bool,
 ) -> Result<Read> {
-    let whole = budget;
-    let mut budget = Budget(budget);
+    let room = Room {
+        held: budget,
+        cuts: false,
+    };
+    read_into(body, limit, room, tag, ended).await
+}
+
+/// [`read_tsv`] into `room`. Where that cuts, a line is not read past it
+/// either: a row longer than all that may be kept is not one to keep.
+pub(super) async fn read_into(
+    mut body: impl AsyncBufRead + Unpin,
+    limit: u32,
+    room: Room,
+    tag: Option<&str>,
+    ended: &mut bool,
+) -> Result<Read> {
+    let whole = room.held;
+    let most = match room.cuts {
+        true => MAX_LINE.min(whole as u64),
+        false => MAX_LINE,
+    };
+    let mut budget = Budget(whole);
     let mut pace = Pace::default();
     let mut line = Vec::new();
     header(&mut body, &mut line, tag, ended).await?;
@@ -177,7 +208,7 @@ pub(super) async fn read_tsv(
     }
     let mut rows = Vec::new();
     loop {
-        match next(&mut body, &mut line, MAX_LINE, ended).await? {
+        match next(&mut body, &mut line, most, ended).await? {
             // Where no row can be empty: a row of two cells holds a tab, but
             // one `String` cell may be no text.
             Line::Row if line.is_empty() && !may_be_empty(&columns) => {
@@ -196,23 +227,30 @@ pub(super) async fn read_tsv(
                         held: whole - budget.0,
                     });
                 }
-                // Twice its place among the rows: a list that grows holds
-                // up to as much again, unused.
-                budget.charge(2 * size_of::<Vec<Value>>())?;
-                budget.charge_many(width, size_of::<Value>())?;
-                let mut row = Vec::with_capacity(width);
-                for (field, reading) in fields(&line).zip(&readings) {
-                    let value = value(*reading, field);
-                    budget.charge_text(match &value {
-                        Value::Text(text) => text.len(),
-                        Value::Bytes(bytes) => bytes.len(),
-                        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 0,
-                    })?;
-                    row.push(value);
-                    pace.did(field.len()).await;
+                let before = budget.0;
+                match row(&line, &readings, &mut budget, &mut pace).await {
+                    Ok(row) => rows.push(row),
+                    Err(_) if room.cuts && !rows.is_empty() => {
+                        return Ok(Read {
+                            columns,
+                            rows,
+                            more: true,
+                            held: whole - before,
+                        });
+                    }
+                    Err(error) => return Err(error),
                 }
-                rows.push(row);
             }
+            Line::Long if room.cuts && !rows.is_empty() => {
+                return Ok(Read {
+                    columns,
+                    rows,
+                    more: true,
+                    held: whole - budget.0,
+                });
+            }
+            Line::Long if room.cuts => return Err(Error::query(TOO_LARGE)),
+            Line::Long => return Err(too_long()),
             Line::Exception(rest) => return Err(exception(&rest, tag)),
             Line::End => break,
         }
@@ -223,6 +261,31 @@ pub(super) async fn read_tsv(
         more: false,
         held: whole - budget.0,
     })
+}
+
+/// The cells of a row's `line`, charged to `budget` as they are read.
+async fn row(
+    line: &[u8],
+    readings: &[Reading],
+    budget: &mut Budget,
+    pace: &mut Pace,
+) -> Result<Vec<Value>> {
+    // Twice its place among the rows: a list that grows holds up to as much
+    // again, unused.
+    budget.charge(2 * size_of::<Vec<Value>>())?;
+    budget.charge_many(readings.len(), size_of::<Value>())?;
+    let mut row = Vec::with_capacity(readings.len());
+    for (field, reading) in fields(line).zip(readings) {
+        let value = value(*reading, field);
+        budget.charge_text(match &value {
+            Value::Text(text) => text.len(),
+            Value::Bytes(bytes) => bytes.len(),
+            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 0,
+        })?;
+        row.push(value);
+        pace.did(field.len()).await;
+    }
+    Ok(row)
 }
 
 /// Whether a row of `columns` can be an empty line: one column, of a type
@@ -261,9 +324,9 @@ const EXCEPTION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// would hold all it sends.
 const MAX_LINE: u64 = 64 * 1024 * 1024;
 
-/// The next line into `line`, without its `\n`. One longer than `most`
-/// bytes with it is a lost connection: the rest is not read, so the
-/// statement is still to be stopped. `ended` is as in [`read_tsv`].
+/// The next line into `line`, without its `\n`. Of one longer than `most`
+/// bytes with it the rest is not read, so the statement is still to be
+/// stopped. `ended` is as in [`read_tsv`].
 async fn next(
     body: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
@@ -290,9 +353,7 @@ async fn next(
             line.pop();
             Ok(Line::Row)
         }
-        Ok(_) if line.len() as u64 == most => Err(Error::ConnectionLost(
-            "the server sent a row too long to read".into(),
-        )),
+        Ok(_) if line.len() as u64 == most => Ok(Line::Long),
         Ok(_) => Err(Error::ConnectionLost("the server stopped mid-row".into())),
         Err(error) => Err(Error::ConnectionLost(error.to_string())),
     }
@@ -308,12 +369,19 @@ async fn header(
     match next(body, line, MAX_LINE, ended).await? {
         Line::Row => Ok(()),
         Line::Exception(rest) => Err(exception(&rest, tag)),
+        Line::Long => Err(too_long()),
         Line::End => Err(Error::query("ClickHouse sent no column names")),
     }
 }
 
+fn too_long() -> Error {
+    Error::ConnectionLost("the server sent a row too long to read".into())
+}
+
 enum Line {
     Row,
+    /// One longer than is read: the rest of it was left.
+    Long,
     Exception(Vec<u8>),
     End,
 }
@@ -621,13 +689,13 @@ mod tests {
             Box::new(long) as Box<dyn AsyncBufRead + Unpin>,
             Box::new(endless),
         ] {
-            let Err(error) = next(&mut body, &mut line, 8, ended).await else {
-                panic!("the line was taken");
-            };
-            assert!(error.is_connection_lost(), "{error:?}");
+            let read = next(&mut body, &mut line, 8, ended).await;
+            assert!(matches!(read, Ok(Line::Long)), "the line was taken");
             assert_eq!(line.len(), 8);
             assert!(!*ended);
         }
+        // Where an answer may not be cut.
+        assert!(too_long().is_connection_lost());
     }
 
     #[tokio::test]
@@ -815,5 +883,41 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    /// A program's answer keeps the rows that fit, whole, and says that
+    /// there were more; a row that does not fit alone is an error.
+    #[tokio::test]
+    async fn an_answer_that_may_be_cut_is_cut_between_rows() {
+        let body = |lengths: &[usize]| {
+            let rows = lengths.iter().map(|length| "x".repeat(*length) + "\n");
+            format!("a\nString\n{}", rows.collect::<String>())
+        };
+        for (lengths, kept) in [
+            (&[100, 100][..], Ok((2, false))),
+            (&[1500, 1500, 1500], Ok((2, true))),
+            // Longer than is read of a line.
+            (&[100, 9000], Ok((1, true))),
+            (&[3990], Err(())),
+            (&[9000], Err(())),
+        ] {
+            let room = Room {
+                held: 4000,
+                cuts: true,
+            };
+            let body = body(lengths);
+            let read = read_into(body.as_bytes(), 10, room, None, &mut false).await;
+            match (read, kept) {
+                (Ok(read), Ok(kept)) => {
+                    assert_eq!((read.rows.len(), read.more), kept, "{lengths:?}");
+                    assert!(read.held <= 4000);
+                }
+                (Err(error), Err(())) => assert_eq!(error, Error::query(TOO_LARGE)),
+                (read, _) => panic!("{lengths:?}: {read:?}"),
+            }
+        }
+        // The shortest row as JSON takes no more here than it was given.
+        let most = 2 * size_of::<Vec<Value>>() + size_of::<Value>() + ALLOCATION;
+        assert!(most * crate::agent::MAX_ANSWER_BYTES <= 4 * crate::agent::MAX_ANSWER_HELD);
     }
 }

@@ -189,6 +189,9 @@ pub(super) fn table() -> TableDescription {
         }],
         description: Some("One row an order".into()),
         descriptions_cut: true,
+        table_engine: None,
+        columns_incomplete: false,
+        indexes_incomplete: false,
     }
 }
 

@@ -18,9 +18,10 @@ pub enum Execution {
     /// the statement keeps it a read, and the job is billed as any query
     /// is.
     QueryJob,
-    /// Not at all: Tabletist runs no statement of the engine's, an agent's
-    /// or anyone's.
-    Unavailable,
+    /// As a ClickHouse query the server is told to run read-only, which
+    /// has no transaction: the check of the statement and the server's own
+    /// `readonly` keep it a read.
+    ReadOnlyQuery,
 }
 
 impl Execution {
@@ -29,7 +30,7 @@ impl Execution {
         match self {
             Self::ReadOnlyTransaction => "read_only_transaction",
             Self::QueryJob => "query_job",
-            Self::Unavailable => "unavailable",
+            Self::ReadOnlyQuery => "read_only_query",
         }
     }
 
@@ -38,7 +39,7 @@ impl Execution {
         match self {
             Self::ReadOnlyTransaction => "read-only transaction",
             Self::QueryJob => "query job",
-            Self::Unavailable => "not run",
+            Self::ReadOnlyQuery => "read-only query",
         }
     }
 }
@@ -146,20 +147,21 @@ impl Dialect {
                 column_search: false,
                 execution: Execution::QueryJob,
             },
-            // Nothing at all: the dialect is known, and what it could do
-            // for an agent is still to be built and checked.
+            // Its databases are the schemas. Nothing of its catalog is read
+            // for an agent's rules. The command line alone is served it: see
+            // [`Driver::command_line_dialect`].
             Self::ClickHouse => Support {
                 engine: "ClickHouse",
-                list_schemas: false,
-                list_tables: false,
-                describe_tables: false,
-                query: false,
-                placeholders: "",
-                explain: false,
+                list_schemas: true,
+                list_tables: true,
+                describe_tables: true,
+                query: true,
+                placeholders: "{p1:Type}, {p2:Type}",
+                explain: true,
                 guards: false,
                 discovery_guarded: false,
-                column_search: false,
-                execution: Execution::Unavailable,
+                column_search: true,
+                execution: Execution::ReadOnlyQuery,
             },
         }
     }
@@ -168,7 +170,8 @@ impl Dialect {
 impl Driver {
     /// What a connection of this driver can do for an agent: nothing for
     /// Redis, which agents do not get in this version (it has no SQL), and
-    /// nothing for ClickHouse, whose dialect alone gives them nothing.
+    /// nothing for ClickHouse, which only the command line is served
+    /// ([`Driver::command_line_dialect`]): who asks here is the assistant.
     pub const fn agent_support(self) -> Option<Support> {
         match self {
             Self::Postgres => Some(Dialect::Postgres.agent_support()),
@@ -225,23 +228,25 @@ mod tests {
     }
 
     #[test]
-    fn the_clickhouse_dialect_gives_an_agent_nothing() {
+    fn clickhouse_reads_and_keeps_nothing_hidden() {
         assert_eq!(
             Dialect::ClickHouse.agent_support(),
             Support {
                 engine: "ClickHouse",
-                list_schemas: false,
-                list_tables: false,
-                describe_tables: false,
-                query: false,
-                placeholders: "",
-                explain: false,
+                list_schemas: true,
+                list_tables: true,
+                describe_tables: true,
+                query: true,
+                placeholders: "{p1:Type}, {p2:Type}",
+                explain: true,
                 guards: false,
                 discovery_guarded: false,
-                column_search: false,
-                execution: Execution::Unavailable,
+                column_search: true,
+                execution: Execution::ReadOnlyQuery,
             }
         );
+        // The dialect's alone: no connection gives an agent any of it.
+        assert_eq!(Driver::ClickHouse.agent_support(), None);
     }
 
     #[test]
@@ -275,7 +280,8 @@ mod tests {
             "read_only_transaction"
         );
         assert_eq!(Execution::QueryJob.as_str(), "query_job");
-        assert_eq!(Execution::Unavailable.as_str(), "unavailable");
+        assert_eq!(Execution::ReadOnlyQuery.as_str(), "read_only_query");
+        assert_eq!(Execution::ReadOnlyQuery.ran_as(), "read-only query");
         assert_eq!(
             Execution::ReadOnlyTransaction.ran_as(),
             "read-only transaction"

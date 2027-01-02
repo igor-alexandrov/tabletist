@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tabletist_db::Dialect;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{RwLock, broadcast, watch};
 use tokio_util::sync::CancellationToken;
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::gateway::Gateway;
 use crate::log::{Entry, Log};
 use crate::refusal::Refused;
+use crate::served::Served;
 use crate::stop::{Stop, Why};
 use crate::tracked::{
     self, Answered, HeldTo, Moved, Permit, Pins, Reference, Replay, Replayed, Sealer, Tracking,
@@ -49,6 +51,42 @@ impl Transport {
             Self::Cli => "cli",
             Self::Standalone => "standalone",
             Self::App => "app",
+        }
+    }
+
+    /// Whether who is connected this way is served a connection of
+    /// `dialect`: to one who is not, it is not there ([`crate::Served`]).
+    /// The deprecated MCP server gets no engine that came after it was
+    /// deprecated, and no standalone profile may name ClickHouse.
+    pub fn serves(self, dialect: Dialect) -> bool {
+        match (self, dialect) {
+            (Self::Mcp | Self::Standalone, Dialect::ClickHouse) => false,
+            (
+                Self::Mcp | Self::Standalone,
+                Dialect::Postgres
+                | Dialect::MySql
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb,
+            )
+            | (
+                Self::Cli | Self::App,
+                Dialect::Postgres
+                | Dialect::MySql
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::ClickHouse,
+            ) => true,
+        }
+    }
+
+    /// Whether it is served every dialect, so that there is nothing to
+    /// look for: what [`Self::serves`] says of them all.
+    pub(crate) fn serves_all(self) -> bool {
+        match self {
+            Self::Mcp | Self::Standalone => false,
+            Self::Cli | Self::App => true,
         }
     }
 }
@@ -449,7 +487,7 @@ impl<G: Gateway> Clone for Service<G> {
 }
 
 struct Inner<G> {
-    gateway: G,
+    gateway: Arc<G>,
     log: Log,
     /// What seals a tracked call for a replay: none where nothing replays.
     sealer: Option<Arc<dyn Sealer>>,
@@ -487,7 +525,7 @@ impl<G: Gateway> Service<G> {
     fn build(gateway: G, log: Log, version: String, sealer: Option<Arc<dyn Sealer>>) -> Self {
         Self {
             inner: Arc::new(Inner {
-                gateway,
+                gateway: Arc::new(gateway),
                 log,
                 sealer,
                 version,
@@ -607,9 +645,10 @@ impl<G: Gateway> Service<G> {
         revision: u32,
         cancelled: &CancellationToken,
     ) -> wire::Response {
+        let gateway = self.served(live);
         // An older session is told of no Redis connection, nor how many.
         let redis = match revision >= wire::KEYS_REVISION {
-            true => self.inner.gateway.redis().len(),
+            true => gateway.redis().len(),
             false => 0,
         };
         match request {
@@ -632,11 +671,9 @@ impl<G: Gateway> Service<G> {
             // must not make a service look again at what was approved.
             wire::Request::Status => wire::Response::Status {
                 version: self.version().to_owned(),
-                connections: self.inner.gateway.connections().len()
+                connections: gateway.connections().len()
                     + match revision >= wire::OPERATIONS_REVISION {
-                        true => self
-                            .inner
-                            .gateway
+                        true => gateway
                             .offered()
                             .iter()
                             .filter(|offered| offered.level == crate::Level::Published)
@@ -645,7 +682,7 @@ impl<G: Gateway> Service<G> {
                     }
                     + redis,
                 proposals: match revision >= wire::PROPOSALS_REVISION {
-                    true => Some(self.inner.gateway.proposable()),
+                    true => Some(gateway.proposable()),
                     false => None,
                 },
                 redis: (redis > 0).then_some(redis),
@@ -799,7 +836,7 @@ impl<G: Gateway> Service<G> {
     /// seconds is there the while. An MCP session and an older command
     /// line are never told of one.
     fn published_named(&self, live: &Live, connection: Option<&str>) {
-        let gateway = &self.inner.gateway;
+        let gateway = &self.served(live);
         let Some(name) = connection else { return };
         if gateway
             .connections()
@@ -816,10 +853,16 @@ impl<G: Gateway> Service<G> {
     /// [`Self::published_named`], for a Redis connection whose keys a
     /// session of revision 5 may read.
     fn redis_named(&self, live: &Live, connection: Option<&str>) {
-        let named = connection.and_then(|name| crate::keys::named(&self.inner.gateway, name));
+        let named = connection.and_then(|name| crate::keys::named(&self.served(live), name));
         if let Some(listed) = named {
             live.called(SystemTime::now(), Some(&listed.id));
         }
+    }
+
+    /// The gateway as `live` may use it: nothing of a session's asks the
+    /// other.
+    fn served(&self, live: &Live) -> Served<G> {
+        Served::new(Arc::clone(&self.inner.gateway), live.origin.transport)
     }
 
     /// Counts a call of `live`'s in, and notes the connection it names.
@@ -831,8 +874,7 @@ impl<G: Gateway> Service<G> {
         // The session works where the call names, from the moment it comes:
         // a call that runs for seconds is there the while.
         let named = connection.and_then(|name| {
-            self.inner
-                .gateway
+            self.served(live)
                 .connections()
                 .into_iter()
                 .find(|listed| listed.name == name)
@@ -881,7 +923,7 @@ impl<G: Gateway> Service<G> {
         connection: Option<&str>,
         cancelled: &CancellationToken,
         size: impl Fn(&T) -> usize,
-        work: impl AsyncFnOnce(&G, Stop) -> Result<Done<T>, E>,
+        work: impl AsyncFnOnce(&Served<G>, Stop) -> Result<Done<T>, E>,
     ) -> Result<Result<T, Refused>, E> {
         let named = Named {
             operation,
@@ -900,7 +942,7 @@ impl<G: Gateway> Service<G> {
         named: Named<'_>,
         cancelled: &CancellationToken,
         size: impl Fn(&T) -> usize,
-        work: impl AsyncFnOnce(&G, Stop) -> Result<Done<T>, E>,
+        work: impl AsyncFnOnce(&Served<G>, Stop) -> Result<Done<T>, E>,
     ) -> Result<(Result<T, Refused>, Recorded), E> {
         let begun = self.begin(live, named.connection).await;
         let stop = live.stop.child();
@@ -916,11 +958,12 @@ impl<G: Gateway> Service<G> {
                 // Boxed: the work's future holds a connect of every
                 // engine, and inline it would make each session's that
                 // much larger.
+                let served = self.served(live);
                 let work = Box::pin(async {
-                    if !self.inner.gateway.admit().await {
+                    if !served.admit().await {
                         return Ok(refuse(Refused::session_ended(Why::Stopped)));
                     }
-                    work(&self.inner.gateway, stop.clone()).await
+                    work(&served, stop.clone()).await
                 });
                 Self::guarded(&stop, cancelled, work).await?
             }
@@ -997,7 +1040,7 @@ impl<G: Gateway> Service<G> {
         // meanwhile. The log has the read, which was made; the caller gets
         // none of it.
         let withdrawn =
-            under.and_then(|listed| crate::keys::withdrawn(&self.inner.gateway, &listed));
+            under.and_then(|listed| crate::keys::withdrawn(&*self.inner.gateway, &listed));
         let called = match (called, withdrawn) {
             (Ok((Ok(_), recorded)), Some(refused)) => Ok((Err(refused), recorded)),
             (called, _) => called,
@@ -1261,6 +1304,38 @@ fn count(count: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use tabletist_db::Dialect;
+
+    use super::Transport;
+
+    /// ClickHouse comes by the app's own ways in alone, and what is asked
+    /// for speed says what the whole list does.
+    #[test]
+    fn clickhouse_is_served_to_the_command_line_and_the_app_alone() {
+        for transport in [
+            Transport::Cli,
+            Transport::App,
+            Transport::Mcp,
+            Transport::Standalone,
+        ] {
+            let app = match transport {
+                Transport::Cli | Transport::App => true,
+                Transport::Mcp | Transport::Standalone => false,
+            };
+            let all = [
+                Dialect::Postgres,
+                Dialect::MySql,
+                Dialect::Sqlite,
+                Dialect::BigQuery,
+                Dialect::DuckDb,
+                Dialect::ClickHouse,
+            ]
+            .map(|dialect| transport.serves(dialect));
+            assert_eq!(all, [true, true, true, true, true, app], "{transport:?}");
+            assert_eq!(transport.serves_all(), all.iter().all(|served| *served));
+        }
+    }
+
     /// A line of [`super::MAX_MESSAGE_BYTES`] and its end is read; one
     /// byte longer is not: what the command line checks before it sends.
     #[tokio::test]

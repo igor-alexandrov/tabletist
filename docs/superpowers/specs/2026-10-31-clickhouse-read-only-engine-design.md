@@ -15,9 +15,9 @@ and open a ClickHouse connection in the app, whose window lists its databases
 and objects, shows a table's rows, structure and DDL, and runs scripts that
 read in the SQL editor. With no tab open it says the server's version, time
 zone and encryption. Nothing in it writes.
-`Driver::program_dialect()` and `Driver::agent_support()` give nothing for it,
-so the command line, the service and MCP are told of none, and standalone
-profiles refuse one by name. What was decided on the way is in
+The command line can read a connection through the app or its background
+service after explicit approval. MCP and standalone profiles exclude it.
+What was decided on the way is in
 `../plans/2026-12-28-clickhouse-connections.md`. The rest of this file is the
 design as written on 2026-10-31. Where it, the research or the transport
 plan differs from this section, this section holds.
@@ -33,16 +33,19 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
 | 5.2.3 | The catalog, in the desktop (built) | 2, 3 |
 | 5.2.4 | SQL and grids, in the desktop (built) | 2, 3 |
-| 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
+| 5.2.5 | Access from the command line through `tabletist-access` (built) | 4 |
 | 5.2.6 | Standalone mode | none |
 
-5.2.5 and 5.2.6 open nothing by themselves. Until `Driver::program_dialect()`
-names ClickHouse, a program is told of no such connection. Before it does,
-each needs, beside the checker: the limits and the log of
-`tabletist-access`, an answer to what a view or a table's engine reads behind
-its name (the checker does not look there, and a person's trust in the server
-is not a program's), and a refusal for a connection that hides a table or
-masks a column.
+The command line checks a single read or EXPLAIN twice and binds typed
+parameters in the request body. The driver checks tables and computed
+expressions before executing. Views, external engines and guarded connections
+are refused. The server must be trusted to enforce grants and row policies.
+A catalog check before and after execution cannot prevent concurrent DDL.
+
+For 5.2.6, keep standalone profiles closed until the runtime has explicit
+profile, trust, credential, policy and audit rules for ClickHouse. Reuse the
+driver checks and limits. Test listing and direct requests before changing
+`Transport::serves`. Keep MCP excluded.
 
 MCP is deprecated and gains nothing here: what "Agents (MCP)" says of
 checks, limits and refusals is for `tabletist-access`. The website's pages
@@ -67,8 +70,8 @@ come with what they describe, and name no phase and no pull request.
 ### The desktop as built
 
 - **Who may ask.** `Driver::sql_dialect()` is the window's question, and names
-  ClickHouse. `Driver::program_dialect()` is everyone else's, and does not.
-  Code that serves a program asks the second.
+  ClickHouse. The command line uses `Driver::command_line_dialect()`.
+  Ask and published queries use `Driver::program_dialect()`, which excludes it.
 - **Rows.** A table opens on a page of them. Nothing is counted until the
   person asks. A condition typed as SQL is not taken
   (`Driver::takes_conditions`): it could call what reads a file or another

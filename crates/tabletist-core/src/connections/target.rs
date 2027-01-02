@@ -104,8 +104,8 @@ pub enum TargetError {
     /// A Redis connection, which SQL never reaches: what programs may read
     /// of its keys is a grant of its own, for [`keys_target`].
     Redis,
-    /// A ClickHouse connection, which programs do not get: there is
-    /// nothing to approve for one.
+    /// A ClickHouse connection a Files one attaches, which none can: read
+    /// on its own, it has a target as any server does.
     ClickHouse,
     /// Not a Redis connection, where only one has keys.
     NotRedis,
@@ -148,8 +148,13 @@ fn target_within(
     }
     match saved.spec.driver {
         Driver::Redis => return Err(TargetError::Redis),
-        Driver::ClickHouse => return Err(TargetError::ClickHouse),
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
+        Driver::ClickHouse if !path.is_empty() => return Err(TargetError::ClickHouse),
+        Driver::ClickHouse
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Files => {}
     }
     path.push(saved.id.0.clone());
     let mut attached = Vec::with_capacity(saved.spec.attach.len());

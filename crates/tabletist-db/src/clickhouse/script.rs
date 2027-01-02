@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use super::catalog::{cells, text};
-use super::read::{BAD_HEADER, EMPTY_ROW, MAX_HELD, TOO_LARGE};
+use super::read::{BAD_HEADER, EMPTY_ROW, MAX_HELD, Room, TOO_LARGE};
 use super::{ROWS, Session};
 use crate::script::statement_failed;
-use crate::sql::clickhouse::{Checked, check_texts, meaning};
+use crate::sql::clickhouse::{check_texts, meaning};
 use crate::{
     Error, Result, RowPage, ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Value,
 };
@@ -59,7 +59,12 @@ pub(super) async fn run_holding(
         outcome.stopped = true;
         return Ok(outcome);
     }
-    match until_stopped(known(session, &checked), stop).await {
+    let names = checked
+        .iter()
+        .flat_map(|statement| &statement.functions)
+        .map(String::as_str)
+        .collect();
+    match until_stopped(known(session, &names), stop).await {
         Err(Error::Cancelled) => {
             outcome.stopped = true;
             return Ok(outcome);
@@ -77,10 +82,14 @@ pub(super) async fn run_holding(
         }
         let started = Instant::now();
         let budget = left.min(MAX_HELD);
-        let ran = session.run_within(|_| statement.sql.clone(), &[], limit, ROWS, budget);
+        let room = Room {
+            held: budget,
+            cuts: false,
+        };
+        let ran = session.run_within(|_| statement.sql.clone(), &[], limit, ROWS, room);
         let (done, goes_on) = match until_stopped(ran, stop).await {
-            Ok((page, held)) => {
-                left -= held;
+            Ok((page, taken)) => {
+                left -= taken.held;
                 (rows(page), true)
             }
             Err(error) => {
@@ -100,7 +109,7 @@ pub(super) async fn run_holding(
     Ok(outcome)
 }
 
-fn rows(page: RowPage) -> StatementOutcome {
+pub(super) fn rows(page: RowPage) -> StatementOutcome {
     StatementOutcome::Rows {
         columns: page.columns,
         rows: page.rows,
@@ -112,7 +121,10 @@ fn rows(page: RowPage) -> StatementOutcome {
 /// `asked`'s answer. Once the run was stopped it is waited for a little
 /// longer, for the cancel that goes with a stop to end it. Dropped then, it
 /// is stopped behind, and the session sends nothing before that.
-async fn until_stopped<T>(asked: impl Future<Output = Result<T>>, stop: &StopFlag) -> Result<T> {
+pub(super) async fn until_stopped<T>(
+    asked: impl Future<Output = Result<T>>,
+    stop: &StopFlag,
+) -> Result<T> {
     let stopped = async {
         while !stop.is_stopped() {
             tokio::time::sleep(LOOK).await;
@@ -143,13 +155,8 @@ async fn until_stopped<T>(asked: impl Future<Output = Result<T>>, stop: &StopFla
 /// between this question and the statement. Whoever can do either holds
 /// rights to change the server, and could as well change a view that the
 /// statement reads.
-async fn known(session: &Session, checked: &[Checked]) -> Result<()> {
-    let names: BTreeSet<&str> = checked
-        .iter()
-        .flat_map(|statement| &statement.functions)
-        .map(String::as_str)
-        .collect();
-    let (sql, params) = question(&names);
+pub(super) async fn known(session: &Session, names: &BTreeSet<&str>) -> Result<()> {
+    let (sql, params) = question(names);
     let most = u32::try_from(params.len()).unwrap_or(u32::MAX - 1) + 1;
     let asked = session.run(|_| sql, &params, most, ROWS);
     let page = tokio::time::timeout(ASKING, asked)
@@ -166,10 +173,10 @@ async fn known(session: &Session, checked: &[Checked]) -> Result<()> {
     if page.has_more {
         return Err(Error::query(NOT_CLICKHOUSE));
     }
-    are_known(&page.rows, &session.http.login.database, &names)
+    are_known(&page.rows, &session.http.login.database, names)
 }
 
-const NOT_CLICKHOUSE: &str = "the server did not answer as ClickHouse does";
+pub(super) const NOT_CLICKHOUSE: &str = "the server did not answer as ClickHouse does";
 
 /// The one statement that asks of `names`, and its parameters. Its rows are
 /// what a name is of, the name, whose it is, whether it is read in any
@@ -236,7 +243,7 @@ fn are_known(rows: &[Vec<Value>], wanted: &str, names: &BTreeSet<&str>) -> Resul
                     None => String::new(),
                 };
                 return Err(Error::query(format!(
-                    "the script calls a function that a user made on this server{of}, which \
+                    "it calls a function that a user made on this server{of}, which \
                      Tabletist does not run; nothing was run"
                 )));
             }
@@ -292,7 +299,7 @@ fn position(error: &Error) -> Option<usize> {
         .flatten()
 }
 
-fn failed(code: Option<&str>, message: &str) -> Error {
+pub(super) fn failed(code: Option<&str>, message: &str) -> Error {
     let code = code.filter(|code| code.len() <= 6).map(str::to_owned);
     let message = match &code {
         Some(code) => format!("{message} (error {code})"),
@@ -310,7 +317,7 @@ fn failed(code: Option<&str>, message: &str) -> Error {
 /// `error` in our words: the server's repeat the statement, and may hold a
 /// value of a table. `shared` where the script's results before it left
 /// less than one may hold.
-fn quiet(error: Error, shared: bool) -> Error {
+pub(super) fn quiet(error: Error, shared: bool) -> Error {
     let code = match error {
         Error::Query { message, .. } if message == TOO_LARGE && shared => {
             return Error::query(SCRIPT_TOO_LARGE);

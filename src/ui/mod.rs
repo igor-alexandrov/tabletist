@@ -536,7 +536,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .connections
             .get(&prompt.conn)
             .map(|saved| app.agents_access(saved));
-        let asked = agent_access::show(&ui.ctx().clone(), paint, prompt, current);
+        let offered = app
+            .connections
+            .get(&prompt.conn)
+            .map(|saved| crate::connections::AgentAccess::levels(saved.spec.driver))
+            .unwrap_or_default();
+        let asked = agent_access::show(&ui.ctx().clone(), paint, prompt, current, offered);
         app.actions.extend(asked);
     }
     if let Some(Dialog::GroupList(list)) = &app.dialog {

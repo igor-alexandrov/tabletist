@@ -327,9 +327,8 @@ pub(super) fn body(
                     ui.add_space(18.0);
                     match form.driver {
                         Driver::Redis => super::redis_programs::show(ui, form, skin),
-                        // Programs get nothing of it, so there is nothing to set.
-                        Driver::ClickHouse => {}
                         Driver::Sqlite
+                        | Driver::ClickHouse
                         | Driver::Postgres
                         | Driver::MySql
                         | Driver::BigQuery

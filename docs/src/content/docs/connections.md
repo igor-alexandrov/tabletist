@@ -575,8 +575,13 @@ database, and its schema menu switches to another.
   comment or a URL for example. Read it before you share it.
 
 There are no edits, no imports, no **Format**, **Explain** or **Ask**, and no
-saved queries on ClickHouse. [Agents](/agents/) and scripts get nothing of
-the connection: the command line does not list it.
+saved queries on ClickHouse.
+
+Scripts and agents get nothing of the connection until you set its
+**Agents** level to **Read**. Then the `tabletist` command line reads its
+tables, and nothing else does: see [what it reads](/agents/#clickhouse).
+Changing a saved connection to or from ClickHouse sets the level back to
+**Off**.
 
 With no tab open the window shows the server: its version and time zone,
 whether the session is encrypted, and when it was last checked. **Check

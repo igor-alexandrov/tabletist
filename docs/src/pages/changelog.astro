@@ -16,6 +16,7 @@ const lead = (b: string) => { const p = b.trim().split('\n\n')[0]; return /^[#\-
 	<div class="wrap list">
 		{!SHIPPED && <article class="rel" id="next"><div class="when"><h2>On main</h2><p class="fine">Not released yet. It will be {NEXT}</p></div>
 			<div class="prose"><p>ClickHouse rows, structures and read-only SQL in the desktop app. <a href="/connections/#clickhouse">ClickHouse</a></p>
+				<p>Scripts and agents can read ClickHouse tables through the command line, where you allow it. <a href="/agents/#clickhouse">ClickHouse for agents</a></p>
 				<p><a href="/build-from-source/">Build it from source</a> to try it now.</p></div></article>}
 		{rel.map(({ e, Content }) => { const v = e.data.version, b = e.body ?? '', l = lead(b), pic = pics[v]; return (
 			<article class="rel" id={`v${v}`}><div class="when"><h2><a href={`#v${v}`}>{v}</a></h2><p class="fine"><time datetime={e.data.date.toISOString()}>{day(e.data.date)}</time></p><p><a class="more ext" href={`${REPO}/releases/tag/v${v}`}>{v === RELEASE ? 'Files and notes' : 'On GitHub'}</a></p></div>

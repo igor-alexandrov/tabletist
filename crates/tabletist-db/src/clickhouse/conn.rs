@@ -1,21 +1,21 @@
 //! A connection's session with ClickHouse: opened only on one server that
 //! took the login and shows the session its own statements, and asked for
 //! that, for what the server holds ([`catalog`]), for a table's rows
-//! ([`rows`]) and for a person's script, once all of it was checked
-//! ([`script`]). It runs no SQL of a program's: that is refused here, below
-//! every caller.
+//! ([`rows`]), for a person's script, once all of it was checked
+//! ([`script`]), and for a program's read, which is checked here again,
+//! below every caller ([`program`]).
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::check::{Server, TWO_SERVERS};
-use super::{Endpoint, Login, Session, catalog, rows, script};
+use super::{Endpoint, Login, Session, catalog, program, rows, script};
 use crate::adapter::Adapter;
-use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
+use crate::agent::{self, Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    CancelHandle, ChangeSet, ColumnEntry, ConnectSpec, Ddl, Error, Lookup, LookupPage, ObjectInfo,
-    ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
-    WriteOutcome,
+    CancelHandle, ChangeSet, ColumnEntry, ConnectSpec, Ddl, Dialect, Error, Lookup, LookupPage,
+    ObjectInfo, ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag,
+    Structure, WriteOutcome,
 };
 
 /// How long a connect may take in all, from the tunnel's end to the second
@@ -25,6 +25,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a check of an open session may take, its wait for a statement
 /// left mid-run included.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+const NOT_ITS_SQL: &str = "the statement was checked for another kind of database";
+
+const NOT_GUARDED: &str = "Tabletist cannot keep a table hidden or a column masked on ClickHouse, \
+     so nothing is read while one is";
 
 const NOT_YET: &str = "Tabletist does not do this on a ClickHouse connection yet";
 
@@ -162,9 +167,8 @@ impl Adapter for Conn {
         catalog::objects(&self.session, schema).await
     }
 
-    /// Asked by programs alone, which no ClickHouse connection answers yet.
-    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
-        Err(Error::Unsupported(NOT_YET))
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        catalog::columns(&self.session, schema).await.map(Some)
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
@@ -232,14 +236,41 @@ impl Adapter for Conn {
         }
     }
 
+    /// None runs while anything is hidden or masked: nothing here keeps it
+    /// so.
     async fn run_read(
         &self,
-        _read: &Read,
-        _limits: Limits,
-        _sources: &Sources,
-        _stop: &StopFlag,
+        read: &Read,
+        limits: Limits,
+        sources: &Sources,
+        stop: &StopFlag,
     ) -> Result<(ScriptOutcome, Vec<bool>)> {
-        Err(Error::Unsupported(NOT_YET))
+        match read.dialect() {
+            Dialect::ClickHouse => {}
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb => return Err(Error::Unsupported(NOT_ITS_SQL)),
+        }
+        if sources.policy_unread || sources.guards_anything() {
+            return Err(Error::Unsupported(NOT_GUARDED));
+        }
+        // The check waits for a thread of its own.
+        let asked = read.clone();
+        let checked = tokio::task::spawn_blocking(move || {
+            agent::clickhouse::check(asked.text(), asked.params())
+        })
+        .await
+        .map_err(|_| Error::query("the statement could not be checked, so nothing was run"))?
+        .map_err(Error::Agent)?;
+        if checked.explains != read.explains() {
+            return Err(Error::query(
+                "the statement was read in two ways, so nothing was run",
+            ));
+        }
+        let outcome = program::run(&self.session, &checked, limits, stop).await?;
+        Ok((outcome, Vec::new()))
     }
 
     async fn agents_catalog(&self, _masked: &[ColumnName]) -> Result<Catalog> {
@@ -487,13 +518,12 @@ mod tests {
 
     /// What only a program asks of a catalog.
     async fn refuses_programs(connection: &Connection) {
-        unsupported(connection.list_columns("system").await);
         let origin = crate::TableOrigin::Named(table());
         assert!(connection.result_table(&origin).await.is_err());
-        // Whether anything is hidden or not.
+        // What is hidden there cannot be told from its catalog.
         let hiding: crate::agent::Tables =
             crate::agent::Tables::AllExcept(vec!["customers".parse().unwrap()]);
-        unsupported(connection.agent_hidden(&Sources::default()).await);
+        assert!(connection.agent_hidden(&Sources::default()).await.is_ok());
         unsupported(
             connection
                 .agent_hidden(&Sources::person(hiding, Vec::new()))
@@ -574,6 +604,34 @@ mod tests {
             panic!("not ClickHouse's");
         };
         unsupported(conn.run_read(&read, limits, &sources, &stop).await);
+        // One of this engine's, while anything is hidden or the policy could
+        // not be read, and one that the check refuses.
+        let read = Read::of_clickhouse("SELECT 1", &[]);
+        let hiding: crate::agent::Tables =
+            crate::agent::Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        let hiding = Sources::person(hiding, Vec::new());
+        unsupported(conn.run_read(&read, limits, &hiding, &stop).await);
+        let unread = Sources {
+            policy_unread: true,
+            ..Sources::default()
+        };
+        unsupported(conn.run_read(&read, limits, &unread, &stop).await);
+        for text in [
+            "DROP TABLE one",
+            "SELECT file('PRIVATE')",
+            "SELECT 1; SELECT 2",
+        ] {
+            let read = Read::of_clickhouse(text, &[]);
+            let refused = conn.run_read(&read, limits, &sources, &stop).await;
+            assert!(matches!(refused, Err(Error::Agent(_))), "{text}");
+        }
+        // The connection refuses before its adapter does.
+        for sources in [&hiding, &unread] {
+            let refused = connection
+                .run_agent_read(&read, limits, sources, &stop)
+                .await;
+            assert!(matches!(refused, Err(Error::Agent(_))), "{refused:?}");
+        }
         let mode = ScriptMode::Write;
         let wrote = conn.run_script(vec!["SELECT 1".into()], 1, mode, &stop);
         assert_eq!(wrote.await, Err(Error::ReadOnly));
@@ -639,6 +697,58 @@ mod tests {
             plan.dialect = dialect;
             let applied = proposal::apply(connection, &plan, &|_| true, &Hooks::default()).await;
             assert!(matches!(applied, Applied::Failed(_)), "{applied:?}");
+        }
+    }
+
+    const CAPS: (&str, std::result::Result<&str, &str>) =
+        ("getSetting('max_result_rows')", Ok("a\nString\n0 0 0\n\n"));
+    const HELD: (&str, std::result::Result<&str, &str>) = (
+        "SELECT 'here'",
+        Ok("a\tb\tc\td\te\tf\tg\th\ti\tj\n\
+            String\tString\tString\tString\tString\tString\tString\tString\tString\tString\n\
+            here\tshop\t\t\t\t\t\t\t\t\n\
+            database\tshop\tAtomic\t\t\t\t\t\t\t\n\
+            table\tshop\tbooks\tMergeTree\tMergeTree\tid 1\tid\t\t\tid\n"),
+    );
+    const FUNCTIONS: (&str, std::result::Result<&str, &str>) = (
+        "SELECT 'database'",
+        Ok("a\tb\tc\td\te\nString\tString\tString\tString\tString\n\
+            database\tshop\t\t\t\n"),
+    );
+
+    /// A server too old to say what it shows a user, and one (or a proxy
+    /// before it) that does not count its answer: no row is given.
+    #[tokio::test]
+    async fn a_read_needs_the_servers_word_on_what_it_shows_and_what_it_answered() {
+        static OLD: [(&str, std::result::Result<&str, &str>); 4] =
+            [CAPS, HELD, FUNCTIONS, ("CHECK GRANT", Err("62"))];
+        static UNCOUNTED: [(&str, std::result::Result<&str, &str>); 5] = [
+            CAPS,
+            HELD,
+            FUNCTIONS,
+            ("CHECK GRANT", Ok("result\nUInt8\n1\n")),
+            ("SELECT id", Ok("id\nUInt8\n1\n")),
+        ];
+        for (says, word, ran) in [
+            (&OLD[..], "does not say", 0),
+            (&UNCOUNTED[..], "did not say how much", 1),
+        ] {
+            let (port, heard) = server(vec![Says::Has(says)]).await;
+            let conn = connect(port, SOON).await.unwrap();
+            let read = Read::of_clickhouse("SELECT id FROM books", &[]);
+            let limits = Limits {
+                rows: 1,
+                timeout: SOON,
+            };
+            let stop = StopFlag::new();
+            let error = conn
+                .run_read(&read, limits, &Sources::default(), &stop)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains(word), "{error}");
+            let sent = catalog_statements(&heard);
+            let of_program = sent.iter().filter(|sql| sql.starts_with("SELECT id"));
+            assert_eq!(of_program.count(), ran, "{sent:?}");
         }
     }
 

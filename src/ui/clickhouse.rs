@@ -31,7 +31,9 @@ const LIMITS: [Msgid; 3] = [
          every statement is one that reads.",
     ),
     msgid("Use a single server. If two servers answer, Tabletist refuses the connection."),
-    msgid("Agents and other programs get nothing of this connection."),
+    msgid(
+        "Agents read this connection only where you let them, and only with the tabletist command.",
+    ),
 ];
 
 /// What the page says of the server, in rows: a name and a value each.

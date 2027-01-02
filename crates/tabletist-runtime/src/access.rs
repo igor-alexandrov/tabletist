@@ -30,6 +30,21 @@ impl AgentAccess {
         }
     }
 
+    /// The levels a connection of `driver` may be given: no query is
+    /// published on ClickHouse.
+    pub fn levels(driver: tabletist_db::Driver) -> &'static [Self] {
+        use tabletist_db::Driver;
+        match driver {
+            Driver::ClickHouse => &[Self::Off, Self::Read],
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Redis => &[Self::Off, Self::Published, Self::Read],
+        }
+    }
+
     /// Whether this lets programs do more than `other`. The ordering is
     /// kept here, beside the desktop's approvals and the administrator's
     /// policy ([`crate::policy::managed`]): elsewhere a level is matched,

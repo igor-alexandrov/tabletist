@@ -263,8 +263,28 @@ rephrase it to get past a refusal.
    SQL
    ```
 
-   PostgreSQL's placeholders are `$1`, `$2`; the other engines' are `?`.
+   PostgreSQL's placeholders are `$1`, `$2`; ClickHouse's are
+   `{p1:UInt32}`, `{p2:String}`; the other engines' are `?`.
    `capabilities` says which.
+
+   On ClickHouse a placeholder has the value's number, from 1, and the
+   type it is read as. A value used twice has its placeholder twice, with
+   the same type, and one that may be `null` a `Nullable` type:
+
+   ```sh
+   tabletist query "Bookshop events · production" --stdin --params '["view", 100]' --format json <<'SQL'
+   SELECT page, count() AS views
+   FROM page_views
+   WHERE kind = {p1:String} AND user_id > {p2:UInt64}
+   GROUP BY page
+   ORDER BY views DESC
+   SQL
+   ```
+
+   There you read tables that hold their own rows. A view, a table that
+   reads from elsewhere, a system table, a `SETTINGS` clause and a
+   function Tabletist does not know are refused. Do not look for another
+   way to what was refused: tell the person.
 
    `--compact` writes the same answer smaller, for an answer that is for
    you alone. What it leaves out depends on the command:

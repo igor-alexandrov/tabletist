@@ -15,7 +15,7 @@ pub const MAX_CELL_CHARS: usize = 2_000;
 
 /// The most bytes of an answer as JSON. Past it, rows are left out from
 /// the end.
-pub const MAX_ANSWER_BYTES: usize = 256_000;
+pub const MAX_ANSWER_BYTES: usize = tabletist_db::agent::MAX_ANSWER_BYTES;
 
 /// Why an answer does not hold every row of the statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

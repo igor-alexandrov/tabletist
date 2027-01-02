@@ -219,18 +219,24 @@ itself, and refuse any machine but a disposable one.
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
 (CI's MariaDB step). A test that expects what only one of them does asks the server's version.
-ClickHouse is read-only and the window's alone: programs get nothing of it. Ask a driver what it does by name
-(`sql_dialect`, `program_dialect`, `streams`, `takes_conditions` and `has_keys` in `crates/tabletist-db/src/spec.rs`), and in code
-that serves a program ask `program_dialect`, never `sql_dialect`. `readonly=1` does not stop `file()`, so a person's SQL goes to the server
+ClickHouse is read-only, and of programs only the command line reads it, through the app or its service: MCP, the standalone command line,
+Ask, saved queries and proposals get nothing of it. Ask a driver what it does by name
+(`sql_dialect`, `command_line_dialect`, `program_dialect`, `streams`, `takes_conditions` and `has_keys` in `crates/tabletist-db/src/spec.rs`),
+and in code that serves the command line ask `command_line_dialect`, for any other program `program_dialect`, and never `sql_dialect`.
+What each way in is served is `Transport::serves` in `crates/tabletist-access/src/service.rs`. A program's SQL goes through a second, stricter check
+(`src/sql/clickhouse/program.rs` and `src/agent/clickhouse.rs`): it reads only tables that keep their own rows, which
+`src/clickhouse/program.rs` asks the server about, so an engine joins its list only if it reads nothing but itself. `readonly=1` does not stop `file()`, so a person's SQL goes to the server
 only through the checker in `crates/tabletist-db/src/sql/clickhouse/`: a grammar of what runs and a list of functions. A function joins
 `functions.rs` only if it works from its arguments, the clock or chance, and its name is never changed. With no tab open the window shows the
 server's page (`src/ui/clickhouse.rs`). CI's ClickHouse step tests the transport, connections, catalog, rows, scripts and a cell's value as a filter
-(some tests make users and databases, on the compose server only, one at a time): `docker compose up -d --build --wait clickhouse ssh`, then
+(some tests make users, databases and tables, on the compose server only, once `tests/clickhouse/fixture.rs` has proven it, and one at a time): `docker compose up -d --build --wait clickhouse ssh`, then
 the three variables `TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@localhost:58123/tabletist`,
 `TABLETIST_TEST_CLICKHOUSE_HTTPS_URL=https://tabletist:tabletist@localhost:58443/tabletist` and
 `TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222` set for both
-`cargo test -p tabletist-db --lib clickhouse` and `cargo test -p tabletist-db --test clickhouse`
-(cargo's filter matches test names, so one run does not cover both). CI's step fails without all three.
+`cargo test --locked -p tabletist-db --lib clickhouse` and `cargo test --locked -p tabletist-db --test clickhouse`
+(cargo's filter matches test names, so one run does not cover both). With the same variables,
+`cargo test --locked -p tabletist-core --features service-fixture --test service clickhouse` runs the command line's own commands on that server,
+through a background service and through a window. CI's step runs all three and fails without the variables.
 The window's own tests against the server, `cargo test -p tabletist --lib clickhouse_live` with the same variables, are not in CI.
 The native keyring test is `#[ignore]`d; run it by hand on a desktop session.
 

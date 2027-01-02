@@ -16,8 +16,9 @@ use super::read::{TOO_LARGE, unescape};
 use super::types::bare;
 use crate::ddl::{Part, PartKind};
 use crate::{
-    ColumnInfo, Ddl, Dialect, Driver, EngineFacts, Error, IndexInfo, MAX_COLUMNS_LISTED,
-    MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef, Result, RowPage, Structure, Value,
+    ColumnEntry, ColumnInfo, Ddl, Dialect, Driver, EngineFacts, Error, IndexInfo,
+    MAX_COLUMNS_LISTED, MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef, Result, RowPage, Structure,
+    Value,
 };
 
 /// How long one statement may take here, its wait for one before it
@@ -48,6 +49,7 @@ const DIALECT: Dialect = Dialect::ClickHouse;
 pub(super) enum Asked {
     Schemas,
     Objects,
+    Columns,
     Structure,
     Ddl,
     Rows,
@@ -59,6 +61,7 @@ impl Asked {
         match self {
             Self::Schemas => "the list of databases",
             Self::Objects => "the database's list of tables",
+            Self::Columns => "the database's list of columns",
             Self::Structure => "the table's structure",
             Self::Ddl => "the table's definition",
             Self::Rows => "the table's rows",
@@ -96,6 +99,27 @@ pub(super) async fn objects(session: &Session, schema: &str) -> Result<Vec<Objec
                 name: text(name)?,
                 kind: kind(&text(engine)?),
                 estimated_rows: number(rows),
+            })
+        })
+        .collect()
+}
+
+/// The columns of every table and view of `schema` that the user is shown,
+/// by table and then in each table's order.
+pub(super) async fn columns(session: &Session, schema: &str) -> Result<Vec<ColumnEntry>> {
+    let sql = format!(
+        "SELECT table, name, type FROM system.columns WHERE database = {} \
+         ORDER BY table, position",
+        DIALECT.literal(schema)
+    );
+    let rows = read(session, &sql, MAX_COLUMNS_LISTED, Asked::Columns).await?;
+    rows.iter()
+        .map(|row| {
+            let [table, name, type_name] = cells(row)?;
+            Ok(ColumnEntry {
+                table: text(table)?,
+                name: text(name)?,
+                type_name: text(type_name)?,
             })
         })
         .collect()
@@ -247,9 +271,12 @@ pub(super) fn quiet(error: Error, asked: Asked) -> Error {
             asked.name(),
             match asked {
                 Asked::Rows => "; ask for a smaller page",
-                Asked::Schemas | Asked::Objects | Asked::Structure | Asked::Ddl | Asked::Count => {
-                    ""
-                }
+                Asked::Schemas
+                | Asked::Objects
+                | Asked::Columns
+                | Asked::Structure
+                | Asked::Ddl
+                | Asked::Count => "",
             }
         )),
         // Ours too, from before anything was sent.
