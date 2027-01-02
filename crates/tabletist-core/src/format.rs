@@ -907,10 +907,109 @@ pub fn describe_error(locale: impl fastframe_i18n::Locale, error: &tabletist_db:
             );
             return format!("{} {hint}", password_command_failure(locale, failure));
         }
+        Error::OnePassword(failure) => return onepassword_failure(locale, failure),
         Error::Query { message, .. } => return message.clone(),
         other => return other.to_string(),
     };
     sentence.into_owned()
+}
+
+/// Why 1Password gave no password, and what to do about it, in the person's
+/// language.
+fn onepassword_failure(
+    locale: impl fastframe_i18n::Locale,
+    failure: &tabletist_db::OnePasswordFailure,
+) -> String {
+    use crate::i18n::{fill, gettext, ngettext};
+    use tabletist_db::OnePasswordFailure as Failure;
+    match failure {
+        Failure::NotInstalled => gettext(
+            locale,
+            "The 1Password command line, op, was not found. Install it from 1Password, then try \
+             again.",
+        )
+        .into_owned(),
+        Failure::Start(error) => fill(
+            &gettext(
+                locale,
+                "The 1Password command line could not start: {error}.",
+            ),
+            &[("{error}", error)],
+        ),
+        Failure::Refused => gettext(
+            locale,
+            "1Password did not give the password. Unlock 1Password and allow the request, turn \
+             on the integration with 1Password CLI in its Developer settings, and check that the \
+             item is still there.",
+        )
+        .into_owned(),
+        Failure::TimedOut { seconds } => fill(
+            &ngettext(
+                locale,
+                "1Password did not answer within {n} second. Unlock it, then try again.",
+                "1Password did not answer within {n} seconds. Unlock it, then try again.",
+                seconds,
+            ),
+            &[("{n}", &seconds.to_string())],
+        ),
+        Failure::Nothing => gettext(
+            locale,
+            "The field in 1Password is empty. Fill it in, or choose another one.",
+        )
+        .into_owned(),
+        Failure::NotText | Failure::TooMuch { .. } => gettext(
+            locale,
+            "The field in 1Password cannot be a password. Choose another one.",
+        )
+        .into_owned(),
+        Failure::Unreadable => gettext(
+            locale,
+            "1Password's answer could not be read. Update 1Password CLI, then try again.",
+        )
+        .into_owned(),
+        Failure::NoPlace => gettext(
+            locale,
+            "The connection does not say where in 1Password its password is.",
+        )
+        .into_owned(),
+        Failure::AtLaunch => gettext(
+            locale,
+            "Tabletist does not ask 1Password as it starts. Connect again to read the password.",
+        )
+        .into_owned(),
+    }
+}
+
+/// Why 1Password did not show a list of its picker, and what to do about
+/// it, in the person's language.
+pub fn browse_failure(
+    locale: impl fastframe_i18n::Locale,
+    failure: &tabletist_db::OnePasswordFailure,
+) -> String {
+    use crate::i18n::gettext;
+    use tabletist_db::OnePasswordFailure as Failure;
+    match failure {
+        Failure::Refused => gettext(
+            locale,
+            "1Password did not show the list. Unlock 1Password and allow the request, and turn \
+             on the integration with 1Password CLI in its Developer settings.",
+        )
+        .into_owned(),
+        Failure::TooMuch { .. } => gettext(
+            locale,
+            "This is too much to read from 1Password. Close this, then fill in the \
+             connection by hand.",
+        )
+        .into_owned(),
+        // Nothing and NotText are said of a password, and no list is one.
+        Failure::Nothing | Failure::NotText => onepassword_failure(locale, &Failure::Unreadable),
+        Failure::NotInstalled
+        | Failure::Start(_)
+        | Failure::TimedOut { .. }
+        | Failure::Unreadable
+        | Failure::NoPlace
+        | Failure::AtLaunch => onepassword_failure(locale, failure),
+    }
 }
 
 /// Why a password command gave no password, as one sentence in the
@@ -1919,6 +2018,39 @@ mod tests {
             describe_error(Marked, &Error::query("syntax error at \"x\"")),
             "syntax error at \"x\""
         );
+    }
+
+    /// Why 1Password gave no password is a whole phrase of the catalog, its
+    /// values put in.
+    #[test]
+    fn a_1password_failure_is_said_in_the_persons_language() {
+        use tabletist_db::{Error, OnePasswordFailure as Failure};
+        assert_eq!(
+            describe_error(
+                crate::i18n::Locale::English,
+                &Error::OnePassword(Failure::TimedOut { seconds: 30 })
+            ),
+            "1Password did not answer within 30 seconds. Unlock it, then try again."
+        );
+        for failure in [
+            Failure::NotInstalled,
+            Failure::Start("permission denied".into()),
+            Failure::Refused,
+            Failure::TimedOut { seconds: 1 },
+            Failure::Nothing,
+            Failure::NotText,
+            Failure::TooMuch { kb: 64 },
+            Failure::Unreadable,
+            Failure::NoPlace,
+            Failure::AtLaunch,
+        ] {
+            let described = describe_error(Marked, &Error::OnePassword(failure));
+            assert!(
+                described.starts_with('[') && described.ends_with(']'),
+                "{described}"
+            );
+            assert!(!described.contains('{'), "a placeholder left: {described}");
+        }
     }
 
     /// Why a password command failed is a whole phrase of the catalog,

@@ -194,6 +194,9 @@ mod notes_tests;
 #[cfg(test)]
 mod null_block_tests;
 pub mod object_tabs;
+pub mod onepassword_picker;
+#[cfg(test)]
+mod onepassword_picker_tests;
 pub mod pane_hints;
 #[cfg(test)]
 mod pane_hints_tests;
@@ -203,6 +206,8 @@ pub mod partial;
 #[cfg(test)]
 mod partial_test_tests;
 pub mod password_prompt;
+#[cfg(test)]
+mod password_source_tests;
 pub mod path_list;
 pub mod pending_bar;
 pub mod picker;
@@ -224,6 +229,8 @@ mod redis_tests;
 pub mod references;
 #[cfg(test)]
 mod references_tests;
+#[cfg(test)]
+mod reopening_tests;
 pub mod replay;
 #[cfg(test)]
 pub(crate) mod replay_tests;
@@ -413,6 +420,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let asked =
             connect_dialog::show(&ui.ctx().clone(), paint, form, &app.keymap, loaded, groups);
         app.actions.extend(asked);
+        if let Some(picker) = &mut form.picker {
+            let asked = onepassword_picker::show(ui.ctx(), paint, picker);
+            app.actions.extend(asked);
+        }
     } else {
         connect_dialog::fold(ui.ctx());
     }
@@ -4393,6 +4404,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: tabletist_db::ConnectSpec::sqlite(format!("/tmp/{name}.db")),
             agents: Default::default(),
         };
@@ -4497,6 +4509,7 @@ value_tags   = true
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
                     password_command: Vec::new(),
+                    onepassword: None,
                     spec,
                     agents: Default::default(),
                 });
@@ -4571,6 +4584,7 @@ value_tags   = true
                 password: crate::connections::PasswordMode::Ask,
                 ssh_secret: crate::connections::PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec,
                 agents: Default::default(),
             });
@@ -5096,6 +5110,7 @@ value_tags   = true
                 password: crate::connections::PasswordMode::None,
                 ssh_secret: crate::connections::PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec,
                 agents: Default::default(),
             });
@@ -5190,6 +5205,20 @@ value_tags   = true
         assert!(matches!(
             harness.app.dialog,
             Some(crate::model::Dialog::Connection(_))
+        ));
+    }
+
+    #[test]
+    fn a_password_1password_did_not_give_says_what_to_do() {
+        let mut harness = Harness::new();
+        harness.set_look(crate::theme::Look::macos());
+        let failed =
+            tabletist_db::Error::OnePassword(tabletist_db::OnePasswordFailure::NotInstalled);
+        fail_connect(&mut harness, failed);
+        assert!(harness.has("The password was not read from 1Password"));
+        assert!(harness.has(
+            "The 1Password command line, op, was not found. Install it from 1Password, then try \
+             again."
         ));
     }
 
@@ -10316,8 +10345,7 @@ value_tags   = true
                 })
                 .count()
         };
-        let keyring = keyring_word(&crate::theme::Look::omarchy());
-        for name in [keyring, "Connect through SSH tunnel", "Open read-only"] {
+        for name in ["Connect through SSH tunnel", "Open read-only"] {
             tab_to(&mut harness, name);
             assert_eq!(rings(&mut harness, name), 1, "{name}");
         }
@@ -10397,10 +10425,10 @@ value_tags   = true
         );
     }
 
-    /// The box under the password turns its row into the command's, in
-    /// every look, and back.
+    /// Command turns the Password row into its own, in every look, and the
+    /// keyring's choice turns it back.
     #[test]
-    fn the_password_command_box_swaps_the_password_row_for_the_commands() {
+    fn the_password_command_choice_swaps_the_password_row_for_the_commands() {
         for look in Look::ALL {
             let mut harness = Harness::new();
             harness.set_look(look);
@@ -10411,20 +10439,19 @@ value_tags   = true
                 "PostgreSQL"
             });
             let (password, command) = (look.label("Password"), look.label("Password command"));
-            let keyring = keyring_word(&look);
+            let keyring = look.label(keyring_word(&look));
             assert!(harness.has(&password), "{}", look.name);
             assert!(!harness.has(&command), "{}", look.name);
-            harness.click("Password from a command");
+            harness.click(&look.label("Command"));
             assert!(harness.has(&command), "{}", look.name);
             assert!(!harness.has(&password), "{}", look.name);
-            assert!(!harness.has(keyring), "no keyring box in {}", look.name);
             let Some(crate::model::Dialog::Connection(form)) = &harness.app.dialog else {
                 panic!("the dialog closed in {}", look.name);
             };
             assert!(form.runs_command(), "{}", look.name);
-            harness.click("Password from a command");
+            harness.click(&keyring);
             assert!(harness.has(&password), "{}", look.name);
-            assert!(harness.has(keyring), "{}", look.name);
+            assert!(!harness.has(&command), "{}", look.name);
         }
     }
 
@@ -10547,6 +10574,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -10582,6 +10610,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -10824,16 +10853,15 @@ value_tags   = true
     }
 
     #[test]
-    fn the_keyring_box_saves_the_password_or_asks_every_time() {
+    fn the_password_is_kept_in_the_keyring_or_asked_for_every_time() {
         use crate::connections::PasswordMode;
         let mut harness = Harness::new();
         new_connection(&mut harness);
         harness.click("PostgreSQL");
         assert_eq!(form(&harness).password_mode, PasswordMode::Keyring);
-        let keyring = keyring_word(&harness.app.look);
-        harness.click(keyring);
+        harness.click("Ask each time");
         assert_eq!(form(&harness).password_mode, PasswordMode::Ask);
-        harness.click(keyring);
+        harness.click(keyring_word(&harness.app.look));
         assert_eq!(form(&harness).password_mode, PasswordMode::Keyring);
     }
 
@@ -11109,7 +11137,7 @@ value_tags   = true
     }
 
     #[test]
-    fn each_keyring_box_says_which_secret_it_keeps() {
+    fn each_keyring_control_says_which_secret_it_keeps() {
         use crate::connections::PasswordMode;
         for look in crate::theme::Look::ALL {
             let keyring = keyring_word(&look);
@@ -11120,15 +11148,17 @@ value_tags   = true
             harness.click(&look.label("PostgreSQL"));
             harness.click("Connect through SSH tunnel");
             let tree = harness.settle();
-            for name in [keyring, ssh.as_str()] {
-                let boxes = tree
+            let source = look.label(keyring);
+            for (name, role) in [
+                (source.as_str(), egui::accesskit::Role::RadioButton),
+                (ssh.as_str(), egui::accesskit::Role::CheckBox),
+            ] {
+                let controls = tree
                     .nodes
                     .iter()
-                    .filter(|(_, node)| {
-                        node.role() == egui::accesskit::Role::CheckBox && node.label() == Some(name)
-                    })
+                    .filter(|(_, node)| node.role() == role && node.label() == Some(name))
                     .count();
-                assert_eq!(boxes, 1, "{name} in {}", look.name);
+                assert_eq!(controls, 1, "{name} in {}", look.name);
             }
             harness.click(&ssh);
             assert_eq!(
@@ -11267,6 +11297,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -11478,8 +11509,7 @@ value_tags   = true
     #[test]
     fn a_tall_form_that_fits_the_window_opens_whole() {
         for look in crate::theme::Look::ALL {
-            // Room for the whole form, the Password from a command box's
-            // line included.
+            // Room for the whole form.
             let mut harness = Harness::with_size(egui::vec2(1280.0, 1140.0));
             harness.set_look(look);
             let id = add_saved_with_tunnel(&mut harness);
@@ -12178,6 +12208,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -12206,6 +12237,7 @@ value_tags   = true
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };

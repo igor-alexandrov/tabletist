@@ -32,8 +32,9 @@ Hyprland first), macOS and Windows.
 - **Connects the way your servers need.** Direct connections, TLS
   (`verify-full` checks the certificate), and SSH tunnels with a password, a key file or
   your agent, through the `ProxyJump` and `ProxyCommand` hosts of your
-  `~/.ssh/config`. Passwords live in the system keyring, or are asked for
-  when you connect, and a MySQL password asked for in plain text goes
+  `~/.ssh/config`. Passwords live in the system keyring, are asked for
+  when you connect, or come from a command or
+  [1Password](/connections/#a-password-from-1password), and a MySQL password asked for in plain text goes
   only over TLS. BigQuery signs in
   with a service-account key file or Google Cloud's default credentials.
   [Read about connections](/connections/).

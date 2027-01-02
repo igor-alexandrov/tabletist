@@ -196,6 +196,9 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
         // Agents get no Redis connection in this version, whatever its
         // table says: one is never opened for them (it has no SQL).
         .filter(|(saved, _)| saved.spec.driver.agent_support().is_some())
+        // Nor one that takes a password from 1Password, itself or through
+        // what it attaches: no program may have it asked.
+        .filter(|(saved, _)| !crate::connections::uses_onepassword(saved, all))
         .map(|(saved, name)| Agentable {
             id: saved.id.clone(),
             name,
@@ -262,6 +265,8 @@ pub fn reaching(
                         password: agentable.password,
                         ssh_secret: agentable.ssh_secret,
                         password_command: agentable.password_command.clone(),
+                        // Never offered: a program's open refuses the mode.
+                        onepassword: None,
                     }),
                 }),
             };
@@ -2354,6 +2359,13 @@ pub(super) async fn secrets_quietly(
     password_command: &[String],
 ) -> Result<Secrets, OpenFailure> {
     let (password, ssh_secret) = modes;
+    // Never offered ([`agentable`]), and refused here again, before the
+    // keyring is read or a command run for an open that comes to nothing.
+    if [password, ssh_secret].contains(&PasswordMode::OnePassword) {
+        return Err(OpenFailure::Other(
+            crate::connections::onepassword::NOT_READ.into(),
+        ));
+    }
     let mut secrets = Secrets::default();
     let needed = [
         (SecretKind::Database, password, password_account(id)),
@@ -2385,6 +2397,12 @@ pub(super) async fn secrets_quietly(
                 Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
                 Err(failure) => return Err(OpenFailure::Other(failure.reason())),
             },
+            // Refused above.
+            PasswordMode::OnePassword => {
+                return Err(OpenFailure::Other(
+                    crate::connections::onepassword::NOT_READ.into(),
+                ));
+            }
         }
     }
     Ok(secrets)
@@ -2571,6 +2589,7 @@ mod tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: AgentSettings {
                 access: AgentAccess::Read,
@@ -3023,6 +3042,136 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
     }
 
+    /// A connection with its password in 1Password, and a Files connection
+    /// that attaches it, are not there for programs, for SQL or for
+    /// published queries; the others keep their names.
+    #[test]
+    fn what_takes_a_password_from_1password_is_offered_to_no_program() {
+        let server = ConnectSpec {
+            driver: Driver::Postgres,
+            host: "db.example.invalid".into(),
+            ..ConnectSpec::default()
+        };
+        let lake = |id: &str, attached: &str| {
+            let spec = ConnectSpec {
+                driver: Driver::Files,
+                files: Some(tabletist_db::files::Source::Folder("/data".into())),
+                attach: vec![Attach {
+                    connection: attached.into(),
+                    name: "shop".into(),
+                }],
+                ..ConnectSpec::default()
+            };
+            saved(id, id, Environment::Dev, spec)
+        };
+        let mut all = vec![
+            saved("linked", "Shop", Environment::Dev, server.clone()),
+            saved("plain", "Shop", Environment::Dev, server),
+            lake("over-linked", "linked"),
+            lake("over-plain", "plain"),
+            lake("over-both", "over-linked"),
+        ];
+        let before = agentable(&all);
+        assert_eq!(before.len(), all.len());
+        all[0].password = PasswordMode::OnePassword;
+        all[0].onepassword = Some(crate::connections::onepassword::fixture());
+        for served in [agentable(&all), offering(&all)] {
+            let ids: Vec<&str> = served.iter().map(|each| each.id.0.as_str()).collect();
+            assert_eq!(ids, ["plain", "over-plain"]);
+            assert_eq!(served[0].name, before[1].name);
+        }
+    }
+
+    /// Given to the gateway all the same, it is not opened, though its
+    /// file could be read without any password.
+    #[tokio::test]
+    async fn a_password_in_1password_is_refused_as_an_agent_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "shop.db"));
+        let shop = saved("shop", "Shop", Environment::Dev, spec);
+        let mut served = agentable(std::slice::from_ref(&shop));
+        served[0].password = PasswordMode::OnePassword;
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(served, HostKeys::default());
+        assert!(matches!(
+            gateway.open("shop", &CancellationToken::new()).await,
+            Err(Failure::Unavailable)
+        ));
+    }
+
+    /// Refused before anything else of it is read: its own command, which
+    /// comes first, is not run for an open that comes to nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_run_for_a_program_where_1password_is_part_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "shop.db"));
+        let shop = saved("shop", "Shop", Environment::Dev, spec);
+        let mut served = agentable(std::slice::from_ref(&shop));
+        served[0].password = PasswordMode::Command;
+        served[0].password_command = vec!["touch".into(), ran.display().to_string()];
+        served[0].ssh_secret = PasswordMode::OnePassword;
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(served, HostKeys::default());
+        assert!(matches!(
+            gateway.open("shop", &CancellationToken::new()).await,
+            Err(Failure::Unavailable)
+        ));
+        assert!(!ran.exists());
+    }
+
+    /// A connection moved to 1Password while a program's call holds it, or
+    /// a Files connection as one it attaches is, though programs did not
+    /// reach that one: the call reads nothing more, its session is closed
+    /// as it lets go, and the next call opens nothing.
+    #[tokio::test]
+    async fn a_move_to_1password_ends_the_sessions_programs_have() {
+        use tabletist_db::files::{Attach, Source};
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("files");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("books.csv"), "id,title\n1,Dune\n").unwrap();
+        let shop = saved(
+            "shop",
+            "Bookshop",
+            Environment::Dev,
+            ConnectSpec::sqlite(bookshop(dir.path(), "shop.db")),
+        );
+        let mut orders = shop.clone();
+        orders.id = ConnectionId("orders".into());
+        orders.agents.access = AgentAccess::Off;
+        let lake = saved(
+            "lake",
+            "Lake",
+            Environment::Dev,
+            ConnectSpec {
+                attach: vec![Attach {
+                    connection: "orders".into(),
+                    name: "orders".into(),
+                }],
+                ..ConnectSpec::files(Source::Folder(folder))
+            },
+        );
+        for (id, moved) in [("shop", 0), ("lake", 1)] {
+            let mut all = [shop.clone(), orders.clone(), lake.clone()];
+            let gateway = AppGateway::new(Keyring::memory());
+            gateway.set_policy(agentable(&all), HostKeys::default());
+            let stop = CancellationToken::new();
+            let holding = gateway.open(id, &stop).await.unwrap();
+            assert!(holding.schemas().await.is_ok(), "{id}");
+            all[moved].password = PasswordMode::OnePassword;
+            all[moved].onepassword = Some(crate::connections::onepassword::fixture());
+            gateway.set_policy(agentable(&all), HostKeys::default());
+            assert!(holding.schemas().await.is_err(), "{id}");
+            let turn = Arc::clone(&lock(&gateway.inner.turns)[&ConnectionId(id.into())]);
+            drop(holding);
+            assert!(turn.try_lock().unwrap().is_none(), "{id}");
+            assert!(gateway.open(id, &stop).await.is_err(), "{id}");
+        }
+    }
+
     /// A password command has its own whole time within an open, beside
     /// the open's: one that takes 25 of its 30 seconds is not cut short.
     #[test]
@@ -3047,6 +3196,7 @@ mod tests {
                 password: PasswordMode::Command,
                 ssh_secret: PasswordMode::None,
                 password_command: vec!["token".into()],
+                onepassword: None,
             }),
         }];
         assert_eq!(
@@ -4899,6 +5049,7 @@ mod operation_tests {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(path),
             agents: AgentSettings {
                 access: AgentAccess::Published,

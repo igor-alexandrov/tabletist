@@ -1075,7 +1075,15 @@ impl App {
             .filter(|shown| Some(*shown) != except)
             .collect();
         for (tab, id) in shown {
-            self.show_what_is_sent(tab, id);
+            // As in `refresh_what_is_sent`: not by itself.
+            if self
+                .workspace(tab)
+                .is_some_and(Workspace::sleeps_behind_onepassword)
+            {
+                self.close_what_is_sent(tab, id);
+            } else {
+                self.show_what_is_sent(tab, id);
+            }
         }
     }
 
@@ -1153,6 +1161,7 @@ impl App {
         live.password = workspace.password_mode;
         live.ssh_secret = workspace.ssh_mode;
         live.password_command = workspace.password_command.clone();
+        live.onepassword = workspace.onepassword.clone();
         // Each attachment as the session attached it.
         let mut all = self.connections.connections.clone();
         for to in &workspace.attached {
@@ -1169,6 +1178,7 @@ impl App {
                         other.password = attached.password;
                         other.ssh_secret = attached.ssh_secret;
                         other.password_command = attached.password_command.clone();
+                        other.onepassword = attached.onepassword.clone();
                     }
                 }
                 None => all.retain(|other| Some(&other.id.0) != named.as_ref()),
@@ -1358,6 +1368,12 @@ impl App {
             let Some(sql) = workspace.sql_tab(id) else {
                 continue;
             };
+            // Working it out again would open the session, and nobody
+            // asked for that: it closes, to be asked for again.
+            if workspace.sleeps_behind_onepassword() {
+                self.close_what_is_sent(tab, id);
+                continue;
+            }
             match self.ask_allowed(workspace, sql) {
                 // Nothing may go now (the assistant turned off, the
                 // rules unread): nothing shows as if it would.
@@ -2247,6 +2263,59 @@ mod tests {
             phase(&harness, tab, id),
             Some(AskPhase::Waiting { request: waits, .. }) if *waits == request
         ));
+    }
+
+    /// "What is sent?" is read again by itself as what may go changes: not
+    /// where that would have 1Password asked. It closes. An Ask that waited
+    /// for a connect given up is the person's to send again.
+    #[test]
+    fn what_is_sent_never_wakes_a_tab_that_asks_1password() {
+        let (mut harness, tab, id) = editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness.app.show_what_is_sent(tab, id);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.password_mode = crate::connections::PasswordMode::OnePassword;
+        workspace.onepassword = Some(crate::connections::onepassword::fixture());
+        let used = workspace.used;
+        // Shown, it is no longer waited for, and the session goes.
+        let Some(WhatIsSent::Reading { to, .. }) = sql_mut(&mut harness, tab, id)
+            .ask
+            .as_mut()
+            .unwrap()
+            .sent
+            .take()
+        else {
+            panic!("it is read");
+        };
+        harness.app.close_idle(used + Duration::from_secs(30 * 60));
+        // As one read under other rules.
+        let mut to = to;
+        to.allowed.session = SessionId(u64::MAX - 1);
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().sent = Some(WhatIsSent::Reading {
+            request: RequestId(u64::MAX - 1),
+            to,
+        });
+        let connects = |harness: &Harness| {
+            let sent = harness.app.backend.sent.iter();
+            sent.filter(|c| matches!(c, Command::Connect { .. }))
+                .count()
+        };
+        let before = connects(&harness);
+        harness.settle();
+        assert_eq!(connects(&harness), before);
+        let field = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(field.sent.is_none());
+        assert_eq!(field.line, "the orders");
+
+        ask(&mut harness, tab, id, "the orders");
+        assert_eq!(connects(&harness), before + 1);
+        harness.app.apply(Action::CancelReopening(tab));
+        harness.settle();
+        assert_eq!(connects(&harness), before + 1);
+        let field = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(field.phase, AskPhase::Typing);
+        assert_eq!(field.line, "the orders");
     }
 
     #[test]

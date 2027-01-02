@@ -90,6 +90,7 @@ fn saved(name: &str, spec: ConnectSpec) -> SavedConnection {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Agents {
             access: AgentAccess::Read,

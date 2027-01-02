@@ -145,6 +145,20 @@ impl GridShape {
     }
 }
 
+/// The width a track of `labels` needs, whichever of them is chosen.
+pub(super) fn track_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>, skin: &Skin) -> f32 {
+    let look = skin.look;
+    let strong = TextRole::pick(look, TextRole::UiBodyStrong, TextRole::OGroup);
+    let width = |role: TextRole, label| role.width(ui.ctx(), look.faces, label);
+    // Each with its padding, and the track's own edge.
+    labels
+        .map(|label| {
+            (width(widgets::body(look), label).max(width(strong, label)) + 2.0 * 12.0).ceil()
+        })
+        .sum::<f32>()
+        + 2.0 * 3.0
+}
+
 /// How tall the type's grid stands across `width`: the terminal row it
 /// sits on is as tall.
 pub(super) fn driver_height(width: f32, skin: &Skin) -> f32 {

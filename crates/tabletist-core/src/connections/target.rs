@@ -49,6 +49,12 @@ pub struct Target {
     /// The SHA-256 of the password command's arguments, as a JSON array,
     /// for [`PasswordMode::Command`].
     pub password_command: Option<String>,
+    /// The digest of the 1Password account and reference, for
+    /// [`PasswordMode::OnePassword`]: neither is shown in what is kept.
+    /// Left out for any other mode, so that what was approved before
+    /// there was one stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onepassword: Option<String>,
     /// Where the SSH password or passphrase comes from.
     pub ssh_secret: PasswordMode,
     /// Each connection a Files connection attaches, in order.
@@ -271,7 +277,24 @@ fn described(
                 .map_err(|_| TargetError::Unwritable)?
                 .as_bytes(),
         )),
-        PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => None,
+        PasswordMode::None
+        | PasswordMode::Keyring
+        | PasswordMode::Ask
+        | PasswordMode::OnePassword => None,
+    };
+    let onepassword = match saved.password {
+        // One without its source names no password: nothing to approve.
+        PasswordMode::OnePassword => Some(
+            saved
+                .onepassword
+                .as_ref()
+                .ok_or(TargetError::Unwritable)?
+                .digest()
+                .map_err(|_| TargetError::Unwritable)?,
+        ),
+        PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask | PasswordMode::Command => {
+            None
+        }
     };
     Ok(Target {
         connection: saved.id.0.clone(),
@@ -289,6 +312,7 @@ fn described(
         csv: data(csv)?,
         password: saved.password,
         password_command,
+        onepassword,
         ssh_secret: saved.ssh_secret,
         attach: attached,
         redis,

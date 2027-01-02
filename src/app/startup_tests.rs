@@ -821,6 +821,98 @@ fn a_launch_restores_the_windows_open_at_the_last_quit() {
     assert_eq!(connects, vec![held(1), held(0)]);
 }
 
+/// The app's start never asks 1Password, whether it restores a window or
+/// opens the chosen connection, and whether the password is the
+/// connection's own or that of one a Files connection attaches. The window
+/// says so, and Reconnect asks.
+#[test]
+fn a_launch_never_asks_1password_and_reconnect_does() {
+    let place = crate::connections::onepassword::fixture();
+    for files in [false, true] {
+        for restored in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = app_in(dir.path());
+            let shop = bookshop_at(
+                &mut app,
+                "postgres://demo@localhost:5432/bookshop_development",
+            );
+            let mut saved = app.connections.get(&shop).unwrap().clone();
+            saved.password = crate::connections::PasswordMode::OnePassword;
+            saved.onepassword = Some(place.clone());
+            app.connections.upsert(saved);
+            let opened = if files {
+                let mut saved = crate::testing::fixture_connection();
+                saved.name = "Exports".into();
+                let folder = tabletist_db::files::Source::Folder(dir.path().to_owned());
+                saved.spec = tabletist_db::ConnectSpec::files(folder);
+                saved.spec.attach = vec![tabletist_db::files::Attach {
+                    connection: shop.0.clone(),
+                    name: "shop".into(),
+                }];
+                let id = saved.id.clone();
+                app.connections.upsert(saved);
+                id
+            } else {
+                shop
+            };
+            if !restored {
+                app.apply(Action::SetOption(crate::settings::OptionValue::OnLaunch(
+                    crate::settings::Launch::Connection {
+                        id: opened.clone(),
+                        name: "Opened".into(),
+                    },
+                )));
+            }
+            write_files(&app);
+            if restored {
+                let mut session = Session::default();
+                session.open = vec![Some(opened.clone())];
+                session.save(&app.dirs.session_file()).unwrap();
+            }
+            let mut app = start(dir.path());
+            let case = format!("files: {files}, restored: {restored}");
+            assert_eq!(windows(&app), vec![Some(opened)], "{case}");
+            let tab = app.tabs[0].id;
+            let status = &app.workspace(tab).unwrap().status;
+            assert!(
+                matches!(
+                    status,
+                    SessionStatus::Disconnected(tabletist_db::Error::OnePassword(
+                        tabletist_db::OnePasswordFailure::AtLaunch
+                    ))
+                ),
+                "{case}: {status:?}"
+            );
+            // Nor does a frame drawn afterwards.
+            app.apply_actions();
+            let connects = |app: &App| {
+                app.backend
+                    .sent
+                    .iter()
+                    .filter(|sent| matches!(sent, Command::Connect { .. }))
+                    .count()
+            };
+            assert_eq!(connects(&app), 0, "{case}");
+            app.apply(Action::Reconnect(tab));
+            assert_eq!(connects(&app), 1, "{case}");
+            let asks = app.backend.sent.iter().any(|sent| match sent {
+                Command::Connect {
+                    password_from,
+                    attach,
+                    ..
+                } => {
+                    password_from.asks_onepassword()
+                        || attach
+                            .iter()
+                            .any(crate::backend::attach::AttachTo::asks_onepassword)
+                }
+                _ => false,
+            });
+            assert!(asks, "{case}");
+        }
+    }
+}
+
 #[test]
 fn a_launch_with_no_session_and_a_deleted_window_leaves_them_out() {
     let dir = tempfile::tempdir().unwrap();

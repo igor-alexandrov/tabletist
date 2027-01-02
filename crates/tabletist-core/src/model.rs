@@ -10,7 +10,11 @@ use tabletist_db::{ConnectSpec, Driver, Filter, FilterOp, SshAuth, SshSpec, TlsM
 
 use crate::backend::{Event, RequestId, SessionId};
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
+use crate::onepassword_picker::Purpose;
+use crate::onepassword_picker::item::Draft;
+use crate::password_from::PasswordFrom;
 
+mod edited;
 mod keys;
 pub use keys::{
     KeysConfirm, KeysEdit, KeysRefused, KeysStanding, TypedPrefixRefused, prefix_words,
@@ -250,6 +254,9 @@ pub enum Action {
     Disconnect(ConnTabId),
     /// Give up a connect under way and show the picker it was chosen in.
     CancelConnecting(ConnTabId),
+    /// Gives up opening again a session closed while idle, while 1Password
+    /// may be asked for it: the tab is idle again, with what it shows.
+    CancelReopening(ConnTabId),
     ToggleSchema {
         tab: ConnTabId,
         schema: String,
@@ -1784,6 +1791,18 @@ pub enum Action {
     OpenDdl(ConnTabId),
     /// The connection dialog's driver switch.
     SetDriver(Driver),
+    /// An edit invalidated a database test or a password access check.
+    ConnectionEdited,
+    /// The connection dialog's choice of where the password comes from
+    /// ([`ConnectionForm::set_password_source`]).
+    SetPasswordSource(PasswordMode),
+    /// Asks 1Password for the password at the place the connection dialog
+    /// names, and says only whether it gave one: no database is tried.
+    TestPasswordAccess,
+    /// Gives that up, with 1Password's program.
+    CancelPasswordAccess,
+    /// Browse… and what is done in the picker it opens.
+    BrowseOnePassword(crate::onepassword_picker::Browse),
     /// The connection dialog's environment choice.
     SetEnvironment(crate::env::Environment),
     /// The connection dialog's agents access switch: the person's own
@@ -1864,6 +1883,9 @@ pub struct Workspace {
     /// the backend runs it for each connect, and the tab never holds what
     /// it prints.
     pub password_command: Vec<String>,
+    /// Where in 1Password the password is, for
+    /// `PasswordMode::OnePassword`: part of what the tab reaches.
+    pub onepassword: Option<crate::connections::onepassword::OnePassword>,
     /// The secrets this tab connected with (kept in memory for Reconnect).
     pub secrets: tabletist_db::Secrets,
     /// What a Files tab's session attached, as it was when it connected:
@@ -1970,6 +1992,10 @@ pub struct Workspace {
     /// reconnect that trusting a new host key makes. True only until the
     /// session is up.
     pub keep_access: bool,
+    /// The app's start opened the tab, and the person has not connected it
+    /// since: 1Password is not asked for it. A Reconnect, or a use of its
+    /// session, is the person's.
+    pub unattended: bool,
     /// A Redis connection's keys and values, once it has connected: what
     /// its window shows in place of the tree and the tables.
     pub redis: Option<Box<crate::keyspace::Browser>>,
@@ -2004,6 +2030,54 @@ pub enum TestState {
         fingerprint: String,
     },
 }
+
+/// Whether 1Password gives the password the connection dialog names, as
+/// the dialog's Test access found: never the password.
+#[derive(Debug, Default, PartialEq)]
+pub enum AccessState {
+    #[default]
+    Idle,
+    Running(RequestId),
+    Passed,
+    /// Why not, in the person's language.
+    Failed(String),
+}
+
+/// What a PostgreSQL or MySQL connection's Test was started with, as the
+/// form had it: once a field differs, the Test speaks for another login.
+/// No `Debug`: it holds what was typed.
+#[derive(PartialEq, Eq)]
+pub struct TestedWith {
+    login: TestedLogin,
+    ssh: Option<(String, String, String, SshAuthKind, String, String)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct TestedLogin {
+    driver: Driver,
+    host: String,
+    port: String,
+    user: String,
+    database: String,
+    tls: TlsMode,
+    ca_file: String,
+    redis: Option<tabletist_db::RedisSpec>,
+    password: TestedPassword,
+}
+
+#[derive(PartialEq, Eq)]
+enum TestedPassword {
+    /// Typed, or else the saved one where it still fits.
+    Given {
+        typed: String,
+        saved: bool,
+    },
+    Command(String),
+    OnePassword(OnePasswordTyped),
+}
+
+/// The account and the reference as typed, without the spaces round them.
+type OnePasswordTyped = (String, String);
 
 /// The schema a connection opens on, of those it lists: the one named as
 /// its database (MySQL's databases are its schemas), else `public` or
@@ -2525,6 +2599,13 @@ pub enum TableFocus {
 /// What the URL tab shows in place of a Redis password.
 pub const REDIS_URL_DOTS: &str = "••••";
 
+/// Why a password given beside 1Password is refused: a typed one, or a
+/// pasted URL's.
+pub const PASSWORD_BESIDE_ONEPASSWORD: crate::i18n::Msgid = crate::i18n::msgid(
+    "This connection gets its password from 1Password. Leave the password out, or choose \
+     another source for it.",
+);
+
 /// The connection dialog's fields while it is open.
 pub struct ConnectionForm {
     /// `Some` when editing a saved connection, `None` for a new one.
@@ -2631,6 +2712,26 @@ pub struct ConnectionForm {
     /// one: the saved server's, until it is given again (see
     /// `drop_stale_command`).
     pub saved_command: Vec<String>,
+    /// A saved link must be confirmed again after a change of server.
+    pub saved_onepassword: Option<crate::connections::onepassword::OnePassword>,
+    /// Where in 1Password the password is, as typed, for
+    /// `PasswordMode::OnePassword`: the account's UUID and the secret
+    /// reference ([`Self::typed_onepassword`] checks them).
+    pub onepassword_account: String,
+    pub onepassword_reference: String,
+    /// Manual entry is optional. The picker labels live only in this dialog.
+    pub onepassword_manual: bool,
+    pub onepassword_selection: Option<(OnePasswordTyped, String)>,
+    /// What Test access found of that place.
+    pub access: AccessState,
+    /// The picker of that place, while it is open over the dialog.
+    pub picker: Option<Box<crate::onepassword_picker::Picker>>,
+    /// Browse… takes the keyboard again: the picker closed.
+    pub focus_browse: bool,
+    /// So does From 1Password.
+    pub focus_from: bool,
+    /// The place it asked for, as typed then.
+    pub access_with: Option<OnePasswordTyped>,
     /// Editing a connection whose password is in the keyring, until the
     /// person deletes it from the Password field (`forget_password`).
     pub has_saved_password: bool,
@@ -2759,11 +2860,14 @@ pub struct ConnectionForm {
     pub test_spec: Option<ConnectSpec>,
     /// The secrets a running Test uses, filled as saved ones load.
     pub test_secrets: tabletist_db::Secrets,
-    /// The command the running Test gets its password from, as the form
-    /// had it when the Test started.
-    pub test_command: Option<Vec<String>>,
+    /// Where the running Test gets its password, as the form had it when
+    /// the Test started.
+    pub test_password_from: PasswordFrom,
     /// Saved secrets the running Test still waits for.
     pub test_waiting: u8,
+    /// What the Test was started with, on a PostgreSQL or MySQL
+    /// connection.
+    pub tested_with: Option<TestedWith>,
 }
 
 /// The field a file dialog fills.
@@ -2982,6 +3086,17 @@ impl Default for ConnectionForm {
             password_mode: PasswordMode::None,
             password_command: String::new(),
             saved_command: Vec::new(),
+            saved_onepassword: None,
+            onepassword_account: String::new(),
+            onepassword_reference: String::new(),
+            onepassword_manual: false,
+            onepassword_selection: None,
+            access: AccessState::Idle,
+            picker: None,
+            focus_browse: false,
+            focus_from: false,
+            access_with: None,
+            tested_with: None,
             has_saved_password: false,
             saved_spec: None,
             url: String::new(),
@@ -3038,7 +3153,7 @@ impl Default for ConnectionForm {
             agents_chosen: false,
             test_spec: None,
             test_secrets: tabletist_db::Secrets::default(),
-            test_command: None,
+            test_password_from: PasswordFrom::Given,
             test_waiting: 0,
         }
     }
@@ -3082,9 +3197,14 @@ impl ConnectionForm {
             self.test_started = None;
             self.test_spec = None;
             self.test_secrets = tabletist_db::Secrets::default();
-            self.test_command = None;
+            self.test_password_from = PasswordFrom::Given;
             self.test_waiting = 0;
+            self.tested_with = None;
         }
+        if let AccessState::Running(_) = self.access {
+            self.forget_access();
+        }
+        self.picker = None;
         self.pick_request = None;
         self.ssh_hosts_request = None;
         // Nor is a folder's listing answered: the names start anew.
@@ -3121,8 +3241,9 @@ impl ConnectionForm {
         self.test_took = None;
         self.test_spec = None;
         self.test_secrets = tabletist_db::Secrets::default();
-        self.test_command = None;
+        self.test_password_from = PasswordFrom::Given;
         self.test_waiting = 0;
+        self.tested_with = None;
         self.files_tested = None;
         self.files_check = None;
         self.files_downloading = None;
@@ -3297,15 +3418,50 @@ impl ConnectionForm {
         if password_is_of_its_way(self.driver) != password_is_of_its_way(driver) {
             self.drop_password();
         }
+        let redis = |driver| match driver {
+            Driver::Redis => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::ClickHouse
+            | Driver::Files => false,
+        };
+        if redis(self.driver) != redis(driver) {
+            self.clear_onepassword();
+            if self.password_mode == PasswordMode::OnePassword {
+                self.password_mode = PasswordMode::Keyring;
+            }
+        }
+        match driver {
+            Driver::Redis if self.password_mode == PasswordMode::Command => {
+                self.password_mode = PasswordMode::Keyring;
+            }
+            Driver::Redis
+            | Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::ClickHouse
+            | Driver::Files => {}
+        }
         self.driver = driver;
     }
 
     /// Drops the password typed and the command that prints one: they were
     /// given for another server.
+    fn clear_onepassword(&mut self) {
+        self.onepassword_account.clear();
+        self.onepassword_reference.clear();
+        self.onepassword_selection = None;
+        self.onepassword_manual = false;
+    }
+
     fn drop_password(&mut self) {
+        self.clear_onepassword();
         self.password.clear();
         self.password_command.clear();
-        if let PasswordMode::Command = self.password_mode {
+        if self.password_mode.is_fetched() {
             self.password_mode = PasswordMode::Keyring;
         }
     }
@@ -3510,10 +3666,22 @@ impl ConnectionForm {
             password_mode: match saved.password {
                 PasswordMode::Ask => PasswordMode::Ask,
                 PasswordMode::Command => PasswordMode::Command,
+                PasswordMode::OnePassword => PasswordMode::OnePassword,
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             password_command: crate::password_command::join(&saved.password_command),
             saved_command: saved.password_command.clone(),
+            saved_onepassword: saved.onepassword.clone(),
+            onepassword_account: saved
+                .onepassword
+                .as_ref()
+                .map(|place| place.account.as_str().to_owned())
+                .unwrap_or_default(),
+            onepassword_reference: saved
+                .onepassword
+                .as_ref()
+                .map(|place| place.reference.as_str().to_owned())
+                .unwrap_or_default(),
             has_saved_password: saved.password == PasswordMode::Keyring,
             saved_spec: Some(spec.clone()),
             ssh: spec.ssh.is_some(),
@@ -3543,8 +3711,11 @@ impl ConnectionForm {
                 _ => String::new(),
             },
             ssh_secret_mode: match saved.ssh_secret {
-                // A file refuses a command for the SSH secret.
-                PasswordMode::Ask | PasswordMode::Command => PasswordMode::Ask,
+                // A file refuses a command and 1Password for the SSH
+                // secret.
+                PasswordMode::Ask | PasswordMode::Command | PasswordMode::OnePassword => {
+                    PasswordMode::Ask
+                }
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             has_saved_ssh_secret: saved.ssh_secret == PasswordMode::Keyring,
@@ -3939,13 +4110,81 @@ impl ConnectionForm {
     /// Whether the fields still name the database server and login the
     /// connection was saved with.
     fn same_server(&self) -> bool {
-        self.saved_spec.as_ref().is_some_and(|saved| {
-            saved.driver == self.driver
-                && saved.host == self.host.trim()
-                && self.port.trim().parse() == Ok(saved.port)
-                && saved.user == self.user.trim()
-                && self.same_way(saved)
+        self.saved_spec
+            .as_ref()
+            .is_some_and(|saved| self.same_login(saved))
+    }
+
+    /// Inputs that can invalidate a pending password or database test.
+    fn tested_now(&self) -> Option<TestedWith> {
+        let redis = match self.driver {
+            Driver::Redis => Some(self.redis_spec().ok()?),
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => None,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => return None,
+        };
+        let typed = |text: &String| text.trim().to_owned();
+        let password = if self.runs_command() {
+            TestedPassword::Command(typed(&self.password_command))
+        } else if self.uses_onepassword() {
+            TestedPassword::OnePassword(self.onepassword_typed())
+        } else {
+            TestedPassword::Given {
+                typed: self.password.clone(),
+                saved: self.password_is_saved(),
+            }
+        };
+        Some(TestedWith {
+            login: TestedLogin {
+                driver: self.driver,
+                host: typed(&self.host),
+                port: typed(&self.port),
+                user: typed(&self.user),
+                database: typed(&self.database),
+                tls: self.tls,
+                ca_file: typed(&self.ca_file),
+                redis,
+                password,
+            },
+            ssh: self.ssh.then(|| {
+                (
+                    typed(&self.ssh_host),
+                    typed(&self.ssh_port),
+                    typed(&self.ssh_user),
+                    self.ssh_auth,
+                    typed(&self.ssh_key_file),
+                    self.ssh_secret.clone(),
+                )
+            }),
         })
+    }
+
+    /// Notes what the Test starting now is of, for [`Self::test_is_stale`].
+    pub fn note_tested(&mut self) {
+        self.tested_with = self.tested_now();
+    }
+
+    /// Whether the Test, running or done, was of other fields than the
+    /// form now has. A tunnel edited while the Test runs still lets it
+    /// answer: an unknown host key it met is of the host it reached.
+    pub fn test_is_stale(&self) -> bool {
+        let Some(with) = &self.tested_with else {
+            return false;
+        };
+        let done = match self.test {
+            TestState::Idle => return false,
+            TestState::Running(_) | TestState::Untrusted { .. } => false,
+            TestState::Passed | TestState::Failed(_) => true,
+        };
+        self.tested_now()
+            .is_none_or(|now| now.login != with.login || (done && now.ssh != with.ssh))
+    }
+
+    pub fn same_login(&self, saved: &ConnectSpec) -> bool {
+        saved.driver == self.driver
+            && saved.host == self.host.trim()
+            && self.port.trim().parse() == Ok(saved.port)
+            && saved.user == self.user.trim()
+            && self.same_way(saved)
     }
 
     /// Whether the password would still go to `saved`'s server the way it
@@ -3994,7 +4233,7 @@ impl ConnectionForm {
     /// the driver, host, port and user are still the ones it was saved for
     /// (on ClickHouse, the TLS and the tunnel too).
     pub fn password_is_saved(&self) -> bool {
-        self.has_saved_password && self.same_server() && !self.runs_command()
+        self.has_saved_password && self.same_server() && !self.fetches_password()
     }
 
     /// Whether the password comes from a command, as the form stands: the
@@ -4007,15 +4246,201 @@ impl ConnectionForm {
         server && self.password_mode == PasswordMode::Command
     }
 
-    /// The box that turns the Password row into the command's: ticked, the
-    /// password comes from the command; unticked, it is kept in the
-    /// keyring, as a new connection's is.
-    pub fn set_runs_command(&mut self, runs: bool) {
-        self.password_mode = if runs {
-            PasswordMode::Command
-        } else {
-            PasswordMode::Keyring
+    /// Where a Test of the form gets its password, or why it cannot: never
+    /// from what is typed beside another source.
+    pub fn password_from(&self, locale: crate::i18n::Locale) -> Result<PasswordFrom, String> {
+        if self.runs_command() {
+            return match self.command_words() {
+                Ok(words) => Ok(PasswordFrom::Command(words)),
+                Err(why) => Err(why.say(locale).into_owned()),
+            };
+        }
+        if self.uses_onepassword() {
+            return self
+                .kept_onepassword(self.driver)
+                .map(PasswordFrom::OnePassword)
+                .map_err(|why| why.say(locale).into_owned());
+        }
+        Ok(PasswordFrom::Given)
+    }
+
+    /// Whether the password is in 1Password, as the form stands, on a
+    /// connection that takes one.
+    pub fn uses_onepassword(&self) -> bool {
+        crate::connections::onepassword::supported(self.driver)
+            && self.password_mode == PasswordMode::OnePassword
+    }
+
+    /// Whether the password is fetched for each session, as the form
+    /// stands, and none is typed or kept in the keyring.
+    fn fetches_password(&self) -> bool {
+        self.runs_command() || self.uses_onepassword()
+    }
+
+    /// The source of the password the dialog shows as chosen, of the four
+    /// it offers a server connection.
+    pub fn password_source(&self) -> PasswordMode {
+        match self.password_mode {
+            // Saved without one: a password typed is kept.
+            PasswordMode::None | PasswordMode::Keyring => PasswordMode::Keyring,
+            PasswordMode::Ask => PasswordMode::Ask,
+            PasswordMode::Command => PasswordMode::Command,
+            PasswordMode::OnePassword => PasswordMode::OnePassword,
+        }
+    }
+
+    /// Chooses where the password comes from. One typed for another source
+    /// goes once the password is to be fetched: it would be neither used
+    /// nor seen. The command and the place in 1Password stay as typed, for
+    /// a change of mind, and only the chosen source is saved.
+    pub fn set_password_source(&mut self, source: PasswordMode) {
+        if source.is_fetched() {
+            self.password.clear();
+        }
+        self.password_mode = source;
+    }
+
+    fn onepassword_typed(&self) -> OnePasswordTyped {
+        (
+            self.onepassword_account.trim().to_owned(),
+            self.onepassword_reference.trim().to_owned(),
+        )
+    }
+
+    /// The place in 1Password as typed, or what is wrong with it, without
+    /// repeating it: a password may have been pasted there.
+    pub fn typed_onepassword(
+        &self,
+    ) -> Result<crate::connections::onepassword::OnePassword, crate::i18n::Msgid> {
+        use crate::connections::onepassword::{Account, OnePassword, Reference};
+        use crate::i18n::msgid;
+        let (account, reference) = self.onepassword_typed();
+        Ok(OnePassword {
+            account: Account::try_from(account).map_err(|_| {
+                msgid("Give the 1Password account's UUID: 26 letters and digits, not its address.")
+            })?,
+            reference: Reference::try_from(reference).map_err(|_| {
+                msgid(
+                    "Give the password's secret reference, such as op://vault/item/field. Use an \
+                     ID in place of a name with other characters than letters, digits, spaces, \
+                     -, _ and .",
+                )
+            })?,
+        })
+    }
+
+    /// Names from the picker apply only while both identifiers still match.
+    pub fn selected_password_label(&self) -> Option<&str> {
+        let ((account, reference), label) = self.onepassword_selection.as_ref()?;
+        (account == &self.onepassword_account && reference == &self.onepassword_reference)
+            .then_some(label.as_str())
+    }
+
+    /// Puts the place the person picked in the fields, and closes the
+    /// picker: what a Test or Test access said was of the place before.
+    pub fn take_place(&mut self, place: &crate::connections::onepassword::OnePassword) {
+        self.onepassword_account = place.account.as_str().into();
+        self.onepassword_reference = place.reference.as_str().into();
+        self.onepassword_manual = false;
+        self.saved_onepassword = None;
+        self.onepassword_selection = self.picker.as_ref().and_then(|picker| {
+            picker
+                .field_label(&place.reference)
+                .map(|label| (self.onepassword_typed(), label))
+        });
+        self.close_picker();
+        self.forget_stale();
+    }
+
+    /// Closes the picker, and gives the keyboard back to what opened it.
+    pub fn close_picker(&mut self) {
+        match self.picker.take().map(|picker| picker.purpose()) {
+            Some(Purpose::Password) => self.focus_browse = true,
+            Some(Purpose::Draft) => self.focus_from = true,
+            None => {}
+        }
+    }
+
+    /// A new connection's form as `draft` starts it. What the draft does
+    /// not say is as in any new form, but for the server, which is left
+    /// empty: this computer would be a guess.
+    pub fn from_draft(draft: Draft) -> Self {
+        let mut form = Self {
+            name: draft.name,
+            driver: draft.driver,
+            host: draft.host,
+            port: draft
+                .port
+                .unwrap_or(draft.driver.default_port())
+                .to_string(),
+            user: draft.user,
+            database: draft.database,
+            // As the Type chosen by hand sets it.
+            password_mode: PasswordMode::Keyring,
+            ..Self::default()
         };
+        match form.driver {
+            Driver::Redis => {
+                form.redis_database = draft.redis_database.unwrap_or_default();
+                form.database.clear();
+            }
+            Driver::ClickHouse => {
+                form.tls = ConnectSpec::clickhouse_tls_and_port(None, draft.port).0;
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {}
+        }
+        form.follow_agents_default();
+        if let Some(reference) = draft.password {
+            form.password_mode = PasswordMode::OnePassword;
+            form.onepassword_account = draft.account.as_str().into();
+            form.onepassword_reference = reference.as_str().into();
+        }
+        form
+    }
+
+    /// Notes the place Test access asks for, for [`Self::access_is_stale`].
+    pub fn note_access(&mut self) {
+        self.access_with = Some(self.onepassword_typed());
+    }
+
+    /// Whether Test access, running or done, was of another place than the
+    /// form now names, or of a source it no longer has.
+    pub fn access_is_stale(&self) -> bool {
+        self.access != AccessState::Idle
+            && !(self.uses_onepassword()
+                && self.access_with.as_ref() == Some(&self.onepassword_typed()))
+    }
+
+    /// Drops what a Test and Test access said, or still ask, of fields the
+    /// form no longer has.
+    pub fn forget_stale(&mut self) {
+        if self.test_is_stale() {
+            self.forget_test();
+        }
+        if self.access_is_stale() {
+            self.forget_access();
+        }
+    }
+
+    pub fn forget_access(&mut self) {
+        self.access = AccessState::Idle;
+        self.access_with = None;
+    }
+
+    /// Why the password's source cannot be saved as it is, for the dialog
+    /// to say in the person's language.
+    pub fn source_refusal(&self) -> Option<crate::i18n::Msgid> {
+        if self.runs_command() {
+            self.command_words().err()
+        } else if self.uses_onepassword() {
+            self.kept_onepassword(self.driver).err()
+        } else {
+            None
+        }
     }
 
     /// The command's words, as the form has them, or why they cannot be
@@ -4061,7 +4486,7 @@ impl ConnectionForm {
     /// Whether a saved database password no longer fits the fields (the
     /// server or user changed): it is dropped on save and asked for instead.
     pub fn password_is_stale(&self) -> bool {
-        self.has_saved_password && !self.same_server() && !self.runs_command()
+        self.has_saved_password && !self.same_server() && !self.fetches_password()
     }
 
     /// Drops the saved database password, as deleting it from the Password
@@ -4116,7 +4541,20 @@ impl ConnectionForm {
             PasswordMode::Command => self
                 .command_words()
                 .map_err(|why| why.english().to_owned())?,
-            PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => Vec::new(),
+            PasswordMode::None
+            | PasswordMode::Keyring
+            | PasswordMode::Ask
+            | PasswordMode::OnePassword => Vec::new(),
+        };
+        let onepassword = match password {
+            PasswordMode::OnePassword => Some(
+                self.kept_onepassword(spec.driver)
+                    .map_err(|why| why.english().to_owned())?,
+            ),
+            PasswordMode::None
+            | PasswordMode::Keyring
+            | PasswordMode::Ask
+            | PasswordMode::Command => None,
         };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {
             (None, _) | (Some(_), SshAuthKind::Agent) => PasswordMode::None,
@@ -4137,10 +4575,13 @@ impl ConnectionForm {
             // the day programs get them.
             Driver::ClickHouse => crate::connections::Agents::default(),
             Driver::Redis => crate::connections::Agents {
-                keys: self
-                    .programs_keys
-                    .to_saved()
-                    .map_err(|why| why.english().to_owned())?,
+                keys: if self.uses_onepassword() {
+                    self.programs_keys.opened.clone()
+                } else {
+                    self.programs_keys
+                        .to_saved()
+                        .map_err(|why| why.english().to_owned())?
+                },
                 ..Default::default()
             },
             Driver::Postgres
@@ -4158,9 +4599,33 @@ impl ConnectionForm {
             password,
             ssh_secret,
             password_command,
+            onepassword,
             spec,
             agents,
         })
+    }
+
+    /// The place in 1Password a connection of `driver` keeps, or why it
+    /// cannot be saved: never as another mode, nor with a typed password
+    /// dropped unsaid.
+    fn kept_onepassword(
+        &self,
+        driver: Driver,
+    ) -> Result<crate::connections::onepassword::OnePassword, crate::i18n::Msgid> {
+        use crate::i18n::msgid;
+        if !crate::connections::onepassword::supported(driver) {
+            return Err(msgid("This connection does not use a database password."));
+        }
+        if !self.password.is_empty() {
+            return Err(PASSWORD_BESIDE_ONEPASSWORD);
+        }
+        let place = self.typed_onepassword()?;
+        if self.saved_onepassword.as_ref() == Some(&place) && !self.same_server() {
+            return Err(msgid(
+                "The server or login changed. Choose the password in 1Password again.",
+            ));
+        }
+        Ok(place)
     }
 
     /// The group to save: the one typed after New group…, while its field
@@ -4613,8 +5078,12 @@ impl SecretStep {
             || (!self.held
                 && match self.mode {
                     PasswordMode::Ask => true,
-                    // The backend runs it as it connects.
-                    PasswordMode::None | PasswordMode::Keyring | PasswordMode::Command => false,
+                    // The backend runs a command, or asks 1Password, as it
+                    // connects.
+                    PasswordMode::None
+                    | PasswordMode::Keyring
+                    | PasswordMode::Command
+                    | PasswordMode::OnePassword => false,
                 })
     }
 }
@@ -5987,6 +6456,16 @@ impl<T> Fetch<T> {
 
     pub fn is_loading(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Ends a read that was never sent, as a cancelled one: what it would
+    /// have replaced stays, and nothing asks for it again by itself.
+    pub fn give_up(&mut self) {
+        if self.pending.take().is_some() || self.asked {
+            self.started = None;
+            self.asked = false;
+            self.error = Some(Error::Cancelled);
+        }
     }
 
     /// How long the request in flight has been going.
@@ -9445,6 +9924,7 @@ impl Workspace {
             pending_open: None,
             password_mode: saved.password,
             password_command: saved.password_command.clone(),
+            onepassword: saved.onepassword,
             secrets,
             attached: Vec::new(),
             databases: Fetch::default(),
@@ -9479,6 +9959,7 @@ impl Workspace {
             used: std::time::Instant::now(),
             woken: false,
             keep_access: false,
+            unattended: false,
             redis: None,
         }
     }
@@ -9594,13 +10075,17 @@ impl Workspace {
 
     /// The secrets a connect of this tab needs, in the order
     /// `App::authenticate` fills them: the database password, then the
-    /// SSH secret.
+    /// SSH secret. A database password that is fetched is never typed,
+    /// whatever was said of one that was.
     pub fn secret_steps(&self) -> Vec<SecretStep> {
         let database = SecretStep {
             kind: SecretKind::Database,
             mode: self.password_mode,
             held: SecretKind::Database.held(&self.secrets),
-            reason: self.needs_prompt.clone(),
+            reason: self
+                .needs_prompt
+                .clone()
+                .filter(|_| !self.password_mode.is_fetched()),
         };
         let ssh = SecretKind::for_ssh(&self.spec).map(|kind| SecretStep {
             kind,
@@ -9613,8 +10098,103 @@ impl Workspace {
 
     /// Whether connecting the tab asks the person for nothing: each
     /// secret it needs is held, comes from the keyring, or is none.
+    /// Not one with a password in 1Password, which may ask the person.
     pub fn connects_unasked(&self) -> bool {
-        !self.secret_steps().iter().any(SecretStep::asks_person)
+        !self.needs_onepassword() && !self.secret_steps().iter().any(SecretStep::asks_person)
+    }
+
+    /// Whether a secret the tab connects with, or one of what its session
+    /// attached, is in 1Password.
+    pub fn needs_onepassword(&self) -> bool {
+        self.secret_steps()
+            .iter()
+            .any(|step| step.mode == PasswordMode::OnePassword)
+            || self
+                .attached
+                .iter()
+                .any(crate::backend::attach::AttachTo::asks_onepassword)
+    }
+
+    /// Whether opening the session again would ask 1Password, now that it
+    /// is closed while idle. Only a use by the person may: what the app
+    /// does by itself (a count, a preview read again) leaves it closed.
+    pub fn sleeps_behind_onepassword(&self) -> bool {
+        matches!(self.status, SessionStatus::Idle) && self.needs_onepassword()
+    }
+
+    /// Whether a session closed while idle is opening again and 1Password
+    /// may be asked for it: the tab says so, and it can be given up.
+    pub fn reopens_with_onepassword(&self) -> bool {
+        matches!(self.status, SessionStatus::Connecting { .. })
+            && self.keep_access
+            && self.needs_onepassword()
+    }
+
+    /// Gives up what waits for a session that was opening again and never
+    /// came up. None of it was sent, and none is sent later: a save keeps
+    /// its changes and says it was not sent, a run keeps the last result,
+    /// a read keeps what is on screen. The counts of what deletes take are
+    /// the App's to answer first (`App::cancel_reopening`).
+    pub fn give_up_waiting(&mut self) {
+        let lost = || Error::ConnectionLost("the connection was not opened again".into());
+        self.tree.schemas.give_up();
+        self.tree.listed_with = None;
+        for node in self.tree.nodes.values_mut() {
+            node.objects.give_up();
+        }
+        self.databases.give_up();
+        self.databases_after_tree = None;
+        // Asked with the next session, whichever opens it.
+        self.server_version.pending = None;
+        self.session_zone.pending = None;
+        // Columns are asked for by whoever needs them next.
+        self.columns.retain(|_, columns| {
+            columns.pending = None;
+            columns.started = None;
+            columns.value.is_some() || columns.error.is_some()
+        });
+        for sql in self.sql_tabs_mut() {
+            sql.abandon_run();
+            if let Some(ask) = sql.ask.as_mut() {
+                ask.sent = None;
+                if matches!(ask.phase, AskPhase::Waiting { .. }) {
+                    ask.phase = AskPhase::Typing;
+                }
+            }
+        }
+        for object in self.object_tabs_mut() {
+            object.rows.give_up();
+            object.structure.give_up();
+            object.ddl.give_up();
+            object.count.give_up();
+            object.history_load = None;
+            let edits = &mut object.edits;
+            if edits.saving.take().is_some() {
+                edits.note = Some(crate::edit::Note::NotSent);
+            }
+            edits.doubts.retain(|_, doubt| match doubt.state {
+                crate::edit::DoubtState::Asked(_) => false,
+                crate::edit::DoubtState::Missing => true,
+            });
+            edits.holders.clear();
+            if let Some(picker) = edits
+                .editor
+                .as_mut()
+                .and_then(|editor| editor.picker.as_mut())
+            {
+                picker.give_up(&lost());
+            }
+        }
+        self.catalog_changed();
+    }
+
+    /// Where a session of the tab gets its database password.
+    pub fn password_from(&self) -> PasswordFrom {
+        PasswordFrom::of(
+            self.password_mode,
+            &self.password_command,
+            self.onepassword.as_ref(),
+        )
     }
 
     /// Whether a connect is under way that restarts the tab once the
@@ -11690,6 +12270,7 @@ mod tests {
         });
         let form = |change: &dyn Fn(&mut ConnectionForm)| {
             let mut form = ConnectionForm::from_saved(&SavedConnection {
+                onepassword: None,
                 id: ConnectionId("events".into()),
                 name: "Events".into(),
                 group: None,
@@ -11834,7 +12415,7 @@ mod tests {
             let mut form = typed();
             form.password.clear();
             form.password_command = "pass show ch".into();
-            form.set_runs_command(true);
+            form.set_password_source(PasswordMode::Command);
             form
         };
         // The same way: the same URL again, its port left out, or another
@@ -11892,7 +12473,7 @@ mod tests {
             tabletist_db::ParsedUrl::import("https://reader@ch.example.com/bookshop").unwrap(),
         );
         form.password_command = "pass show ch".into();
-        form.set_runs_command(true);
+        form.set_password_source(PasswordMode::Command);
         // New: whatever is typed after the command, it is the person's.
         form.host = "ch2.example.com".into();
         let saved = form.to_saved().unwrap();
@@ -12249,7 +12830,7 @@ mod tests {
             password: "typed before the box".into(),
             ..ssh_form()
         };
-        form.set_runs_command(true);
+        form.set_password_source(PasswordMode::Command);
         assert!(form.runs_command());
         form.password_command = r#"/opt/bin/token  --profile "prod one" C:\tools"#.into();
         let saved = form.to_saved().unwrap();
@@ -12269,7 +12850,7 @@ mod tests {
         // the connection saves as needing no password, as a new one does,
         // and no command is saved.
         let mut back = back;
-        back.set_runs_command(false);
+        back.set_password_source(PasswordMode::Keyring);
         assert_eq!(back.password_mode, PasswordMode::Keyring);
         let saved = back.to_saved().unwrap();
         assert_eq!(saved.password, PasswordMode::None);
@@ -12279,7 +12860,7 @@ mod tests {
     #[test]
     fn a_password_command_must_name_a_program_and_close_its_quotes() {
         let mut form = ssh_form();
-        form.set_runs_command(true);
+        form.set_password_source(PasswordMode::Command);
         for (line, message) in [
             ("", "Give the command that prints the password."),
             ("  ", "Give the command that prints the password."),
@@ -12311,6 +12892,283 @@ mod tests {
             reason: None,
         };
         assert!(!step.asks_person());
+        // Nor for one in 1Password.
+        let step = SecretStep {
+            mode: PasswordMode::OnePassword,
+            ..step
+        };
+        assert!(!step.asks_person());
+    }
+
+    /// A connection edited in the dialog keeps its place in 1Password, and
+    /// never quietly turns into one that asks or keeps a password.
+    #[test]
+    fn a_form_keeps_the_place_in_1password() {
+        let mut saved = ssh_form().to_saved().unwrap();
+        saved.password = PasswordMode::OnePassword;
+        saved.onepassword = Some(crate::connections::onepassword::fixture());
+        let mut form = ConnectionForm::from_saved(&saved);
+        form.name = "Renamed".into();
+        let back = form.to_saved().unwrap();
+        assert_eq!(back.name, "Renamed");
+        assert_eq!(back.password, PasswordMode::OnePassword);
+        assert_eq!(back.onepassword, saved.onepassword);
+        // A typed password is not dropped unsaid.
+        form.password = "hunter2".into();
+        let why = form.to_saved().unwrap_err();
+        assert!(
+            why.contains("1Password") && !why.contains("hunter2"),
+            "{why}"
+        );
+        form.password.clear();
+        // Another mode chosen: the place goes.
+        form.password_mode = PasswordMode::Ask;
+        assert_eq!(form.to_saved().unwrap().onepassword, None);
+        // The mode without its place is not saved.
+        form.password_mode = PasswordMode::OnePassword;
+        form.onepassword_reference.clear();
+        assert!(form.to_saved().is_err());
+    }
+
+    /// Of the four sources one is saved: a password typed for another goes
+    /// with the switch, the command and the place only with the save.
+    #[test]
+    fn each_password_source_saves_itself_alone() {
+        let place = crate::connections::onepassword::fixture();
+        let all = [
+            PasswordMode::Keyring,
+            PasswordMode::Ask,
+            PasswordMode::Command,
+            PasswordMode::OnePassword,
+        ];
+        for driver in [Driver::Postgres, Driver::MySql] {
+            for from in all {
+                for to in all {
+                    let mut form = ssh_form();
+                    form.retype(driver);
+                    form.password_command = "token prod".into();
+                    // By UUID as by name, and with the spaces of a paste.
+                    form.onepassword_account = format!(" {} ", place.account.as_str());
+                    form.onepassword_reference = " op://Bookshop/Database/password\n".into();
+                    form.set_password_source(from);
+                    if !from.is_fetched() {
+                        form.password = "hunter2".into();
+                    }
+                    form.set_password_source(to);
+                    assert_eq!(form.password_source(), to);
+                    assert_eq!(
+                        form.password.is_empty(),
+                        from.is_fetched() || to.is_fetched()
+                    );
+                    let saved = form.to_saved().unwrap();
+                    let kept = match to {
+                        // Nothing typed: none is needed.
+                        PasswordMode::Keyring if from.is_fetched() => PasswordMode::None,
+                        to => to,
+                    };
+                    assert_eq!(saved.password, kept, "{from:?} to {to:?}");
+                    assert_eq!(
+                        saved.password_command.is_empty(),
+                        to != PasswordMode::Command
+                    );
+                    assert_eq!(
+                        saved.onepassword,
+                        (to == PasswordMode::OnePassword).then(|| place.clone())
+                    );
+                    assert_eq!(saved.ssh_secret, PasswordMode::None, "the tunnel's own");
+                }
+            }
+        }
+    }
+
+    /// A fetched password never follows a switch to Redis from SQL. Redis gets the
+    /// keyring back, and the rest save none.
+    #[test]
+    fn a_fetched_password_does_not_follow_to_another_type() {
+        for source in [PasswordMode::Command, PasswordMode::OnePassword] {
+            for driver in [
+                Driver::Redis,
+                Driver::Sqlite,
+                Driver::BigQuery,
+                Driver::Files,
+            ] {
+                let mut form = ssh_form();
+                form.set_password_source(source);
+                form.retype(driver);
+                assert!(!form.fetches_password(), "{source:?} on {driver:?}");
+                assert_eq!(
+                    form.password_from(crate::i18n::Locale::English),
+                    Ok(PasswordFrom::Given)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_saved_1password_link_needs_a_new_choice_for_another_server() {
+        let place = crate::connections::onepassword::fixture();
+        for driver in [Driver::Redis, Driver::ClickHouse] {
+            let mut form = ConnectionForm::default();
+            form.retype(driver);
+            form.name = "Bookshop".into();
+            form.port = driver.default_port().to_string();
+            form.set_password_source(PasswordMode::OnePassword);
+            form.take_place(&place);
+            let saved = form.to_saved().unwrap();
+            let mut form = ConnectionForm::from_saved(&saved);
+            let english = crate::i18n::Locale::English;
+            assert_eq!(
+                form.password_from(english),
+                Ok(PasswordFrom::OnePassword(place.clone()))
+            );
+            assert_eq!(form.to_saved().unwrap().onepassword, Some(place.clone()));
+            form.host = "other.example.com".into();
+            assert!(form.password_from(english).is_err());
+            assert!(form.to_saved().is_err());
+            form.take_place(&place);
+            assert!(form.to_saved().is_ok());
+            form.retype(Driver::Postgres);
+            assert!(!form.uses_onepassword());
+            assert!(form.onepassword_reference.is_empty());
+        }
+    }
+
+    /// What is wrong with the place is said, and never what was pasted.
+    #[test]
+    fn a_place_in_1password_is_checked_without_repeating_it() {
+        let place = crate::connections::onepassword::fixture();
+        let mut form = ssh_form();
+        form.set_password_source(PasswordMode::OnePassword);
+        let ids = "op://q6abcdefghijklmnopqrstuvwx/r7abcdefghijklmnopqrstuvwx/password";
+        for (account, reference, wrong) in [
+            ("", ids, Some("account")),
+            ("bookshop.1password.com", ids, Some("account")),
+            (place.account.as_str(), "", Some("reference")),
+            (place.account.as_str(), "hunter2", Some("reference")),
+            (
+                place.account.as_str(),
+                "op://Bookshop/Database",
+                Some("reference"),
+            ),
+            (place.account.as_str(), ids, None),
+        ] {
+            form.onepassword_account = account.into();
+            form.onepassword_reference = reference.into();
+            let said = form.source_refusal().map(|why| why.english());
+            match wrong {
+                Some(part) => {
+                    let said = said.expect("it is refused");
+                    assert!(said.contains(part) && !said.contains("hunter2"), "{said}");
+                }
+                None => assert_eq!(said, None),
+            }
+        }
+    }
+
+    /// A Test is of what it was started with: any other server, database,
+    /// TLS or password is another, and the way back is not.
+    #[test]
+    fn a_test_is_stale_once_what_it_was_of_changes() {
+        type Edit = fn(&mut ConnectionForm);
+        let login: [Edit; 9] = [
+            |form| form.host = "other".into(),
+            |form| form.port = "6000".into(),
+            |form| form.user = "other".into(),
+            |form| form.database = "other".into(),
+            |form| form.tls = TlsMode::VerifyFull,
+            |form| form.ca_file = "/other.pem".into(),
+            |form| form.password = "other".into(),
+            |form| form.set_password_source(PasswordMode::Command),
+            |form| form.set_password_source(PasswordMode::OnePassword),
+        ];
+        for driver in [Driver::Postgres, Driver::MySql] {
+            let started = |test: fn() -> TestState| {
+                let mut form = ssh_form();
+                form.retype(driver);
+                form.tls = TlsMode::Require;
+                form.note_tested();
+                form.test = test();
+                form
+            };
+            for test in [
+                || TestState::Running(RequestId(1)),
+                || TestState::Passed,
+                || TestState::Failed("refused".into()),
+            ] as [fn() -> TestState; 3]
+            {
+                assert!(!started(test).test_is_stale());
+                for (at, edit) in login.iter().enumerate() {
+                    let mut form = started(test);
+                    edit(&mut form);
+                    assert!(form.test_is_stale(), "{driver:?}, edit {at}");
+                    form.forget_test();
+                    assert!(!form.test_is_stale());
+                }
+                // Neither its name nor where a typed password is kept.
+                let mut form = started(test);
+                form.name = "Renamed".into();
+                form.set_password_source(PasswordMode::Ask);
+                assert!(!form.test_is_stale());
+                // The tunnel: a Test still running answers for its host.
+                form.ssh_host = "other".into();
+                assert_eq!(
+                    form.test_is_stale(),
+                    !matches!(form.test, TestState::Running(_))
+                );
+            }
+            // The command and the place are credentials too.
+            let edits: [(PasswordMode, Edit); 3] = [
+                (PasswordMode::Command, |form| {
+                    form.password_command = "other".into();
+                }),
+                (PasswordMode::OnePassword, |form| {
+                    form.onepassword_account = "other".into();
+                }),
+                (PasswordMode::OnePassword, |form| {
+                    form.onepassword_reference = "other".into();
+                }),
+            ];
+            for (source, edit) in edits {
+                let mut form = started(|| TestState::Idle);
+                form.set_password_source(source);
+                form.note_tested();
+                form.test = TestState::Passed;
+                assert!(!form.test_is_stale());
+                edit(&mut form);
+                assert!(form.test_is_stale());
+            }
+        }
+    }
+
+    /// A Test gets its password from the source the form shows, and says
+    /// why it cannot instead of using what is typed beside that source.
+    #[test]
+    fn a_test_of_a_form_has_the_source_it_shows() {
+        let english = crate::i18n::Locale::English;
+        let place = crate::connections::onepassword::fixture();
+        let mut form = ssh_form();
+        form.password.clear();
+        form.password_mode = PasswordMode::Ask;
+        assert_eq!(form.password_from(english), Ok(PasswordFrom::Given));
+        form.password_mode = PasswordMode::OnePassword;
+        form.onepassword_account = place.account.as_str().into();
+        form.onepassword_reference = place.reference.as_str().into();
+        assert_eq!(
+            form.password_from(english),
+            Ok(PasswordFrom::OnePassword(place))
+        );
+        form.password = "hunter2".into();
+        let why = form.password_from(english).unwrap_err();
+        assert!(!why.contains("hunter2"), "{why}");
+        form.password.clear();
+        form.onepassword_account.clear();
+        assert!(form.password_from(english).is_err());
+        form.set_password_source(PasswordMode::Command);
+        form.password_command = "token prod".into();
+        assert_eq!(
+            form.password_from(english),
+            Ok(PasswordFrom::Command(vec!["token".into(), "prod".into()]))
+        );
     }
 
     #[test]
@@ -13293,6 +14151,7 @@ mod tests {
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: spec.clone(),
             agents: crate::connections::Agents::default(),
         };

@@ -13,13 +13,9 @@ use crate::ui::menu;
 use crate::ui::widgets;
 
 use super::choice::{Choice, Group, choose};
-use super::sheet::{keyring_box, labelled, select};
-use super::terminal::{
-    cell, terminal_check, terminal_keyring, terminal_keyring_width, terminal_row, terminal_row_of,
-};
-use super::{
-    Column, Skin, ca_field, field_with_button, forget_saved_password, hint, input, named, note, row,
-};
+use super::sheet::{labelled, select};
+use super::terminal::{cell, terminal_check, terminal_row, terminal_row_of};
+use super::{Column, Skin, ca_field, field_with_button, hint, input, named, note, row};
 
 /// What Sign in says under its fields.
 const SIGN_IN_HINT: Msgid = msgid(
@@ -137,57 +133,21 @@ fn database_dropdown(ui: &mut Ui, form: &mut ConnectionForm, width: f32, skin: &
     response
 }
 
-/// macOS: the username (empty for the default user), the password with
-/// its keyring box, and what leaving them empty means.
+/// Redis accepts an empty username for the default user.
 pub(super) fn sign_in(
     ui: &mut Ui,
     form: &mut ConnectionForm,
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let role = skin.value_role();
-    let small = TextRole::Secondary;
-    let height = skin.field_height();
-    let columns = [Column::Fr(1.0), Column::Px(96.0)];
-    row(ui, 12.0, &columns, |ui, column| {
-        if column == 0 {
-            labelled(ui, &skin.say(msgid("Username")), small, skin, |ui| {
-                let hint = hint(ui, "default", role, skin);
-                ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
-            });
-        }
-    });
-    ui.add_space(10.0);
-    let forgettable = form.password.is_empty() && form.password_is_saved();
-    let saved = if form.password_is_saved() {
-        skin.say(skin.saved_hint())
-    } else {
-        String::new()
-    };
-    let mut field = None;
-    row(ui, 12.0, &columns, |ui, column| {
-        if column == 0 {
-            field = Some(labelled(
-                ui,
-                &skin.say(msgid("Password")),
-                small,
-                skin,
-                |ui| {
-                    let hint = hint(ui, &saved, TextRole::UiBody, skin);
-                    ui.add(
-                        input(ui, &mut form.password, TextRole::UiBody, height, skin)
-                            .password(true)
-                            .hint_text(hint),
-                    )
-                },
-            ));
-        } else {
-            keyring_box(ui, &mut form.password_mode, skin.keyring(), true, skin);
-        }
-    });
-    if let Some(field) = field {
-        forget_saved_password(ui, &field, forgettable, skin, actions);
-    }
+    super::sheet::server_login(
+        ui,
+        form,
+        skin,
+        actions,
+        msgid("Username"),
+        Msgid::as_is("default"),
+    );
     ui.add_space(8.0);
     note(ui, &skin.say(SIGN_IN_HINT), skin.palette.dim, skin);
 }
@@ -468,27 +428,7 @@ pub(super) fn terminal_server(
         ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             .labelled_by(label);
     });
-    let forgettable = form.password.is_empty() && form.password_is_saved();
-    let saved = if form.password_is_saved() {
-        skin.say(skin.saved_hint())
-    } else {
-        String::new()
-    };
-    terminal_row(ui, &skin.say(msgid("Password")), skin, |ui, label| {
-        let field = ui.available_width() - terminal_keyring_width(ui, skin) - 10.0;
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let field = cell(ui, field, skin, |ui| {
-            let hint = hint(ui, &saved, role, skin);
-            ui.add(
-                input(ui, &mut form.password, role, height, skin)
-                    .password(true)
-                    .hint_text(hint),
-            )
-        })
-        .labelled_by(label);
-        terminal_keyring(ui, &mut form.password_mode, skin.keyring(), skin);
-        forget_saved_password(ui, &field, forgettable, skin, actions);
-    });
+    super::terminal::server_password(ui, form, skin, actions);
     terminal_note(ui, &skin.say(SIGN_IN_HINT), skin);
 }
 

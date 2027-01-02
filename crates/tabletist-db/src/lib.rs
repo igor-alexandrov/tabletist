@@ -75,7 +75,9 @@ pub use dialect::{
 pub use duck::{
     FILE_COPY, FILE_POSITION, FileFacts, FilesRead, Unedited, set_extension_directory, snapshot,
 };
-pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved};
+pub use error::{
+    Error, Named, OnePasswordFailure, PasswordCommandFailure, Result, SshStage, Unsaved,
+};
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
 pub use query::{Counted, Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{

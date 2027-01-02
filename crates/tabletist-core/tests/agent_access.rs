@@ -236,6 +236,56 @@ fn no_level_is_compared_outside_the_ordering_rules() {
     assert!(found.is_empty(), "levels compared:\n{}", found.join("\n"));
 }
 
+/// What starts `op`: the backend the window sends its commands to, and
+/// what that calls with the reader it was given. Nothing that serves a
+/// program (the gateway, the service, the command line,
+/// the standalone service) names it.
+#[test]
+fn only_the_windows_backend_starts_1passwords_program() {
+    const READERS: [&str; 6] = [
+        "crates/tabletist-core/src/backend.rs",
+        "crates/tabletist-core/src/backend/attach.rs",
+        "crates/tabletist-core/src/backend/export.rs",
+        "crates/tabletist-core/src/onepassword_cli.rs",
+        "crates/tabletist-core/src/onepassword_picker.rs",
+        "crates/tabletist-core/src/password_from.rs",
+    ];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for folder in ["core", "access", "runtime", "cli", "db"] {
+        sources(
+            &root.join(format!("crates/tabletist-{folder}/src")),
+            &mut files,
+        );
+    }
+    sources(&root.join("src"), &mut files);
+    let mut named = std::collections::BTreeSet::new();
+    let mut made = Vec::new();
+    for file in files {
+        let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
+        let relative = relative.replace('\\', "/");
+        if relative.ends_with("tests.rs") || relative.contains("/tests/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (_, line) in production(&text) {
+            let code = line.split("//").next().unwrap_or_default();
+            let after = code.split_once("onepassword_cli::");
+            if after.is_some_and(|(_, names)| names.contains("Cli")) {
+                named.insert(relative.clone());
+            }
+            if code.contains("Cli::installed()") {
+                made.push(relative.clone());
+            }
+        }
+    }
+    for file in &named {
+        assert!(READERS.contains(&file.as_str()), "{file}");
+    }
+    assert!(named.contains(READERS[0]), "{named:?}");
+    assert_eq!(made, [READERS[0]]);
+}
+
 /// A file with an external tests module first, an inline one, a test
 /// function, and production code after each, as Windows checks it out
 /// (CRLF) and as Unix does (LF).

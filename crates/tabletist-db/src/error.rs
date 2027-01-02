@@ -113,6 +113,11 @@ pub enum Error {
     /// anything was sent to the server: why, never what it printed.
     #[error("{0}")]
     PasswordCommand(PasswordCommandFailure),
+    /// 1Password gave no password, before anything was sent to the server:
+    /// why, never what its command line printed. Not a refused login, so
+    /// nobody is asked to type a password instead.
+    #[error("{0}")]
+    OnePassword(OnePasswordFailure),
     #[error("not supported: {0}")]
     Unsupported(&'static str),
     #[error("{0}")]
@@ -211,6 +216,63 @@ impl fmt::Display for PasswordCommandFailure {
 impl From<PasswordCommandFailure> for Error {
     fn from(failure: PasswordCommandFailure) -> Self {
         Self::PasswordCommand(failure)
+    }
+}
+
+/// Why 1Password gave nothing: a kind and its values, so the interface says
+/// it in the person's language. None of them holds what `op` printed, on
+/// either stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnePasswordFailure {
+    /// `op` is in none of the places it is installed to.
+    NotInstalled,
+    /// `op` could not be started: the system's words.
+    Start(String),
+    /// `op` ended with a failure. A dismissed prompt, a locked app, an
+    /// account that is not signed in and an item that is gone are not told
+    /// apart.
+    Refused,
+    /// It ran longer than its time, `seconds`, and was stopped.
+    TimedOut { seconds: u64 },
+    /// It printed nothing: the field is empty.
+    Nothing,
+    /// What it printed cannot be a password: not UTF-8, or with a NUL.
+    NotText,
+    /// It printed more than `kb` kilobytes, and was stopped.
+    TooMuch { kb: usize },
+    /// Its JSON is not what was asked for, or reading what it printed failed.
+    Unreadable,
+    /// The connection says 1Password and not where in it.
+    NoPlace,
+    /// The connection was opened by the app's start, not by the person:
+    /// 1Password was not asked.
+    AtLaunch,
+}
+
+impl fmt::Display for OnePasswordFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInstalled => f.write_str("the 1Password command line (op) was not found"),
+            Self::Start(error) => {
+                write!(f, "the 1Password command line could not start: {error}")
+            }
+            Self::Refused => f.write_str("1Password did not give the password"),
+            Self::TimedOut { seconds } => {
+                write!(f, "1Password did not answer within {seconds} seconds")
+            }
+            Self::Nothing => f.write_str("the field in 1Password is empty"),
+            Self::NotText => f.write_str("the field in 1Password is not text"),
+            Self::TooMuch { kb } => write!(f, "1Password gave more than {kb} KB"),
+            Self::Unreadable => f.write_str("1Password's answer could not be read"),
+            Self::NoPlace => f.write_str("the password's place in 1Password is missing"),
+            Self::AtLaunch => f.write_str("1Password is not asked as Tabletist starts"),
+        }
+    }
+}
+
+impl From<OnePasswordFailure> for Error {
+    fn from(failure: OnePasswordFailure) -> Self {
+        Self::OnePassword(failure)
     }
 }
 

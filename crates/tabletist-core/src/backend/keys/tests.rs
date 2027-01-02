@@ -61,6 +61,7 @@ fn served(server: &TestServer, id: &str, database: u32, allowed: KeysAllowed) ->
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Agents::default(),
     };
@@ -438,6 +439,7 @@ fn another_trusted_host_key_is_another_epoch_only_through_ssh() {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: spec.clone(),
             agents: Agents::default(),
         })

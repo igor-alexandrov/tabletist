@@ -260,6 +260,7 @@ fn saved_exports() -> SavedConnection {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: ConnectSpec::files(Source::Folder(FOLDER.into())),
         agents: Default::default(),
     }

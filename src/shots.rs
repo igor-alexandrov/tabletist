@@ -38,6 +38,7 @@ fn saved() -> SavedConnection {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     }
@@ -77,6 +78,7 @@ fn edit_production(harness: &mut Harness) {
         password: PasswordMode::Keyring,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec,
         agents: Default::default(),
     });
@@ -2411,6 +2413,7 @@ pub(crate) mod mock {
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec,
                 agents: Default::default(),
             });

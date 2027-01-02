@@ -730,6 +730,7 @@ mod tests {
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec: tabletist_db::ConnectSpec::sqlite(path),
                 agents: AgentSettings {
                     access,

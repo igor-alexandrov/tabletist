@@ -415,6 +415,8 @@ impl Live {
             // exported, revealed, notified or closed here. The promo's
             // scenes are of a SQL database: no Redis.
             Command::StopCheck { .. }
+            | Command::TestAccess { .. }
+            | Command::Browse { .. }
             | Command::DescribeResultTable { .. }
             | Command::Ask { .. }
             | Command::Preview { .. }
@@ -597,7 +599,7 @@ mod tests {
             request: RequestId(id),
             spec: ConnectSpec::files(Source::Folder(folder.into())),
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: crate::password_from::PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),

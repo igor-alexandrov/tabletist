@@ -275,8 +275,9 @@ or [opening a DuckDB database alongside Parquet](/duckdb-gui/).
   says whether its files are "Read-only" or "Editable", and what it
   joins:look[: "Joins Bookshop · dev", with "+1", "+2" for the others (`joins bookshop_development` in the Omarchy look)]{all}:look[: "Joins Bookshop · dev", with "+1", "+2" for the others]{mac win linux}:look[: `joins bookshop_development`, with "+1", "+2" for the others]{omarchy}.
   An attached
-  connection is always read-only, even when the files are editable. Its password comes from the keyring, or
-  from its [password command](#a-password-from-a-command), as
+  connection is always read-only, even when the files are editable. Its password comes from the keyring,
+  from its [password command](#a-password-from-a-command) or from
+  [1Password](#a-password-from-1password), as
   the Files connection opens, and its SSH tunnel, if it has one, is
   opened then too; a connection whose password is asked for on every
   connect, or a MySQL one that names no database, cannot be attached. If
@@ -423,6 +424,9 @@ for the others. Sentinel, Cluster and Unix sockets are not supported.
 - **Username:** empty signs in as the default user, with the password
   alone. Leave both empty for a server without a password. Tabletist
   signs in with `HELLO 3` where the server has it, else with `AUTH`.
+- **Password from** lets you choose the system keyring, **Ask each time**
+  or [1Password](#a-password-from-1password). Programs cannot read keys
+  through a connection linked to 1Password, even with an earlier approval.
 - **Use TLS (rediss://):** the server's certificate is checked against
   the CA certificate, else the system's, and its name unless
   **Verify the server's hostname** is off. A client certificate and its
@@ -432,9 +436,9 @@ for the others. Sentinel, Cluster and Unix sockets are not supported.
   listed (`*`), and the most keys held (100,000).
 
 The **URL** tab of a Redis connection stays in step with the fields: it
-shows them as a URL, and what you type there fills them. The password
-shows as dots; it is kept in the Keychain or keyring, never in the URL or
-in `connections.toml`.
+shows them as a URL, and what you type there fills them. A typed or saved password
+appears as dots. With **1Password**, leave the password out of the URL.
+Tabletist never includes the reference in the URL.
 
 **Test** says what it reached: "Connected · Redis 7.4.1 · db 0 · 1,204
 keys · 2 ms", with "Redis-compatible" after another server's name. A
@@ -676,13 +680,14 @@ A ClickHouse password goes with the server, the port, the user, the TLS
 settings and the tunnel it was given for:
 
 - Change any of them in the dialog, and the saved password is not sent.
-  Type it again.
+  Type it again. For a linked password, use **Choose password…** to confirm the field again.
 - A saved [password command](#a-password-from-a-command) is not run either:
   Test and Save empty its field and ask for it again. Enter the same
   command to use it for the new server.
 - A URL that changes the server, the user, TLS or the CA certificate drops
   the password and the command already in the form. One with a password
-  uses its own, and `user:@host` means no password.
+  uses its own, and `user:@host` means no password. If **1Password** is
+  selected, remove the password from the URL before filling the form.
 
 ## TLS
 
@@ -722,7 +727,8 @@ through an SSH server. You can sign in to that server with:
 
 - **Password.**
 - **Key file.** An encrypted key asks for its passphrase.
-- **Agent.** Your running SSH agent, including 1Password's.
+- **Agent.** Your running SSH agent, including
+  [1Password's](#beside-1passwords-ssh-agent).
 
 ### ~/.ssh/config
 
@@ -795,14 +801,23 @@ new host until it is fixed.
 
 ## Passwords
 
-Passwords are never written to Tabletist's own files. Each password field
-has a keyring checkbox:
+Tabletist never writes passwords to its own files. For PostgreSQL, MySQL,
+MariaDB, Redis and ClickHouse, choose **Password from** in the connection
+dialog.
 
-- **Ticked:** the password is kept in the system keyring. That is the
-  Keychain on macOS, Credential Manager on Windows, and the Secret Service
-  (GNOME Keyring, KWallet) on Linux.
-- **Not ticked:** Tabletist asks for the password when you connect, and
+- **Keychain** (**Keyring** on Windows and Linux): the password is kept in
+  the system keyring. That is the Keychain on macOS, Credential Manager on
+  Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux.
+- **Ask each time:** Tabletist asks for the password when you connect, and
   remembers it only for that connection tab.
+- **Command** (except Redis) runs a program to get the password. See
+  [a password from a command](#a-password-from-a-command).
+- **1Password:** it is read from 1Password: see
+  [a password from 1Password](#a-password-from-1password).
+
+An SSH password and a key's passphrase have a keyring
+checkbox instead: ticked, they are kept there; not ticked, they are asked
+for.
 
 A password typed in the connection dialog goes to the keyring when you
 save the connection. One typed when Tabletist asks for it is saved only
@@ -831,9 +846,9 @@ Google Cloud SQL's IAM authentication (`gcloud sql generate-login-token`,
 an hour), AWS RDS's (`aws rds generate-db-auth-token`, 15 minutes), Azure
 Database for PostgreSQL with Microsoft Entra ID
 (`az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv`).
-For these, tick **Password from a command** under a PostgreSQL, MySQL or
-ClickHouse connection's password, and write the command in the **Password command**
-field that takes the password field's place:
+For these, choose **Command** under **Password from** on a PostgreSQL, MySQL or
+ClickHouse connection, and write the command in the **Password command** field
+that takes the password field's place:
 
 ```text
 /opt/homebrew/bin/gcloud sql generate-login-token
@@ -876,6 +891,278 @@ password: fix what it says, or the command, and **Reconnect** runs it
 again. An agent is told Tabletist could not open the connection, and to
 open it in Tabletist to see why; the reason, without that line, goes to
 Tabletist's log.
+
+### A password from 1Password
+
+PostgreSQL, MySQL, MariaDB, Redis and ClickHouse connections can read their passwords from
+[1Password](https://www.1password.dev/cli) each time it connects. Tabletist
+keeps where the password is, not the password.
+
+#### Set up 1Password
+
+You need the 1Password desktop app and its command line, `op` (version 2):
+
+1. Install both, as
+   [1Password's guide](https://www.1password.dev/cli/get-started) says for
+   your system.
+2. In the 1Password app, open **Settings › Developer** and turn on
+   **Integrate with 1Password CLI**. On Windows, turn on Windows Hello in
+   the app first. On Linux, first turn on **Unlock using system
+   authentication** in **Settings › Security**; it needs PolKit and an
+   authentication agent running in your desktop.
+   [1Password's page on the integration](https://www.1password.dev/cli/app-integration)
+   has the steps.
+
+Tabletist starts `op` only from the places its installers and packages put
+it, and does not look through your `PATH`:
+
+| System | Where `op` may be |
+| --- | --- |
+| macOS | `/opt/homebrew/bin`, `/usr/local/bin` |
+| Windows | `C:\Program Files\1Password CLI`, WinGet's folders for the computer (`C:\Program Files\WinGet\Links`) and for you (`%LOCALAPPDATA%\Microsoft\WinGet`) |
+| Linux | `/usr/bin`, `/usr/local/bin`, and on NixOS `/run/wrappers/bin` and `/run/current-system/sw/bin` |
+
+An `op` anywhere else, such as in your home folder on macOS or Linux, is
+not found.
+
+#### Choose the password
+
+1. Under **Password from**, choose **1Password**. The picker opens automatically
+   for a new link. To change an existing link, click **Choose password…**.
+2. Choose your account, vault and item. Type in the search box to narrow
+   the current list. **Back** returns to the previous list.
+3. Select the password field and click **Use this field**. Check the names
+   in the form, then click **Test access** to check the link.
+
+Tabletist shows the names you chose while the form is open. It saves only
+the account ID and field reference when you save the connection. When you
+edit the connection later, **1Password field linked** means a reference is
+present. Opening the form does not contact 1Password.
+
+**Cancel** stops the current request and leaves your connection details in
+place. **Choose password…** opens the picker again.
+
+A hidden field whose ID cannot stand in a secret reference, or that the
+reference would not tell from another field of the item, is not listed.
+1Password ignores upper and lower case there.
+
+#### Enter a reference manually
+
+If you already have a reference, close the picker and check **Enter manually**
+to view or edit the two fields.
+
+- **1Password account:** the account's UUID, 26 letters and digits. It is
+  the `account_uuid` that `op account list --format=json` prints, not the
+  sign-in address.
+- **Secret reference:** where the password is, as `op://vault/item/field`
+  or `op://vault/item/section/field`. In the 1Password app, the menu beside
+  a field has **Copy Secret Reference**; leave out any quotation marks
+  around it. A name with other characters than letters, digits, spaces,
+  `-`, `_` and `.` needs its ID in place of the name. A reference with a
+  query (`?attribute=…`) or a variable in it is refused.
+  [1Password's page on references](https://www.1password.dev/cli/secret-reference-syntax)
+  has the syntax.
+
+For a Bookshop item in a vault of the same name, they are:
+
+```text
+BOOKSHOPBOOKSHOPBOOKSHOP22
+op://Bookshop/Orders database/password
+```
+
+[`connections.toml`](/connections-file/) can hold
+the same two.
+
+**Test access** asks 1Password for the password and says only whether it
+gave one. It does not reach the database: **Test** does that. While
+1Password waits for you, **Cancel** beside it gives up.
+
+#### When 1Password is asked
+
+Tabletist reads the password again for each new connection to the database:
+when you open the connection, on **Reconnect**, for **Test**, for an
+export, when a session closed for being idle is opened again, and when a
+[Files](#files) connection that attaches it opens. How often 1Password asks
+you to allow that is its own to decide: see
+[how its authorization works](https://www.1password.dev/cli/app-integration-security).
+While 1Password is asked to open an idle session again, **Cancel** gives up
+and keeps the tabs as they are.
+
+Tabletist never asks for the password as it starts. A window that **On
+launch** opens on such a connection says so, and waits for you to press
+**Reconnect**.
+
+If 1Password does not give the password, or the server refuses it, the
+connection fails and says why. Tabletist does not fall back to another
+password, or ask you to type one.
+
+#### Change the password
+
+When you rotate the password, change it on the server and in the same field
+of the item. Tabletist has nothing to update: the next connection reads the
+new one, and sessions already open go on with the login they have. Until
+both are changed, a new connection fails: press **Reconnect** once they
+are.
+
+**Choose password…** uses the IDs of the vault, the item and the field, which stay
+the same when you rename them. A reference you wrote with names stops
+working when one of them is renamed. Moving the item to another vault, or
+making a new item for the new password, needs **Choose password…** again.
+
+#### More than one account
+
+Each connection names its own account, so two connections can read from
+your work and your personal account. 1Password asks you to allow each
+account separately.
+
+An account that two people are signed in to on this computer cannot be
+chosen. A connection keeps the account's UUID and not whose sign-in it is,
+so 1Password could answer as either of them. Keep one of them signed in. If
+you type that account's UUID by hand, Tabletist cannot tell, and 1Password
+decides whose sign-in it uses.
+
+#### Agents, the command line and Files
+
+A connection with its password in 1Password is only for you, in Tabletist's
+window:
+
+- The [command line](/command-line/), [agents](/agents/), the MCP server
+  and the background service do not get it: to them it does not exist,
+  whatever its **Agents** setting says and whatever you approved before.
+  That goes for reading, published queries and proposed changes. Moving a
+  connection to 1Password ends the sessions they have on it and revokes
+  the changes waiting for you.
+- A [Files](#files) connection that attaches one is not theirs either: all
+  of it, its own files too. For agents, make another Files connection that
+  does not attach it.
+- The [standalone command line](/standalone-command-line/) reads neither
+  your connections nor 1Password. It takes its passwords from its own
+  files, as before.
+
+To let agents read the database, make another connection for them, with a
+database user that may only read what they need, and its password in the
+keyring or from a [password command](#a-password-from-a-command).
+
+#### Beside 1Password's SSH agent
+
+[1Password's SSH agent](https://www.1password.dev/ssh/agent) is a separate
+feature with a switch of its own, and a connection can use either or both.
+It signs in to the server of an [SSH tunnel](#ssh-tunnels) with a key that
+stays in 1Password, when the tunnel signs in with **Agent**. A password for
+the tunnel or a key file's passphrase is not read from 1Password.
+
+What this page says of who may ask for the password does not hold for SSH
+keys. A connection with its password elsewhere and such a tunnel opens as
+any other: at start, and for the agents you let use it. 1Password may then
+ask you to allow the key.
+
+#### What Tabletist reads from 1Password
+
+- **Lists** hold names and IDs: accounts with their sign-in addresses and
+  emails, vaults, items and fields. They are on screen while you choose.
+  Only the name of the item you start a connection from is kept, as the
+  connection's name.
+- **An item's fields** come from `op item get` as JSON. That answer has the
+  whole item in it, so it can hold the password and other secrets in plain
+  text. It is in Tabletist's memory while it is read. Tabletist keeps the
+  fields' names and IDs and, to start a connection, the type, server, port,
+  database and username. It discards every other value before anything
+  reaches the window, and never writes the answer to a file or a log.
+- **The password** is read with `op read` when a connection opens or you
+  press **Test access**. It goes to the database server, or is discarded
+  after **Test access**. It is not saved, logged or shown.
+
+What is discarded is let go of, not overwritten: a program that can read
+Tabletist's memory could still find it for a while.
+
+Tabletist saves the account's UUID and the secret reference in
+[`connections.toml`](/connections-file/). They are not the password, but
+the reference can hold the names of a vault and an item.
+
+`op` is started without a shell, with nothing on its input, and its error
+output is not read. It gets none of the `OP_…` variables Tabletist was
+started with, so a service account, a Connect server or a session in them
+is not used. It has 30 seconds, your answer included, and is stopped when
+you cancel or close the window. The account's UUID and the reference are on
+its command line, where other programs you run can see them while it runs.
+
+:::caution
+The password goes to the server the connection names. A program that can
+edit `connections.toml` can change the server and leave the reference, as
+it can with a password in the keyring. Check the server before you allow a
+request you did not expect, and use **verify-full** under [TLS](#tls), so
+that only a server with the right certificate gets the password.
+:::
+
+#### If it does not work
+
+| What it says | What to do |
+| --- | --- |
+| The 1Password command line, op, was not found | Install `op`, or move it to one of [the places Tabletist looks in](#set-up-1password). A terminal can find one elsewhere through its `PATH`; Tabletist does not |
+| The 1Password command line could not start | Read the reason beside it: `op` may be damaged, or not yours to run. Install it again |
+| No accounts | Sign in to the 1Password app, and turn on **Integrate with 1Password CLI**. The account has to be in the app, not only added to `op` by hand |
+| 1Password did not give the password, or did not show the list | Unlock 1Password and allow the request. Check that the integration is on, and that the vault, the item and the field are still there and named as the reference has them |
+| 1Password did not answer within 30 seconds | Look for its prompt behind other windows, answer it, and try again. On Linux, check that a PolKit authentication agent is running |
+| The field in 1Password is empty, or cannot be a password | Choose another field. A password is text of at most 64 KB |
+| 1Password's answer could not be read | Update `op`, then try again |
+| Tabletist does not ask 1Password as it starts | Press **Reconnect** |
+| The server refuses the password | The item and the server do not have the same one: see [Change the password](#change-the-password) |
+
+Tabletist gives one message for a locked app, a refused request and a
+missing item, since it does not read `op`'s own error. To see that, run the
+same thing in a terminal, which asks for your permission again and does not
+print the password (in PowerShell, end it with `| Out-Null` instead):
+
+```sh
+op read --account BOOKSHOPBOOKSHOPBOOKSHOP22 "op://Bookshop/Orders database/password" > /dev/null
+```
+
+1Password has
+[its own list of problems](https://www.1password.dev/cli/app-integration#troubleshooting)
+with the integration, such as macOS keeping a program from the 1Password
+app's data.
+
+### Start from a 1Password item
+
+**From 1Password…** at the top of a new connection:look[ (`p` in the Omarchy look)]{omarchy all}
+fills in the form from a Database item, once
+[1Password is set up](#set-up-1password). Choose
+an account, a vault and an item, check where it leads, and **Fill in the
+form**. Change what you like: nothing is saved, tested or connected until
+you do it. A form you have already entered something in is kept as it is:
+save or cancel it first, then start a new connection. Its **Type** alone
+does not count.
+
+The form gets the item's details: its type, server, port, database and
+username, and the place of its password. It does not get the password.
+Tabletist ignores connection options, notes and fields you added, so TLS,
+SSH, agents' access and everything else start as in any new connection.
+What the item leaves out stays empty, but for the port, which is then the
+type's usual one. See
+[what Tabletist reads from 1Password](#what-tabletist-reads-from-1password).
+
+The connection does not follow the item afterwards: when the item gets
+another server or username, change the connection too. Only the password is
+read again. Two connections from one item, or from items of one name, are
+separate connections.
+
+An item is refused, with the reason, when:
+
+- its type is missing or is not PostgreSQL, MySQL, MariaDB, Redis or ClickHouse,
+- its server is not a plain host name or IP address, such as
+  `http://localhost` or a URL with a password in it,
+- its port is not a number from 1 to 65535,
+- its database is a connection string, or its database or username has
+  characters that do not show,
+- it has more than one field for the same setting.
+
+For Redis, enter a non-negative database number or leave it blank for
+database 0. For ClickHouse, port 8443 selects **verify-full**. Check the
+TLS settings before testing, particularly if you use a custom port.
+
+Only items of 1Password's **Database** category are listed. For a password
+kept in another one, such as a Login, fill in the connection and use
+**Choose password…**.
 
 ## Agents
 

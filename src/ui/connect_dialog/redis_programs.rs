@@ -44,6 +44,17 @@ fn sentence(ui: &mut Ui, text: &str, ink: egui::Color32, skin: &Skin) {
 
 fn rows(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     let palette = skin.palette;
+    if form.uses_onepassword() {
+        sentence(
+            ui,
+            &skin.say(msgid(
+                "Programs cannot read keys from a connection that uses 1Password.",
+            )),
+            palette.dim,
+            skin,
+        );
+        return;
+    }
     let database = form.redis_database;
     let separator = form.redis_separator.clone();
     let edit = &mut form.programs_keys;

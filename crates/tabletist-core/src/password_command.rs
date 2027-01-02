@@ -180,7 +180,7 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
 /// A task that reads one of the command's streams, stopped when it is
 /// dropped: the run's end, however it ends. A run dropped half way (a Test
 /// stopped) leaves no reader on a pipe a background process holds open.
-struct Reader<T>(tokio::task::JoinHandle<T>);
+pub(crate) struct Reader<T>(pub(crate) tokio::task::JoinHandle<T>);
 
 impl<T> Drop for Reader<T> {
     fn drop(&mut self) {
@@ -189,11 +189,11 @@ impl<T> Drop for Reader<T> {
 }
 
 /// How long what the command wrote may take to arrive once it ended.
-const GRACE: Duration = Duration::from_millis(500);
+pub(crate) const GRACE: Duration = Duration::from_millis(500);
 
 /// What a stream gave so far, shared with the task that reads it.
 #[derive(Clone, Default)]
-struct Kept(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+pub(crate) struct Kept(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl Kept {
     fn with<T>(&self, change: impl FnOnce(&mut Vec<u8>) -> T) -> T {
@@ -206,7 +206,7 @@ impl Kept {
     }
 
     /// What it holds, taken out.
-    fn taken(&self) -> Vec<u8> {
+    pub(crate) fn taken(&self) -> Vec<u8> {
         self.with(std::mem::take)
     }
 }
@@ -230,7 +230,11 @@ fn password_of(printed: Vec<u8>) -> Result<String, Failure> {
 
 /// Reads `stream` into `kept` to its end: `false`, and no more is read,
 /// once it is longer than `most` bytes.
-async fn head(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize, kept: Kept) -> bool {
+pub(crate) async fn head(
+    mut stream: impl tokio::io::AsyncRead + Unpin,
+    most: usize,
+    kept: Kept,
+) -> bool {
     use tokio::io::AsyncReadExt as _;
     let mut chunk = [0u8; 8192];
     loop {

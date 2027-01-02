@@ -298,6 +298,7 @@ fn a_person_replays_what_an_agent_handed_over() {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: tabletist_db::ConnectSpec::sqlite(&database),
         agents: Agents {
             access: AgentAccess::Read,

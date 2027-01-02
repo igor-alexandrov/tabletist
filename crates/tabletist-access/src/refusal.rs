@@ -288,6 +288,7 @@ impl Refused {
             | Error::ConnectionLost(_)
             | Error::InvalidSpec(_)
             | Error::PasswordCommand(_)
+            | Error::OnePassword(_)
             | Error::Unsupported(_)
             | Error::Io(_)
             | Error::Refused { .. }

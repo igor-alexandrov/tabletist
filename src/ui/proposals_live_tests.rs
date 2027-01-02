@@ -376,6 +376,7 @@ fn the_server_is_kept_only_once_the_approvals_are_read() {
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
         password_command: Vec::new(),
+        onepassword: None,
         spec: tabletist_db::ConnectSpec::sqlite(&database),
         agents: Agents {
             access: AgentAccess::Read,
@@ -481,6 +482,7 @@ impl Live {
             password: saved_password,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Agents {
                 access: AgentAccess::Read,

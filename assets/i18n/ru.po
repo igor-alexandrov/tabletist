@@ -107,8 +107,8 @@ msgid ""
 msgstr ""
 "Сервер остановил запрос через {time} (statement_timeout на {connection})."
 
-#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs src/ui/queries.rs
-#: src/ui/settings/updates.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs
+#: src/ui/onepassword_picker.rs src/ui/queries.rs src/ui/settings/updates.rs
 msgid "Try again"
 msgstr "Повторить"
 
@@ -207,6 +207,43 @@ msgid "✗ that's over 20 mb · :export to a file"
 msgstr "✗ это больше 20 мб · :export: в файл"
 
 #: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "1Password did not answer within {n} second. Unlock it, then try again."
+msgid_plural ""
+"1Password did not answer within {n} seconds. Unlock it, then try again."
+msgstr[0] ""
+"1Password не ответил за {n} секунду. Разблокируйте его и попробуйте снова."
+msgstr[1] ""
+"1Password не ответил за {n} секунды. Разблокируйте его и попробуйте снова."
+msgstr[2] ""
+"1Password не ответил за {n} секунд. Разблокируйте его и попробуйте снова."
+
+#: crates/tabletist-core/src/format.rs src/ui/password_source_tests.rs
+msgid ""
+"1Password did not give the password. Unlock 1Password and allow the request, "
+"turn on the integration with 1Password CLI in its Developer settings, and "
+"check that the item is still there."
+msgstr ""
+"1Password не выдал пароль. Разблокируйте 1Password и разрешите запрос, "
+"включите интеграцию с 1Password CLI в его настройках для разработчиков и "
+"проверьте, что запись всё ещё на месте."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"1Password did not show the list. Unlock 1Password and allow the request, and "
+"turn on the integration with 1Password CLI in its Developer settings."
+msgstr ""
+"1Password не показал список. Разблокируйте 1Password и разрешите запрос, а "
+"также включите интеграцию с 1Password CLI в настройках разработчика."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"1Password's answer could not be read. Update 1Password CLI, then try again."
+msgstr ""
+"Не удалось прочитать ответ 1Password. Обновите 1Password CLI и попробуйте "
+"снова."
+
+#: crates/tabletist-core/src/format.rs
 msgid ""
 "Could not reach the server. Check the host and port, and that the server is "
 "running."
@@ -264,6 +301,27 @@ msgstr ""
 "настройках подключения."
 
 #: crates/tabletist-core/src/format.rs
+msgid ""
+"Tabletist does not ask 1Password as it starts. Connect again to read the "
+"password."
+msgstr ""
+"Tabletist не обращается к 1Password при запуске. Подключитесь снова, чтобы "
+"прочитать пароль."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "The 1Password command line could not start: {error}."
+msgstr "Не удалось запустить командную строку 1Password: {error}."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"The 1Password command line, op, was not found. Install it from 1Password, "
+"then try again."
+msgstr ""
+"Командная строка 1Password, op, не найдена. Установите её с сайта 1Password "
+"и попробуйте снова."
+
+#: crates/tabletist-core/src/format.rs
 msgid "The SSH login failed."
 msgstr "Не удалось войти по SSH."
 
@@ -280,8 +338,20 @@ msgid "The command is empty."
 msgstr "Команда пуста."
 
 #: crates/tabletist-core/src/format.rs
+msgid "The connection does not say where in 1Password its password is."
+msgstr "В подключении не указано, где в 1Password находится пароль."
+
+#: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."
 msgstr "Соединение потеряно."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The field in 1Password cannot be a password. Choose another one."
+msgstr "Поле в 1Password не может быть паролем. Выберите другое."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The field in 1Password is empty. Fill it in, or choose another one."
+msgstr "Поле в 1Password пустое. Заполните его или выберите другое."
 
 #: crates/tabletist-core/src/format.rs
 msgid ""
@@ -297,6 +367,14 @@ msgstr "Сервер не ответил вовремя."
 #: crates/tabletist-core/src/format.rs
 msgid "The server refused the login. Check the user and password."
 msgstr "Сервер отклонил вход. Проверьте пользователя и пароль."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"This is too much to read from 1Password. Close this, then fill in the "
+"connection by hand."
+msgstr ""
+"Для чтения из 1Password это слишком много. Закройте этот список и заполните "
+"подключение вручную."
 
 #: crates/tabletist-core/src/format.rs
 msgid "required"
@@ -1083,6 +1161,10 @@ msgid "Ask AI"
 msgstr "Спросить ИИ"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Back to 1Password's list before"
+msgstr "Назад к предыдущему списку 1Password"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Back to grid from inspector"
 msgstr "Из инспектора обратно в таблицу"
 
@@ -1095,11 +1177,12 @@ msgid "Bottom of the DDL"
 msgstr "В конец DDL"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/calendar.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
-#: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/import_dialog.rs src/ui/keys_confirm.rs
-#: src/ui/notes.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
+#: src/ui/connect_dialog/mod.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/data_view.rs
+#: src/ui/every_row_prompt.rs src/ui/explain_ask.rs src/ui/export.rs
+#: src/ui/export_toast.rs src/ui/history.rs src/ui/host_key_prompt.rs
+#: src/ui/import_dialog.rs src/ui/keys_confirm.rs src/ui/notes.rs
+#: src/ui/onepassword_picker.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
 #: src/ui/picker.rs src/ui/propose_confirm.rs src/ui/queries.rs src/ui/redis.rs
 #: src/ui/replay.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
@@ -1184,6 +1267,10 @@ msgid "Choose the choice under the cursor"
 msgstr "Выбрать вариант под курсором"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Choose the highlighted row of 1Password's list"
+msgstr "Выбрать выделенную строку списка 1Password"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Choose the label column"
 msgstr "Выбрать столбец подписи"
 
@@ -1206,6 +1293,10 @@ msgstr "Очистить поиск на начальном экране"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Clear this connection's history"
 msgstr "Очистить историю этого подключения"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close 1Password's lists"
+msgstr "Закрыть списки 1Password"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close Copy as"
@@ -1922,7 +2013,8 @@ msgid "New SQL editor tab"
 msgstr "Новая вкладка редактора SQL"
 
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
+#: src/ui/connect_dialog/mod.rs src/ui/onepassword_picker_tests.rs
+#: src/ui/picker.rs
 msgid "New connection"
 msgstr "Новое подключение"
 
@@ -1989,6 +2081,10 @@ msgstr "Следующее толкование"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Next row in inspector"
 msgstr "Следующая строка в инспекторе"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Next row of 1Password's list"
+msgstr "Следующая строка списка 1Password"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Next row of a foreign key's list"
@@ -2209,6 +2305,10 @@ msgstr "Предыдущее толкование"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous row in inspector"
 msgstr "Предыдущая строка в инспекторе"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous row of 1Password's list"
+msgstr "Предыдущая строка списка 1Password"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous row of a foreign key's list"
@@ -2562,6 +2662,10 @@ msgstr "Пропустить предложенную версию (в наст�
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Smaller"
 msgstr "Мельче"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Start a connection from 1Password"
+msgstr "Создать подключение из 1Password"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Start screen"
@@ -2933,8 +3037,23 @@ msgid "General"
 msgstr "Основные"
 
 #: crates/tabletist-core/src/model.rs
+msgid ""
+"Give the 1Password account's UUID: 26 letters and digits, not its address."
+msgstr "Укажите UUID учётной записи 1Password: 26 букв и цифр, а не её адрес."
+
+#: crates/tabletist-core/src/model.rs
 msgid "Give the command that prints the password."
 msgstr "Укажите команду, которая выводит пароль."
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"Give the password's secret reference, such as op://vault/item/field. Use an "
+"ID in place of a name with other characters than letters, digits, spaces, -, "
+"_ and ."
+msgstr ""
+"Укажите ссылку на пароль, например op://vault/item/field. Если в имени есть "
+"другие символы, кроме латинских букв, цифр, пробелов, -, _ и ., используйте "
+"вместо него ID."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Grid"
@@ -2959,8 +3078,8 @@ msgstr "Язык"
 msgid "Name the table with its schema, as in public.{name}."
 msgstr "Укажите таблицу вместе со схемой, например public.{name}."
 
-#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr "Пароль"
 
@@ -3001,6 +3120,11 @@ msgid "Text"
 msgstr "Текст"
 
 #: crates/tabletist-core/src/model.rs
+msgid "The server or login changed. Choose the password in 1Password again."
+msgstr ""
+"Сервер или имя пользователя изменились. Выберите пароль в 1Password заново."
+
+#: crates/tabletist-core/src/model.rs
 msgid ""
 "The server or the way to it changed. Enter the password command again to use "
 "it there."
@@ -3017,6 +3141,18 @@ msgstr "Имя таблицы не подходит: {why}."
 #: src/ui/settings/terminal.rs
 msgid "Theme"
 msgstr "Тема"
+
+#: crates/tabletist-core/src/model.rs
+msgid "This connection does not use a database password."
+msgstr "Для этого подключения пароль базы данных не используется."
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"This connection gets its password from 1Password. Leave the password out, or "
+"choose another source for it."
+msgstr ""
+"Это подключение берёт пароль из 1Password. Уберите пароль или выберите для "
+"него другой источник."
 
 #: crates/tabletist-core/src/model.rs
 msgid ""
@@ -3041,6 +3177,14 @@ msgstr "«Ожидают одновременно»: число от 1 до 10."
 #, rust-format
 msgid "{table} is listed already."
 msgstr "{table} уже в списке."
+
+#: crates/tabletist-core/src/model/edited.rs
+msgid ""
+"This form has details you entered, which were kept. Save or cancel it, then "
+"start a new connection from 1Password."
+msgstr ""
+"В этой форме есть введённые вами данные, и они сохранены в ней. Сохраните "
+"или отмените её, затем создайте новое подключение из 1Password."
 
 #: crates/tabletist-core/src/model/keys.rs
 #, rust-format
@@ -3083,6 +3227,42 @@ msgstr "Тайм-аут: число секунд от 1 до 60."
 #: crates/tabletist-core/src/model/keys.rs
 msgid "Type the characters the keys begin with."
 msgstr "Введите символы, с которых начинаются ключи."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "A Redis database must be a non-negative whole number."
+msgstr "Номер базы Redis должен быть целым числом не меньше нуля."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "Choose a PostgreSQL, MySQL, MariaDB, Redis or ClickHouse item."
+msgstr "Выберите запись PostgreSQL, MySQL, MariaDB, Redis или ClickHouse."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid ""
+"This item has more than one field for the same setting, so it is not clear "
+"which one is meant."
+msgstr ""
+"В этом элементе несколько полей для одной настройки, и непонятно, какое из "
+"них нужно."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid ""
+"This item's database or username is a connection string or has characters "
+"that do not show."
+msgstr ""
+"В этом элементе вместо базы данных или имени пользователя указана строка "
+"подключения, или в них есть невидимые символы."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "This item's port is not a number from 1 to 65535."
+msgstr "Порт в этом элементе не является числом от 1 до 65535."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid ""
+"This item's server is not a plain host name or IP address. Write it in "
+"1Password without http://, a path, a port or a password."
+msgstr ""
+"Сервер в этом элементе не является простым именем хоста или IP-адресом. "
+"Укажите его в 1Password без http://, пути, порта и пароля."
 
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
@@ -4425,6 +4605,10 @@ msgid "SSH secret asked each time"
 msgstr "секрет SSH запрашивается каждый раз"
 
 #: src/ui/access_review.rs
+msgid "SSH secret from 1Password"
+msgstr "секрет SSH из 1Password"
+
+#: src/ui/access_review.rs
 msgid "SSH secret from a command"
 msgstr "секрет SSH из команды"
 
@@ -4511,6 +4695,10 @@ msgstr "нет сохранённого подключения"
 #: src/ui/access_review.rs
 msgid "password asked each time"
 msgstr "пароль запрашивается каждый раз"
+
+#: src/ui/access_review.rs
+msgid "password from 1Password"
+msgstr "пароль из 1Password"
 
 #: src/ui/access_review.rs
 msgid "password from a command"
@@ -5595,7 +5783,8 @@ msgstr "допущение: {phrase} → {reading}"
 msgid "assumed: {reading}"
 msgstr "допущение: {reading}"
 
-#: src/ui/ask.rs src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
+#: src/ui/ask.rs src/ui/export.rs src/ui/onepassword_picker.rs src/ui/start.rs
+#: src/ui/workspace.rs
 msgid "back"
 msgstr "назад"
 
@@ -5606,7 +5795,8 @@ msgstr "назад к ask>"
 #. Translators: a key hint, j/k move between the readings the
 #. AI assistant offers.
 #: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
-#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+#: src/ui/group_list.rs src/ui/onepassword_picker.rs src/ui/structure.rs
+#: src/ui/workspace.rs
 msgid "choose"
 msgstr "выбрать"
 
@@ -5689,9 +5879,9 @@ msgstr "маскированные: {columns} · только имя и тип"
 #. Translators: a key hint, what j/k do in the
 #. Explain menu: move between its modes.
 #: src/ui/ask.rs src/ui/explain_button.rs src/ui/group_list.rs
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/plan_view.rs
-#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
-#: src/ui/start.rs src/ui/workspace.rs
+#: src/ui/onepassword_picker.rs src/ui/pane_hints.rs src/ui/picker.rs
+#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
+#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
 msgid "move"
 msgstr "перемещение"
 
@@ -6220,9 +6410,10 @@ msgstr "применить"
 #. Translators: a key hint: closes the question
 #. and runs nothing.
 #: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/explain_ask.rs src/ui/export.rs src/ui/settings/keyboard_terminal.rs
-#: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
-#: src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/explain_ask.rs src/ui/export.rs src/ui/onepassword_picker.rs
+#: src/ui/settings/keyboard_terminal.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
+#: src/ui/write_prompts.rs
 msgid "cancel"
 msgstr "отменить"
 
@@ -6419,7 +6610,7 @@ msgstr ""
 
 #: src/ui/clickhouse.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/import_dialog.rs
-#: src/ui/workspace.rs
+#: src/ui/password_source_tests.rs src/ui/workspace.rs
 msgid "User"
 msgstr "Пользователь"
 
@@ -6807,12 +6998,36 @@ msgid "optional"
 msgstr "необязательно"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "1Password field linked"
+msgstr "Поле 1Password привязано"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "1Password gave the password"
+msgstr "1Password выдал пароль"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Account UUID, 26 letters and digits"
+msgstr "UUID учётной записи, 26 букв и цифр"
+
+#: src/ui/connect_dialog/mod.rs
 msgid ""
 "Always on: Tabletist only reads what the server has, and changes nothing on "
 "it."
 msgstr ""
 "Всегда включено: Tabletist только читает то, что есть на сервере, и ничего "
 "на нём не меняет."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Ask each time"
+msgstr "Спрашивать"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Asking 1Password…"
+msgstr "Запрос к 1Password…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Cancel the 1Password check"
+msgstr "Отменить проверку 1Password"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
@@ -6825,6 +7040,15 @@ msgstr "Выбрать сертификат CA"
 #: src/ui/connect_dialog/mod.rs
 msgid "Choose a database file"
 msgstr "Выбрать файл базы данных"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Choose password…"
+msgstr "Выбрать пароль…"
+
+#: src/ui/connect_dialog/mod.rs src/ui/settings/keyboard_sheet.rs
+#: src/ui/workspace.rs
+msgid "Command"
+msgstr "Команда"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Downloading the Excel reader for DuckDB…"
@@ -6880,6 +7104,10 @@ msgstr ""
 "перезаписывает файл целиком."
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Enter manually"
+msgstr "Ввести вручную"
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Files connections have no URL. Choose a folder or files under Source."
 msgstr ""
 "У подключений к файлам нет URL. Выберите папку или файлы в разделе "
@@ -6898,6 +7126,10 @@ msgid "For a token that expires, such as gcloud sql generate-login-token."
 msgstr ""
 "Для токена с ограниченным сроком действия, например gcloud sql generate-"
 "login-token."
+
+#: src/ui/connect_dialog/mod.rs src/ui/connect_dialog/terminal.rs
+msgid "From 1Password…"
+msgstr "Из 1Password…"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Hosts from ~/.ssh/config"
@@ -6940,8 +7172,8 @@ msgid "Passphrase"
 msgstr "Парольная фраза"
 
 #: src/ui/connect_dialog/mod.rs
-msgid "Password from a command"
-msgstr "Пароль из команды"
+msgid "Password from"
+msgstr "Источник пароля"
 
 #: src/ui/connect_dialog/mod.rs
 #, rust-format
@@ -6984,10 +7216,22 @@ msgstr "Сохранено в связке ключей"
 msgid "System certificates"
 msgstr "Системные сертификаты"
 
+#: src/ui/connect_dialog/mod.rs
+msgid "Test access"
+msgstr "Проверить доступ"
+
 #: src/ui/connect_dialog/mod.rs src/ui/settings/agents.rs
 #: src/ui/settings/assistant.rs src/ui/settings/cli_test.rs
 msgid "Testing…"
 msgstr "Проверка…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"The account_uuid is in op account list --format=json. The password is read "
+"at each connect and never saved."
+msgstr ""
+"account_uuid выводит команда op account list --format=json. Пароль читается "
+"при каждом подключении и не сохраняется."
 
 #: src/ui/connect_dialog/mod.rs
 msgid ""
@@ -7494,6 +7738,11 @@ msgid "Programs"
 msgstr "Программы"
 
 #: src/ui/connect_dialog/redis_programs.rs
+msgid "Programs cannot read keys from a connection that uses 1Password."
+msgstr ""
+"Программы не могут читать ключи через подключение с паролем из 1Password."
+
+#: src/ui/connect_dialog/redis_programs.rs
 msgid ""
 "Saving asks you to confirm what is new, and turning this off takes it back "
 "at once."
@@ -7509,6 +7758,10 @@ msgstr "Файл задаёт {bytes} байт: так и сохранится, 
 #: src/ui/connect_dialog/redis_programs.rs
 msgid "What programs read"
 msgstr "Что читают программы"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "1Password account"
+msgstr "Учётная запись 1Password"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Authentication"
@@ -7623,6 +7876,10 @@ msgid "Saved for the next connect. Off, it is asked for every time."
 msgstr ""
 "Сохраняется для следующего подключения. Если выключено, запрашивается каждый "
 "раз."
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Secret reference"
+msgstr "Ссылка на секрет"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/workspace.rs
@@ -8851,7 +9108,8 @@ msgstr "Все строки, подходящие под фильтр"
 msgid "As strings"
 msgstr "Как строки"
 
-#: src/ui/export.rs src/ui/import_dialog.rs
+#: src/ui/export.rs src/ui/import_dialog.rs src/ui/onepassword_picker.rs
+#: src/ui/onepassword_picker_tests.rs
 msgid "Back"
 msgstr "Назад"
 
@@ -10770,6 +11028,131 @@ msgstr "Вкладка {name}"
 #, rust-format
 msgid "{name} tab, unsaved"
 msgstr "Вкладка {name}, не сохранена"
+
+#: src/ui/onepassword_picker.rs
+msgid ""
+"A hidden field is not listed, as its ID does not name it alone. Only the "
+"field's place goes into the connection."
+msgstr ""
+"Одно из скрытых полей не показано: его ID не указывает только на него. В "
+"подключение попадёт только расположение поля."
+
+#: src/ui/onepassword_picker.rs
+msgid "Asking 1Password. It may ask you to allow it."
+msgstr "Запрос к 1Password. Возможно, он попросит разрешения."
+
+#: src/ui/onepassword_picker.rs
+msgid "Choose a 1Password account"
+msgstr "Выберите аккаунт 1Password"
+
+#: src/ui/onepassword_picker.rs
+msgid "Choose a Database item"
+msgstr "Выберите элемент «База данных»"
+
+#: src/ui/onepassword_picker.rs
+msgid "Choose a vault"
+msgstr "Выберите хранилище"
+
+#: src/ui/onepassword_picker.rs
+msgid "Choose an item"
+msgstr "Выберите элемент"
+
+#: src/ui/onepassword_picker.rs
+msgid "Choose the password's field"
+msgstr "Выберите поле с паролем"
+
+#: src/ui/onepassword_picker.rs
+msgid "Fill in the form"
+msgstr "Заполнить форму"
+
+#: src/ui/onepassword_picker.rs
+msgid "Find a field"
+msgstr "Найти поле"
+
+#: src/ui/onepassword_picker.rs
+msgid "Find a vault"
+msgstr "Найти хранилище"
+
+#: src/ui/onepassword_picker.rs
+msgid "Find an account"
+msgstr "Найти аккаунт"
+
+#: src/ui/onepassword_picker.rs
+msgid "Find an item"
+msgstr "Найти элемент"
+
+#: src/ui/onepassword_picker.rs
+msgid ""
+"No accounts. Sign in to the 1Password app, and turn on the integration with "
+"1Password CLI in its Developer settings."
+msgstr ""
+"Аккаунтов нет. Войдите в приложение 1Password и включите интеграцию с "
+"1Password CLI в настройках разработчика."
+
+#: src/ui/onepassword_picker.rs
+msgid "Nothing found"
+msgstr "Ничего не найдено"
+
+#: src/ui/onepassword_picker.rs
+msgid "Nothing is saved or connected until you choose to."
+msgstr "Без вашей команды ничего не сохранится и не подключится."
+
+#: src/ui/onepassword_picker.rs
+msgid ""
+"Only the field's place goes into the connection. Its value is never shown."
+msgstr ""
+"В подключение попадёт только расположение поля. Его значение никогда не "
+"показывается."
+
+#: src/ui/onepassword_picker.rs
+msgid ""
+"Several people are signed in to one account. A connection keeps only the "
+"account, so 1Password could answer as any of them. Keep one signed in to use "
+"it."
+msgstr ""
+"В один аккаунт вошли несколько человек. Подключение хранит только аккаунт, "
+"поэтому 1Password может ответить от имени любого из них. Чтобы использовать "
+"этот аккаунт, оставьте один вход."
+
+#: src/ui/onepassword_picker.rs
+msgid "Start a connection from this item"
+msgstr "Создать подключение из этого элемента"
+
+#: src/ui/onepassword_picker.rs
+msgid "The item has no server or no username. Fill it in on the form."
+msgstr "В элементе нет сервера или имени пользователя. Укажите это в форме."
+
+#: src/ui/onepassword_picker.rs
+msgid "This account has no vaults."
+msgstr "В этом аккаунте нет хранилищ."
+
+#: src/ui/onepassword_picker.rs
+msgid "This item has no hidden field, such as a password."
+msgstr "В этом элементе нет скрытых полей, например пароля."
+
+#: src/ui/onepassword_picker.rs
+msgid "This item has no password. The connection starts without one."
+msgstr "В этом элементе нет пароля. Подключение будет создано без него."
+
+#: src/ui/onepassword_picker.rs
+msgid "This vault has no Database items."
+msgstr "В этом хранилище нет элементов «База данных»."
+
+#: src/ui/onepassword_picker.rs
+msgid "This vault has no items."
+msgstr "В этом хранилище нет элементов."
+
+#: src/ui/onepassword_picker.rs
+msgid "Use this field"
+msgstr "Использовать это поле"
+
+#: src/ui/onepassword_picker.rs
+msgid "fill in the form"
+msgstr "заполнить форму"
+
+#: src/ui/onepassword_picker.rs
+msgid "use this field"
+msgstr "использовать это поле"
 
 #: src/ui/pane_hints.rs
 msgid "Row panel"
@@ -14588,10 +14971,6 @@ msgstr ""
 "Нажмите на сочетание, чтобы записать новое. Одни и те же клавиши могут "
 "делать разное в разных областях."
 
-#: src/ui/settings/keyboard_sheet.rs src/ui/workspace.rs
-msgid "Command"
-msgstr "Команда"
-
 #: src/ui/settings/keyboard_sheet.rs
 msgid "No commands match"
 msgstr "Нет подходящих команд"
@@ -17811,6 +18190,10 @@ msgstr[0] "-{n} к удалению"
 msgstr[1] "-{n} к удалению"
 msgstr[2] "-{n} к удалению"
 
+#: src/ui/workspace.rs
+msgid "1Password may ask you to allow it."
+msgstr "1Password может попросить вас разрешить это."
+
 #. Translators: the terminal status line's mode
 #. while the question before Explain analyze of a
 #. write is open, in capitals as vim's modes are.
@@ -17946,6 +18329,10 @@ msgstr "Настройки подключения недействительны
 #: src/ui/workspace.rs
 msgid "The password command failed"
 msgstr "Команда для пароля завершилась с ошибкой"
+
+#: src/ui/workspace.rs
+msgid "The password was not read from 1Password"
+msgstr "Пароль не прочитан из 1Password"
 
 #: src/ui/workspace.rs
 msgid ""

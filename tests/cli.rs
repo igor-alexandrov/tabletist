@@ -459,6 +459,7 @@ mod mcp {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -540,6 +541,7 @@ mod mcp {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -1233,6 +1235,7 @@ mod command_line {
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec: ConnectSpec::sqlite(database),
                 agents: Agents {
                     access: AgentAccess::Read,
@@ -1370,6 +1373,7 @@ mod command_line {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(&database),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -2549,6 +2553,7 @@ mod command_line {
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec: ConnectSpec::sqlite(database),
                 agents: Agents {
                     access,
@@ -3268,6 +3273,7 @@ mod command_line {
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec: ConnectSpec::sqlite(database),
                 agents: Agents {
                     access: AgentAccess::Read,

@@ -19,6 +19,8 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tabletist_runtime::session::{CANCEL_AGAIN, longer, send_cancel};
 
 use crate::connections::SavedConnections;
+use crate::onepassword_cli::Cli;
+use crate::password_from::PasswordFrom;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
@@ -105,16 +107,24 @@ pub enum Command {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
-        /// The command that prints the password, run here before the
-        /// connect: the app never holds what it prints.
-        password_command: Option<Vec<String>>,
+        /// Where the password comes from: a command is run and 1Password
+        /// asked here, before the connect, and the app never holds what
+        /// they give. The app sends 1Password only for an open the person
+        /// made.
+        password_from: PasswordFrom,
         /// The SSH host keys the user trusts.
         host_keys: HostKeys,
         /// Whether the session may write.
         access: Access,
         /// The saved connections a Files connection attaches: their
-        /// secrets are read from the keyring as it opens.
+        /// secrets are read from the keyring, a command or 1Password as it
+        /// opens.
         attach: Vec<attach::AttachTo>,
+    },
+    /// The app has taken the session it was told of with
+    /// [`Event::Opened`]: what waited for it runs.
+    Proceed {
+        session: SessionId,
     },
     /// Connect and close again, for the dialog's Test button.
     Test {
@@ -122,14 +132,28 @@ pub enum Command {
         spec: ConnectSpec,
         secrets: Secrets,
         /// As a Connect's.
-        password_command: Option<Vec<String>>,
+        password_from: PasswordFrom,
         host_keys: HostKeys,
         /// As a Connect's.
         attach: Vec<attach::AttachTo>,
     },
-    /// Stops the check in full that a Files connection's Test `request`
-    /// started, where it still runs: the dialog closed, or what it tested
-    /// changed.
+    /// Reads the password at `place` in 1Password and says only whether
+    /// there was one: no server is reached, and the password goes no
+    /// further. [`Command::StopCheck`] ends it.
+    TestAccess {
+        request: RequestId,
+        place: crate::connections::onepassword::OnePassword,
+    },
+    /// Asks 1Password for one list of its picker: the ids and the names in
+    /// it. [`Command::StopCheck`] ends it.
+    Browse {
+        request: RequestId,
+        ask: crate::onepassword_picker::Ask,
+    },
+    /// Stops what the Test `request` still runs, the check in full of a
+    /// Files connection, a Test that asks 1Password, a
+    /// [`Command::TestAccess`] or a [`Command::Browse`]: the dialog closed,
+    /// or what it tested changed.
     StopCheck {
         request: RequestId,
     },
@@ -604,6 +628,13 @@ impl StateFile {
 /// What the backend reports back.
 #[derive(Debug)]
 pub enum Event {
+    /// The session just said to be `Connected` holds back what was sent
+    /// for it until [`Command::Proceed`], as each does that asked
+    /// 1Password: the person can give up such a connect until the app has
+    /// taken it, and nothing may have run for one that was given up.
+    Opened {
+        session: SessionId,
+    },
     Connected {
         session: SessionId,
         request: RequestId,
@@ -623,6 +654,17 @@ pub enum Event {
     Tested {
         request: RequestId,
         result: Result<Option<tabletist_db::redis::Probe>, Error>,
+    },
+    /// Whether 1Password gave the password a [`Command::TestAccess`]
+    /// asked for.
+    AccessTested {
+        request: RequestId,
+        result: Result<(), tabletist_db::OnePasswordFailure>,
+    },
+    /// The list a [`Command::Browse`] asked for.
+    Browsed {
+        request: RequestId,
+        result: Result<crate::onepassword_picker::Found, tabletist_db::OnePasswordFailure>,
     },
     /// What a Redis window asked came back: a scan answers once a step.
     Redis {
@@ -2973,6 +3015,17 @@ struct Worker {
     /// Sessions closed before they finished connecting.
     closed_early: std::collections::HashSet<SessionId>,
     connecting: std::collections::HashSet<SessionId>,
+    /// The connects under way that ask 1Password.
+    asking: std::collections::HashSet<SessionId>,
+    /// Their sessions, once up, until the app takes them: what is sent for
+    /// one is still in `waiting`, and none of it has run.
+    untaken: HashMap<SessionId, SessionHandle>,
+    /// The sessions whose secrets may still be on their way: dropping one's
+    /// sender stops its password command or 1Password's program, for a
+    /// session closed before it had them.
+    fetching: HashMap<SessionId, tokio::sync::oneshot::Sender<()>>,
+    /// 1Password's command line, for what the person opens.
+    onepassword: Cli,
     /// The commands sent to a session that is still connecting, in the
     /// order they came: each goes to the session once it is up, and fails
     /// as a lost connection if it never is. It lets a session closed while
@@ -2988,8 +3041,9 @@ struct Worker {
     updates: updates::Updates,
     /// What stops each export that runs.
     exports: Arc<Mutex<HashMap<export::ExportId, export::Stopper>>>,
-    /// The checks in full that Files Tests run, by their Test: aborting
-    /// one drops its session, which stops DuckDB's statement.
+    /// The Tests that can be stopped, by their request: a Files one, whose
+    /// session goes with it, which stops DuckDB's statement in a check in
+    /// full, and one that asks 1Password, whose program goes with it.
     checks: HashMap<RequestId, tokio::task::AbortHandle>,
     /// The Asks whose answer the provider still owes, of every session.
     asks: ask::Asks,
@@ -3013,6 +3067,10 @@ impl Worker {
             ready,
             closed_early: Default::default(),
             connecting: Default::default(),
+            asking: Default::default(),
+            untaken: HashMap::new(),
+            fetching: HashMap::new(),
+            onepassword: Cli::installed(),
             waiting: HashMap::new(),
             settings_watch: None,
             history: history::History::default(),
@@ -3053,6 +3111,8 @@ impl Worker {
     /// runs after what waited.
     fn adopt(&mut self, done: Ready) {
         self.connecting.remove(&done.session);
+        self.fetching.remove(&done.session);
+        let asked = self.asking.remove(&done.session);
         let closed = self.closed_early.remove(&done.session);
         let waiting = self.waiting.remove(&done.session).unwrap_or_default();
         match done.outcome {
@@ -3074,6 +3134,14 @@ impl Worker {
                     encrypted,
                     access,
                 });
+                if asked {
+                    self.waiting.insert(done.session, waiting);
+                    self.untaken.insert(done.session, handle);
+                    self.outbox.emit(Event::Opened {
+                        session: done.session,
+                    });
+                    return;
+                }
                 // After `Connected`, so that the UI knows the session
                 // before its answers; before anything the UI sends once
                 // it does, so that they run in the order they were sent.
@@ -3106,35 +3174,53 @@ impl Worker {
                 request,
                 spec,
                 mut secrets,
-                password_command,
+                password_from,
                 host_keys,
                 access,
                 attach,
             } => {
                 self.connecting.insert(session);
                 let outbox = self.outbox.clone();
+                let asks = self.asks.clone();
+                if password_from.asks_onepassword()
+                    || attach.iter().any(attach::AttachTo::asks_onepassword)
+                {
+                    self.asking.insert(session);
+                }
+                let (fetching, closed) = tokio::sync::oneshot::channel::<()>();
+                self.fetching.insert(session, fetching);
                 let ready = self.ready.clone();
                 let keyring = self.keyring.clone();
-                let asks = self.asks.clone();
+                let onepassword = self.onepassword.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    let filled =
-                        crate::password_command::fill(&mut secrets, password_command.as_deref())
-                            .await;
-                    let connected = match (filled, attach.is_empty()) {
-                        (Err(error), _) => Err(error),
-                        (Ok(()), true) => {
+                    // What the session logs in with, and what a Files one
+                    // attaches: `None` for any other.
+                    let fetched = async {
+                        password_from.fill(&mut secrets, &onepassword).await?;
+                        if attach.is_empty() {
+                            return Ok(None);
+                        }
+                        attach::attaching(attach, &keyring, &onepassword)
+                            .await
+                            .map(Some)
+                    };
+                    // A Close meanwhile ends the wait for them, and the
+                    // program that was asked: nobody would use its answer.
+                    let fetched = tokio::select! {
+                        biased;
+                        fetched = fetched => fetched,
+                        _ = closed => Err(Error::Cancelled),
+                    };
+                    let connected = match fetched {
+                        Err(error) => Err(error),
+                        Ok(None) => {
                             Connection::connect_with(&spec, &secrets, &host_keys, access).await
                         }
-                        (Ok(()), false) => match attach::attaching(attach, &keyring).await {
-                            Ok(attaching) => {
-                                Connection::connect_files(
-                                    &spec, &attaching, &host_keys, access, None,
-                                )
+                        Ok(Some(attaching)) => {
+                            Connection::connect_files(&spec, &attaching, &host_keys, access, None)
                                 .await
-                            }
-                            Err(error) => Err(error),
-                        },
+                        }
                     };
                     let outcome = connected.map(|connection| {
                         let driver = connection.driver();
@@ -3181,11 +3267,12 @@ impl Worker {
                 request,
                 spec,
                 mut secrets,
-                password_command,
+                password_from,
                 host_keys,
                 attach,
             } => {
                 let outbox = self.outbox.clone();
+                let onepassword = self.onepassword.clone();
                 // A Files connection's Test reads the start of every file
                 // it can open, and says how much it read and which it
                 // could not; then it reads its CSV, TSV and NDJSON files to
@@ -3206,7 +3293,8 @@ impl Worker {
                         told.emit(Event::FilesDownloading { request, reader });
                     });
                     let task = tokio::spawn(async move {
-                        let opened = match attach::attaching(attach, &keyring).await {
+                        let read = attach::attaching(attach, &keyring, &onepassword).await;
+                        let opened = match read {
                             Ok(attaching) => {
                                 Connection::open_files_to_test_with(
                                     &spec,
@@ -3261,13 +3349,10 @@ impl Worker {
                     self.checks.insert(request, task.abort_handle());
                     return;
                 }
-                tokio::spawn(async move {
-                    let connected = match crate::password_command::fill(
-                        &mut secrets,
-                        password_command.as_deref(),
-                    )
-                    .await
-                    {
+                let stoppable = password_from.asks_onepassword();
+                let task = tokio::spawn(async move {
+                    let filled = password_from.fill(&mut secrets, &onepassword).await;
+                    let connected = match filled {
                         Ok(()) => {
                             Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
                                 .await
@@ -3312,6 +3397,41 @@ impl Worker {
                         }
                     }
                 });
+                if stoppable {
+                    self.checks.retain(|_, check| !check.is_finished());
+                    self.checks.insert(request, task.abort_handle());
+                }
+            }
+            Command::Proceed { session } => {
+                if let Some(handle) = self.untaken.remove(&session) {
+                    for command in self.waiting.remove(&session).unwrap_or_default() {
+                        if let Err(error) = handle.queue.send(command) {
+                            fail(&self.outbox, error.0, lost());
+                        }
+                    }
+                    self.sessions.insert(session, handle);
+                }
+            }
+            Command::TestAccess { request, place } => {
+                let outbox = self.outbox.clone();
+                let onepassword = self.onepassword.clone();
+                let task = tokio::spawn(async move {
+                    // The password ends here.
+                    let result = onepassword.read(&place).await.map(drop);
+                    outbox.emit(Event::AccessTested { request, result });
+                });
+                self.checks.retain(|_, check| !check.is_finished());
+                self.checks.insert(request, task.abort_handle());
+            }
+            Command::Browse { request, ask } => {
+                let outbox = self.outbox.clone();
+                let onepassword = self.onepassword.clone();
+                let task = tokio::spawn(async move {
+                    let result = ask.answer(&onepassword).await;
+                    outbox.emit(Event::Browsed { request, result });
+                });
+                self.checks.retain(|_, check| !check.is_finished());
+                self.checks.insert(request, task.abort_handle());
             }
             Command::StopCheck { request } => {
                 if let Some(check) = self.checks.remove(&request) {
@@ -3349,8 +3469,15 @@ impl Worker {
                     } else if !script {
                         tokio::spawn(send_cancel(&cancel));
                     }
+                } else if let Some(handle) = self.untaken.remove(&session) {
+                    // Up, and never given anything to run.
+                    drop(handle);
+                    for command in self.waiting.remove(&session).unwrap_or_default() {
+                        fail(&self.outbox, command, lost());
+                    }
                 } else if self.connecting.contains(&session) {
                     self.closed_early.insert(session);
+                    self.fetching.remove(&session);
                     for command in self.waiting.remove(&session).unwrap_or_default() {
                         fail(&self.outbox, command, lost());
                     }
@@ -3519,9 +3646,10 @@ impl Worker {
                 let exports = Arc::clone(&self.exports);
                 let outbox = self.outbox.clone();
                 let keyring = self.keyring.clone();
+                let onepassword = self.onepassword.clone();
                 tokio::spawn(async move {
                     let told = outbox.clone();
-                    export::run(*job, stopper, &keyring, move |state| {
+                    export::run(*job, stopper, &keyring, &onepassword, move |state| {
                         told.emit(Event::Export { job: id, state });
                     })
                     .await;
@@ -3597,8 +3725,9 @@ impl Worker {
                             fail(&self.outbox, error.0, lost());
                         }
                     }
-                    None if self.connecting.contains(&session)
-                        && !self.closed_early.contains(&session) =>
+                    None if self.untaken.contains_key(&session)
+                        || (self.connecting.contains(&session)
+                            && !self.closed_early.contains(&session)) =>
                     {
                         self.waiting.entry(session).or_default().push(query);
                     }
@@ -3617,6 +3746,7 @@ fn session_of(command: &Command) -> SessionId {
     match command {
         Command::Connect { session, .. }
         | Command::Close { session }
+        | Command::Proceed { session }
         | Command::Cancel { session, .. }
         | Command::ListSchemas { session, .. }
         | Command::ListObjects { session, .. }
@@ -3639,6 +3769,8 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Redis { session, .. } => *session,
         Command::Test { .. }
         | Command::StopCheck { .. }
+        | Command::TestAccess { .. }
+        | Command::Browse { .. }
         | Command::LoadSecret { .. }
         | Command::StoreSecret { .. }
         | Command::Save { .. }
@@ -3722,6 +3854,8 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         Command::Connect { .. }
         | Command::Test { .. }
         | Command::StopCheck { .. }
+        | Command::TestAccess { .. }
+        | Command::Browse { .. }
         | Command::Close { .. }
         | Command::Cancel { .. }
         | Command::LoadSecret { .. }
@@ -3748,6 +3882,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::Updates(_)
         | Command::Assistant(_)
         | Command::Stored(_)
+        | Command::Proceed { .. }
         | Command::Library(_) => Vec::new(),
     }
 }
@@ -3913,6 +4048,8 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         Command::Connect { .. }
         | Command::Test { .. }
         | Command::StopCheck { .. }
+        | Command::TestAccess { .. }
+        | Command::Browse { .. }
         | Command::Close { .. }
         | Command::Cancel { .. }
         | Command::LoadSecret { .. }
@@ -3939,6 +4076,7 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Updates(_)
         | Command::Assistant(_)
         | Command::Stored(_)
+        | Command::Proceed { .. }
         | Command::Library(_) => return,
     };
     outbox.emit(event);
@@ -4448,6 +4586,8 @@ async fn run_session(
             Command::Connect { .. }
             | Command::Test { .. }
             | Command::StopCheck { .. }
+            | Command::TestAccess { .. }
+            | Command::Browse { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }
             | Command::LoadSecret { .. }
@@ -4474,6 +4614,7 @@ async fn run_session(
             | Command::Updates(_)
             | Command::Assistant(_)
             | Command::Stored(_)
+            | Command::Proceed { .. }
             | Command::Library(_) => None,
         };
         let ran = end.command.take();
@@ -5219,7 +5360,7 @@ mod tests {
                 request: RequestId(10),
                 spec,
                 secrets: Secrets::default(),
-                password_command: None,
+                password_from: PasswordFrom::Given,
                 host_keys: HostKeys::default(),
                 access,
                 attach: Vec::new(),
@@ -5242,7 +5383,7 @@ mod tests {
             request: RequestId(10),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -5405,7 +5546,7 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::sqlite("/definitely/not/here.db"),
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -5497,7 +5638,7 @@ mod tests {
             request: RequestId(7),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         });
@@ -5551,7 +5692,7 @@ mod tests {
                 request: RequestId(8),
                 spec,
                 secrets: Secrets::default(),
-                password_command: None,
+                password_from: PasswordFrom::Given,
                 host_keys: HostKeys::default(),
                 attach: Vec::new(),
             });
@@ -5569,6 +5710,434 @@ mod tests {
         );
     }
 
+    /// A connect with its password in 1Password.
+    #[cfg(unix)]
+    fn connect_from_onepassword(session: SessionId, spec: ConnectSpec) -> Command {
+        Command::Connect {
+            session,
+            request: RequestId(1),
+            spec,
+            secrets: Secrets {
+                password: Some("stale".into()),
+                ..Secrets::default()
+            },
+            password_from: PasswordFrom::OnePassword(crate::connections::onepassword::fixture()),
+            host_keys: HostKeys::default(),
+            access: Access::ReadOnly,
+            attach: Vec::new(),
+        }
+    }
+
+    /// Each connect asks 1Password anew, so a password changed there is
+    /// the one the server gets next; a password sent beside it never is.
+    #[cfg(unix)]
+    #[test]
+    fn each_connect_sends_the_password_1password_has_now() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        one_thread().block_on(async {
+            let fake = crate::onepassword_cli::fake::Fake::new("echo run >> runs; cat secret");
+            let (outbox, _received) = quiet_outbox();
+            let (mut worker, mut ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            for (session, password) in [(1, "first"), (2, " second\n")] {
+                fake.write("secret", password);
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                    .await
+                    .unwrap();
+                let addr = listener.local_addr().unwrap();
+                let url = format!("postgres://tester@{addr}/test?sslmode=disable");
+                let (spec, _) = ConnectSpec::from_url(&url).unwrap();
+                worker.handle(connect_from_onepassword(SessionId(session), spec));
+                // The server asks for the password in the clear, reads it,
+                // and hangs up.
+                let sent = tokio::time::timeout(WAIT, async {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let size = socket.read_u32().await.unwrap();
+                    socket
+                        .read_exact(&mut vec![0; size as usize - 4])
+                        .await
+                        .unwrap();
+                    socket.write_all(b"R\0\0\0\x08\0\0\0\x03").await.unwrap();
+                    assert_eq!(socket.read_u8().await.unwrap(), b'p');
+                    let size = socket.read_u32().await.unwrap();
+                    let mut sent = vec![0; size as usize - 4];
+                    socket.read_exact(&mut sent).await.unwrap();
+                    sent
+                })
+                .await
+                .expect("the server is asked");
+                assert_eq!(sent, format!("{password}\0").into_bytes());
+                drop(listener);
+                let done = tokio::time::timeout(WAIT, ready.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(done.outcome.is_err());
+                worker.adopt(done);
+            }
+            assert_eq!(fake.text("runs"), "run\nrun\n");
+        });
+    }
+
+    /// 1Password's refusal ends the connect, though another password was
+    /// sent with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_of_1password_ends_the_connect() {
+        let (_dir, spec) = fixture();
+        one_thread().block_on(async {
+            let fake = crate::onepassword_cli::fake::Fake::new("echo private >&2; exit 1");
+            let (outbox, _received) = quiet_outbox();
+            let (mut worker, mut ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            worker.handle(connect_from_onepassword(SessionId(1), spec));
+            let done = tokio::time::timeout(WAIT, ready.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                done.outcome.err(),
+                Some(Error::OnePassword(
+                    tabletist_db::OnePasswordFailure::Refused
+                ))
+            );
+        });
+    }
+
+    /// A window closed while 1Password waits for the person ends the
+    /// program, and connects to nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_close_while_1password_is_asked_ends_its_program() {
+        use crate::onepassword_cli::fake::{Fake, gone};
+        let (_dir, spec) = fixture();
+        one_thread().block_on(async {
+            let fake = Fake::new("echo $$ > pid; exec sleep 60");
+            let (outbox, _received) = quiet_outbox();
+            let (mut worker, mut ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            let session = SessionId(1);
+            worker.handle(connect_from_onepassword(session, spec));
+            let pid = fake.pid().await;
+            worker.handle(Command::Close { session });
+            let done = tokio::time::timeout(WAIT, ready.recv())
+                .await
+                .expect("the connect ends")
+                .unwrap();
+            assert_eq!(done.outcome.err(), Some(Error::Cancelled));
+            gone(pid).await;
+        });
+    }
+
+    /// A save that waited for a session that asked 1Password runs only once
+    /// the app took the session: a Close that raced the connect finds
+    /// nothing written, however long the session has been up.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_runs_only_once_the_app_took_the_session_1password_opened() {
+        for taken in [false, true] {
+            let (dir, spec) = fixture();
+            one_thread().block_on(async {
+                let fake = crate::onepassword_cli::fake::Fake::new("printf s3cret");
+                let (outbox, received) = quiet_outbox();
+                let (mut worker, mut ready) = Worker::new(outbox, Keyring::memory());
+                worker.onepassword = fake.cli();
+                let session = SessionId(1);
+                let mut connect = connect_from_onepassword(session, spec);
+                if let Command::Connect { access, .. } = &mut connect {
+                    *access = Access::Writable;
+                }
+                worker.handle(connect);
+                worker.handle(Command::Write {
+                    session,
+                    request: RequestId(2),
+                    changes: rename("Grace"),
+                });
+                let done = tokio::time::timeout(WAIT, ready.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                worker.adopt(done);
+                // One sent after it was up, before the app took it, waits
+                // behind the first.
+                worker.handle(Command::ServerVersion {
+                    session,
+                    request: RequestId(3),
+                });
+                // Time enough for a save that was let go to be written.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                assert!(matches!(received.try_recv(), Ok(Event::Connected { .. })));
+                assert!(matches!(received.try_recv(), Ok(Event::Opened { .. })));
+                assert!(received.try_recv().is_err(), "nothing has run");
+                worker.handle(match taken {
+                    true => Command::Proceed { session },
+                    false => Command::Close { session },
+                });
+                let mut events = Vec::new();
+                tokio::time::timeout(WAIT, async {
+                    while events.len() < 2 {
+                        events.extend(received.try_recv());
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("both are answered");
+                match (&events[0], taken) {
+                    (Event::Written { result: Ok(_), .. }, true) => {}
+                    (
+                        Event::Written {
+                            result: Err(error), ..
+                        },
+                        false,
+                    ) => {
+                        assert!(error.is_connection_lost());
+                    }
+                    other => panic!("{other:?}"),
+                }
+                // A Proceed that comes after the Close opens nothing.
+                worker.handle(Command::Proceed { session });
+                assert_eq!(worker.sessions.contains_key(&session), taken);
+                assert!(worker.untaken.is_empty() && worker.waiting.is_empty());
+            });
+            let written = std::fs::read(dir.path().join("fixture.db")).unwrap();
+            let has = |name: &[u8]| written.windows(name.len()).any(|part| part == name);
+            assert_eq!(has(b"Ada Lovelace"), !taken);
+        }
+    }
+
+    /// A Files connection over a folder of its own, that attaches one with
+    /// its password in 1Password.
+    #[cfg(unix)]
+    fn files_from_onepassword() -> (tempfile::TempDir, ConnectSpec, Vec<attach::AttachTo>) {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ConnectSpec::files(tabletist_db::files::Source::Folder(dir.path().into()));
+        let attach = attach::AttachTo {
+            name: "shop".into(),
+            saved: Some(attach::AttachSaved {
+                id: crate::connections::ConnectionId("shop".into()),
+                environment: crate::env::Environment::None,
+                spec: ConnectSpec {
+                    driver: Driver::Postgres,
+                    host: "db.example.invalid".into(),
+                    ..ConnectSpec::default()
+                },
+                password: crate::connections::PasswordMode::OnePassword,
+                ssh_secret: crate::connections::PasswordMode::None,
+                password_command: Vec::new(),
+                onepassword: Some(crate::connections::onepassword::fixture()),
+            }),
+        };
+        (dir, spec, vec![attach])
+    }
+
+    /// 1Password asked for what a Files connection attaches is stopped as
+    /// for a password of its own: by a Close, and by a Test given up.
+    #[cfg(unix)]
+    #[test]
+    fn a_files_connect_or_test_given_up_ends_1passwords_program() {
+        use crate::onepassword_cli::fake::{Fake, gone};
+        one_thread().block_on(async {
+            for test in [false, true] {
+                let (_dir, spec, attach) = files_from_onepassword();
+                let fake = Fake::new("echo $$ > pid; exec sleep 60");
+                let (outbox, received) = quiet_outbox();
+                let (mut worker, mut ready) = Worker::new(outbox, Keyring::memory());
+                worker.onepassword = fake.cli();
+                let (session, request) = (SessionId(1), RequestId(5));
+                let (secrets, host_keys) = (Secrets::default(), HostKeys::default());
+                let password_from = PasswordFrom::Given;
+                worker.handle(match test {
+                    true => Command::Test {
+                        request,
+                        spec,
+                        secrets,
+                        password_from,
+                        host_keys,
+                        attach,
+                    },
+                    false => Command::Connect {
+                        session,
+                        request,
+                        spec,
+                        secrets,
+                        password_from,
+                        host_keys,
+                        access: Access::ReadOnly,
+                        attach,
+                    },
+                });
+                let pid = fake.pid().await;
+                worker.handle(match test {
+                    true => Command::StopCheck { request },
+                    false => Command::Close { session },
+                });
+                gone(pid).await;
+                if !test {
+                    let done = tokio::time::timeout(WAIT, ready.recv())
+                        .await
+                        .expect("the connect ends")
+                        .unwrap();
+                    assert_eq!(done.outcome.as_ref().err(), Some(&Error::Cancelled));
+                    worker.adopt(done);
+                    assert!(worker.asking.is_empty() && worker.sessions.is_empty());
+                }
+                assert!(!matches!(
+                    received.try_recv(),
+                    Ok(Event::Connected { .. } | Event::FilesTested { .. })
+                ));
+            }
+        });
+    }
+
+    /// A Test stopped while 1Password waits for the person ends the
+    /// program, and answers nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_test_ends_1passwords_program() {
+        use crate::onepassword_cli::fake::{Fake, gone};
+        let (_dir, spec) = fixture();
+        one_thread().block_on(async {
+            let fake = Fake::new("echo $$ > pid; exec sleep 60");
+            let (outbox, received) = quiet_outbox();
+            let (mut worker, _ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            let request = RequestId(5);
+            worker.handle(Command::Test {
+                request,
+                spec,
+                secrets: Secrets::default(),
+                password_from: PasswordFrom::OnePassword(
+                    crate::connections::onepassword::fixture(),
+                ),
+                host_keys: HostKeys::default(),
+                attach: Vec::new(),
+            });
+            let pid = fake.pid().await;
+            worker.handle(Command::StopCheck { request });
+            gone(pid).await;
+            assert!(received.try_recv().is_err());
+        });
+    }
+
+    /// Test access says whether 1Password gave the password, and never the
+    /// password; stopped, it ends 1Password's program and says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn test_access_gives_a_status_and_can_be_stopped() {
+        use crate::onepassword_cli::fake::{Fake, gone};
+        use tabletist_db::OnePasswordFailure;
+        let request = RequestId(5);
+        let place = crate::connections::onepassword::fixture;
+        one_thread().block_on(async {
+            for (script, expected) in [
+                ("printf s3cret", Ok(())),
+                ("echo s3cret >&2; exit 1", Err(OnePasswordFailure::Refused)),
+            ] {
+                let fake = Fake::new(script);
+                let (outbox, received) = quiet_outbox();
+                let (mut worker, _ready) = Worker::new(outbox, Keyring::memory());
+                worker.onepassword = fake.cli();
+                worker.handle(Command::TestAccess {
+                    request,
+                    place: place(),
+                });
+                let event = tokio::time::timeout(WAIT, async {
+                    loop {
+                        if let Ok(event) = received.try_recv() {
+                            break event;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("it answers");
+                assert!(!format!("{event:?}").contains("s3cret"));
+                match event {
+                    Event::AccessTested {
+                        request: answered,
+                        result,
+                    } => assert_eq!((answered, result), (request, expected)),
+                    other => panic!("{other:?}"),
+                }
+                assert!(worker.sessions.is_empty() && worker.connecting.is_empty());
+            }
+            let fake = Fake::new("echo $$ > pid; exec sleep 60");
+            let (outbox, received) = quiet_outbox();
+            let (mut worker, _ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            worker.handle(Command::TestAccess {
+                request,
+                place: place(),
+            });
+            let pid = fake.pid().await;
+            worker.handle(Command::StopCheck { request });
+            gone(pid).await;
+            assert!(received.try_recv().is_err());
+        });
+    }
+
+    /// A list of 1Password's comes back without what else its JSON held,
+    /// and one given up ends 1Password's program and says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_list_of_1password_is_read_and_can_be_stopped() {
+        use crate::onepassword_cli::fake::{Fake, gone};
+        use crate::onepassword_picker::{Ask, Found, fixture};
+        let request = RequestId(5);
+        let account = || crate::connections::onepassword::fixture().account;
+        one_thread().block_on(async {
+            let fake = Fake::new("cat json");
+            fake.write(
+                "json",
+                &format!(
+                    r#"{{"id":"{item}","vault":{{"id":"{vault}"}},"fields":[
+                    {{"id":"password","type":"CONCEALED","label":"password","value":"s3cret"}}]}}"#,
+                    item = fixture::ITEM,
+                    vault = fixture::VAULT,
+                ),
+            );
+            let (outbox, received) = quiet_outbox();
+            let (mut worker, _ready) = Worker::new(outbox, Keyring::memory());
+            worker.onepassword = fake.cli();
+            worker.handle(Command::Browse {
+                request,
+                ask: Ask::Fields {
+                    account: account(),
+                    vault: fixture::id(fixture::VAULT),
+                    item: fixture::id(fixture::ITEM),
+                },
+            });
+            let event = tokio::time::timeout(WAIT, async {
+                loop {
+                    if let Ok(event) = received.try_recv() {
+                        break event;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("it answers");
+            assert!(!format!("{event:?}").contains("s3cret"));
+            match event {
+                Event::Browsed {
+                    request: answered,
+                    result: Ok(Found::Fields { fields, .. }),
+                } => assert_eq!((answered, fields.len()), (request, 1)),
+                other => panic!("{other:?}"),
+            }
+            let fake = Fake::new("echo $$ > pid; exec sleep 60");
+            worker.onepassword = fake.cli();
+            worker.handle(Command::Browse {
+                request,
+                ask: Ask::Vaults { account: account() },
+            });
+            let pid = fake.pid().await;
+            worker.handle(Command::StopCheck { request });
+            gone(pid).await;
+            assert!(received.try_recv().is_err());
+        });
+    }
+
     #[test]
     fn a_test_connects_and_closes_without_a_session() {
         let (_dir, spec) = fixture();
@@ -5577,7 +6146,7 @@ mod tests {
             request: RequestId(5),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         });
@@ -5609,7 +6178,10 @@ mod tests {
             request: RequestId(1),
             spec: spec.clone(),
             secrets: Secrets::default(),
-            password_command: Some(vec!["echo".into(), secrets.password.clone().unwrap()]),
+            password_from: PasswordFrom::Command(vec![
+                "echo".into(),
+                secrets.password.clone().unwrap(),
+            ]),
             host_keys: HostKeys::default(),
             // Asked to write, it does not.
             access: Access::Writable,
@@ -5726,7 +6298,7 @@ mod tests {
                     password: Some(password),
                     ..Secrets::default()
                 },
-                password_command: None,
+                password_from: PasswordFrom::Given,
                 host_keys: HostKeys::default(),
                 attach: Vec::new(),
             });
@@ -5753,7 +6325,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -5812,7 +6384,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -6348,7 +6920,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -8798,6 +9370,7 @@ mod tests {
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });
@@ -8860,7 +9433,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -8889,7 +9462,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -9003,7 +9576,7 @@ mod tests {
                 password: Some("hunter2".into()),
                 ..Secrets::default()
             },
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         };
@@ -9085,7 +9658,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -9140,7 +9713,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
-            password_command: None,
+            password_from: PasswordFrom::Given,
             host_keys: HostKeys::default(),
             access,
             attach: Vec::new(),

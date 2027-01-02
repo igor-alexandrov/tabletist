@@ -157,6 +157,7 @@ mod parity {
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite(database),
             agents,
         }

@@ -16,13 +16,13 @@ use crate::completion::Need;
 use crate::connections::{PasswordMode, SavedConnection};
 use crate::edit::EditorPlace;
 use crate::i18n::Locale;
-use crate::model::{Action, ConnTab, ConnTabContent, ConnTabId, PickerState};
 use crate::model::{
-    Advance, CellPos, ClosedWhat, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow,
-    Found, Held, HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane, PasswordPrompt,
-    PickTarget, Reach, ResultPane, RunMode, SecretKind, SessionStatus, SqlTab, StartRecent, Tab,
-    TabId, TestState, TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
+    AccessState, Advance, CellPos, ClosedWhat, Completion, ConnectionForm, Dialog, Fetch,
+    FilterBar, FilterRow, Found, Held, HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane,
+    PasswordPrompt, PickTarget, Reach, ResultPane, RunMode, SecretKind, SessionStatus, SqlTab,
+    StartRecent, Tab, TabId, TestState, TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
 };
+use crate::model::{Action, ConnTab, ConnTabContent, ConnTabId, PickerState};
 use crate::paths::AppDirs;
 use crate::secrets::{SecretString, password_account, ssh_account};
 use crate::settings::{Loaded, Settings, SettingsFile, Source};
@@ -31,6 +31,7 @@ use crate::theme::{self, Catalog, Palette};
 
 mod approvals;
 mod beside;
+mod browsing;
 mod changed;
 mod closed;
 mod commands;
@@ -445,9 +446,14 @@ pub struct App {
     /// What a restart to update kept, while the relaunched windows open:
     /// each window's own, by its tab.
     relaunch_windows: HashMap<ConnTabId, crate::update::relaunch::Window>,
-    /// The check in full of a Files Test that the dialog waits for: it is
-    /// stopped once the dialog no longer does.
+    /// The Test the dialog waits for that can be stopped, a Files one with
+    /// its check in full or one that asks 1Password: it is stopped once
+    /// the dialog no longer waits.
     files_check: Option<RequestId>,
+    /// The connection dialog's Test access that waits for 1Password.
+    access_check: Option<RequestId>,
+    /// The list the picker of 1Password's places waits for.
+    browse_check: Option<RequestId>,
     /// The SQL editors a restart to update kept, while the relaunched
     /// windows open: each takes its own.
     relaunch: Option<crate::update::relaunch::Relaunch>,
@@ -685,6 +691,8 @@ impl App {
             relaunch: None,
             relaunch_windows: HashMap::new(),
             files_check: None,
+            access_check: None,
+            browse_check: None,
             next_id: 1,
         };
         app.refresh_keymap();
@@ -1235,6 +1243,8 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         self.apply_action(action);
         self.stop_stale_check();
+        self.stop_stale_access();
+        self.stop_stale_browse();
         self.stop_orphaned_run();
         self.follow_assistant_pane();
         self.follow_suggestions();
@@ -1242,9 +1252,9 @@ impl App {
         self.leave_replays();
     }
 
-    /// Stops the check in full a Files Test started, once the dialog no
-    /// longer waits for it or its Test: it closed, or the Test was
-    /// forgotten or run again, before it answered or after.
+    /// Stops the check in full a Files Test started, or a Test that asks
+    /// 1Password, once the dialog no longer waits for it: it closed, or the
+    /// Test was forgotten or run again, before it answered or after.
     fn stop_stale_check(&mut self) {
         let Some(request) = self.files_check else {
             return;
@@ -1338,6 +1348,7 @@ impl App {
             // The connect was chosen in the picker: giving it up goes back
             // there, whatever else is open.
             Action::CancelConnecting(tab) => self.back_to_picker(tab),
+            Action::CancelReopening(tab) => self.cancel_reopening(tab),
             Action::ToggleSchema { tab, schema } => {
                 let expanded = self
                     .workspace(tab)
@@ -3678,6 +3689,44 @@ impl App {
                     form.agents_chosen = true;
                 }
             }
+            Action::ConnectionEdited => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.forget_stale();
+                }
+            }
+            Action::SetPasswordSource(source) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.set_password_source(source);
+                    form.forget_stale();
+                }
+            }
+            Action::TestPasswordAccess => {
+                let locale = self.locale;
+                let request = RequestId(self.next_id());
+                let Some(Dialog::Connection(form)) = &mut self.dialog else {
+                    return;
+                };
+                if !form.uses_onepassword() || matches!(form.access, AccessState::Running(_)) {
+                    return;
+                }
+                form.note_access();
+                match form.typed_onepassword() {
+                    Ok(place) => {
+                        form.access = AccessState::Running(request);
+                        self.access_check = Some(request);
+                        self.backend.send(Command::TestAccess { request, place });
+                    }
+                    Err(why) => {
+                        form.access = AccessState::Failed(why.say(locale).into_owned());
+                    }
+                }
+            }
+            Action::BrowseOnePassword(browse) => self.browse_onepassword(browse),
+            Action::CancelPasswordAccess => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.forget_access();
+                }
+            }
             Action::SetDriver(driver) => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
                     // A port left at the old driver's default follows the driver.
@@ -4205,6 +4254,14 @@ impl App {
                         | Driver::ClickHouse => false,
                     });
                     if let Some(parsed) = redis {
+                        if form.uses_onepassword() && parsed.secrets.password.is_some() {
+                            form.message = Some(
+                                crate::model::PASSWORD_BESIDE_ONEPASSWORD
+                                    .say(self.locale)
+                                    .into_owned(),
+                            );
+                            return;
+                        }
                         form.take_redis(&parsed.spec);
                         if let Some(password) = parsed
                             .secrets
@@ -4218,7 +4275,7 @@ impl App {
             }
             Action::ApplyUrl => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
-                    && let Err(message) = apply_url(form)
+                    && let Err(message) = apply_url(form, self.locale)
                 {
                     form.message = Some(message);
                 }
@@ -4277,7 +4334,7 @@ impl App {
                 let Some(Dialog::Connection(form)) = &mut self.dialog else {
                     return;
                 };
-                if !use_typed_url(form) {
+                if !use_typed_url(form, locale) {
                     return;
                 }
                 let spec = match form.to_spec() {
@@ -4290,6 +4347,7 @@ impl App {
                     }
                 };
                 form.message = None;
+                form.note_tested();
                 form.test = TestState::Running(request);
                 // The last Test's check in full speaks for it alone.
                 form.files_check = None;
@@ -4304,21 +4362,20 @@ impl App {
                 let mut secrets = Secrets::default();
                 let mut loads = Vec::new();
                 let ssh_kind = SecretKind::for_ssh(&spec);
-                // A password from a command is the backend's to fetch.
-                let command = match form.runs_command() {
-                    true => match form.command_words() {
-                        Ok(words) => Some(words),
-                        Err(why) => {
-                            form.test = TestState::Failed(why.say(locale).into_owned());
-                            form.drop_stale_command();
-                            return;
-                        }
-                    },
-                    false => None,
+                // A password from a command or 1Password is the backend's
+                // to fetch.
+                let password_from = match form.password_from(locale) {
+                    Ok(from) => from,
+                    Err(why) => {
+                        form.drop_stale_command();
+                        form.note_tested();
+                        form.test = TestState::Failed(why);
+                        return;
+                    }
                 };
                 for (kind, typed, saved, stale, account) in [
                     (
-                        command.is_none().then_some(SecretKind::Database),
+                        password_from.is_given().then_some(SecretKind::Database),
                         &form.password,
                         form.password_is_saved(),
                         form.password_is_stale(),
@@ -4352,17 +4409,23 @@ impl App {
                 }
                 form.test_spec = Some(spec.clone());
                 form.test_secrets = secrets.clone();
-                form.test_command = command.clone();
+                form.test_password_from = password_from.clone();
                 form.test_waiting = loads.len() as u8;
                 if loads.is_empty() {
                     form.test_started = Some(std::time::Instant::now());
-                    hold_check(&mut self.files_check, &mut self.backend, &spec, request);
+                    hold_check(
+                        &mut self.files_check,
+                        &mut self.backend,
+                        &spec,
+                        &password_from,
+                        request,
+                    );
                     let attach = AttachTo::of(&spec.attach, &self.connections);
                     self.backend.send(Command::Test {
                         request,
                         spec,
                         secrets,
-                        password_command: command,
+                        password_from,
                         host_keys: self.host_keys.clone(),
                         attach,
                     });
@@ -4506,7 +4569,7 @@ impl App {
                         let tab = self.picker_tab();
                         let id = tab.id;
                         self.tabs.push(tab);
-                        self.connect_tab(id, saved, Secrets::default());
+                        self.connect_at_launch(id, saved, Reopen::Connection);
                     }
                     None if self.writes_session => {
                         self.say(
@@ -4606,10 +4669,19 @@ impl App {
                 // A file with nothing of the window: what its connection
                 // kept, on the connection's own database.
                 let reopen = kept.map_or(Reopen::Connection, Reopen::Window);
-                self.open_workspace(tab, saved, Secrets::default(), reopen);
-                self.authenticate(tab);
+                self.connect_at_launch(tab, saved, reopen);
             }
         }
+    }
+
+    /// Opens `saved` in `tab` as the app starts, which nobody asked for in
+    /// particular: 1Password is not asked for it (see `App::authenticate`).
+    fn connect_at_launch(&mut self, tab: ConnTabId, saved: SavedConnection, reopen: Reopen) {
+        self.open_workspace(tab, saved, Secrets::default(), reopen);
+        if let Some(workspace) = self.workspace_mut(tab) {
+            workspace.unattended = true;
+        }
+        self.authenticate(tab);
     }
 
     /// Writes the name of `saved` beside it in the settings file, where it
@@ -4780,6 +4852,7 @@ impl App {
         // command the saved connection was given since is for another.
         saved.password = workspace.password_mode;
         saved.password_command = workspace.password_command.clone();
+        saved.onepassword = workspace.onepassword.clone();
         let window = self.picker_tab();
         let id = window.id;
         self.tabs.insert(index + 1, window);
@@ -4923,6 +4996,36 @@ impl App {
         let SessionStatus::Connecting { request: attempt } = workspace.status else {
             return;
         };
+        // Refused as a connect that failed, before anything is asked for,
+        // read or sent: a window the app's start opened never asks
+        // 1Password, for its own password or for what it attaches, and
+        // waits for the person's Reconnect. Nor is an SSH secret or a
+        // missing place looked for there.
+        let refused = if workspace.unattended
+            && (workspace.needs_onepassword()
+                || AttachTo::of(&workspace.spec.attach, &self.connections)
+                    .iter()
+                    .any(AttachTo::asks_onepassword))
+        {
+            Some(tabletist_db::OnePasswordFailure::AtLaunch)
+        } else if workspace.password_from() == crate::password_from::PasswordFrom::Nowhere
+            || steps
+                .iter()
+                .any(|step| step.kind.is_ssh() && step.mode == PasswordMode::OnePassword)
+        {
+            Some(tabletist_db::OnePasswordFailure::NoPlace)
+        } else {
+            None
+        };
+        if let Some(failure) = refused {
+            let session = workspace.session;
+            self.apply_event(Event::ConnectFailed {
+                session,
+                request: attempt,
+                error: failure.into(),
+            });
+            return;
+        }
         for step in steps {
             // Typed again with why, or asked for as on every connect.
             if step.asks_person() {
@@ -4930,9 +5033,10 @@ impl App {
                 return;
             }
             let fetched = match step.mode {
-                // None needed, or printed by its command as the backend
-                // connects: never held, so each connect runs it again.
-                PasswordMode::None | PasswordMode::Command => true,
+                // None needed, or printed by its command or read from
+                // 1Password as the backend connects: never held, so each
+                // connect fetches it again.
+                PasswordMode::None | PasswordMode::Command | PasswordMode::OnePassword => true,
                 PasswordMode::Keyring | PasswordMode::Ask => false,
             };
             if step.held || fetched {
@@ -4997,13 +5101,11 @@ impl App {
         workspace.secrets = secrets.clone();
         workspace.connect_started = Some(std::time::Instant::now());
         let (session, spec, access) = (workspace.session, workspace.spec.clone(), workspace.access);
-        let password_command =
-            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
-                .map(<[String]>::to_vec);
+        let password_from = workspace.password_from();
         // A blank answer means "no password" to the server.
         let mut secrets = secrets;
-        // The command's answer is the only password sent with it.
-        if password_command.is_some() {
+        // What the backend fetches is the only password it has.
+        if !password_from.is_given() {
             secrets.password = None;
         }
         for slot in [
@@ -5034,7 +5136,7 @@ impl App {
             request,
             spec,
             secrets,
-            password_command,
+            password_from,
             host_keys: self.host_keys.clone(),
             access,
             attach,
@@ -5149,7 +5251,9 @@ impl App {
             return;
         };
         workspace.needs_prompt = None;
-        if !std::mem::take(&mut workspace.save_password) {
+        // Nor is one kept where the password is fetched: what the tab holds
+        // is not what the server took.
+        if !std::mem::take(&mut workspace.save_password) || workspace.password_mode.is_fetched() {
             return;
         }
         let Some(password) = workspace.secrets.password.clone() else {
@@ -5237,9 +5341,9 @@ impl App {
                 else {
                     return;
                 };
-                // Switched to a command while the write ran: the command
-                // stays, and the password it no longer uses goes.
-                if *mode(saved, store.ssh) == PasswordMode::Command {
+                // Switched to a command or 1Password while the write ran:
+                // that stays, and the password it no longer uses goes.
+                if mode(saved, store.ssh).is_fetched() {
                     self.store_secret(&store.conn, store.ssh, None, false);
                     return;
                 }
@@ -5252,7 +5356,7 @@ impl App {
                     {
                         if store.ssh {
                             workspace.ssh_mode = PasswordMode::Keyring;
-                        } else if workspace.password_mode != PasswordMode::Command
+                        } else if !workspace.password_mode.is_fetched()
                             && same_server(&workspace.spec, &spec)
                         {
                             // The keyring's password is for the server the
@@ -5353,6 +5457,7 @@ impl App {
         workspace.connect_started = None;
         workspace.woken = false;
         workspace.keep_access = false;
+        workspace.unattended = false;
         workspace.forget_session_requests();
         self.backend.send(Command::Close { session: old });
         // Reuses the secrets this tab already has; asks only for missing ones.
@@ -5420,6 +5525,14 @@ impl App {
                     None => self.backend.send(Command::Close { session }),
                 }
             }
+            // What waited for it may run, now that the tab shows it as
+            // connected and it can no longer be given up as unsent. One
+            // given up before has no tab, and its Close is sent.
+            Event::Opened { session } => {
+                if self.tab_for_session(session).is_some() {
+                    self.backend.send(Command::Proceed { session });
+                }
+            }
             Event::ConnectFailed {
                 session,
                 request,
@@ -5456,10 +5569,10 @@ impl App {
                 // its server may have started asking for one, and the
                 // prompt is where it is typed (and saved, which keeps it
                 // in the keyring from then on).
-                // Not one a command printed: what was typed would serve one
-                // connect, and Reconnect runs the command again.
-                let rejected = matches!(error, Error::Auth(_))
-                    && workspace.password_mode != PasswordMode::Command;
+                // Not one a command printed or 1Password has: what was typed
+                // would serve one connect, and Reconnect fetches it again.
+                let rejected =
+                    matches!(error, Error::Auth(_)) && !workspace.password_mode.is_fetched();
                 if rejected {
                     // Never resend or save a password the server refused.
                     workspace.secrets.password = None;
@@ -5536,6 +5649,10 @@ impl App {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
                     && form.test == TestState::Running(request)
                 {
+                    if form.test_is_stale() {
+                        form.forget_test();
+                        return;
+                    }
                     let elapsed = form.test_started.take().map(|started| started.elapsed());
                     form.test_took = if result.is_ok() { elapsed } else { None };
                     form.redis_probe = result.as_ref().ok().cloned().flatten();
@@ -5561,6 +5678,10 @@ impl App {
                             port,
                             fingerprint,
                         },
+                        // What to do in 1Password, in the person's language.
+                        Err(error @ Error::OnePassword(_)) => {
+                            TestState::Failed(crate::format::describe_error(self.locale, &error))
+                        }
                         Err(error) => TestState::Failed(match &form.test_spec {
                             Some(spec) => match spec.driver {
                                 // Redis says the cause in words, with the
@@ -5578,6 +5699,31 @@ impl App {
                             None => error.to_string(),
                         }),
                     };
+                    // A tunnel edited since: only its host key is asked of.
+                    if form.test_is_stale() {
+                        form.forget_test();
+                    }
+                }
+            }
+            Event::Browsed { request, result } => self.browsed(request, result),
+            Event::AccessTested { request, result } => {
+                if self.access_check == Some(request) {
+                    self.access_check = None;
+                }
+                let locale = self.locale;
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.access == AccessState::Running(request)
+                {
+                    form.access = match result {
+                        Ok(()) => AccessState::Passed,
+                        Err(failure) => AccessState::Failed(crate::format::describe_error(
+                            locale,
+                            &Error::OnePassword(failure),
+                        )),
+                    };
+                    if form.access_is_stale() {
+                        form.forget_access();
+                    }
                 }
             }
             Event::SshHosts { request, hosts } => {
@@ -6082,6 +6228,7 @@ impl App {
                                         &mut self.files_check,
                                         &mut self.backend,
                                         &spec,
+                                        &form.test_password_from,
                                         test,
                                     );
                                     let attach = AttachTo::of(&spec.attach, &self.connections);
@@ -6089,7 +6236,7 @@ impl App {
                                         request: test,
                                         spec,
                                         secrets: form.test_secrets.clone(),
-                                        password_command: form.test_command.clone(),
+                                        password_from: form.test_password_from.clone(),
                                         host_keys: self.host_keys.clone(),
                                         attach,
                                     });
@@ -7679,7 +7826,7 @@ impl App {
             return;
         };
         let opened = form.agents_opened;
-        if !use_typed_url(form) {
+        if !use_typed_url(form, locale) {
             return;
         }
         // A type that keeps nothing of what programs may do is saved
@@ -7722,6 +7869,7 @@ impl App {
         // A prefix typed for programs and not yet added, on a Redis
         // connection, likewise.
         match form.driver {
+            Driver::Redis if form.uses_onepassword() => {}
             Driver::Redis => {
                 // Turned off, its field does not show, and holds up nothing.
                 let typed = match form.programs_keys.access {
@@ -7809,10 +7957,9 @@ impl App {
             return;
         }
         // Said in the person's language, where the form's older refusals
-        // are still English: the command is checked before the rest.
-        if form.runs_command()
-            && let Err(why) = form.command_words()
-        {
+        // are still English: the password's source is checked before the
+        // rest.
+        if let Some(why) = form.source_refusal() {
             form.message = Some(why.say(locale).into_owned());
             form.drop_stale_command();
             return;
@@ -7828,8 +7975,8 @@ impl App {
                 return;
             }
         };
-        // Nothing typed is kept or sent for a password a command prints.
-        let typed = (!form.password.is_empty() && saved.password != PasswordMode::Command)
+        // Nothing typed is kept or sent for a password that is fetched.
+        let typed = (!form.password.is_empty() && !saved.password.is_fetched())
             .then(|| form.password.clone());
         let typed_ssh = (!form.ssh_secret.is_empty()).then(|| form.ssh_secret.clone());
         // A secret saved for a server the connection no longer points at is
@@ -7929,6 +8076,14 @@ impl App {
             {
                 workspace.password_mode = saved.password;
                 workspace.password_command = saved.password_command.clone();
+                workspace.onepassword = saved.onepassword.clone();
+                // One that is fetched now is not typed: why the last one
+                // had to be, and what was typed, go with the old way.
+                if saved.password.is_fetched() {
+                    workspace.needs_prompt = None;
+                    workspace.save_password = false;
+                    workspace.secrets.password = None;
+                }
             }
         }
         if saved.password == PasswordMode::Keyring {
@@ -11196,6 +11351,7 @@ impl App {
         workspace.status = SessionStatus::Connecting { request };
         workspace.connect_started = None;
         workspace.keep_access = true;
+        workspace.unattended = false;
         self.authenticate(tab);
         // A connect that has to ask for a secret first is not sent yet:
         // what is sent meanwhile is lost (and a read is not sent, see
@@ -11204,6 +11360,42 @@ impl App {
         if let Some(workspace) = self.workspace_mut(tab) {
             workspace.woken = workspace.connect_started.is_some();
         }
+    }
+
+    /// Gives up opening `tab`'s session again (`App::wake`) while 1Password
+    /// may be asked for it. Its program is stopped, the tab is idle again
+    /// with everything it holds, and what waited for the session was never
+    /// sent and is not sent later: the next use asks for its own.
+    fn cancel_reopening(&mut self, tab: ConnTabId) {
+        let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| workspace.reopens_with_onepassword())
+        else {
+            return;
+        };
+        let old = workspace.session;
+        // Answered as counts that failed: a review or a prompt that shows
+        // them says so, and does not wait on.
+        let counts: Vec<RequestId> = workspace
+            .object_tabs()
+            .filter_map(|object| object.edits.taken.as_ref())
+            .flat_map(|taken| taken.pending.iter().map(|(request, _)| *request))
+            .collect();
+        for request in counts {
+            self.taken_counted(old, request, None);
+        }
+        self.lookups.retain(|sent| sent.session != old);
+        // Another session's id: a late answer for the old one finds no tab.
+        let session = SessionId(self.next_id());
+        if let Some(workspace) = self.workspace_mut(tab) {
+            workspace.give_up_waiting();
+            workspace.session = session;
+            workspace.status = SessionStatus::Idle;
+            workspace.connect_started = None;
+            workspace.woken = false;
+            workspace.keep_access = false;
+        }
+        self.backend.send(Command::Close { session: old });
     }
 
     /// Wakes `tab`, and says whether a read of what it shows (a page, a
@@ -11387,10 +11579,10 @@ impl App {
 /// A URL being typed comes before the parameters: saving or testing fills
 /// the form from it first. False when it does not parse (the message says
 /// why), so nothing is saved or tested in its place.
-fn use_typed_url(form: &mut ConnectionForm) -> bool {
+fn use_typed_url(form: &mut ConnectionForm, locale: Locale) -> bool {
     if form.url_mode
         && !form.url.trim().is_empty()
-        && let Err(message) = apply_url(form)
+        && let Err(message) = apply_url(form, locale)
     {
         form.message = Some(message);
         return false;
@@ -11400,7 +11592,7 @@ fn use_typed_url(form: &mut ConnectionForm) -> bool {
 
 /// Fills the form from its URL field and leaves the URL mode, or says why
 /// the URL cannot be used: then the form is as it was, the URL too.
-fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
+fn apply_url(form: &mut ConnectionForm, locale: Locale) -> Result<(), String> {
     // A folder or a file's path: a Files connection over it.
     if let Some(source) = files_path(&form.url) {
         let name = match &source {
@@ -11446,6 +11638,16 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         names_tls,
         names_ca_file,
     } = tabletist_db::ParsedUrl::import(&form.url).map_err(|error| error.to_string())?;
+    // A password of the URL's own is not taken in place of 1Password's, nor
+    // dropped unsaid: the person says which it is.
+    if crate::connections::onepassword::supported(spec.driver)
+        && form.password_mode == PasswordMode::OnePassword
+        && secrets.password.is_some()
+    {
+        return Err(crate::model::PASSWORD_BESIDE_ONEPASSWORD
+            .say(locale)
+            .into_owned());
+    }
     match spec.driver {
         Driver::Sqlite => {
             let path = spec
@@ -12012,12 +12214,14 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
 
 /// Holds `request` as the Files Test whose check in full the dialog waits
 /// for, from the moment it is sent: the backend starts the check as soon as
-/// the Test answers, and only the App can stop it. Another one held is
-/// stopped. Nothing for another type's Test, which checks nothing.
+/// the Test answers, and only the App can stop it. So is a Test that asks
+/// 1Password, whose program waits for the person. Another one held is
+/// stopped. Nothing for any other Test, which has nothing to stop.
 fn hold_check(
     held: &mut Option<RequestId>,
     backend: &mut Backend,
     spec: &tabletist_db::ConnectSpec,
+    password_from: &crate::password_from::PasswordFrom,
     request: RequestId,
 ) {
     let files = match spec.driver {
@@ -12029,7 +12233,7 @@ fn hold_check(
         | tabletist_db::Driver::Redis
         | tabletist_db::Driver::ClickHouse => false,
     };
-    if !files {
+    if !files && !password_from.asks_onepassword() {
         return;
     }
     if let Some(old) = held.replace(request)
@@ -13294,6 +13498,7 @@ mod tests {
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec: ConnectSpec::sqlite("/tmp/local.db"),
             agents: Default::default(),
         };
@@ -19705,6 +19910,7 @@ masked = ["orders.email"]
 
     use crate::connections::PasswordMode;
     use crate::model::PasswordPrompt;
+    use crate::password_from::PasswordFrom;
     use crate::secrets::{SecretString, password_account};
 
     fn postgres_saved(app: &mut App, mode: PasswordMode) -> ConnectionId {
@@ -19718,6 +19924,7 @@ masked = ["orders.email"]
             password: mode,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -20563,11 +20770,11 @@ masked = ["orders.email"]
                 session,
                 request,
                 secrets,
-                password_command,
+                password_from,
                 ..
             }) => {
                 assert_eq!(secrets.password, None);
-                assert_eq!(password_command.as_deref(), Some(&words[..]));
+                assert_eq!(*password_from, PasswordFrom::Command(words.clone()));
                 (*session, *request)
             }
             other => panic!("{other:?}"),
@@ -20616,9 +20823,9 @@ masked = ["orders.email"]
             Some(Command::Connect {
                 session,
                 request,
-                password_command,
+                password_from: PasswordFrom::Command(words),
                 ..
-            }) => (*session, *request, password_command.clone().unwrap()),
+            }) => (*session, *request, words.clone()),
             other => panic!("{other:?}"),
         };
         let (session, request, _) = sent(&app);
@@ -20655,6 +20862,138 @@ masked = ["orders.email"]
         );
     }
 
+    /// The two ways a password is fetched, each as a connect sends it.
+    fn fetched_sources() -> [(PasswordMode, PasswordFrom); 2] {
+        [
+            (
+                PasswordMode::OnePassword,
+                PasswordFrom::OnePassword(crate::connections::onepassword::fixture()),
+            ),
+            (
+                PasswordMode::Command,
+                PasswordFrom::Command(vec!["token".to_owned()]),
+            ),
+        ]
+    }
+
+    /// Saves `conn` in its dialog with its password fetched as `mode` says.
+    fn save_fetched(app: &mut App, conn: &ConnectionId, mode: PasswordMode) {
+        app.apply(Action::EditConnection(conn.clone()));
+        let form = form(app);
+        form.set_password_source(mode);
+        if mode == PasswordMode::OnePassword {
+            let place = crate::connections::onepassword::fixture();
+            form.onepassword_account = place.account.as_str().into();
+            form.onepassword_reference = place.reference.as_str().into();
+        } else {
+            form.password_command = "token".into();
+        }
+        app.apply(Action::SaveConnection { connect: false });
+        assert!(app.dialog.is_none(), "it is saved: {:?}", app.dialog);
+        assert_eq!(app.connections.get(conn).unwrap().password, mode);
+    }
+
+    /// Reconnect sends `tab`'s connect at once with `from` and no password,
+    /// and once the server takes it nothing was asked of the person or of
+    /// the keyring.
+    fn reconnects_fetching(app: &mut App, tab: ConnTabId, from: &PasswordFrom) {
+        app.backend.sent.clear();
+        app.apply(Action::Reconnect(tab));
+        assert!(app.dialog.is_none(), "nobody is asked: {:?}", app.dialog);
+        match app.backend.sent.last() {
+            Some(Command::Connect {
+                secrets,
+                password_from,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(password_from, from);
+            }
+            other => panic!("{other:?}"),
+        }
+        accept_last_connect(app);
+        assert!(app.dialog.is_none());
+        let workspace = app.workspace(tab).unwrap();
+        assert!(matches!(workspace.status, SessionStatus::Connected));
+        assert!(workspace.needs_prompt.is_none() && !workspace.save_password);
+        assert!(sent_secrets(app).is_empty(), "the keyring is left alone");
+    }
+
+    /// A typed or kept password the server refused, whose prompt was
+    /// cancelled, is not asked for again once the connection is saved to
+    /// fetch it: Reconnect fetches it, and nothing typed is kept.
+    #[test]
+    fn a_refused_password_is_not_asked_for_once_it_is_fetched() {
+        for (mode, from) in fetched_sources() {
+            for before in [PasswordMode::Ask, PasswordMode::Keyring] {
+                let (mut app, _dir) = app();
+                let conn = postgres_saved(&mut app, before);
+                let tab = if before == PasswordMode::Ask {
+                    let tab = app.active_tab_id();
+                    app.apply(Action::Connect {
+                        tab,
+                        conn: conn.clone(),
+                    });
+                    prompt(&mut app).password = "typed".into();
+                    prompt(&mut app).save = true;
+                    app.apply(Action::SubmitPassword);
+                    tab
+                } else {
+                    let kept = Ok(Some(SecretString("kept".into())));
+                    connect_reading_keyring(&mut app, &conn, kept)
+                };
+                let (session, request, sent) = last_connect(&app);
+                assert!(sent.is_some());
+                app.apply(Action::Backend(Event::ConnectFailed {
+                    session,
+                    request,
+                    error: rejected(),
+                }));
+                prompt(&mut app).password = "typed again".into();
+                app.apply(Action::CancelPassword);
+                assert!(app.workspace(tab).unwrap().needs_prompt.is_some());
+
+                save_fetched(&mut app, &conn, mode);
+                let workspace = app.workspace(tab).unwrap();
+                assert!(workspace.needs_prompt.is_none(), "{mode:?}");
+                assert!(!workspace.save_password);
+                assert!(workspace.secrets.password.is_none());
+                assert!(
+                    !app.backend.sent.iter().any(|sent| matches!(
+                        sent,
+                        Command::StoreSecret {
+                            secret: Some(_),
+                            ..
+                        }
+                    )),
+                    "nothing is written to the keyring"
+                );
+
+                reconnects_fetching(&mut app, tab, &from);
+                assert_eq!(app.workspace(tab).unwrap().password_mode, mode);
+                assert_eq!(app.connections.get(&conn).unwrap().password, mode);
+            }
+        }
+    }
+
+    /// Whatever a tab still holds of a typed password, one that is fetched
+    /// is neither asked for nor written to the keyring.
+    #[test]
+    fn what_is_left_of_a_typed_password_is_not_used_for_a_fetched_one() {
+        for (mode, from) in fetched_sources() {
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Ask);
+            save_fetched(&mut app, &conn, mode);
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect { tab, conn });
+            let workspace = app.workspace_mut(tab).unwrap();
+            workspace.needs_prompt = Some("refused".into());
+            workspace.save_password = true;
+            workspace.secrets.password = Some("typed".into());
+            reconnects_fetching(&mut app, tab, &from);
+        }
+    }
+
     /// Why a password command cannot be tested or saved is said in the
     /// person's language, by the Test and by Save alike.
     #[test]
@@ -20663,7 +21002,7 @@ masked = ["orders.email"]
         app.locale = crate::i18n::Locale::Russian;
         let conn = postgres_saved(&mut app, PasswordMode::Keyring);
         app.apply(Action::EditConnection(conn));
-        form(&mut app).set_runs_command(true);
+        form(&mut app).set_password_source(PasswordMode::Command);
         form(&mut app).password_command = "token 'prod".into();
         app.apply(Action::TestConnection);
         assert!(
@@ -20700,16 +21039,17 @@ masked = ["orders.email"]
             };
             let request = *request;
             app.apply(Action::EditConnection(conn));
-            form(&mut app).set_runs_command(true);
+            form(&mut app).set_password_source(PasswordMode::Command);
             form(&mut app).password_command = "token".into();
             app.apply(Action::SaveConnection { connect: false });
             app.apply(Action::Backend(Event::SecretLoaded { request, result }));
             assert!(app.dialog.is_none(), "{:?}", app.dialog);
             assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
             match app.backend.sent.last() {
-                Some(Command::Connect {
-                    password_command, ..
-                }) => assert_eq!(password_command.as_deref(), Some(&["token".to_owned()][..])),
+                Some(Command::Connect { password_from, .. }) => assert_eq!(
+                    *password_from,
+                    PasswordFrom::Command(vec!["token".to_owned()])
+                ),
                 other => panic!("{other:?}"),
             }
         }
@@ -20871,14 +21211,14 @@ masked = ["orders.email"]
         match app.backend.sent.last() {
             Some(Command::Connect {
                 spec,
-                password_command,
+                password_from,
                 ..
             }) => {
                 assert_eq!(spec.host, "db.example.com");
                 assert_eq!(spec.database, "reports");
                 assert_eq!(
-                    password_command.as_deref(),
-                    Some(&["old-token".to_owned()][..])
+                    *password_from,
+                    PasswordFrom::Command(vec!["old-token".to_owned()])
                 );
             }
             other => panic!("{other:?}"),
@@ -20902,16 +21242,464 @@ masked = ["orders.email"]
         app.workspace_mut(tab).unwrap().secrets.password = Some("stale".into());
         let opener = app.export_opener(app.workspace(tab).unwrap());
         assert_eq!(
-            opener.password_command.as_deref(),
-            Some(&["gcloud".to_owned(), "sql".into()][..])
+            opener.password_from,
+            PasswordFrom::Command(vec!["gcloud".to_owned(), "sql".into()])
         );
         assert_eq!(opener.secrets.password, None);
         // A connection that keeps its password sends the tab's, and no
         // command.
         app.workspace_mut(tab).unwrap().password_mode = PasswordMode::Keyring;
         let opener = app.export_opener(app.workspace(tab).unwrap());
-        assert_eq!(opener.password_command, None);
+        assert_eq!(opener.password_from, PasswordFrom::Given);
         assert_eq!(opener.secrets.password.as_deref(), Some("stale"));
+    }
+
+    /// Moves `conn`'s password to 1Password, as an edit of the file does.
+    fn put_in_onepassword(app: &mut App, conn: &ConnectionId) {
+        let saved = app
+            .connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == *conn)
+            .unwrap();
+        saved.password = PasswordMode::OnePassword;
+        saved.onepassword = Some(crate::connections::onepassword::fixture());
+    }
+
+    /// A password in 1Password is the backend's to read: the connect goes
+    /// out with its place and no password, and again on each Reconnect.
+    /// Neither 1Password's refusal nor the server's asks anybody for
+    /// another password, reads the keyring or sends the one a tab holds.
+    #[test]
+    fn a_password_in_1password_is_read_by_the_backend_on_every_connect() {
+        for spec in [
+            None,
+            Some(tabletist_db::ConnectSpec::redis("cache.example.com", 6379)),
+            Some(
+                tabletist_db::ConnectSpec::from_url("clickhouse://reader@ch.example.com")
+                    .unwrap()
+                    .0,
+            ),
+        ] {
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+            if let Some(spec) = spec {
+                app.connections
+                    .connections
+                    .iter_mut()
+                    .find(|saved| saved.id == conn)
+                    .unwrap()
+                    .spec = spec;
+            }
+            put_in_onepassword(&mut app, &conn);
+            let place = PasswordFrom::OnePassword(crate::connections::onepassword::fixture());
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect { tab, conn });
+            let connect = |app: &App| match app.backend.sent.last() {
+                Some(Command::Connect {
+                    session,
+                    request,
+                    secrets,
+                    password_from,
+                    ..
+                }) => {
+                    assert_eq!(secrets.password, None);
+                    assert_eq!(*password_from, place);
+                    (*session, *request)
+                }
+                other => panic!("{other:?}"),
+            };
+            let (mut session, mut request) = connect(&app);
+            for error in [
+                Error::OnePassword(tabletist_db::OnePasswordFailure::Refused),
+                Error::Auth("password authentication failed".into()),
+            ] {
+                app.apply(Action::Backend(Event::ConnectFailed {
+                    session,
+                    request,
+                    error,
+                }));
+                assert!(app.dialog.is_none(), "nobody is asked");
+                let workspace = app.workspace_mut(tab).unwrap();
+                assert_eq!(workspace.password_mode, PasswordMode::OnePassword);
+                assert!(workspace.needs_prompt.is_none());
+                assert!(!workspace.connects_unasked());
+                workspace.secrets.password = Some("stale".into());
+                let opener = app.export_opener(app.workspace(tab).unwrap());
+                assert_eq!(opener.password_from, place);
+                assert_eq!(opener.secrets.password, None);
+                app.apply(Action::Reconnect(tab));
+                (session, request) = connect(&app);
+            }
+            assert!(sent_secrets(&app).is_empty(), "the keyring is left alone");
+        }
+    }
+
+    /// 1Password with no place in it known opens nothing: not without a
+    /// password, and not with the one a tab still holds.
+    #[test]
+    fn a_missing_place_in_1password_connects_to_nothing() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::OnePassword);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        app.workspace_mut(tab).unwrap().secrets.password = Some("stale".into());
+        app.apply(Action::Reconnect(tab));
+        let workspace = app.workspace(tab).unwrap();
+        assert!(
+            matches!(
+                &workspace.status,
+                SessionStatus::Disconnected(Error::OnePassword(
+                    tabletist_db::OnePasswordFailure::NoPlace
+                ))
+            ),
+            "{:?}",
+            workspace.status
+        );
+        assert!(app.dialog.is_none(), "nobody is asked");
+        assert!(sent_secrets(&app).is_empty());
+        assert!(
+            !app.backend
+                .sent
+                .iter()
+                .any(|sent| matches!(sent, Command::Connect { .. }))
+        );
+    }
+
+    /// The dialog's Test has the backend read the password too, says what
+    /// to do when 1Password gives none, and is stopped, with its program,
+    /// once the dialog closes. Saving there keeps the place in 1Password.
+    #[test]
+    fn a_test_reads_the_password_from_1password_until_the_dialog_closes() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        put_in_onepassword(&mut app, &conn);
+        let tested = |app: &App| {
+            app.backend
+                .sent
+                .iter()
+                .rev()
+                .find_map(|sent| match sent {
+                    Command::Test {
+                        request,
+                        secrets,
+                        password_from,
+                        ..
+                    } => {
+                        assert_eq!(secrets.password, None);
+                        assert_eq!(
+                            *password_from,
+                            PasswordFrom::OnePassword(crate::connections::onepassword::fixture())
+                        );
+                        Some(*request)
+                    }
+                    _ => None,
+                })
+                .expect("a Test was sent")
+        };
+        app.apply(Action::EditConnection(conn.clone()));
+        app.apply(Action::TestConnection);
+        let first = tested(&app);
+        app.apply(Action::Backend(Event::Tested {
+            request: first,
+            result: Err(Error::OnePassword(
+                tabletist_db::OnePasswordFailure::Refused,
+            )),
+        }));
+        assert!(
+            matches!(
+                &form(&mut app).test,
+                TestState::Failed(why) if why.contains("Unlock 1Password")
+            ),
+            "{:?}",
+            form(&mut app).test
+        );
+        app.apply(Action::TestConnection);
+        let second = tested(&app);
+        assert_ne!(first, second);
+        let stopped = |app: &App| {
+            app.backend
+                .sent
+                .iter()
+                .any(|sent| matches!(sent, Command::StopCheck { request } if *request == second))
+        };
+        assert!(!stopped(&app));
+        app.apply(Action::CloseDialog);
+        assert!(stopped(&app));
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).name = "Renamed".into();
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = app.connections.get(&conn).unwrap();
+        assert_eq!(saved.name, "Renamed");
+        assert_eq!(saved.password, PasswordMode::OnePassword);
+        assert_eq!(
+            saved.onepassword,
+            Some(crate::connections::onepassword::fixture())
+        );
+        assert!(sent_secrets(&app).is_empty());
+    }
+
+    /// Test access asks for the place typed and nothing else, says whether
+    /// 1Password gave a password, and ends its program when it is cancelled,
+    /// when the place or the source changes and when the dialog closes. A
+    /// late answer changes nothing.
+    #[test]
+    fn test_access_asks_for_the_place_typed_until_it_changes() {
+        use crate::model::AccessState;
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn));
+        // Another source has nothing to ask 1Password for.
+        app.apply(Action::TestPasswordAccess);
+        assert_eq!(form(&mut app).access, AccessState::Idle);
+        let place = crate::connections::onepassword::fixture();
+        form(&mut app).set_password_source(PasswordMode::OnePassword);
+        form(&mut app).onepassword_reference = place.reference.as_str().into();
+        // Without an account nothing is asked, and why is said.
+        let before = app.backend.sent.len();
+        app.apply(Action::TestPasswordAccess);
+        assert!(matches!(
+            &form(&mut app).access,
+            AccessState::Failed(why) if why.contains("UUID")
+        ));
+        assert_eq!(app.backend.sent.len(), before);
+        form(&mut app).onepassword_account = place.account.as_str().into();
+        app.apply(Action::ConnectionEdited);
+        assert_eq!(form(&mut app).access, AccessState::Idle);
+        let start = |app: &mut App| {
+            app.apply(Action::TestPasswordAccess);
+            match app.backend.sent.last() {
+                Some(Command::TestAccess { request, place: at }) => {
+                    assert_eq!(*at, place);
+                    *request
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let answer = |app: &mut App, request, result| {
+            app.apply(Action::Backend(Event::AccessTested { request, result }));
+        };
+        for (result, passed) in [
+            (Ok(()), true),
+            (Err(tabletist_db::OnePasswordFailure::Refused), false),
+        ] {
+            let request = start(&mut app);
+            // A second press starts no second one.
+            let sent = app.backend.sent.len();
+            app.apply(Action::TestPasswordAccess);
+            assert_eq!(app.backend.sent.len(), sent);
+            answer(&mut app, request, result);
+            match &form(&mut app).access {
+                AccessState::Passed => assert!(passed),
+                AccessState::Failed(why) => assert!(!passed && why.contains("Unlock 1Password")),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(app.backend.sent.len(), sent, "nothing is left to stop");
+        }
+        let edits: [fn(&mut App); 5] = [
+            |app| app.apply(Action::CancelPasswordAccess),
+            |app| {
+                form(app).onepassword_reference = "op://Bookshop/Other/password".into();
+                app.apply(Action::ConnectionEdited);
+                let place = crate::connections::onepassword::fixture();
+                form(app).onepassword_reference = place.reference.as_str().into();
+            },
+            |app| {
+                app.apply(Action::SetPasswordSource(PasswordMode::Ask));
+                form(app).set_password_source(PasswordMode::OnePassword);
+            },
+            |app| {
+                app.apply(Action::SetDriver(Driver::Redis));
+                app.apply(Action::ConnectionEdited);
+                app.apply(Action::SetDriver(Driver::MySql));
+                form(app).set_password_source(PasswordMode::OnePassword);
+            },
+            |app| app.apply(Action::CloseDialog),
+        ];
+        for edit in edits {
+            let request = start(&mut app);
+            edit(&mut app);
+            let stops = app.backend.sent.iter();
+            let stops = stops
+                .filter(|sent| matches!(sent, Command::StopCheck { request: at } if *at == request))
+                .count();
+            assert_eq!(stops, 1);
+            answer(&mut app, request, Ok(()));
+            if app.dialog.is_some() {
+                assert_eq!(form(&mut app).access, AccessState::Idle);
+            }
+        }
+    }
+
+    /// Another source takes away the password typed for the last one and
+    /// what a Test, done or running, said of it; a Test and a save asked
+    /// after it are of the new source.
+    #[test]
+    fn choosing_a_source_clears_the_old_ones_password_and_test() {
+        let (mut app, _dir) = app();
+        postgres_form(&mut app);
+        let place = crate::connections::onepassword::fixture();
+        form(&mut app).name = "Bookshop".into();
+        form(&mut app).password = "hunter2".into();
+        form(&mut app).password_command = "token".into();
+        form(&mut app).onepassword_account = place.account.as_str().into();
+        form(&mut app).onepassword_reference = place.reference.as_str().into();
+        let test = |app: &mut App| {
+            app.apply(Action::TestConnection);
+            match app.backend.sent.last() {
+                Some(Command::Test {
+                    request,
+                    password_from,
+                    secrets,
+                    ..
+                }) => (*request, password_from.clone(), secrets.password.clone()),
+                other => panic!("{other:?}"),
+            }
+        };
+        let (request, from, typed) = test(&mut app);
+        assert_eq!(
+            (from, typed.as_deref()),
+            (PasswordFrom::Given, Some("hunter2"))
+        );
+        app.apply(Action::Backend(Event::Tested {
+            request,
+            result: Ok(None),
+        }));
+        assert_eq!(form(&mut app).test, TestState::Passed);
+        app.apply(Action::SetPasswordSource(PasswordMode::OnePassword));
+        assert!(form(&mut app).password.is_empty());
+        assert_eq!(form(&mut app).test, TestState::Idle);
+        let (request, from, typed) = test(&mut app);
+        assert_eq!((from, typed), (PasswordFrom::OnePassword(place), None));
+        // Still asking 1Password: it is stopped, and its answer is late.
+        app.apply(Action::SetPasswordSource(PasswordMode::Command));
+        assert_eq!(form(&mut app).test, TestState::Idle);
+        assert!(matches!(
+            app.backend.sent.last(),
+            Some(Command::StopCheck { request: stopped }) if *stopped == request
+        ));
+        app.apply(Action::Backend(Event::Tested {
+            request,
+            result: Ok(None),
+        }));
+        assert_eq!(form(&mut app).test, TestState::Idle);
+        app.apply(Action::SaveConnection { connect: false });
+        assert_eq!(
+            app.connections.connections[0].password,
+            PasswordMode::Command
+        );
+    }
+
+    /// Moving a saved connection to 1Password deletes the keyring's copy
+    /// and saves the place alone; what is wrong with it is said in the
+    /// person's language, and nothing is saved.
+    #[test]
+    fn a_connection_moved_to_1password_in_the_dialog_saves_its_place() {
+        let (mut app, _dir) = app();
+        app.locale = crate::i18n::Locale::Russian;
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password = "hunter2".into();
+        form(&mut app).set_password_source(PasswordMode::OnePassword);
+        app.apply(Action::SaveConnection { connect: false });
+        let said = form(&mut app).message.clone().expect("it is refused");
+        assert!(
+            said.contains("1Password") && !said.contains("Give"),
+            "{said}"
+        );
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        let place = crate::connections::onepassword::fixture();
+        form(&mut app).onepassword_account = place.account.as_str().into();
+        form(&mut app).onepassword_reference = place.reference.as_str().into();
+        app.apply(Action::SaveConnection { connect: false });
+        assert!(app.dialog.is_none());
+        let saved = app.connections.get(&conn).unwrap();
+        assert_eq!(saved.password, PasswordMode::OnePassword);
+        assert_eq!(saved.onepassword, Some(place));
+        assert!(matches!(
+            sent_secrets(&app).as_slice(),
+            [Command::StoreSecret { secret: None, account, .. }]
+                if *account == password_account(&conn)
+        ));
+    }
+
+    /// A URL's own password is neither taken in place of 1Password's nor
+    /// dropped unsaid; one without a password fills the fields.
+    #[test]
+    fn a_url_with_a_password_is_refused_beside_1password() {
+        let (mut app, _dir) = app();
+        postgres_form(&mut app);
+        form(&mut app).set_password_source(PasswordMode::OnePassword);
+        let host = form(&mut app).host.clone();
+        form(&mut app).url = "postgres://me:hunter2@other.example.com/app".into();
+        app.apply(Action::ApplyUrl);
+        let said = form(&mut app).message.clone().expect("it is refused");
+        assert!(said.contains("1Password") && !said.contains("hunter2"));
+        assert_eq!(form(&mut app).host, host);
+        assert!(form(&mut app).password.is_empty());
+        form(&mut app).url = "postgres://me@other.example.com/app".into();
+        app.apply(Action::ApplyUrl);
+        assert_eq!(form(&mut app).host, "other.example.com");
+        assert_eq!(form(&mut app).password_source(), PasswordMode::OnePassword);
+    }
+
+    #[test]
+    fn a_redis_or_clickhouse_url_does_not_replace_a_1password_link() {
+        for (driver, url) in [
+            (Driver::Redis, "redis://me:hunter2@other.example.com/0"),
+            (
+                Driver::ClickHouse,
+                "clickhouse://me:hunter2@other.example.com",
+            ),
+        ] {
+            let (mut app, _dir) = app();
+            postgres_form(&mut app);
+            app.apply(Action::SetDriver(driver));
+            let original = form(&mut app).host.clone();
+            let place = crate::connections::onepassword::fixture();
+            form(&mut app).set_password_source(PasswordMode::OnePassword);
+            form(&mut app).take_place(&place);
+            form(&mut app).url = url.into();
+            app.apply(Action::RedisUrlTyped);
+            assert!(form(&mut app).password.is_empty());
+            app.apply(Action::ApplyUrl);
+            let form = form(&mut app);
+            assert_eq!(form.host, original);
+            assert!(form.password.is_empty());
+            assert_eq!(form.typed_onepassword(), Ok(place));
+            let why = form.message.as_deref().unwrap();
+            assert!(why.contains("1Password") && !why.contains("hunter2"));
+        }
+    }
+
+    /// A keyring write that ends after the connection moved to 1Password
+    /// does not take it back to the keyring.
+    #[test]
+    fn a_keyring_write_that_ends_after_a_switch_to_1password_keeps_it() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        put_in_onepassword(&mut app, &conn);
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::OnePassword
+        );
+        assert!(matches!(
+            app.backend.sent.last(),
+            Some(Command::StoreSecret { secret: None, account, .. })
+                if *account == password_account(&conn)
+        ));
     }
 
     /// Ticking the box deletes the password the keyring kept, keeps
@@ -20922,25 +21710,23 @@ masked = ["orders.email"]
         let conn = postgres_saved(&mut app, PasswordMode::Keyring);
         app.apply(Action::EditConnection(conn.clone()));
         form(&mut app).password = "typed".into();
-        form(&mut app).set_runs_command(true);
+        form(&mut app).set_password_source(PasswordMode::Command);
         form(&mut app).password_command = "aws rds generate-db-auth-token".into();
         app.apply(Action::TestConnection);
         match app.backend.sent.last() {
             Some(Command::Test {
                 secrets,
-                password_command,
+                password_from,
                 ..
             }) => {
                 assert_eq!(secrets.password, None);
                 assert_eq!(
-                    password_command.as_deref(),
-                    Some(
-                        &[
-                            "aws".to_owned(),
-                            "rds".into(),
-                            "generate-db-auth-token".into()
-                        ][..]
-                    )
+                    *password_from,
+                    PasswordFrom::Command(vec![
+                        "aws".to_owned(),
+                        "rds".into(),
+                        "generate-db-auth-token".into()
+                    ])
                 );
             }
             other => panic!("{other:?}"),
@@ -21458,6 +22244,7 @@ masked = ["orders.email"]
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -21708,6 +22495,7 @@ masked = ["orders.email"]
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
             password_command: Vec::new(),
+            onepassword: None,
             spec,
             agents: Default::default(),
         };
@@ -21820,6 +22608,7 @@ masked = ["orders.email"]
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
                 password_command: Vec::new(),
+                onepassword: None,
                 spec,
                 agents: Default::default(),
             };
@@ -22129,6 +22918,35 @@ masked = ["orders.email"]
             match app.backend.sent.last() {
                 Some(Command::Connect { secrets, .. }) => secrets.clone(),
                 other => panic!("expected a Connect, got {other:?}"),
+            }
+        }
+
+        /// A database password that is fetched changes nothing for the
+        /// SSH secret: one that was refused is still asked for.
+        #[test]
+        fn a_refused_ssh_password_is_asked_for_beside_a_fetched_password() {
+            for (mode, _) in fetched_sources() {
+                let (mut app, _dir) = app();
+                let conn = ssh_password_saved(&mut app, PasswordMode::Ask);
+                let tab = app.active_tab_id();
+                app.apply(Action::Connect {
+                    tab,
+                    conn: conn.clone(),
+                });
+                app.apply(Action::CancelPassword);
+                let workspace = app.workspace_mut(tab).unwrap();
+                workspace.needs_ssh_prompt = Some("refused".into());
+                workspace.save_ssh = true;
+                workspace.secrets.ssh_password = Some("typed".into());
+                save_fetched(&mut app, &conn, mode);
+                let workspace = app.workspace(tab).unwrap();
+                assert_eq!(workspace.needs_ssh_prompt.as_deref(), Some("refused"));
+                assert!(workspace.save_ssh);
+                assert_eq!(workspace.secrets.ssh_password.as_deref(), Some("typed"));
+                app.apply(Action::Reconnect(tab));
+                let asked = prompt(&mut app);
+                assert!(asked.kind.is_ssh());
+                assert_eq!(asked.message.as_deref(), Some("refused"));
             }
         }
 
@@ -23405,6 +24223,39 @@ masked = ["orders.email"]
             let sent = harness.app.backend.sent.len();
             harness.app.close_idle(used + 60 * MINUTE);
             assert_eq!(harness.app.backend.sent.len(), sent);
+        }
+
+        /// A tab closed while idle asks 1Password again only when the
+        /// person next uses it, never on a frame of its own.
+        #[test]
+        fn a_password_in_1password_is_read_again_only_on_the_next_use() {
+            let mut harness = Harness::new();
+            let (tab, _, used) = loaded(&mut harness);
+            let place = crate::connections::onepassword::fixture();
+            let workspace = harness.app.workspace_mut(tab).unwrap();
+            workspace.password_mode = PasswordMode::OnePassword;
+            workspace.onepassword = Some(place.clone());
+            harness.app.close_idle(used + 30 * MINUTE);
+            let before = harness.app.backend.sent.len();
+            harness.app.apply_actions();
+            assert!(matches!(status(&harness, tab), SessionStatus::Idle));
+            assert!(
+                !harness.app.backend.sent[before..]
+                    .iter()
+                    .any(|sent| matches!(sent, Command::Connect { .. }))
+            );
+            harness.app.apply(Action::Refresh(tab));
+            let connects: Vec<_> = harness.app.backend.sent[before..]
+                .iter()
+                .filter_map(|sent| match sent {
+                    Command::Connect { password_from, .. } => Some(password_from.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                connects,
+                [crate::password_from::PasswordFrom::OnePassword(place)]
+            );
         }
 
         #[test]

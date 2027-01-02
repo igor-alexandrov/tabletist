@@ -41,7 +41,10 @@ fn counts(workspace: &Workspace, at: At) -> bool {
         .object_tab(at.tab)
         .is_some_and(|object| !object.rows.is_loading() && !object.structure.is_loading());
     let up = match workspace.status {
-        SessionStatus::Connected | SessionStatus::Idle => true,
+        SessionStatus::Connected => true,
+        // Counting is not worth asking the person to unlock 1Password: the
+        // next thing they ask of the session opens it, and counts too.
+        SessionStatus::Idle => !workspace.needs_onepassword(),
         // What was asked of a session that is opened again waits for it.
         SessionStatus::Connecting { .. } => workspace.woken,
         SessionStatus::Disconnected(_) | SessionStatus::Cancelled => false,
