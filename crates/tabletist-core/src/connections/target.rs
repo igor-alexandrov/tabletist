@@ -36,6 +36,9 @@ pub struct Target {
     pub sqlite_path: Option<String>,
     pub bigquery_key: Option<String>,
     pub tls: Json,
+    /// Keep existing targets byte-for-byte identical for the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_binding: Option<tabletist_db::ChannelBinding>,
     pub ca_file: Option<String>,
     /// The SSH route: host, port, user and how it signs in (a key file's
     /// path, never its contents).
@@ -241,6 +244,7 @@ fn described(
         sqlite_path,
         bigquery_key,
         tls,
+        channel_binding,
         ca_file,
         ssh,
         // `keys_target` takes it, and `target_within` the attachments.
@@ -283,6 +287,8 @@ fn described(
         sqlite_path: path_text(&sqlite_path)?,
         bigquery_key: path_text(bigquery_key)?,
         tls: data(tls)?,
+        channel_binding: (*channel_binding != tabletist_db::ChannelBinding::Prefer)
+            .then_some(*channel_binding),
         ca_file: path_text(ca_file)?,
         ssh: ssh.as_ref().map(|ssh| data(ssh)).transpose()?,
         files: files.as_ref().map(|files| data(files)).transpose()?,

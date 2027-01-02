@@ -57,6 +57,10 @@ fn every_part_of_what_is_reached_changes_the_target() {
             "driver",
             Box::new(|saved| saved.spec.driver = Driver::MySql),
         ),
+        (
+            "channel binding",
+            Box::new(|saved| saved.spec.channel_binding = tabletist_db::ChannelBinding::Require),
+        ),
         ("tls", Box::new(|saved| saved.spec.tls = TlsMode::Disable)),
         (
             "ca file",

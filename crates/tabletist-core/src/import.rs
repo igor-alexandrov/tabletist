@@ -314,7 +314,7 @@ pub enum Why {
     Service(String),
     /// A TLS mode Tabletist does not know.
     TlsMode(String),
-    /// A check Tabletist cannot make (`channel_binding=require`,
+    /// A check Tabletist cannot make (`require_auth`,
     /// `sslcrl`, …): the key, as the file writes it.
     Requirement(String),
     /// PostgreSQL's `verify-ca` with no CA certificate, named or default:
@@ -580,6 +580,26 @@ fn rank(mode: TlsMode) -> u8 {
         TlsMode::VerifyCa => 3,
         TlsMode::VerifyFull => 4,
     }
+}
+
+/// Multiple sources must agree. In particular a later JDBC property
+/// must never silently drop a URL's requirement, or vice versa.
+fn take_binding(slot: &mut Option<tabletist_db::ChannelBinding>, value: &str) -> Result<(), Why> {
+    let mode = tabletist_db::ChannelBinding::parse(value)
+        .filter(|mode| slot.is_none_or(|was| was == *mode))
+        .ok_or_else(|| Why::Requirement("channel_binding".into()))?;
+    *slot = Some(mode);
+    Ok(())
+}
+
+fn binding_for(
+    mode: Option<tabletist_db::ChannelBinding>,
+    tls: TlsMode,
+) -> Result<tabletist_db::ChannelBinding, Why> {
+    let mode = mode.unwrap_or_default();
+    mode.validate(tls)
+        .map_err(|_| Why::Requirement("channel_binding=require".into()))?;
+    Ok(mode)
 }
 
 /// libpq's `sslmode` words and MySQL's `ssl-mode` ones, exactly: a word

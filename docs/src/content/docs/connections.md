@@ -16,6 +16,7 @@ saved connections. Each row shows
 the connection's environment and when it was last used, and
 **Find connection…** searches by name, by the group you gave it, or by
 `user@host:port/database`.
+:look[In the Omarchy look, hover over a row with shortened connection details to read the full line.]{omarchy all}
 
 <a class="shot" href="/assets/images/macos-connections.webp"><img src="/assets/images/macos-connections.webp" alt="The connection picker: three connections named Bookshop grouped under that name, and two local ones" width="2560" height="1600" loading="lazy"></a>
 
@@ -115,7 +116,7 @@ imported**:
   hosts, or one of DBeaver's network profiles;
 - a sign-in other than a password (Kerberos, a cloud's tokens);
 - a TLS mode Tabletist does not know, and a check it cannot make
-  (`channel_binding=require`, `sslcrl`, `require_auth`,
+  (`sslcrl`, `require_auth`,
   `sslrootcert=system` with a mode weaker than `verify-full`): imported,
   it would connect less safely than the file asks;
 - a connection that checks the server against a CA certificate Tabletist
@@ -171,6 +172,19 @@ the host name. A DBeaver connection that checks the certificate alone, or
 names a CA certificate and only requires TLS, is imported as
 `verify-full`, and the review says so.
 
+## When a PostgreSQL connection drops
+
+If the server closes the connection while you are idle, Tabletist shows
+**Reconnect** as soon as the driver reports the closure. There is no
+need to refresh the tree. Tabletist sends no periodic queries to check
+the connection. A silent network failure may only become apparent when
+you next use the connection or the operating system reports an error.
+
+Choose **Reconnect** to open a new session in the same tab. Pending grid
+changes, text in the cell you were editing and SQL drafts stay in the
+window. Reconnecting does not save them or rerun SQL. If a connection
+dropped during a save, check what committed before trying again.
+
 ## Another database of the server
 
 The chip of the connection you are in (the start screen's **Switch
@@ -190,20 +204,24 @@ editors where
 
 ## Fields
 
+Press :key[Tab] to move through the form or :key[Shift+Tab] to go back.
+In a short window, the form scrolls to bring the focused field into view.
+
 | Field | Notes |
 | --- | --- |
 | **Name** | Left empty, it becomes `user@host:port/database`, the file's name or the BigQuery project |
-| **Type** | SQLite, PostgreSQL, MySQL, BigQuery, Files, Redis or ClickHouse, as radio buttons in rows above the name. :look[In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose.]{all}:look[The type is one Tab stop and the arrow keys choose.]{mac win linux}:look[Each type is a Tab stop and :key[Enter] or :key[Space] picks it.]{omarchy} MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Saving a connection you have used under another type asks first |
+| **Type** | SQLite, PostgreSQL, [Neon](/neon/) (a PostgreSQL preset), MySQL, BigQuery, Files, Redis or ClickHouse, as radio buttons in rows above the name. :look[In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose.]{all}:look[The type is one Tab stop and the arrow keys choose.]{mac win linux}:look[Each type is a Tab stop and :key[Enter] or :key[Space] picks it.]{omarchy} MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Leaving Neon clears any URL still in its masked field. Saving a connection you have used under another type asks first |
 | **Group** | The group the picker lists it under: one the picker shows, or **New group…**, which turns the box into a field for a new group's name (Esc goes back). A connection put in the group it would be in anyway, the name it shares, Local or Remote, has none of its own, and follows its name and server. See [The picker](#the-picker) |
 | **Environment** | local, dev, staging, production or none. Sets the connection's color |
 | **File** | SQLite only |
 | **Project**, **Key file** | BigQuery only. See [BigQuery](#bigquery) |
 | **Source** | Files only. See [Files](#files) |
 | **Host**, **Port** | The port defaults to 5432 for PostgreSQL, 3306 for MySQL and 6379 for Redis, and for ClickHouse [follows the SSL mode](#clickhouse) |
+| **Advanced** (Neon) | Expand to change the port, choose a CA certificate or configure SSH. The [Neon preset](/neon/#how-the-preset-works) fixes SSL mode at `verify-full` and channel binding at `require` |
 | **Database**, **Username**, **Use TLS**, **Browsing** | Redis only. See [Redis](#redis) |
 | **Database** | Left empty, PostgreSQL uses the user's name, MySQL selects no database and ClickHouse uses the user's default one |
 | **User**, **Password** | See [Passwords](#passwords) |
-| **SSL mode**, **CA certificate** | See [TLS](#tls) |
+| **SSL mode**, **CA certificate**, **Channel binding** (PostgreSQL) | See [TLS](#tls) |
 | **Connect through SSH tunnel** | See [SSH tunnels](#ssh-tunnels) |
 | **Open read-only** | See [Open read-only](#open-read-only) |
 | **Agents** | See [Agents](#agents) |
@@ -387,7 +405,11 @@ redis-cli -h cache.example.com -p 6380 -n 2 --user reader --tls
   is read too: its `-h`, `-p`, `-n`, `-a`, `--user`, `--pass`, `--tls`,
   `--cacert`, `--cert`, `--key` and `-u`.
 - `sslmode` (also `ssl-mode` or `ssl_mode`) sets the SSL mode, and
-  `sslrootcert` (also `ssl-ca`) the CA certificate. For BigQuery,
+  `sslrootcert` (also `ssl-ca`) the CA certificate. PostgreSQL URLs also
+  accept `channel_binding` and `sslrootcert=system`. The latter clears the
+  CA file, uses the system roots and requires `verify-full`. Omit `sslmode`
+  to select it automatically or set it to `verify-full` explicitly.
+  For BigQuery,
   `credentials` sets the key file. Other parameters are ignored, but a
   ClickHouse URL with one Tabletist does not know is refused.
 - A URL cannot be given on the command line.
@@ -699,10 +721,26 @@ The SSL modes are libpq's:
 In a URL, `allow` is read as `prefer`. The default is the dialog's: a
 [ClickHouse URL](#clickhouse-urls) without a mode has rules of its own.
 
+PostgreSQL's **Channel binding** ties password authentication to the TLS
+connection. With `prefer` (the default), Tabletist uses it when available.
+With `require`, the server must support SCRAM-SHA-256-PLUS. This requires
+TLS even when **SSL mode** is `prefer` and conflicts with `disable`.
+With `disable`, Tabletist skips channel binding. Pasting a URL without
+`channel_binding` keeps the form's choice.
+
+The [Neon preset](/neon/) requires a verified host and channel binding
+for both direct and pooled URLs. For interactive work, we recommend
+turning off **Connection pooling** in the Neon Console. This example
+uses a direct endpoint.
+
+```text
+postgresql://role@ep-example-123.us-east-2.aws.neon.tech/shop?sslmode=verify-full&channel_binding=require
+```
+
 The CA certificate file can be PEM (`.pem`, `.crt`) or one certificate
 in binary DER, as most `.cer` files are.
 
-Unless the mode checks the certificate, someone on the network between
+Unless the mode checks the certificate or PostgreSQL requires channel binding, someone on the network between
 you and a remote server can read the password. To prevent that, use
 `verify-full` or an SSH tunnel. The dialog warns you when this applies.
 

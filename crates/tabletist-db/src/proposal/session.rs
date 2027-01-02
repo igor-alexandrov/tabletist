@@ -46,15 +46,17 @@ impl<'a> Session<'a> {
     }
 
     /// What opens the preview's one read-only snapshot.
-    pub(super) fn begin_read(&self) -> &'static [&'static str] {
+    pub(super) fn begin_read(&self) -> Vec<String> {
         match self {
-            Self::Postgres(_) => &["BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ"],
-            Self::MySql { .. } => &[
-                "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
-                "START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT",
+            Self::Postgres(_) => vec![crate::pg::with_local_settings(
+                "BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ",
+            )],
+            Self::MySql { .. } => vec![
+                "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ".to_owned(),
+                "START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT".to_owned(),
             ],
             // A deferred transaction reads one snapshot from its first read.
-            Self::Sqlite(_) => &["BEGIN"],
+            Self::Sqlite(_) => vec!["BEGIN".to_owned()],
         }
     }
 

@@ -153,6 +153,10 @@ To build the standalone CLI, run `cargo build --release --locked -p tabletist-cl
 See [AGENTS.md](AGENTS.md) for the architecture, test suites and release
 process. To report a bug or suggest a feature, [open an issue](https://github.com/tabletist/tabletist/issues).
 
+## Sponsor
+
+[Neon](https://neon.com/) sponsors Tabletist. See [Connect to Neon](https://tabletist.com/neon/) for direct (recommended) and pooled connection setup.
+
 ## License
 
 Tabletist is [MIT licensed](LICENSE). Bundled fonts and icons retain their

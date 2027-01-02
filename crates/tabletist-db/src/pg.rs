@@ -43,8 +43,26 @@ mod write;
 /// either goes with its rollback.
 const PRINTS_EXACTLY: &str = "SET extra_float_digits = 3; SET DateStyle = 'ISO'";
 
+/// A transaction pool can assign a backend that never saw session_setup.
+/// Set these before parsing any user SQL and before the guard savepoint so
+/// rolling back to it keeps them. BEGIN decides the transaction's access.
+const LOCAL_SETTINGS: [&str; 4] = [
+    "SET LOCAL client_encoding = 'UTF8'",
+    "SET LOCAL standard_conforming_strings = on",
+    "SET LOCAL extra_float_digits = 3",
+    "SET LOCAL DateStyle = 'ISO'",
+];
+
+/// Send the settings with the existing opening message, without another
+/// round trip. Only fixed SQL precedes them.
+pub(crate) fn with_local_settings(start: &str) -> String {
+    format!("{start}; {}", LOCAL_SETTINGS.join("; "))
+}
+
 pub(crate) struct Conn {
     pub(crate) client: tokio::sync::Mutex<tokio_postgres::Client>,
+    /// The driver task owns the sole sender and never sends a value.
+    pub(crate) ended: tokio::sync::watch::Receiver<()>,
     cancel: Cancel,
     pub(crate) tls: MakeRustlsConnect,
     config: tokio_postgres::Config,
@@ -322,7 +340,12 @@ pub(crate) fn config(
         .dbname(database_name(spec))
         .application_name("Tabletist")
         .connect_timeout(Duration::from_secs(10))
-        .ssl_mode(crate::tls::ssl_mode(spec.tls));
+        .ssl_mode(crate::tls::ssl_mode(spec.effective_tls()))
+        .channel_binding(match spec.channel_binding {
+            crate::ChannelBinding::Disable => tokio_postgres::config::ChannelBinding::Disable,
+            crate::ChannelBinding::Prefer => tokio_postgres::config::ChannelBinding::Prefer,
+            crate::ChannelBinding::Require => tokio_postgres::config::ChannelBinding::Require,
+        });
     if via.is_some() {
         config.hostaddr(std::net::IpAddr::from([127, 0, 0, 1]));
     }
@@ -419,6 +442,9 @@ pub(crate) fn connect_error(error: tokio_postgres::Error) -> Error {
         return Error::Tls(describe(&error));
     }
     let text = describe(&error);
+    if text.contains("server did not use channel binding") {
+        return Error::Auth("channel binding requires TLS and SCRAM-SHA-256-PLUS".into());
+    }
     if text.contains("password missing") {
         return Error::Auth("the server asks for a password".into());
     }
@@ -548,10 +574,8 @@ impl Conn {
         use futures_util::StreamExt;
 
         let client = self.client.lock().await;
-        let (begun, prepared) = tokio::join!(
-            client.batch_execute("BEGIN READ ONLY"),
-            client.prepare(text),
-        );
+        let begin = with_local_settings("BEGIN READ ONLY");
+        let (begun, prepared) = tokio::join!(client.batch_execute(&begin), client.prepare(text));
         let statement = match begun.and(prepared) {
             Ok(statement) => statement,
             Err(error) => {
@@ -664,9 +688,13 @@ impl Conn {
                 .await
                 .map_err(|_| Error::Timeout)?
                 .map_err(connect_error)?;
+        // Closing the channel wakes an idle session even if the socket
+        // closed before the session started waiting. No query is needed.
+        let (lifetime, ended) = tokio::sync::watch::channel(());
         tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                log::info!("PostgreSQL connection ended: {error}");
+            let _lifetime = lifetime;
+            if connection.await.is_err() {
+                log::info!("PostgreSQL connection ended unexpectedly");
             }
         });
         // The server's version with the settings: one round trip for both.
@@ -680,6 +708,7 @@ impl Conn {
         };
         Ok(Self {
             client: tokio::sync::Mutex::new(client),
+            ended,
             cancel,
             tls,
             config,
@@ -1322,8 +1351,9 @@ async fn read_alongside<T>(
     alongside: impl Future<Output = T>,
 ) -> (T, Result<Answered>) {
     let run = format!("{READ_GUARD};\n{text}");
+    let begin = with_local_settings("BEGIN READ ONLY");
     let (begun, alongside, prepared, ran, rolled_back) = tokio::join!(
-        client.batch_execute("BEGIN READ ONLY"),
+        client.batch_execute(&begin),
         alongside,
         client.prepare(text),
         client.simple_query(&run),
@@ -1865,6 +1895,27 @@ fn action(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_channel_binding_survives_direct_and_tunnelled_configs() {
+        use tokio_postgres::config::{ChannelBinding, SslMode};
+        for (query, expected) in [
+            ("", ChannelBinding::Prefer),
+            ("channel_binding=disable", ChannelBinding::Disable),
+            ("channel_binding=prefer", ChannelBinding::Prefer),
+            ("channel_binding=require", ChannelBinding::Require),
+        ] {
+            let (spec, secrets) =
+                ConnectSpec::from_url(&format!("postgres://me@db/shop?{query}")).unwrap();
+            for via in [None, Some(40001)] {
+                let cfg = config(&spec, &secrets, via);
+                assert_eq!(cfg.get_channel_binding(), expected);
+                if expected == ChannelBinding::Require {
+                    assert_eq!(cfg.get_ssl_mode(), SslMode::Require);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_tunnelled_postgres_config_keeps_the_host_name_for_tls() {

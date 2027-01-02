@@ -66,6 +66,11 @@ case "$1" in
         "$bin/clickhouse"
         ;;
     postgres|mysql|mariadb)
+        if [[ $1 == postgres ]]; then
+            # Exercise rejection of password authentication without SCRAM-PLUS.
+            docker compose up -d --wait postgres-password
+            export TABLETIST_TEST_PG_PASSWORD_URL=postgres://tabletist:tabletist@localhost:55433/tabletist
+        fi
         (cd crates/tabletist-core && "$bin/tabletist_core")
         cd crates/tabletist-db
         "$bin/tabletist_db"

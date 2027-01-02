@@ -19,6 +19,7 @@ pub(super) struct Keywords {
     pub user: Option<String>,
     /// The TLS mode named, if any; `requiressl=1` raises it to Require.
     pub tls: Option<TlsMode>,
+    pub channel_binding: Option<tabletist_db::ChannelBinding>,
     pub ca_file: Option<PathBuf>,
     /// `sslrootcert=system`: the system's roots, which libpq only checks
     /// with verify-full, and refuses any weaker mode with.
@@ -74,9 +75,8 @@ impl Keywords {
             "sslcrl" | "sslcrldir" | "require_auth" if !value.is_empty() => {
                 return Err(Why::Requirement(key.to_owned()));
             }
-            "channel_binding" | "gssencmode" | "sslcertmode"
-                if value.eq_ignore_ascii_case("require") =>
-            {
+            "channel_binding" => super::take_binding(&mut self.channel_binding, value)?,
+            "gssencmode" | "sslcertmode" if value.eq_ignore_ascii_case("require") => {
                 return Err(Why::Requirement(format!("{key}={value}")));
             }
             "ssl_min_protocol_version" if value.eq_ignore_ascii_case("tlsv1.3") => {
@@ -197,6 +197,7 @@ impl Keywords {
             user,
             database: self.dbname.unwrap_or_default(),
             tls,
+            channel_binding: super::binding_for(self.channel_binding, tls)?,
             ca_file,
             ..ConnectSpec::default()
         };
@@ -340,7 +341,7 @@ mod tests {
     #[test]
     fn checks_tabletist_cannot_make_stop_the_entry() {
         for (key, value) in [
-            ("channel_binding", "require"),
+            ("channel_binding", "sometimes"),
             ("sslcrl", "/etc/crl.pem"),
             ("require_auth", "scram-sha-256"),
             ("gssencmode", "require"),

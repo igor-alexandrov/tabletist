@@ -461,6 +461,8 @@ pub fn show(
         }
         _ => None,
     };
+    let login = (!form.password.is_empty() && form.has_channel_binding())
+        .then(|| (form.host.clone(), form.port.clone(), form.user.clone()));
     form.agents_loaded = loaded;
     form.group_choices = groups;
     let placement: Placement = ctx
@@ -580,6 +582,21 @@ pub fn show(
                     terminal_body(ui, form, &skin, focus_name, &mut actions);
                 } else {
                     body(ui, form, &skin, focus_name, &mut actions);
+                }
+                // Tab can reach fields below the fixed footer. Bring the
+                // new focus into view once, leaving wheel scrolling alone.
+                if let Some(id) = ui.memory(|memory| memory.focused())
+                    && let Some(control) = ui.ctx().read_response(id)
+                    && control.gained_focus()
+                    && control.layer_id == ui.layer_id()
+                    && ui.min_rect().contains(control.rect.center())
+                    && !ui.clip_rect().contains_rect(control.rect)
+                {
+                    ui.scroll_to_rect_animation(
+                        control.rect,
+                        None,
+                        egui::style::ScrollAnimation::none(),
+                    );
                 }
             });
         form.focus_group |= keep_group;
@@ -722,6 +739,12 @@ pub fn show(
         if let Some(id) = moved_to {
             ctx.memory_mut(|memory| memory.request_focus(id));
         }
+    }
+    let login_changed = login.is_some_and(|(host, port, user)| {
+        host != form.host || port != form.port || user != form.user
+    });
+    if login_changed || form.postgres_test_changed() {
+        actions.insert(0, Action::ConnectionEdited { login_changed });
     }
     resets_once(&mut actions);
     // A save goes last: what the same frame changed in the form (a key's
@@ -1155,6 +1178,28 @@ fn ca_field(
     });
 }
 
+fn binding_choice(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    heading: &str,
+    group: choice::Group,
+    skin: &Skin,
+) {
+    let options =
+        tabletist_db::ChannelBinding::ALL.map(|mode| (mode, choice::Choice::plain(mode.name())));
+    if let Some(mode) = choice::choose(
+        ui,
+        "channel-binding",
+        Some(heading),
+        &options,
+        form.channel_binding,
+        group,
+        skin,
+    ) {
+        form.channel_binding = mode;
+    }
+}
+
 /// The warning under the TLS mode when it leaves the password readable.
 fn intercept_warning(ui: &mut Ui, skin: &Skin) {
     let text = INTERCEPT_WARNING.say(skin.locale);
@@ -1299,6 +1344,72 @@ fn note(ui: &mut Ui, text: &str, color: Color32, skin: &Skin) {
         .label(ui);
 }
 
+fn neon_security(ui: &mut Ui, skin: &Skin) {
+    note(
+        ui,
+        &skin.say(msgid("SSL mode: verify-full · Channel binding: require")),
+        skin.palette.text,
+        skin,
+    );
+}
+
+fn neon_advanced(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    use crate::ui::disclosure::{self, Section};
+
+    let port = skin
+        .say(msgid("Port {port}"))
+        .replace("{port}", form.port.trim());
+    let ca = skin.say(if form.ca_file.trim().is_empty() {
+        msgid("System certificates")
+    } else {
+        msgid("Custom CA")
+    });
+    let ssh = skin.say(if form.ssh {
+        msgid("SSH on")
+    } else {
+        msgid("SSH off")
+    });
+    let section = Section {
+        salt: "neon-advanced",
+        title: &skin.say(msgid("Advanced")),
+        summary: &format!("{port} · {ca} · {ssh}"),
+        hint: "",
+        opens: &skin.opens(ui.ctx()),
+    };
+    let mut open = form.neon_advanced;
+    disclosure::show(
+        ui,
+        &section,
+        &mut open,
+        skin.look,
+        skin.palette,
+        skin.fill,
+        skin.rule(),
+        |ui| {
+            if skin.look.terminal {
+                terminal::advanced(ui, form, skin, actions);
+            } else {
+                sheet::advanced(ui, form, skin, actions);
+            }
+        },
+    );
+    if open != form.neon_advanced {
+        actions.push(Action::SetNeonAdvanced(open));
+    }
+}
+
+fn neon_endpoint(ui: &mut Ui, form: &ConnectionForm, skin: &Skin) {
+    use tabletist_db::NeonEndpoint;
+    let label = match NeonEndpoint::of(form.driver, form.host.trim()) {
+        Some(NeonEndpoint::Direct) => msgid("Neon · Direct"),
+        Some(NeonEndpoint::Pooled) => msgid(
+            "Neon · Pooled. Session settings may change between transactions. We recommend a direct connection for interactive work.",
+        ),
+        None => return,
+    };
+    note(ui, &skin.say(label), skin.palette.secondary, skin);
+}
+
 /// The URL field, with the chosen driver's URL as its placeholder. It
 /// takes the keyboard on the frame it appears.
 fn url_field(
@@ -1330,12 +1441,17 @@ fn url_field(
         | Driver::Files
         | Driver::ClickHouse => false,
     };
-    let id = ui.make_persistent_id("connection-url");
+    // Orca can read the cached description if focus and the validation
+    // error change together. Give the rejected URL its own accessible
+    // field so the reason is available as soon as focus returns.
+    let rejected = form.neon && form.message.is_some();
+    let id = ui.make_persistent_id(("connection-url", form.neon, rejected));
     if live && !ui.memory(|memory| memory.has_focus(id)) {
         form.url = form.redis_url();
     }
     let field = ui.add(
         input(ui, &mut form.url, role, skin.field_height(), skin)
+            .password(form.neon)
             .id(id)
             .hint_text(hint),
     );
@@ -1346,7 +1462,27 @@ fn url_field(
         .ctx()
         .data_mut(|data| data.remove_temp::<bool>(focus_url_id()))
         .unwrap_or(false);
-    if focus {
+    // Orca reads the focused field, but skips the separate error below it.
+    if form.neon
+        && !form.url.is_empty()
+        && let Some(reason) = &form.message
+    {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_description(reason.as_str());
+        });
+    }
+    if form.neon && std::mem::take(&mut form.retry_url) {
+        field.request_focus();
+        field.scroll_to_me(None);
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(form.url.chars().count()),
+            )));
+        egui::TextEdit::store_state(ui.ctx(), id, state);
+    } else if focus {
         field.request_focus();
     }
     field

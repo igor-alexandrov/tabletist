@@ -1911,7 +1911,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Ready {
     session: SessionId,
     request: RequestId,
-    outcome: Result<(Driver, bool, Access, SessionHandle), Error>,
+    outcome: Result<(Connection, Duration), Error>,
 }
 
 /// What waits to be written to one file, the oldest first.
@@ -3056,24 +3056,46 @@ impl Worker {
         let closed = self.closed_early.remove(&done.session);
         let waiting = self.waiting.remove(&done.session).unwrap_or_default();
         match done.outcome {
-            // Dropping the handle stops the session task, which closes it.
-            // What waited was answered when it was closed; anything still
-            // here is answered as lost too.
-            Ok(_) if closed => {
+            // A Close overtook the connect. Never publish this session.
+            Ok((connection, _)) if closed => {
+                tokio::spawn(connection.close());
                 for command in waiting {
                     fail(&self.outbox, command, lost());
                 }
             }
-            Ok((driver, encrypted, access, handle)) => {
+            Ok((connection, elapsed)) => {
+                let (queue, commands) = tokio_mpsc::unbounded_channel();
+                let (stop, stopped) = tokio::sync::oneshot::channel();
+                let running = Arc::new(Mutex::new(Running {
+                    grace: grace_after(elapsed),
+                    ..Running::default()
+                }));
+                let handle = SessionHandle {
+                    queue,
+                    cancel: connection.cancel_handle(),
+                    running: Arc::clone(&running),
+                    _stop: stop,
+                };
                 #[cfg(test)]
-                lock(&self.watched).insert(done.session, Arc::clone(&handle.running));
+                lock(&self.watched).insert(done.session, Arc::clone(&running));
                 self.outbox.emit(Event::Connected {
                     session: done.session,
                     request: done.request,
-                    driver,
-                    encrypted,
-                    access,
+                    driver: connection.driver(),
+                    encrypted: connection.is_encrypted(),
+                    access: connection.access(),
                 });
+                // An idle socket can already have closed. Start listening
+                // only after Connected so Disconnected cannot overtake it.
+                tokio::spawn(run_session(
+                    done.session,
+                    connection,
+                    commands,
+                    stopped,
+                    running,
+                    self.asks.clone(),
+                    self.outbox.clone(),
+                ));
                 // After `Connected`, so that the UI knows the session
                 // before its answers; before anything the UI sends once
                 // it does, so that they run in the order they were sent.
@@ -3112,10 +3134,8 @@ impl Worker {
                 attach,
             } => {
                 self.connecting.insert(session);
-                let outbox = self.outbox.clone();
                 let ready = self.ready.clone();
                 let keyring = self.keyring.clone();
-                let asks = self.asks.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
                     let filled =
@@ -3136,40 +3156,7 @@ impl Worker {
                             Err(error) => Err(error),
                         },
                     };
-                    let outcome = connected.map(|connection| {
-                        let driver = connection.driver();
-                        let encrypted = connection.is_encrypted();
-                        // What the session says it is, not what was
-                        // asked for: the UI shows and trusts this.
-                        let opened = connection.access();
-                        let cancel = connection.cancel_handle();
-                        let (queue, commands) = tokio_mpsc::unbounded_channel();
-                        let (stop, stopped) = tokio::sync::oneshot::channel();
-                        let running = Arc::new(Mutex::new(Running {
-                            grace: grace_after(started.elapsed()),
-                            ..Running::default()
-                        }));
-                        tokio::spawn(run_session(
-                            session,
-                            connection,
-                            commands,
-                            stopped,
-                            Arc::clone(&running),
-                            asks,
-                            outbox,
-                        ));
-                        (
-                            driver,
-                            encrypted,
-                            opened,
-                            SessionHandle {
-                                queue,
-                                cancel,
-                                running,
-                                _stop: stop,
-                            },
-                        )
-                    });
+                    let outcome = connected.map(|connection| (connection, started.elapsed()));
                     let _ = ready.send(Ready {
                         session,
                         request,
@@ -4047,6 +4034,9 @@ async fn run_session(
     // Dropped when this task ends, however it ends: a PgBouncer probe still
     // running then is stopped (see `list_databases`).
     let (_ending, ended) = tokio::sync::watch::channel(());
+    // Listen between commands only. An in-flight write must report its
+    // own outcome, including any uncertainty about the commit.
+    let mut disconnected = std::pin::pin!(connection.disconnected());
     // What is left of an `Open` or a `ListTree` one of whose parts was
     // skipped: it runs next, before anything queued after it.
     let mut left = None;
@@ -4056,6 +4046,14 @@ async fn run_session(
             None => tokio::select! {
                 biased;
                 _ = &mut stop => break,
+                _ = &mut disconnected => {
+                    if !lock(&running).closed && !end.commands.is_closed() {
+                        let error = lost();
+                        end.fail_waiting(&error);
+                        outbox.emit(Event::Disconnected { session, error });
+                    }
+                    break;
+                }
                 command = end.commands.recv() => match command {
                     // Counts wait until nothing else does.
                     Some(command @ Command::CountUpTo { .. }) => {
@@ -6361,6 +6359,123 @@ mod tests {
             .expect("the connect ends")
             .expect("the connect says how it ended");
         (worker, done)
+    }
+
+    // A PostgreSQL peer that answers startup and the setup query, then
+    // leaves the socket in the test's hands. No external server required.
+    async fn idle_postgres(outbox: Outbox) -> (Worker, Ready, tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (spec, _) =
+            ConnectSpec::from_url(&format!("postgres://tester@{addr}/test?sslmode=disable"))
+                .unwrap();
+        let peer = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let size = socket.read_u32().await.unwrap();
+            socket
+                .read_exact(&mut vec![0; size as usize - 4])
+                .await
+                .unwrap();
+            socket
+                .write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
+                .await
+                .unwrap();
+            assert_eq!(socket.read_u8().await.unwrap(), b'Q');
+            let size = socket.read_u32().await.unwrap();
+            socket
+                .read_exact(&mut vec![0; size as usize - 4])
+                .await
+                .unwrap();
+            socket
+                .write_all(b"C\0\0\0\x08SET\0Z\0\0\0\x05I")
+                .await
+                .unwrap();
+            socket
+        };
+        let ((worker, done), socket) = tokio::join!(
+            connecting_with(outbox, SessionId(1), spec, Vec::new()),
+            peer
+        );
+        (worker, done, socket)
+    }
+
+    #[test]
+    fn idle_postgres_disconnects_without_a_command_even_if_closed_before_adoption() {
+        one_thread().block_on(async {
+            for early in [false, true] {
+                let (outbox, received) = quiet_outbox();
+                let (mut worker, done, socket) = idle_postgres(outbox).await;
+                let session = done.session;
+                let mut peer = Some(socket);
+                if early {
+                    drop(peer.take());
+                    let (connection, _) = done.outcome.as_ref().unwrap();
+                    tokio::time::timeout(WAIT, connection.disconnected())
+                        .await
+                        .unwrap();
+                }
+                worker.adopt(done);
+                assert!(matches!(received.try_recv(), Ok(Event::Connected { .. })));
+                if let Some(mut socket) = peer {
+                    use tokio::io::AsyncReadExt;
+                    // Wait for any unsolicited traffic. Nothing should
+                    // arrive until we shut down our end of the connection.
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(20), socket.read_u8())
+                            .await
+                            .is_err()
+                    );
+                    assert!(received.try_recv().is_err());
+                    drop(socket);
+                }
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    worker.sessions[&session].queue.closed(),
+                )
+                .await
+                .expect("socket loss must wake an idle session");
+                assert!(matches!(
+                    received.try_recv(),
+                    Ok(Event::Disconnected {
+                        session: SessionId(1),
+                        error: Error::ConnectionLost(_)
+                    })
+                ));
+                worker.handle(Command::ListSchemas {
+                    session,
+                    request: RequestId(2),
+                });
+                assert!(matches!(
+                    received.try_recv(),
+                    Ok(Event::Schemas {
+                        result: Err(Error::ConnectionLost(_)),
+                        ..
+                    })
+                ));
+                assert!(received.try_recv().is_err());
+            }
+        });
+    }
+
+    #[test]
+    fn idle_postgres_close_is_quiet() {
+        use tokio::io::AsyncReadExt;
+        one_thread().block_on(async {
+            let (outbox, received) = quiet_outbox();
+            let (mut worker, done, mut socket) = idle_postgres(outbox).await;
+            let session = done.session;
+            worker.adopt(done);
+            assert!(matches!(received.try_recv(), Ok(Event::Connected { .. })));
+            worker.handle(Command::Close { session });
+            tokio::time::timeout(WAIT, socket.read_to_end(&mut Vec::new()))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(received.try_recv().is_err());
+        });
     }
 
     /// The next event, waited for.

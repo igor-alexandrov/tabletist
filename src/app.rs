@@ -3678,8 +3678,36 @@ impl App {
                     form.agents_chosen = true;
                 }
             }
+            Action::ChooseNeon => {
+                self.apply_action(Action::SetDriver(Driver::Postgres));
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.choose_neon();
+                }
+            }
+            Action::SetNeonAdvanced(open) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.neon
+                {
+                    form.neon_advanced = open;
+                }
+            }
+            Action::ConnectionEdited { login_changed } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.forget_test();
+                    if login_changed {
+                        form.password.clear();
+                    }
+                }
+            }
             Action::SetDriver(driver) => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    if form.neon {
+                        form.neon = false;
+                        form.neon_advanced = false;
+                        form.retry_url = false;
+                        form.url.clear();
+                        form.message = None;
+                    }
                     // A port left at the old driver's default follows the driver.
                     let old_default = form.default_port(form.driver).to_string();
                     // A Test of the old type, done or still running, says
@@ -4218,7 +4246,7 @@ impl App {
             }
             Action::ApplyUrl => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
-                    && let Err(message) = apply_url(form)
+                    && let Err(message) = apply_url(form, self.locale)
                 {
                     form.message = Some(message);
                 }
@@ -4277,7 +4305,7 @@ impl App {
                 let Some(Dialog::Connection(form)) = &mut self.dialog else {
                     return;
                 };
-                if !use_typed_url(form) {
+                if !use_typed_url(form, locale) {
                     return;
                 }
                 let spec = match form.to_spec() {
@@ -5536,6 +5564,10 @@ impl App {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
                     && form.test == TestState::Running(request)
                 {
+                    if form.postgres_test_changed() {
+                        form.forget_test();
+                        return;
+                    }
                     let elapsed = form.test_started.take().map(|started| started.elapsed());
                     form.test_took = if result.is_ok() { elapsed } else { None };
                     form.redis_probe = result.as_ref().ok().cloned().flatten();
@@ -7679,7 +7711,7 @@ impl App {
             return;
         };
         let opened = form.agents_opened;
-        if !use_typed_url(form) {
+        if !use_typed_url(form, locale) {
             return;
         }
         // A type that keeps nothing of what programs may do is saved
@@ -11387,12 +11419,16 @@ impl App {
 /// A URL being typed comes before the parameters: saving or testing fills
 /// the form from it first. False when it does not parse (the message says
 /// why), so nothing is saved or tested in its place.
-fn use_typed_url(form: &mut ConnectionForm) -> bool {
-    if form.url_mode
+fn use_typed_url(form: &mut ConnectionForm, locale: Locale) -> bool {
+    if (form.url_mode || form.neon)
         && !form.url.trim().is_empty()
-        && let Err(message) = apply_url(form)
+        && let Err(message) = apply_url(form, locale)
     {
         form.message = Some(message);
+        return false;
+    }
+    if let Err(why) = form.check_neon() {
+        form.message = Some(why.say(locale).into_owned());
         return false;
     }
     true
@@ -11400,9 +11436,12 @@ fn use_typed_url(form: &mut ConnectionForm) -> bool {
 
 /// Fills the form from its URL field and leaves the URL mode, or says why
 /// the URL cannot be used: then the form is as it was, the URL too.
-fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
+fn apply_url(form: &mut ConnectionForm, locale: Locale) -> Result<(), String> {
+    form.forget_test();
     // A folder or a file's path: a Files connection over it.
-    if let Some(source) = files_path(&form.url) {
+    if !form.neon
+        && let Some(source) = files_path(&form.url)
+    {
         let name = match &source {
             tabletist_db::files::Source::Folder(folder) => folder.clone(),
             tabletist_db::files::Source::Files(files) => files
@@ -11435,7 +11474,9 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         return Ok(());
     }
     // A SQLite database's path, as its URL would name it.
-    if let Some(path) = pasted_path(&form.url).filter(|path| sqlite_file(path)) {
+    if !form.neon
+        && let Some(path) = pasted_path(&form.url).filter(|path| sqlite_file(path))
+    {
         form.url = format!("sqlite:{}", path.display());
     }
     // The person gave it as the connection's: a web address is a ClickHouse
@@ -11444,8 +11485,16 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         spec,
         secrets,
         names_tls,
+        names_channel_binding,
         names_ca_file,
-    } = tabletist_db::ParsedUrl::import(&form.url).map_err(|error| error.to_string())?;
+    } = if form.neon {
+        form.neon_url().map_err(|why| {
+            form.retry_url = true;
+            why.say(locale).into_owned()
+        })?
+    } else {
+        tabletist_db::ParsedUrl::import(&form.url).map_err(|error| error.to_string())?
+    };
     match spec.driver {
         Driver::Sqlite => {
             let path = spec
@@ -11496,11 +11545,29 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
                 spec,
                 secrets,
                 names_tls,
+                names_channel_binding,
                 names_ca_file,
             });
         }
         Driver::Postgres | Driver::MySql => {
-            if form.name.trim().is_empty() {
+            let binding = match spec.driver {
+                Driver::Postgres if !names_channel_binding => form.channel_binding,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::ClickHouse
+                | Driver::Files => spec.channel_binding,
+            };
+            binding
+                .validate(if names_tls { spec.tls } else { form.tls })
+                .map_err(|error| error.to_string())?;
+            if form.neon || !form.same_login(&spec) {
+                form.password.clear();
+            }
+            form.channel_binding = binding;
+            if !form.neon && form.name.trim().is_empty() {
                 form.name = spec.summary();
             }
             form.retype(spec.driver);
@@ -18313,6 +18380,32 @@ masked = ["orders.email"]
     }
 
     #[test]
+    fn reconnect_never_replays_a_write_whose_outcome_is_unknown() {
+        let mut harness = Harness::new();
+        let (tab, id) = writable_sql(&mut harness);
+        let text = "INSERT INTO books (title) VALUES ('Bookshop')";
+        type_sql(&mut harness, tab, id, text, 0);
+        let before = harness.app.backend.sent.len();
+        run(&mut harness, tab, id, true);
+        assert!(sql(&harness, tab, id).is_writing());
+
+        let session = harness.app.workspace(tab).unwrap().session;
+        let error = Error::ConnectionLost("lost before the commit reply".into());
+        harness.answer_sql(Err(error.clone()), None);
+        harness
+            .app
+            .apply(Action::Backend(Event::Disconnected { session, error }));
+        assert!(sql(&harness, tab, id).lost_writing());
+        harness.app.apply(Action::Reconnect(tab));
+        assert_ne!(answer_connect(&mut harness), session);
+
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, text);
+        assert!(!editor.is_running());
+        assert_eq!(runs_since(&harness, before), 1);
+    }
+
+    #[test]
     fn a_run_that_lost_the_session_keeps_the_text_and_no_older_result() {
         let mut harness = Harness::new();
         let (tab, id) = new_sql(&mut harness);
@@ -20415,6 +20508,30 @@ masked = ["orders.email"]
     }
 
     #[test]
+    fn channel_binding_is_kept_when_reconnecting_or_switching_database() {
+        use tabletist_db::ChannelBinding;
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::None);
+        app.connections.connections[0].spec.channel_binding = ChannelBinding::Require;
+        let tab = app.active_tab_id();
+        for action in [
+            Action::Connect { tab, conn },
+            Action::Reconnect(tab),
+            Action::SwitchDatabase {
+                tab,
+                database: "other".into(),
+            },
+        ] {
+            let before = app.backend.sent.len();
+            app.apply(action);
+            let Some(Command::Connect { spec, .. }) = app.backend.sent[before..].last() else {
+                panic!("expected a fresh connection")
+            };
+            assert_eq!(spec.channel_binding, ChannelBinding::Require);
+        }
+    }
+
+    #[test]
     fn reconnecting_reuses_the_password_of_this_tab() {
         let (mut app, _dir) = app();
         let conn = postgres_saved(&mut app, PasswordMode::Ask);
@@ -21081,6 +21198,138 @@ masked = ["orders.email"]
         assert_eq!(form.password, "pw");
         assert_eq!(form.tls, tabletist_db::TlsMode::VerifyFull);
         assert_eq!(form.name, "me@db.example.com:6543/app");
+    }
+
+    #[test]
+    fn neon_only_tests_the_validated_login_and_saves_postgres() {
+        use tabletist_db::{ChannelBinding, TlsMode};
+        let (mut app, _dir) = app();
+        app.apply(Action::NewConnection);
+        app.apply(Action::ChooseNeon);
+        let f = form(&mut app);
+        assert!(f.neon && f.user.is_empty() && f.database.is_empty() && f.ca_file.is_empty());
+        assert_eq!(f.port, "5432");
+        f.name = "Shop".into();
+        f.ca_file = "/root.pem".into();
+        f.url =
+            "postgresql://role:secret@ep-book.us-east-2.aws.neon.tech:5433/shop?sslmode=require"
+                .into();
+        app.apply(Action::TestConnection);
+        let Some(Command::Test { spec, request, .. }) = app.backend.sent.last() else {
+            panic!()
+        };
+        let request = *request;
+        assert_eq!(spec.tls, TlsMode::VerifyFull);
+        assert_eq!(spec.channel_binding, ChannelBinding::Require);
+        assert_eq!(spec.port, 5433);
+        assert_eq!(spec.user, "role");
+        assert_eq!(spec.database, "shop");
+        assert_eq!(form(&mut app).ca_file, "/root.pem");
+        assert_eq!(form(&mut app).password, "secret");
+        assert!(form(&mut app).url.is_empty());
+        form(&mut app).host = "wrong.example".into();
+        app.apply(Action::Backend(Event::Tested {
+            request,
+            result: Ok(None),
+        }));
+        assert_eq!(form(&mut app).test, TestState::Idle);
+        let before = app.backend.sent.len();
+        app.apply(Action::TestConnection);
+        form(&mut app).url =
+            "postgres://role:hidden@ep-book-pooler.us-east-2.aws.neon.tech/shop?channel_binding=disable".into();
+        app.apply(Action::TestConnection);
+        app.apply(Action::SaveConnection { connect: true });
+        assert_eq!(app.backend.sent.len(), before);
+        let f = form(&mut app);
+        assert_eq!(f.host, "wrong.example");
+        let message = f.message.as_ref().unwrap();
+        assert!(message.contains("channel binding") && !message.contains("hidden"));
+        f.url = "postgres://role@ep-new.us-east-2.aws.neon.tech/shop?sslrootcert=system".into();
+        app.apply(Action::ApplyUrl);
+        assert!(form(&mut app).password.is_empty());
+        assert!(form(&mut app).ca_file.is_empty());
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = &app.connections.connections[0];
+        assert_eq!(saved.spec.driver, Driver::Postgres);
+        assert_eq!(saved.spec.host, "ep-new.us-east-2.aws.neon.tech");
+        app.apply(Action::EditConnection(saved.id.clone()));
+        assert!(!form(&mut app).neon);
+        assert_eq!(form(&mut app).channel_binding, ChannelBinding::Require);
+        app.apply(Action::ChooseNeon);
+        form(&mut app).url = "invalid".into();
+        app.apply(Action::SetDriver(Driver::Postgres));
+        assert!(!form(&mut app).neon);
+        assert!(form(&mut app).url.is_empty());
+        assert_eq!(form(&mut app).tls, TlsMode::VerifyFull);
+        assert_eq!(form(&mut app).channel_binding, ChannelBinding::Require);
+    }
+
+    #[test]
+    fn neon_tests_and_saves_the_pooled_host_without_rewriting_it() {
+        use tabletist_db::{ChannelBinding, TlsMode};
+        let (mut app, _dir) = app();
+        app.apply(Action::NewConnection);
+        app.apply(Action::ChooseNeon);
+        form(&mut app).name = "Shop pooled".into();
+        let host = "ep-book-pooler.c-2.us-east-2.aws.neon.tech";
+        form(&mut app).url =
+            format!("postgresql://role@{host}/shop?sslmode=require&channel_binding=require");
+        app.apply(Action::TestConnection);
+        let Some(Command::Test { spec, request, .. }) = app.backend.sent.last() else {
+            panic!()
+        };
+        let request = *request;
+        assert_eq!(spec.host, host);
+        assert_eq!(spec.tls, TlsMode::VerifyFull);
+        assert_eq!(spec.channel_binding, ChannelBinding::Require);
+        app.apply(Action::Backend(Event::Tested {
+            request,
+            result: Ok(None),
+        }));
+        assert_eq!(form(&mut app).test, TestState::Passed);
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = &app.connections.connections[0];
+        assert_eq!(saved.spec.host, host);
+        assert_eq!(saved.spec.driver, Driver::Postgres);
+        assert_eq!(saved.spec.tls, TlsMode::VerifyFull);
+        assert_eq!(saved.spec.channel_binding, ChannelBinding::Require);
+        app.apply(Action::EditConnection(saved.id.clone()));
+        assert_eq!(form(&mut app).host, host);
+    }
+
+    #[test]
+    fn postgres_channel_binding_survives_test_save_and_edit() {
+        use tabletist_db::ChannelBinding;
+        let (mut app, _dir) = app();
+        postgres_form(&mut app);
+        form(&mut app).ca_file = "/old/root.pem".into();
+        form(&mut app).url =
+            "postgresql://role@db/shop?sslrootcert=system&channel_binding=require".into();
+        app.apply(Action::ApplyUrl);
+        assert!(form(&mut app).ca_file.is_empty());
+        assert_eq!(form(&mut app).tls, tabletist_db::TlsMode::VerifyFull);
+        form(&mut app).url = "postgres://role@wrong/shop?sslmode=disable".into();
+        app.apply(Action::ApplyUrl);
+        assert_eq!(form(&mut app).host, "db");
+        assert!(form(&mut app).message.is_some());
+        form(&mut app).url = "postgres://role@db/shop".into();
+        app.apply(Action::ApplyUrl);
+        app.apply(Action::TestConnection);
+        let Some(Command::Test { spec, .. }) = app.backend.sent.last() else {
+            panic!()
+        };
+        assert_eq!(spec.channel_binding, ChannelBinding::Require);
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = &app.connections.connections[0];
+        assert_eq!(saved.spec.channel_binding, ChannelBinding::Require);
+        app.apply(Action::EditConnection(saved.id.clone()));
+        assert_eq!(form(&mut app).channel_binding, ChannelBinding::Require);
+        form(&mut app).url = "postgres://role@db/shop?channel_binding=prefer".into();
+        app.apply(Action::ApplyUrl);
+        assert_eq!(form(&mut app).channel_binding, ChannelBinding::Prefer);
+        form(&mut app).channel_binding = ChannelBinding::Require;
+        app.apply(Action::SetDriver(Driver::MySql));
+        assert_eq!(form(&mut app).channel_binding, ChannelBinding::Prefer);
     }
 
     #[test]

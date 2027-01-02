@@ -51,6 +51,12 @@ pub fn reaches(locale: crate::i18n::Locale, saved: &SavedConnection) -> String {
     if !spec.user.is_empty() {
         parts.push(spec.user.clone());
     }
+    if spec.channel_binding != tabletist_db::ChannelBinding::Prefer {
+        parts.push(
+            gettext(locale, "Channel binding: {mode}")
+                .replace("{mode}", spec.channel_binding.name()),
+        );
+    }
     if let Some(ssh) = spec
         .ssh
         .as_ref()
@@ -158,6 +164,9 @@ pub fn target_words(
     }
     if !target.user.is_empty() {
         parts.push(target.user.clone());
+    }
+    if let Some(binding) = target.channel_binding {
+        parts.push(gettext(locale, "Channel binding: {mode}").replace("{mode}", binding.name()));
     }
     if let Some(ssh) = &target.ssh {
         parts.extend(ssh_words(locale, ssh, target.ssh_secret));

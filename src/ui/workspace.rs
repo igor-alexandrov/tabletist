@@ -764,6 +764,11 @@ fn connecting(
         }
     };
     let connected = matches!(workspace.status, SessionStatus::Connected);
+    let reach = if !connected && tabletist_db::NeonEndpoint::of(spec.driver, &spec.host).is_some() {
+        msgid("Connecting to Neon…")
+    } else {
+        reach
+    };
     let (reach, load) = (say(reach), say(msgid("Load schema")));
     let list = [
         states::Step {

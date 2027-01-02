@@ -299,8 +299,16 @@ pub(super) fn body(
                         });
                         ui.add_space(18.0);
                         fieldset(ui, &skin.say(msgid("Security")), skin, |ui| {
-                            security(ui, form, skin, actions);
+                            if form.neon {
+                                super::neon_security(ui, skin);
+                            } else {
+                                security(ui, form, skin, actions);
+                            }
                         });
+                        if form.neon {
+                            ui.add_space(12.0);
+                            super::neon_advanced(ui, form, skin, actions);
+                        }
                     }
                     Driver::Redis => {
                         fieldset(ui, &skin.say(msgid("Server")), skin, |ui| {
@@ -357,13 +365,17 @@ fn identity(
     ui.add_space(5.0);
     driver_choice(ui, form, &heading, skin, actions);
     ui.add_space(6.0);
-    widgets::label(
-        ui,
-        TextRole::Secondary,
-        &skin.say(super::type_hint(form.driver)),
-        palette.dim,
-        look,
-    );
+    if form.neon {
+        url_pane(ui, form, skin, actions);
+    } else {
+        widgets::label(
+            ui,
+            TextRole::Secondary,
+            &skin.say(super::type_hint(form.driver)),
+            palette.dim,
+            look,
+        );
+    }
     ui.add_space(18.0);
     // The name, and beside it the group the Connections list shows it in.
     let columns = [Column::Fr(1.4), Column::Fr(1.0)];
@@ -432,17 +444,21 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
     let small = TextRole::Secondary;
     let height = skin.field_height();
     let columns = [Column::Fr(1.0), Column::Px(96.0)];
-    row(ui, 12.0, &columns, |ui, column| {
+    let host_columns = if form.neon {
+        &columns[..1]
+    } else {
+        &columns[..]
+    };
+    row(ui, 12.0, host_columns, |ui, column| {
         if column == 0 {
             labelled(ui, &skin.say(msgid("Host")), small, skin, |ui| {
                 ui.add(input(ui, &mut form.host, role, height, skin))
             });
         } else {
-            labelled(ui, &skin.say(msgid("Port")), small, skin, |ui| {
-                ui.add(input(ui, &mut form.port, role, height, skin))
-            });
+            port_field(ui, form, skin);
         }
     });
+    super::neon_endpoint(ui, form, skin);
     ui.add_space(10.0);
     let same = skin.say(super::database_hint(form.driver));
     labelled(ui, &skin.say(msgid("Database")), small, skin, |ui| {
@@ -539,6 +555,57 @@ fn password_row(
     }
 }
 
+fn port_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+    labelled(
+        ui,
+        &skin.say(msgid("Port")),
+        TextRole::Secondary,
+        skin,
+        |ui| {
+            ui.add(input(
+                ui,
+                &mut form.port,
+                skin.value_role(),
+                skin.field_height(),
+                skin,
+            ))
+        },
+    );
+}
+
+fn certificate(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    let label = widgets::label(
+        ui,
+        TextRole::Secondary,
+        &skin.say(msgid("CA certificate")),
+        skin.palette.secondary,
+        skin.look,
+    );
+    ui.add_space(5.0);
+    ca_field(ui, form, label.id, skin, actions);
+}
+
+pub(super) fn advanced(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    row(
+        ui,
+        12.0,
+        &[Column::Px(96.0), Column::Fr(1.0)],
+        |ui, column| {
+            if column == 0 {
+                port_field(ui, form, skin);
+            } else {
+                certificate(ui, form, skin, actions);
+            }
+        },
+    );
+    ssh_part(ui, form, skin, actions);
+}
+
 /// macOS: TLS, then the SSH tunnel.
 fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin { look, palette, .. } = *skin;
@@ -565,21 +632,27 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
                     shown
                 });
             } else {
-                let label = widgets::label(
-                    ui,
-                    small,
-                    &skin.say(msgid("CA certificate")),
-                    palette.secondary,
-                    look,
-                );
-                ui.add_space(5.0);
-                ca_field(ui, form, label.id, skin, actions);
+                certificate(ui, form, skin, actions);
             }
         },
     );
     if form.password_can_be_intercepted() {
         ui.add_space(10.0);
         intercept_warning(ui, skin);
+    }
+    if form.has_channel_binding() {
+        ui.add_space(6.0);
+        let heading = skin.say(msgid("Channel binding"));
+        // Let the segments set the row height instead of reserving a text field.
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                widgets::label(ui, small, &heading, palette.secondary, look);
+                ui.add_space(12.0);
+                super::binding_choice(ui, form, &heading, Group::Track(22.0), skin);
+            },
+        );
     }
     ssh_part(ui, form, skin, actions);
 }
@@ -859,7 +932,12 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
 }
 
 /// macOS: the URL tab, one field that fills the parameters.
-fn url_pane(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+pub(super) fn url_pane(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
     let Skin { look, palette, .. } = *skin;
     let label = widgets::label(
         ui,
@@ -879,6 +957,27 @@ fn url_pane(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
         actions.push(Action::ApplyUrl);
     }
     ui.add_space(6.0);
+    if form.neon {
+        super::note(ui, &skin.say(msgid("Paste a direct or pooled URL from the Neon Console. We recommend direct connections for interactive work. Both require verify-full and channel binding.")), palette.secondary, skin);
+        ui.horizontal_wrapped(|ui| {
+            for (label, url) in [
+                (msgid("Open Neon Console"), "https://console.neon.tech/"),
+                (
+                    msgid("Create a Neon database"),
+                    "https://console.neon.tech/signup",
+                ),
+            ] {
+                if super::ButtonSpec::new(&skin.say(label))
+                    .link()
+                    .show(ui, skin.field_height(), look, palette)
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+        });
+        return;
+    }
     widgets::label(
         ui,
         TextRole::Secondary,

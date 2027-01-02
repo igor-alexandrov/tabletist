@@ -66,6 +66,7 @@ pub(super) fn statements(at: usize, attaching: &Attaching, via: Option<u16>) -> 
     let password = attaching.secrets.password.as_deref();
     match spec.driver {
         Driver::Postgres => {
+            spec.channel_binding.validate(spec.tls)?;
             // libpq's default database is the user's name.
             let database = match spec.database.is_empty() {
                 true => &spec.user,
@@ -79,10 +80,13 @@ pub(super) fn statements(at: usize, attaching: &Attaching, via: Option<u16>) -> 
             // Through a tunnel the socket goes to its port on this machine
             // while TLS still checks the host, as the app's own sessions do.
             let mut path = vec![
-                ("sslmode", pg_ssl_mode(spec.tls).to_owned()),
+                ("sslmode", pg_ssl_mode(spec.effective_tls()).to_owned()),
                 ("application_name", "Tabletist".to_owned()),
                 ("options", "-c default_transaction_read_only=on".to_owned()),
             ];
+            if spec.channel_binding != crate::ChannelBinding::Prefer {
+                path.push(("channel_binding", spec.channel_binding.name().to_owned()));
+            }
             match via {
                 Some(port) => {
                     path.push(("hostaddr", "127.0.0.1".to_owned()));
@@ -268,6 +272,14 @@ mod tests {
             ca_file: Some("/etc/bookshop/ca.pem".into()),
             ..ConnectSpec::default()
         }
+    }
+
+    #[test]
+    fn postgres_attachment_preserves_required_binding() {
+        let mut spec = postgres();
+        spec.channel_binding = crate::ChannelBinding::Require;
+        let made = statements(0, &attaching(spec, None), Some(40112)).unwrap();
+        assert!(made.attach.contains("channel_binding=require"));
     }
 
     /// The login and the password go into the secret; the ATTACH, whose

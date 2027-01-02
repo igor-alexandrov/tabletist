@@ -12,6 +12,7 @@ use crate::backend::{Event, RequestId, SessionId};
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
 
 mod keys;
+mod neon;
 pub use keys::{
     KeysConfirm, KeysEdit, KeysRefused, KeysStanding, TypedPrefixRefused, prefix_words,
 };
@@ -1784,6 +1785,11 @@ pub enum Action {
     OpenDdl(ConnTabId),
     /// The connection dialog's driver switch.
     SetDriver(Driver),
+    ChooseNeon,
+    SetNeonAdvanced(bool),
+    ConnectionEdited {
+        login_changed: bool,
+    },
     /// The connection dialog's environment choice.
     SetEnvironment(crate::env::Environment),
     /// The connection dialog's agents access switch: the person's own
@@ -2622,6 +2628,7 @@ pub struct ConnectionForm {
     pub password: String,
     pub database: String,
     pub tls: TlsMode,
+    pub channel_binding: tabletist_db::ChannelBinding,
     pub ca_file: String,
     pub password_mode: PasswordMode,
     /// The command that prints the password, as one line
@@ -2642,6 +2649,12 @@ pub struct ConnectionForm {
     /// The URL field is showing: the dialog's URL tab, the terminal look's
     /// `u`.
     pub url_mode: bool,
+    /// Temporary PostgreSQL preset, never part of a saved connection.
+    pub neon: bool,
+    /// Port, CA certificate and SSH controls in the Neon preset.
+    pub neon_advanced: bool,
+    /// Select the rejected masked URL so a new paste replaces it.
+    pub retry_url: bool,
     /// A validation or URL error shown above the footer.
     pub message: Option<String>,
     pub test: TestState,
@@ -2978,6 +2991,7 @@ impl Default for ConnectionForm {
             password: String::new(),
             database: String::new(),
             tls: TlsMode::Prefer,
+            channel_binding: tabletist_db::ChannelBinding::Prefer,
             ca_file: String::new(),
             password_mode: PasswordMode::None,
             password_command: String::new(),
@@ -2986,6 +3000,9 @@ impl Default for ConnectionForm {
             saved_spec: None,
             url: String::new(),
             url_mode: false,
+            neon: false,
+            neon_advanced: false,
+            retry_url: false,
             message: None,
             test: TestState::Idle,
             test_started: None,
@@ -3248,13 +3265,17 @@ impl ConnectionForm {
     /// Whether the password crosses a network with nothing to stop someone
     /// on the way reading it: a remote host, no SSH tunnel, and TLS that is
     /// off or does not check the server's certificate (PostgreSQL's
-    /// `require` with a CA file does, like libpq, and ClickHouse's).
+    /// `require` with a CA file does, like libpq, and ClickHouse's). Required channel binding
+    /// refuses plain password authentication.
     pub fn password_can_be_intercepted(&self) -> bool {
         let unchecked = match self.driver {
             // No password crosses: the API is HTTPS to Google.
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
             // Redis's TLS always checks the chain.
             Driver::Redis => !self.redis_tls,
+            Driver::Postgres if self.channel_binding == tabletist_db::ChannelBinding::Require => {
+                false
+            }
             Driver::Postgres | Driver::ClickHouse => match self.tls {
                 TlsMode::Disable | TlsMode::Prefer => true,
                 TlsMode::Require => self.ca_file.trim().is_empty(),
@@ -3298,6 +3319,22 @@ impl ConnectionForm {
             self.drop_password();
         }
         self.driver = driver;
+        if !self.has_channel_binding() {
+            self.neon = false;
+            self.channel_binding = tabletist_db::ChannelBinding::Prefer;
+        }
+    }
+
+    pub fn has_channel_binding(&self) -> bool {
+        match self.driver {
+            Driver::Postgres => true,
+            Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::ClickHouse
+            | Driver::Files => false,
+        }
     }
 
     /// Drops the password typed and the command that prints one: they were
@@ -3345,6 +3382,7 @@ impl ConnectionForm {
             spec,
             secrets,
             names_tls,
+            names_channel_binding: _,
             names_ca_file,
         } = parsed;
         let was_one = match self.driver {
@@ -3499,6 +3537,7 @@ impl ConnectionForm {
             user: spec.user.clone(),
             database: spec.database.clone(),
             tls: spec.tls,
+            channel_binding: spec.channel_binding,
             ca_file: spec
                 .ca_file
                 .as_ref()
@@ -3826,6 +3865,7 @@ impl ConnectionForm {
 
     /// What to connect to, or why the fields do not describe a connection.
     pub fn to_spec(&self) -> Result<ConnectSpec, String> {
+        self.check_neon().map_err(|why| why.english().to_owned())?;
         match self.driver {
             Driver::BigQuery => {
                 let project = self.database.trim();
@@ -3905,6 +3945,9 @@ impl ConnectionForm {
                 if needs_user && user.is_empty() {
                     return Err("Enter a user name.".into());
                 }
+                self.channel_binding
+                    .validate(self.tls)
+                    .map_err(|error| error.to_string())?;
                 let ca_file = self.ca_file.trim();
                 // Without the host check, the system roots vouch for any
                 // public certificate, so verify-ca needs its own CA.
@@ -3925,6 +3968,7 @@ impl ConnectionForm {
                     sqlite_path: None,
                     bigquery_key: None,
                     tls: self.tls,
+                    channel_binding: self.channel_binding,
                     ca_file: (!ca_file.is_empty()).then(|| ca_file.into()),
                     ssh,
                     redis: None,
@@ -3939,13 +3983,28 @@ impl ConnectionForm {
     /// Whether the fields still name the database server and login the
     /// connection was saved with.
     fn same_server(&self) -> bool {
-        self.saved_spec.as_ref().is_some_and(|saved| {
-            saved.driver == self.driver
-                && saved.host == self.host.trim()
-                && self.port.trim().parse() == Ok(saved.port)
-                && saved.user == self.user.trim()
-                && self.same_way(saved)
-        })
+        self.saved_spec
+            .as_ref()
+            .is_some_and(|saved| self.same_login(saved))
+    }
+
+    pub fn postgres_test_changed(&self) -> bool {
+        self.has_channel_binding()
+            && self.test_spec.as_ref().is_some_and(|spec| {
+                !self.same_login(spec)
+                    || !self.url.is_empty()
+                    || spec.database != self.database.trim()
+                    || spec.tls != self.tls
+                    || spec.channel_binding != self.channel_binding
+            })
+    }
+
+    pub fn same_login(&self, saved: &ConnectSpec) -> bool {
+        saved.driver == self.driver
+            && saved.host == self.host.trim()
+            && self.port.trim().parse() == Ok(saved.port)
+            && saved.user == self.user.trim()
+            && self.same_way(saved)
     }
 
     /// Whether the password would still go to `saved`'s server the way it

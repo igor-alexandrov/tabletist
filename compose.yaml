@@ -1,7 +1,8 @@
 # Databases for integration tests:
-#   docker compose up -d --build --wait postgres mysql ssh
+#   docker compose up -d --build --wait postgres postgres-password mysql ssh
 #   (and `mariadb`, to run the MySQL tests against it on port 53307)
 #   TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist \
+#   TABLETIST_TEST_PG_PASSWORD_URL=postgres://tabletist:tabletist@localhost:55433/tabletist \
 #   TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist \
 #   TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 \
 #     cargo test --workspace
@@ -24,6 +25,28 @@ services:
     ports:
       - "127.0.0.1:55432:5432"
     # TLS with the image's self-signed certificate, so every sslmode can be tested.
+    command:
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+      - -c
+      - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tabletist"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  # A separate server asks for a password over TLS without SCRAM-PLUS.
+  # Only the negative channel binding test uses it.
+  postgres-password:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tabletist
+      POSTGRES_PASSWORD: tabletist
+      POSTGRES_HOST_AUTH_METHOD: password
+    ports:
+      - "127.0.0.1:55433:5432"
     command:
       - -c
       - ssl=on

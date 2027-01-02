@@ -31,6 +31,8 @@ pub mod files;
 pub mod fixtures;
 mod lookup;
 mod mysql;
+mod neon;
+pub use neon::NeonEndpoint;
 mod pg;
 pub mod plan;
 pub mod proposal;
@@ -83,8 +85,8 @@ pub use script::{
     StatementResult, StopFlag, TableOrigin,
 };
 pub use spec::{
-    Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,
-    SshSpec, TlsMode,
+    Browsing, ChannelBinding, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls,
+    Secrets, SshAuth, SshSpec, TlsMode,
 };
 pub use ssh::HostKeys;
 pub use stream::Streamed;
@@ -201,6 +203,7 @@ impl Connection {
         host_keys: &HostKeys,
         access: Access,
     ) -> Result<Self> {
+        spec.channel_binding.validate(spec.tls)?;
         // A file is opened here, whatever tunnel its spec still names.
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
@@ -275,6 +278,29 @@ impl Connection {
             tunnel: None,
             _tunnels: Vec::new(),
         })
+    }
+
+    /// Wait for the PostgreSQL driver task to end without sending traffic.
+    /// Other drivers report connection loss through commands alone, so
+    /// this stays pending for them.
+    pub fn disconnected(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let ended = match &self.inner {
+            Inner::Postgres(conn) => Some(conn.ended.clone()),
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::ClickHouse(_)
+            | Inner::Files(_) => None,
+        };
+        async move {
+            match ended {
+                Some(mut ended) => {
+                    let _ = ended.changed().await;
+                }
+                None => std::future::pending().await,
+            }
+        }
     }
 
     /// The access the session was opened with.

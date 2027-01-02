@@ -86,6 +86,16 @@ dbname=scratch
     }
 
     #[test]
+    fn a_service_keeps_channel_binding() {
+        for mode in tabletist_db::ChannelBinding::ALL {
+            let text = format!("[shop]\nhost=db\nchannel_binding={}\n", mode.name());
+            let (found, skipped) = parse(&text, &Trust::default());
+            assert!(skipped.is_empty());
+            assert_eq!(found[0].spec.channel_binding, mode);
+        }
+    }
+
+    #[test]
     fn a_service_that_cannot_be_reached_as_written_is_skipped() {
         let text = "\
 [socket]
@@ -96,6 +106,7 @@ host=a,b
 service=other
 [pinned]
 host=db
+sslmode=disable
 channel_binding=require
 [odd]
 host=db

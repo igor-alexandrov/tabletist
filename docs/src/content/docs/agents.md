@@ -633,9 +633,11 @@ An older Tabletist opened after this one reads `agents_shown.json`, which
 this version writes from the approved record, and holds what that holds.
 A `connections.toml` with a **Published queries** level says `version =
 13`, which an older Tabletist refuses to read rather than take for
-another level, one that asks for Redis keys says `version = 15`, and a
-record that holds some is one an older Tabletist gives programs nothing
-from.
+another level. Redis keys need at least `version = 15`. PostgreSQL
+`channel_binding` needs `version = 17`. Changing channel binding changes
+the target you approved. Review the connection again before programs
+can use the changed settings. Older versions that cannot read the
+approval record give programs no access.
 
 ### Without a keyring
 

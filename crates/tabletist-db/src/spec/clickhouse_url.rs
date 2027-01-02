@@ -253,6 +253,7 @@ pub(super) fn parse(scheme: Scheme, rest: &str) -> Result<ParsedUrl> {
         // The mode follows the scheme and the port where no parameter
         // names it, so the URL always says it.
         names_tls: true,
+        names_channel_binding: false,
         names_ca_file: named.ca_file.is_some(),
         spec: ConnectSpec {
             driver: Driver::ClickHouse,

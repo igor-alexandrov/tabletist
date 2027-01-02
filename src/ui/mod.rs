@@ -186,6 +186,8 @@ mod language_tests;
 #[cfg(test)]
 mod look_switch_tests;
 pub mod menu;
+#[cfg(test)]
+mod neon_tests;
 pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
@@ -12286,6 +12288,24 @@ value_tags   = true
                                      or use an SSH tunnel.";
 
     #[test]
+    fn postgres_channel_binding_is_editable_in_every_look() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::with_size(egui::vec2(1440.0, 1200.0));
+            harness.set_look(look);
+            new_connection(&mut harness);
+            harness.click(&look.label("PostgreSQL"));
+            assert!(harness.has(&look.label("Channel binding")));
+            harness.click_lowest("require");
+            assert_eq!(
+                ssh_form(&mut harness).channel_binding,
+                tabletist_db::ChannelBinding::Require
+            );
+            harness.click(&look.label("MySQL"));
+            assert!(!harness.has(&look.label("Channel binding")));
+        }
+    }
+
+    #[test]
     fn the_dialog_warns_when_a_remote_password_is_not_protected() {
         use tabletist_db::TlsMode;
         // Tall enough for the warning under the Security group to be
@@ -17063,6 +17083,70 @@ value_tags   = true
         harness.press(Key::S, Modifiers::COMMAND);
         assert_eq!(writes(&harness), 1);
         assert!(edits(&harness, tab, id).saving.is_some());
+    }
+
+    #[test]
+    fn reconnect_preserves_the_open_cell_editor_until_explicit_save() {
+        use crate::backend::{Command, Event};
+        for look in Look::ALL {
+            let (mut harness, tab, id) = editable_in(look);
+            harness.app.apply(Action::EditCell {
+                tab,
+                id,
+                cell: CellPos { row: 1, col: 1 },
+                start: EditStart::Replace("draft".into()),
+            });
+            harness.settle();
+            harness.frame(vec![egui::Event::Text("@example.com".into())]);
+            let draft = |h: &Harness| {
+                assert_eq!(
+                    edits(h, tab, id).editor.as_ref().unwrap().text,
+                    "draft@example.com"
+                );
+                assert_eq!(writes(h), 0);
+            };
+            draft(&harness);
+            let old = harness.app.workspace(tab).unwrap().session;
+            harness.app.apply(Action::Backend(Event::Disconnected {
+                session: old,
+                error: tabletist_db::Error::ConnectionLost("connection closed".into()),
+            }));
+            harness.settle();
+            draft(&harness);
+            harness.click("Reconnect");
+            draft(&harness);
+            let Command::Connect {
+                session, request, ..
+            } = *crate::testing::last_sent(&harness.app)
+            else {
+                panic!("expected a new session");
+            };
+            assert_ne!(old, session);
+            harness.app.apply(Action::Backend(Event::Connected {
+                session,
+                request,
+                driver: tabletist_db::Driver::Sqlite,
+                encrypted: false,
+                access: crate::testing::asked_access(&harness.app),
+            }));
+            harness.settle();
+            draft(&harness);
+            harness.press(Key::S, Modifiers::COMMAND);
+            assert_eq!(writes(&harness), 1);
+            let Command::Write {
+                session: target,
+                ref changes,
+                ..
+            } = *crate::testing::last_sent(&harness.app)
+            else {
+                panic!("expected Save");
+            };
+            assert_eq!(target, session);
+            assert_eq!(
+                changes.rows[0].set[0].new,
+                tabletist_db::NewValue::Text("draft@example.com".into())
+            );
+        }
     }
 
     #[test]

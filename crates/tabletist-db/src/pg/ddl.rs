@@ -137,7 +137,7 @@ impl super::Conn {
             .await
             .map_err(query_error)?;
         transaction
-            .batch_execute("SET LOCAL search_path = ''")
+            .batch_execute(&super::with_local_settings("SET LOCAL search_path = ''"))
             .await
             .map_err(query_error)?;
         let built = build(&transaction, object).await;

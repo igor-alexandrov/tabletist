@@ -134,7 +134,16 @@ fn the_type_is_a_radio_group_above_the_name() {
         let mut harness = new_files(look);
         let tree = harness.settle();
         assert!(node(&tree, &look.label("Type"), Role::RadioGroup).is_some());
-        for name in ["SQLite", "PostgreSQL", "MySQL", "BigQuery", "Files"] {
+        for name in [
+            "SQLite",
+            "PostgreSQL",
+            "Neon",
+            "MySQL",
+            "BigQuery",
+            "Files",
+            "Redis",
+            "ClickHouse",
+        ] {
             assert!(
                 node(&tree, &look.label(name), Role::RadioButton).is_some(),
                 "{}: {name}",
@@ -189,9 +198,11 @@ fn the_mac_type_grid_is_one_tab_stop_and_the_arrows_choose() {
     harness.press(Key::ArrowLeft, Modifiers::NONE);
     assert_eq!(form(&harness).driver, Driver::Sqlite);
     assert_eq!(focused_label(&mut harness).as_deref(), Some("SQLite"));
-    // SQLite, PostgreSQL, MySQL, BigQuery on the first row; Files under
-    // SQLite, and Redis beside it.
+    // BigQuery, Files and Redis sit under SQLite, PostgreSQL and Neon.
     harness.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(form(&harness).driver, Driver::BigQuery);
+    assert_eq!(focused_label(&mut harness).as_deref(), Some("BigQuery"));
+    harness.press(Key::ArrowRight, Modifiers::NONE);
     assert_eq!(form(&harness).driver, Driver::Files);
     assert_eq!(focused_label(&mut harness).as_deref(), Some("Files"));
     harness.press(Key::ArrowRight, Modifiers::NONE);
@@ -204,6 +215,14 @@ fn the_mac_type_grid_is_one_tab_stop_and_the_arrows_choose() {
     assert_eq!(form(&harness).driver, Driver::Files);
     assert_eq!(focused_label(&mut harness).as_deref(), Some("Files"));
     harness.press(Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(focused_label(&mut harness).as_deref(), Some("PostgreSQL"));
+    harness.press(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(focused_label(&mut harness).as_deref(), Some("Neon"));
+    assert!(form(&harness).neon);
+    harness.press(Key::ArrowLeft, Modifiers::NONE);
+    assert!(!form(&harness).neon);
+    assert_eq!(form(&harness).driver, Driver::Postgres);
+    harness.press(Key::ArrowLeft, Modifiers::NONE);
     assert_eq!(form(&harness).driver, Driver::Sqlite);
     assert_eq!(focused_label(&mut harness).as_deref(), Some("SQLite"));
     // One Tab leaves the grid: the arrows no longer choose.

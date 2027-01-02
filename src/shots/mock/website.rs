@@ -79,6 +79,27 @@ fn picture(file: &str, look: Look, light: bool, size: egui::Vec2, scene: impl Fn
     harness.shot(&out(&format!("website/{file}.png")));
 }
 
+/// Use the preset's Fill action so the pictures show the same security
+/// settings and endpoint guidance as a Console paste, without credentials.
+fn neon(h: &mut Harness, pooled: bool) {
+    pickers(h);
+    h.app.apply(Action::NewConnection);
+    h.app.apply(Action::ChooseNeon);
+    let Some(crate::model::Dialog::Connection(form)) = &mut h.app.dialog else {
+        panic!("expected the connection form");
+    };
+    form.name = "Bookshop Cloud".into();
+    form.environment = Some(Environment::Dev);
+    let suffix = if pooled { "-pooler" } else { "" };
+    form.url = format!(
+        "postgresql://reader@ep-bookshop-example{suffix}.us-east-2.aws.neon.tech:5432/shop?sslmode=require&channel_binding=require"
+    );
+    h.app.apply(Action::ApplyUrl);
+    if pooled {
+        h.app.apply(Action::SetNeonAdvanced(true));
+    }
+}
+
 #[test]
 #[ignore = "renders the website's pictures; run docs/scripts/pictures.sh"]
 fn website() {
@@ -111,6 +132,15 @@ fn website() {
             };
             let file = format!("{name}-connection-edit{dark}");
             picture(&file, look, light, size, |h| dialog.stage(h));
+            for (scene, pooled, height) in [
+                ("neon-direct", false, 1160.0),
+                ("neon-pooled", true, 1280.0),
+            ] {
+                let file = format!("{name}-{scene}{dark}");
+                picture(&file, look, light, egui::vec2(1280.0, height), |h| {
+                    neon(h, pooled);
+                });
+            }
         }
     }
     // The wide workspace the home page and Your look show the Omarchy look by.
