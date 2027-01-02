@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tabletist_access::{Failure, Gateway, Level, Listed, Offered, Schemas, Session};
+use tabletist_access::{Failure, Gateway, Level, Listed, Offered, Schemas, Session, Transport};
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::{
     Access, CaCertificates, CancelHandle, ColumnEntry, Connection, Error, HostKeys, ObjectInfo,
@@ -143,6 +143,25 @@ impl Gateway for StandaloneGateway {
             .filter(|served| served.level == Level::Read)
             .ok_or(Failure::Unavailable)?;
         self.open_served(served, stop).await
+    }
+
+    /// A profile is read once, so a connection is of the dialect it was
+    /// listed with.
+    async fn open_for(
+        &self,
+        transport: Transport,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<StandaloneSession, Failure> {
+        self.effective
+            .get(id)
+            .filter(|served| transport.serves(served.listed.dialect))
+            .ok_or(Failure::Unavailable)?;
+        match publication {
+            None => self.open(id, stop).await,
+            Some(publication) => self.open_operation(id, publication, stop).await,
+        }
     }
 
     fn offered(&self) -> Vec<Offered> {

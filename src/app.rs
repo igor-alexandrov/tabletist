@@ -7682,6 +7682,7 @@ impl App {
             return;
         };
         let opened = form.agents_opened;
+        let opened_driver = form.saved_spec.as_ref().map(|spec| spec.driver);
         if !use_typed_url(form) {
             return;
         }
@@ -7898,13 +7899,25 @@ impl App {
         // An access given to another type's connection, where the levels are
         // others, is not this one's.
         let levels = crate::connections::AgentAccess::levels;
-        let was = self
-            .connections
-            .get(&saved.id)
-            .filter(|was| levels(was.spec.driver) == levels(saved.spec.driver));
+        let alike = |one: Driver, other: Driver| levels(one) == levels(other);
+        let stored = self.connections.get(&saved.id);
+        let was = stored.filter(|was| alike(was.spec.driver, saved.spec.driver));
+        // The access the dialog opened with, left as it was: one of another
+        // type's levels is the person's choice, for the form takes none
+        // over from type to type (`ConnectionForm::retype`).
+        let untouched = saved.agents.access == opened
+            && opened_driver.is_some_and(|driver| alike(driver, saved.spec.driver));
+        // Saved as another type since the dialog opened, which took the
+        // access away: what the dialog still shows gives it back to nobody.
+        let retyped_since = stored
+            .zip(opened_driver)
+            .is_some_and(|(was, driver)| !alike(was.spec.driver, driver));
         match was {
-            Some(was) if saved.agents.access == opened => {
+            Some(was) if untouched => {
                 saved.agents.access = was.agents.access;
+            }
+            None if untouched && retyped_since => {
+                saved.agents.access = crate::connections::AgentAccess::Off;
             }
             was => {
                 let in_force = was.map(|was| self.agents_access(was)).unwrap_or_default();

@@ -7,6 +7,8 @@
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use serde_json::{Value as Json, json};
@@ -21,7 +23,7 @@ mod tests {
     use crate::connections::{AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection};
     use crate::env::Environment;
     use crate::proposals::{AllowedTable, Operation as Change, Proposals};
-    use crate::secrets::Keyring;
+    use crate::secrets::{Keyring, SecretError, SecretStore};
 
     const PUBLICATION: &str = "pub_00000000000000000000000000000001";
 
@@ -247,5 +249,94 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(5), listener.accept()),
         );
         assert!(!opened && accepted.is_ok(), "its server was not asked");
+    }
+
+    /// A keyring that counts its reads.
+    struct Counted(Arc<AtomicUsize>);
+
+    impl SecretStore for Counted {
+        fn read(&mut self, _: &str) -> Result<Option<String>, SecretError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Some("t0ken".into()))
+        }
+
+        fn write(&mut self, _: &str, _: &str) -> Result<(), SecretError> {
+            Ok(())
+        }
+
+        fn delete(&mut self, _: &str) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    /// A call that waited for its turn is given the connection as it is
+    /// then, and it may be of another engine: who is not served that one
+    /// has no password read for it and nothing sent to its server.
+    #[tokio::test]
+    async fn a_connection_that_became_clickhouse_while_a_call_waited_is_not_opened_for_it() {
+        for (transport, is_opened) in [
+            (Transport::Mcp, false),
+            (Transport::Standalone, false),
+            (Transport::Cli, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let was = served(dir.path(), "events", "Events");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut now = was.clone();
+            now.spec = ConnectSpec {
+                driver: Driver::ClickHouse,
+                host: "127.0.0.1".into(),
+                port: listener.local_addr().unwrap().port(),
+                tls: TlsMode::Disable,
+                ..ConnectSpec::default()
+            };
+            now.password = PasswordMode::Keyring;
+            let reads = Arc::new(AtomicUsize::new(0));
+            let gate = AppGateway::new(Keyring::start(Counted(Arc::clone(&reads))));
+            gate.set_policies(vec![was.clone()], Vec::new(), HostKeys::default());
+            let log = Log::open(&dir.path().join("log.sqlite3")).unwrap().log;
+            let service = Service::new(gate.clone(), log, "test");
+            let stop = CancellationToken::new();
+            let ask = tabletist_access::wire::Request::Query {
+                connection: gate.connections().remove(0).name,
+                sql: "SELECT 1".into(),
+                params: Vec::new(),
+                asked: Default::default(),
+            };
+            let origin = Origin {
+                transport,
+                project: None,
+            };
+            let holding = gate.open("events", &stop).await.unwrap();
+            let revision = tabletist_access::wire::REVISION;
+            let (answer, asked) = tokio::join!(
+                service.serve_request(origin, revision, &ask, &stop),
+                async {
+                    let waits = async {
+                        while !gate.is_waited_for(&was.id) {
+                            tokio::time::sleep(Duration::from_millis(2)).await;
+                        }
+                    };
+                    tokio::time::timeout(Duration::from_secs(10), waits)
+                        .await
+                        .expect("the call never waited");
+                    gate.set_policies(vec![now], Vec::new(), HostKeys::default());
+                    drop(holding);
+                    // Hung up on at once, where it is asked at all.
+                    let within = match is_opened {
+                        true => Duration::from_secs(10),
+                        false => Duration::from_millis(200),
+                    };
+                    tokio::time::timeout(within, listener.accept())
+                        .await
+                        .is_ok()
+                },
+            );
+            let answer = json!(answer).to_string();
+            assert!(answer.contains("connection_unavailable"), "{answer}");
+            assert_eq!(asked, is_opened, "{transport:?}: its server");
+            let read = reads.load(Ordering::SeqCst) > 0;
+            assert_eq!(read, is_opened, "{transport:?}: its password");
+        }
     }
 }

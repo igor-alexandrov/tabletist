@@ -16,6 +16,7 @@ use tabletist_access::keys::{
 };
 use tabletist_access::{
     Approved, Entry, Failure, Gateway, Level, Listed, Log, Offered, Refused, Schemas, Session,
+    Transport,
 };
 use tabletist_db::agent::{Answer, ColumnName, Hidden, Limits, Read, Source, Sources, Tables};
 use tabletist_db::redis::KeyType;
@@ -518,6 +519,25 @@ impl Gateway for Shop {
                 },
             }),
         })
+    }
+
+    async fn open_for(
+        &self,
+        transport: Transport,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<ShopSession, Failure> {
+        let listed = self.connections();
+        let offered = self.offered().into_iter().map(|offered| offered.listed);
+        let mut known = listed.into_iter().chain(offered);
+        if !known.any(|listed| listed.id == id && transport.serves(listed.dialect)) {
+            return Err(Failure::Unavailable);
+        }
+        match publication {
+            None => self.open(id, stop).await,
+            Some(publication) => self.open_operation(id, publication, stop).await,
+        }
     }
 
     async fn open_operation(

@@ -58,7 +58,8 @@ impl<G: Gateway> Gateway for Served<G> {
         if self.withholds(id) {
             return Err(Failure::Unavailable);
         }
-        self.gateway.open(id, stop).await
+        // Asked again there, of the connection the call gets its turn on.
+        self.gateway.open_for(self.transport, id, None, stop).await
     }
 
     fn offered(&self) -> Vec<Offered> {
@@ -85,7 +86,9 @@ impl<G: Gateway> Gateway for Served<G> {
         if self.withholds(id) {
             return Err(Failure::Unavailable);
         }
-        self.gateway.open_operation(id, publication, stop).await
+        self.gateway
+            .open_for(self.transport, id, Some(publication), stop)
+            .await
     }
 
     /// The gateway's own count: a connection that takes proposals is of an

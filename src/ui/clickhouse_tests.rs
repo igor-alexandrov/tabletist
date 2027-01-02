@@ -702,6 +702,112 @@ fn a_connection_retyped_to_clickhouse_grants_programs_nothing() {
     assert_eq!(kept.agents.access, AgentAccess::Off);
 }
 
+/// A connection of the Bookshop's as a server of `driver`, with the same id.
+fn of_type(driver: Driver) -> crate::connections::SavedConnection {
+    let mut saved = events();
+    let url = match driver {
+        Driver::Postgres => "postgres://reader@db.example.com/bookshop",
+        Driver::ClickHouse => "clickhouse://reader@ch.example.com:8443/bookshop",
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => {
+            panic!("{driver:?} is not one of these tests' servers")
+        }
+    };
+    saved.spec = tabletist_db::ConnectSpec::from_url(url).unwrap().0;
+    assert_eq!(saved.spec.driver, driver);
+    saved
+}
+
+/// Its dialog open on a connection that programs read, by the person's own
+/// approval.
+fn read_and_opened(driver: Driver) -> (Harness, crate::connections::ConnectionId) {
+    let mut harness = Harness::new();
+    let saved = of_type(driver);
+    let id = saved.id.clone();
+    harness.app.connections.upsert(saved);
+    harness.app.apply(Action::EditConnection(id.clone()));
+    let read = crate::connections::AgentAccess::Read;
+    harness.app.apply(Action::SetFormAgentAccess(read));
+    saved_as(&mut harness, &id, driver, read);
+    harness.app.apply(Action::EditConnection(id.clone()));
+    (harness, id)
+}
+
+/// What programs may do with it once the dialog is saved, in the file, in
+/// force and in the record.
+#[track_caller]
+fn saved_as(
+    harness: &mut Harness,
+    id: &crate::connections::ConnectionId,
+    driver: Driver,
+    access: crate::connections::AgentAccess,
+) {
+    use crate::connections::AgentAccess;
+    harness.app.apply(Action::SaveConnection { connect: false });
+    assert!(harness.app.dialog.is_none());
+    let kept = harness.app.connections.get(id).unwrap().clone();
+    assert_eq!((kept.spec.driver, kept.agents.access), (driver, access));
+    assert_eq!(harness.app.agents_access(&kept), access);
+    assert!(harness.app.agents_held.is_empty());
+    let served = harness.app.programs_inputs().connections().1;
+    let is_served = served.iter().any(|each| each.id == *id);
+    assert_eq!(is_served, access == AgentAccess::Read);
+    let granted = harness.app.approvals.record.connections.get(&id.0);
+    let level = granted.map_or(crate::approvals::Level::Off, |granted| granted.level);
+    assert_eq!(level, crate::approvals::standing::level_of(access));
+}
+
+/// Another window saved the connection as another type, which is nobody's
+/// to read: the dialog still open on the old one gives nothing back.
+#[test]
+fn a_dialog_older_than_a_change_of_type_grants_programs_nothing() {
+    use crate::connections::AgentAccess;
+    for (opened, since) in [
+        (Driver::Postgres, Driver::ClickHouse),
+        (Driver::ClickHouse, Driver::Postgres),
+    ] {
+        let (mut harness, id) = read_and_opened(opened);
+        harness.app.connections.upsert(of_type(since));
+        harness.app.check_agents();
+        form(&mut harness).name = "Renamed".into();
+        saved_as(&mut harness, &id, opened, AgentAccess::Off);
+        // Read, chosen in a dialog that shows it Off, is a grant.
+        harness.app.apply(Action::EditConnection(id.clone()));
+        harness
+            .app
+            .apply(Action::SetFormAgentAccess(AgentAccess::Read));
+        saved_as(&mut harness, &id, opened, AgentAccess::Read);
+        // And where nobody changed it, it stays.
+        harness.app.apply(Action::EditConnection(id.clone()));
+        saved_as(&mut harness, &id, opened, AgentAccess::Read);
+    }
+}
+
+/// The dialog takes the access away with the type: Read again is chosen for
+/// the new one, whatever the connection was saved as in the meantime.
+#[test]
+fn read_chosen_again_for_another_type_is_a_grant() {
+    use crate::connections::AgentAccess;
+    for (opened, chosen) in [
+        (Driver::Postgres, Driver::ClickHouse),
+        (Driver::ClickHouse, Driver::Postgres),
+    ] {
+        for since in [None, Some(chosen)] {
+            for access in [AgentAccess::Read, AgentAccess::Off] {
+                let (mut harness, id) = read_and_opened(opened);
+                harness.app.apply(Action::SetDriver(chosen));
+                form(&mut harness).user = "reader".into();
+                assert_eq!(form(&mut harness).agents.access, AgentAccess::Off);
+                if let Some(since) = since {
+                    harness.app.connections.upsert(of_type(since));
+                    harness.app.check_agents();
+                }
+                harness.app.apply(Action::SetFormAgentAccess(access));
+                saved_as(&mut harness, &id, chosen, access);
+            }
+        }
+    }
+}
+
 #[test]
 fn the_window_says_what_its_server_is_and_checks_it_again() {
     for look in LOOKS.map(|look| look()) {
