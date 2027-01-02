@@ -184,6 +184,20 @@ class Quiet(unittest.TestCase):
                     self.assertIsNone(retention.other_harness())
                 process.communicate(b"")
 
+    def test_two_that_wait_do_not_wait_for_each_other_and_a_run_still_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "retention.py")
+            with open(script, "w") as file:
+                file.write("print(flush=True); input()")
+            for words, seen in ((["quiet", "--limit", "9"], None), (["report", "run"], None), (["export", "run"], None),
+                                (["run", "--out", "quiet"], "retention.py"), (["inside", "cycles", "15"], "retention.py"), ([], "retention.py")):
+                with self.subTest(words), subprocess.Popen(["python3", "-B", script, *words], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                    process.stdout.readline()
+                    with mock.patch.object(retention, "lineage", return_value=[]), mock.patch.object(os, "listdir", return_value=[str(process.pid)]):
+                        found = retention.other_harness()
+                    process.communicate(b"\n")
+                    self.assertEqual(found, seen)
+
     def test_an_open_window_or_another_measurement_is_not_quiet(self):
         still = {"compilers": 0, "cpus_busy": 0.1, "memory_pressure": 0}
         for harness, window, quiet in ((None, None, True), ("compare.py", None, False), (None, "12", False)):
@@ -232,6 +246,12 @@ class Report(unittest.TestCase):
         text = retention.report([session("HEAD", 1, 154), session("HEAD", 0, 102), session("HEAD", 1, 153, "excluded")], "v0.11.2", 126)
         self.assertIn("| HEAD | 1 of 2 | 102 154 | 52 104 | 57 57 |", text)
         self.assertIn("Excluded: HEAD, high, a compiler ran: 1.", text)
+
+    def test_a_phase_with_nothing_accepted_still_says_what_was_excluded(self):
+        for phase in retention.PHASES:
+            text = retention.report([session("HEAD", 0, 153, "excluded", phase)], "v0.11.2", 126)
+            self.assertEqual(text, f"## {phase}\n\nNo session was accepted.\n\nExcluded: HEAD, high, a compiler ran: 1.\n")
+        self.assertEqual(retention.report([], "v0.11.2", 126), "")
 
     def test_times_are_held_to_the_audits_thresholds(self):
         times = {name: [48.0] * 15 for name in retention.TIMES}

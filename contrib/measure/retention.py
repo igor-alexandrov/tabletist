@@ -320,7 +320,9 @@ def lineage(pid):
 
 def other_harness():
     """A Python that runs another measurement, by its script's name: it may
-    not know of a lock, and its windows are of our class."""
+    not know of a lock, and its windows are of our class. Ours that opens no
+    window does not count, or two that wait with `quiet` would wait for each
+    other."""
     for name in os.listdir("/proc"):
         try:
             if not name.isdigit():
@@ -329,7 +331,10 @@ def other_harness():
                 words = file.read().decode(errors="replace").split("\0")
             if not os.path.basename(words[0]).startswith("python"):
                 continue
-            script = next((os.path.basename(word) for word in words[1:6] if HARNESSES.fullmatch(os.path.basename(word))), None)
+            at, script = next(((at, os.path.basename(word)) for at, word in enumerate(words[1:6], 1)
+                               if HARNESSES.fullmatch(os.path.basename(word))), (0, None))
+            if script == "retention.py" and words[at + 1:at + 2] in (["quiet"], ["report"], ["export"]):
+                continue
             if script and os.getpid() not in lineage(int(name)) and int(name) not in lineage(os.getpid()):
                 return script
         except OSError:
@@ -452,16 +457,18 @@ def report(found, against, high):
         for one in found:
             if one["phase"] == phase:
                 good[one["session"]].append(one) if one["status"] == "ok" else bad.append(one)
-        if not good:
+        if not good and not bad:
             continue
-        lines += [f"## {phase}", "", "| Session | High | Settled PSS, MiB, by block | Settled anon, MiB | Threads |", "| --- | ---: | --- | --- | --- |"]
+        lines += [f"## {phase}", ""]
+        if good:
+            lines += ["| Session | High | Settled PSS, MiB, by block | Settled anon, MiB | Threads |", "| --- | ---: | --- | --- | --- |"]
         for session, each in good.items():
             each.sort(key=lambda one: one["block"])
             cells = [" ".join(f"{settled(one, name):.0f}" for one in each) for name in ("pss", "anon")]
             threads = " ".join(str(one["settled"].get("threads", "-")) for one in each)
             lines.append(f"| {session} | {sum(settled(one) > high for one in each)} of {len(each)} | {cells[0]} | {cells[1]} | {threads} |")
-        lines.append("")
-        if phase == "arenas":
+        lines += [""] if good else ["No session was accepted.", ""]
+        if phase == "arenas" and good:
             lines += ["| Session | Block | Worker of each load | Arenas over 5 MiB free, settled | Used, MiB | Free, MiB |", "| --- | ---: | --- | ---: | ---: | ---: |"]
             for session, each in good.items():
                 for one in each:

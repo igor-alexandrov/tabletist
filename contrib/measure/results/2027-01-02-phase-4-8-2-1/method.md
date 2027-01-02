@@ -60,8 +60,16 @@ come from the recorded sessions:
 python3 contrib/measure/retention.py report contrib/measure/results/2027-01-02-phase-4-8-2-1/sessions.jsonl
 ```
 
-The browsing sessions are the audit's own scenario. Its present form is
-`audit.py run --kind desktop --tmpfs`, which has no session with one arena.
+The browsing sessions are the audit's own scenario. `audit.py` runs it as a
+part of its desktop blocks, for the two versions and without one arena. Unlike
+the loop above, this one command holds the lock for all its blocks and while
+it rechecks for quiet. Wait outside the lock first. If the recheck times out, repeat the same command to resume.
+
+```sh
+python3 contrib/measure/retention.py quiet &&
+flock -x "$LOCK" python3 contrib/measure/audit.py run --patience 10 --kind desktop --out target/audit/browsing --ref v0.11.2 --ref HEAD --blocks 6 --tmpfs
+flock -s "$LOCK" python3 contrib/measure/audit.py report target/audit/browsing
+```
 
 ## A session
 
@@ -130,10 +138,14 @@ one-arena session.
 
 ## Check of the tool
 
-The portable tool as it stands was run once in each phase, with the loop above,
+The portable tool was run once in each phase, with the loop above,
 on the same two programs and data. [tool-check.jsonl](tool-check.jsonl) has
 the sessions. They check the tool and are not part of the findings' counts.
-Hashes of what ran: `retention.py`
+What ran was the revision of `retention.py` before two fixes from review, so
+its hash is not that of the file here. The fixes let two waiting `quiet`
+commands pass each other, and have `report` name the exclusions of a phase
+without an accepted session. Neither changes what a session does or records,
+and no session was run again after them. `retention.py`, prior revision:
 `24f048fc284613ab459e67e67b8d8263957145a6a96e82246b1334c2eb7ec3d1`, `arenas.c`
 `b6aa8b18b59fd2aecd31e8f802dbf77ce7d8d77e1a4b5f99e741965ad394daa2`.
 
