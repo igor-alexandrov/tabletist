@@ -303,8 +303,9 @@ no dates, so these types take a string:
 | `Date`, `Date32` | `"2026-01-31"` | `"31.01.2026"`, a day the calendar or the type does not have |
 | `DateTime`, `DateTime64` | `"2026-01-31 10:00:00"`, with `.123` where the type keeps a fraction | A zone (`Z`, `+02:00`), a number of seconds |
 
-A time is read in the zone its type names, `DateTime('UTC')`, or else in the
-server's. A time skipped when the clocks move forward is refused. If an
+A time uses the zone named in its type, such as `DateTime('UTC')`. Without
+one, ClickHouse uses the session time zone, which can differ from the server
+default. A time skipped when the clocks move forward is refused. If an
 hour occurs twice, use a UTC slot and a UTC value to specify the instant.
 The smaller integers take a number, never a string.
 

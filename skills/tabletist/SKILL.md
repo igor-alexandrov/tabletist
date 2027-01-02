@@ -273,7 +273,9 @@ rephrase it to get past a refusal.
    decimal (`"12.34"`), an integer that a signed 64-bit one does
    not hold (`"18446744073709551615"`), a date (`"2026-01-31"`) and a time with no
    zone (`"2026-01-31 10:00:00"`) as strings, and the smaller integers as
-   numbers. ClickHouse reads a time in the slot's zone or the server's zone.
+   numbers. Specify the zone in the slot, for example `DateTime('UTC')`.
+   Otherwise ClickHouse uses the session time zone, which can differ from
+   the server default.
    Tabletist refuses local times skipped when the clocks move forward.
 
    ```sh
