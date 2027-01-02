@@ -37,6 +37,10 @@ pub(crate) struct Checked {
     /// first: it reads some a bit away from what was written, and the
     /// largest as infinity.
     pub floats: Vec<Float>,
+    /// The times among the values, in each type they are read as, which it
+    /// is asked about too: where a zone's clocks skip an hour, a time in it
+    /// is read as another.
+    pub moments: Vec<Moment>,
     /// Whether it is an `EXPLAIN`. The server runs the scalar subqueries of
     /// one to plan the rest: it is a read all the same.
     pub explains: bool,
@@ -49,6 +53,17 @@ pub(crate) struct Float {
     pub position: usize,
     /// What the server must have read, bit for bit.
     pub bits: Bits,
+}
+
+/// A value that goes to a `DateTime` or a `DateTime64`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Moment {
+    /// The value, counted from 1.
+    pub position: usize,
+    pub family: &'static str,
+    /// The type without its `Nullable`, written here from its parts: a
+    /// number of digits and a zone's name of the characters that one has.
+    pub type_name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +94,7 @@ pub(crate) fn check(sql: &str, params: &[Param]) -> Result<Checked, Refusal> {
     super::params_match(taken(&program.slots, params.len())?, params)?;
     let mut values = vec![None; params.len()];
     let mut floats = Vec::new();
+    let mut moments = Vec::new();
     for slot in &program.slots {
         let position = slot.number;
         let bound = Bound::of(&slot.type_name)
@@ -90,6 +106,16 @@ pub(crate) fn check(sql: &str, params: &[Param]) -> Result<Checked, Refusal> {
             let float = Float { position, bits };
             if !floats.contains(&float) {
                 floats.push(float);
+            }
+        }
+        if let Some(type_name) = value.as_ref().and_then(|_| bound.moment()) {
+            let moment = Moment {
+                position,
+                family: bound.family,
+                type_name,
+            };
+            if !moments.contains(&moment) {
+                moments.push(moment);
             }
         }
         // One value has one text, and each slot of it reads that one.
@@ -105,6 +131,7 @@ pub(crate) fn check(sql: &str, params: &[Param]) -> Result<Checked, Refusal> {
         tables: program.tables,
         values: values.into_iter().map(Option::flatten).collect(),
         floats,
+        moments,
         explains: program.explains,
     })
 }
@@ -298,11 +325,13 @@ fn read_again(query: &str) -> Result<(), Refusal> {
 
 /// A type that a value is sent as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bound {
+struct Bound<'a> {
     /// Its name, without what it is given.
     family: &'static str,
     kind: Kind,
     nullable: bool,
+    /// The zone a time is read in, in its quotes; `None` for the server's.
+    zone: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,7 +384,7 @@ pub(super) fn spelling(family: &str) -> &'static str {
         "Date" | "Date32" => " Send a day as a string, \"2026-01-31\".",
         "DateTime" | "DateTime64" => {
             " Send a time as a string with no zone, \"2026-01-31 10:00:00\", and as many digits \
-             of a second as the type has."
+             of a second as the type has. A time skipped when the clocks move forward is invalid."
         }
         "Decimal" | "Decimal32" | "Decimal64" | "Decimal128" | "Decimal256" => {
             " Send a decimal as a string of its digits, \"12.34\"."
@@ -403,10 +432,10 @@ const DECIMALS: &[(&str, u32)] = &[
     ("Decimal256", 76),
 ];
 
-impl Bound {
+impl<'a> Bound<'a> {
     /// The type `written`, one the grammar took; `None` for one that no
     /// value is sent as: an array, an enumeration, a name of SQL's.
-    fn of(written: &str) -> Option<Self> {
+    fn of(written: &'a str) -> Option<Self> {
         let written = written.trim();
         // A space may stand before a bracket, as the grammar reads it.
         if let Some((name, rest)) = written.split_once('(')
@@ -422,6 +451,7 @@ impl Bound {
             family,
             kind,
             nullable: false,
+            zone: None,
         };
         if let Some((family, kind)) = PLAIN.iter().find(|(name, _)| *name == written) {
             return Some(bound(family, *kind));
@@ -451,16 +481,43 @@ impl Bound {
                 Some(bound("FixedString", Kind::Fixed(bytes as usize)))
             }
             ("DateTime", [""]) => Some(bound("DateTime", Kind::DateTime)),
-            ("DateTime", [zone]) if is_zone(zone) => Some(bound("DateTime", Kind::DateTime)),
+            ("DateTime", [zone]) if is_zone(zone) => Some(Self {
+                zone: Some(zone),
+                ..bound("DateTime", Kind::DateTime)
+            }),
             ("DateTime64", [_] | [_, _]) => {
                 let digits = number(0).filter(|digits| *digits <= 9)?;
-                given
-                    .get(1)
-                    .is_none_or(|zone| is_zone(zone))
-                    .then_some(())?;
-                Some(bound("DateTime64", Kind::Moment(digits)))
+                let zone = given.get(1).copied();
+                zone.is_none_or(is_zone).then_some(Self {
+                    zone,
+                    ..bound("DateTime64", Kind::Moment(digits))
+                })
             }
             _ => None,
+        }
+    }
+
+    /// A time's type as the server is asked about it; `None` for another.
+    fn moment(&self) -> Option<String> {
+        let zone = self.zone.map(|zone| format!(", {zone}"));
+        match self.kind {
+            Kind::DateTime => Some(match self.zone {
+                Some(zone) => format!("DateTime({zone})"),
+                None => "DateTime".to_owned(),
+            }),
+            Kind::Moment(digits) => {
+                Some(format!("DateTime64({digits}{})", zone.unwrap_or_default()))
+            }
+            Kind::Bool
+            | Kind::Int { .. }
+            | Kind::Float32
+            | Kind::Float64
+            | Kind::Text
+            | Kind::Fixed(_)
+            | Kind::Decimal { .. }
+            | Kind::Uuid
+            | Kind::Date
+            | Kind::Date32 => None,
         }
     }
 

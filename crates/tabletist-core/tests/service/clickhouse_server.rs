@@ -300,6 +300,14 @@ fn is_read(server: &Server, place: &Place) {
         format!("SELECT id FROM {table} WHERE id IN ({{p1:UInt32}}, {{p2:UInt32}}) ORDER BY id");
     assert_eq!(rows(&given(place, &sql, "[2, 4]")), json!([[2], [4]]));
 
+    // The server silently moves a time in the spring gap back an hour.
+    let clock = "SELECT toString({p1:DateTime('Europe/London')}), {p2:Float64}";
+    let gap = given(place, clock, r#"["2023-03-26 01:30:00",0.5]"#);
+    refused(&gap, 2, "invalid_params");
+    assert!(!gap.stderr.contains("2023-03-26"));
+    let day_before = given(place, clock, r#"["2023-03-25 01:30:00",0.5]"#);
+    assert_eq!(rows(&day_before), json!([["2023-03-25 01:30:00", 0.5]]));
+
     // One analytical read, and its plan.
     let sql = format!(
         "WITH few AS (SELECT title, count() AS c FROM {table} WHERE id <= {{p1:UInt32}} \

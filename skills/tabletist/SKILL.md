@@ -273,7 +273,8 @@ rephrase it to get past a refusal.
    decimal (`"12.34"`), an integer that a signed 64-bit one does
    not hold (`"18446744073709551615"`), a date (`"2026-01-31"`) and a time with no
    zone (`"2026-01-31 10:00:00"`) as strings, and the smaller integers as
-   numbers:
+   numbers. ClickHouse reads a time in the slot's zone or the server's zone.
+   Tabletist refuses local times skipped when the clocks move forward.
 
    ```sh
    tabletist query "Bookshop events · production" --stdin --params '["view", 100]' --format json <<'SQL'

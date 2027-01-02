@@ -353,7 +353,7 @@ async fn asked(session: &Session, read: &Checked, rows: u32) -> Result<(Caps, He
     held.is_shown_whole(session, read).await?;
     let functions = read.statement.functions.iter().chain(&computed);
     script::known(session, &functions.map(String::as_str).collect()).await?;
-    floats(session, read).await?;
+    reads_as_written(session, read).await?;
     Ok((caps, held))
 }
 
@@ -658,29 +658,38 @@ fn question(read: &Checked) -> (String, Vec<Option<String>>) {
     (sql, params)
 }
 
-/// Asks the server what it makes of the floats among the values: it reads
-/// some as the number beside them, and the largest as infinity.
-async fn floats(session: &Session, read: &Checked) -> Result<()> {
-    if read.floats.is_empty() {
+/// Asks the server, at once, what it makes of the floats and the times
+/// among the values: it reads some floats as the number beside them, the
+/// largest as infinity, and a time that its zone's clocks skip as another.
+async fn reads_as_written(session: &Session, read: &Checked) -> Result<()> {
+    if read.floats.is_empty() && read.moments.is_empty() {
         return Ok(());
     }
-    let mut params = Vec::with_capacity(read.floats.len());
-    let asked: Vec<String> = read
-        .floats
-        .iter()
-        .map(|float| {
-            params.push(read.values.get(float.position - 1).cloned().flatten());
-            let slot = params.len();
-            match float.bits {
-                Bits::Single(bits) => {
-                    format!("toString(reinterpretAsUInt32({{p{slot}:Float32}}) = {bits})")
-                }
-                Bits::Double(bits) => {
-                    format!("toString(reinterpretAsUInt64({{p{slot}:Float64}}) = {bits})")
-                }
-            }
+    // Each value that is asked about is sent once, for all of its types.
+    let mut params = Vec::new();
+    let mut slots = BTreeMap::new();
+    let mut slot = |position: usize| {
+        *slots.entry(position).or_insert_with(|| {
+            params.push(read.values.get(position - 1).cloned().flatten());
+            params.len()
         })
-        .collect();
+    };
+    let mut asked = Vec::with_capacity(read.floats.len() + read.moments.len());
+    for float in &read.floats {
+        let slot = slot(float.position);
+        asked.push(match float.bits {
+            Bits::Single(_) => {
+                format!("toString(reinterpretAsUInt32({{p{slot}:Float32}}))")
+            }
+            Bits::Double(_) => {
+                format!("toString(reinterpretAsUInt64({{p{slot}:Float64}}))")
+            }
+        });
+    }
+    for moment in &read.moments {
+        let slot = slot(moment.position);
+        asked.push(format!("toString({{p{slot}:{}}})", moment.type_name));
+    }
     let sql = format!("SELECT {}", asked.join(", "));
     let page = ask(session, sql, &params, 1)
         .await
@@ -688,24 +697,42 @@ async fn floats(session: &Session, read: &Checked) -> Result<()> {
     let [row] = page.rows.as_slice() else {
         return Err(Error::query(script::NOT_CLICKHOUSE));
     };
-    if row.len() != read.floats.len() {
+    if row.len() != asked.len() {
         return Err(Error::query(script::NOT_CLICKHOUSE));
     }
-    for (float, same) in read.floats.iter().zip(row) {
-        if text(same)? != "1" {
-            let family = match float.bits {
-                Bits::Single(_) => "Float32",
-                Bits::Double(_) => "Float64",
-            };
-            return Err(Error::Agent(Refusal::InvalidParams(
-                ParamFault::SlotDoesNotHold {
-                    position: float.position,
-                    family,
-                },
-            )));
+    let (floats, moments) = row.split_at(read.floats.len());
+    // Compare here so even the bit pattern of the value stays out of SQL.
+    for (float, answered) in read.floats.iter().zip(floats) {
+        let (family, expected) = match float.bits {
+            Bits::Single(bits) => ("Float32", bits.to_string()),
+            Bits::Double(bits) => ("Float64", bits.to_string()),
+        };
+        if text(answered)? != expected {
+            return Err(not_held(float.position, family));
+        }
+    }
+    for (moment, answered) in read.moments.iter().zip(moments) {
+        let sent = read.values.get(moment.position - 1).cloned().flatten();
+        let answered = text(answered)?;
+        if sent.as_deref().map(without_zeros) != Some(without_zeros(&answered)) {
+            return Err(not_held(moment.position, moment.family));
         }
     }
     Ok(())
+}
+
+/// A time without the zeros that end its second's fraction, nor a point
+/// with nothing after it: the server writes each digit its type has.
+fn without_zeros(moment: &str) -> &str {
+    match moment.contains('.') {
+        true => moment.trim_end_matches('0').trim_end_matches('.'),
+        false => moment,
+    }
+}
+
+fn not_held(position: usize, family: &'static str) -> Error {
+    let fault = ParamFault::SlotDoesNotHold { position, family };
+    Error::Agent(Refusal::InvalidParams(fault))
 }
 
 /// A question's own failure, in our words.

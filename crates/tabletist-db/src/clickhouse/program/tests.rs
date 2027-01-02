@@ -652,6 +652,8 @@ const WHOLE_READER: &str = "ch525_reader";
 const PART_READER: &str = "ch525_part";
 const CAPPED: &str = "ch525_capped";
 const SHORT: &str = "ch525_short";
+/// Its times are of London where a type names no zone.
+const ZONED: &str = "ch525_zoned";
 
 fn tables() -> Vec<String> {
     vec![
@@ -692,10 +694,11 @@ fn tables() -> Vec<String> {
          ENGINE = MergeTree ORDER BY id"
             .into(),
         format!(
-            "GRANT SELECT ON system.processes TO {WHOLE_READER}, {PART_READER}, {CAPPED}, {SHORT}"
+            "GRANT SELECT ON system.processes TO {WHOLE_READER}, {PART_READER}, {CAPPED}, {SHORT}, {ZONED}"
         ),
         format!("GRANT SELECT ON {DB}.books TO {WHOLE_READER}"),
         format!("GRANT SELECT(id) ON {DB}.books TO {PART_READER}"),
+        format!("ALTER USER {ZONED} SETTINGS session_timezone = 'Europe/London'"),
         format!("ALTER USER {CAPPED} SETTINGS max_result_rows = 3, max_execution_time = 1"),
         format!("ALTER USER {SHORT} SETTINGS limit = 2, max_result_bytes = 20000"),
     ]
@@ -713,12 +716,14 @@ async fn a_program_reads_only_tables_that_keep_their_rows() {
         format!("CREATE DATABASE {DB}"),
         format!("DROP DATABASE {DB} SYNC"),
     )];
-    creates.extend([WHOLE_READER, PART_READER, CAPPED, SHORT].map(|user| {
-        (
-            format!("CREATE USER {user} IDENTIFIED BY '{TEST_KEY}'"),
-            format!("DROP USER {user}"),
-        )
-    }));
+    creates.extend(
+        [WHOLE_READER, PART_READER, CAPPED, SHORT, ZONED].map(|user| {
+            (
+                format!("CREATE USER {user} IDENTIFIED BY '{TEST_KEY}'"),
+                format!("DROP USER {user}"),
+            )
+        }),
+    );
     let mut made = Ok(());
     let mut owned = Vec::new();
     for (create, drop) in creates {
@@ -744,6 +749,7 @@ async fn a_program_reads_only_tables_that_keep_their_rows() {
         judged.push(tokio::spawn(reads_by_engine(port)).await);
         judged.push(tokio::spawn(reads_by_grant(port)).await);
         judged.push(tokio::spawn(reads_within_the_users_caps(port)).await);
+        judged.push(tokio::spawn(reads_times_in_the_users_zone(port)).await);
         let before = tokio::spawn(held(port)).await;
         // The same name, another table; then the same table, another column.
         for sql in [
@@ -874,6 +880,148 @@ async fn reads_by_grant(port: u16) {
     let part = open(port, PART_READER, TEST_KEY, "").await;
     let error = read(&part, sql).await.unwrap_err();
     assert!(error.to_string().contains("does not say"), "{error}");
+}
+
+/// Refuses `values` for the time at `position`, says nothing of it, and
+/// leaves the session to go on.
+#[track_caller]
+fn is_no_time(answer: Result<Answer>, position: usize, sql: &str) {
+    let error = answer.expect_err(sql);
+    let Error::Agent(refusal) = &error else {
+        panic!("{sql}: {error:?}")
+    };
+    assert_eq!(refusal.code(), "invalid_params", "{sql}");
+    let fault = matches!(
+        refusal,
+        Refusal::InvalidParams(ParamFault::SlotDoesNotHold { position: at, .. }) if *at == position
+    );
+    assert!(fault, "{sql}: {refusal:?}");
+    for value in ["2023", "01:30", "00:30"] {
+        assert!(!error.to_string().contains(value), "{sql}: {error}");
+    }
+}
+
+/// Where a type names no zone, a time is of the server's for this user.
+async fn reads_times_in_the_users_zone(port: u16) {
+    let session = open(port, ZONED, TEST_KEY, "").await;
+    for type_name in ["DateTime", "Nullable(DateTime)", "DateTime64(3)"] {
+        let sql = format!("SELECT toString({{p1:{type_name}}})");
+        let given = |day: u8| [Param::Text(format!("2023-03-{day} 01:30:00"))];
+        is_no_time(
+            read_with(&session, &sql, &given(26), within(1, 20)).await,
+            1,
+            &sql,
+        );
+        let before = read_with(&session, &sql, &given(25), within(1, 20)).await;
+        let before = text(&before.unwrap().rows[0][0]).unwrap();
+        assert!(before.starts_with("2023-03-25 01:30:00"), "{before}");
+    }
+    // Its own zone is the type's all the same.
+    let utc = "SELECT toString({p1:DateTime('UTC')})";
+    let skipped = [Param::Text("2023-03-26 01:30:00".into())];
+    let read = read_with(&session, utc, &skipped, within(1, 20)).await;
+    assert_eq!(
+        read.unwrap().rows,
+        [[Value::Text("2023-03-26 01:30:00".into())]]
+    );
+}
+
+/// London's clocks went from 01:00 to 02:00 on 26 March 2023: the server
+/// reads 01:30 of that day as 00:30, and nothing is run with it.
+#[tokio::test]
+async fn a_time_that_a_zones_clocks_skip_is_refused() {
+    let Some(session) = live().await else { return };
+    let ask =
+        async |sql: &str, params: &[Param]| read_with(&session, sql, params, within(1, 20)).await;
+    let given = |written: &str| Param::Text(written.into());
+    for (type_name, written, reads) in [
+        ("DateTime('Europe/London')", "2023-03-26 01:30:00", false),
+        ("DateTime('Europe/London')", "2023-03-26T01:00", false),
+        ("DateTime('Europe/London')", "2023-03-25 01:30:00", true),
+        ("DateTime('Europe/London')", "2023-03-26 00:59:59", true),
+        ("DateTime('Europe/London')", "2023-03-26 02:00:00", true),
+        // One that comes twice is a time all the same.
+        ("DateTime('Europe/London')", "2023-10-29 01:30:00", true),
+        ("DateTime('UTC')", "2023-03-26 01:30:00", true),
+        (
+            "Nullable (DateTime('Europe/London'))",
+            "2023-03-26 01:30:00",
+            false,
+        ),
+        (
+            "Nullable(DateTime('Europe/London'))",
+            "2023-03-25 01:30:00",
+            true,
+        ),
+        (
+            "DateTime64(3, 'Europe/London')",
+            "2023-03-26 01:30:00.125",
+            false,
+        ),
+        (
+            "DateTime64(3, 'Europe/London')",
+            "2023-03-25 01:30:00.120",
+            true,
+        ),
+        (
+            "DateTime64(0, 'Europe/London')",
+            "2023-03-25 01:30:00",
+            true,
+        ),
+        (
+            "DateTime64(9, 'Europe/London')",
+            "2023-03-25 01:30:00.000000001",
+            true,
+        ),
+        (
+            "DateTime64(9, 'Europe/London')",
+            "2023-03-26 01:30:00.000000001",
+            false,
+        ),
+    ] {
+        let sql = format!("SELECT toString({{p1:{type_name}}})");
+        let answer = ask(&sql, &[given(written)]).await;
+        if reads {
+            let read = text(&answer.unwrap().rows[0][0]).unwrap();
+            assert_eq!(
+                without_zeros(&read),
+                without_zeros(written),
+                "{type_name} of {written}"
+            );
+        } else {
+            is_no_time(answer, 1, &sql);
+            let next = ask("SELECT 1", &[]).await.unwrap();
+            assert_eq!(next.rows, [[Value::Int(1)]], "after {type_name}");
+        }
+    }
+    // Typed, as a published query sends it.
+    let sql = "SELECT {p1:DateTime('Europe/London')}";
+    let typed = Param::Timestamp("2023-03-26 01:30:00".into());
+    is_no_time(ask(sql, &[typed]).await, 1, sql);
+    let null = "SELECT {p1:Nullable(DateTime('Europe/London'))}";
+    assert_eq!(
+        ask(null, &[Param::Null]).await.unwrap().rows,
+        [[Value::Null]]
+    );
+
+    // One value in two zones is refused for either, whichever is first.
+    for sql in [
+        "SELECT {p1:DateTime('UTC')}, {p1:DateTime('Europe/London')}",
+        "SELECT {p1:DateTime('Europe/London')}, {p1:DateTime('UTC')}",
+    ] {
+        is_no_time(ask(sql, &[given("2023-03-26 01:30:00")]).await, 1, sql);
+        assert!(
+            ask(sql, &[given("2023-03-25 01:30:00")]).await.is_ok(),
+            "{sql}"
+        );
+    }
+    // Beside a float, each is told by its own place.
+    let sql = "SELECT {p1:Float64}, {p2:DateTime('Europe/London')}";
+    let day = |day: u8| given(&format!("2023-03-{day} 01:30:00"));
+    assert!(ask(sql, &[Param::Float(0.1), day(25)]).await.is_ok());
+    is_no_time(ask(sql, &[Param::Float(0.1), day(26)]).await, 2, sql);
+    is_no_time(ask(sql, &[Param::Float(f64::MAX), day(25)]).await, 1, sql);
+    assert!(ask(sql, &[Param::Float(0.1), day(25)]).await.is_ok());
 }
 
 /// A user's own lower caps hold, and an answer that meets one says so.

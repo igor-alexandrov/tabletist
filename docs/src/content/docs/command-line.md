@@ -290,7 +290,8 @@ tabletist query "Bookshop events · production" \
 
 To use a value twice, write its placeholder twice with the same type. A
 value that may be `null` needs a `Nullable` type. A value its type does not
-hold is refused before anything is sent.
+hold is refused before the statement runs. Tabletist asks the server to
+check floating-point values and timestamps using bound parameters.
 
 A JSON number is exact only as far as a signed 64-bit integer, and JSON has
 no dates, so these types take a string:
@@ -303,7 +304,9 @@ no dates, so these types take a string:
 | `DateTime`, `DateTime64` | `"2026-01-31 10:00:00"`, with `.123` where the type keeps a fraction | A zone (`Z`, `+02:00`), a number of seconds |
 
 A time is read in the zone its type names, `DateTime('UTC')`, or else in the
-server's. The smaller integers take a number, never a string.
+server's. A time skipped when the clocks move forward is refused. If an
+hour occurs twice, use a UTC slot and a UTC value to specify the instant.
+The smaller integers take a number, never a string.
 
 ### Limits
 

@@ -595,6 +595,42 @@ fn what_the_server_is_to_be_asked_is_said() {
     assert_eq!(positions, [1, 2]);
 }
 
+/// Each type a time is read as is asked about once, a null not at all, and
+/// none in any words but ours.
+#[test]
+fn a_time_is_to_be_asked_about_in_each_of_its_types() {
+    let sql = "SELECT {p1:DateTime}, {p1:DateTime( 'Europe/London' )}, \
+               {p1:Nullable (DateTime ('UTC'))}, {p1:DateTime('UTC')}, {p1:DateTime64( 3 )}, \
+               {p2:DateTime64(9 ,'Europe/London')}, {p3:Nullable(DateTime)}, {p4:Date}";
+    let given = [
+        text("2023-03-26 01:30:00"),
+        moment("2023-03-26 01:30:00.5"),
+        Param::Null,
+        text("2023-03-26"),
+    ];
+    let checked = taken(sql, &given);
+    let asked: Vec<_> = checked
+        .moments
+        .iter()
+        .map(|moment| (moment.position, moment.family, moment.type_name.as_str()))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (1, "DateTime", "DateTime"),
+            (1, "DateTime", "DateTime('Europe/London')"),
+            (1, "DateTime", "DateTime('UTC')"),
+            (1, "DateTime64", "DateTime64(3)"),
+            (2, "DateTime64", "DateTime64(9, 'Europe/London')"),
+        ]
+    );
+    // What is no zone's name is no type a value is sent as.
+    for zone in ["a b", "x}", "a\\'", ""] {
+        let sql = format!("SELECT {{p1:DateTime('{zone}')}}");
+        assert!(check(&sql, &given[..1]).is_err(), "{zone}");
+    }
+}
+
 /// A value's place as another engine writes it is no mistake of the
 /// statement: the program is told how it is written here.
 #[test]
