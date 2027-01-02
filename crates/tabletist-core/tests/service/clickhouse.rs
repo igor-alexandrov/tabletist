@@ -30,6 +30,22 @@ fn retyped(place: &Place, port: u16) -> Vec<SavedConnection> {
     connections
 }
 
+/// Until the service serves from files that read, by the other connection's
+/// query. A service paused on files that do not read refuses every command
+/// unseen, and reads them again only in its own time: until then a refusal
+/// says nothing of what the files hold now.
+fn until_the_files_are_served(place: &Place) {
+    let deadline = std::time::Instant::now() + crate::place::WAIT;
+    loop {
+        let said = place.run(&["run", COUNTER, "book_by_id", "--param", "id=1"]);
+        if said.code == 0 {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{said:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_connection_retyped_to_clickhouse_is_no_programs() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -75,7 +91,8 @@ fn a_connection_retyped_to_clickhouse_is_no_programs() {
     // A grant written by hand as the version before this one had none, or
     // at a level it has not: the file does not read, and what was served
     // before it is not served from memory.
-    place.save(&retyped(&place, port)[..1]);
+    let asks = retyped(&place, port);
+    place.save(&asks);
     let file = place.dirs.connections_file();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("\nversion = 17\n"), "{text}");
@@ -83,6 +100,10 @@ fn a_connection_retyped_to_clickhouse_is_no_programs() {
         ("old", text.replacen("version = 17", "version = 16", 1)),
         ("published", text.replacen("\"read\"", "\"published\"", 1)),
     ] {
+        // Each against a service that served the moment before.
+        place.save(&asks);
+        until_the_files_are_served(&place);
+        assert_ne!(granted, text, "{access}");
         place.write(&file, &granted);
         for connection in [SHOP, "shop", COUNTER] {
             assert_ne!(place.query(connection, "SELECT 1").code, 0, "{access}");
@@ -95,9 +116,14 @@ fn a_connection_retyped_to_clickhouse_is_no_programs() {
     let mut off = retyped(&place, port);
     off[0].agents = Agents::default();
     place.save(&off);
-    assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+    until_the_files_are_served(&place);
+    let said = place.query(SHOP, "SELECT 1");
+    assert_ne!(said.code, 0);
+    assert_eq!(said.refusal(), "unknown_connection");
     place.save(&place.with_proposals());
-    assert_ne!(place.query(SHOP, "SELECT 1").code, 0);
+    let said = place.query(SHOP, "SELECT 1");
+    assert_ne!(said.code, 0);
+    assert_eq!(said.refusal(), "unknown_connection");
     assert_eq!(place.title(), "Emma");
     assert_eq!(place.prompts(), 0);
     assert!(listener.accept().is_err(), "its server was asked");
