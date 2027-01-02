@@ -1,11 +1,35 @@
 """Tests of measure.py's arithmetic and parsing: python3 -m unittest discover contrib/measure"""
 
+import io
 import os
 import subprocess
+import tarfile
+import tempfile
 import time
 import unittest
+import zipfile
 
 import measure
+
+
+class Assets(unittest.TestCase):
+    def test_both_programs_and_archive_formats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for program in ("tabletist", "tabletist-cli"):
+                base = os.path.join(directory, program + "-v1")
+                with tarfile.open(base + ".tar.gz", "w:gz") as archive:
+                    entry = tarfile.TarInfo("dist/" + program)
+                    entry.size = 3
+                    archive.addfile(entry, io.BytesIO(b"bin"))
+                self.assertEqual(measure.archived_size(base + ".tar.gz"), 3)
+                with zipfile.ZipFile(base + ".zip", "w") as archive:
+                    archive.writestr("dist/" + program + ".exe", b"windows")
+                self.assertEqual(measure.archived_size(base + ".zip"), 7)
+            with zipfile.ZipFile(base + ".zip", "w") as archive:
+                archive.writestr("dist/tabletist.exe", b"wrong program")
+            with self.assertRaises(ValueError):
+                measure.archived_size(base + ".zip")
+            self.assertIsNone(measure.archived_size("tabletist-v1-source.tar.gz"))
 
 
 class Summary(unittest.TestCase):
