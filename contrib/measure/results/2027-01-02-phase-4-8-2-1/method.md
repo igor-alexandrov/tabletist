@@ -60,15 +60,45 @@ come from the recorded sessions:
 python3 contrib/measure/retention.py report contrib/measure/results/2027-01-02-phase-4-8-2-1/sessions.jsonl
 ```
 
-The browsing sessions are the audit's own scenario. `audit.py` runs it as a
-part of its desktop blocks, for the two versions and without one arena. Unlike
-the loop above, this one command holds the lock for all its blocks and while
-it rechecks for quiet. Wait outside the lock first. If the recheck times out, repeat the same command to resume.
+The original audit browses only in blocks 0 and 1. To get six browsing
+sessions per version, run three two-block campaigns in separate directories.
+These also run startup and omit the one-arena diagnostic. Run on an idle
+desktop with no other Tabletist or measurement open. Wait for quiet before
+taking the lock. Each campaign rechecks under the lock for up to ten seconds.
+If it times out, repeat the loop to resume.
 
 ```sh
-python3 contrib/measure/retention.py quiet &&
-flock -x "$LOCK" python3 contrib/measure/audit.py run --patience 10 --kind desktop --out target/audit/browsing --ref v0.11.2 --ref HEAD --blocks 6 --tmpfs
-flock -s "$LOCK" python3 contrib/measure/audit.py report target/audit/browsing
+for n in 1 2 3; do
+  python3 contrib/measure/retention.py quiet &&
+  flock -x "$LOCK" python3 contrib/measure/audit.py run --patience 10 \
+    --kind desktop --out "target/audit/browsing-$n" --ref v0.11.2 --ref HEAD \
+    --blocks 2 --tmpfs || break
+done
+```
+
+Pool the six accepted readings for each version and state before taking the
+median. The audit loader verifies each campaign is complete.
+
+```sh
+python3 -B - <<'PYTHON'
+from collections import defaultdict
+from statistics import median
+import sys
+sys.path.insert(0, "contrib/measure")
+import audit
+
+values = defaultdict(list)
+for n in range(1, 4):
+    _, blocks, _ = audit.load(f"target/audit/browsing-{n}")
+    for block in blocks:
+        for sample in block["samples"]:
+            if sample["scenario"] == "memory, browsing":
+                key = block["ref"], sample["operation"]
+                values[key].append(sample["metrics"]["pss"] / 2**20)
+assert len(values) == 12 and all(len(group) == 6 for group in values.values())
+for key, group in values.items():
+    print(*key, round(median(group), 1), "MiB")
+PYTHON
 ```
 
 ## A session
