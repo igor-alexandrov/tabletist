@@ -1,0 +1,37 @@
+---
+import { clients, desktop, workloads, engines, display } from '../../lib/benchmarks.mjs';
+const { pair } = Astro.props;
+const rows = pair || clients;
+const tests = Object.keys(workloads);
+---
+{pair && <div class="scroll" tabindex="0" role="region" aria-label="Startup and memory">
+	<table class="table">
+		<thead><tr><th>Median on Linux</th>{rows.map(c => <th class="num">{c.name}</th>)}</tr></thead>
+		<tbody>{Object.entries(desktop).map(([key, title]) => <tr><th>{title}</th>{rows.map(c => <td class="num">{display(c,key)}</td>)}</tr>)}</tbody>
+	</table>
+</div>}
+{Object.entries(engines).filter(([engine]) => !pair || rows[1].results.has(engine + '-one')).map(([engine, title]) =>
+	<details open={!!pair || engine === 'postgres'}>
+		<summary>{title}</summary>
+		<div class="scroll" tabindex="0" role="region" aria-label={title + ' median time to the first visible row'}>
+			<table class="table">
+				{pair ? <>
+					<thead><tr><th>Median</th>{rows.map(c => <th class="num">{c.name}</th>)}</tr></thead>
+					<tbody>{tests.map(key => <tr><th>{workloads[key]}</th>{rows.map(c => <td class="num">{display(c, engine+'-'+key)}</td>)}</tr>)}</tbody>
+				</> : <>
+					<thead><tr><th>Client</th>{tests.map(key => <th class="num">{workloads[key]}</th>)}</tr></thead>
+					<tbody>{rows.map(c => <tr class:list={{us: c.id==='tabletist'}}><th>{c.name}</th>{tests.map(key => <td class="num">{display(c,engine+'-'+key)}</td>)}</tr>)}</tbody>
+				</>}
+			</table>
+		</div>
+	</details>
+)}
+<style>
+	details {border-bottom:1px solid var(--line);padding-bottom:.6rem}
+	summary {font-size:1.15rem;font-weight:620;cursor:pointer;padding:1.1rem 0 .6rem}
+	.table th:first-child {min-width:10rem}
+	.table tbody th {white-space:nowrap}
+	@media(max-width:44rem) {
+		.table th:first-child {position:sticky;left:0;min-width:6rem;max-width:8rem;white-space:normal;background:var(--surface-2)}
+	}
+</style>

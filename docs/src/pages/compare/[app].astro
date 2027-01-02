@@ -3,13 +3,47 @@ import Site from '../../layouts/Site.astro';
 import Hero from '../../components/site/Hero.astro';
 import Since from '../../components/site/Since.astro';
 import Cta from '../../components/site/Cta.astro';
-import { compares, type Cmp } from '../../data/compare';
+import { compares } from '../../data/compare';
+import BenchTable from '../../components/site/BenchTable.astro';
+import { others, us, display } from '../../lib/benchmarks.mjs';
 import { RELEASE } from '../../data/site';
-export const getStaticPaths = () => compares.map((c) => ({ params: { app: c.id }, props: { c } }));
-const { c } = Astro.props as { c: Cmp };
+export const getStaticPaths = () => others.map(client => ({
+	params: { app: client.id }, props: { id: client.id }
+}));
+const client = others.find(c => c.id === Astro.props.id)!;
+const c = compares.find(c => c.id === client.id);
+const { name, version } = client;
+const measured = client.results.size > 0;
+const engine = client.id === 'db-browser-for-sqlite' ? 'sqlite' : 'postgres';
+const query = engine + '-10k';
+const example = client.results.get(query);
+const title = 'Tabletist vs ' + name;
+const lead = measured
+	? 'With a warm file cache, Tabletist opened in ' + display(us,'warm') + ' and ' + name + ' in ' + display(client,'warm') + '. At idle they used ' + display(us,'idle') + ' and ' + display(client,'idle') + ' respectively.'
+	: 'RexaDB ran as a process on our Linux test machine, but we could not get a visible window. We have no comparable startup, memory or query figures for this release.';
 ---
-<Site title={c.seo} description={c.desc}>
-	<Hero title={c.title} lead={c.lead} crumb={['Comparisons', '/compare/']} glow={false}><Fragment slot="actions"><p class="fine" style="margin-top:1.4rem">Tabletist {RELEASE} and {c.name} {c.version}, from each project’s own pages on December 24, 2026.</p></Fragment></Hero>
+<Site title={c?.seo ?? title + ' on Linux'} description={c?.desc ?? lead}>
+	<Hero title={c?.title ?? title} lead={c?.lead ?? lead} crumb={['Comparisons', '/compare/']} glow={false}>
+		{c && <Fragment slot="actions"><p class="fine" style="margin-top:1.4rem">Feature comparison for Tabletist {RELEASE} and {c.name} {c.version}, from each project’s own pages on December 24, 2026.</p></Fragment>}
+	</Hero>
+	<section class="section tint"><div class="wrap split top">
+		<div><h2>{measured ? 'Performance on Linux' : 'What we could verify'}</h2>
+			<p>Tabletist {us.version} and {name} {version}. January 2, 2027, on one Linux x86-64 machine.</p>
+			{c && <p>{lead}</p>}
+			{measured && <p>Startup ends at the first window. Memory includes GPU use. Queries start on an open connection and end at the first visible row.</p>}
+			{example && <aside>
+				<h3>{engine === 'sqlite' ? 'SQLite' : 'PostgreSQL'} · 10,000 rows</h3>
+				<p>Tabletist showed the first row in <strong>{display(us,query)}</strong>. {name} took <strong>{display(client,query)}</strong>{example.page && ' for a paged result'}.</p>
+				{Math.abs(example.median - us.results.get(query).median) < 3 && <p>The difference is smaller than the interval between screen captures.</p>}
+			</aside>}
+			{client.id === 'db-browser-for-sqlite' && <p>Both clients support SQLite. We compared them on that engine alone.</p>}
+			{[...client.results.values()].some(r=>r.page) && <p>* The client displayed a page or capped result for this query.</p>}
+			<p><a class="more" href="/benchmarks/#method">Method and results CSV</a></p>
+		</div>
+		{measured ? <div><BenchTable pair={[us,client]} /><p class="fine" style="margin-top:1rem">N/A means no verified measurement. A first row can appear before the full result arrives.</p></div> :
+			<div><p>We tried launching RexaDB with each of our SQLite, PostgreSQL and MySQL fixtures. Its startup log reported an open window, but the display showed none. This leaves a gap in our test and tells us nothing about its speed.</p><p><a href="/benchmarks/">See the other results</a></p></div>}
+	</div></section>
+	{c && <Fragment>
 	<section class="section flush" style="padding-top:0"><div class="wrap"><div class="cells" style="--n:2">
 		<div><h2 class="h">Stay with {c.name} if</h2><ul class="ticks">{c.keep.map((k) => <li>{k}</li>)}</ul></div>
 		<div><h2 class="h">Try Tabletist if</h2><ul class="ticks">{c.pick.map((k) => <li>{k}</li>)}</ul></div>
@@ -20,14 +54,14 @@ const { c } = Astro.props as { c: Cmp };
 			{c.groups.map(([g, rows]) => <tbody><tr class="g"><th colspan="3" scope="colgroup">{g}</th></tr>{rows.map(([k, a, b, src, next]) => <tr><th>{k}</th><td>{a} {next && <Since />}</td><td><a href={src}>{b}</a></td></tr>)}</tbody>)}
 		</table></div>
 	</div></section>
-	<section class="section tint"><div class="wrap split top">
-		<div><h2>Speed</h2><p>{c.note}</p><p><a class="more" href="/benchmarks/">How it was measured</a></p></div>
-		<div class="scroll"><table class="table"><thead><tr><th>Median</th><th class="num">Tabletist</th><th class="num">{c.name}</th></tr></thead><tbody>{c.speed.map(([k, a, b]) => <tr><th>{k}</th><td class="num">{a}</td><td class="num">{b === 'Pending' ? <span class="chip">Pending</span> : b}</td></tr>)}</tbody></table></div>
-	</div></section>
 	<section class="section"><div class="wrap split even"><div><h2>Decide on a real task.</h2><p>Ten minutes on a sample database tells you more than a table.</p></div><div class="row"><a class="btn" href={c.guide}>Try the guided task</a><a class="more ext" href="https://github.com/tabletist/tabletist/issues">Something wrong here? Tell us</a></div></div></section>
+	</Fragment>}
 	<Cta title="Keep both for a week." text="Tabletist changes nothing in your other client." second={['Getting started', '/getting-started/']} />
 </Site>
 <style>
+	aside {margin:1.6rem 0;padding:1.2rem;border-left:3px solid var(--blue);background:var(--surface);border-radius:0 .6rem .6rem 0}
+	aside h3 {font-size:1.08rem}
+	aside strong {color:var(--ink)}
 	.h { font-size: 1.3rem; margin-bottom: 1.1rem; }
 	.cmp th, .cmp td { width: 33%; } .cmp td:nth-child(2) { color: var(--ink); } .cmp td a { color: inherit; text-decoration-color: var(--line); } .cmp td a:hover { color: var(--blue); }
 	.cmp .g th { padding-top: 1.7rem; font-size: 1.02rem; font-weight: 640; border-bottom-color: var(--line); } .cmp tbody tr:last-child > * { border-bottom: 1px solid var(--line-soft); }

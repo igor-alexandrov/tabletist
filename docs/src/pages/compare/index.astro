@@ -1,15 +1,27 @@
 ---
+import { others, us, display } from '../../lib/benchmarks.mjs';
 import Site from '../../layouts/Site.astro';
 import Hero from '../../components/site/Hero.astro';
 import Cta from '../../components/site/Cta.astro';
 ---
-<Site title="Comparisons with other database clients" description="How Tabletist compares with TablePlus and DBeaver, where each one is the better choice, and where the facts come from.">
-	<Hero title="Pick the client that fits your week." lead="Each comparison starts with reasons to stay where you are. Every claim about another product links to its own page." glow={false} />
+<Site title="Compare Tabletist with 12 database clients" description="See Linux startup, memory and query benchmarks for Tabletist and other database clients, plus feature comparisons with TablePlus and DBeaver.">
+	<Hero title="Compare database clients." lead="See how long each client took to open, how much memory it used and how quickly it showed a query result. Choose a client for a side-by-side comparison." glow={false} />
 	<section class="section flush" style="padding-top:0"><div class="wrap">
+		<div class="scroll" tabindex="0" role="region" aria-label="Performance by client">
+			<table class="table"><thead><tr><th>Client</th><th>Version</th><th class="num">Warm startup</th><th class="num">Idle memory</th><th class="num">SQLite · 10,000 rows</th></tr></thead>
+			<tbody>{[us,...others].map(client => <tr class:list={{us:client===us}}>
+				<th><a href={client===us ? '/benchmarks/' : '/compare/'+client.id+'/'}>{client.name}</a></th>
+				<td>{client.version}</td>
+				{['warm','idle','sqlite-10k'].map(key=><td class="num">{display(client,key)}</td>)}
+			</tr>)}</tbody></table>
+		</div>
+		<p class="fine" style="margin-top:1rem">Linux x86-64 medians, January 2, 2027. Startup measures time to the first window. SQL measures time to the first row. * Paged result. RexaDB showed no window. <a href="/benchmarks/">Explore the benchmarks</a></p>
+	</div></section>
+	<section class="section"><div class="wrap">
+		<div class="head"><h2>Features and licensing</h2><p>Compare TablePlus and DBeaver on the connections and workflows you need.</p></div>
 		<div class="scroll" tabindex="0" role="region" aria-label="Summary"><table class="table big"><thead><tr><th></th><th>Tabletist</th><th>TablePlus</th><th>DBeaver Community</th></tr></thead><tbody>
-			<tr><th>License</th><td>MIT</td><td>Proprietary</td><td>Apache 2.0</td></tr><tr><th>Price</th><td>Free</td><td>From $99. Free with limits</td><td>Free</td></tr><tr><th>Databases</th><td><span class="today-only">7</span><span class="next-only">8</span></td><td>25 listed</td><td>350+ drivers</td></tr><tr><th>Join files to live tables</th><td>Yes</td><td>Not found in its docs</td><td>Not found in its docs</td></tr><tr><th>Launch on Linux, warm</th><td>89 ms</td><td>432 ms</td><td>1,979 ms</td></tr>
+			<tr><th>License</th><td>MIT</td><td>Proprietary</td><td>Apache 2.0</td></tr><tr><th>Price</th><td>Free</td><td>From $99. Free with limits</td><td>Free</td></tr><tr><th>Databases</th><td><span class="today-only">7</span><span class="next-only">8</span></td><td>25 listed</td><td>350+ drivers</td></tr><tr><th>Join files to live tables</th><td>Yes</td><td>Not found in its docs</td><td>Not found in its docs</td></tr>
 			<tr><th></th><td></td><td><a class="more" href="/compare/tableplus/">Compare</a></td><td><a class="more" href="/compare/dbeaver/">Compare</a></td></tr></tbody></table></div>
-		<p class="fine" style="margin-top:1rem">Launch times from November 9, 2026: Tabletist 0.5.0, TablePlus 2.2.0 and DBeaver 26.2.4. <a href="/benchmarks/">Method and eight clients</a></p>
 	</div></section>
 	<section class="section"><div class="wrap"><div class="head"><h2>Try it on a task</h2><p>Two short guides use the sample database, so you can compare without touching your own.</p></div><div class="cells" style="--n:2"><a class="cell" href="/tableplus-alternative/"><h3>Change a name, read its SQL, then decide</h3><p>For people coming from TablePlus</p></a><a class="cell" href="/dbeaver-alternative/"><h3>Go from a schema to a CSV report</h3><p>For people coming from DBeaver</p></a></div></div></section>
 	<Cta title="See if it covers your databases." primary={['Download Tabletist', '/download/']} second={['Supported databases', '/databases/']} />
