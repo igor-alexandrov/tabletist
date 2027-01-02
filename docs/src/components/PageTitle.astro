@@ -2,7 +2,7 @@
 // Starlight's title, then a line on pages about what no release has yet.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
 import { NEXT, RELEASE } from '../data/site';
-const next = { connections: 'ClickHouse rows, structures and SQL', 'browsing-data': 'ClickHouse tables', 'sql-editor': 'SQL runs on ClickHouse', 'keyboard-shortcuts': 'The keys of ClickHouse tables and SQL', 'what-is-tabletist': 'ClickHouse rows and SQL', 'speed-and-security': 'ClickHouse rows and SQL' } as Record<string, string>;
+const next = { connections: 'ClickHouse rows, structures and SQL', 'browsing-data': 'ClickHouse tables', 'sql-editor': 'SQL runs on ClickHouse', 'keyboard-shortcuts': 'The keys of ClickHouse tables and SQL', 'what-is-tabletist': 'ClickHouse rows and SQL', 'speed-and-security': 'ClickHouse rows and SQL', agents: 'ClickHouse reads from the command line', 'command-line': 'ClickHouse reads from the command line', 'connections-file': 'ClickHouse reads from the command line', 'administrator-policy': 'ClickHouse reads from the command line' } as Record<string, string>;
 const what = next[Astro.locals.starlightRoute.id];
 ---
 <Default />

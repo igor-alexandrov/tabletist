@@ -236,17 +236,19 @@ programs read these keys** in Tabletist, which the file cannot do. What
 you make less here is less at once. See
 [Let programs read keys](/connections/#let-programs-read-keys).
 
-A file with this table says `version = 15`, or `version = 16` where it
-also has a ClickHouse connection. An older Tabletist refuses
+A file with this table says `version = 15`, or a later one where it also
+has a [ClickHouse connection](#clickhouse-connections). An older Tabletist refuses
 the whole file rather than read the connection without its limits: update
 every computer that shares the file first.
 
 ### ClickHouse connections
 
 A ClickHouse connection has the keys of a PostgreSQL or MySQL one. It is
-always read-only, whatever `read_only` says, and a
-`[connections.agents]` table on it is refused: programs get nothing of
-it.
+always read-only, whatever `read_only` says. Its `[connections.agents]`
+table takes `access` (`off` or `read`), `rows` and `timeout_secs`, and is
+refused with anything else: there are no
+[published queries, hidden tables or masked columns](/agents/#clickhouse) on
+ClickHouse.
 
 ```toml
 version = 16
@@ -265,7 +267,8 @@ database    = "bookshop"
 tls         = "verify-full"
 ```
 
-A file that holds one says `version = 16`. An older Tabletist refuses the
+A file that holds one says `version = 16`, and `version = 17` where programs
+may read it. That table in a file of a lower version is refused. An older Tabletist refuses the
 whole file and starts with no connections: see
 [Going back to an older version](#going-back-to-an-older-version).
 
@@ -351,7 +354,8 @@ read-only, at **Production** or with no environment, or not at `read`,
 takes no proposal whatever the file says.
 
 A file with a [ClickHouse connection](#clickhouse-connections) says
-`version = 16`. Otherwise, one with a
+`version = 16`, or `version = 17` where one has a `[connections.agents]`
+table. Otherwise, one with a
 [`[connections.redis.programs]`](#keys-for-programs) table says
 `version = 15`. Otherwise, one in which a connection has `propose`
 says `version = 14`: an older
@@ -427,6 +431,7 @@ installed:
 
 | The file says | Because of | Before going back |
 | --- | --- | --- |
+| `version = 17` | What programs may do on a ClickHouse connection | Set the **Agents** level of each ClickHouse connection to **Off**, with 500 rows and 10 seconds |
 | `version = 16` | A ClickHouse connection | Delete each ClickHouse connection |
 | `version = 15` | Keys programs may read on a Redis connection | Quit Tabletist, delete each `[connections.redis.programs]` table from the file, start it again and save any connection. **Programs** set to **Off** keeps the table |
 

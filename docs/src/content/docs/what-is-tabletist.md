@@ -112,7 +112,8 @@ Tabletist is young. These are the limits you are most likely to meet:
   console, and no agents yet.
 - A [ClickHouse connection](/connections/#clickhouse) is read-only, its SQL
   calls [functions from a list](/sql-editor/#sql-on-clickhouse), only loaded
-  rows are exported, and no agent reads it yet.
+  rows are exported, and [agents](/agents/#clickhouse) read its tables and no
+  views, through the command line alone.
 - On a Files connection the SQL editor only reads: edit the files in the
   grid. Excel files open read-only, and only their first sheet.
 - The Brazilian Portuguese translation has not had a native speaker's

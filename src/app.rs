@@ -3950,7 +3950,10 @@ impl App {
             Action::MoveAgentAccess(step) => {
                 use crate::connections::AgentAccess;
                 if let Some(Dialog::AgentAccess(asked)) = &mut self.dialog {
-                    let levels = [AgentAccess::Off, AgentAccess::Published, AgentAccess::Read];
+                    let Some(saved) = self.connections.get(&asked.conn) else {
+                        return;
+                    };
+                    let levels = AgentAccess::levels(saved.spec.driver);
                     let at = levels.iter().position(|level| *level == asked.chosen);
                     let to = at
                         .unwrap_or_default()
@@ -7679,16 +7682,17 @@ impl App {
             return;
         };
         let opened = form.agents_opened;
+        let opened_driver = form.saved_spec.as_ref().map(|spec| spec.driver);
         if !use_typed_url(form) {
             return;
         }
-        // A type that keeps nothing of what programs may do is saved
-        // without it: nothing hidden in the form holds up the save, and
-        // nothing the connection had is put back or approved.
-        let keeps_agents = form.keeps_agents();
-        let tables_now = tables_now.filter(|_| keeps_agents);
-        let masked_now = masked_now.filter(|_| keeps_agents);
-        if !keeps_agents {
+        // A type that keeps no tables or columns from programs is saved
+        // without them: nothing hidden in the form holds up the save, and
+        // nothing the connection had is put back.
+        let keeps_guards = form.keeps_guards();
+        let tables_now = tables_now.filter(|_| keeps_guards);
+        let masked_now = masked_now.filter(|_| keeps_guards);
+        if !keeps_guards {
             form.agents_table_typed = None;
             form.agents_column_typed = None;
         }
@@ -7852,7 +7856,7 @@ impl App {
         if let Some(was) = self
             .connections
             .get(&saved.id)
-            .filter(|_| keeps_agents)
+            .filter(|_| keeps_guards)
             .map(|was| was.agents.clone())
         {
             if crate::agents_shown::same_columns(&saved.agents.masked, &masked_opened) {
@@ -7892,10 +7896,28 @@ impl App {
                 });
             }
         }
-        match self.connections.get(&saved.id) {
-            _ if !keeps_agents => {}
-            Some(was) if saved.agents.access == opened => {
+        // An access given to another type's connection, where the levels are
+        // others, is not this one's.
+        let levels = crate::connections::AgentAccess::levels;
+        let alike = |one: Driver, other: Driver| levels(one) == levels(other);
+        let stored = self.connections.get(&saved.id);
+        let was = stored.filter(|was| alike(was.spec.driver, saved.spec.driver));
+        // The access the dialog opened with, left as it was: one of another
+        // type's levels is the person's choice, for the form takes none
+        // over from type to type (`ConnectionForm::retype`).
+        let untouched = saved.agents.access == opened
+            && opened_driver.is_some_and(|driver| alike(driver, saved.spec.driver));
+        // Saved as another type since the dialog opened, which took the
+        // access away: what the dialog still shows gives it back to nobody.
+        let retyped_since = stored
+            .zip(opened_driver)
+            .is_some_and(|(was, driver)| !alike(was.spec.driver, driver));
+        match was {
+            Some(was) if untouched => {
                 saved.agents.access = was.agents.access;
+            }
+            None if untouched && retyped_since => {
+                saved.agents.access = crate::connections::AgentAccess::Off;
             }
             was => {
                 let in_force = was.map(|was| self.agents_access(was)).unwrap_or_default();
@@ -8513,11 +8535,10 @@ impl App {
     /// strip where it is not open yet. Only what the person does calls
     /// it: nothing the server says opens the tab or brings it forward.
     fn show_agents(&mut self, tab: ConnTabId) {
-        // Nor is a connection whose SQL is no program's (Redis, ClickHouse)
-        // an agent's.
+        // Nor is a connection whose SQL is no program's (Redis) an agent's.
         let programs = self
             .workspace(tab)
-            .is_some_and(|workspace| workspace.driver.program_dialect().is_some());
+            .is_some_and(|workspace| workspace.driver.command_line_dialect().is_some());
         if !crate::endpoint::AVAILABLE || !programs {
             return;
         }
@@ -8834,6 +8855,9 @@ impl App {
         let Some(mut saved) = self.connections.get(conn).cloned() else {
             return;
         };
+        if !crate::connections::AgentAccess::levels(saved.spec.driver).contains(&access) {
+            return;
+        }
         let raise = access.above(self.agents_access(&saved));
         let raised = vec![crate::agents_shown::Raised::Access {
             id: conn.clone(),
@@ -8979,18 +9003,7 @@ impl App {
 
     /// What the workspace's Agents entry and tab say of its connection.
     pub fn agents_here(&self, tab: ConnTabId) -> Option<crate::model::AgentsHere> {
-        // None of it on ClickHouse, which programs get nothing of.
-        let workspace = self
-            .workspace(tab)
-            .filter(|workspace| match workspace.driver {
-                Driver::ClickHouse => false,
-                Driver::Postgres
-                | Driver::MySql
-                | Driver::Sqlite
-                | Driver::BigQuery
-                | Driver::Files
-                | Driver::Redis => true,
-            })?;
+        let workspace = self.workspace(tab)?;
         let conn = &workspace.conn_id;
         let access = self
             .connections
@@ -11547,8 +11560,8 @@ fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String 
         Driver::ClickHouse => "Its ClickHouse settings will be removed.",
         Driver::Files => "Its folder or files will be removed from it.",
     };
-    // A Files connection keeps no hidden tables and no masked columns, and
-    // a ClickHouse one nothing of agents at all.
+    // A Files connection keeps no hidden tables and no masked columns, nor
+    // does a ClickHouse one.
     let agents = match (to, rules) {
         (Driver::Files | Driver::ClickHouse, true) => {
             " What agents may not read or get masked is taken off too."

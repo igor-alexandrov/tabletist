@@ -17,8 +17,7 @@ pub enum Dialect {
     /// DuckDB's, for Files connections. Its parser is PostgreSQL's: it
     /// quotes, comments and nests strings as PostgreSQL does.
     DuckDb,
-    /// ClickHouse's. Its text runs only where its whole script is checked
-    /// to read (`sql::clickhouse`), and for no program.
+    /// ClickHouse checks desktop scripts and single program reads separately.
     ClickHouse,
 }
 

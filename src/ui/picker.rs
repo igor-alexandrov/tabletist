@@ -233,7 +233,6 @@ impl Asked {
 /// Builds the body's answers: each saved connection's tab, if one shows
 /// it, and what agents may do on it where they can reach the app.
 fn asked(app: &App) -> Asked {
-    use tabletist_db::Driver;
     let tab = app.active_tab_id();
     let openings = app
         .connections
@@ -243,21 +242,13 @@ fn asked(app: &App) -> Asked {
             let opening = Opening {
                 tab,
                 open: app.tab_showing(&connection.id),
-                agents: match connection.spec.driver {
-                    // Programs do not get it, whatever its file says.
-                    Driver::ClickHouse => None,
-                    Driver::Postgres
-                    | Driver::MySql
-                    | Driver::Sqlite
-                    | Driver::BigQuery
-                    | Driver::Files
-                    | Driver::Redis => {
-                        crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
-                            Some(level) => RowAgents::Keys(level),
-                            None => RowAgents::Sql(app.agents_access(connection)),
-                        })
-                    }
-                },
+                agents: crate::endpoint::AVAILABLE.then(|| match app.keys_level(connection) {
+                    Some(level) => RowAgents::Keys(level),
+                    None => RowAgents::Sql(
+                        app.agents_access(connection),
+                        crate::connections::AgentAccess::levels(connection.spec.driver),
+                    ),
+                }),
                 keys: app.redis_keys.get(&connection.id).copied(),
             };
             (connection.id.clone(), opening)
@@ -1792,8 +1783,8 @@ fn agents_part(
 ) {
     use crate::connections::AgentAccess;
     menu::heading(ui, &gettext(locale, "Agents"), look, palette);
-    let access = match access {
-        RowAgents::Sql(access) => access,
+    let (access, levels) = match access {
+        RowAgents::Sql(access, levels) => (access, levels),
         // What programs read of keys has prefixes and a confirmation: its
         // one entry is the editor.
         RowAgents::Keys(_) => {
@@ -1811,7 +1802,10 @@ fn agents_part(
         (AgentAccess::Off, msgid("Off")),
         (AgentAccess::Published, msgid("Published queries")),
         (AgentAccess::Read, msgid("Read")),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(level, _)| levels.contains(level))
+    {
         let text = word.say(locale);
         let name = gettext(locale, "Agents {level}").replace("{level}", &text);
         if menu::Item::choice(&text, access == level)
@@ -1845,7 +1839,11 @@ fn agents_part(
 /// What agents may do on a row's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowAgents {
-    Sql(crate::connections::AgentAccess),
+    /// The level in force, and those its type may be given.
+    Sql(
+        crate::connections::AgentAccess,
+        &'static [crate::connections::AgentAccess],
+    ),
     /// What programs read of a Redis connection's keys, as in force.
     Keys(crate::approvals::keys::KeysAccess),
 }
@@ -1855,8 +1853,8 @@ impl RowAgents {
         use crate::approvals::keys::KeysAccess;
         use crate::connections::AgentAccess;
         match self {
-            Self::Sql(AgentAccess::Off) | Self::Keys(KeysAccess::Off) => true,
-            Self::Sql(AgentAccess::Published | AgentAccess::Read)
+            Self::Sql(AgentAccess::Off, _) | Self::Keys(KeysAccess::Off) => true,
+            Self::Sql(AgentAccess::Published | AgentAccess::Read, _)
             | Self::Keys(KeysAccess::Names | KeysAccess::Values) => false,
         }
     }
@@ -1867,9 +1865,9 @@ impl RowAgents {
 fn agents_level(agents: RowAgents, locale: crate::i18n::Locale) -> String {
     use crate::connections::AgentAccess;
     match agents {
-        RowAgents::Sql(AgentAccess::Off) => gettext(locale, "Off"),
-        RowAgents::Sql(AgentAccess::Published) => gettext(locale, "Published queries"),
-        RowAgents::Sql(AgentAccess::Read) => gettext(locale, "Read"),
+        RowAgents::Sql(AgentAccess::Off, _) => gettext(locale, "Off"),
+        RowAgents::Sql(AgentAccess::Published, _) => gettext(locale, "Published queries"),
+        RowAgents::Sql(AgentAccess::Read, _) => gettext(locale, "Read"),
         RowAgents::Keys(level) => crate::ui::keys_confirm::level_word(level).say(locale),
     }
     .into_owned()

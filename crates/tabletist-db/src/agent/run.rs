@@ -18,6 +18,17 @@ pub struct Limits {
     pub timeout: Duration,
 }
 
+/// The most bytes of an answer as JSON, whoever it goes to. Past it, rows
+/// are left out from the end.
+pub const MAX_ANSWER_BYTES: usize = 256_000;
+
+/// The most memory that an answer may hold here on its way to that many
+/// bytes, for a driver that reads one row by row: the shortest row is four
+/// bytes as JSON (`[1],`) and 24 times that as [`Value`]s. So no row is
+/// left out here that would have been sent, but where longer texts than an
+/// answer shows whole are among them.
+pub(crate) const MAX_ANSWER_HELD: usize = 24 * MAX_ANSWER_BYTES;
+
 /// What each value of a masked column reads as.
 pub const MASKED: &str = "•••";
 

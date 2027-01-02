@@ -1516,6 +1516,17 @@ fn descriptions_cut_note(table: &TableDescription, notes: &mut dyn Write) -> io:
     }
 }
 
+const COLUMNS_INCOMPLETE: &str = "The server did not say that these are all the columns: the \
+                                  connection's user may not be shown some.";
+
+/// [`descriptions_cut_note`], for columns that may be missing.
+fn incomplete_note(table: &TableDescription, notes: &mut dyn Write) -> io::Result<()> {
+    match table.columns_incomplete {
+        true => writeln!(notes, "{}: {COLUMNS_INCOMPLETE}", crate::front::program()),
+        false => Ok(()),
+    }
+}
+
 fn described_out(
     table: &TableDescription,
     format: Format,
@@ -1530,7 +1541,8 @@ fn described_out(
                 .columns
                 .iter()
                 .try_for_each(|column| line(out, &column_json(column)))?;
-            descriptions_cut_note(table, notes)
+            descriptions_cut_note(table, notes)?;
+            incomplete_note(table, notes)
         }
         Format::Csv => {
             // A `description` column only where a column has one: the
@@ -1591,7 +1603,8 @@ fn described_out(
                     program = crate::front::program()
                 )?;
             }
-            descriptions_cut_note(table, notes)
+            descriptions_cut_note(table, notes)?;
+            incomplete_note(table, notes)
         }
         Format::Table => {
             writeln!(
@@ -1611,6 +1624,18 @@ fn described_out(
                 writeln!(
                     out,
                     "Some descriptions were left out: they are more than one answer gives."
+                )?;
+            }
+            if let Some(engine) = &table.table_engine {
+                writeln!(out, "Table engine: {}", plain(engine))?;
+            }
+            if table.columns_incomplete {
+                writeln!(out, "{COLUMNS_INCOMPLETE}")?;
+            }
+            if table.indexes_incomplete {
+                writeln!(
+                    out,
+                    "The connection's user may not read which skipping indexes there are."
                 )?;
             }
             if let Some(column) = &table.reads_masked {
@@ -2578,6 +2603,9 @@ mod tests {
             indexes: Vec::new(),
             description: None,
             descriptions_cut: false,
+            table_engine: None,
+            columns_incomplete: false,
+            indexes_incomplete: false,
         }
     }
 
@@ -2623,6 +2651,33 @@ mod tests {
         }
         let (_, notes) = written(&Response::Described { table: orders() }, Format::Jsonl);
         assert!(notes.is_empty(), "{notes}");
+    }
+
+    #[test]
+    fn a_clickhouse_table_says_its_engine_and_what_its_server_left_unsaid() {
+        let mut table = orders();
+        table.table_engine = Some("MergeTree".into());
+        table.columns_incomplete = true;
+        table.indexes_incomplete = true;
+        let described = Response::Described { table };
+        let (out, _) = written(&described, Format::Table);
+        for said in ["Table engine: MergeTree", "all the columns", "skipping"] {
+            assert!(out.contains(said), "{out}");
+        }
+        for format in [Format::Csv, Format::Jsonl] {
+            let (_, notes) = written(&described, format);
+            assert!(notes.contains("all the columns"), "{format:?}: {notes}");
+        }
+        let (out, _) = written(&described, Format::Json);
+        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(json["table_engine"], "MergeTree");
+        assert_eq!(json["columns_incomplete"], true);
+        assert_eq!(json["indexes_incomplete"], true);
+
+        // Another engine's answer is the one it always was.
+        let described = Response::Described { table: orders() };
+        let (out, _) = written(&described, Format::Json);
+        assert!(!out.contains("table_engine") && !out.contains("incomplete"));
     }
 
     /// An empty answer of a provisioned profile sends the reader to the

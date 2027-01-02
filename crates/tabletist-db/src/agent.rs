@@ -31,6 +31,7 @@ use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 use crate::sql::TokenKind;
 use crate::{Dialect, sql};
 
+pub(crate) mod clickhouse;
 mod hidden;
 mod run;
 pub mod values;
@@ -42,7 +43,8 @@ pub use hidden::{
     system_schema,
 };
 pub(crate) use hidden::{calls_a_refused_function, named_relations, planned};
-pub use run::{Answer, Limits, MASKED};
+pub(crate) use run::MAX_ANSWER_HELD;
+pub use run::{Answer, Limits, MASKED, MAX_ANSWER_BYTES};
 pub(crate) use run::{Sent, answer, count_mismatch, masked, over_its_time};
 
 /// The longest statement that is read at all, in bytes.
@@ -137,6 +139,18 @@ pub struct Read {
 }
 
 impl Read {
+    /// A read of ClickHouse's that no check has seen, for the tests of the
+    /// driver's own.
+    #[cfg(test)]
+    pub(crate) fn of_clickhouse(sql: &str, params: &[Param]) -> Self {
+        Self {
+            dialect: Dialect::ClickHouse,
+            text: sql.to_owned(),
+            params: params.to_vec(),
+            explains: sql.starts_with("EXPLAIN"),
+        }
+    }
+
     /// The dialect the statement was checked for.
     pub fn dialect(&self) -> Dialect {
         self.dialect
@@ -227,6 +241,9 @@ pub enum Refusal {
     /// The same of a BigQuery connection: nothing of its catalog is read
     /// for what a statement reads.
     NotKeptOnBigQuery,
+    /// The same of a ClickHouse connection, which neither lists nor reads
+    /// anything while they do.
+    NotKeptOnClickHouse,
 }
 
 /// How a statement reads a masked column otherwise than selecting it as it
@@ -316,6 +333,29 @@ pub enum ParamFault {
         precision: u32,
         scale: u32,
     },
+    /// The value at this 1-based position stands nowhere in the statement.
+    Unused(usize),
+    /// The `{p1:Type}` of this number has a type that no value is sent as.
+    SlotType(usize),
+    /// The value is none that a `{p1:Type}` of it holds as it is, by the
+    /// type's name without what it is given.
+    SlotDoesNotHold {
+        position: usize,
+        family: &'static str,
+    },
+    /// The value is a JSON number with a fraction or an exponent, which is
+    /// read as a float, for a type that keeps every digit.
+    SlotTakesAString {
+        position: usize,
+        family: &'static str,
+    },
+    /// The same of a null, where the type is not `Nullable`.
+    NullNotTaken {
+        position: usize,
+        family: &'static str,
+    },
+    /// Two types of one value would be sent it as two texts.
+    SlotsDiffer(usize),
 }
 
 impl Refusal {
@@ -336,7 +376,8 @@ impl Refusal {
             Self::SettingsNeedALook { .. }
             | Self::PolicyNeedsFixing
             | Self::NotKeptOnFiles
-            | Self::NotKeptOnBigQuery => "connection_unavailable",
+            | Self::NotKeptOnBigQuery
+            | Self::NotKeptOnClickHouse => "connection_unavailable",
         }
     }
 }
@@ -390,7 +431,7 @@ impl fmt::Display for Refusal {
                 let own = match dialect {
                     Dialect::Postgres => "$1, $2 and so on",
                     Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => "?",
-                    Dialect::ClickHouse => "{name:Type}",
+                    Dialect::ClickHouse => "{p1:Type}, {p2:Type} and so on",
                 };
                 write!(
                     f,
@@ -433,6 +474,38 @@ impl fmt::Display for Refusal {
                 f,
                 "Parameter {position} has more digits than DECIMAL({precision},{scale}) holds, \
                  which would round it."
+            ),
+            Self::InvalidParams(ParamFault::Unused(position)) => write!(
+                f,
+                "Parameter {position} was sent, and the statement does not use it."
+            ),
+            Self::InvalidParams(ParamFault::SlotType(position)) => write!(
+                f,
+                "Tabletist sends no value as the type of {{p{position}:…}}. Write Bool, an Int, \
+                 UInt, Float or Decimal type, String, FixedString, UUID, Date, Date32, DateTime, \
+                 DateTime64, or Nullable of one."
+            ),
+            Self::InvalidParams(ParamFault::SlotDoesNotHold { position, family }) => write!(
+                f,
+                "Parameter {position} is not a value that {family} holds as it is, and \
+                 ClickHouse would change it without a word.{}",
+                clickhouse::spelling(family)
+            ),
+            Self::InvalidParams(ParamFault::SlotTakesAString { position, family }) => write!(
+                f,
+                "Parameter {position} is a JSON number that is read as a float, which may lose \
+                 digits that {family} keeps.{}",
+                clickhouse::spelling(family)
+            ),
+            Self::InvalidParams(ParamFault::NullNotTaken { position, family }) => write!(
+                f,
+                "Parameter {position} is null, which {family} does not hold. Write its type as \
+                 Nullable(…)."
+            ),
+            Self::InvalidParams(ParamFault::SlotsDiffer(position)) => write!(
+                f,
+                "Parameter {position} is written differently for two of its types. Send it once \
+                 for each."
             ),
             Self::TableHidden {
                 name,
@@ -479,6 +552,10 @@ impl fmt::Display for Refusal {
             Self::NotKeptOnBigQuery => f.write_str(
                 "A BigQuery connection cannot hide tables or mask columns, so agents may not \
                  query it while its settings or a rule do.",
+            ),
+            Self::NotKeptOnClickHouse => f.write_str(
+                "A ClickHouse connection cannot hide tables or mask columns, so agents may not \
+                 use it while its settings or a rule do.",
             ),
             Self::MaskedColumnUsed { column, how, by } => masked_sentence(f, column, how, *by),
             Self::SystemCatalog => f.write_str(
@@ -583,6 +660,25 @@ fn was(count: usize) -> String {
 /// It blocks until a thread of its own has parsed the statement. A caller
 /// on an async runtime calls it through `spawn_blocking`.
 pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read, Refusal> {
+    match dialect {
+        // Its own check lists what it takes, and the driver makes it again
+        // for the functions and tables it asks the server about.
+        Dialect::ClickHouse => {
+            let explains = clickhouse::check(sql, params)?.explains;
+            let statement = sql::statements(dialect, sql).pop();
+            return Ok(Read {
+                dialect,
+                text: statement.ok_or(Refusal::NotParsed)?.text,
+                params: params.to_vec(),
+                explains,
+            });
+        }
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     if sql.len() > MAX_SQL_BYTES {
         return Err(Refusal::TooLarge(Large::Statement));
     }
@@ -715,16 +811,10 @@ pub fn analysed(dialect: Dialect, sql: &str) -> Result<Analysis, Refusal> {
 /// ([`crate::capabilities::Support::guards`]) reads nothing while anything
 /// is. `None` where it may run.
 pub fn unguarded(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
-    match dialect {
-        // Nothing of ClickHouse's runs for an agent, guarded or not.
-        Dialect::ClickHouse => return Some(Refusal::NotAllowed("ClickHouse SQL".into())),
-        Dialect::Postgres
-        | Dialect::MySql
-        | Dialect::Sqlite
-        | Dialect::BigQuery
-        | Dialect::DuckDb => {}
+    if dialect.agent_support().guards {
+        return None;
     }
-    if dialect.agent_support().guards || !sources.guards_anything() {
+    if !sources.guards_anything() {
         return None;
     }
     match dialect {
@@ -732,7 +822,26 @@ pub fn unguarded(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
         Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
         // Each of these keeps what is hidden and masked itself.
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
-        Dialect::ClickHouse => Some(Refusal::NotAllowed("ClickHouse SQL".into())),
+        Dialect::ClickHouse => Some(Refusal::NotKeptOnClickHouse),
+    }
+}
+
+/// Why nothing of a connection may be told or read with `sources`, said
+/// before a session is opened: on an engine that neither leaves what is
+/// hidden out of a listing nor keeps it from a read, and whose server is
+/// not to be asked to find that out. The other engines are asked, and
+/// refuse or leave out as they did.
+pub fn withheld(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
+    match dialect {
+        // No rule of a policy that could not be read is among the sources.
+        Dialect::ClickHouse if sources.policy_unread => Some(Refusal::PolicyNeedsFixing),
+        Dialect::ClickHouse if sources.guards_anything() => Some(Refusal::NotKeptOnClickHouse),
+        Dialect::ClickHouse
+        | Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => None,
     }
 }
 
@@ -2021,44 +2130,57 @@ mod tests {
             Dialect::DuckDb,
             Dialect::ClickHouse,
         ] {
-            // Nothing of ClickHouse's runs, whether anything is hidden or not.
-            let refused = match dialect {
-                Dialect::ClickHouse => Some(Refusal::NotAllowed("ClickHouse SQL".into())),
+            assert_eq!(unguarded(dialect, &open), None, "{dialect:?}");
+            for sources in [&hiding, &masking] {
+                let expected = match dialect {
+                    Dialect::DuckDb => Some(Refusal::NotKeptOnFiles),
+                    Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
+                    Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
+                    Dialect::ClickHouse => Some(Refusal::NotKeptOnClickHouse),
+                };
+                assert_eq!(unguarded(dialect, sources), expected, "{dialect:?}");
+                // Said before anything is opened on ClickHouse alone.
+                let before = expected.filter(|refusal| *refusal == Refusal::NotKeptOnClickHouse);
+                assert_eq!(withheld(dialect, sources), before, "{dialect:?}");
+            }
+            assert_eq!(withheld(dialect, &open), None, "{dialect:?}");
+            let unread = Sources {
+                policy_unread: true,
+                ..Sources::default()
+            };
+            let before = match dialect {
+                Dialect::ClickHouse => Some(Refusal::PolicyNeedsFixing),
                 Dialect::Postgres
                 | Dialect::MySql
                 | Dialect::Sqlite
                 | Dialect::BigQuery
                 | Dialect::DuckDb => None,
             };
-            assert_eq!(unguarded(dialect, &open), refused, "{dialect:?}");
-            for sources in [&hiding, &masking] {
-                let expected = match dialect {
-                    Dialect::DuckDb => Some(Refusal::NotKeptOnFiles),
-                    Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
-                    Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
-                    Dialect::ClickHouse => refused.clone(),
-                };
-                assert_eq!(unguarded(dialect, sources), expected, "{dialect:?}");
-            }
+            assert_eq!(withheld(dialect, &unread), before, "{dialect:?}");
         }
         assert_eq!(Refusal::NotKeptOnBigQuery.code(), "connection_unavailable");
+        assert_eq!(
+            Refusal::NotKeptOnClickHouse.code(),
+            "connection_unavailable"
+        );
     }
 
     #[test]
-    fn no_clickhouse_statement_passes_the_check() {
-        for sql in [
-            "SELECT 1",
-            "SELECT * FROM books FORMAT JSON",
-            "SELECT * FROM url('https://example.com/x.csv')",
-            "EXPLAIN SELECT 1",
-            "SHOW TABLES",
-            "INSERT INTO books VALUES (1)",
+    fn clickhouse_has_a_check_of_its_own_and_no_saved_query() {
+        let read = check_read(Dialect::ClickHouse, " EXPLAIN SELECT 1 ; ", &[]).unwrap();
+        assert_eq!(read.dialect(), Dialect::ClickHouse);
+        assert_eq!((read.text(), read.explains()), ("EXPLAIN SELECT 1", true));
+        for (sql, taken) in [
+            ("SELECT 1", true),
+            ("EXPLAIN SELECT 1", true),
+            ("SELECT * FROM books FORMAT JSON", false),
+            ("SELECT * FROM url('https://example.com/x.csv')", false),
+            ("SHOW TABLES", false),
+            ("INSERT INTO books VALUES (1)", false),
         ] {
-            assert_eq!(
-                refused(Dialect::ClickHouse, sql),
-                Refusal::NotAllowed("ClickHouse SQL".into()),
-                "{sql}"
-            );
+            let checked = check_read(Dialect::ClickHouse, sql, &[]);
+            assert_eq!(checked.is_ok(), taken, "{sql}: {checked:?}");
+            // What a query is saved and published by stays shut.
             assert_eq!(
                 placeholders(Dialect::ClickHouse, sql),
                 Err(Refusal::NotAllowed("ClickHouse SQL".into())),

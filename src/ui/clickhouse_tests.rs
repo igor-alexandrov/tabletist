@@ -407,9 +407,29 @@ fn the_dialog_makes_a_clickhouse_connection_in_both_looks() {
                 && (node.label().is_some() || !node.labelled_by().is_empty())
         });
         assert!(named.count() >= 6);
-        // Nothing of agents, keys or files.
-        for absent in ["Agents", "Key separator", "Reading CSV", "Mask"] {
-            assert!(!has(&mut harness, absent), "{absent}");
+        // What programs may do is Off, with Read beside it and no level of
+        // published queries; nothing is hidden, and nothing of keys or files.
+        let level = |level: &str| look.label(level);
+        for shown in [
+            "Off",
+            "Read",
+            "Agents read ClickHouse with the tabletist command",
+        ] {
+            assert!(has(&mut harness, shown), "{shown}");
+        }
+        assert_eq!(
+            form(&mut harness).agents.access,
+            crate::connections::AgentAccess::Off
+        );
+        for absent in [
+            "Published queries",
+            "Proposed changes",
+            "All except",
+            "Key separator",
+            "Reading CSV",
+            "Masked",
+        ] {
+            assert!(!harness.has(&level(absent)), "{absent}");
         }
         // The box is on, and stays on.
         harness.click("Open read-only");
@@ -600,6 +620,49 @@ fn a_command_saved_for_one_server_is_not_run_for_another() {
     }
 }
 
+/// Read, chosen in its dialog, is approved for the server it names, and
+/// for no other: what programs may do there is saved and served at once.
+#[test]
+fn read_chosen_for_a_clickhouse_connection_is_approved_for_its_server() {
+    use crate::connections::AgentAccess;
+    for look in LOOKS.map(|look| look()) {
+        let mut harness = Harness::with_size(egui::vec2(1280.0, 1400.0));
+        harness.set_look(look);
+        let saved = events();
+        let id = saved.id.clone();
+        harness.app.connections.upsert(saved);
+        harness.app.apply(Action::EditConnection(id.clone()));
+        harness.settle();
+        harness.click(&look.label("Read"));
+        harness.app.apply(Action::SaveConnection { connect: false });
+        assert!(harness.app.dialog.is_none());
+        let kept = harness.app.connections.get(&id).unwrap().clone();
+        assert_eq!(kept.agents.access, AgentAccess::Read);
+        let granted = harness.app.approvals.record.connections[&id.0].clone();
+        assert_eq!(granted.level, crate::approvals::Level::Read);
+        assert_eq!(
+            Ok(granted.target),
+            crate::connections::target::target(&kept, &[])
+        );
+        assert!(harness.app.agents_held.is_empty());
+        assert_eq!(harness.app.agents_access(&kept), AgentAccess::Read);
+        // Another server, changed in the file: held, and Off until then.
+        let mut moved = kept.clone();
+        moved.spec.host = "other.example.com".into();
+        harness.app.connections.upsert(moved.clone());
+        harness.app.check_agents();
+        let served = harness.app.programs_inputs().connections().1;
+        assert!(served.iter().all(|each| each.id != id));
+        // No level of it is Published, whoever asks for one.
+        harness.app.apply(Action::SetAgentAccess {
+            conn: id.clone(),
+            access: AgentAccess::Published,
+        });
+        let kept = harness.app.connections.get(&id).unwrap();
+        assert_eq!(kept.agents.access, AgentAccess::Read);
+    }
+}
+
 /// What programs could do on a connection goes with its old type, and
 /// nothing of it is kept, approved or asked.
 #[test]
@@ -637,6 +700,112 @@ fn a_connection_retyped_to_clickhouse_grants_programs_nothing() {
     harness.app.apply(Action::SaveConnection { connect: false });
     let kept = harness.app.connections.get(&id).unwrap();
     assert_eq!(kept.agents.access, AgentAccess::Off);
+}
+
+/// A connection of the Bookshop's as a server of `driver`, with the same id.
+fn of_type(driver: Driver) -> crate::connections::SavedConnection {
+    let mut saved = events();
+    let url = match driver {
+        Driver::Postgres => "postgres://reader@db.example.com/bookshop",
+        Driver::ClickHouse => "clickhouse://reader@ch.example.com:8443/bookshop",
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => {
+            panic!("{driver:?} is not one of these tests' servers")
+        }
+    };
+    saved.spec = tabletist_db::ConnectSpec::from_url(url).unwrap().0;
+    assert_eq!(saved.spec.driver, driver);
+    saved
+}
+
+/// Its dialog open on a connection that programs read, by the person's own
+/// approval.
+fn read_and_opened(driver: Driver) -> (Harness, crate::connections::ConnectionId) {
+    let mut harness = Harness::new();
+    let saved = of_type(driver);
+    let id = saved.id.clone();
+    harness.app.connections.upsert(saved);
+    harness.app.apply(Action::EditConnection(id.clone()));
+    let read = crate::connections::AgentAccess::Read;
+    harness.app.apply(Action::SetFormAgentAccess(read));
+    saved_as(&mut harness, &id, driver, read);
+    harness.app.apply(Action::EditConnection(id.clone()));
+    (harness, id)
+}
+
+/// What programs may do with it once the dialog is saved, in the file, in
+/// force and in the record.
+#[track_caller]
+fn saved_as(
+    harness: &mut Harness,
+    id: &crate::connections::ConnectionId,
+    driver: Driver,
+    access: crate::connections::AgentAccess,
+) {
+    use crate::connections::AgentAccess;
+    harness.app.apply(Action::SaveConnection { connect: false });
+    assert!(harness.app.dialog.is_none());
+    let kept = harness.app.connections.get(id).unwrap().clone();
+    assert_eq!((kept.spec.driver, kept.agents.access), (driver, access));
+    assert_eq!(harness.app.agents_access(&kept), access);
+    assert!(harness.app.agents_held.is_empty());
+    let served = harness.app.programs_inputs().connections().1;
+    let is_served = served.iter().any(|each| each.id == *id);
+    assert_eq!(is_served, access == AgentAccess::Read);
+    let granted = harness.app.approvals.record.connections.get(&id.0);
+    let level = granted.map_or(crate::approvals::Level::Off, |granted| granted.level);
+    assert_eq!(level, crate::approvals::standing::level_of(access));
+}
+
+/// Another window saved the connection as another type, which is nobody's
+/// to read: the dialog still open on the old one gives nothing back.
+#[test]
+fn a_dialog_older_than_a_change_of_type_grants_programs_nothing() {
+    use crate::connections::AgentAccess;
+    for (opened, since) in [
+        (Driver::Postgres, Driver::ClickHouse),
+        (Driver::ClickHouse, Driver::Postgres),
+    ] {
+        let (mut harness, id) = read_and_opened(opened);
+        harness.app.connections.upsert(of_type(since));
+        harness.app.check_agents();
+        form(&mut harness).name = "Renamed".into();
+        saved_as(&mut harness, &id, opened, AgentAccess::Off);
+        // Read, chosen in a dialog that shows it Off, is a grant.
+        harness.app.apply(Action::EditConnection(id.clone()));
+        harness
+            .app
+            .apply(Action::SetFormAgentAccess(AgentAccess::Read));
+        saved_as(&mut harness, &id, opened, AgentAccess::Read);
+        // And where nobody changed it, it stays.
+        harness.app.apply(Action::EditConnection(id.clone()));
+        saved_as(&mut harness, &id, opened, AgentAccess::Read);
+    }
+}
+
+/// The dialog takes the access away with the type: Read again is chosen for
+/// the new one, whatever the connection was saved as in the meantime.
+#[test]
+fn read_chosen_again_for_another_type_is_a_grant() {
+    use crate::connections::AgentAccess;
+    for (opened, chosen) in [
+        (Driver::Postgres, Driver::ClickHouse),
+        (Driver::ClickHouse, Driver::Postgres),
+    ] {
+        for since in [None, Some(chosen)] {
+            for access in [AgentAccess::Read, AgentAccess::Off] {
+                let (mut harness, id) = read_and_opened(opened);
+                harness.app.apply(Action::SetDriver(chosen));
+                form(&mut harness).user = "reader".into();
+                assert_eq!(form(&mut harness).agents.access, AgentAccess::Off);
+                if let Some(since) = since {
+                    harness.app.connections.upsert(of_type(since));
+                    harness.app.check_agents();
+                }
+                harness.app.apply(Action::SetFormAgentAccess(access));
+                saved_as(&mut harness, &id, chosen, access);
+            }
+        }
+    }
 }
 
 #[test]
@@ -1439,7 +1608,7 @@ fn a_clickhouse_window_offers_only_what_reads() {
             (Key_::History, true),
             (Key_::Export, true),
             (Key_::ToggleInspector, true),
-            (Key_::ShowAgents, false),
+            (Key_::ShowAgents, true),
         ] {
             let runs = harness.app.command_actions(tab, command).is_some();
             assert_eq!(runs, offered, "{command:?}");
@@ -1495,7 +1664,6 @@ fn a_clickhouse_window_offers_only_what_reads() {
             Action::WriteEdits { tab, id },
             Action::ConfirmWrite,
             Action::OpenHolders { tab, id, row: 0 },
-            Action::ShowAgents(tab),
             Action::OpenProposal { tab, id: None },
         ] {
             harness.app.apply(action);
@@ -1544,7 +1712,7 @@ fn a_clickhouse_window_offers_only_what_reads() {
         for (command, offered) in [
             (Key_::Format, false),
             (Key_::AskAi, false),
-            (Key_::ShowAgents, false),
+            (Key_::ShowAgents, true),
         ] {
             let runs = harness.app.command_actions(tab, command).is_some();
             assert_eq!(runs, offered, "{command:?}");
@@ -1670,12 +1838,12 @@ fn right_click_row(harness: &mut Harness, name: &str) {
     harness.settle();
 }
 
-/// Neither menu of its row in Connections, nor the row itself, says or
-/// changes what programs may do on ClickHouse, which is nothing whatever
-/// its file says. Every other engine's row keeps all of it.
+/// Each menu of its row in Connections lets programs read ClickHouse or
+/// not, with no level of published queries between. Every other engine's
+/// row keeps all of it.
 #[cfg(any(unix, windows))]
 #[test]
-fn the_list_offers_no_agents_on_clickhouse_and_does_on_the_others() {
+fn the_list_offers_clickhouse_no_published_queries_and_the_others_do() {
     use crate::connections::AgentAccess;
     use tabletist_db::ConnectSpec;
     /// What the row's menu has of agents.
@@ -1683,7 +1851,7 @@ fn the_list_offers_no_agents_on_clickhouse_and_does_on_the_others() {
     enum Offers {
         Levels,
         Keys,
-        Nothing,
+        OffAndRead,
     }
     const LEVELS: [&str; 5] = [
         "Agents Off",
@@ -1695,7 +1863,7 @@ fn the_list_offers_no_agents_on_clickhouse_and_does_on_the_others() {
     const KEYS: &str = "Keys programs may read…";
     let files = tabletist_db::files::Source::Folder("/data/bookshop-exports".into());
     let engines = [
-        (events().spec, Offers::Nothing),
+        (events().spec, Offers::OffAndRead),
         (crate::fixtures::fixture_connection().spec, Offers::Levels),
         (
             ConnectSpec {
@@ -1744,10 +1912,10 @@ fn the_list_offers_no_agents_on_clickhouse_and_does_on_the_others() {
                 match offers {
                     Offers::Levels => assert!(levels == [true; 5] && !keys, "{case}: {levels:?}"),
                     Offers::Keys => assert!(keys, "{case}"),
-                    Offers::Nothing => {
-                        assert!(levels == [false; 5] && !keys, "{case}: {levels:?}");
-                        assert!(!has(&mut harness, "agents"), "{case}");
-                    }
+                    Offers::OffAndRead => assert!(
+                        levels == [true, false, true, true, true] && !keys,
+                        "{case}: {levels:?}"
+                    ),
                 }
             }
         }

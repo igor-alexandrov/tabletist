@@ -1151,3 +1151,93 @@ async fn the_mcp_server_has_no_redis() {
         agent.close().await;
     }
 }
+
+/// Every answer an agent gets, with nothing in it that differs from run to
+/// run.
+async fn told(shop: &Shop) -> (Vec<(bool, Json, String)>, Vec<String>, Vec<Json>) {
+    let (server, log) = server(shop);
+    let agent = Agent::connect(&server).await;
+    let mut said = Vec::new();
+    let mut calls = vec![("list_connections", json!({}))];
+    for connection in ["Events · dev", "id:Events · dev", "events", "Events"] {
+        for tables in [json!(null), json!(["orders"]), json!(["nowhere"])] {
+            calls.push((
+                "describe_schema",
+                json!({ "connection": connection, "tables": tables }),
+            ));
+        }
+        for sql in [
+            "SELECT 1",
+            "SELECT * FROM system.tables",
+            "DROP TABLE orders",
+        ] {
+            calls.push(("run_query", json!({ "connection": connection, "sql": sql })));
+        }
+        calls.push((
+            "run_query",
+            json!({ "connection": connection, "sql": "SELECT {p1:UInt8}", "params": [[1]] }),
+        ));
+    }
+    // Through the connection that is there.
+    for tables in [
+        json!(null),
+        json!(["Events · dev", "id:Events · dev", "Events · dev.orders"]),
+    ] {
+        calls.push((
+            "describe_schema",
+            json!({ "connection": DEV, "tables": tables }),
+        ));
+    }
+    calls.push((
+        "run_query",
+        json!({ "connection": DEV, "sql": "SELECT count(*) FROM orders" }),
+    ));
+    for (tool, arguments) in calls {
+        let called = agent.call(tool, arguments).await;
+        let mut read: Json = serde_json::from_str(&called.text).unwrap_or(json!(called.text));
+        if let Json::Object(answer) = &mut read {
+            answer.remove("took_ms");
+        }
+        let text = read.to_string();
+        said.push((called.is_error, called.structured, text));
+    }
+    let worked_on = server.open_sessions()[0].connections.clone();
+    agent.close().await;
+    let logged = support::entries(&log)
+        .await
+        .into_iter()
+        .map(|entry| json!([entry.connection_id, entry.code, entry.message, entry.rows]))
+        .collect();
+    (said, worked_on, logged)
+}
+
+/// A ClickHouse connection that programs may read is not there for an MCP
+/// client: in no listing, by no name or id, and in nothing another answer
+/// says, guarded or not. It is not opened, and the session is not said to
+/// work on it.
+#[tokio::test]
+async fn a_clickhouse_connection_is_told_as_one_that_never_was() {
+    let without = Shop::new();
+    let expected = told(&without).await;
+    for refused in &expected.0[1..29] {
+        assert_eq!(refused.1["refused"], "unknown_connection", "{refused:?}");
+    }
+    let guards: [&dyn Fn(&Shop); 3] = [
+        &|_| {},
+        &|shop| shop.mask("Events · dev", &["orders.email"]),
+        &|shop| shop.unread_policy("Events · dev"),
+    ];
+    for guard in guards {
+        let with = Shop::new();
+        with.list("Events · dev", &with.bookshop(), LIMITS);
+        with.speak("Events · dev", tabletist_db::Dialect::ClickHouse);
+        guard(&with);
+        assert_eq!(told(&with).await, expected);
+        assert_eq!(with.opened(), without.opened());
+    }
+    // The command line is told of it all the same.
+    let with = Shop::new();
+    with.list("Events · dev", &with.bookshop(), LIMITS);
+    with.speak("Events · dev", tabletist_db::Dialect::ClickHouse);
+    assert!(tabletist_access::operations::find(&with, "Events · dev").is_ok());
+}

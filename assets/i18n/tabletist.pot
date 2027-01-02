@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2027-01-01 12:33-0500\n"
+"POT-Creation-Date: 2027-01-01 22:41-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6060,7 +6060,9 @@ msgid ""
 msgstr ""
 
 #: src/ui/clickhouse.rs
-msgid "Agents and other programs get nothing of this connection."
+msgid ""
+"Agents read this connection only where you let them, and only with the "
+"tabletist command."
 msgstr ""
 
 #: src/ui/clickhouse.rs
@@ -6271,6 +6273,13 @@ msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Agents can query the files, never change them."
+msgstr ""
+
+#: src/ui/connect_dialog/agents.rs
+msgid ""
+"Agents read ClickHouse with the tabletist command, not over MCP. Tables "
+"can't be hidden or columns masked here: to limit what agents read, use a "
+"database user without access."
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs

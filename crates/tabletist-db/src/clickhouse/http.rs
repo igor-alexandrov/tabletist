@@ -142,15 +142,16 @@ struct Form {
 }
 
 impl Form {
-    fn of(sql: &str, params: &[String]) -> Result<Self> {
+    fn of(sql: &str, params: &[Option<&str>]) -> Result<Self> {
         // Before any of it is written again.
-        let all: usize = params.iter().map(String::len).sum();
+        let all: usize = params.iter().flatten().map(|value| value.len()).sum();
         if params.len() > MAX_PARAMS || all > MAX_VALUES || sql.len() > MAX_FIELD {
             return Err(Error::query(TOO_LONG));
         }
         let mut fields = vec![("query".to_owned(), sql.to_owned())];
         for (at, value) in params.iter().enumerate() {
-            fields.push((format!("param_p{}", at + 1), escaped(value)));
+            let value = value.map_or_else(|| "\\N".to_owned(), escaped);
+            fields.push((format!("param_p{}", at + 1), value));
         }
         if fields.iter().any(|(_, value)| value.len() > MAX_FIELD) {
             return Err(Error::query(TOO_LONG));
@@ -264,11 +265,12 @@ impl Http {
 
     /// [`Self::post`] of a statement with the values its `{p1:String}`,
     /// `{p2:String}` and on stand for. They go in the body with it, as a
-    /// form's fields: an address is what proxies and servers log.
+    /// form's fields: an address is what proxies and servers log. `None` is
+    /// a null, which only a `Nullable` slot takes.
     pub async fn post_with(
         &self,
         sql: &str,
-        params: &[String],
+        params: &[Option<&str>],
         settings: &[(&str, &str)],
     ) -> std::result::Result<Answer, Failure> {
         let form = match params {
@@ -1228,7 +1230,11 @@ mod tests {
     #[test]
     fn a_value_is_a_field_of_its_own_and_ends_no_other() {
         let value = "a\tb\nc\r\0\\N \u{1} 'x' ю\r\n--tabletist";
-        let form = Form::of("SELECT {p1:String}", &[value.into(), String::new()]).unwrap();
+        let form = Form::of(
+            "SELECT {p1:String}",
+            &[Some(value), Some(""), None, Some("\\N")],
+        )
+        .unwrap();
         let boundary = form.content_type.split_once("boundary=").unwrap().1;
         let field = |name: &str, value: &str| {
             format!(
@@ -1242,16 +1248,20 @@ mod tests {
                 "a\\tb\\nc\\r\\0\\\\N \u{1} 'x' ю\\r\\n--tabletist",
             ),
             field("param_p2", ""),
+            // A null, and the text that looks like one.
+            field("param_p3", "\\N"),
+            field("param_p4", "\\\\N"),
             format!("--{boundary}--\r\n"),
         ]
         .concat();
         assert_eq!(String::from_utf8(form.body).unwrap(), expected);
 
         // By what is sent: a line's end is two bytes there.
-        let long = |length| Form::of("SELECT 1", &["\n".repeat(length)]);
+        let long = |length| Form::of("SELECT 1", &[Some("\n".repeat(length).as_str())]);
         assert!(long(MAX_FIELD / 2).is_ok());
         assert_eq!(long(MAX_FIELD / 2 + 1).err(), Some(Error::query(TOO_LONG)));
-        let many = |count, length| Form::of("SELECT 1", &vec!["x".repeat(length); count]);
+        let many =
+            |count, length| Form::of("SELECT 1", &vec![Some("x".repeat(length).as_str()); count]);
         assert!(many(MAX_PARAMS, 1).is_ok());
         assert!(many(MAX_PARAMS + 1, 1).is_err());
         assert!(many(MAX_VALUES / MAX_FIELD, MAX_FIELD).is_ok());
@@ -1276,7 +1286,7 @@ mod tests {
             String::from_utf8(request).unwrap()
         });
         let http = connect(port).await;
-        http.post_with("SELECT {p1:String}", &["PRIVATE".into()], &[("limit", "0")])
+        http.post_with("SELECT {p1:String}", &[Some("PRIVATE")], &[("limit", "0")])
             .await
             .unwrap();
         let request = asked.await.unwrap();

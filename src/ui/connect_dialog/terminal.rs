@@ -521,9 +521,8 @@ pub(super) fn terminal_body(
             if crate::endpoint::AVAILABLE {
                 match form.driver {
                     Driver::Redis => super::redis_programs::show(ui, form, skin),
-                    // Programs get nothing of it, so there is nothing to set.
-                    Driver::ClickHouse => {}
                     Driver::Sqlite
+                    | Driver::ClickHouse
                     | Driver::Postgres
                     | Driver::MySql
                     | Driver::BigQuery

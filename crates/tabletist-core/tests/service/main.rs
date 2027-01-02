@@ -12,6 +12,8 @@ mod store;
 
 mod authority;
 mod clickhouse;
+#[cfg(target_os = "linux")]
+mod clickhouse_server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktops;
 mod freshness;

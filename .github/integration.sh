@@ -7,6 +7,13 @@ agent_test=ssh::tests::the_agent_lists_its_keys
 clickhouse_test=backend::tests::a_clickhouse_session_opens_and_a_test_checks_its_login
 clickhouse_filter_test=cell_filter::tests::clickhouse_finds_a_row_by_each_value_offered
 service_test=servers::a_server_is_written_once_by_what_was_approved
+# The program's own commands on it, served by a service and by a window.
+clickhouse_cli_tests=(
+    clickhouse_server::the_command_line_reads_clickhouse_through_the_service
+    clickhouse_server::the_command_line_reads_clickhouse_through_a_window
+    clickhouse_server::the_administrators_rules_hold_on_clickhouse_through_the_service
+    clickhouse_server::a_clickhouse_connection_nobody_approved_is_not_read_through_the_service
+)
 common=(agent ddl delete_rows export insert_audit lookup proposals)
 bin="${RUNNER_TEMP:?}/integration"
 
@@ -58,6 +65,10 @@ case "$1" in
                 "$bin/tabletist_core" "$name" --list | grep -Fx "$name: test"
                 "$bin/tabletist_core" "$name" --exact
             done
+            for name in "${clickhouse_cli_tests[@]}"; do
+                "$bin/service" --list | grep -Fx "$name: test"
+            done
+            "$bin/service" clickhouse_server::
         )
         cd crates/tabletist-db
         "$bin/tabletist_db" clickhouse:: --list |

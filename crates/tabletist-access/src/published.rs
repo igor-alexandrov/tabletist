@@ -13,8 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tabletist_db::Error;
 use tabletist_db::agent::{self, Limits};
+use tabletist_db::{Dialect, Error};
 
 use crate::MAX_ANSWER_BYTES;
 use crate::answer;
@@ -153,12 +153,13 @@ pub fn columns_match(approved: &[ApprovedColumn], answer: &agent::Answer) -> boo
 
 /// The connection that offers its published queries under `name`, or the
 /// refusal a name nothing offers gets: the same as for a connection that
-/// is Off.
+/// is Off. One that is read and can have none (ClickHouse) offers none.
 fn find_offered<G: Gateway>(gateway: &G, name: &str) -> Result<Offered, Refused> {
     gateway
         .offered()
         .into_iter()
         .find(|offered| offered.listed.name == name)
+        .or_else(|| none_of(gateway, name))
         .ok_or_else(|| {
             let name = echo(name);
             Refused::new(
@@ -166,6 +167,27 @@ fn find_offered<G: Gateway>(gateway: &G, name: &str) -> Result<Offered, Refused>
                 format!("No connection named {name}. `tabletist connections` lists the names."),
             )
         })
+}
+
+/// The connection called `name`, with no published query, where it is read
+/// on an engine that has none.
+fn none_of<G: Gateway>(gateway: &G, name: &str) -> Option<Offered> {
+    let listed = gateway
+        .connections()
+        .into_iter()
+        .find(|listed| listed.name == name)?;
+    match listed.dialect {
+        Dialect::ClickHouse => Some(Offered {
+            listed,
+            level: Level::Read,
+            operations: Vec::new(),
+        }),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => None,
+    }
 }
 
 /// Whether a connection is offered for its published queries only.

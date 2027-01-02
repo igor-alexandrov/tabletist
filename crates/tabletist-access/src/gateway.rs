@@ -10,6 +10,7 @@ use tabletist_db::{ColumnEntry, Dialect, ObjectInfo, ObjectRef, Structure};
 use tokio_util::sync::CancellationToken;
 
 use crate::keys::{KeysAnswer, KeysAsk, RedisListed};
+use crate::service::Transport;
 
 /// A connection as an agent may know it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +137,24 @@ pub trait Gateway: Send + Sync + 'static {
         stop: &CancellationToken,
     ) -> impl Future<Output = Result<Self::Session, Failure>> + Send {
         let _ = (id, publication, stop);
+        std::future::ready(Err(Failure::Unavailable))
+    }
+
+    /// [`Gateway::open`], or [`Gateway::open_operation`] of `publication`,
+    /// for who is connected by `transport`: what [`crate::Served`] calls. A
+    /// call waits for its turn, and its connection may be of another
+    /// dialect once it has it, so the gateway asks [`Transport::serves`] of
+    /// the connection it is about to open, before it reads a password for
+    /// it or reaches its server. [`Failure::Unavailable`] where it is not
+    /// served, and from a gateway that does not ask.
+    fn open_for(
+        &self,
+        transport: Transport,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> impl Future<Output = Result<Self::Session, Failure>> + Send {
+        let _ = (transport, id, publication, stop);
         std::future::ready(Err(Failure::Unavailable))
     }
 

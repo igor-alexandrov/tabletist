@@ -341,13 +341,16 @@ impl Connection {
             .ok_or(Error::Unsupported("this connection has no SQL"))
     }
 
-    /// The dialect of a session whose SQL programs and the assistant may
-    /// have a part in ([`Driver::program_dialect`]), or the refusal of one
-    /// whose is the person's alone.
-    fn program_dialect(&self) -> Result<Dialect> {
-        self.driver().program_dialect().ok_or(Error::Unsupported(
-            "programs get nothing of this connection",
-        ))
+    /// The dialect of a session a program may read through
+    /// ([`Driver::command_line_dialect`]), or the refusal of one with no
+    /// SQL. Whoever asks for less, as the assistant does, asks
+    /// [`Driver::program_dialect`] before it.
+    fn read_dialect(&self) -> Result<Dialect> {
+        self.driver()
+            .command_line_dialect()
+            .ok_or(Error::Unsupported(
+                "programs get nothing of this connection",
+            ))
     }
 
     /// Runs `statements` in order in one transaction, keeping at most
@@ -479,7 +482,7 @@ impl Connection {
                 "the statement was checked for another kind of database",
             ));
         }
-        self.program_dialect()?;
+        self.read_dialect()?;
         // No rule of a policy that could not be read is among the
         // sources, so no engine's check would stop the read.
         if sources.policy_unread {
@@ -508,7 +511,7 @@ impl Connection {
     /// leaves the hidden out. The catalog is read only where something is
     /// hidden or masked.
     pub async fn agent_hidden(&self, sources: &agent::Sources) -> Result<agent::Hidden> {
-        let dialect = self.program_dialect()?;
+        let dialect = self.read_dialect()?;
         let catalog = match sources.guards_anything() {
             true => {
                 let masked = sources.masked();

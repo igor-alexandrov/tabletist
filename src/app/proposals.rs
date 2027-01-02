@@ -150,8 +150,15 @@ impl App {
     }
 
     /// Opens the review of `id` in `tab`'s Agents tab, or goes back to its
-    /// list. Nothing is ticked, and Approve waits a second.
+    /// list. Nothing is ticked, and Approve waits a second. Not where
+    /// nothing is ever proposed: programs only read ClickHouse.
     pub(super) fn open_proposal(&mut self, tab: ConnTabId, id: Option<ProposalId>) {
+        let proposes = self
+            .workspace(tab)
+            .is_some_and(|workspace| workspace.driver.program_dialect().is_some());
+        if !proposes {
+            return;
+        }
         self.show_agents(tab);
         let sending = id
             .as_ref()

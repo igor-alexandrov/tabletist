@@ -126,9 +126,39 @@ connection.
 
 ### ClickHouse
 
-Programs get nothing of a [ClickHouse connection](/connections/#clickhouse).
-It has no access level to set, and the command line, MCP and the standalone
-command line neither list it nor open it.
+A [ClickHouse connection](/connections/#clickhouse) has two levels, **Off**
+and **Read**, and starts at **Off**. At **Read** the command line, through
+the app or its background service, lists its tables and runs one statement
+at a time that reads. MCP and the standalone command line see
+no ClickHouse connection. There are no published queries or
+proposed changes on one.
+
+A program reads less than you do in the SQL editor:
+
+- **Only tables that hold their own rows:** the `MergeTree` family, `Log`,
+  `TinyLog`, `StripeLog` and `Memory`. Views, materialized views,
+  dictionaries, and tables that read from elsewhere (`Distributed`, `Merge`,
+  `Buffer`, `URL`, `S3` and the like) are listed and described, and a query
+  that reads one is refused.
+- **No system tables** except `system.one`, and no table function but those
+  that make rows, such as `numbers`.
+- **One `SELECT`**, with `WITH`, joins and subqueries, or an `EXPLAIN` of
+  one, calling [functions on a list](/sql-editor/#sql-on-clickhouse). No
+  `SETTINGS` and no `FORMAT`.
+
+Hidden tables and masked columns cannot be kept there. While a rule of your
+administrator's hides or masks anything on the connection, programs are
+refused everything on it, and are not told which table or column it was.
+
+Programs need ClickHouse 24.10 or later, and a user that the server shows
+the whole of each table they read. `SELECT` on a table gives that; a user
+with `SELECT` on some columns alone needs `SHOW COLUMNS` on the table too.
+Without it the query is refused, because Tabletist could not tell what the
+other columns compute.
+
+Row policies and grants on the server hold for programs as they do for you.
+To leave a table out, give the connection a ClickHouse user without the
+right to read it.
 
 ## Turn it on
 

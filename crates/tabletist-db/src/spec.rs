@@ -140,18 +140,32 @@ impl Driver {
         }
     }
 
-    /// The dialect of the SQL that someone other than the person in the
-    /// window may have a part in: a program, through any of the ways it has
-    /// to a connection, the assistant, and a query published to either. A
-    /// question of its own, and not [`Self::sql_dialect`]: SQL a person runs
-    /// on ClickHouse is theirs alone, and what starts to run there gives
-    /// nobody else anything.
+    /// SQL available to the assistant and published queries. For the
+    /// desktop-backed CLI use [`Self::command_line_dialect`].
     pub fn program_dialect(self) -> Option<crate::Dialect> {
         match self {
             Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::Files => {
                 self.dialect()
             }
             Self::Redis | Self::ClickHouse => None,
+        }
+    }
+
+    /// The dialect of the SQL a program may read with through the
+    /// `tabletist` command, where the person let it. Wider than
+    /// [`Self::program_dialect`] by ClickHouse, whose reads have a check of
+    /// their own, and a question apart from it: the assistant, published
+    /// queries and proposals ask that one, and get nothing of ClickHouse.
+    /// Which of the ways in are served it is the access service's to say.
+    pub fn command_line_dialect(self) -> Option<crate::Dialect> {
+        match self {
+            Self::Postgres
+            | Self::MySql
+            | Self::Sqlite
+            | Self::BigQuery
+            | Self::Files
+            | Self::ClickHouse => self.dialect(),
+            Self::Redis => None,
         }
     }
 }
@@ -941,6 +955,24 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    /// The command line's is its own question: ClickHouse is in it, and in
+    /// nothing else of programs'.
+    #[test]
+    fn the_command_line_has_clickhouse_beside_what_programs_have() {
+        for driver in EVERY {
+            let expected = match driver {
+                Driver::ClickHouse => Some(crate::Dialect::ClickHouse),
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::Files => driver.program_dialect(),
+            };
+            assert_eq!(driver.command_line_dialect(), expected, "{driver:?}");
+        }
     }
 
     #[test]

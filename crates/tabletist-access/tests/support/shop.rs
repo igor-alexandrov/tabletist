@@ -16,6 +16,7 @@ use tabletist_access::keys::{
 };
 use tabletist_access::{
     Approved, Entry, Failure, Gateway, Level, Listed, Log, Offered, Refused, Schemas, Session,
+    Transport,
 };
 use tabletist_db::agent::{Answer, ColumnName, Hidden, Limits, Read, Source, Sources, Tables};
 use tabletist_db::redis::KeyType;
@@ -206,6 +207,41 @@ impl Shop {
             .lock()
             .unwrap()
             .retain(|(kept, _, _)| kept.listed.name != name);
+    }
+
+    /// Lists a connection as one of `dialect`'s, over the same file: for
+    /// what is decided by the dialect, before a database is asked or
+    /// beside it.
+    pub fn speak(&self, name: &str, dialect: Dialect) {
+        let mut connections = self.inner.connections.lock().unwrap();
+        for kept in connections
+            .iter_mut()
+            .filter(|kept| kept.listed.name == name)
+        {
+            kept.listed.dialect = dialect;
+        }
+    }
+
+    /// [`Self::speak`], for a connection that is offered.
+    pub fn speak_offered(&self, name: &str, dialect: Dialect) {
+        let mut offered = self.inner.offered.lock().unwrap();
+        for (kept, _, _) in offered.iter_mut() {
+            if kept.listed.name == name {
+                kept.listed.dialect = dialect;
+            }
+        }
+    }
+
+    /// Says of a listed connection that the administrator's policy could
+    /// not be read.
+    pub fn unread_policy(&self, name: &str) {
+        let mut connections = self.inner.connections.lock().unwrap();
+        for kept in connections
+            .iter_mut()
+            .filter(|kept| kept.listed.name == name)
+        {
+            kept.listed.sources.policy_unread = true;
+        }
     }
 
     /// Sets what agents may not read of a listed connection.
@@ -483,6 +519,25 @@ impl Gateway for Shop {
                 },
             }),
         })
+    }
+
+    async fn open_for(
+        &self,
+        transport: Transport,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<ShopSession, Failure> {
+        let listed = self.connections();
+        let offered = self.offered().into_iter().map(|offered| offered.listed);
+        let mut known = listed.into_iter().chain(offered);
+        if !known.any(|listed| listed.id == id && transport.serves(listed.dialect)) {
+            return Err(Failure::Unavailable);
+        }
+        match publication {
+            None => self.open(id, stop).await,
+            Some(publication) => self.open_operation(id, publication, stop).await,
+        }
     }
 
     async fn open_operation(

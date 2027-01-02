@@ -145,7 +145,7 @@ impl Files<'_> {
             saved.agents.masked.clone(),
         );
         sources.administrator = self.managed.sources(&saved.spec, self.home);
-        let target = match saved.spec.driver.agent_support() {
+        let target = match saved.spec.driver.command_line_dialect() {
             Some(_) => crate::connections::target::target(saved, self.connections).ok(),
             None => None,
         };
@@ -428,7 +428,12 @@ impl<'a> Inputs<'a> {
             .filter_map(|(saved, name)| {
                 let access = saved.agents.access;
                 let keys = redis.iter().any(|served| served.id == saved.id);
-                let sql = access.offers() && saved.spec.driver.agent_support().is_some();
+                let driver = saved.spec.driver;
+                // Published alone is nothing where no query is published.
+                let sql = match access.reads() {
+                    true => driver.command_line_dialect().is_some(),
+                    false => access.offers() && driver.program_dialect().is_some(),
+                };
                 (keys || sql).then(|| Open {
                     id: saved.id.clone(),
                     name,

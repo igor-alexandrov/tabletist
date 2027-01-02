@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2027-01-01 12:33-0500\n"
+"POT-Creation-Date: 2027-01-01 22:41-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6323,8 +6323,12 @@ msgid "Address"
 msgstr "Адрес"
 
 #: src/ui/clickhouse.rs
-msgid "Agents and other programs get nothing of this connection."
-msgstr "Агенты и другие программы не получают доступа к этому подключению."
+msgid ""
+"Agents read this connection only where you let them, and only with the "
+"tabletist command."
+msgstr ""
+"Агенты читают это подключение, только если вы это разрешили, и только "
+"командой tabletist."
 
 #: src/ui/clickhouse.rs src/ui/history.rs src/ui/replay.rs
 #: src/ui/sql_results.rs src/ui/workspace.rs
@@ -6563,6 +6567,16 @@ msgstr ""
 "Агенты могут читать эти таблицы и никакие другие, включая созданные позже. "
 "Функция из расширения всё ещё может прочитать остальные. Для строгой "
 "изоляции используйте пользователя базы данных без доступа."
+
+#: src/ui/connect_dialog/agents.rs
+msgid ""
+"Agents read ClickHouse with the tabletist command, not over MCP. Tables "
+"can't be hidden or columns masked here: to limit what agents read, use a "
+"database user without access."
+msgstr ""
+"Агенты читают ClickHouse командой tabletist, а не через MCP. Скрыть таблицы "
+"или маскировать столбцы здесь нельзя: чтобы ограничить то, что читают "
+"агенты, используйте пользователя базы данных без доступа."
 
 #: src/ui/connect_dialog/agents.rs
 msgid ""

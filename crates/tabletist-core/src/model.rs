@@ -3297,6 +3297,26 @@ impl ConnectionForm {
         if password_is_of_its_way(self.driver) != password_is_of_its_way(driver) {
             self.drop_password();
         }
+        // What programs may do is chosen for a ClickHouse connection as
+        // one, and not carried to it or from it.
+        let clickhouse = |driver: Driver| match driver {
+            Driver::ClickHouse => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files => false,
+        };
+        if clickhouse(self.driver) != clickhouse(driver) {
+            let Self {
+                agents_rows,
+                agents_timeout,
+                ..
+            } = Self::default();
+            self.agents.access = crate::connections::AgentAccess::Off;
+            (self.agents_rows, self.agents_timeout) = (agents_rows, agents_timeout);
+        }
         self.driver = driver;
     }
 
@@ -3394,10 +3414,10 @@ impl ConnectionForm {
         self.forget_test();
     }
 
-    /// Whether the connection keeps settings of what programs may do on
-    /// it. ClickHouse gives programs nothing, so there is nothing to keep,
-    /// and nothing to approve.
-    pub fn keeps_agents(&self) -> bool {
+    /// Whether the connection keeps which tables programs may not read and
+    /// which columns they get masked. Nothing could hold a statement on
+    /// ClickHouse to them, so the form shows none and keeps none.
+    pub fn keeps_guards(&self) -> bool {
         match self.driver {
             Driver::ClickHouse => false,
             Driver::Postgres
@@ -4133,9 +4153,6 @@ impl ConnectionForm {
         // A Redis connection keeps no agents' settings: agents get none of
         // it, and its file entry has no table for them.
         let agents = match spec.driver {
-            // Nor does a ClickHouse one: what is kept now would be granted
-            // the day programs get them.
-            Driver::ClickHouse => crate::connections::Agents::default(),
             Driver::Redis => crate::connections::Agents {
                 keys: self
                     .programs_keys
@@ -4147,6 +4164,7 @@ impl ConnectionForm {
             | Driver::MySql
             | Driver::Sqlite
             | Driver::BigQuery
+            | Driver::ClickHouse
             | Driver::Files => self.agents_to_saved()?,
         };
         Ok(crate::connections::SavedConnection {
@@ -4314,25 +4332,23 @@ impl ConnectionForm {
             rows,
             timeout_secs,
             // A Files connection keeps no hidden tables and no masked
-            // columns: a connection made another type loses its own,
+            // columns, nor does a ClickHouse one: a connection made another type loses its own,
             // which nothing there could take off again.
             tables: match self.driver {
-                Driver::Files => tabletist_db::agent::Tables::All,
+                Driver::Files | Driver::ClickHouse => tabletist_db::agent::Tables::All,
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis
-                | Driver::ClickHouse => self.agents_tables.tables(),
+                | Driver::Redis => self.agents_tables.tables(),
             },
             masked: match self.driver {
-                Driver::Files => Vec::new(),
+                Driver::Files | Driver::ClickHouse => Vec::new(),
                 Driver::Postgres
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Redis
-                | Driver::ClickHouse => self.agents_masked.clone(),
+                | Driver::Redis => self.agents_masked.clone(),
             },
             // As the person set them, where the editor shows them; none
             // where it does not (see [`ConnectionForm::proposals_shown`]).
@@ -11745,7 +11761,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clickhouse_form_saves_read_only_with_nothing_for_programs() {
+    fn a_clickhouse_form_saves_read_only_with_what_programs_may_read() {
         let mut form = clickhouse_form();
         form.read_only = Some(false);
         form.agents.access = crate::connections::AgentAccess::Read;
@@ -11756,12 +11772,19 @@ mod tests {
         }];
         form.password = "typed".into();
         form.password_mode = crate::connections::PasswordMode::Keyring;
-        assert!(form.read_only() && !form.proposals_shown() && !form.keeps_agents());
+        assert!(form.read_only() && !form.proposals_shown() && !form.keeps_guards());
         // No user and no database: the server's defaults.
         let saved = form.to_saved().unwrap();
         assert!(saved.spec.user.is_empty() && saved.spec.database.is_empty());
         assert_eq!(saved.read_only, Some(true));
-        assert_eq!(saved.agents, crate::connections::Agents::default());
+        // Read, whole: the column left from another type is not kept.
+        assert_eq!(
+            saved.agents,
+            crate::connections::Agents {
+                access: crate::connections::AgentAccess::Read,
+                ..Default::default()
+            }
+        );
         assert!(!format!("{:?}", saved).contains("typed"));
         // What the file gives back opens in the dialog as it was.
         for (tls, ca) in [
@@ -11789,6 +11812,26 @@ mod tests {
         form.set_tls(TlsMode::Disable);
         form.host.clear();
         assert!(form.to_spec().is_err());
+    }
+
+    /// A new one starts Off, and one made of another type does too.
+    #[test]
+    fn programs_read_clickhouse_only_where_it_is_chosen_for_it() {
+        use crate::connections::AgentAccess;
+        let mut form = clickhouse_form();
+        form.follow_agents_default();
+        assert_eq!(form.agents.access, AgentAccess::Off);
+        for other in [Driver::Postgres, Driver::Files] {
+            for (from, to) in [(other, Driver::ClickHouse), (Driver::ClickHouse, other)] {
+                let mut form = ConnectionForm::default();
+                form.retype(from);
+                form.agents.access = AgentAccess::Read;
+                form.retype(from);
+                assert_eq!(form.agents.access, AgentAccess::Read);
+                form.retype(to);
+                assert_eq!(form.agents.access, AgentAccess::Off, "{from:?} {to:?}");
+            }
+        }
     }
 
     #[test]

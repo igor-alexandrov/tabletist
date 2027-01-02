@@ -44,6 +44,7 @@ pub const DESCRIBE_EXAMPLES: &str = "Examples:
 pub const QUERY_EXAMPLES: &str = "Examples:
   tabletist query Bookshop 'SELECT count(*) FROM orders'
   tabletist query Bookshop 'SELECT * FROM orders WHERE id = $1' --params '[42]'
+  tabletist query Events 'SELECT count() FROM views WHERE id = {p1:UInt64}' --params '[42]'
   tabletist query Bookshop --file report.sql --format csv
   echo 'SELECT 1' | tabletist query Bookshop --stdin
   tabletist query Bookshop 'SELECT count(*) FROM orders' --compact --investigation refund-check --reference";

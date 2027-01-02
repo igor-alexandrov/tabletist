@@ -2,8 +2,10 @@
 //! connection (Off, Published queries or Read), the tables they may not
 //! read, the columns whose values they get masked, how many rows an
 //! answer holds, and how long a statement may run. The boards' rows but
-//! the third level, which comes with writes. A Files connection keeps no hidden tables and no
-//! masked columns: its part has the access, the rows and the timeout.
+//! the third level, which comes with writes. A Files connection keeps no
+//! hidden tables and no masked columns, nor does a ClickHouse one, which
+//! has no published queries either: their part has the access, the rows
+//! and the timeout.
 
 use egui::{Align, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 
@@ -81,14 +83,35 @@ const NOTE: Msgid = msgid(
 /// the files are never theirs to change.
 const FILES_NOTE: Msgid = msgid("Agents can query the files, never change them.");
 
+/// What a ClickHouse connection's part says under its rows: who reads it,
+/// and what to do where not all of it is theirs to read.
+const CLICKHOUSE_NOTE: Msgid = msgid(
+    "Agents read ClickHouse with the tabletist command, not over MCP. Tables can't be hidden or \
+     columns masked here: to limit what agents read, use a database user without access.",
+);
+
 /// Whether the connection keeps the Tables and Masked columns controls:
-/// a Files connection has no catalog that would hold them to a statement.
+/// nothing would hold a statement to them on a Files connection or on
+/// ClickHouse.
 fn guards_tables(form: &ConnectionForm) -> bool {
     match form.driver {
         Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
             true
         }
         Driver::Files | Driver::ClickHouse => false,
+    }
+}
+
+/// Whether the part opens and closes, as a Files form's does.
+fn folds(form: &ConnectionForm) -> bool {
+    match form.driver {
+        Driver::Files => true,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::Sqlite
+        | Driver::BigQuery
+        | Driver::Redis
+        | Driver::ClickHouse => false,
     }
 }
 
@@ -116,9 +139,12 @@ fn left_out(form: &ConnectionForm, skin: &Skin) -> Vec<String> {
 
 /// The note under the part's rows.
 fn note(form: &ConnectionForm) -> Msgid {
-    match guards_tables(form) {
-        true => NOTE,
-        false => FILES_NOTE,
+    match form.driver {
+        Driver::Files => FILES_NOTE,
+        Driver::ClickHouse => CLICKHOUSE_NOTE,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis => {
+            NOTE
+        }
     }
 }
 
@@ -137,6 +163,7 @@ fn access(
     let options: Vec<(AgentAccess, Choice<'_>)> = LEVELS
         .iter()
         .zip(&labels)
+        .filter(|((level, _), _)| AgentAccess::levels(form.driver).contains(level))
         .map(|((level, _), label)| (*level, Choice::plain(label)))
         .collect();
     let current = form.agents.access;
@@ -950,7 +977,7 @@ pub(super) fn sheet(
     let Skin { look, palette, .. } = *skin;
     let top = ui.cursor().top();
     let title = skin.say(msgid("Agents"));
-    if guards_tables(form) {
+    if !folds(form) {
         super::sheet::fieldset(ui, &title, skin, |ui| {
             sheet_rows(ui, form, skin, actions);
         });
@@ -1081,7 +1108,7 @@ pub(super) fn terminal(
     let Skin { look, palette, .. } = *skin;
     let top = ui.cursor().top();
     let title = skin.say(msgid("Agents"));
-    if guards_tables(form) {
+    if !folds(form) {
         super::terminal::terminal_section(ui, &title, skin);
         terminal_rows(ui, form, skin, actions);
     } else {

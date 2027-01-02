@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tabletist_access::keys::{KeysAnswer, KeysAsk, RedisListed};
-use tabletist_access::{Failure, Gateway, Listed, Log, Schemas, Session};
+use tabletist_access::{Failure, Gateway, Listed, Log, Schemas, Session, Transport};
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::files::Attach;
 use tabletist_db::{
@@ -117,8 +117,10 @@ pub struct Operation {
 impl Offering {
     /// What a run of `publication` opens: the connection with only the
     /// attachments the publication was approved with, within its limits.
-    /// `None` where it is not offered here.
+    /// `None` where it is not offered here, or on an engine no query is
+    /// published on, whoever offers it.
     pub fn for_operation(&self, publication: &str) -> Option<Agentable> {
+        self.agentable.spec.driver.program_dialect()?;
         let operation = self
             .operations
             .iter()
@@ -152,6 +154,9 @@ pub fn offering(saved: &[SavedConnection]) -> Vec<Agentable> {
         };
     }
     let mut offered = agentable(&forced);
+    // No query is published on an engine whose SQL is the command line's
+    // and the person's alone.
+    offered.retain(|each| each.spec.driver.program_dialect().is_some());
     // The names of all of `saved`, as programs call them: forcing a level
     // changes none.
     for each in &mut offered {
@@ -195,7 +200,7 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
         .filter(|(saved, _)| saved.agents.access.reads())
         // Agents get no Redis connection in this version, whatever its
         // table says: one is never opened for them (it has no SQL).
-        .filter(|(saved, _)| saved.spec.driver.agent_support().is_some())
+        .filter(|(saved, _)| saved.spec.driver.command_line_dialect().is_some())
         .map(|(saved, name)| Agentable {
             id: saved.id.clone(),
             name,
@@ -1785,15 +1790,14 @@ impl AppGateway {
     }
 }
 
-/// What an agent knows of `agentable`. A connection whose SQL is no
-/// program's is never an agent's: this version gives agents no keys of
-/// Redis, and nothing of ClickHouse, though the window runs its SQL.
+/// SQL connections for the command line. The access service filters this
+/// list for each transport before it resolves names or opens sessions.
 fn listed_of(agentable: &Agentable) -> Option<Listed> {
     Some(Listed {
         id: agentable.id.0.clone(),
         name: agentable.name.clone(),
         environment: agentable.environment.clone(),
-        dialect: agentable.spec.driver.program_dialect()?,
+        dialect: agentable.spec.driver.command_line_dialect()?,
         limits: agentable.limits,
         sources: agentable.sources.clone(),
         target: agentable.target.clone(),
@@ -1821,11 +1825,21 @@ impl Gateway for AppGateway {
     }
 
     async fn open(&self, id: &str, stop: &CancellationToken) -> Result<AppSession, Failure> {
+        self.open_for(Transport::App, id, None, stop).await
+    }
+
+    async fn open_for(
+        &self,
+        transport: Transport,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<AppSession, Failure> {
         // Its type ends here: whatever spawns a session names every future
         // inside it, down to the drivers', and the compiler follows only
         // so many.
         let opening: Pin<Box<dyn Future<Output = Result<AppSession, Failure>> + Send + '_>> =
-            Box::pin(self.open_as(id, None, stop));
+            Box::pin(self.open_as(transport, id, publication, stop));
         opening.await
     }
 
@@ -1865,6 +1879,8 @@ impl Gateway for AppGateway {
             .iter()
             .filter_map(|offering| {
                 let agentable = &offering.agentable;
+                // Whoever made the list: no query is published on another.
+                agentable.spec.driver.program_dialect()?;
                 Some(tabletist_access::Offered {
                     listed: listed_of(agentable)?,
                     level: offering.level,
@@ -1884,7 +1900,8 @@ impl Gateway for AppGateway {
         publication: &str,
         stop: &CancellationToken,
     ) -> Result<AppSession, Failure> {
-        self.open_as(id, Some(publication), stop).await
+        self.open_for(Transport::App, id, Some(publication), stop)
+            .await
     }
 
     async fn propose(
@@ -2079,18 +2096,34 @@ impl AppGateway {
 }
 
 impl AppGateway {
-    /// A call's session on `id`: as it is served, or for a run of
-    /// `publication` as that run opens it. Found again under the policy's
-    /// lock once the call has its turn, and held among those a policy can
-    /// end.
+    /// Whether a call waits for its turn on `id`, which another has: the
+    /// map's, that one's and its own hold the lock.
+    #[cfg(test)]
+    pub(super) fn is_waited_for(&self, id: &ConnectionId) -> bool {
+        let turns = lock(&self.inner.turns);
+        turns
+            .get(id)
+            .is_some_and(|turn| Arc::strong_count(turn) > 2)
+    }
+
+    /// A call's session on `id`, for who is connected by `transport`: as it
+    /// is served, or for a run of `publication` as that run opens it. Found
+    /// again under the policy's lock once the call has its turn, and held
+    /// among those a policy can end.
     async fn open_as(
         &self,
+        transport: Transport,
         id: &str,
         publication: Option<&str>,
         stop: &CancellationToken,
     ) -> Result<AppSession, Failure> {
+        let served = |agentable: &Agentable| {
+            let dialect = agentable.spec.driver.command_line_dialect();
+            dialect.is_some_and(|dialect| transport.serves(dialect))
+        };
         let agentable = lock(&self.inner.policy)
             .opens(id, publication)
+            .filter(served)
             .ok_or(Failure::Unavailable)?;
         let turn = Arc::clone(
             lock(&self.inner.turns)
@@ -2119,6 +2152,9 @@ impl AppGateway {
                 // came, or not at all: anything that changed while it
                 // waited is reauthorized by a call of its own.
                 .filter(|now| publication.is_none() || *now == asked)
+                // It may be of another engine now, one that this way in is
+                // not served: nothing is read to open it then.
+                .filter(served)
                 .map(|agentable| (agentable, policy.host_keys.clone()));
             if let Some((agentable, _)) = &found {
                 lock(&self.inner.holding).insert(
@@ -2325,9 +2361,12 @@ async fn open_quietly(
                 .await
                 .map_err(|error| other(&error));
         }
-        // Never an agent's: `agentable` leaves it out. Refused here too,
-        // before its password is read.
-        Driver::ClickHouse => return Err(other(&"programs do not get ClickHouse connections")),
+        // Read alone. Refused before its password is read: nothing asks to
+        // write to one, and nothing may.
+        Driver::ClickHouse => match access {
+            Access::ReadOnly => {}
+            Access::Writable => return Err(other(&"nothing is written to ClickHouse")),
+        },
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
     }
@@ -2705,10 +2744,10 @@ mod tests {
         assert_eq!(named, ["Bookshop · dev"]);
     }
 
-    /// Its dialect has a name, and that alone serves nothing: not for SQL,
-    /// not for published queries, not for proposals, not attached.
+    /// Read where the person says so, and nothing besides: no published
+    /// queries, no proposals, not attached, and not at the level between.
     #[test]
-    fn a_clickhouse_connection_is_never_a_programs_whatever_its_access() {
+    fn a_clickhouse_connection_is_read_where_it_is_let_and_nothing_besides() {
         let spec = ConnectSpec {
             driver: tabletist_db::Driver::ClickHouse,
             port: 8123,
@@ -2728,15 +2767,24 @@ mod tests {
             let mut served = agentable(&all);
             reach_attachments(&mut served, &all);
             let ids: Vec<&str> = served.iter().map(|each| each.id.0.as_str()).collect();
-            assert_eq!(ids, ["lake"], "{access:?}");
-            assert!(served[0].attach.is_empty(), "{access:?}");
+            let expected: &[&str] = match access {
+                AgentAccess::Read => &["events", "lake"],
+                AgentAccess::Published | AgentAccess::Off => &["lake"],
+            };
+            assert_eq!(ids, expected, "{access:?}");
+            assert!(
+                served.iter().all(|each| each.attach.is_empty()),
+                "{access:?}"
+            );
+            assert!(served.iter().all(|each| !proposes(each)), "{access:?}");
             let offered = offering(&all);
             assert!(
                 offered.iter().all(|each| each.id.0 != "events"),
                 "{access:?}"
             );
         }
-        // Handed one all the same, each step refuses it on its own.
+        // Granted all the same everything a proposal takes: what refuses
+        // below is the engine alone.
         let mut forced = agentable(&[saved(
             "forced",
             "Forced",
@@ -2744,8 +2792,6 @@ mod tests {
             ConnectSpec::sqlite("/tmp/bookshop.db"),
         )])
         .remove(0);
-        // Granted everything a proposal takes, on an engine that takes
-        // them: what refuses below is the engine alone.
         let grant = crate::proposals::Proposals {
             tables: vec![crate::proposals::AllowedTable {
                 table: tabletist_db::agent::TableName {
@@ -2760,15 +2806,17 @@ mod tests {
         forced.proposals = Some(grant);
         forced.writable = true;
         forced.takes_proposals = true;
-        assert!(listed_of(&forced).is_some());
         assert!(proposes(&forced));
         forced.spec = spec;
-        assert!(listed_of(&forced).is_none());
+        let listed = listed_of(&forced).unwrap();
+        assert_eq!(listed.dialect, tabletist_db::Dialect::ClickHouse);
         assert!(!proposes(&forced));
     }
 
+    /// To read, it is opened as any server is, with no prompt; to write,
+    /// it is refused before its password is got to.
     #[tokio::test]
-    async fn a_clickhouse_connection_is_not_opened_for_a_program() {
+    async fn a_clickhouse_connection_is_opened_to_read_alone() {
         let mut forced = agentable(&[saved(
             "forced",
             "Forced",
@@ -2777,19 +2825,12 @@ mod tests {
         )])
         .remove(0);
         forced.spec.driver = tabletist_db::Driver::ClickHouse;
-        // Its password would be asked for, and is never got to.
         forced.password = PasswordMode::Ask;
-        let opened = open_quietly(
-            &Keyring::memory(),
-            &forced,
-            &HostKeys::default(),
-            Access::ReadOnly,
-        )
-        .await;
-        match opened {
-            Err(OpenFailure::Other(why)) => {
-                assert_eq!(why, "programs do not get ClickHouse connections");
-            }
+        let (keyring, keys) = (Keyring::memory(), HostKeys::default());
+        let read = open_quietly(&keyring, &forced, &keys, Access::ReadOnly).await;
+        assert!(matches!(read, Err(OpenFailure::AsksPassword)));
+        match open_quietly(&keyring, &forced, &keys, Access::Writable).await {
+            Err(OpenFailure::Other(why)) => assert_eq!(why, "nothing is written to ClickHouse"),
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("it opened"),
         }

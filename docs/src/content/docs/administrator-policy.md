@@ -147,9 +147,11 @@ A rule that says none of this sets no ceiling on Redis.
 ### ClickHouse connections
 
 A rule can match a [ClickHouse](/connections/#clickhouse) connection by
-`driver`, `host`, `port` and `database`. Programs get nothing of one with
-or without a rule, and it is always read-only, so a rule takes nothing
-more away today. An older Tabletist does not know the word `clickhouse`
+`driver`, `host`, `port` and `database`. `rows_max` and `timeout_max_secs`
+hold there as elsewhere. An `access_max` below `"read"` closes the connection
+to programs, as nothing is published on it. So does a rule with `hidden`,
+`visible_only` or `masked`, which cannot be kept there: programs are refused
+everything on the connection, and are not told what the rule names. An older Tabletist does not know the word `clickhouse`
 and refuses the policy: update every Tabletist on the computer before you
 write it.
 

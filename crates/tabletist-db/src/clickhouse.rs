@@ -1,7 +1,8 @@
 //! ClickHouse over its HTTP interface. A `Connection` opens a session of it
 //! (`conn`) on one server that shows it its own statements (`check`), and
-//! reads what the server holds (`catalog`), a table's rows (`rows`) and a
-//! script that `sql::clickhouse` has checked (`script`) (see
+//! reads what the server holds (`catalog`), a table's rows (`rows`), a
+//! script that `sql::clickhouse` has checked (`script`) and a program's read
+//! (`program`) (see
 //! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`).
 //!
 //! Each statement is one POST (`http`). Rows come back as
@@ -23,6 +24,7 @@ mod catalog;
 mod check;
 mod conn;
 mod http;
+mod program;
 mod read;
 mod rows;
 mod script;
@@ -39,7 +41,7 @@ pub use check::Server;
 pub(crate) use conn::Conn;
 use http::Http;
 pub use http::{Endpoint, Login};
-use read::{MAX_HELD, Read, read_tsv};
+use read::{MAX_HELD, Read, Room, read_into};
 
 use crate::{Error, Result, RowPage, Value};
 
@@ -94,6 +96,39 @@ const ROWS: &[(&str, &str)] = &[
     ("limit", "0"),
     ("offset", "0"),
 ];
+
+/// What a statement's answer took here, and what the server says of it.
+struct Taken {
+    /// The bytes its columns and rows hold.
+    held: usize,
+    /// What the server counted of the result: only where it was told to
+    /// answer once the statement ended (`wait_end_of_query`).
+    counted: Option<Counted>,
+}
+
+/// The server's count of a result, whatever was read of it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Counted {
+    rows: u64,
+    /// As it held them: never less than what its cap on a result counts.
+    bytes: u64,
+}
+
+impl Counted {
+    /// From the header that an answer has after its statement ended.
+    fn read(summary: &str) -> Option<Self> {
+        let summary: serde_json::Value = serde_json::from_str(summary).ok()?;
+        let number = |name: &str| summary.get(name)?.as_str()?.parse().ok();
+        Some(Self {
+            rows: number("result_rows")?,
+            bytes: number("result_bytes")?,
+        })
+    }
+}
+
+/// Has the server answer once the statement ended, with its count of the
+/// result.
+const AT_THE_END: (&str, &str) = ("wait_end_of_query", "1");
 
 impl Session {
     /// Opens the transport, and says nothing to the server yet: the login is
@@ -185,21 +220,26 @@ impl Session {
         limit: u32,
         settings: &[(&str, &str)],
     ) -> Result<RowPage> {
-        self.run_within(sql, params, limit, settings, MAX_HELD)
+        let params: Vec<Option<&str>> = params.iter().map(|text| Some(text.as_str())).collect();
+        let room = Room {
+            held: MAX_HELD,
+            cuts: false,
+        };
+        self.run_within(sql, &params, limit, settings, room)
             .await
             .map(|(page, _)| page)
     }
 
-    /// [`Self::run`] of an answer that may hold `budget` bytes here, and
-    /// what it holds.
+    /// [`Self::run`] of an answer that is kept in `room`, and what it took.
+    /// A `None` among `params` is a null.
     async fn run_within(
         &self,
         sql: impl FnOnce(&str) -> String,
-        params: &[String],
+        params: &[Option<&str>],
         limit: u32,
         settings: &[(&str, &str)],
-        budget: usize,
-    ) -> Result<(RowPage, usize)> {
+        room: Room,
+    ) -> Result<(RowPage, Taken)> {
         let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
         // A statement left mid-run that could not be stopped then: it is
         // stopped now, or nothing else runs.
@@ -224,14 +264,7 @@ impl Session {
         };
         let mut ended = false;
         let read = self
-            .read_rows(
-                &sql(&id),
-                params,
-                (limit, budget),
-                &id,
-                settings,
-                &mut ended,
-            )
+            .read_rows(&sql(&id), params, (limit, room), &id, settings, &mut ended)
             .await;
         if ended {
             running.ended();
@@ -242,12 +275,13 @@ impl Session {
             // session's turn held meanwhile.
             drop(running);
         }
+        let (read, counted) = read?;
         let Read {
             columns,
             rows,
             more,
             held,
-        } = read?;
+        } = read;
         let page = RowPage {
             columns,
             rows,
@@ -256,7 +290,7 @@ impl Session {
             elapsed: started.elapsed(),
             positions: None,
         };
-        Ok((page, held))
+        Ok((page, Taken { held, counted }))
     }
 
     /// `ended` is set once the statement is known to have ended, or never
@@ -264,12 +298,12 @@ impl Session {
     async fn read_rows(
         &self,
         sql: &str,
-        params: &[String],
-        (limit, budget): (u32, usize),
+        params: &[Option<&str>],
+        (limit, room): (u32, Room),
         id: &str,
         more: &[(&str, &str)],
         ended: &mut bool,
-    ) -> Result<Read> {
+    ) -> Result<(Read, Option<Counted>)> {
         let settings = [
             ("query_id", id),
             ("readonly", "1"),
@@ -293,21 +327,26 @@ impl Session {
             // and found nothing. Read only, as `readonly` makes it.
             ("cancel_http_readonly_queries_on_client_close", "1"),
         ];
+        // Each is sent once: `more` has the last word.
+        let settings: Vec<(&str, &str)> = settings
+            .into_iter()
+            .filter(|(name, _)| !more.iter().any(|(other, _)| other == name))
+            .chain(more.iter().copied())
+            .collect();
         let answer = self
             .http
-            .post_with(sql, params, &[&settings, more].concat())
+            .post_with(sql, params, &settings)
             .await
             // The server's error, or no connection to send it on.
             .inspect_err(|failure| *ended = failure.ended)?;
         let tag = answer.header("x-clickhouse-exception-tag");
-        read_tsv(
-            BufReader::new(answer.body),
-            limit,
-            budget,
-            tag.as_deref(),
-            ended,
-        )
-        .await
+        let counted = answer
+            .header("x-clickhouse-summary")
+            .filter(|_| more.contains(&AT_THE_END))
+            .and_then(|summary| Counted::read(&summary));
+        let body = BufReader::new(answer.body);
+        let read = read_into(body, limit, room, tag.as_deref(), ended).await?;
+        Ok((read, counted))
     }
 }
 
@@ -1169,12 +1208,12 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
-    /// Against the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is set.
-    #[tokio::test]
-    async fn a_server_that_runs_nothing_under_an_id_needs_no_stopping() {
+    /// A session on the server of TABLETIST_TEST_CLICKHOUSE_URL, if it is
+    /// set.
+    async fn live() -> Option<Session> {
         let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_URL") else {
             eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
-            return;
+            return None;
         };
         let url = url::Url::parse(&url).unwrap();
         let endpoint = Endpoint {
@@ -1189,10 +1228,105 @@ mod tests {
             password: url.password().unwrap_or_default().to_owned(),
             database: url.path().trim_start_matches('/').to_owned(),
         };
-        let session = Session::connect(endpoint, login).await.unwrap();
+        Some(Session::connect(endpoint, login).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_server_that_runs_nothing_under_an_id_needs_no_stopping() {
+        let Some(session) = live().await else { return };
         assert!(stop(&session.http, &query_id()).await.is_err());
         session.check().await.unwrap();
         stop(&session.http, &query_id()).await.unwrap();
+    }
+
+    /// The statement and the values that the check of programs gives, on
+    /// the server itself: each comes back as the text that was sent.
+    #[tokio::test]
+    async fn a_programs_values_are_read_as_they_were_sent() {
+        use crate::agent::Param;
+        let Some(session) = live().await else { return };
+        let text = |text: &str| Param::Text(text.to_owned());
+        let moment = |text: &str| Param::Timestamp(text.to_owned());
+        for (type_name, param) in [
+            ("UInt8", Param::Int(255)),
+            ("Int64", Param::Int(i64::MIN)),
+            ("UInt64", Param::Decimal("18446744073709551615".into())),
+            (
+                "Int256",
+                Param::Decimal("-99999999999999999999999999999999999999".into()),
+            ),
+            ("Decimal(4, 2)", Param::Decimal("12.34".into())),
+            (
+                "Decimal(38, 18)",
+                Param::Decimal("12345678901234567890.012345678901234567".into()),
+            ),
+            ("Float64", Param::Float(0.1)),
+            ("Float32", Param::Float(0.5)),
+            ("Bool", Param::Bool(false)),
+            ("String", text("a\t'b\\N\r\n{p1:String}")),
+            ("String", text("\\N")),
+            ("String", text("")),
+            ("Nullable(String)", text("\\N")),
+            ("FixedString(3)", text("abc")),
+            ("UUID", text("01234567-89ab-cdef-0123-456789abcdef")),
+            ("Date", Param::Date("2149-06-06".into())),
+            ("Date32", Param::Date("1900-01-01".into())),
+            ("Date32", Param::Date("2299-12-31".into())),
+            ("DateTime", moment("2106-02-06 23:59:59")),
+            ("DateTime('UTC')", moment("1970-01-02 00:00:00")),
+            ("DateTime64(3, 'UTC')", moment("1900-01-02 00:00:00.125")),
+            ("DateTime64(6)", moment("2299-12-30 23:59:59.123456")),
+            ("DateTime64(9)", moment("2262-04-10 23:59:59")),
+        ] {
+            let sql = format!("SELECT {{p1:{type_name}}} AS sent, 1 IN ({{p2:UInt8}})");
+            let checked =
+                crate::agent::clickhouse::check(&sql, &[param.clone(), Param::Int(1)]).unwrap();
+            let values: Vec<String> = checked.values.into_iter().map(Option::unwrap).collect();
+            let page = session
+                .run(|_| checked.statement.sql, &values, 2, ROWS)
+                .await
+                .unwrap_or_else(|error| panic!("{type_name}: {error}"));
+            let read = match &page.rows[0][0] {
+                Value::Text(text) => text.to_string(),
+                Value::Int(number) => number.to_string(),
+                Value::Float(number) => number.to_string(),
+                Value::Bool(value) => value.to_string(),
+                other => panic!("{type_name}: {other:?}"),
+            };
+            // A moment is written with each digit its type has.
+            let sent = match &param {
+                Param::Timestamp(_) if type_name == "DateTime64(9)" => {
+                    format!("{}.000000000", values[0])
+                }
+                _ => values[0].clone(),
+            };
+            assert_eq!(read, sent, "{type_name}");
+        }
+    }
+
+    /// The server reads the largest double as infinity. Its bits say so
+    /// before a statement is sent with it.
+    #[tokio::test]
+    async fn a_float_the_server_reads_as_another_is_told_by_its_bits() {
+        use crate::agent::{Param, clickhouse::Bits};
+        let Some(session) = live().await else { return };
+        for (number, same) in [(0.1, true), (-2.5, true), (f64::MAX, false)] {
+            let checked = crate::agent::clickhouse::check(
+                "SELECT reinterpretAsString({p1:Float64})",
+                &[Param::Float(number)],
+            )
+            .unwrap();
+            let [float] = checked.floats[..] else {
+                panic!("{:?}", checked.floats)
+            };
+            let Bits::Double(bits) = float.bits else {
+                panic!("{float:?}")
+            };
+            let values: Vec<String> = checked.values.into_iter().flatten().collect();
+            let sql = format!("SELECT toUInt8(reinterpretAsUInt64({{p1:Float64}}) = {bits})");
+            let page = session.run(|_| sql, &values, 2, ROWS).await.unwrap();
+            assert_eq!(page.rows[0][0], Value::Int(i64::from(same)), "{number}");
+        }
     }
 
     /// The compose SSH server and its password, from
@@ -1269,6 +1403,7 @@ mod tests {
         };
         let session = Session::connect(endpoint, login.clone()).await.unwrap();
         assert!(!session.server_version().await.unwrap().is_empty());
+        runs_a_programs_read(&session).await;
 
         // The certificate names `clickhouse`, not 127.0.0.1 where the
         // tunnel listens: verify-full passes only by the real host's name.
@@ -1285,5 +1420,51 @@ mod tests {
         let session = Session::connect(endpoint, login).await.unwrap();
         assert!(session.is_encrypted());
         assert!(!session.server_version().await.unwrap().is_empty());
+        runs_a_programs_read(&session).await;
+    }
+
+    /// One with a value, cut, by each way to the server.
+    async fn runs_a_programs_read(session: &Session) {
+        use crate::agent::{Limits, Param, clickhouse::check};
+        session.check().await.unwrap();
+        let sql = "SELECT number + {p1:UInt8} FROM numbers(100)";
+        let checked = check(sql, &[Param::Int(7)]).unwrap();
+        let limits = Limits {
+            rows: 2,
+            timeout: Duration::from_secs(20),
+        };
+        let stop = crate::StopFlag::new();
+        let outcome = program::run(session, &checked, limits, &stop)
+            .await
+            .unwrap();
+        let answer = crate::agent::answer(outcome, &stop).unwrap();
+        assert_eq!(answer.rows, [[Value::Int(7)], [Value::Int(8)]]);
+        assert!(answer.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_programs_read_runs_over_https() {
+        let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_HTTPS_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_HTTPS_URL is not set");
+            return;
+        };
+        let url = url::Url::parse(&url).unwrap();
+        let ca_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../compose/clickhouse/ca.pem");
+        let endpoint = Endpoint {
+            host: url.host_str().unwrap().to_owned(),
+            port: url.port().unwrap(),
+            via: None,
+            tls: TlsMode::VerifyFull,
+            ca_file: Some(ca_file),
+        };
+        let login = Login {
+            user: url.username().to_owned(),
+            password: url.password().unwrap_or_default().to_owned(),
+            database: url.path().trim_start_matches('/').to_owned(),
+        };
+        let session = Session::connect(endpoint, login).await.unwrap();
+        assert!(session.is_encrypted());
+        runs_a_programs_read(&session).await;
     }
 }
