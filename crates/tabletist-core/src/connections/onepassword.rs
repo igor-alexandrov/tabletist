@@ -8,6 +8,15 @@ use serde::{Deserialize, Serialize};
 /// The length of the ids 1Password gives accounts.
 const ACCOUNT_LENGTH: usize = 26;
 
+/// Drivers that accept a database password from the desktop picker.
+pub fn supported(driver: tabletist_db::Driver) -> bool {
+    use tabletist_db::Driver;
+    match driver {
+        Driver::Postgres | Driver::MySql | Driver::Redis | Driver::ClickHouse => true,
+        Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+    }
+}
+
 const SCHEME: &str = "op://";
 
 /// The longest reference taken, in bytes: far over what four names or ids

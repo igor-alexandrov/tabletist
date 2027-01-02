@@ -70,7 +70,7 @@ Files connection has one. A file that holds a Files connection says
 | `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
 | `password` | `none`, `keyring`, `ask`, `command`, `1password` | `none` |
 | `password_command` | With `password = "command"`, and only then: the program that prints the password and its arguments, a list of strings. A file that holds one says `version = 11` | None |
-| `password_account`, `password_reference` | With `password = "1password"`, and only then, both: the 1Password account's UUID and the password's secret reference (`op://vault/item/field`). PostgreSQL and MySQL only. A file that holds them says `version = 18` | None |
+| `password_account`, `password_reference` | With `password = "1password"`, and only then, both: the 1Password account's UUID and the password's secret reference (`op://vault/item/field`). PostgreSQL, MySQL, Redis and ClickHouse only. A file that holds them says `version = 18` | None |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
 | `driver` | `postgres`, `mysql`, `sqlite`, `bigquery`, `files`, `redis`, `clickhouse` | Required |
 | `host`, `user`, `database` | Text | Empty |
@@ -162,7 +162,7 @@ For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
 "--query", "accessToken", "-o", "tsv"]`. The SSH secret is never a
 command's.
 
-A PostgreSQL or MySQL connection can name where in 1Password its password
+A PostgreSQL, MySQL, Redis or ClickHouse connection can name where in 1Password its password
 is (see [A password from 1Password](/connections/#a-password-from-1password)).
 The file then has the place and never the password:
 
@@ -194,7 +194,9 @@ its host and port, and the rest in tables of its own: no `tls`,
 what programs may read of its keys is
 [a table of its own](#keys-for-programs). It is saved read-only. A file
 that holds one says `version = 12`, or a later version where something
-else in it asks for one, as that table does (`version = 15`).
+else in it asks for one, as that table does (`version = 15`). A Redis
+connection with `password = "1password"` uses `version = 18` and gives
+programs no access to its keys.
 
 ```toml
 [[connections]]

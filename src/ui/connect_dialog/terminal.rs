@@ -601,6 +601,17 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
         ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             .labelled_by(label);
     });
+    server_password(ui, form, skin, actions);
+}
+
+pub(super) fn server_password(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let role = TextRole::OBody;
+    let height = skin.field_height();
     let heading = skin.say(super::SOURCE_HEADING);
     terminal_row_of(ui, &heading, Group::Words.height(), skin, |ui, _| {
         super::source_choice(ui, form, &heading, Group::Words, skin, actions);

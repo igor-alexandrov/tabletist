@@ -1087,19 +1087,25 @@ fn forget_saved_password(
     }
 }
 
-/// The heading of the four places a PostgreSQL or MySQL connection's
-/// password comes from.
+/// The password source selector shared by server connections.
 const SOURCE_HEADING: Msgid = msgid("Password from");
 
 /// Those places in their order, as the look says them.
-fn sources(skin: &Skin) -> [(PasswordMode, String); 4] {
+fn sources(driver: Driver, skin: &Skin) -> Vec<(PasswordMode, String)> {
+    let commands = match driver {
+        Driver::Postgres | Driver::MySql | Driver::ClickHouse => true,
+        Driver::Redis | Driver::Files | Driver::Sqlite | Driver::BigQuery => false,
+    };
     [
         (PasswordMode::Keyring, skin.keyring()),
         (PasswordMode::Ask, msgid("Ask each time")),
         (PasswordMode::Command, msgid("Command")),
         (PasswordMode::OnePassword, Msgid::as_is("1Password")),
     ]
+    .into_iter()
+    .filter(|(source, _)| commands || *source != PasswordMode::Command)
     .map(|(source, label)| (source, skin.say(label)))
+    .collect()
 }
 
 /// Those places, one of which is chosen. The fields under them are its
@@ -1112,22 +1118,17 @@ fn source_choice(
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let sources = sources(skin);
-    let options = sources
-        .each_ref()
-        .map(|(source, label)| (*source, choice::Choice::plain(label)));
-    let options = match form.driver {
-        Driver::Postgres | Driver::MySql => &options[..],
-        Driver::ClickHouse | Driver::Redis | Driver::Files | Driver::Sqlite | Driver::BigQuery => {
-            &options[..3]
-        }
-    };
+    let sources = sources(form.driver, skin);
+    let options: Vec<_> = sources
+        .iter()
+        .map(|(source, label)| (*source, choice::Choice::plain(label)))
+        .collect();
     let chosen = form.password_source();
     let clicked = choice::choose(
         ui,
         "password-source",
         Some(heading),
-        options,
+        &options,
         chosen,
         group,
         skin,

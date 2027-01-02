@@ -64,13 +64,21 @@ fn a_clickhouse_catalog_is_listed_after_it_connects() {
 /// read from the keyring, or asked for, before anything is sent.
 #[test]
 fn connecting_to_clickhouse_gets_its_password_first() {
-    for password in [PasswordMode::Keyring, PasswordMode::Ask, PasswordMode::None] {
+    for password in [
+        PasswordMode::Keyring,
+        PasswordMode::Ask,
+        PasswordMode::None,
+        PasswordMode::OnePassword,
+    ] {
         let mut harness = Harness::new();
         let (spec, _) =
             tabletist_db::ConnectSpec::from_url("clickhouse://reader@ch.example.com").unwrap();
         let mut saved = crate::fixtures::fixture_connection();
         saved.spec = spec;
         saved.password = password;
+        if password == PasswordMode::OnePassword {
+            saved.onepassword = Some(crate::connections::onepassword::fixture());
+        }
         let conn = saved.id.clone();
         harness.app.connections.upsert(saved);
         let tab = harness.app.active_tab_id();
@@ -79,7 +87,10 @@ fn connecting_to_clickhouse_gets_its_password_first() {
         let sent = harness.app.backend.sent[before..].last();
         let asked = harness.app.dialog.is_some();
         match password {
-            PasswordMode::OnePassword => unreachable!("ClickHouse has no 1Password source"),
+            PasswordMode::OnePassword => assert!(
+                matches!(sent,Some(Command::Connect {password_from: crate::password_from::PasswordFrom::OnePassword(place), access: tabletist_db::Access::ReadOnly,..}) if place == &crate::connections::onepassword::fixture())
+                    && !asked
+            ),
             PasswordMode::Keyring => {
                 assert!(matches!(sent, Some(Command::LoadSecret { .. })) && !asked);
             }

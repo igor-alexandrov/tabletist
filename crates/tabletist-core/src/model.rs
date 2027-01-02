@@ -2061,6 +2061,7 @@ struct TestedLogin {
     database: String,
     tls: TlsMode,
     ca_file: String,
+    redis: Option<tabletist_db::RedisSpec>,
     password: TestedPassword,
 }
 
@@ -2711,6 +2712,8 @@ pub struct ConnectionForm {
     /// one: the saved server's, until it is given again (see
     /// `drop_stale_command`).
     pub saved_command: Vec<String>,
+    /// A saved link must be confirmed again after a change of server.
+    pub saved_onepassword: Option<crate::connections::onepassword::OnePassword>,
     /// Where in 1Password the password is, as typed, for
     /// `PasswordMode::OnePassword`: the account's UUID and the secret
     /// reference ([`Self::typed_onepassword`] checks them).
@@ -3083,6 +3086,7 @@ impl Default for ConnectionForm {
             password_mode: PasswordMode::None,
             password_command: String::new(),
             saved_command: Vec::new(),
+            saved_onepassword: None,
             onepassword_account: String::new(),
             onepassword_reference: String::new(),
             onepassword_manual: false,
@@ -3428,9 +3432,23 @@ impl ConnectionForm {
         if password_is_of_its_way(self.driver) != password_is_of_its_way(driver) {
             self.drop_password();
         }
+        let redis = |driver| match driver {
+            Driver::Redis => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::ClickHouse
+            | Driver::Files => false,
+        };
+        if redis(self.driver) != redis(driver) {
+            self.clear_onepassword();
+            if self.password_mode == PasswordMode::OnePassword {
+                self.password_mode = PasswordMode::Keyring;
+            }
+        }
         match driver {
-            // Neither source is Redis's, and its form shows neither.
-            Driver::Redis if self.password_mode.is_fetched() => {
+            Driver::Redis if self.password_mode == PasswordMode::Command => {
                 self.password_mode = PasswordMode::Keyring;
             }
             Driver::Redis
@@ -3446,7 +3464,15 @@ impl ConnectionForm {
 
     /// Drops the password typed and the command that prints one: they were
     /// given for another server.
+    fn clear_onepassword(&mut self) {
+        self.onepassword_account.clear();
+        self.onepassword_reference.clear();
+        self.onepassword_selection = None;
+        self.onepassword_manual = false;
+    }
+
     fn drop_password(&mut self) {
+        self.clear_onepassword();
         self.password.clear();
         self.password_command.clear();
         if self.password_mode.is_fetched() {
@@ -3659,6 +3685,7 @@ impl ConnectionForm {
             },
             password_command: crate::password_command::join(&saved.password_command),
             saved_command: saved.password_command.clone(),
+            saved_onepassword: saved.onepassword.clone(),
             onepassword_account: saved
                 .onepassword
                 .as_ref()
@@ -4102,18 +4129,13 @@ impl ConnectionForm {
             .is_some_and(|saved| self.same_login(saved))
     }
 
-    /// What a Test started now would be started with; `None` where the
-    /// connection is not a PostgreSQL or MySQL one, whose own rules say
-    /// when a Test is of something else.
+    /// Inputs that can invalidate a pending password or database test.
     fn tested_now(&self) -> Option<TestedWith> {
-        match self.driver {
-            Driver::Postgres | Driver::MySql => {}
-            Driver::ClickHouse
-            | Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Files
-            | Driver::Redis => return None,
-        }
+        let redis = match self.driver {
+            Driver::Redis => Some(self.redis_spec().ok()?),
+            Driver::Postgres | Driver::MySql | Driver::ClickHouse => None,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => return None,
+        };
         let typed = |text: &String| text.trim().to_owned();
         let password = if self.runs_command() {
             TestedPassword::Command(typed(&self.password_command))
@@ -4134,6 +4156,7 @@ impl ConnectionForm {
                 database: typed(&self.database),
                 tls: self.tls,
                 ca_file: typed(&self.ca_file),
+                redis,
                 password,
             },
             ssh: self.ssh.then(|| {
@@ -4258,11 +4281,8 @@ impl ConnectionForm {
     /// Whether the password is in 1Password, as the form stands, on a
     /// connection that takes one.
     pub fn uses_onepassword(&self) -> bool {
-        let server = match self.driver {
-            Driver::Postgres | Driver::MySql | Driver::Redis => true,
-            Driver::ClickHouse | Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
-        };
-        server && self.password_mode == PasswordMode::OnePassword
+        crate::connections::onepassword::supported(self.driver)
+            && self.password_mode == PasswordMode::OnePassword
     }
 
     /// Whether the password is fetched for each session, as the form
@@ -4272,7 +4292,7 @@ impl ConnectionForm {
     }
 
     /// The source of the password the dialog shows as chosen, of the four
-    /// it offers a PostgreSQL or MySQL connection.
+    /// it offers a server connection.
     pub fn password_source(&self) -> PasswordMode {
         match self.password_mode {
             // Saved without one: a password typed is kept.
@@ -4336,6 +4356,7 @@ impl ConnectionForm {
         self.onepassword_account = place.account.as_str().into();
         self.onepassword_reference = place.reference.as_str().into();
         self.onepassword_manual = false;
+        self.saved_onepassword = None;
         self.onepassword_selection = self.picker.as_ref().and_then(|picker| {
             picker
                 .field_label(&place.reference)
@@ -4372,6 +4393,20 @@ impl ConnectionForm {
             password_mode: PasswordMode::Keyring,
             ..Self::default()
         };
+        match form.driver {
+            Driver::Redis => {
+                form.redis_database = draft.redis_database.unwrap_or_default();
+                form.database.clear();
+            }
+            Driver::ClickHouse => {
+                form.tls = ConnectSpec::clickhouse_tls_and_port(None, draft.port).0;
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {}
+        }
         form.follow_agents_default();
         if let Some(reference) = draft.password {
             form.password_mode = PasswordMode::OnePassword;
@@ -4554,10 +4589,13 @@ impl ConnectionForm {
             // the day programs get them.
             Driver::ClickHouse => crate::connections::Agents::default(),
             Driver::Redis => crate::connections::Agents {
-                keys: self
-                    .programs_keys
-                    .to_saved()
-                    .map_err(|why| why.english().to_owned())?,
+                keys: if self.uses_onepassword() {
+                    self.programs_keys.opened.clone()
+                } else {
+                    self.programs_keys
+                        .to_saved()
+                        .map_err(|why| why.english().to_owned())?
+                },
                 ..Default::default()
             },
             Driver::Postgres
@@ -4589,22 +4627,19 @@ impl ConnectionForm {
         driver: Driver,
     ) -> Result<crate::connections::onepassword::OnePassword, crate::i18n::Msgid> {
         use crate::i18n::msgid;
-        match driver {
-            Driver::Postgres | Driver::MySql => {}
-            Driver::ClickHouse
-            | Driver::Sqlite
-            | Driver::BigQuery
-            | Driver::Files
-            | Driver::Redis => {
-                return Err(msgid(
-                    "Only a PostgreSQL or MySQL connection gets its password from 1Password.",
-                ));
-            }
+        if !crate::connections::onepassword::supported(driver) {
+            return Err(msgid("This connection does not use a database password."));
         }
         if !self.password.is_empty() {
             return Err(PASSWORD_BESIDE_ONEPASSWORD);
         }
-        self.typed_onepassword()
+        let place = self.typed_onepassword()?;
+        if self.saved_onepassword.as_ref() == Some(&place) && !self.same_server() {
+            return Err(msgid(
+                "The server or login changed. Choose the password in 1Password again.",
+            ));
+        }
+        Ok(place)
     }
 
     /// The group to save: the one typed after New group…, while its field
@@ -12917,7 +12952,7 @@ mod tests {
         }
     }
 
-    /// Neither a command nor 1Password is another type's: Redis gets the
+    /// A fetched password never follows a switch to Redis from SQL. Redis gets the
     /// keyring back, and the rest save none.
     #[test]
     fn a_fetched_password_does_not_follow_to_another_type() {
@@ -12937,6 +12972,35 @@ mod tests {
                     Ok(PasswordFrom::Given)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_saved_1password_link_needs_a_new_choice_for_another_server() {
+        let place = crate::connections::onepassword::fixture();
+        for driver in [Driver::Redis, Driver::ClickHouse] {
+            let mut form = ConnectionForm::default();
+            form.retype(driver);
+            form.name = "Bookshop".into();
+            form.port = driver.default_port().to_string();
+            form.set_password_source(PasswordMode::OnePassword);
+            form.take_place(&place);
+            let saved = form.to_saved().unwrap();
+            let mut form = ConnectionForm::from_saved(&saved);
+            let english = crate::i18n::Locale::English;
+            assert_eq!(
+                form.password_from(english),
+                Ok(PasswordFrom::OnePassword(place.clone()))
+            );
+            assert_eq!(form.to_saved().unwrap().onepassword, Some(place.clone()));
+            form.host = "other.example.com".into();
+            assert!(form.password_from(english).is_err());
+            assert!(form.to_saved().is_err());
+            form.take_place(&place);
+            assert!(form.to_saved().is_ok());
+            form.retype(Driver::Postgres);
+            assert!(!form.uses_onepassword());
+            assert!(form.onepassword_reference.is_empty());
         }
     }
 

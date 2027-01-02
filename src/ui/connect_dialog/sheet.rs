@@ -459,18 +459,39 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
     });
     ui.add_space(10.0);
+    server_login(
+        ui,
+        form,
+        skin,
+        actions,
+        msgid("User"),
+        super::user_hint(form.driver),
+    );
+}
+
+pub(super) fn server_login(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+    username: Msgid,
+    placeholder: Msgid,
+) {
+    let role = skin.value_role();
+    let small = TextRole::Secondary;
+    let height = skin.field_height();
     // Where the password comes from stands beside the user, on a line the
     // form has anyway: a line of its own would push what is under it (the
     // warning of an unprotected password) out of a window that held it.
     let heading = skin.say(super::SOURCE_HEADING);
-    let sources = super::sources(skin);
+    let sources = super::sources(form.driver, skin);
     let labels = sources.iter().map(|(_, label)| label.as_str());
     let source = super::choice::track_width(ui, labels, skin);
     let user_columns = [Column::Fr(1.0), Column::Px(source)];
     row(ui, 12.0, &user_columns, |ui, column| {
         if column == 0 {
-            let nobody = skin.say(super::user_hint(form.driver));
-            labelled(ui, &skin.say(msgid("User")), small, skin, |ui| {
+            let nobody = skin.say(placeholder);
+            labelled(ui, &skin.say(username), small, skin, |ui| {
                 let hint = hint(ui, &nobody, role, skin);
                 ui.add(input(ui, &mut form.user, role, height, skin).hint_text(hint))
             });
@@ -488,7 +509,13 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
     } else if form.uses_onepassword() {
         onepassword_fields(ui, form, skin, actions);
     } else {
-        password_row(ui, form, &columns, skin, actions);
+        password_row(
+            ui,
+            form,
+            &[Column::Fr(1.0), Column::Px(96.0)],
+            skin,
+            actions,
+        );
     }
 }
 

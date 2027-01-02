@@ -309,6 +309,24 @@ fn a_wider_grant_asks_first_and_cancel_changes_nothing() {
 }
 
 #[test]
+fn a_redis_password_in_1password_ends_program_access() {
+    for look in Look::ALL {
+        let (mut harness, id) = confirmed(look, asks("values", json!(["session:"])));
+        assert!(served_keys(&harness).is_some());
+        edit(&mut harness, &id);
+        let form = form(&mut harness);
+        form.set_password_source(crate::connections::PasswordMode::OnePassword);
+        form.take_place(&crate::connections::onepassword::fixture());
+        save(&mut harness);
+        assert!(harness.app.dialog.is_none());
+        assert!(served_keys(&harness).is_none());
+        assert!(harness.app.keys_held().is_empty());
+        harness.app.apply(Action::ConfirmKeys(id));
+        assert!(harness.app.dialog.is_none());
+    }
+}
+
+#[test]
 fn off_is_in_force_before_the_file_is_written() {
     for look in Look::ALL {
         let name = look.name;

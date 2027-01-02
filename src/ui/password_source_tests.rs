@@ -139,8 +139,19 @@ fn answer(harness: &mut Harness, request: RequestId, gave: bool) {
         }));
 }
 
-/// The four sources are one group of radio buttons, each with its own
-/// fields, for PostgreSQL and MySQL alone.
+fn matches_redis(driver: Driver) -> bool {
+    match driver {
+        Driver::Redis => true,
+        Driver::Postgres
+        | Driver::MySql
+        | Driver::ClickHouse
+        | Driver::Files
+        | Driver::BigQuery
+        | Driver::Sqlite => false,
+    }
+}
+
+/// Every server offers 1Password. Redis has no command source.
 #[test]
 fn the_pointer_chooses_each_source_in_every_look() {
     for look in LOOKS {
@@ -154,12 +165,21 @@ fn the_pointer_chooses_each_source_in_every_look() {
             ("Ask each time", PasswordMode::Ask, "Password"),
             (keyring, PasswordMode::Keyring, "Password"),
         ];
-        for driver in [Driver::Postgres, Driver::MySql] {
+        for driver in [
+            Driver::Postgres,
+            Driver::MySql,
+            Driver::ClickHouse,
+            Driver::Redis,
+        ] {
             let mut harness = opened(look, driver);
             let tree = harness.settle();
             assert!(node(&tree, &look.label("Password from"), Role::RadioGroup).is_some());
             for (name, source, field) in sources {
                 let name = look.label(name);
+                if source == PasswordMode::Command && matches_redis(driver) {
+                    assert!(node(&harness.settle(), &name, Role::RadioButton).is_none());
+                    continue;
+                }
                 click_at(&mut harness, &name, Role::RadioButton);
                 assert_eq!(form(&mut harness).password_source(), source);
                 if source == PasswordMode::OnePassword {
@@ -184,13 +204,7 @@ fn the_pointer_chooses_each_source_in_every_look() {
                 }
             }
         }
-        for driver in [
-            Driver::Sqlite,
-            Driver::BigQuery,
-            Driver::Files,
-            Driver::Redis,
-            Driver::ClickHouse,
-        ] {
+        for driver in [Driver::Sqlite, Driver::BigQuery, Driver::Files] {
             let mut harness = opened(look, driver);
             let tree = harness.settle();
             assert!(node(&tree, &look.label("1Password"), Role::RadioButton).is_none());

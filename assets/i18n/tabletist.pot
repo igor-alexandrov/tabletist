@@ -2907,8 +2907,8 @@ msgstr ""
 msgid "Files"
 msgstr ""
 
-#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr ""
 
@@ -2949,7 +2949,11 @@ msgid "Give the command that prints the password."
 msgstr ""
 
 #: crates/tabletist-core/src/model.rs
-msgid "Only a PostgreSQL or MySQL connection gets its password from 1Password."
+msgid "This connection does not use a database password."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "The server or login changed. Choose the password in 1Password again."
 msgstr ""
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/agents.rs
@@ -3121,9 +3125,11 @@ msgid "Timeout is a number of seconds from 1 to 60."
 msgstr ""
 
 #: crates/tabletist-core/src/onepassword_picker/item.rs
-msgid ""
-"This item's type is not PostgreSQL, MySQL or MariaDB. Only those can be "
-"started from 1Password."
+msgid "Choose a PostgreSQL, MySQL, MariaDB, Redis or ClickHouse item."
+msgstr ""
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "A Redis database must be a non-negative whole number."
 msgstr ""
 
 #: crates/tabletist-core/src/onepassword_picker/item.rs
@@ -7281,6 +7287,10 @@ msgstr ""
 
 #: src/ui/connect_dialog/redis_programs.rs
 msgid "Programs"
+msgstr ""
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Programs cannot read keys from a connection that uses 1Password."
 msgstr ""
 
 #: src/ui/connect_dialog/redis_programs.rs

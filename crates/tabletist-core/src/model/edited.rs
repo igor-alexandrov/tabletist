@@ -45,6 +45,7 @@ impl ConnectionForm {
             tls,
             ca_file,
             saved_command: _,
+            saved_onepassword: _,
             password_command,
             onepassword_account,
             onepassword_reference,

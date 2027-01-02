@@ -151,6 +151,7 @@ pub enum Refusal {
     /// several hosts.
     Host,
     Port,
+    RedisDatabase,
     /// Its database or user is a connection string, or has characters that
     /// do not show.
     Text,
@@ -161,10 +162,8 @@ impl Refusal {
     /// server written as a URL can hold a password.
     pub fn words(self) -> Msgid {
         match self {
-            Self::Engine => msgid(
-                "This item's type is not PostgreSQL, MySQL or MariaDB. Only those can be \
-                 started from 1Password.",
-            ),
+            Self::Engine => msgid("Choose a PostgreSQL, MySQL, MariaDB, Redis or ClickHouse item."),
+            Self::RedisDatabase => msgid("A Redis database must be a non-negative whole number."),
             Self::Ambiguous => msgid(
                 "This item has more than one field for the same setting, so it is not clear \
                  which one is meant.",
@@ -193,6 +192,7 @@ pub struct Draft {
     pub port: Option<u16>,
     pub user: String,
     pub database: String,
+    pub redis_database: Option<u32>,
     pub account: Account,
     /// Where its password is, where it has one.
     pub password: Option<Reference>,
@@ -227,7 +227,15 @@ impl Draft {
 
     /// Whether the item leaves out what a connection needs.
     pub fn is_partial(&self) -> bool {
-        self.host.is_empty() || self.user.is_empty()
+        self.host.is_empty()
+            || match self.driver {
+                Driver::Postgres | Driver::MySql => self.user.is_empty(),
+                Driver::Redis
+                | Driver::ClickHouse
+                | Driver::Sqlite
+                | Driver::Files
+                | Driver::BigQuery => false,
+            }
     }
 }
 
@@ -275,13 +283,30 @@ fn checked(
             .trim())
     };
     let driver = driver(value("database_type")?).ok_or(Refusal::Engine)?;
+    let database = value("database")?;
+    let redis_database = match driver {
+        Driver::Redis if !database.is_empty() => {
+            if !database.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(Refusal::RedisDatabase);
+            }
+            Some(database.parse().map_err(|_| Refusal::RedisDatabase)?)
+        }
+        Driver::Redis
+        | Driver::Postgres
+        | Driver::MySql
+        | Driver::ClickHouse
+        | Driver::Sqlite
+        | Driver::Files
+        | Driver::BigQuery => None,
+    };
     let draft = Draft {
         driver,
         name: crate::format::one_line(read.title.trim()).into_owned(),
         host: host(value("hostname")?)?,
         port: port(value("port")?)?,
         user: plain(value("username")?)?,
-        database: match value("database")? {
+        redis_database,
+        database: match database {
             text if text.contains("://") || text.contains('=') => return Err(Refusal::Text),
             text => plain(text)?,
         },
@@ -308,6 +333,8 @@ fn driver(kind: &str) -> Option<Driver> {
     match kind.to_ascii_lowercase().as_str() {
         "postgresql" | "postgres" => Some(Driver::Postgres),
         "mysql" | "mariadb" => Some(Driver::MySql),
+        "redis" => Some(Driver::Redis),
+        "clickhouse" => Some(Driver::ClickHouse),
         _ => None,
     }
 }
@@ -406,6 +433,7 @@ mod tests {
             ("PostgreSQL", Ok(Driver::Postgres)),
             ("mysql", Ok(Driver::MySql)),
             ("mariadb", Ok(Driver::MySql)),
+            ("ClickHouse", Ok(Driver::ClickHouse)),
             ("oracle", Err(Refusal::Engine)),
             ("mssql", Err(Refusal::Engine)),
             ("sqlite", Err(Refusal::Engine)),
@@ -420,6 +448,28 @@ mod tests {
         assert_eq!(drafted("").unwrap_err(), Refusal::Engine);
         let typed = r#"{"id":"database_type","type":"STRING","value":"mysql"}"#;
         assert_eq!(drafted(typed).unwrap_err(), Refusal::Engine);
+    }
+
+    #[test]
+    fn redis_database_and_clickhouse_tls_reach_the_draft_form() {
+        let fields = with("postgresql", "Redis");
+        for value in ["invalid", "-1", "+3", "4294967296"] {
+            assert_eq!(
+                drafted(&fields.replace("bookshop", value)).unwrap_err(),
+                Refusal::RedisDatabase
+            );
+        }
+        for (value, number) in [("", 0), ("3", 3)] {
+            let (draft, _) = drafted(&fields.replace("bookshop", value)).unwrap();
+            assert_eq!(draft.driver, Driver::Redis);
+            let form = crate::model::ConnectionForm::from_draft(draft);
+            assert_eq!(form.redis_database, number);
+            assert_eq!(form.to_spec().unwrap().redis_spec().database, number);
+        }
+        let (draft, _) =
+            drafted(&with("postgresql", "ClickHouse").replace("5433", "8443")).unwrap();
+        let form = crate::model::ConnectionForm::from_draft(draft);
+        assert_eq!(form.tls, tabletist_db::TlsMode::VerifyFull);
     }
 
     #[test]

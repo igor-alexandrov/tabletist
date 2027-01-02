@@ -867,7 +867,7 @@ impl Entry {
     /// `password_command` say together. Its words are not repeated in a
     /// problem, as no value in this file is.
     fn password_command(&self, connection: &str) -> Result<Vec<String>, String> {
-        // Redis's password stays in the keyring or is asked for.
+        // Redis supports 1Password but not password commands.
         let server = match self.driver {
             Driver::Postgres | Driver::MySql | Driver::ClickHouse => true,
             Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
@@ -936,7 +936,7 @@ impl Entry {
                 };
             }
         }
-        if !takes_onepassword(self.driver) {
+        if !super::onepassword::supported(self.driver) {
             return Err(only_a_server(connection));
         }
         let (Some(account), Some(reference)) = (&self.password_account, &self.password_reference)
@@ -954,19 +954,9 @@ impl Entry {
     }
 }
 
-/// Whether a connection of `driver` may have its password in 1Password.
-fn takes_onepassword(driver: Driver) -> bool {
-    match driver {
-        Driver::Postgres | Driver::MySql => true,
-        Driver::ClickHouse | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => {
-            false
-        }
-    }
-}
-
 fn only_a_server(connection: &str) -> String {
     format!(
-        "connection {connection:?}: only a PostgreSQL or MySQL connection gets its password \
+        "connection {connection:?}: only PostgreSQL, MySQL, Redis and ClickHouse connections get a password \
          from 1Password"
     )
 }
@@ -983,7 +973,9 @@ fn written_onepassword(connection: &SavedConnection) -> std::io::Result<Option<&
         ));
     }
     match (connection.password, &connection.onepassword) {
-        (PasswordMode::OnePassword, _) if !takes_onepassword(connection.spec.driver) => {
+        (PasswordMode::OnePassword, _)
+            if !super::onepassword::supported(connection.spec.driver) =>
+        {
             refused(only_a_server(name))
         }
         (PasswordMode::OnePassword, None) => refused(format!(
@@ -3362,9 +3354,12 @@ as         = "development"
             assert!(said.contains(says), "{lines}: {said}");
         }
         let whole = format!("{mode}{account}{reference}");
-        for driver in ["sqlite", "bigquery", "files", "redis"] {
+        for driver in ["sqlite", "bigquery", "files"] {
             let said = problem(driver, &whole);
-            assert!(said.contains("only a PostgreSQL or MySQL"), "{said}");
+            assert!(
+                said.contains("only PostgreSQL, MySQL, Redis and ClickHouse"),
+                "{said}"
+            );
         }
         let mysql = format!(
             "version = 18\n[[connections]]\nid = \"a\"\nname = \"Prod\"\ndriver = \"mysql\"\n{whole}"
@@ -3373,6 +3368,27 @@ as         = "development"
             read_ok(&mysql)[0].onepassword,
             Some(crate::connections::onepassword::fixture())
         );
+    }
+
+    #[test]
+    fn redis_and_clickhouse_keep_their_1password_reference() {
+        for spec in [
+            ConnectSpec::redis("cache.example.com", 6379),
+            ConnectSpec {
+                driver: Driver::ClickHouse,
+                host: "ch.example.com".into(),
+                port: 8443,
+                tls: TlsMode::VerifyFull,
+                ..ConnectSpec::default()
+            },
+        ] {
+            let mut entry = saved("test", "Test", spec);
+            entry.password = PasswordMode::OnePassword;
+            entry.onepassword = Some(crate::connections::onepassword::fixture());
+            let text = write(std::slice::from_ref(&entry)).unwrap();
+            assert!(text.contains("version = 18"));
+            assert_eq!(read_ok(&text), vec![entry]);
+        }
     }
 
     /// The writer refuses what the reader would: a file it could not read

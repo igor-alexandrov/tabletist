@@ -449,9 +449,12 @@ impl<'a> Inputs<'a> {
 
     /// How what `saved`'s file asks of its keys stands now: what is
     /// served, what the review lists and what the editor says are this one
-    /// answer. `None` where it is no Redis connection.
+    /// answer. `None` for non-Redis connections and links to 1Password.
     pub fn keys_asked(&self, saved: &SavedConnection) -> Option<KeysAsked> {
         let Files { managed, home, .. } = self.files;
+        if uses_onepassword(saved, self.files.connections) {
+            return None;
+        }
         let target = keys_target(saved).ok()?;
         let asked = saved
             .agents
@@ -477,9 +480,6 @@ impl<'a> Inputs<'a> {
         let all = self.files.connections;
         let mut served = Vec::new();
         for (saved, name) in all.iter().zip(crate::backend::agent_names(all)) {
-            if uses_onepassword(saved, all) {
-                continue;
-            }
             let Some(KeysAsked { target, now, .. }) = self.keys_asked(saved) else {
                 continue;
             };

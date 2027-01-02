@@ -4270,6 +4270,14 @@ impl App {
                         | Driver::ClickHouse => false,
                     });
                     if let Some(parsed) = redis {
+                        if form.uses_onepassword() && parsed.secrets.password.is_some() {
+                            form.message = Some(
+                                crate::model::PASSWORD_BESIDE_ONEPASSWORD
+                                    .say(self.locale)
+                                    .into_owned(),
+                            );
+                            return;
+                        }
                         form.take_redis(&parsed.spec);
                         if let Some(password) = parsed
                             .secrets
@@ -4376,6 +4384,7 @@ impl App {
                     Ok(from) => from,
                     Err(why) => {
                         form.drop_stale_command();
+                        form.note_tested();
                         form.test = TestState::Failed(why);
                         return;
                     }
@@ -7898,6 +7907,7 @@ impl App {
         // A prefix typed for programs and not yet added, on a Redis
         // connection, likewise.
         match form.driver {
+            Driver::Redis if form.uses_onepassword() => {}
             Driver::Redis => {
                 // Turned off, its field does not show, and holds up nothing.
                 let typed = match form.programs_keys.access {
@@ -11665,13 +11675,10 @@ fn apply_url(form: &mut ConnectionForm, locale: Locale) -> Result<(), String> {
     } = tabletist_db::ParsedUrl::import(&form.url).map_err(|error| error.to_string())?;
     // A password of the URL's own is not taken in place of 1Password's, nor
     // dropped unsaid: the person says which it is.
-    let server = match spec.driver {
-        Driver::Postgres | Driver::MySql => true,
-        Driver::ClickHouse | Driver::Sqlite | Driver::BigQuery | Driver::Redis | Driver::Files => {
-            false
-        }
-    };
-    if server && form.password_mode == PasswordMode::OnePassword && secrets.password.is_some() {
+    if crate::connections::onepassword::supported(spec.driver)
+        && form.password_mode == PasswordMode::OnePassword
+        && secrets.password.is_some()
+    {
         return Err(crate::model::PASSWORD_BESIDE_ONEPASSWORD
             .say(locale)
             .into_owned());
@@ -21300,49 +21307,67 @@ masked = ["orders.email"]
     /// another password, reads the keyring or sends the one a tab holds.
     #[test]
     fn a_password_in_1password_is_read_by_the_backend_on_every_connect() {
-        let (mut app, _dir) = app();
-        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
-        put_in_onepassword(&mut app, &conn);
-        let place = PasswordFrom::OnePassword(crate::connections::onepassword::fixture());
-        let tab = app.active_tab_id();
-        app.apply(Action::Connect { tab, conn });
-        let connect = |app: &App| match app.backend.sent.last() {
-            Some(Command::Connect {
-                session,
-                request,
-                secrets,
-                password_from,
-                ..
-            }) => {
-                assert_eq!(secrets.password, None);
-                assert_eq!(*password_from, place);
-                (*session, *request)
-            }
-            other => panic!("{other:?}"),
-        };
-        let (mut session, mut request) = connect(&app);
-        for error in [
-            Error::OnePassword(tabletist_db::OnePasswordFailure::Refused),
-            Error::Auth("password authentication failed".into()),
+        for spec in [
+            None,
+            Some(tabletist_db::ConnectSpec::redis("cache.example.com", 6379)),
+            Some(
+                tabletist_db::ConnectSpec::from_url("clickhouse://reader@ch.example.com")
+                    .unwrap()
+                    .0,
+            ),
         ] {
-            app.apply(Action::Backend(Event::ConnectFailed {
-                session,
-                request,
-                error,
-            }));
-            assert!(app.dialog.is_none(), "nobody is asked");
-            let workspace = app.workspace_mut(tab).unwrap();
-            assert_eq!(workspace.password_mode, PasswordMode::OnePassword);
-            assert!(workspace.needs_prompt.is_none());
-            assert!(!workspace.connects_unasked());
-            workspace.secrets.password = Some("stale".into());
-            let opener = app.export_opener(app.workspace(tab).unwrap());
-            assert_eq!(opener.password_from, place);
-            assert_eq!(opener.secrets.password, None);
-            app.apply(Action::Reconnect(tab));
-            (session, request) = connect(&app);
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+            if let Some(spec) = spec {
+                app.connections
+                    .connections
+                    .iter_mut()
+                    .find(|saved| saved.id == conn)
+                    .unwrap()
+                    .spec = spec;
+            }
+            put_in_onepassword(&mut app, &conn);
+            let place = PasswordFrom::OnePassword(crate::connections::onepassword::fixture());
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect { tab, conn });
+            let connect = |app: &App| match app.backend.sent.last() {
+                Some(Command::Connect {
+                    session,
+                    request,
+                    secrets,
+                    password_from,
+                    ..
+                }) => {
+                    assert_eq!(secrets.password, None);
+                    assert_eq!(*password_from, place);
+                    (*session, *request)
+                }
+                other => panic!("{other:?}"),
+            };
+            let (mut session, mut request) = connect(&app);
+            for error in [
+                Error::OnePassword(tabletist_db::OnePasswordFailure::Refused),
+                Error::Auth("password authentication failed".into()),
+            ] {
+                app.apply(Action::Backend(Event::ConnectFailed {
+                    session,
+                    request,
+                    error,
+                }));
+                assert!(app.dialog.is_none(), "nobody is asked");
+                let workspace = app.workspace_mut(tab).unwrap();
+                assert_eq!(workspace.password_mode, PasswordMode::OnePassword);
+                assert!(workspace.needs_prompt.is_none());
+                assert!(!workspace.connects_unasked());
+                workspace.secrets.password = Some("stale".into());
+                let opener = app.export_opener(app.workspace(tab).unwrap());
+                assert_eq!(opener.password_from, place);
+                assert_eq!(opener.secrets.password, None);
+                app.apply(Action::Reconnect(tab));
+                (session, request) = connect(&app);
+            }
+            assert!(sent_secrets(&app).is_empty(), "the keyring is left alone");
         }
-        assert!(sent_secrets(&app).is_empty(), "the keyring is left alone");
     }
 
     /// 1Password with no place in it known opens nothing: not without a
@@ -21654,6 +21679,35 @@ masked = ["orders.email"]
         app.apply(Action::ApplyUrl);
         assert_eq!(form(&mut app).host, "other.example.com");
         assert_eq!(form(&mut app).password_source(), PasswordMode::OnePassword);
+    }
+
+    #[test]
+    fn a_redis_or_clickhouse_url_does_not_replace_a_1password_link() {
+        for (driver, url) in [
+            (Driver::Redis, "redis://me:hunter2@other.example.com/0"),
+            (
+                Driver::ClickHouse,
+                "clickhouse://me:hunter2@other.example.com",
+            ),
+        ] {
+            let (mut app, _dir) = app();
+            postgres_form(&mut app);
+            app.apply(Action::SetDriver(driver));
+            let original = form(&mut app).host.clone();
+            let place = crate::connections::onepassword::fixture();
+            form(&mut app).set_password_source(PasswordMode::OnePassword);
+            form(&mut app).take_place(&place);
+            form(&mut app).url = url.into();
+            app.apply(Action::RedisUrlTyped);
+            assert!(form(&mut app).password.is_empty());
+            app.apply(Action::ApplyUrl);
+            let form = form(&mut app);
+            assert_eq!(form.host, original);
+            assert!(form.password.is_empty());
+            assert_eq!(form.typed_onepassword(), Ok(place));
+            let why = form.message.as_deref().unwrap();
+            assert!(why.contains("1Password") && !why.contains("hunter2"));
+        }
     }
 
     /// A keyring write that ends after the connection moved to 1Password

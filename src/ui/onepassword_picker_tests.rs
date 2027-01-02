@@ -133,7 +133,12 @@ fn click(harness: &mut Harness, name: &str, role: Role) {
 #[test]
 fn the_keyboard_browses_to_a_field_in_every_look() {
     for look in LOOKS {
-        for driver in [Driver::Postgres, Driver::MySql] {
+        for driver in [
+            Driver::Postgres,
+            Driver::MySql,
+            Driver::Redis,
+            Driver::ClickHouse,
+        ] {
             let mut harness = opened(look, driver);
             assert!(
                 asked(&harness).is_empty(),

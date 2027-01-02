@@ -424,6 +424,9 @@ for the others. Sentinel, Cluster and Unix sockets are not supported.
 - **Username:** empty signs in as the default user, with the password
   alone. Leave both empty for a server without a password. Tabletist
   signs in with `HELLO 3` where the server has it, else with `AUTH`.
+- **Password from** lets you choose the system keyring, **Ask each time**
+  or [1Password](#a-password-from-1password). Programs cannot read keys
+  through a connection linked to 1Password, even with an earlier approval.
 - **Use TLS (rediss://):** the server's certificate is checked against
   the CA certificate, else the system's, and its name unless
   **Verify the server's hostname** is off. A client certificate and its
@@ -433,9 +436,9 @@ for the others. Sentinel, Cluster and Unix sockets are not supported.
   listed (`*`), and the most keys held (100,000).
 
 The **URL** tab of a Redis connection stays in step with the fields: it
-shows them as a URL, and what you type there fills them. The password
-shows as dots; it is kept in the Keychain or keyring, never in the URL or
-in `connections.toml`.
+shows them as a URL, and what you type there fills them. A typed or saved password
+appears as dots. With **1Password**, leave the password out of the URL.
+Tabletist never includes the reference in the URL.
 
 **Test** says what it reached: "Connected · Redis 7.4.1 · db 0 · 1,204
 keys · 2 ms", with "Redis-compatible" after another server's name. A
@@ -650,13 +653,14 @@ A ClickHouse password goes with the server, the port, the user, the TLS
 settings and the tunnel it was given for:
 
 - Change any of them in the dialog, and the saved password is not sent.
-  Type it again.
+  Type it again. For a linked password, use **Choose password…** to confirm the field again.
 - A saved [password command](#a-password-from-a-command) is not run either:
   Test and Save empty its field and ask for it again. Enter the same
   command to use it for the new server.
 - A URL that changes the server, the user, TLS or the CA certificate drops
   the password and the command already in the form. One with a password
-  uses its own, and `user:@host` means no password.
+  uses its own, and `user:@host` means no password. If **1Password** is
+  selected, remove the password from the URL before filling the form.
 
 ## TLS
 
@@ -770,20 +774,21 @@ new host until it is fixed.
 
 ## Passwords
 
-Passwords are never written to Tabletist's own files. A PostgreSQL or
-MySQL connection's form has **Password from**, with four choices:
+Tabletist never writes passwords to its own files. For PostgreSQL, MySQL,
+MariaDB, Redis and ClickHouse, choose **Password from** in the connection
+dialog.
 
 - **Keychain** (**Keyring** on Windows and Linux): the password is kept in
   the system keyring. That is the Keychain on macOS, Credential Manager on
   Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux.
 - **Ask each time:** Tabletist asks for the password when you connect, and
   remembers it only for that connection tab.
-- **Command:** a program prints it: see
+- **Command** (except Redis) runs a program to get the password. See
   [a password from a command](#a-password-from-a-command).
 - **1Password:** it is read from 1Password: see
   [a password from 1Password](#a-password-from-1password).
 
-A Redis password, an SSH password and a key's passphrase have a keyring
+An SSH password and a key's passphrase have a keyring
 checkbox instead: ticked, they are kept there; not ticked, they are asked
 for.
 
@@ -862,7 +867,7 @@ Tabletist's log.
 
 ### A password from 1Password
 
-A PostgreSQL or MySQL connection can read its password from
+PostgreSQL, MySQL, MariaDB, Redis and ClickHouse connections can read their passwords from
 [1Password](https://www.1password.dev/cli) each time it connects. Tabletist
 keeps where the password is, not the password.
 
@@ -1116,13 +1121,17 @@ separate connections.
 
 An item is refused, with the reason, when:
 
-- its type is missing or is not PostgreSQL, MySQL or MariaDB,
+- its type is missing or is not PostgreSQL, MySQL, MariaDB, Redis or ClickHouse,
 - its server is not a plain host name or IP address, such as
   `http://localhost` or a URL with a password in it,
 - its port is not a number from 1 to 65535,
 - its database is a connection string, or its database or username has
   characters that do not show,
 - it has more than one field for the same setting.
+
+For Redis, enter a non-negative database number or leave it blank for
+database 0. For ClickHouse, port 8443 selects **verify-full**. Check the
+TLS settings before testing, particularly if you use a custom port.
 
 Only items of 1Password's **Database** category are listed. For a password
 kept in another one, such as a Login, fill in the connection and use

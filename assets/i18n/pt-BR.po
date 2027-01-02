@@ -3079,12 +3079,8 @@ msgstr "Idioma"
 msgid "Name the table with its schema, as in public.{name}."
 msgstr "Nomeie a tabela com o esquema, como em public.{name}."
 
-#: crates/tabletist-core/src/model.rs
-msgid "Only a PostgreSQL or MySQL connection gets its password from 1Password."
-msgstr "Só uma conexão PostgreSQL ou MySQL obtém a senha do 1Password."
-
-#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/redis.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs
 msgid "Password"
 msgstr "Senha"
 
@@ -3124,6 +3120,10 @@ msgid "Text"
 msgstr "Texto"
 
 #: crates/tabletist-core/src/model.rs
+msgid "The server or login changed. Choose the password in 1Password again."
+msgstr "O servidor ou o usuário mudou. Escolha a senha no 1Password novamente."
+
+#: crates/tabletist-core/src/model.rs
 msgid ""
 "The server or the way to it changed. Enter the password command again to use "
 "it there."
@@ -3140,6 +3140,10 @@ msgstr "O nome da tabela não serve: {why}."
 #: src/ui/settings/terminal.rs
 msgid "Theme"
 msgstr "Tema"
+
+#: crates/tabletist-core/src/model.rs
+msgid "This connection does not use a database password."
+msgstr "Esta conexão não usa senha de banco de dados."
 
 #: crates/tabletist-core/src/model.rs
 msgid ""
@@ -3223,6 +3227,14 @@ msgid "Type the characters the keys begin with."
 msgstr "Digite os caracteres com que as chaves começam."
 
 #: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "A Redis database must be a non-negative whole number."
+msgstr "O número do banco de dados Redis deve ser um inteiro não negativo."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
+msgid "Choose a PostgreSQL, MySQL, MariaDB, Redis or ClickHouse item."
+msgstr "Escolha um item do PostgreSQL, MySQL, MariaDB, Redis ou ClickHouse."
+
+#: crates/tabletist-core/src/onepassword_picker/item.rs
 msgid ""
 "This item has more than one field for the same setting, so it is not clear "
 "which one is meant."
@@ -3249,14 +3261,6 @@ msgid ""
 msgstr ""
 "O servidor deste item não é um simples nome de host ou endereço IP. Escreva-"
 "o no 1Password sem http://, caminho, porta ou senha."
-
-#: crates/tabletist-core/src/onepassword_picker/item.rs
-msgid ""
-"This item's type is not PostgreSQL, MySQL or MariaDB. Only those can be "
-"started from 1Password."
-msgstr ""
-"O tipo deste item não é PostgreSQL, MySQL nem MariaDB. Só esses podem "
-"começar a partir do 1Password."
 
 #: crates/tabletist-core/src/recents.rs
 msgid "Just now"
@@ -7687,6 +7691,10 @@ msgstr ""
 #: src/ui/connect_dialog/redis_programs.rs
 msgid "Programs"
 msgstr "Programas"
+
+#: src/ui/connect_dialog/redis_programs.rs
+msgid "Programs cannot read keys from a connection that uses 1Password."
+msgstr "Os programas não podem ler chaves de uma conexão que usa o 1Password."
 
 #: src/ui/connect_dialog/redis_programs.rs
 msgid ""
