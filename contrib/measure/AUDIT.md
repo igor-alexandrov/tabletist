@@ -71,6 +71,17 @@ collected and looked at: wakeups and the peak of a live process were left out,
 and two verdicts got other names. The samples, the thresholds, the intervals
 and the rules of the verdicts stayed as they were.
 
+## Memory kept after large results
+
+`retention.py` loads and closes 100,000-row SQLite results in fresh processes
+and shows each of them, since main settles at one of two levels. It uses this
+audit's programs, data, namespace and exclusions. Unlike `audit.py` it runs one
+block a command and ends with 75 when that has to be given again, so that a
+lock shared with builds is not held while it waits. `--phase arenas` preloads
+`arenas.c` to read glibc's own account, and is a diagnostic: take no memory or
+time from it. The commands are in the
+[method of Phase 4.8.2.1](results/2027-01-02-phase-4-8-2-1/method.md#commands).
+
 ## What keeps it from your own Tabletist
 
 Tabletist uses `/run/user/UID` whatever `XDG_RUNTIME_DIR` says, so a changed

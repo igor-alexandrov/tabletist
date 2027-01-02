@@ -1,0 +1,301 @@
+diff --git c/crates/tabletist-db/src/sqlite.rs w/crates/tabletist-db/src/sqlite.rs
+index e3779de7..373cdb3f 100644
+--- c/crates/tabletist-db/src/sqlite.rs
++++ w/crates/tabletist-db/src/sqlite.rs
+@@ -840,6 +840,50 @@ fn set_session_pragmas(connection: &rusqlite::Connection) -> rusqlite::Result<()
+     )
+ }
+
++/// Runs `work`, a script that keeps `limit` rows of each statement: one
++/// that keeps every row (`u32::MAX`) on a thread of its own, any other here.
++///
++/// This is about memory alone, and rests on what was measured with glibc
++/// 2.44, not on anything it promises. What was freed of a large result
++/// stayed with the arena of the thread that read it, and the blocking pool
++/// at times handed one run after another to different threads, each of
++/// which then kept a result's worth. glibc may give the arena of a thread
++/// that ended to one that starts later; where it does not, more is kept,
++/// and nothing else differs.
++fn where_rows_go<T: Send>(limit: u32, mut work: impl FnMut() -> T + Send) -> T {
++    if limit == u32::MAX {
++        on_a_thread_that_ends(
++            std::thread::Builder::new().name("tabletist-rows".into()),
++            work,
++        )
++    } else {
++        work()
++    }
++}
++
++/// Runs `work` on a thread `builder` starts, and waits for its end: whoever
++/// waits for the caller (the connection's lock, the runtime as it shuts
++/// down) waits for `work`. A panic goes on in the caller. Where no thread
++/// can be started, `work` has not run, and runs here.
++fn on_a_thread_that_ends<T: Send>(
++    builder: std::thread::Builder,
++    mut work: impl FnMut() -> T + Send,
++) -> T {
++    let ran = std::thread::scope(|scope| {
++        builder
++            .spawn_scoped(scope, &mut work)
++            .map(std::thread::ScopedJoinHandle::join)
++    });
++    match ran {
++        Ok(Ok(done)) => done,
++        Ok(Err(panic)) => std::panic::resume_unwind(panic),
++        Err(error) => {
++            log::warn!("no thread for a script's rows, read on the pool's: {error}");
++            work()
++        }
++    }
++}
++
+ /// Stops a script when dropped, unless disarmed first: a `run_script`
+ /// future that is dropped must not leave its blocking job running the
+ /// remaining statements.
+@@ -1652,13 +1696,17 @@ impl Adapter for Conn {
+         stop: &StopFlag,
+     ) -> Result<ScriptOutcome> {
+         let stop = stop.clone();
+-        let limit = limit as usize;
+         // If the caller drops this future, `run` interrupts the statement
+         // that is running; this stops the ones that have not begun.
+         let guard = StopOnDrop(Some(stop.clone()));
+         let fences = self.fences.clone();
+         let outcome = self
+-            .run(move |connection| script(connection, &fences, &texts, limit, mode, &stop, None))
++            .run(move |connection| {
++                where_rows_go(limit, || {
++                    let limit = limit as usize;
++                    script(connection, &fences, &texts, limit, mode, &stop, None)
++                })
++            })
+             .await;
+         guard.disarm();
+         outcome
+@@ -4056,4 +4104,225 @@ mod tests {
+         assert_eq!(deadline(start, second), Some(start + second));
+         assert_eq!(deadline(start, Duration::MAX), None);
+     }
++
++    /// Steps until it is stopped, and keeps no row meanwhile.
++    const ENDLESS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
++                           SELECT count(*) FROM n";
++
++    fn thread_name() -> Option<String> {
++        std::thread::current().name().map(str::to_owned)
++    }
++
++    #[test]
++    fn only_a_script_that_keeps_every_row_gets_a_thread() {
++        let here = std::thread::current().id();
++        for limit in [0, 1_000, u32::MAX - 1] {
++            assert_eq!(where_rows_go(limit, || std::thread::current().id()), here);
++        }
++        let (there, name) =
++            where_rows_go(u32::MAX, || (std::thread::current().id(), thread_name()));
++        assert_ne!(there, here);
++        assert_eq!(name.as_deref(), Some("tabletist-rows"));
++    }
++
++    /// More stack than there are addresses for: the system refuses it.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn with_no_thread_to_be_had_the_work_runs_once_where_it_is() {
++        let builder = std::thread::Builder::new().stack_size(usize::MAX / 4);
++        let mut runs = 0;
++        let ran_on = on_a_thread_that_ends(builder, || {
++            runs += 1;
++            std::thread::current().id()
++        });
++        assert_eq!(ran_on, std::thread::current().id());
++        assert_eq!(runs, 1);
++    }
++
++    #[tokio::test]
++    async fn a_panic_while_every_row_is_read_loses_the_session() {
++        let (conn, _dir) = fixture().await;
++        let lost = conn
++            .run(|_| where_rows_go(u32::MAX, || -> Result<()> { panic!("a test's panic") }))
++            .await;
++        assert_eq!(
++            lost,
++            Err(Error::ConnectionLost("the SQLite worker panicked".into()))
++        );
++        // The lock was held through it, and is poisoned.
++        assert!(matches!(
++            conn.run(|_| Ok(())).await,
++            Err(Error::ConnectionLost(_))
++        ));
++    }
++
++    #[tokio::test]
++    async fn every_row_is_read_as_a_limited_run_reads_it() {
++        let (conn, _dir) = fixture().await;
++        let mut outcomes = Vec::new();
++        for limit in [1_000_000, u32::MAX] {
++            let texts = ["SELECT * FROM users", "SELECT * FROM nowhere"].map(str::to_owned);
++            let outcome = conn
++                .run_script(texts.into(), limit, ScriptMode::ReadOnly, &StopFlag::new())
++                .await
++                .unwrap();
++            let results = outcome.results.into_iter().map(|result| result.outcome);
++            outcomes.push(results.collect::<Vec<_>>());
++        }
++        assert!(matches!(
++            outcomes[1][..],
++            [
++                StatementOutcome::Rows { .. },
++                StatementOutcome::Error { .. }
++            ]
++        ));
++        assert_eq!(outcomes[0], outcomes[1]);
++    }
++
++    /// The fence, `query_only` and the transaction are the connection's,
++    /// whichever thread it is used on.
++    #[tokio::test]
++    async fn a_script_that_keeps_every_row_writes_only_where_it_may() {
++        let (conn, _dir) = fixture_as(Access::Writable).await;
++        let run = async |texts: &[&str], mode| {
++            let texts = texts.iter().map(|text| (*text).to_owned()).collect();
++            conn.run_script(texts, u32::MAX, mode, &StopFlag::new())
++                .await
++                .map(|outcome| outcome.results.into_iter().next_back().unwrap().outcome)
++        };
++        let users = async || {
++            let read = run(&["SELECT * FROM users ORDER BY id"], ScriptMode::ReadOnly).await;
++            let read = read.unwrap();
++            assert!(matches!(read, StatementOutcome::Rows { .. }));
++            read
++        };
++        let before = users().await;
++        let change = "UPDATE users SET id = id + 1000000";
++        // A run that only reads is refused the write.
++        let refused = run(&[change], ScriptMode::ReadOnly).await.unwrap();
++        assert!(matches!(refused, StatementOutcome::Error { .. }));
++        assert_eq!(users().await, before);
++        // A rehearsal is PostgreSQL's alone: refused before it writes.
++        let rehearsed = run(&[change], ScriptMode::WriteRolledBack).await;
++        assert!(matches!(rehearsed, Err(Error::Unsupported(_))));
++        assert_eq!(users().await, before);
++        // One that writes and then fails takes back what it wrote.
++        let make = "CREATE TABLE kept AS SELECT 1 AS n";
++        let failed = run(&[make, "SELECT * FROM nowhere"], ScriptMode::Write).await;
++        assert!(matches!(failed, Ok(StatementOutcome::Error { .. })));
++        assert_eq!(users().await, before);
++        // It did, or the table would be there already; this one stays.
++        let made = run(&[make], ScriptMode::Write).await.unwrap();
++        assert!(!matches!(made, StatementOutcome::Error { .. }));
++        let kept = run(&["SELECT n FROM kept"], ScriptMode::ReadOnly).await;
++        assert!(matches!(kept, Ok(StatementOutcome::Rows { .. })));
++    }
++
++    /// Waits for `what` only so that a fault ends as a failed test, not as
++    /// one that hangs: no test asserts how long anything took.
++    async fn or_hangs<T>(what: impl Future<Output = T>) -> T {
++        tokio::time::timeout(Duration::from_secs(120), what)
++            .await
++            .expect("it hangs")
++    }
++
++    /// Polls `run` until SQLite has stepped for it, on the file `watch`
++    /// watches: the script is then on its thread, in a statement.
++    async fn until_it_steps<T>(
++        run: &mut (impl Future<Output = T> + Unpin),
++        stepped: impl Fn() -> bool,
++    ) {
++        while !stepped() {
++            tokio::select! {
++                biased;
++                _ = &mut *run => panic!("the script ended by itself"),
++                () = tokio::task::yield_now() => {}
++            }
++        }
++    }
++
++    #[tokio::test]
++    async fn a_cancel_and_a_stop_reach_a_script_that_keeps_every_row() {
++        let (conn, dir) = fixture().await;
++        for interrupts in [true, false] {
++            let watch = crate::stepping::watch(&dir.path().join("fixture.db"), ENDLESS);
++            let stop = StopFlag::new();
++            let cancel = conn.cancel_handle();
++            let texts = vec![ENDLESS.to_owned()];
++            let mut run =
++                std::pin::pin!(conn.run_script(texts, u32::MAX, ScriptMode::ReadOnly, &stop));
++            or_hangs(until_it_steps(&mut run, || watch.ignored() > 0)).await;
++            if !interrupts {
++                stop.stop();
++            }
++            let outcome = or_hangs(async {
++                loop {
++                    // SQLite forgets an interrupt that finds nothing
++                    // running, so it is sent until one lands, and no more
++                    // once the cleanup begins, as the backend does.
++                    if interrupts && !stop.is_finishing() {
++                        cancel.cancel().await.unwrap();
++                    }
++                    tokio::select! {
++                        biased;
++                        outcome = &mut run => break outcome.unwrap(),
++                        () = tokio::task::yield_now() => {}
++                    }
++                }
++            })
++            .await;
++            assert!(outcome.was_cancelled(), "interrupts: {interrupts}");
++            assert_eq!(conn.run(|_| Ok(1)).await, Ok(1));
++        }
++    }
++
++    #[tokio::test]
++    async fn a_dropped_run_that_keeps_every_row_lets_the_connection_go() {
++        let (conn, dir) = fixture().await;
++        let watch = crate::stepping::watch(&dir.path().join("fixture.db"), ENDLESS);
++        let stop = StopFlag::new();
++        let texts = vec![ENDLESS.to_owned()];
++        let mut run = Box::pin(conn.run_script(texts, u32::MAX, ScriptMode::ReadOnly, &stop));
++        or_hangs(until_it_steps(&mut run, || watch.ignored() > 0)).await;
++        drop(run);
++        assert!(stop.is_stopped());
++        // It waits for the lock, which the script would hold for ever.
++        assert_eq!(or_hangs(conn.run(|_| Ok(1))).await, Ok(1));
++    }
++
++    /// The work ends only once the shutdown has begun: it waits for a
++    /// sender that the runtime drops with the task that holds it. So that
++    /// it has ended when the runtime is gone says the runtime waited.
++    #[test]
++    fn a_runtime_that_shuts_down_waits_for_the_thread() {
++        use std::sync::atomic::{AtomicBool, Ordering};
++        let runtime = tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()
++            .unwrap();
++        let ended = Arc::new(AtomicBool::new(false));
++        let ends = Arc::clone(&ended);
++        let (begins, mut begun) = tokio::sync::mpsc::unbounded_channel();
++        let (held, shutdown) = std::sync::mpsc::channel::<()>();
++        let _dir = runtime.block_on(async {
++            let (conn, dir) = fixture().await;
++            tokio::spawn(async move {
++                let _held = held;
++                conn.run(move |_| {
++                    where_rows_go(u32::MAX, move || {
++                        begins.send(()).unwrap();
++                        assert!(shutdown.recv().is_err());
++                        ends.store(true, Ordering::SeqCst);
++                    });
++                    Ok(())
++                })
++                .await
++            });
++            begun.recv().await.unwrap();
++            dir
++        });
++        assert!(!ended.load(Ordering::SeqCst));
++        drop(runtime);
++        assert!(ended.load(Ordering::SeqCst));
++    }
+ }

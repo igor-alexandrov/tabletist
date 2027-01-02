@@ -601,7 +601,9 @@ The commands, with `Q` the query typed key by key:
 ## Engineering audit
 
 See [the runner and isolation notes](AUDIT.md) and the [Phase 4.8.1
-report](results/2027-01-01-phase-4-8-1/report.md). These comparisons are
+report](results/2027-01-01-phase-4-8-1/report.md). The [Phase 4.8.2.1
+report](results/2027-01-02-phase-4-8-2-1/report.md) is about the memory kept
+after large SQLite results, measured with `retention.py`. These comparisons are
 separate from the figures above. Start in the repository root with Python
 3.11 or newer, Rust and the Linux build dependencies installed.
 

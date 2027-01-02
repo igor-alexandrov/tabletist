@@ -1,0 +1,60 @@
+{
+ "versions": {
+  "v0.11.2": {
+   "commit": "90dd0ef3f379aac04d3316f1ae6bd7c2d10a55d7",
+   "lock_sha256": "e77a5604589cb6190e049054188157ab0d63f73df5113b37762f81554f5ea5fa",
+   "sha256": "b6738c3880f9b39caa201471bbec24275fc0f94436850a19b18be9fd052b8013",
+   "bytes": 121551424
+  },
+  "HEAD": {
+   "commit": "9845b7cc23f2b70ac06d09f2ed81cee2764eee1a",
+   "lock_sha256": "581439921036f3243d8288aefb52e9719c87a2824496f6042d059638a50c98d8",
+   "sha256": "2b508769e8357af1dc6e07e92e8cf7629ce018e27141610d5dcb28b7c09fe893",
+   "bytes": 123068168
+  }
+ },
+ "candidate": {
+  "parent": "9845b7cc23f2b70ac06d09f2ed81cee2764eee1a",
+  "patch_sha256": "a472f78cc178a0803ec2913e15a556281397676c5740c1609e290058915a1126",
+  "source_sha256": {
+   "crates/tabletist-db/src/sqlite.rs": "a3ca2808f81decd135cd161a5db7abd2142381cb5c45962f1818396cd82a77a7"
+  },
+  "lock_sha256": "581439921036f3243d8288aefb52e9719c87a2824496f6042d059638a50c98d8",
+  "sha256": "b574edfbebf26aa174c5405b2e2a190bc36ebd399b6d3b274bc0b17bb318c6bf",
+  "bytes": 123072776
+ },
+ "rustc": [
+  "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+  "binary: rustc",
+  "commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea",
+  "commit-date: 2026-08-18",
+  "host: x86_64-unknown-linux-gnu",
+  "release: 1.98.0",
+  "LLVM version: 22.1.8"
+ ],
+ "cargo": "cargo 1.98.0 (797e8a9bc 2026-08-05)",
+ "profile": {
+  "lto": "thin",
+  "codegen-units": 1,
+  "strip": true,
+  "panic": "abort"
+ },
+ "same_rustc_and_profile": true,
+ "data_sha256": "8b57a35e2b2258201dbc5bba9db19ff8b21c755a9cd0b9a518db0832aa43a962",
+ "host": {
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "cpus": 32,
+  "memory_bytes": 134296203264,
+  "kernel": "7.3.10-6-omarchy",
+  "python": "3.14.10",
+  "packages": [
+   "hyprland 0.57.2-12.1",
+   "mesa 1:26.3.1-3",
+   "grim 1.5.0-2",
+   "gnome-keyring 1:51.1-1",
+   "sqlite 3.54.1-1"
+  ],
+  "power_profile": "performance"
+ },
+ "glibc": "glibc 2.44"
+}
