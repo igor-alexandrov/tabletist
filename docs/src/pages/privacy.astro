@@ -1,0 +1,45 @@
+---
+import Site from '../layouts/Site.astro';
+import Hero from '../components/site/Hero.astro';
+---
+<Site title="Tabletist privacy policy" description="What Tabletist reads, saves on your computer and sends to services you use, and how to delete local data.">
+	<Hero title="Tabletist privacy policy" lead="This policy covers the Tabletist desktop app, background service and command line. You don’t need a Tabletist account. Your database traffic goes to the services you configure without passing through a Tabletist server." />
+	<article class="wrap">
+		<h2>When you open a connection</h2>
+		<p>Tabletist reads connection details such as host names, user names, database names and file paths to find and open your data. It reads schema information and records to display tables, complete SQL and run your queries. Those records, files and queries can contain personal information about you or other people.</p>
+		<p>For a remote connection, Tabletist exchanges authentication data with the configured services, including any SSH host or cloud identity provider. The database service receives queries, filters, parameter values and changes you submit, and returns results. This includes Google Cloud when you use BigQuery. Your connection settings determine whether traffic is encrypted. See <a href="/connections/#tls">TLS settings</a>.</p>
+
+		<h2>Credentials</h2>
+		<p>The app stores saved database passwords, SSH secrets and the AI API key in your system keyring (Windows Credential Manager, macOS Keychain or Linux Secret Service). You can enter a password when connecting or configure a command to supply it. Standalone profiles read passwords from files managed separately from the desktop app.</p>
+		<p>To remove a saved secret, delete the saved connection or remove the API key in Settings. Check your system keyring for remaining entries. Manage external files, commands and cloud credentials at their source. Removing a local copy leaves the credential valid at the provider.</p>
+
+		<h2>What stays on your computer</h2>
+		<p>Tabletist saves connection profiles and preferences so you can reuse them. Session files can contain table names, filters and unfinished SQL. These files can remain between sessions until you change or remove them. Exports stay where you save them. SQL and values you type may themselves contain personal data or secrets.</p>
+		<ul>
+			<li><strong>Query history.</strong> Tabletist keeps up to 1,000 entries per saved connection by default, including SQL, edits and timing. Use <strong>Clear history…</strong> in Settings or set <code>editor.history.keep</code> to zero to keep none.</li>
+			<li><strong>Agent and command-line calls.</strong> The local log in <code>agents.sqlite3</code> records the caller, tool, connection, time, row count and outcome. Queries can include SQL and supplied values in this log. For proposed changes, it records counts and status without the proposed SQL or values. Tabletist does not add result rows or connection passwords to the log. The retention setting <code>mcp.log_days</code> defaults to 30 days. Clearing query history leaves this log in place.</li>
+			<li><strong>Standalone calls.</strong> Each profile and user has a separate <code>audit.sqlite3</code>. Commands prune entries older than <code>audit.days</code>, normally 30 days. An administrator can require longer retention for either call log. Old entries may remain on disk until cleanup runs.</li>
+			<li><strong>Diagnostics.</strong> The app keeps logs for the latest two starts to help diagnose errors. Crash entries accumulate in <code>panic.log</code> until you remove it.</li>
+		</ul>
+		<p>To remove local files, quit Tabletist and stop its background service first. Use the <a href="/files-and-command-line/">file list for your system</a> to locate the settings, scripts, history or logs you want to delete. Removing saved scripts can permanently erase unsaved work. Follow your organization’s retention rules for audit logs. Delete exports and backup copies separately.</p>
+
+		<h2>Other services and programs</h2>
+		<ul>
+			<li><strong>Agents.</strong> If you enable program access, permitted programs can receive schema information and query results, including personal data. An agent may forward them to its provider. Turn off access in <strong>Agents &amp; CLI</strong> to stop new requests.</li>
+			<li><strong>Ask.</strong> Testing your API key sends it to Anthropic to list available models. Using Ask sends your question, editor SQL and schema context such as table and column names. Check the text for sensitive values before sending it.</li>
+			<li><strong>Software downloads.</strong> Update checks contact GitHub with the Tabletist version. You can switch to manual checks. DuckDB may download extensions when you first use a file format or database connector. Download services can see your IP address and the resource requested.</li>
+		</ul>
+		<p>Each service handles the information it receives under its own policies. Deleting local files does not erase data held by a database, agent or other provider. Contact that service or your administrator to request deletion there.</p>
+
+		<h2>Privacy questions</h2>
+		<p><a href="https://igor.works/contact-me">Contact Igor Alexandrov privately</a>. Please leave out passwords, database records and sensitive SQL.</p>
+	</article>
+</Site>
+<style>
+	article.wrap { max-width: 48rem; padding-bottom: 6rem; }
+	h2 { font-size: 1.6rem; }
+	h2:not(:first-child) { margin-top: 2.5rem; }
+	p, li { margin-top: 1rem; line-height: 1.7; }
+	ul { padding-left: 1.4rem; list-style: disc; }
+	a { text-decoration: underline; }
+</style>

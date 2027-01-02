@@ -30,6 +30,11 @@ if grep -n '@[A-Z0-9_]*@' "$dir"/*.yaml; then
   exit 1
 fi
 
+if [[ "$id" == Tabletist.Tabletist ]] && ! grep -Fxq "PrivacyUrl: https://tabletist.com/privacy/" "$dir/$id.locale.en-US.yaml"; then
+  echo "the app manifest must link to the Tabletist privacy policy" >&2
+  exit 1
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python3 -m venv "$work/venv"
