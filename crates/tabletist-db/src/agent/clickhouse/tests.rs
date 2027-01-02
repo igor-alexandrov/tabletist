@@ -315,7 +315,6 @@ fn a_value_its_type_would_change_is_refused() {
         ("Date", date("1969-12-31"), None),
         ("Date32", date("1900-01-01"), Some("1900-01-01")),
         ("Date32", date("2300-01-01"), None),
-        ("Date", text("2026-01-31"), None),
         (
             "DateTime",
             moment("2026-01-31 10:00:00"),
@@ -346,6 +345,195 @@ fn a_value_its_type_would_change_is_refused() {
         whole("170141183460469231731687303715884105728", true, 128),
         None
     );
+}
+
+/// The largest of each width, and one more: no digit is lost on the way,
+/// and none that the server would wrap, clip or round goes to it.
+#[test]
+fn a_value_json_has_no_exact_form_of_goes_as_a_string() {
+    let nines = "9".repeat(76);
+    let most = |digits: &str, last: char| format!("{}{last}", &digits[..digits.len() - 1]);
+    for (type_name, written, sends) in [
+        (
+            "UInt64",
+            "18446744073709551615",
+            Some("18446744073709551615"),
+        ),
+        ("UInt64", "18446744073709551616", None),
+        ("UInt64", "007", Some("7")),
+        ("UInt64", "-0", Some("0")),
+        ("UInt64", "-1", None),
+        (
+            "Nullable(UInt64)",
+            "9223372036854775808",
+            Some("9223372036854775808"),
+        ),
+        (
+            "Int128",
+            "-170141183460469231731687303715884105728",
+            Some("-170141183460469231731687303715884105728"),
+        ),
+        ("Int128", "-170141183460469231731687303715884105729", None),
+        (
+            "UInt128",
+            "340282366920938463463374607431768211455",
+            Some("340282366920938463463374607431768211455"),
+        ),
+        ("UInt128", "340282366920938463463374607431768211456", None),
+        ("UInt256", MAX_UINT256, Some(MAX_UINT256)),
+        ("UInt256", &most(MAX_UINT256, '6'), None),
+        ("UInt256", &format!("1{MAX_UINT256}"), None),
+        ("Int256", MAX_INT256, Some(MAX_INT256)),
+        ("Int256", MIN_INT256, None),
+        (
+            "Int256",
+            &format!("-{MIN_INT256}"),
+            Some(&*format!("-{MIN_INT256}")),
+        ),
+        ("Int256", &format!("-{}", most(MIN_INT256, '9')), None),
+        // A type that an `i64` covers is sent a number.
+        ("Int64", "1", None),
+        ("UInt32", "1", None),
+        ("Decimal(4, 2)", "12.34", Some("12.34")),
+        ("Decimal(4, 2)", "-012.340", Some("-12.340")),
+        ("Decimal(4, 2)", "12.345", None),
+        ("Decimal(4, 2)", "123", None),
+        ("Decimal64(3)", "1.5", Some("1.5")),
+        ("Decimal(76)", &nines, Some(&*nines)),
+        ("Decimal(76)", &format!("9{nines}"), None),
+        ("Date", "2026-01-31", Some("2026-01-31")),
+        ("Date", "2149-06-06", Some("2149-06-06")),
+        ("Date", "2149-06-07", None),
+        ("Date", "1969-12-31", None),
+        ("Date32", "1900-01-01", Some("1900-01-01")),
+        ("Date32", "1899-12-31", None),
+        (
+            "DateTime",
+            "2026-01-31 10:00:00",
+            Some("2026-01-31 10:00:00"),
+        ),
+        ("DateTime", "2026-01-31T10:00", Some("2026-01-31 10:00:00")),
+        ("DateTime", "2026-01-31 10:00:00.5", None),
+        ("DateTime", "2107-01-01 00:00:00", None),
+        (
+            "DateTime64(3, 'Europe/Kyiv')",
+            "2026-01-31 10:00:00.125",
+            Some("2026-01-31 10:00:00.125"),
+        ),
+        ("DateTime64(3)", "2026-01-31 10:00:00.1255", None),
+        (
+            "DateTime64(9)",
+            "2026-01-31 10:00:00.123456789",
+            Some("2026-01-31 10:00:00.123456789"),
+        ),
+        ("DateTime64(9)", "2026-01-31 10:00:00.1234567891", None),
+    ] {
+        let found = sent(type_name, text(written)).ok().flatten();
+        assert_eq!(found.as_deref(), sends, "{type_name} of {written}");
+    }
+    for (type_name, refused) in [
+        (
+            "UInt64",
+            &["", "-", "+1", " 1", "1 ", "1.0", "1e3", "0x1", "1_000", "٣"][..],
+        ),
+        (
+            "Decimal(4, 2)",
+            &["", "1e1", "+1", ".5", "1.", "1,5", " 1", "NaN"],
+        ),
+        (
+            "Date",
+            &[
+                "",
+                "2026-02-29",
+                "2026-1-31",
+                "31.01.2026",
+                "2026-01-31 ",
+                "2026-01-31 10:00:00",
+            ],
+        ),
+        (
+            "DateTime",
+            &[
+                "",
+                "2026-01-31",
+                "2026-01-31 24:00:00",
+                "2026-01-31 10:00:00Z",
+                "2026-01-31 10:00:00+02:00",
+                "1769853600",
+            ],
+        ),
+        ("Bool", &["true"]),
+        ("Float64", &["0.1"]),
+    ] {
+        for written in refused {
+            let fault = sent(type_name, text(written)).unwrap_err();
+            assert!(
+                matches!(
+                    fault,
+                    Refusal::InvalidParams(ParamFault::SlotDoesNotHold { position: 1, .. })
+                ),
+                "{type_name} of {written:?}: {fault:?}"
+            );
+        }
+    }
+    // One value read two ways has two texts.
+    for (sql, written, taken) in [
+        ("SELECT {p1:UInt64}, {p1:String}", "7", true),
+        ("SELECT {p1:UInt64}, {p1:String}", "007", false),
+        (
+            "SELECT {p1:DateTime}, {p1:String}",
+            "2026-01-31T10:00:00",
+            false,
+        ),
+    ] {
+        assert_eq!(check(sql, &[text(written)]).is_ok(), taken, "{sql}");
+    }
+}
+
+/// A JSON number that came as a float may have lost digits already.
+#[test]
+fn a_float_goes_to_no_type_that_keeps_every_digit() {
+    for (type_name, value, family) in [
+        ("Decimal(4, 2)", 12.34, "Decimal"),
+        ("Decimal64(3)", 1.0, "Decimal64"),
+        ("UInt64", 1e19, "UInt64"),
+        ("Nullable(UInt256)", 1e30, "UInt256"),
+    ] {
+        let refusal = sent(type_name, Param::Float(value)).unwrap_err();
+        let position = 1;
+        assert_eq!(
+            refusal,
+            Refusal::InvalidParams(ParamFault::SlotTakesAString { position, family })
+        );
+        assert!(refusal.to_string().contains("as a string"), "{refusal}");
+    }
+    let refusal = sent("UInt8", Param::Float(1.0)).unwrap_err();
+    assert!(!refusal.to_string().contains("string"), "{refusal}");
+}
+
+#[test]
+fn a_type_is_read_with_spaces_as_without() {
+    for type_name in [
+        "Nullable(UInt8)",
+        "Nullable (UInt8)",
+        "Nullable\n( UInt8 )",
+        " Nullable ( UInt8 ) ",
+    ] {
+        assert_eq!(sent(type_name, Param::Null), Ok(None), "{type_name:?}");
+        let seven = sent(type_name, Param::Int(7));
+        assert_eq!(seven, Ok(Some("7".into())), "{type_name:?}");
+    }
+    assert_eq!(
+        sent("Nullable ( Decimal ( 4 , 2 ) )", text("1.5")),
+        Ok(Some("1.5".into()))
+    );
+    for type_name in ["Nullable (Nullable (UInt8))", "Nullable (Array (UInt8))"] {
+        assert_eq!(
+            sent(type_name, Param::Null),
+            Err(Refusal::InvalidParams(ParamFault::SlotType(1))),
+            "{type_name}"
+        );
+    }
 }
 
 #[test]

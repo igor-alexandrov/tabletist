@@ -1408,6 +1408,61 @@ mod tests {
         assert_eq!(bigquery.json()["execution"], "query_job");
     }
 
+    /// What `--params` may say for a type that JSON has no exact form of,
+    /// from the JSON to the text the server is sent.
+    #[test]
+    fn clickhouse_takes_what_json_cannot_say_as_a_string() {
+        let checked = |type_name: &str, given: &str| {
+            let given: Vec<Json> = serde_json::from_str(given).unwrap();
+            let sql = format!("SELECT {{p1:{type_name}}}");
+            let params = params(&given)?;
+            agent::check_read(Dialect::ClickHouse, &sql, &params)
+                .map(drop)
+                .map_err(Refused::from)
+        };
+        for (type_name, given) in [
+            ("UInt64", r#"["18446744073709551615"]"#),
+            ("UInt64", "[9223372036854775807]"),
+            ("Int256", r#"["-170141183460469231731687303715884105729"]"#),
+            ("Decimal(4, 2)", r#"["12.34"]"#),
+            ("Decimal(4, 2)", "[12]"),
+            ("Date", r#"["2026-01-31"]"#),
+            ("DateTime", r#"["2026-01-31 10:00:00"]"#),
+            (
+                "DateTime64(9, 'UTC')",
+                r#"["2026-01-31T10:00:00.123456789"]"#,
+            ),
+            ("Nullable (Date)", "[null]"),
+            ("Nullable (Date)", r#"["2026-01-31"]"#),
+        ] {
+            assert!(checked(type_name, given).is_ok(), "{type_name} of {given}");
+        }
+        for (type_name, given, said) in [
+            ("UInt64", "[18446744073709551615]", "Send it as a string"),
+            (
+                "UInt64",
+                r#"["18446744073709551616"]"#,
+                "a string of its digits",
+            ),
+            ("UInt128", "[99999999999999999999]", "may lose digits"),
+            ("Decimal(4, 2)", "[12.34]", "may lose digits"),
+            ("Decimal(4, 2)", r#"["12.345"]"#, "a string of its digits"),
+            ("Date", r#"["31.01.2026"]"#, "2026-01-31"),
+            ("Date", "[20260131]", "2026-01-31"),
+            ("DateTime", r#"["2026-01-31T10:00:00Z"]"#, "with no zone"),
+            ("UInt8", r#"["1"]"#, "holds as it is"),
+            ("UInt8", "[256]", "holds as it is"),
+        ] {
+            let refused = checked(type_name, given).unwrap_err();
+            assert_eq!(refused.code, code::INVALID_PARAMS, "{type_name} of {given}");
+            let message = refused.message;
+            assert!(message.contains(said), "{type_name} of {given}: {message}");
+            for value in ["12.345", "31.01", "18446744073709551616", "10:00:00Z"] {
+                assert!(!message.contains(value), "{message}");
+            }
+        }
+    }
+
     /// A gateway of one connection whose schema `main` has three tables,
     /// counting what it is asked to describe.
     struct Counted {

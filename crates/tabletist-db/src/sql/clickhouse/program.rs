@@ -230,6 +230,15 @@ impl Parser<'_> {
                 depth += 1;
             } else if self.is_mark(ahead, ")") {
                 depth = depth.saturating_sub(1);
+            } else if self.is_mark(ahead, "{") {
+                // A value's place, whose number and type name no table.
+                // What is not one is refused where it is read.
+                while !self.is_mark(ahead, "}") {
+                    if self.kind(ahead).is_none() {
+                        return;
+                    }
+                    ahead += 1;
+                }
             } else if self.is_name(ahead) && !self.is_mark(ahead + 1, "(") {
                 ahead += self.note(ahead, false) - 1;
             } else if self.kind(ahead).is_none() {
@@ -402,6 +411,21 @@ mod tests {
             ("SELECT 0 IN t ? 1 : 2", &["t?"]),
             ("SELECT a FROM t JOIN u ON a IN v", &["t", "u", "v?"]),
             ("EXPLAIN SELECT 0 IN t", &["t?"]),
+            // A value's place has a name and a type, and neither is one.
+            ("SELECT 0 IN ({p1:UInt32}, {p2:UInt32})", &[]),
+            ("SELECT 0 IN ({p1:Nullable(Decimal(9, 2))})", &[]),
+            ("SELECT 0 IN ( { p1 : Nullable ( String ) } )", &[]),
+            ("SELECT 0 IN {p1:UInt32}", &[]),
+            (
+                "SELECT 0 IN ({p1:UInt32}, t, {p2:UInt32}, u.v)",
+                &["t?", "u.v?"],
+            ),
+            ("SELECT 0 IN (({p1:UInt32}, t), u)", &["t?", "u?"]),
+            ("SELECT 0 IN ({p1:UInt32}) AND 0 IN p1", &["p1?"]),
+            (
+                "SELECT 0 IN ({p1:UInt32}, (SELECT a FROM UInt32))",
+                &["UInt32"],
+            ),
         ] {
             assert_eq!(tables(sql), named, "{sql}");
         }

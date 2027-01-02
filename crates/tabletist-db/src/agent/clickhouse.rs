@@ -334,6 +334,8 @@ enum Kind {
 enum Misfit {
     Null,
     Value,
+    /// A float, for a type that keeps every digit.
+    Float,
 }
 
 impl Misfit {
@@ -341,7 +343,28 @@ impl Misfit {
         match self {
             Self::Null => ParamFault::NullNotTaken { position, family },
             Self::Value => ParamFault::SlotDoesNotHold { position, family },
+            Self::Float => ParamFault::SlotTakesAString { position, family },
         }
+    }
+}
+
+/// How a value of `family` is written where it goes as a string, said after
+/// why it was refused; nothing of a type with no more to say.
+pub(super) fn spelling(family: &str) -> &'static str {
+    match family {
+        "Date" | "Date32" => " Send a day as a string, \"2026-01-31\".",
+        "DateTime" | "DateTime64" => {
+            " Send a time as a string with no zone, \"2026-01-31 10:00:00\", and as many digits \
+             of a second as the type has."
+        }
+        "Decimal" | "Decimal32" | "Decimal64" | "Decimal128" | "Decimal256" => {
+            " Send a decimal as a string of its digits, \"12.34\"."
+        }
+        "UInt64" | "Int128" | "UInt128" | "Int256" | "UInt256" => {
+            " Send a whole number that a signed 64-bit one does not hold as a string of its digits, \
+             \"18446744073709551615\"."
+        }
+        _ => "",
     }
 }
 
@@ -385,11 +408,11 @@ impl Bound {
     /// value is sent as: an array, an enumeration, a name of SQL's.
     fn of(written: &str) -> Option<Self> {
         let written = written.trim();
-        if let Some(inner) = written
-            .strip_prefix("Nullable(")
-            .and_then(|rest| rest.strip_suffix(')'))
+        // A space may stand before a bracket, as the grammar reads it.
+        if let Some((name, rest)) = written.split_once('(')
+            && name.trim_end() == "Nullable"
         {
-            let inner = Self::of(inner)?;
+            let inner = Self::of(rest.strip_suffix(')')?)?;
             return (!inner.nullable).then_some(Self {
                 nullable: true,
                 ..inner
@@ -475,12 +498,28 @@ impl Bound {
                 whole(&value.to_string(), signed, bits)
             }
             (Kind::Int { signed, bits }, Param::Decimal(value)) => whole(value, signed, bits),
+            // A number in JSON is exact as far as an `i64`. Of a type that
+            // holds more, any value may be its digits in a string; of the
+            // others a string is a mistake.
+            (Kind::Int { signed, bits }, Param::Text(value)) if past_i64(signed, bits) => {
+                digits(value).and_then(|value| whole(&value, signed, bits))
+            }
+            (Kind::Int { signed, bits }, Param::Float(value))
+                if past_i64(signed, bits) && value.fract() == 0.0 =>
+            {
+                return Err(Misfit::Float);
+            }
             (Kind::Decimal { precision, scale }, Param::Int(value)) => {
                 Some(value.to_string()).filter(|text| values::fits(text, precision, scale))
             }
             (Kind::Decimal { precision, scale }, Param::Decimal(value)) => {
                 Some(value.clone()).filter(|text| values::fits(text, precision, scale))
             }
+            (Kind::Decimal { precision, scale }, Param::Text(value)) => {
+                values::decimal_within(value, MAX_DIGITS)
+                    .filter(|text| values::fits(text, precision, scale))
+            }
+            (Kind::Decimal { .. }, Param::Float(_)) => return Err(Misfit::Float),
             // Each whole number up to there is a float of its own.
             (Kind::Float64, Param::Int(value)) => {
                 (value.unsigned_abs() <= 1 << 53).then(|| value.to_string())
@@ -499,6 +538,20 @@ impl Bound {
                 (value.len() <= bytes).then(|| value.clone())
             }
             (Kind::Uuid, Param::Text(value)) => is_uuid(value).then(|| value.clone()),
+            // JSON has no day and no time: each is a string there, and is
+            // read as strictly as one that came typed.
+            (Kind::Date | Kind::Date32, Param::Text(value)) => {
+                return match values::date(value) {
+                    Some(value) => self.text(&Param::Date(value)),
+                    None => Err(Misfit::Value),
+                };
+            }
+            (Kind::DateTime | Kind::Moment(_), Param::Text(value)) => {
+                return match values::timestamp_within(value, 9) {
+                    Some(value) => self.text(&Param::Timestamp(value)),
+                    None => Err(Misfit::Value),
+                };
+            }
             (Kind::Date, Param::Date(value)) => within(value, "1970-01-01", "2149-06-06"),
             (Kind::Date32, Param::Date(value)) => within(value, "1900-01-01", "2299-12-31"),
             // The zone is the server's to know where the type names none,
@@ -520,6 +573,36 @@ impl Bound {
     }
 }
 
+/// The digits of the widest decimal.
+const MAX_DIGITS: usize = 76;
+
+/// The ends of the 256-bit integers, as digits alone.
+const MAX_UINT256: &str =
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+const MAX_INT256: &str =
+    "57896044618658097711785492504343953926634992332820282019728792003956564819967";
+const MIN_INT256: &str =
+    "57896044618658097711785492504343953926634992332820282019728792003956564819968";
+
+/// Whether an integer type holds values that no `i64` does.
+fn past_i64(signed: bool, bits: u32) -> bool {
+    bits > if signed { 64 } else { 32 }
+}
+
+/// `-?[0-9]+`, without the zeros it begins with and without the minus of a
+/// zero.
+fn digits(text: &str) -> Option<String> {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    if unsigned.is_empty() || !unsigned.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let minus = if unsigned.len() < text.len() { "-" } else { "" };
+    Some(match unsigned.trim_start_matches('0') {
+        "" => "0".to_owned(),
+        digits => format!("{minus}{digits}"),
+    })
+}
+
 /// The whole number `canonical` ([`values::decimal`]'s form), where an
 /// integer of so many bits holds it.
 fn whole(canonical: &str, signed: bool, bits: u32) -> Option<String> {
@@ -530,8 +613,17 @@ fn whole(canonical: &str, signed: bool, bits: u32) -> Option<String> {
     let negative = whole.starts_with('-');
     let holds = match (signed, bits) {
         (false, _) if negative => whole == "-0",
-        // Of the digits a decimal may have here, 256 bits hold any.
-        (_, 256) => true,
+        // No integer of Rust's is as wide: of two with no zeros before
+        // them, the longer is the larger, and else the first digit apart.
+        (signed, 256) => {
+            let digits = whole.strip_prefix('-').unwrap_or(whole);
+            let most = match (signed, negative) {
+                (false, _) => MAX_UINT256,
+                (true, false) => MAX_INT256,
+                (true, true) => MIN_INT256,
+            };
+            (digits.len(), digits) <= (most.len(), most)
+        }
         (true, bits) => whole
             .parse::<i128>()
             .is_ok_and(|value| value >> (bits - 1) == value >> 127),

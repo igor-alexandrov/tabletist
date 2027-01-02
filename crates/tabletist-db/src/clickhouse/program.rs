@@ -17,6 +17,7 @@ use tokio::time::Instant;
 use super::catalog::{cells, text};
 use super::http::TOO_LONG;
 use super::read::{Room, TOO_LARGE};
+use super::types::Width;
 use super::{AT_THE_END, Counted, ROWS, Session, script};
 use crate::agent::clickhouse::{Bits, Checked, kept};
 use crate::agent::{Limits, MAX_ANSWER_HELD, ParamFault, Refusal};
@@ -271,10 +272,24 @@ impl Capped {
         if !self.cut(counted)? {
             return Ok(());
         }
+        page.has_more = true;
+        // All that came is within it, and more rows were asked than kept.
+        if counted.is_some_and(|counted| counted.bytes <= self.bytes) {
+            return Ok(());
+        }
         let came = page.rows.len();
         let mut left = self.bytes;
+        let widths: Vec<Width> = page
+            .columns
+            .iter()
+            .map(|column| Width::of(&column.type_name))
+            .collect();
         let fit = page.rows.iter().take_while(|row| {
-            let size = row.iter().map(size).fold(0, u64::saturating_add);
+            let sizes = row
+                .iter()
+                .zip(&widths)
+                .map(|(value, width)| size(value, *width));
+            let size = sizes.fold(0, u64::saturating_add);
             left.checked_sub(size)
                 .inspect(|less| left = *less)
                 .is_some()
@@ -284,7 +299,6 @@ impl Capped {
             return Err(Error::query(NONE_FITS));
         }
         page.rows.truncate(fit);
-        page.has_more = true;
         Ok(())
     }
 
@@ -304,15 +318,14 @@ impl Capped {
 const NONE_FITS: &str = "one row of the answer is larger than the user's settings profile or \
      Tabletist lets an answer be; ask for fewer columns or shorter values";
 
-/// A value's bytes, never fewer than the server counts for a text: that has
-/// its length beside it.
-fn size(value: &Value) -> u64 {
+/// The bytes the server may count for a value of a column of `width`.
+fn size(value: &Value, width: Width) -> u64 {
     let text = match value {
         Value::Text(text) => text.len(),
         Value::Bytes(bytes) => bytes.len(),
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 0,
     };
-    (text as u64).saturating_add(8)
+    width.bytes(text)
 }
 
 /// A question of ours, with `params` for its slots: its answer is whole.

@@ -266,6 +266,14 @@ fn is_read(server: &Server, place: &Place) {
         ("SELECT {p1:UInt8}", "[256]"),
         ("SELECT {p1:UInt8}", "[null]"),
         ("SELECT {p1:UInt8}", "[\"Emma\"]"),
+        ("SELECT {p1:UInt8}", "[\"1\"]"),
+        ("SELECT {p1:UInt64}", "[18446744073709551615]"),
+        ("SELECT {p1:UInt64}", "[\"18446744073709551616\"]"),
+        ("SELECT {p1:UInt128}", "[99999999999999999999]"),
+        ("SELECT {p1:Decimal(4, 2)}", "[12.34]"),
+        ("SELECT {p1:Decimal(4, 2)}", "[\"12.345\"]"),
+        ("SELECT {p1:Date}", "[\"2026-02-29\"]"),
+        ("SELECT {p1:DateTime}", "[\"2026-01-31 10:00:00Z\"]"),
         ("SELECT ?", "[1]"),
         ("SELECT $1", "[1]"),
     ] {
@@ -273,6 +281,24 @@ fn is_read(server: &Server, place: &Place) {
         assert_eq!(said.code, 2, "{sql} {params}: {said:?}");
         assert!(!said.stderr.contains("Emma"), "{said:?}");
     }
+
+    // What JSON has no exact form of is its digits in a string.
+    let sql = "SELECT toString({p1:UInt64}), toString({p2:Decimal(4, 2)}), \
+               toString({p3:Date}), toString({p4:DateTime('UTC')}), \
+               toString({p5:DateTime64(9, 'UTC')}), {p6:Nullable (Int128)}";
+    let written = json!([
+        "18446744073709551615",
+        "12.34",
+        "2026-01-31",
+        "2026-01-31 10:00:00",
+        "2026-01-31 10:00:00.123456789",
+        null
+    ]);
+    let said = given(place, sql, &written.to_string());
+    assert_eq!(rows(&said), json!([written]), "{said:?}");
+    let sql =
+        format!("SELECT id FROM {table} WHERE id IN ({{p1:UInt32}}, {{p2:UInt32}}) ORDER BY id");
+    assert_eq!(rows(&given(place, &sql, "[2, 4]")), json!([[2], [4]]));
 
     // One analytical read, and its plan.
     let sql = format!(

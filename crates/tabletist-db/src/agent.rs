@@ -343,6 +343,12 @@ pub enum ParamFault {
         position: usize,
         family: &'static str,
     },
+    /// The value is a JSON number with a fraction or an exponent, which is
+    /// read as a float, for a type that keeps every digit.
+    SlotTakesAString {
+        position: usize,
+        family: &'static str,
+    },
     /// The same of a null, where the type is not `Nullable`.
     NullNotTaken {
         position: usize,
@@ -482,7 +488,14 @@ impl fmt::Display for Refusal {
             Self::InvalidParams(ParamFault::SlotDoesNotHold { position, family }) => write!(
                 f,
                 "Parameter {position} is not a value that {family} holds as it is, and \
-                 ClickHouse would change it without a word."
+                 ClickHouse would change it without a word.{}",
+                clickhouse::spelling(family)
+            ),
+            Self::InvalidParams(ParamFault::SlotTakesAString { position, family }) => write!(
+                f,
+                "Parameter {position} is a JSON number that is read as a float, which may lose \
+                 digits that {family} keeps.{}",
+                clickhouse::spelling(family)
             ),
             Self::InvalidParams(ParamFault::NullNotTaken { position, family }) => write!(
                 f,

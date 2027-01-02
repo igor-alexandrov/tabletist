@@ -269,7 +269,11 @@ rephrase it to get past a refusal.
 
    On ClickHouse a placeholder has the value's number, from 1, and the
    type it is read as. A value used twice has its placeholder twice, with
-   the same type, and one that may be `null` a `Nullable` type:
+   the same type, and one that may be `null` a `Nullable` type. Send a
+   decimal (`"12.34"`), an integer that a signed 64-bit one does
+   not hold (`"18446744073709551615"`), a date (`"2026-01-31"`) and a time with no
+   zone (`"2026-01-31 10:00:00"`) as strings, and the smaller integers as
+   numbers:
 
    ```sh
    tabletist query "Bookshop events · production" --stdin --params '["view", 100]' --format json <<'SQL'
@@ -282,8 +286,8 @@ rephrase it to get past a refusal.
    ```
 
    There you read tables that hold their own rows. A view, a table that
-   reads from elsewhere, a system table, a `SETTINGS` clause and a
-   function Tabletist does not know are refused. Do not look for another
+   reads from elsewhere, a system table other than `system.one`, a
+   `SETTINGS` clause and a function Tabletist does not know are refused. Do not look for another
    way to what was refused: tell the person.
 
    `--compact` writes the same answer smaller, for an answer that is for

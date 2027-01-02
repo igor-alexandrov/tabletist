@@ -146,12 +146,19 @@ fn a_time_is_only_rounded_down() {
 }
 
 fn page_of(texts: &[usize]) -> RowPage {
+    let text = |length: &usize| Value::Text("x".repeat(*length).into());
+    column_of("String", texts.iter().map(text))
+}
+
+/// A page of one column of the type.
+fn column_of(type_name: &str, values: impl IntoIterator<Item = Value>) -> RowPage {
     RowPage {
-        columns: Vec::new(),
-        rows: texts
-            .iter()
-            .map(|length| vec![Value::Text("x".repeat(*length).into())])
-            .collect(),
+        columns: vec![crate::ColumnMeta {
+            name: "a".into(),
+            type_name: type_name.into(),
+            kind: crate::ValueKind::Other,
+        }],
+        rows: values.into_iter().map(|value| vec![value]).collect(),
         has_more: false,
         ordered_by_key: false,
         elapsed: Duration::ZERO,
@@ -196,6 +203,80 @@ fn rows_past_the_users_bytes_are_dropped_though_they_came() {
     let mut page = page_of(&[1, 2, 3]);
     capped.keep_within(&mut page, within).unwrap();
     assert_eq!((page.rows.len(), page.has_more), (3, false));
+}
+
+/// A small number is as wide as the largest of its column, and a null and
+/// what a list holds are too: no more is given than the cap allows.
+#[test]
+fn a_value_is_dropped_by_the_width_of_its_column() {
+    let capped = |bytes| {
+        let caps = Caps {
+            seconds: 0.0,
+            rows: 0,
+            bytes,
+        };
+        caps.within(10, Duration::from_secs(1)).unwrap()
+    };
+    let over = |bytes| {
+        Some(Counted {
+            rows: 2,
+            bytes: bytes + 1,
+        })
+    };
+    let (one, null) = (Value::Int(1), Value::Null);
+    let list = Value::Text("[1]".into());
+    for (type_name, value, cap, kept) in [
+        ("Int256", &one, 32, 1),
+        ("Int256", &one, 63, 1),
+        ("Int256", &one, 64, 2),
+        ("UInt128", &one, 31, 1),
+        ("Int64", &one, 16, 2),
+        ("Nullable(Int256)", &one, 65, 1),
+        ("Nullable(Int256)", &null, 65, 1),
+        ("Nullable(Int256)", &null, 66, 2),
+        ("LowCardinality(Nullable(Int256))", &one, 150, 1),
+        ("Array(Int256)", &list, 64, 1),
+        ("Tuple(Int256, Int256)", &list, 127, 1),
+    ] {
+        let mut page = column_of(type_name, [value.clone(), value.clone()]);
+        capped(cap).keep_within(&mut page, over(cap)).unwrap();
+        let found = (page.rows.len(), page.has_more);
+        assert_eq!(found, (kept, true), "{type_name} within {cap}");
+    }
+    let mut page = column_of("Int256", [one.clone()]);
+    let refused = capped(31).keep_within(&mut page, over(31));
+    assert_eq!(refused, Err(Error::query(NONE_FITS)));
+    // Cut for its rows alone, all of what came is within the cap by the
+    // server's own count: none goes for what its text might have held.
+    let mut page = column_of("Array(UInt8)", [list.clone(), list]);
+    let many = Some(Counted {
+        rows: 11,
+        bytes: 20,
+    });
+    capped(20).keep_within(&mut page, many).unwrap();
+    assert_eq!((page.rows.len(), page.has_more), (2, true));
+}
+
+#[tokio::test]
+async fn a_wide_number_counts_as_the_server_counts_it() {
+    let Some(session) = live().await else { return };
+    let caps = Caps {
+        seconds: 0.0,
+        rows: 0,
+        bytes: 32,
+    };
+    let capped = caps.within(10, Duration::from_secs(20)).unwrap();
+    for sql in [
+        "SELECT toInt256(number) FROM numbers(2)",
+        "SELECT toUInt256(number) FROM numbers(2)",
+    ] {
+        let (mut page, taken) = session
+            .run_within(|_| sql.to_owned(), &[], 10, &capped.settings(), CUT)
+            .await
+            .unwrap();
+        capped.keep_within(&mut page, taken.counted).unwrap();
+        assert_eq!((page.rows.len(), page.has_more), (1, true), "{sql}");
+    }
 }
 
 #[test]
@@ -442,6 +523,51 @@ async fn cells_keep_what_the_statement_gave() {
         .unwrap();
     assert_eq!(twice.columns.len(), 2);
     assert_eq!(twice.rows[0].len(), 2);
+
+    // What JSON has no exact form of goes as a string, and the server holds
+    // it to the last digit: the ends of each type.
+    let nines = format!("{}.99", "9".repeat(74));
+    for (type_name, written, read_as) in [
+        ("UInt64", "18446744073709551615", None),
+        ("Int128", "-170141183460469231731687303715884105728", None),
+        (
+            "UInt256",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            None,
+        ),
+        (
+            "Int256",
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+            None,
+        ),
+        ("Decimal(76, 2)", &*nines, None),
+        ("Nullable (Decimal (4, 2))", "-012.30", Some("-12.3")),
+        ("Date", "1970-01-01", None),
+        ("Date", "2149-06-06", None),
+        ("Date32", "1900-01-01", None),
+        ("Date32", "2299-12-31", None),
+        (
+            "DateTime('UTC')",
+            "2106-02-06T23:59:59",
+            Some("2106-02-06 23:59:59"),
+        ),
+        (
+            "DateTime64(9, 'UTC')",
+            "2262-04-10 23:59:59.123456789",
+            None,
+        ),
+        ("DateTime64(3, 'UTC')", "1900-01-02 00:00:00.125", None),
+    ] {
+        let sql = format!("SELECT toString({{p1:{type_name}}})");
+        let params = [Param::Text(written.into())];
+        let answer = read_with(&session, &sql, &params, within(1, 20)).await;
+        let expected = text(read_as.unwrap_or(written));
+        assert_eq!(
+            answer.unwrap().rows,
+            [[expected]],
+            "{type_name} of {written}"
+        );
+    }
 
     // Read as infinity there, so nothing is run with it.
     let error = read_with(
@@ -726,6 +852,12 @@ async fn reads_by_grant(port: u16) {
     let whole = open(port, WHOLE_READER, TEST_KEY, "").await;
     let sql = "SELECT id FROM ch525_shop.books";
     assert_eq!(read(&whole, sql).await.unwrap().rows.len(), 3);
+    // A value's place is no table, to be asked about by its name or type.
+    let listed =
+        "SELECT id FROM ch525_shop.books WHERE id IN ({p1:UInt64}, {p2:Nullable (UInt64)})";
+    let values = [Param::Int(1), Param::Text("18446744073709551615".into())];
+    let found = read_with(&whole, listed, &values, within(10, 20)).await;
+    assert_eq!(found.unwrap().rows.len(), 1);
     // What the user is not shown, the server does not tell from what is not
     // there, and neither does the refusal.
     for name in ["seen", "nowhere"] {

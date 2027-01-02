@@ -11,6 +11,11 @@ pub const MAX_DECIMAL_DIGITS: usize = 38;
 /// point, the fraction as written (its zeros say its scale), and no minus
 /// on a zero.
 pub fn decimal(text: &str) -> Option<String> {
+    decimal_within(text, MAX_DECIMAL_DIGITS)
+}
+
+/// [`decimal`], of at most `most` significant digits.
+pub(super) fn decimal_within(text: &str, most: usize) -> Option<String> {
     let (negative, unsigned) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -27,7 +32,7 @@ pub fn decimal(text: &str) -> Option<String> {
     let whole = if whole.is_empty() { "0" } else { whole };
     let fraction = fraction.unwrap_or("");
     let significant = whole.trim_start_matches('0').len() + fraction.len();
-    if significant > MAX_DECIMAL_DIGITS || fraction.len() > MAX_DECIMAL_DIGITS {
+    if significant > most || fraction.len() > most {
         return None;
     }
     let zero = whole == "0" && fraction.bytes().all(|byte| byte == b'0');
@@ -145,6 +150,11 @@ pub fn date(text: &str) -> Option<String> {
 /// digits of a second's fraction, and no zone, as `YYYY-MM-DD HH:MM:SS`
 /// with the fraction as written.
 pub fn timestamp(text: &str) -> Option<String> {
+    timestamp_within(text, 6)
+}
+
+/// [`timestamp`], with at most `most` digits of a second's fraction.
+pub(super) fn timestamp_within(text: &str, most: usize) -> Option<String> {
     if text.len() < 16 || !text.is_char_boundary(10) {
         return None;
     }
@@ -168,7 +178,7 @@ pub fn timestamp(text: &str) -> Option<String> {
             None => (two(seconds, 59)?, None),
             Some((whole, fraction)) => {
                 let fits = !fraction.is_empty()
-                    && fraction.len() <= 6
+                    && fraction.len() <= most
                     && fraction.bytes().all(|byte| byte.is_ascii_digit());
                 if !fits {
                     return None;
