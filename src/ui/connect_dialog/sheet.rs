@@ -500,34 +500,43 @@ fn onepassword_fields(
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let role = skin.value_role();
-    let small = TextRole::Secondary;
-    let height = skin.field_height();
-    labelled(
-        ui,
-        &skin.say(msgid("1Password account")),
-        small,
-        skin,
-        |ui| {
-            let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
-            ui.add(input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint))
-        },
-    );
-    ui.add_space(10.0);
-    labelled(
-        ui,
-        &skin.say(msgid("Secret reference")),
-        small,
-        skin,
-        |ui| {
-            let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
-            ui.add(input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint))
-        },
-    );
-    ui.add_space(4.0);
-    let text = super::ONEPASSWORD_NOTE.say(skin.locale);
-    note(ui, &text, skin.palette.dim, skin);
-    ui.add_space(8.0);
+    ui.horizontal(|ui| super::password_picker(ui, form, skin, actions));
+    ui.add_space(6.0);
+    if !super::password_summary(ui, form, skin) {
+        return;
+    }
+    if form.onepassword_manual {
+        let role = skin.value_role();
+        let small = TextRole::Secondary;
+        let height = skin.field_height();
+        labelled(
+            ui,
+            &skin.say(msgid("1Password account")),
+            small,
+            skin,
+            |ui| {
+                let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
+                ui.add(input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint))
+            },
+        );
+        ui.add_space(10.0);
+        labelled(
+            ui,
+            &skin.say(msgid("Secret reference")),
+            small,
+            skin,
+            |ui| {
+                let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
+                ui.add(
+                    input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint),
+                )
+            },
+        );
+        ui.add_space(4.0);
+        let text = super::ONEPASSWORD_NOTE.say(skin.locale);
+        note(ui, &text, skin.palette.dim, skin);
+        ui.add_space(8.0);
+    }
     ui.horizontal(|ui| super::access_row(ui, form, skin, actions));
 }
 

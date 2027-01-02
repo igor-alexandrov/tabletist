@@ -162,6 +162,16 @@ fn the_pointer_chooses_each_source_in_every_look() {
                 let name = look.label(name);
                 click_at(&mut harness, &name, Role::RadioButton);
                 assert_eq!(form(&mut harness).password_source(), source);
+                if source == PasswordMode::OnePassword {
+                    assert!(form(&mut harness).picker.is_some());
+                    assert!(harness.has(&look.label("Choose a 1Password account")));
+                    harness.press(Key::Escape, Modifiers::NONE);
+                    assert!(form(&mut harness).picker.is_none());
+                    assert!(!harness.has(&look.label("1Password account")));
+                    assert!(!harness.has(&look.label("Secret reference")));
+                    assert!(!harness.has("Test access"));
+                    click_at(&mut harness, &look.label("Enter manually"), Role::CheckBox);
+                }
                 let tree = harness.settle();
                 assert_eq!(radio(&tree, &name).toggled(), Some(Toggled::True));
                 for each in ["Secret reference", "Password command", "Password"] {
@@ -199,7 +209,11 @@ fn the_keyboard_fills_the_place_and_tests_access_in_every_look() {
         tab_to(&mut harness, &look.label("1Password"));
         harness.press(Key::Space, Modifiers::NONE);
         assert!(form(&mut harness).uses_onepassword(), "{}", look.name);
-        assert_eq!(focused(&harness.settle()), look.label("1Password"));
+        assert!(form(&mut harness).picker.is_some());
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(focused(&harness.settle()), "Choose password…");
+        tab_to(&mut harness, &look.label("Enter manually"));
+        harness.press(Key::Space, Modifiers::NONE);
         tab_to(&mut harness, &look.label("1Password account"));
         harness.frame(vec![Event::Text(place.account.as_str().into())]);
         tab_to(&mut harness, &look.label("Secret reference"));
@@ -277,6 +291,7 @@ fn an_edit_takes_away_what_was_said_of_the_old_place() {
             }));
         harness.settle();
         assert_eq!(form(&mut harness).test, TestState::Passed);
+        click_at(&mut harness, &look.label("Enter manually"), Role::CheckBox);
         tab_to(&mut harness, &look.label("Secret reference"));
         harness.press(Key::End, Modifiers::NONE);
         harness.frame(vec![Event::Text("2".into())]);
@@ -310,6 +325,7 @@ fn the_sources_fit_and_are_said_in_the_persons_language() {
             let mut harness = opened(look, Driver::Postgres);
             harness.app.locale = locale;
             form(&mut harness).set_password_source(PasswordMode::OnePassword);
+            form(&mut harness).onepassword_manual = true;
             form(&mut harness).onepassword_account = "hunter2".into();
             harness.finish_animations();
             let say = |english: &'static str| look.label(&gettext(locale, english));

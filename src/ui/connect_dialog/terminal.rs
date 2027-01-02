@@ -634,43 +634,55 @@ fn terminal_onepassword(
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let role = TextRole::OBody;
-    let height = skin.field_height();
-    terminal_row(
-        ui,
-        &skin.say(msgid("1Password account")),
-        skin,
-        |ui, label| {
-            let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
-            ui.add(input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint))
-                .labelled_by(label);
-        },
-    );
-    terminal_row(
-        ui,
-        &skin.say(msgid("Secret reference")),
-        skin,
-        |ui, label| {
-            let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
-            ui.add(input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint))
-                .labelled_by(label);
-        },
-    );
-    // The note keeps the case of what is typed in a shell, and takes the
-    // lines it needs.
-    let text = super::ONEPASSWORD_NOTE.say(skin.locale);
-    let lines = Text::one(
-        skin.look,
-        widgets::secondary(skin.look),
-        &text,
-        skin.palette.dim,
-    )
-    .wrap(ui.available_width() - 164.0)
-    .layout(ui.ctx())
-    .height();
-    terminal_row_of(ui, "", lines, skin, |ui, _| {
-        note(ui, &text, skin.palette.dim, skin);
+    terminal_row(ui, "", skin, |ui, _| {
+        super::password_picker(ui, form, skin, actions)
     });
+    if !super::password_summary(ui, form, skin) {
+        return;
+    }
+    if form.onepassword_manual {
+        let role = TextRole::OBody;
+        let height = skin.field_height();
+        terminal_row(
+            ui,
+            &skin.say(msgid("1Password account")),
+            skin,
+            |ui, label| {
+                let hint = hint(ui, &skin.say(super::ACCOUNT_HINT), role, skin);
+                ui.add(
+                    input(ui, &mut form.onepassword_account, role, height, skin).hint_text(hint),
+                )
+                .labelled_by(label);
+            },
+        );
+        terminal_row(
+            ui,
+            &skin.say(msgid("Secret reference")),
+            skin,
+            |ui, label| {
+                let hint = hint(ui, &skin.say(super::REFERENCE_HINT), role, skin);
+                ui.add(
+                    input(ui, &mut form.onepassword_reference, role, height, skin).hint_text(hint),
+                )
+                .labelled_by(label);
+            },
+        );
+        // The note keeps the case of what is typed in a shell, and takes the
+        // lines it needs.
+        let text = super::ONEPASSWORD_NOTE.say(skin.locale);
+        let lines = Text::one(
+            skin.look,
+            widgets::secondary(skin.look),
+            &text,
+            skin.palette.dim,
+        )
+        .wrap(ui.available_width() - 164.0)
+        .layout(ui.ctx())
+        .height();
+        terminal_row_of(ui, "", lines, skin, |ui, _| {
+            note(ui, &text, skin.palette.dim, skin);
+        });
+    }
     terminal_row(ui, "", skin, |ui, _| {
         super::access_row(ui, form, skin, actions);
     });

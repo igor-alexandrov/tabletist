@@ -2716,6 +2716,9 @@ pub struct ConnectionForm {
     /// reference ([`Self::typed_onepassword`] checks them).
     pub onepassword_account: String,
     pub onepassword_reference: String,
+    /// Manual entry is optional. The picker labels live only in this dialog.
+    pub onepassword_manual: bool,
+    pub onepassword_selection: Option<(OnePasswordTyped, String)>,
     /// What Test access found of that place.
     pub access: AccessState,
     /// The picker of that place, while it is open over the dialog.
@@ -3082,6 +3085,8 @@ impl Default for ConnectionForm {
             saved_command: Vec::new(),
             onepassword_account: String::new(),
             onepassword_reference: String::new(),
+            onepassword_manual: false,
+            onepassword_selection: None,
             access: AccessState::Idle,
             picker: None,
             focus_browse: false,
@@ -4318,11 +4323,24 @@ impl ConnectionForm {
         })
     }
 
+    /// Names from the picker apply only while both identifiers still match.
+    pub fn selected_password_label(&self) -> Option<&str> {
+        let ((account, reference), label) = self.onepassword_selection.as_ref()?;
+        (account == &self.onepassword_account && reference == &self.onepassword_reference)
+            .then_some(label.as_str())
+    }
+
     /// Puts the place the person picked in the fields, and closes the
     /// picker: what a Test or Test access said was of the place before.
     pub fn take_place(&mut self, place: &crate::connections::onepassword::OnePassword) {
         self.onepassword_account = place.account.as_str().into();
         self.onepassword_reference = place.reference.as_str().into();
+        self.onepassword_manual = false;
+        self.onepassword_selection = self.picker.as_ref().and_then(|picker| {
+            picker
+                .field_label(&place.reference)
+                .map(|label| (self.onepassword_typed(), label))
+        });
         self.close_picker();
         self.forget_stale();
     }

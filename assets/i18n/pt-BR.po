@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2027-01-01 10:40-0500\n"
+"POT-Creation-Date: 2026-12-31 15:48-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3173,6 +3173,14 @@ msgstr "Aguardando ao mesmo tempo é um número de 1 a 10."
 msgid "{table} is listed already."
 msgstr "{table} já está na lista."
 
+#: crates/tabletist-core/src/model/edited.rs
+msgid ""
+"This form has details you entered, which were kept. Save or cancel it, then "
+"start a new connection from 1Password."
+msgstr ""
+"Este formulário tem dados que você digitou, e eles foram mantidos. Salve-o "
+"ou cancele-o e depois comece uma nova conexão a partir do 1Password."
+
 #: crates/tabletist-core/src/model/keys.rs
 #, rust-format
 msgid "A connection has at most {n} prefix."
@@ -3838,14 +3846,6 @@ msgid "Your saved approvals could not be verified. Review programmatic access"
 msgstr ""
 "Não foi possível confirmar suas aprovações salvas. Revise o acesso "
 "programático"
-
-#: src/app/browsing.rs
-msgid ""
-"This form has details you entered, which were kept. Save or cancel it, then "
-"start a new connection from 1Password."
-msgstr ""
-"Este formulário tem dados que você digitou, e eles foram mantidos. Salve-o "
-"ou cancele-o e depois comece uma nova conexão a partir do 1Password."
 
 #: src/app/commands.rs
 #, rust-format
@@ -6955,6 +6955,10 @@ msgid "optional"
 msgstr "opcional"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "1Password field linked"
+msgstr "Campo do 1Password vinculado"
+
+#: src/ui/connect_dialog/mod.rs
 msgid "1Password gave the password"
 msgstr "O 1Password forneceu a senha"
 
@@ -6979,14 +6983,6 @@ msgid "Asking 1Password…"
 msgstr "Consultando o 1Password…"
 
 #: src/ui/connect_dialog/mod.rs
-msgid "Browse 1Password"
-msgstr "Procurar no 1Password"
-
-#: src/ui/connect_dialog/mod.rs
-msgid "Browse…"
-msgstr "Procurar…"
-
-#: src/ui/connect_dialog/mod.rs
 msgid "Cancel the 1Password check"
 msgstr "Cancelar a verificação do 1Password"
 
@@ -7001,6 +6997,10 @@ msgstr "Escolher um certificado de CA"
 #: src/ui/connect_dialog/mod.rs
 msgid "Choose a database file"
 msgstr "Escolher um arquivo de banco de dados"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Choose password…"
+msgstr "Escolher senha…"
 
 #: src/ui/connect_dialog/mod.rs src/ui/settings/keyboard_sheet.rs
 #: src/ui/workspace.rs
@@ -7059,6 +7059,10 @@ msgid ""
 msgstr ""
 "A edição está ativada. As alterações ficam guardadas até você salvar; salvar "
 "regrava o arquivo inteiro."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Enter manually"
+msgstr "Inserir manualmente"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Files connections have no URL. Choose a folder or files under Source."

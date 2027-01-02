@@ -1134,6 +1134,15 @@ fn source_choice(
     );
     if let Some(source) = clicked.filter(|source| *source != chosen) {
         actions.push(Action::SetPasswordSource(source));
+        // Only a deliberate choice starts browsing. Editing a saved
+        // connection or returning to a filled source never starts op.
+        if source == PasswordMode::OnePassword
+            && form.onepassword_account.is_empty()
+            && form.onepassword_reference.is_empty()
+            && !form.onepassword_manual
+        {
+            actions.push(Action::BrowseOnePassword(Browse::Open));
+        }
     }
 }
 
@@ -1167,13 +1176,11 @@ fn from_onepassword(form: &mut ConnectionForm, button: &Response, actions: &mut 
     }
 }
 
-/// Browse…, which picks the place in 1Password. Then Test access, or
-/// Cancel while 1Password is waited for, and beside it what came of it.
-/// Why it failed is said above the footer, as a Test's failure is.
-fn access_row(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+/// The common first row, above any optional manual fields.
+fn password_picker(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin { look, palette, .. } = *skin;
-    let browse = skin.say(msgid("Browse…"));
-    let opener = side_button(&browse, &msgid("Browse 1Password").say(skin.locale), skin)
+    let browse = msgid("Choose password…").say(skin.locale);
+    let opener = side_button(&skin.look.label(&browse), &browse, skin)
         .keyed("password-browse")
         .show(ui, skin.field_height(), look, palette);
     if opener.clicked() {
@@ -1188,6 +1195,41 @@ fn access_row(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
             opener.request_focus();
         }
     }
+    ui.add_space(8.0);
+    widgets::checkbox(
+        ui,
+        &mut form.onepassword_manual,
+        &skin.say(msgid("Enter manually")),
+        look,
+        palette,
+    );
+}
+
+/// A picked field can be checked without exposing its reference. A saved
+/// connection has only identifiers, so opening it needs no 1Password lookup.
+fn password_summary(ui: &mut Ui, form: &ConnectionForm, skin: &Skin) -> bool {
+    if form.onepassword_manual {
+        return true;
+    }
+    if form.typed_onepassword().is_err() {
+        return false;
+    }
+    let linked = skin.say(msgid("1Password field linked"));
+    let label = form.selected_password_label().unwrap_or(&linked);
+    let mut line = Text::one(
+        skin.look,
+        widgets::secondary(skin.look),
+        label,
+        skin.palette.text,
+    );
+    line.job_mut().wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
+    line.layout(ui.ctx()).label(ui).on_hover_text(label);
+    true
+}
+
+/// Test access, or Cancel while 1Password is answering.
+fn access_row(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    let Skin { look, palette, .. } = *skin;
     let running = matches!(form.access, AccessState::Running(_));
     let (text, name, action) = if running {
         (

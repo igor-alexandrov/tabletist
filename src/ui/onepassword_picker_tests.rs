@@ -30,7 +30,7 @@ fn form(harness: &mut Harness) -> &mut ConnectionForm {
     }
 }
 
-/// A connection's form with 1Password chosen, and the keyboard on Browse….
+/// A connection's form with 1Password chosen, and the keyboard on Choose password….
 fn opened(look: Look, driver: Driver) -> Harness {
     let mut harness = Harness::new();
     harness.set_look(look);
@@ -41,12 +41,12 @@ fn opened(look: Look, driver: Driver) -> Harness {
         .apply(Action::SetPasswordSource(PasswordMode::OnePassword));
     harness.finish_animations();
     for _ in 0..80 {
-        if focused_name(&harness.settle()) == "Browse 1Password" {
+        if focused_name(&harness.settle()) == "Choose password…" {
             return harness;
         }
         harness.press(Key::Tab, Modifiers::NONE);
     }
-    panic!("Browse… is no Tab stop in {}", look.name);
+    panic!("Choose password… is no Tab stop in {}", look.name);
 }
 
 fn asked(harness: &Harness) -> Vec<(RequestId, Step)> {
@@ -128,14 +128,17 @@ fn click(harness: &mut Harness, name: &str, role: Role) {
     harness.settle();
 }
 
-/// From Browse… to the form's fields by the keyboard alone, which is on
-/// the search of each list and on Browse… once the picker is gone.
+/// From Choose password… to the form's fields by the keyboard alone, which is on
+/// the search of each list and on Choose password… once the picker is gone.
 #[test]
 fn the_keyboard_browses_to_a_field_in_every_look() {
     for look in LOOKS {
         for driver in [Driver::Postgres, Driver::MySql] {
             let mut harness = opened(look, driver);
-            assert!(asked(&harness).is_empty(), "nothing before Browse…");
+            assert!(
+                asked(&harness).is_empty(),
+                "nothing before Choose password…"
+            );
             // Held: it opens the picker, and chooses nothing in it.
             for _ in 0..3 {
                 harness.frame(vec![key(Key::Enter, Modifiers::NONE)]);
@@ -186,7 +189,7 @@ fn the_keyboard_browses_to_a_field_in_every_look() {
             let place = form(&mut harness).typed_onepassword();
             assert_eq!(place, Ok(fixture::reader()), "{}", look.name);
             assert!(form(&mut harness).picker.is_none());
-            assert_eq!(focused_name(&harness.settle()), "Browse 1Password");
+            assert_eq!(focused_name(&harness.settle()), "Choose password…");
             // The form alone: not read, tested or saved.
             assert_eq!(harness.app.backend.sent.len(), sent, "{}", look.name);
             assert!(harness.app.connections.connections.is_empty());
@@ -200,7 +203,7 @@ fn the_keyboard_browses_to_a_field_in_every_look() {
 fn the_pointer_browses_and_confirms_in_every_look() {
     for look in LOOKS {
         let mut harness = opened(look, Driver::Postgres);
-        harness.click("Browse 1Password");
+        harness.click("Choose password…");
         answer(&mut harness, Ok(fixture::accounts()));
         let use_field = "Use this field";
         assert!(!harness.has(use_field));
@@ -221,11 +224,19 @@ fn the_pointer_browses_and_confirms_in_every_look() {
         click(&mut harness, use_field, Role::Button);
         let place = form(&mut harness).typed_onepassword();
         assert_eq!(place, Ok(fixture::reader()), "{}", look.name);
+        assert!(
+            harness.has("bookshop.example.com › Bookshop › Orders database › Reader › password")
+        );
+        assert!(!harness.has(&look.label("Secret reference")));
+        assert!(!harness.has(&look.label("1Password account")));
+        assert!(harness.has("Test access"));
+        form(&mut harness).onepassword_reference.push('2');
+        assert!(form(&mut harness).selected_password_label().is_none());
     }
 }
 
 /// The pointer leaves the keyboard on the search, whatever it presses and
-/// whichever list comes of it, and on Browse… once the picker is gone.
+/// whichever list comes of it, and on Choose password… once the picker is gone.
 #[test]
 fn the_search_has_the_keyboard_after_each_press_in_every_look() {
     for look in LOOKS {
@@ -234,8 +245,8 @@ fn the_search_has_the_keyboard_after_each_press_in_every_look() {
             let at = focused_name(&harness.settle());
             assert_eq!(at, look.label(name), "after {after} in {}", look.name);
         };
-        harness.click("Browse 1Password");
-        on(&mut harness, "Find an account", "Browse…");
+        harness.click("Choose password…");
+        on(&mut harness, "Find an account", "Choose password…");
         answer(&mut harness, Err(OnePasswordFailure::Refused));
         on(&mut harness, "Find an account", "a failure");
         click(&mut harness, &look.label("Try again"), Role::Button);
@@ -261,7 +272,7 @@ fn the_search_has_the_keyboard_after_each_press_in_every_look() {
         assert!(option(&tree, "Bookshop").is_none(), "{}", look.name);
         click(&mut harness, "Cancel", Role::Button);
         assert!(form(&mut harness).picker.is_none());
-        assert_eq!(focused_name(&harness.settle()), "Browse 1Password");
+        assert_eq!(focused_name(&harness.settle()), "Choose password…");
     }
 }
 
@@ -348,7 +359,7 @@ fn a_question_is_given_up_from_the_keyboard_in_every_look() {
         harness.press(Key::Escape, Modifiers::NONE);
         assert_eq!(stops(&harness, vaults), 1, "{}", look.name);
         assert!(form(&mut harness).picker.is_none(), "the form stays open");
-        assert_eq!(focused_name(&harness.settle()), "Browse 1Password");
+        assert_eq!(focused_name(&harness.settle()), "Choose password…");
         answer(&mut harness, Ok(fixture::vaults()));
         assert!(form(&mut harness).picker.is_none());
         assert!(form(&mut harness).onepassword_account.is_empty());
@@ -363,7 +374,7 @@ fn a_question_is_given_up_from_the_keyboard_in_every_look() {
 fn an_account_of_two_people_cannot_be_chosen_in_any_look() {
     for look in LOOKS {
         let mut harness = opened(look, Driver::Postgres);
-        harness.click("Browse 1Password");
+        harness.click("Choose password…");
         answer(&mut harness, Ok(fixture::shared_accounts()));
         let warning = "Several people are signed in to one account. A connection keeps only the \
                        account, so 1Password could answer as any of them. Keep one signed in to \
@@ -393,7 +404,7 @@ fn a_failure_is_said_in_each_language_and_asked_again() {
             Locale::BrazilianPortuguese,
         ] {
             let mut harness = opened(look, Driver::Postgres);
-            harness.click("Browse 1Password");
+            harness.click("Choose password…");
             harness.app.locale = locale;
             answer(&mut harness, Err(OnePasswordFailure::Refused));
             let say = |english: &'static str| gettext(locale, english).into_owned();
@@ -722,7 +733,7 @@ fn an_edited_form_is_kept_and_says_why_in_every_look_and_language() {
 }
 
 /// The picker that opens before the form was ever drawn has the keyboard,
-/// which Name does not take back; closed, Browse… has it.
+/// which Name does not take back; closed, Choose password… has it.
 #[test]
 fn name_does_not_take_the_keyboard_from_the_picker() {
     for look in LOOKS {

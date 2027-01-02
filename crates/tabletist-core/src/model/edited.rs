@@ -4,6 +4,12 @@ use super::ConnectionForm;
 use crate::connections::PasswordMode;
 
 impl ConnectionForm {
+    /// Why a form that holds something is not started anew from an item.
+    pub const HOLDS_EDITS: crate::i18n::Msgid = crate::i18n::msgid(
+        "This form has details you entered, which were kept. Save or cancel it, then start a new \
+         connection from 1Password.",
+    );
+
     /// Whether the person entered or chose anything here that would be lost
     /// with the form. The Type alone is nothing: whatever starts the form
     /// anew says its own. A saved connection's form always holds something.
@@ -88,6 +94,8 @@ impl ConnectionForm {
             access: _,
             picker: _,
             focus_browse: _,
+            onepassword_manual: _,
+            onepassword_selection: _,
             focus_from: _,
             access_with: _,
             has_saved_password: _,

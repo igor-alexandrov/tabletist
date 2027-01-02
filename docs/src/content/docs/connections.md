@@ -895,19 +895,29 @@ not found.
 
 #### Choose the password
 
-Choose **1Password** under **Password from**, then **Browse…**: choose an
-account, a vault, an item and a hidden field, and **Use this field**. Only
-the field's place goes into the form, and nothing is saved until you save
-the connection. Tabletist asks 1Password for one list at a time, once you
-choose the row before it, and never shows a hidden field's value. Search
-looks through the list on screen. **Back** and **Cancel** also give up a
-question 1Password has not answered.
+1. Under **Password from**, choose **1Password**. The picker opens automatically
+   for a new link. To change an existing link, click **Choose password…**.
+2. Choose your account, vault and item. Type in the search box to narrow
+   the current list. **Back** returns to the previous list.
+3. Select the password field and click **Use this field**. Check the names
+   in the form, then click **Test access** to check the link.
+
+Tabletist shows the names you chose while the form is open. It saves only
+the account ID and field reference when you save the connection. When you
+edit the connection later, **1Password field linked** means a reference is
+present. Opening the form does not contact 1Password.
+
+**Cancel** stops the current request and leaves your connection details in
+place. **Choose password…** opens the picker again.
 
 A hidden field whose ID cannot stand in a secret reference, or that the
 reference would not tell from another field of the item, is not listed.
 1Password ignores upper and lower case there.
 
-Or fill in the two fields yourself:
+#### Enter a reference manually
+
+If you already have a reference, close the picker and check **Enter manually**
+to view or edit the two fields.
 
 - **1Password account:** the account's UUID, 26 letters and digits. It is
   the `account_uuid` that `op account list --format=json` prints, not the
@@ -962,10 +972,10 @@ new one, and sessions already open go on with the login they have. Until
 both are changed, a new connection fails: press **Reconnect** once they
 are.
 
-**Browse…** saves the IDs of the vault, the item and the field, which stay
+**Choose password…** uses the IDs of the vault, the item and the field, which stay
 the same when you rename them. A reference you wrote with names stops
 working when one of them is renamed. Moving the item to another vault, or
-making a new item for the new password, needs **Browse…** again.
+making a new item for the new password, needs **Choose password…** again.
 
 #### More than one account
 
@@ -1116,7 +1126,7 @@ An item is refused, with the reason, when:
 
 Only items of 1Password's **Database** category are listed. For a password
 kept in another one, such as a Login, fill in the connection and use
-**Browse…**.
+**Choose password…**.
 
 ## Agents
 

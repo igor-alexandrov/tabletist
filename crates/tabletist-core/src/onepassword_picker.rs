@@ -640,6 +640,20 @@ impl Picker {
             .map(|level| level.chosen.as_str())
     }
 
+    /// Carry the same names shown in the picker back to the open form.
+    pub fn field_label(&self, reference: &Reference) -> Option<String> {
+        let State::Found(Found::Fields { fields, .. }) = self.state() else {
+            return None;
+        };
+        let field = fields.iter().find(|field| &field.id == reference)?;
+        let mut parts = self.path().collect::<Vec<_>>();
+        if !field.detail.is_empty() {
+            parts.push(&field.detail);
+        }
+        parts.push(&field.name);
+        Some(parts.join(" › "))
+    }
+
     /// Whether the list came with no rows, whatever is searched for.
     pub fn is_empty(&self) -> bool {
         matches!(self.state(), State::Found(found) if found.len() == 0)

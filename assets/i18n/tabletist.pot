@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2027-01-01 10:40-0500\n"
+"POT-Creation-Date: 2026-12-31 15:48-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3075,6 +3075,12 @@ msgstr ""
 msgid "Format · {format}"
 msgstr ""
 
+#: crates/tabletist-core/src/model/edited.rs
+msgid ""
+"This form has details you entered, which were kept. Save or cancel it, then "
+"start a new connection from 1Password."
+msgstr ""
+
 #: crates/tabletist-core/src/model/keys.rs
 msgid "Type the characters the keys begin with."
 msgstr ""
@@ -3648,12 +3654,6 @@ msgstr ""
 msgid ""
 "The background service holds these changes. Open an attached window to "
 "review them."
-msgstr ""
-
-#: src/app/browsing.rs
-msgid ""
-"This form has details you entered, which were kept. Save or cancel it, then "
-"start a new connection from 1Password."
 msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
@@ -6773,11 +6773,15 @@ msgid "From 1Password…"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
-msgid "Browse…"
+msgid "Choose password…"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
-msgid "Browse 1Password"
+msgid "Enter manually"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "1Password field linked"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs

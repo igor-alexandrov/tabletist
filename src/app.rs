@@ -1305,23 +1305,6 @@ impl App {
         self.workspace(tab).is_some_and(Workspace::structure_only)
     }
 
-    /// Ends a Test access, with 1Password's program, once the dialog no
-    /// longer waits for it: it was cancelled, what it asked for changed, or
-    /// the dialog closed.
-    fn stop_stale_access(&mut self) {
-        let Some(request) = self.access_check else {
-            return;
-        };
-        let waited = matches!(
-            &self.dialog,
-            Some(Dialog::Connection(form)) if form.access == AccessState::Running(request)
-        );
-        if !waited {
-            self.access_check = None;
-            self.backend.send(Command::StopCheck { request });
-        }
-    }
-
     fn apply_action(&mut self, action: Action) {
         if self.wants_rows_of_none(&action) {
             return;

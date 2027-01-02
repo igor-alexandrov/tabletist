@@ -114,7 +114,7 @@ In the connection dialog:
 | Up, Down | In Add table…'s or Add column…'s list: move. :key[Enter] adds the one chosen, or in Add column…'s puts a table chosen in the field for its columns, and :key[Esc] closes the field |
 | Esc | Cancel |
 
-In [Browse…](/connections/#a-password-from-1password)'s lists of 1Password:
+In the [1Password picker](/connections/#choose-the-password):
 
 | Keys | Do |
 | --- | --- |

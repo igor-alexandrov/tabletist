@@ -4,17 +4,10 @@
 //! Database item becomes another new form, which nothing saves or connects.
 
 use crate::backend::{Command, RequestId};
-use crate::i18n::{Msgid, msgid};
-use crate::model::{ConnectionForm, Dialog};
+use crate::model::{AccessState, ConnectionForm, Dialog};
 use crate::onepassword_picker::{Ask, Browse, Chosen, Found, Picker, Purpose};
 
 use super::App;
-
-/// Why a form that holds something is not started anew from an item.
-const HOLDS_EDITS: Msgid = msgid(
-    "This form has details you entered, which were kept. Save or cancel it, then start a new \
-     connection from 1Password.",
-);
 
 impl App {
     pub(super) fn browse_onepassword(&mut self, browse: Browse) {
@@ -35,7 +28,7 @@ impl App {
             // A draft takes the form's place, so only one that holds
             // nothing of the person's may be started from an item.
             (Browse::OpenDatabases, None) if edited => {
-                form.message = Some(HOLDS_EDITS.say(locale).into_owned());
+                form.message = Some(ConnectionForm::HOLDS_EDITS.say(locale).into_owned());
                 None
             }
             (Browse::OpenDatabases, None) => {
@@ -59,7 +52,7 @@ impl App {
                     // file chosen in the system's dialog, say.
                     Some(Chosen::Draft(_)) if edited => {
                         form.close_picker();
-                        form.message = Some(HOLDS_EDITS.say(locale).into_owned());
+                        form.message = Some(ConnectionForm::HOLDS_EDITS.say(locale).into_owned());
                         None
                     }
                     Some(Chosen::Draft(draft)) => {
@@ -103,6 +96,23 @@ impl App {
             && let Some(picker) = &mut form.picker
         {
             picker.take(request, result);
+        }
+    }
+
+    /// Ends a Test access, with 1Password's program, once the dialog no
+    /// longer waits for it: it was cancelled, what it asked for changed, or
+    /// the dialog closed.
+    pub(super) fn stop_stale_access(&mut self) {
+        let Some(request) = self.access_check else {
+            return;
+        };
+        let waited = matches!(
+            &self.dialog,
+            Some(Dialog::Connection(form)) if form.access == AccessState::Running(request)
+        );
+        if !waited {
+            self.access_check = None;
+            self.backend.send(Command::StopCheck { request });
         }
     }
 
