@@ -550,28 +550,33 @@ program as `denied_by_server`.
 
 ## ClickHouse
 
-Browsing the catalog is on the main branch and waits for a release: until
+Browsing and SQL are on the main branch and wait for a release: until
 then the window shows the server alone.
-[Build from source](/build-from-source/) to use it now.
+[Build from source](/build-from-source/) to use them now.
 
-Tabletist shows what a ClickHouse server has, and none of its rows yet. The
+Tabletist only reads ClickHouse, and **Open read-only** is always on. The
 sidebar lists the tables, views, materialized views and dictionaries of one
-database, and its schema menu switches to another. A table opens on its structure:
+database, and its schema menu switches to another.
 
-- **Engine**, and the table's comment.
-- **Columns:** the type as ClickHouse writes it, the default, and the
-  comment. A default that starts with `ALIAS`, `MATERIALIZED` or
-  `EPHEMERAL` is of a column of that kind.
-- **Indexes:** the sorting key as `ORDER BY`, the primary key as
+- **Rows:** a table opens on a page of them, to sort, filter, count and
+  copy. [ClickHouse tables](/browsing-data/#clickhouse-tables) says what is
+  different from the other databases.
+- **SQL:** scripts whose every statement is one that reads.
+  [SQL on ClickHouse](/sql-editor/#sql-on-clickhouse) lists the statements
+  and functions that run.
+- **Structure:** the engine, the table's comment, and each column's type as
+  ClickHouse writes it, its default and its comment. A default that starts
+  with `ALIAS`, `MATERIALIZED` or `EPHEMERAL` is of a column of that kind.
+  Under **Indexes** are the sorting key as `ORDER BY`, the primary key as
   `PRIMARY KEY`, and the skipping indexes. None of them is unique: a
   ClickHouse primary key allows duplicates.
+- **DDL:** what `SHOW CREATE` returns. ClickHouse masks passwords it
+  recognizes there, but the text can still hold sensitive values, in a
+  comment or a URL for example. Read it before you share it.
 
-**DDL** shows what `SHOW CREATE` returns. ClickHouse masks passwords it
-recognizes there, but the text can still hold sensitive values, in a comment
-or a URL for example. Read it before you share it.
-
-There is no data grid, SQL editor, export or history on ClickHouse, and
-[agents](/agents/) and scripts get nothing. **Open read-only** is always on.
+There are no edits, no imports, no **Format**, **Explain** or **Ask**, and no
+saved queries on ClickHouse. [Agents](/agents/) and scripts get nothing of
+the connection: the command line does not list it.
 
 With no tab open the window shows the server: its version and time zone,
 whether the session is encrypted, and when it was last checked. **Check
@@ -579,8 +584,6 @@ again** asks it once more. After an idle session was closed, the button is
 **Reconnect**. :key[Mod+R]{omarchy="`R`"} reads the table in front again. In
 the sidebar it reads the list of databases again, and with no tab open the
 server too.
-
-Open tables are not kept for the next launch.
 
 - **Port:** Tabletist speaks ClickHouse's HTTP interface, not the native
   protocol of port 9000. The port is 8123 with `disable` and `prefer`, and
@@ -618,14 +621,38 @@ GRANT SELECT ON system.processes TO tabletist
 | "the user's settings profile sets readonly" | The profile has `readonly` 1 or 2. Tabletist sends `readonly = 1` with every statement itself, and such a profile takes no settings with it. Use a user whose profile does not set it, and limit that user with grants |
 | "the server has no such database" | The **Database** is not on the server |
 
+To show a table's rows and run SQL on it, the user needs `SELECT` on it:
+
+```sql
+GRANT SELECT ON bookshop.* TO tabletist
+```
+
 The sidebar and the structure hold what the server shows this user. A user
-who may read some columns of a table sees those, with a line that others
-may be missing. The list of skipping indexes needs
+who may read some columns of a table sees those in **Structure**, with a
+line that others may be missing. **Rows** then shows an error and no row:
+name the columns in the SQL editor instead. The list of skipping indexes needs
 `GRANT SELECT ON system.data_skipping_indices`, and **DDL** needs
 `GRANT SHOW COLUMNS` on the whole table.
 
-A list too large for the limits of the user's settings profile is an error,
-never a part of the list. So is a name that is not UTF-8.
+A list or a result too large for the limits of the user's settings profile
+is an error, never a part of it. So is a name that is not UTF-8.
+
+### What stays with the server
+
+Every statement goes with ClickHouse's `readonly = 1`, and the SQL you type
+is checked before it is sent. Some things only the server can hold to:
+
+- **What a table or a view reads.** Tabletist checks your statement, not
+  what stands behind a name in it. A view can call any function, and a table
+  of an engine such as `URL`, `S3` or `MySQL` reads another server. Grant the
+  user only what it may reach, and connect to a server whose administrators
+  you trust: whoever may change its views or functions decides what a name
+  there reads.
+- **What a query costs.** Tabletist sets no limit on the server's memory,
+  threads or bytes read. Set them in the user's settings profile, with
+  `max_memory_usage` and `max_bytes_to_read` for example. The profile must
+  let the user's other settings change: one that fixes those Tabletist reads
+  with is refused.
 
 ### ClickHouse URLs
 

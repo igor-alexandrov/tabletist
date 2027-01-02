@@ -100,7 +100,10 @@ impl App {
         match object.view {
             ObjectView::Structure => {
                 let structure = object.structure.value.as_ref()?;
-                let dialect = workspace.driver.sql_dialect()?;
+                let dialect = workspace
+                    .driver
+                    .sql_dialect()
+                    .filter(|_| workspace.driver.has_keys())?;
                 let lines = labels::lines(
                     dialect,
                     Some(&structure.columns),
@@ -131,7 +134,11 @@ impl App {
         }
         let structure = object.structure.value.as_ref()?;
         let choice = self.labels.choice(&workspace.label_place(), &object.object);
-        let dialect = workspace.driver.sql_dialect()?;
+        // Nor at a table of an engine that has no keys.
+        let dialect = workspace
+            .driver
+            .sql_dialect()
+            .filter(|_| workspace.driver.has_keys())?;
         let keys = labels::own_keys(structure);
         Some(labels::resolve(&choice, dialect, &structure.columns, &keys))
     }

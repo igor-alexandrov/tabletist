@@ -8,14 +8,14 @@ It builds on the research and the HTTP spike of pull request 246:
 `2026-10-30-clickhouse-connection-research.md` and
 `crates/tabletist-db/src/clickhouse.rs`.
 
-## Current state (2026-12-31)
+## Current state (2027-01-01)
 
-The transport, connections and the desktop's catalog are built. A person can
-save, test and open a ClickHouse connection in the app, whose window lists
-its databases and objects and shows a table's structure and DDL, and with no
-tab open the server's version, time zone and encryption. It reads no rows
-and runs no SQL.
-`Driver::sql_dialect()` and `Driver::agent_support()` give nothing for it,
+The transport, connections and the desktop are built. A person can save, test
+and open a ClickHouse connection in the app, whose window lists its databases
+and objects, shows a table's rows, structure and DDL, and runs scripts that
+read in the SQL editor. With no tab open it says the server's version, time
+zone and encryption. Nothing in it writes.
+`Driver::program_dialect()` and `Driver::agent_support()` give nothing for it,
 so the command line, the service and MCP are told of none, and standalone
 profiles refuse one by name. What was decided on the way is in
 `../plans/2026-12-28-clickhouse-connections.md`. The rest of this file is the
@@ -32,9 +32,17 @@ The work is now Phase 5.2 of the program access series. "Phase 1" to
 | 5.2.1 | The transport (built) | 1 |
 | 5.2.2 | Registration (`Driver`, `Dialect`) and connections (built) | 2, 3 |
 | 5.2.3 | The catalog, in the desktop (built) | 2, 3 |
-| 5.2.4 | SQL and grids | 2, 3 |
+| 5.2.4 | SQL and grids, in the desktop (built) | 2, 3 |
 | 5.2.5 | Access from the command line, through `tabletist-access` | 4 |
 | 5.2.6 | Standalone mode | none |
+
+5.2.5 and 5.2.6 open nothing by themselves. Until `Driver::program_dialect()`
+names ClickHouse, a program is told of no such connection. Before it does,
+each needs, beside the checker: the limits and the log of
+`tabletist-access`, an answer to what a view or a table's engine reads behind
+its name (the checker does not look there, and a person's trust in the server
+is not a program's), and a refusal for a connection that hides a table or
+masks a column.
 
 MCP is deprecated and gains nothing here: what "Agents (MCP)" says of
 checks, limits and refusals is for `tabletist-access`. The website's pages
@@ -55,6 +63,31 @@ come with what they describe, and name no phase and no pull request.
 - A name that is not UTF-8 is refused. Mended, it could name another table.
 - An error is the app's own sentence and the server's code. The server's
   words can quote names and values.
+
+### The desktop as built
+
+- **Who may ask.** `Driver::sql_dialect()` is the window's question, and names
+  ClickHouse. `Driver::program_dialect()` is everyone else's, and does not.
+  Code that serves a program asks the second.
+- **Rows.** A table opens on a page of them. Nothing is counted until the
+  person asks. A condition typed as SQL is not taken
+  (`Driver::takes_conditions`): it could call what reads a file or another
+  server. The filter bar says so, and `/` opens it. A cell's value is offered
+  as a filter where the server finds the row again by it: not an array, a map,
+  a tuple, an aggregate state, a NaN, or a `FixedString` that ends in zeros.
+- **Order.** Nothing of a table is unique, so a sort leaves rows that are equal
+  in it anywhere. The page says "Order may change", sorted or not
+  (`Driver::has_keys`), and no key is claimed.
+- **Scripts.** The run switch is fixed on read-only, and the window promises no
+  transaction, as there is none (`NoWrites::ReadOnlyEngine`). The checker runs
+  with the script and not on the window's thread.
+- **Exports** are of what is loaded: a table's page, the rows selected, a
+  result (`Driver::streams`). The choices that would read more are greyed with
+  the reason, and refused again below the window.
+- **Left out:** Format (it could change what a statement means), Explain, Ask,
+  saved queries, labels of foreign keys, lookups, edits and imports.
+- **Unqualified names** are completed for the connection's database. Where it
+  names none, the user's default is the server's to know, and none is assumed.
 
 ### Sending and stopping a statement
 
@@ -102,8 +135,15 @@ come with what they describe, and name no phase and no pull request.
   proof of a single server, and nothing says so to the person.
 - A user whose profile sets `readonly`, 1 or 2, is refused: the server
   takes no setting from it, and no statement goes without `readonly=1`.
-- The row bound is not a page's: many long rows in one page have no bound
-  together.
+- One result holds at most 64 MiB here and a script's 256 MiB together, as
+  errors and never as parts. Nothing caps what a statement takes on the
+  server: its memory is the user's settings profile's to limit. Whether
+  Tabletist should send a cap of its own is not decided.
+- What a view or a table of an engine such as `URL` reads is not checked, and
+  that a function is the server's own rests on `system.functions` as the user
+  is shown it. A person connects to a server whose administrators they trust.
+- Pages are `LIMIT` and `OFFSET` over an order that is not unique, so a row can
+  show twice or not at all, and a late page costs the server the ones before.
 - At trace, `ureq_proto` logs every byte sent and read, the password among
   them. The app turns those lines off, and where a `RUST_LOG` lets one
   through it is written without its contents. Any other program that uses
@@ -121,20 +161,19 @@ where under `readonly=2` one could change what the rows are read as. One in
 a subquery still runs, and does not reach how the answer is written.
 
 `readonly=1` is no fence either: `BACKUP` and `KILL` run, and the scalar
-`file('…')` reads a server's file (the probe table below). 5.2.4 needs the
-editor's allowlist, and 5.2.5 and 5.2.6 the checks and the policy of
-`tabletist-access`, before any of them takes a statement from anyone.
+`file('…')` reads a server's file (the probe table below). The editor's
+statements pass the checker below first, and 5.2.5 and 5.2.6 need the checks
+and the policy of `tabletist-access` before they take one from a program.
 
-The `readonly=2` that this design gives the SQL editor is not built. It
-needs a design and an authorization of its own, which says how the settings
-that change the rows' text are kept out.
+The `readonly=2` that this design first gave the SQL editor is not built.
 
 ### Tests
 
 CI runs the library's, the server's and the core's ClickHouse tests against the
 compose server (25.8), over HTTP, HTTPS and an SSH tunnel, in the
 integration job's ClickHouse step. It fails if a URL is missing. This
-replaces what these files say of ClickHouse not being in CI. The Bookshop
+replaces what these files say of ClickHouse not being in CI. The window's
+live tests (`src/ui/clickhouse_live_tests.rs`) run by hand. The Bookshop
 fixture and the `agent` and `ddl` suites are not part of it yet.
 
 ## Decisions taken with the user
@@ -147,7 +186,7 @@ Asked and answered on 2026-10-31.
 | Which URLs are read | `clickhouse://` with `sslmode` and `sslrootcert`, and `http://` and `https://` as ClickHouse Cloud shows them |
 | What TLS `prefer` means without an in-protocol upgrade | Try a TLS handshake once at connect (no certificate check, as libpq's `prefer`); if the server does not speak TLS, plain HTTP for the session |
 | Transport | Our own: tokio, tokio-rustls with `tls::client_config`, HTTP/1.1 by ureq-proto. Not the spike's ureq, not the official `clickhouse` crate |
-| The SQL editor's fence | The server's `readonly=2` behind an allowlist of our own, so `SET` and `SETTINGS` work |
+| The SQL editor's fence | The server's `readonly=2` behind an allowlist of our own, so `SET` and `SETTINGS` work. Changed in 5.2.4: `readonly=1` and a checker, without either |
 
 ## What the server does under `readonly`
 
@@ -180,8 +219,8 @@ the editor and agents get an allowlist of our own in front:
 
 | Request | Level | Our check |
 | --- | --- | --- |
-| Browsing: catalog, rows, counts, DDL, `raw_where` | `readonly=1` | SQL built by `dialect.rs`; `raw_where` checked (below) |
-| SQL editor | `readonly=2` | the allowlist |
+| Browsing: catalog, rows, counts, DDL, `raw_where` | `readonly=1` | SQL built by `dialect.rs`; `raw_where` refused (below) |
+| SQL editor | `readonly=1` (5.2.4; first planned as 2) | the checker |
 | Agents | `readonly=1` | the allowlist without `SET` and `USE`, `check_read`, `effects` |
 
 ## Architecture
@@ -224,9 +263,13 @@ a `param_p<n>` part for each value; one without them is the statement as
 the body. Phase 2's server tests show 25.8 binding parts from the body
 before anything relies on it. Phase 1 sends no `param_*`. Settings go in
 the URL: `readonly` (per the table above), `query_id`, `session_id` for
-a script, and for the editor and agents `max_result_rows` with
-`result_overflow_mode=break` and `max_execution_time`. Rows come back as
-`TabSeparatedWithNamesAndTypes`.
+a script, and for the editor and agents `max_execution_time`. Every
+overflow mode is `throw`, `result_overflow_mode` with them: `break` would
+also end a result at a cap of the user's profile (`max_result_bytes`) and
+say nothing. So no `max_result_rows` is sent: the reader stops where the
+page is full and the statement is killed there. Rows come back as
+`TabSeparatedWithNamesAndTypes`, and one result holds at most 64 MiB in
+memory: past it the result is an error, not a part of itself.
 
 A user whose own profile is `readonly=1` already has `readonly=1` in
 force, and is refused every setting. `connect` asks
@@ -238,8 +281,7 @@ drops the connection: a dropped connection does not stop a query, and
 nothing on the server caps this user's rows) and the timeout from the
 client (it cancels with `KILL QUERY`), and a script's `SET` fails with
 the server's own error. The editor's reader stops at the cap the same
-way for every user: under `readonly=2` a top-level `SETTINGS` lifts
-`max_result_rows`. `KILL QUERY` runs under every `readonly` level (the
+way for every user. `KILL QUERY` runs under every `readonly` level (the
 table above).
 
 ## The engine in `tabletist-db`
@@ -296,26 +338,39 @@ Databases are schemas, as on MySQL.
 
 ### Rows
 
-- `fetch_rows` and `count_rows` build their SQL in `dialect.rs` for
-  `Dialect::ClickHouse`: identifiers in backticks (a backtick doubled),
-  `ILIKE` for contains, `LIMIT n + 1 OFFSET m` in the SQL. `LIMIT`,
-  not `max_result_rows`: a sort on a column outside the key is then a
-  top-N partial sort on the server, not a sort of the whole table.
+- `fetch_rows` and `count_rows` build their SQL in `clickhouse/rows.rs`:
+  identifiers in backticks (a backtick and a backslash escaped), `ILIKE`
+  for contains, `LIMIT n + 1 OFFSET m` in the SQL. `LIMIT`, not
+  `max_result_rows`: a sort on a column outside the key is then a top-N
+  partial sort on the server, not a sort of the whole table.
+- Each page first asks for the table's columns, their types and its
+  sorting key. A column is named only where that list has it.
 - Values are never spliced into SQL. A filter's value is a parameter
-  `{p1:String}` sent as the body's `param_p1` part, cast to the
-  column's type in the SQL where the operator needs it.
-- With no sort chosen, rows are ordered by the sorting key's expression
-  as `system.tables.sorting_key` gives it (the server's own text; none
-  for `tuple()`), so the server reads in order
-  and pages mostly keep their rows. `ordered_by_key` stays false: the
-  key allows duplicates, so `OFFSET` over ties is not stable, and the
-  grid keeps its unordered notice.
-- `raw_where` goes on its own lines as on the other engines, and the
-  request runs under `readonly=1`. Before it is sent, the ClickHouse
-  lexer refuses in it a `;`, a `FORMAT`, `SETTINGS` or `INTO OUTFILE`
-  word outside strings and comments, a parenthesis it closes that it did
-  not open, and text ending inside a string or a comment. The sentence
-  says a column of that name is written in backticks.
+  `{p1:String}` sent as the body's `param_p1` part, in the escapes of
+  `TabSeparated`, and cast to the column's type in the SQL. A statement
+  takes at most 2,000 of them, 128 KiB each (the server's own limit for a
+  field) and 4 MiB in all.
+- A cast makes another value of one that does not fit (`300` is the
+  `UInt8` 44, `2200-01-01` the `Date` 2149-06-06, 30 February 2 March), so
+  a value is checked against the type before anything is sent, and one
+  that does not fit is refused. A day or a moment past `Date` or
+  `DateTime` is compared as `Date32` or `DateTime64`.
+- `Array`, `Tuple`, `Map`, `JSON`, `Variant`, `Dynamic`, `Time`, intervals
+  and types not known are compared as the text `toString` gives, with no
+  order. An aggregate function's state is compared with nothing.
+- With no sort chosen, and after the sort that is, rows are ordered by the
+  plain columns the sorting key starts with (none for `tuple()` or a key
+  that starts with an expression): the key's own text goes into no
+  statement. `ordered_by_key` stays false: the key allows duplicates, so
+  `OFFSET` over ties is not stable, and the grid keeps its unordered
+  notice.
+- `*` leaves `ALIAS` and `MATERIALIZED` columns out. They can be filtered
+  and sorted by.
+- `raw_where` is refused, and nothing is sent: `readonly=1` does not stop
+  `file()`. The checker below reads whole statements; the grid's own
+  condition is not put through it yet.
+- No row is shown to a user who may not read every column: the error says
+  so.
 - `lookup` answers an empty page: there are no foreign keys to look up.
 
 ### Types
@@ -348,51 +403,81 @@ A lost connection is `ConnectionLost`.
 
 As probed on 25.8:
 
-- Comments: `--` (no space needed after it), `#` followed by a space or
-  `!`, and `/* */`, which nest as on PostgreSQL. `/*! */` is a comment,
-  not run as on MySQL.
+- Comments: `--` (no space needed after it), `//`, `#` followed by a space
+  or `!`, and `/* */`, which nest as on PostgreSQL. `/*! */` is a comment,
+  not run as on MySQL. Any other `#` is an error.
 - Strings: single quotes, with backslash escapes and a doubled quote.
-  Heredocs `$$…$$` and `$tag$…$tag$`, as PostgreSQL's dollar quotes.
+  Heredocs `$$…$$` and `$tag$…$tag$`, whose tag may start with a digit. A
+  tag with no end starts a name.
 - Names: backticks (a backtick doubled) and double quotes. `$` may be
   part of a word.
-- `{name:Type}` is one token, a placeholder: its `:` is not a named
-  parameter's. The token is a name, a colon and a type (names,
-  parentheses, commas, numbers and quoted strings) and nothing else; any
-  other text in braces is not a placeholder.
+- After a name or a closing bracket a dot is a part's (`t.1.2`), and not a
+  number's.
 
-### The allowlist (`sql::refusal`)
+The splitter, the highlighter and the checker read one lexer
+(`sql/clickhouse/lex.rs`), which passes over a text once.
 
-Refused before anything is sent, the sentence naming what it refused:
+### The checker (`sql/clickhouse`)
 
-- a statement whose first keyword is not `SELECT`, `WITH`, `SHOW`,
-  `DESC`, `DESCRIBE`, `EXISTS`, `EXPLAIN`, `SET` or `USE`;
-- an `EXPLAIN` whose explained statement does not begin with `SELECT` or
-  `WITH`, after `EXPLAIN`'s own kind (`AST`, `SYNTAX`, `QUERY TREE`,
-  `PLAN`, `PIPELINE`, `ESTIMATE`, `TABLE OVERRIDE`) and its
-  `name = value` options;
-- a statement that names a `FORMAT` or `INTO OUTFILE` of its own.
+This replaces the allowlist of first keywords and the `readonly=2` planned
+here at first: under `readonly=1` the server still ran `file()`,
+`* APPLY(file)`, `EXPLAIN SELECT file()` and `DESCRIBE TABLE url()`.
 
-`readonly=2` is sent with every editor statement behind it, as
-`query_only` backs SQLite's authorizer. Tests cover every row of the
-probe table, so a server that changes one fails a test.
+- A statement is read by a grammar of its own, and each token must have a
+  place in it. What the grammar does not know is refused. The refusal
+  gives the line and column and repeats nothing that was typed.
+- It takes `SELECT` with `WITH`, joins, `UNION`, `EXCEPT`, `INTERSECT`,
+  grouping, windows and limits; `EXPLAIN` of one with options that are 0
+  or 1; `DESCRIBE` and `EXISTS` of a table by name; `SHOW DATABASES`,
+  `TABLES`, `DICTIONARIES`, `COLUMNS` and `CREATE TABLE`.
+- It has no place for `SETTINGS`, `FORMAT`, `INTO`, `WITH TOTALS`, `APPLY`,
+  `{name:Type}`, `SET` or `USE`.
+- A function is called only by an unquoted name on a fixed list
+  (`functions.rs`), at any depth. Table functions are `numbers`, `zeros`
+  and `generateSeries` alone. Where a function takes another
+  (`arrayMap`), that one is written out (`x -> …`): the server reads a
+  bare name there as a user's function.
+- What is sent is written again from the tokens: no comments, and a
+  heredoc as a plain string. Names and functions keep their spelling.
+- At most 256 KiB a statement, 48 levels, 100 statements and 1 MiB a
+  script.
+
+A user can make a function of any name the server does not itself
+register: `SUM` beside `sum`, or `sumIf`. So before a script runs, one
+statement asks the server, and the script is refused unless:
+
+- each listed function is registered as the server's own;
+- one in other letters (`COUNT`) is of a function read in any case;
+- one with a combinator (`sumIf`, and what the server makes of `DISTINCT`
+  and `FILTER`) is of an aggregate and of combinators the server lists;
+- none of these names is listed as a user's.
+
+The last point assumes that `system.functions` shows the user every row and
+stays as it was until the script has run. A row policy on that table, or a
+function made meanwhile, would get past it. Whoever can do that could as
+well change a view: what a view, or a table of an engine such as `URL`,
+reads is not checked either.
+
+`sql::refusal` still refuses all of ClickHouse's SQL, and so does every
+path of a program's.
 
 ### Running a script
 
-- A script run has its own fresh `session_id`, so a `SET` reaches the
-  run's later statements and never browsing; the session expires on the
-  server. Statements run in order, each a POST, `limit` rows kept per
-  statement. The outcome ends `ScriptEnd::RolledBack`: nothing the run
-  did remains, as on every read-only run.
+- Every statement is checked before the first is sent. They run in order,
+  each one POST under `readonly=1`, sent once, with `limit` rows kept. There
+  is no server session, so nothing passes from one to the next. The same
+  question as above checks that they run in the connection's database.
+- The first error ends the run, and what ran before keeps its result. An
+  error is said by its code in our words; of a syntax error the place is
+  kept.
+- One result holds at most 64 MiB here, and a script's 256 MiB together.
+  The server's own memory has no cap of ours.
 - Cancel: `KILL QUERY WHERE query_id = '…' ASYNC` on the pool's second
-  connection; `StopFlag` is read between statements. Every statement
-  sets `cancel_http_readonly_queries_on_client_close`, so one whose
-  connection closes before the server registered it (where a kill finds
-  nothing) is cancelled by the server. A killed statement
-  ends with code 394, `Error::Cancelled`.
-- `reserved.rs` and `sql::keywords` gain ClickHouse's keywords, which
-  highlighting and completion read. The formatter keeps every word's
-  case outside its keywords (`structure` false, as on MySQL: ClickHouse
-  names and many functions are case-sensitive), and `dashes` is false.
+  connection; `StopFlag` is read before each statement and while it runs.
+  One that has not ended five seconds after a stop is left, and the
+  session stops it before it sends anything else. A killed statement ends
+  with code 394, `Error::Cancelled`; 159 is `Error::Timeout`.
+- The formatter leaves ClickHouse's SQL as it is.
 
 ## Agents (MCP)
 
@@ -484,11 +569,14 @@ probe table, so a server that changes one fails a test.
 
 ## Website
 
-`_reference/connections.md` (the engine, its URLs, read-only),
-`_reference/settings-and-files.md` (the `clickhouse` driver key), and the
-guides that list engines: getting started, the SQL editor (the
-allowlist), browsing data, agents (no hiding or masking yet). No version
-is named.
+As built: `docs/src/content/docs/connections.md` (the engine, its rights, its
+URLs, what stays with the server), `browsing-data.md` (order, filters, values,
+exports), `sql-editor.md` (what runs, the functions, the limits) and a line
+where the other pages list engines. The product page is an entry of
+`docs/src/data/databases.ts`. No docs page names a version. What no release
+has is marked by `NEXT` in `docs/src/data/site.ts`, the notes of
+`PageTitle.astro`, and one sentence in `connections.md` and one in the README,
+which go when it ships.
 
 ## Phases, a plan each
 

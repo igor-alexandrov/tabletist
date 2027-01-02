@@ -341,6 +341,15 @@ impl Connection {
             .ok_or(Error::Unsupported("this connection has no SQL"))
     }
 
+    /// The dialect of a session whose SQL programs and the assistant may
+    /// have a part in ([`Driver::program_dialect`]), or the refusal of one
+    /// whose is the person's alone.
+    fn program_dialect(&self) -> Result<Dialect> {
+        self.driver().program_dialect().ok_or(Error::Unsupported(
+            "programs get nothing of this connection",
+        ))
+    }
+
     /// Runs `statements` in order in one transaction, keeping at most
     /// `limit` rows per statement. In [`ScriptMode::ReadOnly`] the
     /// transaction is read-only and always rolled back. In
@@ -353,7 +362,9 @@ impl Connection {
     /// [`Error::ReadOnly`], with nothing sent.
     ///
     /// Refuses the whole script, running nothing, when a statement could
-    /// leave the transaction (see [`sql::refusal`]). `stop` ends the run
+    /// leave the transaction (see [`sql::refusal`]), or on ClickHouse, which
+    /// has none, when one is not wholly of the grammar that only reads
+    /// (`sql::clickhouse`). `stop` ends the run
     /// between statements (and, on SQLite, inside one); the caller also
     /// fires [`CancelHandle::cancel`] for a statement already running.
     pub async fn run_script(
@@ -382,6 +393,15 @@ impl Connection {
                     return Err(Error::Unsupported(script::ROLLED_BACK_WRITES));
                 }
             }
+        }
+        if let Inner::ClickHouse(conn) = &self.inner {
+            if writes {
+                return Err(Error::ReadOnly);
+            }
+            // By the whole of its grammar, and not by what its words refuse.
+            sql::clickhouse::check_script(statements)?;
+            let texts = statements.iter().map(|s| s.text.clone()).collect();
+            return conn.run_script(texts, limit, mode, stop).await;
         }
         let dialect = self.sql_dialect()?;
         for statement in statements {
@@ -459,6 +479,7 @@ impl Connection {
                 "the statement was checked for another kind of database",
             ));
         }
+        self.program_dialect()?;
         // No rule of a policy that could not be read is among the
         // sources, so no engine's check would stop the read.
         if sources.policy_unread {
@@ -487,6 +508,7 @@ impl Connection {
     /// leaves the hidden out. The catalog is read only where something is
     /// hidden or masked.
     pub async fn agent_hidden(&self, sources: &agent::Sources) -> Result<agent::Hidden> {
+        let dialect = self.program_dialect()?;
         let catalog = match sources.guards_anything() {
             true => {
                 let masked = sources.masked();
@@ -502,7 +524,7 @@ impl Connection {
             }
             false => agent::Catalog::default(),
         };
-        Ok(agent::Hidden::of(self.sql_dialect()?, &catalog, sources))
+        Ok(agent::Hidden::of(dialect, &catalog, sources))
     }
 
     /// The server's name and version for the footer: `PostgreSQL 17.2`,
@@ -836,6 +858,11 @@ impl Connection {
         stop: &StopFlag,
     ) -> Result<u64> {
         let dialect = self.sql_dialect()?;
+        if !self.driver().streams() {
+            return Err(Error::Unsupported(
+                "only the rows already loaded are exported from this connection",
+            ));
+        }
         let refused = |what: String| Error::Refused {
             line: statement.first_line,
             what,

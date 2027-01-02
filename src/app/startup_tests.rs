@@ -1244,10 +1244,9 @@ fn retype_all(dir: &std::path::Path, driver: &str) {
 }
 
 /// A launch, and a relaunch after an update, open a connection retyped to
-/// ClickHouse with no editor and no table, and lose neither: they are back
-/// with a type that has them.
+/// ClickHouse with its editor, and run nothing of it; and back.
 #[test]
-fn a_launch_opens_no_editor_on_clickhouse_and_keeps_its_text() {
+fn a_launch_opens_an_editor_on_clickhouse_and_runs_nothing() {
     for updated in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app_in(dir.path());
@@ -1268,26 +1267,19 @@ fn a_launch_opens_no_editor_on_clickhouse_and_keeps_its_text() {
             start(dir.path())
         };
         assert_eq!(windows(&app), vec![Some(conn.clone())], "{updated}");
-        let nothing = |app: &App| app.workspace(app.tabs[0].id).unwrap().tabs.is_empty();
-        assert!(nothing(&app), "{updated}");
+        assert_eq!(sql_texts(&app), [vec!["SELECT 42"]], "{updated}");
         connected_to(&mut app, tabletist_db::Driver::ClickHouse);
-        assert!(nothing(&app), "{updated}");
-        assert!(!app.backend.sent.iter().any(|sent| matches!(
-            sent,
-            Command::Describe { .. }
-                | Command::Open { .. }
-                | Command::FetchRows { .. }
-                | Command::RunSql { .. }
-        )));
+        assert_eq!(sql_texts(&app), [vec!["SELECT 42"]], "{updated}");
+        assert!(
+            !app.backend
+                .sent
+                .iter()
+                .any(|sent| matches!(sent, Command::RunSql { .. }))
+        );
         quit(&mut app);
         retype_all(dir.path(), "postgres");
         let app = start(dir.path());
         assert_eq!(sql_texts(&app), [vec!["SELECT 42"]], "{updated}");
-        assert_eq!(
-            app.workspace(app.tabs[0].id).unwrap().object_tabs().count(),
-            1,
-            "{updated}"
-        );
     }
 }
 

@@ -67,6 +67,9 @@ pub enum NotAgain {
     /// The tab's session is not there to take a command (it dropped, or
     /// it is connecting), as Show all is then not offered.
     Disconnected,
+    /// The engine's rows are exported only as they are loaded
+    /// ([`tabletist_db::Driver::streams`]).
+    Engine,
 }
 
 /// Where an export writes.
@@ -407,11 +410,14 @@ pub fn block_columns(columns: Vec<ColumnPick>, (first, last): (usize, usize)) ->
 /// The rows a sheet starts on (prompt): Selected rows with a selection,
 /// else All rows matching the filter, or a result's Rows already loaded
 /// (spec 4, S1).
-pub fn first_rows(selected: usize, result: bool) -> RowsChoice {
-    match (selected > 0, result) {
-        (true, _) => RowsChoice::Selected,
-        (false, false) => RowsChoice::Matching,
-        (false, true) => RowsChoice::Loaded,
+/// `streams` is whether the engine's export reads more than what is loaded:
+/// where it does not, a table's starts on Current page.
+pub fn first_rows(selected: usize, result: bool, streams: bool) -> RowsChoice {
+    match (selected > 0, result, streams) {
+        (true, _, _) => RowsChoice::Selected,
+        (false, true, _) => RowsChoice::Loaded,
+        (false, false, true) => RowsChoice::Matching,
+        (false, false, false) => RowsChoice::Page,
     }
 }
 
@@ -1125,10 +1131,13 @@ mod tests {
             "18,200 of ≈ 31,400 rows"
         );
         assert_eq!(of_total(4_000, None, en), "4,000 rows");
-        assert_eq!(first_rows(12, false), RowsChoice::Selected);
-        assert_eq!(first_rows(0, false), RowsChoice::Matching);
-        assert_eq!(first_rows(12, true), RowsChoice::Selected);
-        assert_eq!(first_rows(0, true), RowsChoice::Loaded);
+        assert_eq!(first_rows(12, false, true), RowsChoice::Selected);
+        assert_eq!(first_rows(0, false, true), RowsChoice::Matching);
+        assert_eq!(first_rows(12, true, true), RowsChoice::Selected);
+        assert_eq!(first_rows(0, true, true), RowsChoice::Loaded);
+        assert_eq!(first_rows(0, false, false), RowsChoice::Page);
+        assert_eq!(first_rows(12, false, false), RowsChoice::Selected);
+        assert_eq!(first_rows(0, true, false), RowsChoice::Loaded);
         assert_eq!(result_file_stem(2), "query-2");
         assert!(RowsChoice::Loaded.loaded() && !RowsChoice::RunAgain.loaded());
     }

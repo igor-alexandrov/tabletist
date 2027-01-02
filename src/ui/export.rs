@@ -849,6 +849,14 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
         true => String::new(),
         false => gettext(locale, "no filter, primary key order").into_owned(),
     };
+    // Greyed where no more than the loaded rows can be read, and says so.
+    let unread = |line: String| match (facts.streams, look.terminal) {
+        (true, _) => line,
+        (false, true) => say(msgid("not on this connection")),
+        (false, false) => say(msgid(
+            "Not offered: only rows already loaded are exported here",
+        )),
+    };
     let known = |count: Option<crate::export_sheet::Count>| {
         count.map(|count| count_words(count, skin.locale))
     };
@@ -879,16 +887,16 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
                 } else {
                     msgid("All rows matching the filter")
                 }),
-                matching_line,
+                unread(matching_line),
                 known(facts.matching),
-                true,
+                facts.streams,
             ),
             (
                 RowsChoice::Whole,
                 say(msgid("Whole table")),
-                whole_line,
+                unread(whole_line),
                 known(facts.whole),
-                true,
+                facts.streams,
             ),
         ],
     };
@@ -988,7 +996,8 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             Text::one(look, body, &count_text, palette.secondary),
         );
         // Count exactly beside a count that is an estimate or not there.
-        let estimate = matches!(choice, RowsChoice::Matching)
+        let estimate = enabled
+            && matches!(choice, RowsChoice::Matching)
             && facts.matching.is_none_or(|count| !count.exact);
         if estimate {
             let words = match facts.counting {
@@ -1049,6 +1058,10 @@ fn result_rows(
         (Err(NotAgain::Edited), false) => {
             say(msgid("Not offered: the statement was edited since it ran"))
         }
+        (Err(NotAgain::Engine), true) => say(msgid("not on this connection")),
+        (Err(NotAgain::Engine), false) => say(msgid(
+            "Not offered: only rows already loaded are exported here",
+        )),
         (Err(NotAgain::Disconnected), true) => say(msgid("not connected")),
         (Err(NotAgain::Disconnected), false) => {
             say(msgid("Not offered: the connection is not ready"))

@@ -6,9 +6,7 @@ import Cmd from '../components/site/Cmd.astro';
 import Tabs from '../components/site/Tabs.astro';
 import Panel from '../components/site/Panel.astro';
 import Cta from '../components/site/Cta.astro';
-import Since from '../components/site/Since.astro';
 import { cli } from '../lib/cli';
-import { NEXT, RELEASE } from '../data/site';
 const cmds: [string, string][] = [
 	['connections', 'List the connections open to programs'], ['capabilities', 'What one connection allows now, with its limits'], ['schemas, tables', 'Name what is there'], ['describe', 'Columns, types, keys and comments'],
 	['search', 'Find a table or column by part of its name'], ['query', 'Run one read'], ['queries, run', 'List and run the queries you published'], ['keys, inspect, ttl', 'Read the Redis keys you chose'], ['propose, proposal', 'Submit a change, then see where it stands'], ['doctor', 'Say what is wrong and what to do about it'], ['service', 'Start or stop the background service'], ['help --json', 'Describe every command to a program'],
@@ -32,8 +30,7 @@ $ tabletist-cli --profile ci run bookshop monthly_revenue \\
 ---
 <Site title="Command line for databases, scripts and coding agents" description="Query PostgreSQL, MySQL, SQLite and more from the shell through Tabletist's saved connections. Read-only, with limits, JSON output and no password in the command.">
 	<Hero title="Your databases, one command away." lead="<code>tabletist</code> uses the connections you already saved. No password in the command, no connection string in the repo, and no writes without your approval." split>
-		<div slot="actions"><div class="row"><a class="btn primary" href="#setup">Set it up</a><a class="btn" href="/command-line/">CLI reference</a></div>
-			<p class="fine st today-only"><span class="chip amber">Ships in {NEXT}</span> On the main branch today. <a href="/build-from-source/">Build from source</a> to use it now.</p></div>
+		<div slot="actions"><div class="row"><a class="btn primary" href="#setup">Set it up</a><a class="btn" href="/command-line/">CLI reference</a></div></div>
 		<Term slot="visual" text={cli('connections') + '\n\n' + cli('query-table')} title="zsh" />
 	</Hero>
 
@@ -84,7 +81,7 @@ $ tabletist-cli --profile ci run bookshop monthly_revenue \\
 
 	<section class="section tint" id="standalone"><div class="wrap">
 		<div class="split top alone">
-			<div><p class="today-only"><Since /></p><h2>On a server, without the app.</h2><p><code>tabletist-cli</code> runs the read commands on a server or CI runner, on Linux, macOS or Windows. It needs no window, no keyring and no running app.</p><p>An administrator provisions a profile. The job runs as an ordinary user, names the profile, and reads what the profile serves. It cannot widen that itself.</p>
+			<div><h2>On a server, without the app.</h2><p><code>tabletist-cli</code> runs the read commands on a server or CI runner, on Linux, macOS or Windows. It needs no window, no keyring and no running app.</p><p>An administrator provisions a profile. The job runs as an ordinary user, names the profile, and reads what the profile serves. It cannot widen that itself.</p>
 				<p class="after"><a class="more" href="/standalone-command-line/">Standalone command line</a><a class="more" href="/standalone-command-line/#install">Install</a><a class="more" href="/standalone-command-line/#provision-a-profile">Provision a profile</a></p></div>
 			<div><Term text={ci} title="ci runner" /><p class="cap">Check the profile, look around, then save a published query’s answer as JSON.</p></div>
 		</div>
@@ -104,7 +101,7 @@ $ tabletist-cli --profile ci run bookshop monthly_revenue \\
 	<Cta title="Install the app, get the command." text="They ship as one program and share one set of connections." second={['CLI reference', '/command-line/']} />
 </Site>
 <style>
-	.cap { color: var(--dim); font-size: var(--t-small); margin-top: .9rem; } .st { margin-top: 1.2rem; }
+	.cap { color: var(--dim); font-size: var(--t-small); margin-top: .9rem; }
 	.alone { margin-bottom: 2.5rem; } .modes { table-layout: fixed; } .modes tr > :first-child { width: 11rem; } .modes thead th { line-height: 1.5; } .modes thead code { background: none; padding: 0; font-size: 1rem; color: var(--ink); } .modes tbody th { white-space: nowrap; }
 	.ref { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 1.5rem; align-items: start; }
 	.ref code { white-space: nowrap; background: none; padding: 0; }

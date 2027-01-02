@@ -15,6 +15,8 @@ A connection can be opened to programs for its
 [published queries alone](/agents/#access-levels): programs
 then run what you published there, and no statement of their own.
 
+Redis and ClickHouse connections have no saved queries.
+
 ## Save a query
 
 In a SQL editor, **Save as query**:look[ (Cmd/Ctrl+Shift+S; Ctrl+Alt+S in the Omarchy look)]{all}:look[ (:key[Mod+Shift+S])]{mac win linux}:look[ (:key[Ctrl+Alt+S])]{omarchy}

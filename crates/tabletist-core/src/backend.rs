@@ -5648,7 +5648,7 @@ mod tests {
             panic!("expected its databases");
         };
         assert!(schemas.iter().any(|schema| schema == "system"));
-        // What it is, and none of what it holds.
+        // What it is and what it holds, and nothing by SQL of a person's.
         let object = tabletist_db::ObjectRef::new("system", "one");
         backend.send(Command::Describe {
             session,
@@ -5659,10 +5659,22 @@ mod tests {
             backend.wait(WAIT),
             Some(Event::Structure { result: Ok(structure), .. }) if structure.columns.len() == 1
         ));
+        let mut query = tabletist_db::RowQuery::new(object, 1);
         backend.send(Command::FetchRows {
             session,
             request: RequestId(6),
-            query: tabletist_db::RowQuery::new(object, 1),
+            query: query.clone(),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Rows { result: Ok(page), .. })
+                if page.rows == [[tabletist_db::Value::Int(0)]] && !page.has_more
+        ));
+        query.raw_where = Some("dummy = 0".into());
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(7),
+            query,
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -5671,6 +5683,41 @@ mod tests {
                 ..
             })
         ));
+        // A person's script reads, or none of it runs.
+        for (at, (text, runs)) in [
+            ("SELECT 1; SELECT 2", true),
+            ("SELECT 1; SELECT url('PRIVATE')", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = RequestId(20 + at as u64);
+            backend.send(Command::RunSql {
+                session,
+                request,
+                statements: tabletist_db::sql::statements(tabletist_db::Dialect::ClickHouse, text),
+                limit: 10,
+                timeout: Some(WAIT),
+                mode: ScriptMode::ReadOnly,
+            });
+            match backend.wait(WAIT) {
+                Some(Event::SqlRan {
+                    request: answered,
+                    result,
+                    ..
+                }) => {
+                    assert_eq!(answered, request);
+                    match result {
+                        Ok(ran) => assert!(runs && ran.results.len() == 2),
+                        Err(error) => {
+                            assert!(!runs);
+                            assert!(!error.to_string().contains("PRIVATE"));
+                        }
+                    }
+                }
+                _ => panic!("expected SqlRan"),
+            }
+        }
         for (password, passes) in [(secrets.password.unwrap(), true), ("PRIVATE".into(), false)] {
             backend.send(Command::Test {
                 request: RequestId(4),

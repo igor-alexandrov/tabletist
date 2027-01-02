@@ -60,6 +60,7 @@ pub fn unfit_text(unfit: Unfit) -> Msgid {
         Unfit::NewRow => msgid("This row is not saved yet"),
         Unfit::Empty => msgid("A filter cannot look for empty text: use Raw WHERE"),
         Unfit::Spaces => msgid("A filter drops the spaces around a value: use Raw WHERE"),
+        Unfit::Bare => msgid("A filter cannot look for empty text or for spaces around a value"),
         Unfit::TooLarge => msgid("Values over 256 KiB cannot be filtered by"),
         Unfit::Inexact => msgid("This value cannot be matched exactly"),
         Unfit::Untyped => msgid("Numbers in a column with no number type cannot be matched"),
@@ -73,12 +74,16 @@ pub fn is_open(object: &ObjectTab) -> bool {
 }
 
 /// Draws the open filter bar of `object`, in the workspace `tab`, and
-/// returns what it asks for.
+/// returns what it asks for. Where the engine is given no condition typed
+/// as SQL (`takes_conditions`), the box for one cannot be turned on: one
+/// kept from elsewhere can be turned off, and until then nothing of it
+/// runs.
 pub fn show(
     ui: &mut egui::Ui,
     paint: Paint,
     tab: ConnTabId,
     object: &mut ObjectTab,
+    takes_conditions: bool,
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -206,13 +211,23 @@ pub fn show(
         if add.clicked() {
             actions.push(Action::AddFilterRow { tab, object_tab });
         }
-        crate::ui::widgets::checkbox(
-            ui,
-            &mut bar.raw,
-            &gettext(locale, "Raw WHERE"),
-            &look,
-            &palette,
-        );
+        let raw = gettext(locale, "Raw WHERE");
+        if takes_conditions || bar.raw {
+            crate::ui::widgets::checkbox(ui, &mut bar.raw, &raw, &look, &palette);
+        }
+        if !takes_conditions {
+            crate::typography::Text::one(
+                &look,
+                widgets::secondary(&look),
+                &look.label(&gettext(
+                    locale,
+                    "Conditions written in SQL are not run on ClickHouse.",
+                )),
+                palette.secondary,
+            )
+            .layout(ui.ctx())
+            .label(ui);
+        }
         if bar.raw {
             let hint = crate::typography::Text::one(
                 &look,

@@ -10,7 +10,7 @@ not do yet. To try it, go to [Download](/download/) or
 ## Why Tabletist
 
 **A fast, native database client.** Tabletist connects to PostgreSQL, MySQL
-(and MariaDB), SQLite, BigQuery and Redis, and opens folders of CSV,
+(and MariaDB), SQLite, BigQuery, Redis and ClickHouse, and opens folders of CSV,
 Parquet, JSON and Excel files as tables. It is written in Rust and draws its
 own window, so there is no browser inside. It runs on Linux (Omarchy and
 Hyprland first), macOS and Windows.
@@ -110,8 +110,9 @@ Tabletist is young. These are the limits you are most likely to meet:
 - A Redis connection is read-only, to a standalone server: no Sentinel,
   Cluster or Unix socket, no editing of values or expiries, no command
   console, and no agents yet.
-- A ClickHouse connection shows [structures and definitions
-  only](/connections/#clickhouse): no rows, no SQL and no agents yet.
+- A [ClickHouse connection](/connections/#clickhouse) is read-only, its SQL
+  calls [functions from a list](/sql-editor/#sql-on-clickhouse), only loaded
+  rows are exported, and no agent reads it yet.
 - On a Files connection the SQL editor only reads: edit the files in the
   grid. Excel files open read-only, and only their first sheet.
 - The Brazilian Portuguese translation has not had a native speaker's

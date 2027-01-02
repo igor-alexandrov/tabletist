@@ -1448,7 +1448,7 @@ pub fn status_line(
     keymap: &Keymap,
     tree: Option<String>,
     own: Option<&[super::pane_hints::Owned]>,
-    structure_only: bool,
+    shows_server: bool,
 ) {
     let Paint {
         locale,
@@ -1486,10 +1486,11 @@ pub fn status_line(
             (&keys.search_open, &*words[8], true),
             (&keys.search_clear, &*words[9], true),
         ]
-    } else if structure_only {
-        // Its server shows in the start screen's place: no search, no
-        // recents and no editor.
+    } else if shows_server {
+        // Its server shows in the start screen's place: no search and no
+        // recents.
         vec![
+            (&keys.sql_here, &*words[2], true),
             (&keys.sidebar, &*words[5], true),
             (&keys.help, &*words[6], true),
         ]

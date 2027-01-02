@@ -8,15 +8,12 @@ import Sql from '../components/site/Sql.astro';
 import Tabs from '../components/site/Tabs.astro';
 import Panel from '../components/site/Panel.astro';
 import Rights from '../components/site/Rights.astro';
-import Since from '../components/site/Since.astro';
 import Cta from '../components/site/Cta.astro';
 import { cli } from '../lib/cli';
-import { NEXT, RELEASE } from '../data/site';
 ---
 <Site title="Database access for Claude Code, Codex and other agents" description="Let coding agents read the databases you choose without giving them a password. Hide tables, mask columns, publish queries, approve changes and log every call.">
 	<Hero title="Your agent doesn’t need your database password." lead="It asks Tabletist, and Tabletist asks the database. The login stays in your keyring. The agent gets rows, within limits you set." split>
-		<div slot="actions"><div class="row"><a class="btn primary" href="#connect">Connect an agent</a><a class="btn" href="/security/#boundaries">Read the boundaries</a></div>
-			<p class="fine st today-only"><span class="chip amber">Ships in {NEXT}</span> The command line, published queries and proposed changes. Release {RELEASE} has read-only access, hidden tables, masked columns and the log over MCP.</p></div>
+		<div slot="actions"><div class="row"><a class="btn primary" href="#connect">Connect an agent</a><a class="btn" href="/security/#boundaries">Read the boundaries</a></div></div>
 		<ol slot="visual" class="flow">
 			<li><b>Agent</b><code>tabletist query "Bookshop · dev" …</code><span>Knows a connection’s name</span></li>
 			<li class="us"><b>Tabletist, on your computer</b><code>allowed? hidden? masked? within limits?</code><span>Holds the login, checks the statement, writes the log</span></li>
@@ -42,7 +39,7 @@ import { NEXT, RELEASE } from '../data/site';
 	</div></section>
 
 	<section class="section tint"><div class="wrap split">
-		<div><p><Since /></p><h2>The agent proposes. You approve.</h2><p>Let programs propose inserts, updates or deletes on tables you name. You see the reason in the agent’s words, every row before and after, and the exact statements.</p>
+		<div><h2>The agent proposes. You approve.</h2><p>Let programs propose inserts, updates or deletes on tables you name. You see the reason in the agent’s words, every row before and after, and the exact statements.</p>
 			<ol class="steps" style="margin-top:1.5rem">
 				<li><div><h3>Nothing is written on submit</h3><p>A proposal waits up to 15 minutes, then expires.</p></div></li>
 				<li><div><h3>You tick, then approve</h3><p>In the app only. No command or setting approves for you.</p></div></li>
@@ -53,12 +50,12 @@ import { NEXT, RELEASE } from '../data/site';
 	</div></section>
 
 	<section class="section"><div class="wrap split flip">
-		<div><p><Since /></p><h2>Approve the question once.</h2><p>Publish a query with typed parameters and an agent runs it by name. It cannot change the SQL, and it cannot read it.</p><p><a class="more" href="/saved-queries/#publish">Publish a query</a></p></div>
+		<div><h2>Approve the question once.</h2><p>Publish a query with typed parameters and an agent runs it by name. It cannot change the SQL, and it cannot read it.</p><p><a class="more" href="/saved-queries/#publish">Publish a query</a></p></div>
 		<Term text={cli('run-monthly') + '\n\n' + cli('run-bad-param', { exit: true })} />
 	</div></section>
 
 	<section class="section"><div class="wrap split">
-		<div><h2>Read what it asked.</h2><p>The Agents tab shows calls as they arrive and keeps them: the agent, the statement, how many rows, how long and how it ended. Rows are never kept. Stop a session, or shut the connection to agents, from the same place.</p><p><Since /> Replay a query from the log, with the agent’s rights and today’s rows. <a class="more" href="/agents/#replay-a-call">Replay a call</a></p><p><a class="more" href="/agents/#the-log">The log</a></p></div>
+		<div><h2>Read what it asked.</h2><p>The Agents tab shows calls as they arrive and keeps them: the agent, the statement, how many rows, how long and how it ended. Rows are never kept. Stop a session, or shut the connection to agents, from the same place.</p><p>Replay a query from the log, with the agent’s rights and today’s rows. <a class="more" href="/agents/#replay-a-call">Replay a call</a></p><p><a class="more" href="/agents/#the-log">The log</a></p></div>
 		<Shot name="agents-log" alt="The Agents tab's log of calls, with their statements, results and times" />
 	</div></section>
 
@@ -84,7 +81,6 @@ import { NEXT, RELEASE } from '../data/site';
 	<Cta title="Give your agent a connection, and keep the password." second={['Explore the CLI', '/cli/']} />
 </Site>
 <style>
-	.st { margin-top: 1.2rem; max-width: 36rem; }
 	.flow { list-style: none; padding: 0; }
 	.flow li { position: relative; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); padding: 1.15rem 1.3rem; display: grid; gap: .45rem; }
 	.flow li + li { margin-top: 2.2rem; }

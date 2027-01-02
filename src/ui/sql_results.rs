@@ -1783,7 +1783,7 @@ fn blocked<'a>(workspace: &'a Workspace, sql: &'a SqlTab) -> Option<Blocked<'a>>
     };
     let why = match workspace.sql_writes() {
         Err(NoWrites::Files) => Why::Files,
-        Err(NoWrites::ReadOnlyConnection) => Why::Connection {
+        Err(NoWrites::ReadOnlyConnection | NoWrites::ReadOnlyEngine) => Why::Connection {
             unconfirmed: workspace.environment.confirms_writes(),
         },
         Err(NoWrites::Unconfirmed) => Why::Tab { unconfirmed: true },

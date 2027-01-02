@@ -4,7 +4,6 @@ import Hero from '../components/site/Hero.astro';
 import Shot from '../components/site/Shot.astro';
 import Edits from '../components/site/Edits.astro';
 import Platforms from '../components/site/Platforms.astro';
-import Since from '../components/site/Since.astro';
 import Cta from '../components/site/Cta.astro';
 ---
 <Site title="Desktop app for browsing and editing databases" description="A native database client for macOS, Windows and Linux: a data grid with a row panel, SQL completion, Vim keys, reviewed saves, SSH tunnels and execution plans.">
@@ -39,7 +38,7 @@ import Cta from '../components/site/Cta.astro';
 
 	<section class="section"><div class="wrap split flip">
 		<div><h2>See where the time went.</h2><p>Explain draws a PostgreSQL plan as a tree. The slowest step is marked with its share, and an estimate ten times off is marked too. Explain analyze runs the statement in a transaction and rolls it back.</p>
-			<p class="today-only"><Since /> Plan trees for MySQL, MariaDB, SQLite and DuckDB.</p><p class="next-only">Plan trees work on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB.</p>
+			<p>Plan trees work on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB.</p>
 			<p><a class="more" href="/sql-editor/#plans">Read a plan</a></p></div>
 		<Shot name="plan-tree-duckdb" alt="An execution plan as a tree under the SQL editor, its slowest step marked in red" caption="Explain analyze over a CSV and an attached database" />
 	</div></section>
@@ -64,7 +63,7 @@ import Cta from '../components/site/Cta.astro';
 		<ul class="ticks lim">
 			<li class="no">Paste rows into a table, or import a file into one</li>
 			<li class="no">Edit binary values, values over 256 KiB, views, or tables without a key</li>
-			<li class="no">Write to BigQuery or Redis, or run read-write SQL on production</li>
+			<li class="no">Write to BigQuery, Redis or ClickHouse, or run read-write SQL on production</li>
 			<li class="no">Connect to SQL Server, Oracle or MongoDB</li>
 			<li><a href="/what-is-tabletist/#what-it-does-not-do-yet">The full list, kept with each release</a></li>
 		</ul>

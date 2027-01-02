@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-31 15:48-0500\n"
+"POT-Creation-Date: 2027-01-01 12:33-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3277,6 +3277,10 @@ msgstr ""
 "ele faz."
 
 #: src/app.rs
+msgid "SQL is not formatted on this connection"
+msgstr "O SQL não é formatado nesta conexão"
+
+#: src/app.rs
 msgid "SQLite has no Explain analyze"
 msgstr "O SQLite não tem Explain analyze"
 
@@ -3702,7 +3706,7 @@ msgstr "Ocultar barra lateral"
 msgid "Keyboard shortcuts"
 msgstr "Atalhos de teclado"
 
-#: src/app/commands.rs src/ui/start.rs
+#: src/app/commands.rs src/ui/clickhouse.rs src/ui/start.rs
 msgid "New SQL query"
 msgstr "Nova consulta SQL"
 
@@ -6354,20 +6358,20 @@ msgid "Status"
 msgstr "Status"
 
 #: src/ui/clickhouse.rs
+msgid ""
+"Tabletist only reads ClickHouse. It shows tables and their rows, and runs "
+"scripts whose every statement is one that reads."
+msgstr ""
+"O Tabletist só lê o ClickHouse. Ele mostra as tabelas e suas linhas, e "
+"executa scripts em que todas as instruções são de leitura."
+
+#: src/ui/clickhouse.rs
 msgid "The server could not be checked"
 msgstr "Não foi possível verificar o servidor"
 
 #: src/ui/clickhouse.rs src/ui/connect_dialog/mod.rs
 msgid "The user's default database"
 msgstr "O banco de dados padrão do usuário"
-
-#: src/ui/clickhouse.rs
-msgid ""
-"This version shows the server's databases, and each table's structure and "
-"definition. It reads no rows and runs no queries."
-msgstr ""
-"Esta versão mostra os bancos de dados do servidor e a estrutura e a "
-"definição de cada tabela. Ela não lê linhas nem executa consultas."
 
 #: src/ui/clickhouse.rs
 msgid "Time zone"
@@ -6770,10 +6774,10 @@ msgstr "opcional"
 
 #: src/ui/connect_dialog/mod.rs
 msgid ""
-"Always on: this version only reads what the server has, and changes nothing "
-"on it."
+"Always on: Tabletist only reads what the server has, and changes nothing on "
+"it."
 msgstr ""
-"Sempre ativado: esta versão só lê o que o servidor tem e não altera nada "
+"Sempre ativado: o Tabletist só lê o que o servidor tem, e não altera nada "
 "nele."
 
 #: src/ui/connect_dialog/mod.rs
@@ -7636,8 +7640,8 @@ msgid "Only read commands run"
 msgstr "Só comandos de leitura são executados"
 
 #: src/ui/connect_dialog/terminal.rs
-msgid "Only structure is read"
-msgstr "Só a estrutura é lida"
+msgid "Only reads are run"
+msgstr "Só leituras são executadas"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Paste URL"
@@ -7773,6 +7777,15 @@ msgid "Clear sort"
 msgstr "Limpar ordenação"
 
 #: src/ui/data_view.rs
+msgid ""
+"ClickHouse has no unique key to sort by. Rows that sort equal may move "
+"between pages, so a row may show twice or not at all."
+msgstr ""
+"O ClickHouse não tem uma chave única para ordenar. Linhas iguais na "
+"ordenação podem mudar de página, então uma linha pode aparecer duas vezes ou "
+"nenhuma."
+
+#: src/ui/data_view.rs
 #, rust-format
 msgid "Columns {first}–{last} of {total}"
 msgstr "Colunas {first}–{last} de {total}"
@@ -7800,6 +7813,11 @@ msgstr "DDL"
 #: src/ui/data_view.rs src/ui/ddl.rs src/ui/sql_results.rs
 msgid "Detail"
 msgstr "Detalhe"
+
+#: src/ui/data_view.rs
+#, rust-format
+msgid "Edit filters: {filters}"
+msgstr "Editar filtros: {filters}"
 
 #: src/ui/data_view.rs src/ui/plan_view.rs
 msgid "Filtered"
@@ -7850,6 +7868,10 @@ msgstr[1] "Nenhuma linha corresponde aos {n} filtros"
 #, rust-format
 msgid "None matches {filters}."
 msgstr "Nenhuma corresponde a {filters}."
+
+#: src/ui/data_view.rs
+msgid "Order may change"
+msgstr "A ordem pode mudar"
 
 #: src/ui/data_view.rs
 #, rust-format
@@ -7938,6 +7960,10 @@ msgstr "uma condição e depois Enter"
 #, rust-format
 msgid "cols {first}–{last} of {total}"
 msgstr "cols {first}–{last} de {total}"
+
+#: src/ui/data_view.rs
+msgid "filter rows"
+msgstr "filtrar linhas"
 
 #: src/ui/data_view.rs src/ui/row_panel.rs
 msgid "from DEFAULT"
@@ -8944,6 +8970,10 @@ msgid "Not needed: every row is loaded"
 msgstr "Não é necessário: todas as linhas estão carregadas"
 
 #: src/ui/export.rs
+msgid "Not offered: only rows already loaded are exported here"
+msgstr "Não disponível: aqui só são exportadas as linhas já carregadas"
+
+#: src/ui/export.rs
 msgid "Not offered: the connection is not ready"
 msgstr "Não disponível: a conexão não está pronta"
 
@@ -9122,6 +9152,10 @@ msgstr "não conectado"
 #: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr "não contado"
+
+#: src/ui/export.rs
+msgid "not on this connection"
+msgstr "não nesta conexão"
 
 #: src/ui/export.rs
 msgid "one array of objects, keys in column order"
@@ -9314,6 +9348,11 @@ msgid "A filter cannot compare values of this type"
 msgstr "Um filtro não pode comparar valores deste tipo"
 
 #: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text or for spaces around a value"
+msgstr ""
+"Um filtro não pode procurar texto vazio nem espaços em volta de um valor"
+
+#: src/ui/filter_bar.rs
 msgid "A filter cannot look for empty text: use Raw WHERE"
 msgstr "Um filtro não pode procurar texto vazio: use WHERE manual"
 
@@ -9324,6 +9363,10 @@ msgstr "Um filtro remove os espaços em volta de um valor: use WHERE manual"
 #: src/ui/filter_bar.rs src/ui/start.rs
 msgid "Clear"
 msgstr "Limpar"
+
+#: src/ui/filter_bar.rs
+msgid "Conditions written in SQL are not run on ClickHouse."
+msgstr "Condições escritas em SQL não são executadas no ClickHouse."
 
 #: src/ui/filter_bar.rs
 msgid "Filter column"
@@ -16764,6 +16807,14 @@ msgstr ""
 "certo."
 
 #: src/ui/sql_editor.rs
+msgid ""
+"A script runs only when every statement in it is one that reads. They run "
+"one by one, and not in one transaction."
+msgstr ""
+"Um script só é executado quando todas as suas instruções são de leitura. "
+"Elas são executadas uma a uma, e não em uma só transação."
+
+#: src/ui/sql_editor.rs
 msgid "Ask in plain language"
 msgstr "Perguntar em linguagem natural"
 
@@ -16839,6 +16890,10 @@ msgstr "As execuções são desfeitas com rollback. Nada é alterado."
 #: src/ui/sql_editor.rs
 msgid "SQLite's query plan: nothing runs"
 msgstr "O plano de consulta do SQLite: nada é executado"
+
+#: src/ui/sql_editor.rs
+msgid "Tabletist only reads ClickHouse."
+msgstr "O Tabletist só lê o ClickHouse."
 
 #: src/ui/sql_editor.rs
 msgid "This connection opens read-only."

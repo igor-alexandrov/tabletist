@@ -17,8 +17,8 @@ pub enum Dialect {
     /// DuckDB's, for Files connections. Its parser is PostgreSQL's: it
     /// quotes, comments and nests strings as PostgreSQL does.
     DuckDb,
-    /// ClickHouse's. It says how the SQL is written, and gives nothing to
-    /// run it with ([`Dialect::executable`]).
+    /// ClickHouse's. Its text runs only where its whole script is checked
+    /// to read (`sql::clickhouse`), and for no program.
     ClickHouse,
 }
 
@@ -245,7 +245,7 @@ fn bytes_from_text(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The values of an In filter: split on commas, blanks dropped.
-fn in_values(value: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn in_values(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(',')
         .map(str::trim)
@@ -264,16 +264,6 @@ pub(crate) fn reads_bytes(query: &RowQuery) -> bool {
 }
 
 impl Dialect {
-    /// Whether Tabletist runs statements of this dialect. Not ClickHouse's
-    /// yet: nothing checks what one reads, so every statement is refused
-    /// ([`crate::sql::refusal`]) and no change of a row is written.
-    pub fn executable(self) -> bool {
-        match self {
-            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => true,
-            Self::ClickHouse => false,
-        }
-    }
-
     /// Refuses to write a change of a row in a dialect Tabletist changes
     /// no row in.
     fn changes_rows(self) -> Result<()> {
@@ -2173,7 +2163,6 @@ mod tests {
     #[test]
     fn clickhouse_is_quoted_as_it_reads_and_changes_no_row() {
         let dialect = Dialect::ClickHouse;
-        assert!(!dialect.executable());
         assert_eq!(dialect.quote_ident("a`b\\c"), "`a\\`b\\\\c`");
         assert_eq!(dialect.literal("a'b\\c\0"), "'a''b\\\\c\\0'");
         assert_eq!(dialect.bytes_literal(&[0, 255]), "unhex('00ff')");

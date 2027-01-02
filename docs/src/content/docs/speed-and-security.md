@@ -99,7 +99,11 @@ SQL editor's Read-only mode happens in a read-only transaction that is
 rolled back. BigQuery has no transactions, so a BigQuery connection is
 always read-only and runs only the statements Tabletist can tell are
 reads. A Redis connection is always read-only too: Tabletist sends only
-the read commands on its own list and refuses every other.
+the read commands on its own list and refuses every other. So is a ClickHouse
+connection: each statement goes with the server's `readonly = 1`, and the SQL
+you type runs only when Tabletist knows all of it to be
+[a read](/sql-editor/#sql-on-clickhouse). What a view reads on that server
+[stays with the server](/connections/#what-stays-with-the-server).
 
 Production is careful by default:
 

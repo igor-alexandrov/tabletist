@@ -15,7 +15,7 @@ makes that log optional (see [The audit log](#the-audit-log)).
   Where the files are, and how an administrator holds them, is each
   system's own.
 - **PostgreSQL, MySQL, MariaDB, and SQLite and DuckDB snapshots.** The
-  app's Files connections, BigQuery, Redis and SSH tunnels are refused, and so are `keys`,
+  app's Files connections, BigQuery, Redis, ClickHouse and SSH tunnels are refused, and so are `keys`,
   `inspect` and `ttl`, which read [Redis keys](/command-line/#redis-keys)
   through the app.
 - **Reads only.** `connections`, `capabilities`, `schemas`, `tables`,

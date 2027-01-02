@@ -59,12 +59,9 @@ impl App {
     }
 
     /// The windows whose editors are kept, in the bar's order: those of
-    /// saved connections. One that shows structures alone has none, and
-    /// kept as empty it would be what the next launch opens, over what its
-    /// connection left as another type.
+    /// saved connections.
     fn kept_windows(&self) -> impl Iterator<Item = &Workspace> {
         self.tabs.iter().filter_map(|tab| match &tab.content {
-            ConnTabContent::Workspace(workspace) if workspace.structure_only() => None,
             ConnTabContent::Workspace(workspace) => {
                 self.connections.get(&workspace.conn_id)?;
                 Some(&**workspace)
@@ -127,14 +124,6 @@ impl App {
             }
         }
         Some(window)
-    }
-
-    /// Leaves what `tab`'s window claimed at launch waiting for its
-    /// connection: the window shows no editors.
-    pub(super) fn keep_claimed_scripts(&mut self, tab: ConnTabId) {
-        if let Some(window) = self.scripts_kept.opening.remove(&tab) {
-            self.scripts_kept.file.close(window);
-        }
     }
 
     /// Puts the SQL editors `window` kept in `tab`'s window, each in its

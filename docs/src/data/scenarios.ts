@@ -15,4 +15,3 @@ export const scenarios: Scenario[] = [
 	{ tab: 'Propose a change' },
 ];
 // Once proposals ship, the demo opens with one.
-export const proposalFirst = [scenarios[5], ...scenarios.slice(0, 5)];

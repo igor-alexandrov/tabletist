@@ -39,7 +39,7 @@ pub(super) fn book_covers(driver: Driver) -> Ddl {
             heading: None,
             parts: Vec::new(),
         },
-        // Nor is ClickHouse's yet.
+        // ClickHouse's is in `clickhouse_tests`.
         Driver::ClickHouse => Ddl {
             driver,
             server: "ClickHouse".into(),

@@ -33,6 +33,9 @@ pub struct ExportFacts {
     pub qualified: String,
     /// The connection opens read-only.
     pub read_only: bool,
+    /// Rows that are not loaded can be exported
+    /// ([`tabletist_db::Driver::streams`]).
+    pub streams: bool,
     /// The filters set, and the sort as the subtitle words it
     /// ("created_at ↓").
     pub filters: usize,
@@ -175,6 +178,9 @@ impl App {
     /// Whether Run again without the limit is offered for `sql`'s shown
     /// result, or why not (spec 4, F2 and F3): Show all's rule.
     fn run_again(workspace: &Workspace, sql: &SqlTab) -> Result<(), NotAgain> {
+        if !workspace.driver.streams() {
+            return Err(NotAgain::Engine);
+        }
         let Some(run) = sql.last_run() else {
             return Err(NotAgain::Edited);
         };
@@ -415,9 +421,10 @@ impl App {
         if self.export_table(tab).is_none() {
             return self.open_result_export(tab, asked, format, (selection, whole_rows, row_only));
         }
-        let Some((_, object)) = self.export_table(tab) else {
+        let Some((workspace, object)) = self.export_table(tab) else {
             return;
         };
+        let streams = workspace.driver.streams();
         let mut columns = Self::export_columns(object);
         let block = match object.range {
             Some(crate::selection::Range::Cells { .. }) if !whole_rows && !row_only => {
@@ -451,7 +458,7 @@ impl App {
             self.said = Some(words.replace("{key}", save.as_str()));
             return;
         }
-        let rows = crate::export_sheet::first_rows(selected, false);
+        let rows = crate::export_sheet::first_rows(selected, false, streams);
         let destination = match self.export_clipboard.contains(&format) {
             true => DestinationChoice::Clipboard,
             false => DestinationChoice::File,
@@ -499,9 +506,10 @@ impl App {
         format: Format,
         (selection, whole_rows, row_only): (bool, bool, bool),
     ) {
-        let Some((_, sql)) = self.export_result(tab) else {
+        let Some((workspace, sql)) = self.export_result(tab) else {
             return;
         };
+        let streams = workspace.driver.streams();
         let Some((index, _)) = sql.shown() else {
             return;
         };
@@ -519,7 +527,7 @@ impl App {
             columns = crate::export_sheet::block_columns(columns, block);
         }
         let selected = Self::result_selected(sql, selection, row_only).len();
-        let rows = crate::export_sheet::first_rows(selected, true);
+        let rows = crate::export_sheet::first_rows(selected, true, streams);
         let destination = match self.export_clipboard.contains(&format) {
             true => DestinationChoice::Clipboard,
             false => DestinationChoice::File,
@@ -879,6 +887,7 @@ impl App {
             environment: workspace.environment,
             qualified: format!("{}.{}", object.object.schema, object.object.name),
             read_only: workspace.access == tabletist_db::Access::ReadOnly,
+            streams: workspace.driver.streams(),
             filters: query.filters.len() + usize::from(query.raw_where.is_some()),
             sort,
             filter_text,
@@ -935,6 +944,7 @@ impl App {
             environment: workspace.environment,
             qualified: "result".to_owned(),
             read_only: workspace.access == tabletist_db::Access::ReadOnly,
+            streams: workspace.driver.streams(),
             filters: 0,
             sort: None,
             filter_text: None,
@@ -1033,6 +1043,10 @@ impl App {
         let object = workspace.object_tab(sheet.id)?;
         // Nothing of it without SQL (Redis).
         let dialect = workspace.driver.sql_dialect()?;
+        // Whatever chose them: no more is read than what is loaded.
+        if !sheet.rows.loaded() && !workspace.driver.streams() {
+            return None;
+        }
         let chosen = sheet.chosen();
         if chosen.is_empty() {
             return None;
@@ -1162,6 +1176,10 @@ impl App {
         result: ResultOf,
         destination: Destination,
     ) -> Option<Exporting> {
+        // As for a table: the statement is not run again.
+        if !sheet.rows.loaded() && !workspace.driver.streams() {
+            return None;
+        }
         let sql = workspace.sql_tab(sheet.id)?;
         let facts = Self::result_facts(workspace, sheet, result)?;
         let chosen = sheet.chosen();
@@ -1456,9 +1474,10 @@ impl App {
             self.run_export(&sheet, Destination::File { path, replace });
             return;
         }
-        let Some((_, object)) = self.export_table(tab) else {
+        let Some((workspace, object)) = self.export_table(tab) else {
             return;
         };
+        let streams = workspace.driver.streams();
         let sheet = ExportSheet {
             tab,
             id: object.id,
@@ -1466,7 +1485,7 @@ impl App {
             asked,
             format,
             options: self.export.clone(),
-            rows: RowsChoice::Matching,
+            rows: crate::export_sheet::first_rows(0, false, streams),
             choose: false,
             columns: Self::export_columns(object),
             column: 0,

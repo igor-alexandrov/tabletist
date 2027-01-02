@@ -38,6 +38,7 @@ fn engine_name(engine: Engine) -> &'static str {
         Engine::Sqlite => "SQLite",
         Engine::BigQuery => "BigQuery",
         Engine::DuckDb => "DuckDB",
+        Engine::ClickHouse => "ClickHouse",
     }
 }
 
@@ -49,10 +50,11 @@ fn version_of(named: &str, engine: &str) -> Option<String> {
 }
 
 /// Whether Ask is offered on `workspace`: where the assistant is on, and
-/// the connection has SQL to write (not Redis). The toolbar's button, the
+/// the assistant may write the connection's SQL (not Redis's or
+/// ClickHouse's). The toolbar's button, the
 /// key, quick open's command and the field all ask this.
 pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
-    settings.ai_enabled && workspace.driver.sql_dialect().is_some()
+    settings.ai_enabled && workspace.driver.program_dialect().is_some()
 }
 
 /// What of `sql`'s script goes with a request, and names its tables: all
@@ -793,7 +795,7 @@ impl App {
         self.know_of_ai_key();
         let dialect = self
             .workspace(tab)
-            .and_then(|workspace| workspace.driver.sql_dialect());
+            .and_then(|workspace| workspace.driver.program_dialect());
         let phase = match self.assistant.lacks_key() {
             true => AskPhase::NotSetUp,
             false => AskPhase::Typing,
@@ -897,7 +899,7 @@ impl App {
         });
         let dialect = self
             .workspace(tab)
-            .and_then(|workspace| workspace.driver.sql_dialect());
+            .and_then(|workspace| workspace.driver.program_dialect());
         if let Some(sql) = self.sql_tab_mut(tab, id) {
             // Where the field opened. A field that refines a block has no
             // place of its own: it takes the cursor's statement's, afresh
@@ -938,7 +940,7 @@ impl App {
     ) -> Result<(SessionId, AskJob, Allowed), Option<AskFailure>> {
         let workspace = self.workspace(tab).ok_or(None)?;
         // Nothing of it without SQL (Redis).
-        if workspace.driver.sql_dialect().is_none() {
+        if workspace.driver.program_dialect().is_none() {
             return Err(None);
         }
         let open = workspace.sql_tab(id).is_some_and(|sql| sql.ask.is_some());
@@ -1451,7 +1453,7 @@ impl App {
                 return None;
             };
             let active = workspace.active_tab;
-            let dialect = workspace.driver.sql_dialect();
+            let dialect = workspace.driver.program_dialect();
             let conn = workspace.conn_id.0.clone();
             let sql = workspace.sql_tabs_mut().find(waits)?;
             let shown = tab.id == front && active == Some(sql.id);

@@ -4,10 +4,9 @@ export { icons };
 // drop what they say about waiting for it (src/lib/release.mjs).
 export const RELEASE: string = '2026.12.2';
 // Calendar versions: year.month.release, by the UTC month of publication.
-// If the release slips into another month, change it here (2027.1.1).
-export const NEXT: string = '2026.12.2';
+// If the release slips into another month, change it here (2027.2.1).
+export const NEXT: string = '2027.1.1';
 export const SHIPPED = RELEASE === NEXT;
-export const NEXT_MONTH = new Date(Date.UTC(+NEXT.split('.')[0], +NEXT.split('.')[1] - 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 export const REPO = 'https://github.com/tabletist/tabletist';
 export const DL = `${REPO}/releases/download/v${RELEASE}`;
 // Read from the GitHub API on the date beside it.
@@ -29,7 +28,7 @@ export const nav = [
 ];
 export const footer = [
 	{ title: 'Product', links: [['Desktop app', '/desktop/'], ['Command line', '/cli/'], ['AI agents', '/ai-agents/'], ['Files and DuckDB', '/files/'], ['Security and privacy', '/security/'], ['Benchmarks', '/benchmarks/'], ['Download', '/download/']] },
-	{ title: 'Databases', links: [['PostgreSQL', '/databases/postgresql/'], ['MySQL', '/databases/mysql/'], ['MariaDB', '/databases/mariadb/'], ['SQLite', '/databases/sqlite/'], ['BigQuery', '/databases/bigquery/'], ['Redis', '/databases/redis/'], ['DuckDB', '/databases/duckdb/']] },
+	{ title: 'Databases', links: [['PostgreSQL', '/databases/postgresql/'], ['MySQL', '/databases/mysql/'], ['MariaDB', '/databases/mariadb/'], ['SQLite', '/databases/sqlite/'], ['BigQuery', '/databases/bigquery/'], ['Redis', '/databases/redis/'], ['ClickHouse', '/databases/clickhouse/'], ['DuckDB', '/databases/duckdb/']] },
 	{ title: 'Guides', links: [['DuckDB GUI', '/duckdb-gui/'], ['Parquet editor', '/parquet-editor/'], ['Query CSV with SQL', '/csv-sql/'], ['Join CSV to PostgreSQL', '/join-csv-postgres/'], ['Linux database client', '/linux-database-client/'], ['TablePlus alternative', '/tableplus-alternative/'], ['DBeaver alternative', '/dbeaver-alternative/'], ['Database MCP server', '/database-mcp-server/']] },
 	{ title: 'Project', links: [['Documentation', '/docs/'], ['Changelog', '/changelog/'], ['Community', '/community/'], ['About', '/about/'], ['Contact', '/contact/'], ['GitHub', REPO]] },
 ] as { title: string; links: [string, string][] }[];

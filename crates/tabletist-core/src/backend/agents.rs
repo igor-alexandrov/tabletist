@@ -1785,15 +1785,15 @@ impl AppGateway {
     }
 }
 
-/// What an agent knows of `agentable`. A connection that runs no SQL is
-/// never an agent's: this version gives agents no keys of Redis, and
-/// nothing of ClickHouse.
+/// What an agent knows of `agentable`. A connection whose SQL is no
+/// program's is never an agent's: this version gives agents no keys of
+/// Redis, and nothing of ClickHouse, though the window runs its SQL.
 fn listed_of(agentable: &Agentable) -> Option<Listed> {
     Some(Listed {
         id: agentable.id.0.clone(),
         name: agentable.name.clone(),
         environment: agentable.environment.clone(),
-        dialect: agentable.spec.driver.sql_dialect()?,
+        dialect: agentable.spec.driver.program_dialect()?,
         limits: agentable.limits,
         sources: agentable.sources.clone(),
         target: agentable.target.clone(),

@@ -5,6 +5,7 @@ set -euo pipefail
 
 agent_test=ssh::tests::the_agent_lists_its_keys
 clickhouse_test=backend::tests::a_clickhouse_session_opens_and_a_test_checks_its_login
+clickhouse_filter_test=cell_filter::tests::clickhouse_finds_a_row_by_each_value_offered
 service_test=servers::a_server_is_written_once_by_what_was_approved
 common=(agent ddl delete_rows export insert_audit lookup proposals)
 bin="${RUNNER_TEMP:?}/integration"
@@ -12,8 +13,8 @@ bin="${RUNNER_TEMP:?}/integration"
 build() {
     local targets=("${common[@]}" files_attach mysql postgres service ssh)
     local tests=() name path
-    # ClickHouse shows its catalog and no rows yet, so the suites the other
-    # servers share do not run on it: only its own does.
+    # ClickHouse is only read, so the suites the other servers share do not
+    # run on it: only its own does.
     targets+=(clickhouse)
     mkdir "$bin"
     for name in "${targets[@]}"; do
@@ -49,11 +50,14 @@ case "$1" in
         # Its tests that make users and databases skip where the server is
         # not the compose file's own: here that fails them.
         export TABLETIST_TEST_CLICKHOUSE_STRICT=1
-        # The core's session on it: a connect, its checks and a Test.
+        # The core's session on it: a connect, its checks and a Test. And
+        # a cell's value, which as a filter finds its row again.
         (
             cd crates/tabletist-core
-            "$bin/tabletist_core" "$clickhouse_test" --list | grep -Fx "$clickhouse_test: test"
-            "$bin/tabletist_core" "$clickhouse_test" --exact
+            for name in "$clickhouse_test" "$clickhouse_filter_test"; do
+                "$bin/tabletist_core" "$name" --list | grep -Fx "$name: test"
+                "$bin/tabletist_core" "$name" --exact
+            done
         )
         cd crates/tabletist-db
         "$bin/tabletist_db" clickhouse:: --list |

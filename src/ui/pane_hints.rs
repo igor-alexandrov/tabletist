@@ -208,7 +208,6 @@ pub fn tree(
     layout: Layout,
     locale: Locale,
     pending: Pending,
-    exports: bool,
 ) -> Vec<Owned> {
     let tree = |command| keymap.key_in(layout, command, Scope::Sidebar);
     let word = |word: Msgid| word.say(locale).into_owned();
@@ -236,9 +235,7 @@ pub fn tree(
             word(msgid("review")),
         ));
     }
-    if exports {
-        hints.push((tree(Command::Export), word(msgid("export table"))));
-    }
+    hints.push((tree(Command::Export), word(msgid("export table"))));
     hints.retain(|(key, _)| !key.is_empty());
     hints
 }

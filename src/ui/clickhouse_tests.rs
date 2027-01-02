@@ -1,35 +1,24 @@
 //! ClickHouse in the window, headless: the dialog's fields and URL, the
-//! server's page, its databases and what a table is, and that nothing that
-//! reads rows, writes or runs SQL is offered.
+//! server's page, its databases, a table's rows and structure, the SQL
+//! editor, copies and exports, and that nothing that writes, and nothing of
+//! programs, is offered.
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
-use tabletist_db::{Driver, EngineFacts, Error, ObjectKind, ObjectRef, Structure, TlsMode};
+use tabletist_db::{
+    ColumnMeta, Driver, EngineFacts, Error, FilterOp, ObjectKind, ObjectRef, RowPage, RowQuery,
+    ScriptMode, StatementOutcome, Structure, TlsMode, Value, ValueKind,
+};
 
 use crate::backend::{Command, Event, RequestId, SessionId};
 use crate::connections::PasswordMode;
-use crate::model::{Action, ConnTabId, Dialog, ObjectView, SessionStatus, TestState};
+use crate::export_sheet::{ExportChange, RowsChoice};
+use crate::model::{
+    Action, CellPos, ConnTabId, CopyHow, CopyPick, Dialog, EditStart, FilterRow, ObjectView,
+    RunMode, SessionStatus, TabId, TestState,
+};
 use crate::testing::{Harness, labels, node};
 use crate::theme::Look;
-
-#[test]
-fn sql_is_not_offered_on_clickhouse_though_it_has_a_dialect() {
-    let mut harness = Harness::new();
-    let tab = harness.connect_fake();
-    assert!(harness.app.has_sql(tab));
-    // No session of it opens yet, so a window is made one by hand.
-    let workspace = harness.app.workspace_mut(tab).unwrap();
-    workspace.driver = Driver::ClickHouse;
-    assert!(workspace.driver.dialect().is_some());
-    let tabs = workspace.tabs.len();
-    assert!(!harness.app.has_sql(tab));
-    assert!(harness.app.workspace(tab).unwrap().sql_writes().is_err());
-    for action in [Action::NewSqlTab(tab), Action::ShowHistory(tab)] {
-        harness.app.apply(action);
-    }
-    harness.press(Key::T, Modifiers::COMMAND);
-    assert_eq!(harness.app.workspace(tab).unwrap().tabs.len(), tabs);
-}
 
 /// After it connects the server is asked what it is, and for its databases
 /// with the tables of the one the connection names, or of `default`.
@@ -252,6 +241,12 @@ fn described(harness: &Harness) -> (SessionId, RequestId, ObjectRef) {
             session,
             request,
             object,
+        }
+        | Command::Open {
+            session,
+            structure: request,
+            object,
+            ..
         } => Some((*session, *request, object.clone())),
         _ => None,
     })
@@ -280,23 +275,79 @@ fn open_table(harness: &mut Harness, tab: ConnTabId, name: &str) -> crate::model
     harness.app.workspace(tab).unwrap().active_tab.unwrap()
 }
 
-/// What was sent after the first `sent` commands is of the catalog alone:
-/// no rows, no count, no SQL, no export.
-fn only_the_catalog(harness: &Harness, sent: usize) {
+/// The orders of a page: whole numbers past what a JSON number holds, a
+/// text and an array.
+fn orders(has_more: bool) -> RowPage {
+    let meta = |name: &str, type_name: &str, kind: ValueKind| ColumnMeta {
+        name: name.into(),
+        type_name: type_name.into(),
+        kind,
+    };
+    let row = |id: &str, title: &str| {
+        vec![
+            Value::Text(id.into()),
+            Value::Text(title.into()),
+            Value::Text("[1,2]".into()),
+        ]
+    };
+    RowPage {
+        columns: vec![
+            meta("id", "UInt64", ValueKind::Numeric),
+            meta("title", "LowCardinality(String)", ValueKind::Text),
+            meta("tags", "Array(UInt8)", ValueKind::Json),
+        ],
+        rows: vec![
+            row("18446744073709551615", "Dune"),
+            row("18446744073709551614", "Emma"),
+        ],
+        has_more,
+        ordered_by_key: false,
+        elapsed: std::time::Duration::from_millis(3),
+        positions: None,
+    }
+}
+
+/// The page asked for last.
+fn asked_rows(harness: &Harness) -> RowQuery {
+    let sent = harness.app.backend.sent.iter().rev();
+    sent.filter_map(|command| match command {
+        Command::FetchRows { query, .. } | Command::Open { query, .. } => Some(query.clone()),
+        _ => None,
+    })
+    .next()
+    .expect("rows are asked for")
+}
+
+/// A table open on its rows, both answers in.
+fn rows_of(harness: &mut Harness, tab: ConnTabId, has_more: bool) -> TabId {
+    let id = open_table(harness, tab, "orders");
+    describe(harness, Ok(structure()));
+    harness.answer_rows(orders(has_more));
+    harness.app.workspace_mut(tab).unwrap().pane = crate::model::Pane::Grid;
+    harness.settle();
+    id
+}
+
+/// Nothing sent after the first `sent` commands writes, counts or reads
+/// past a page, or asks for a program.
+fn only_reads(harness: &Harness, sent: usize) {
     for command in &harness.app.backend.sent[sent..] {
         assert!(
-            matches!(
+            !matches!(
                 command,
-                Command::ServerVersion { .. }
-                    | Command::SessionZone { .. }
-                    | Command::ListTree { .. }
-                    | Command::ListObjects { .. }
-                    | Command::Describe { .. }
-                    | Command::ReadDdl { .. }
-                    | Command::Cancel { .. }
+                Command::CountRows { .. }
+                    | Command::CountUpTo { .. }
+                    | Command::Write { .. }
+                    | Command::Lookup { .. }
+                    | Command::Export(_)
+                    | Command::Ask { .. }
+                    | Command::Preview { .. }
             ),
             "{command:?}"
         );
+        if let Command::RunSql { mode, .. } = command {
+            assert_eq!(*mode, ScriptMode::ReadOnly);
+        }
     }
 }
 
@@ -320,6 +371,16 @@ fn has(harness: &mut Harness, part: &str) -> bool {
     labels(&tree)
         .iter()
         .any(|label| label.to_lowercase().contains(&part))
+}
+
+/// Whether `part` is painted anywhere: a grid's cells are not labels.
+fn paints(harness: &mut Harness, part: &str) -> bool {
+    harness.settle();
+    let part = part.to_lowercase();
+    harness
+        .text_rects
+        .iter()
+        .any(|(text, _)| text.to_lowercase().contains(&part))
 }
 
 #[test]
@@ -591,7 +652,7 @@ fn the_window_says_what_its_server_is_and_checks_it_again() {
             "Security: TLS verified",
             "Access: Read-only",
             "Database: bookshop",
-            "reads no rows and runs no queries",
+            "Tabletist only reads ClickHouse",
             "Use a single server. If two servers answer, Tabletist refuses the connection.",
         ] {
             assert!(has(&mut harness, said), "{said}");
@@ -633,11 +694,11 @@ fn what_a_session_encrypts_is_said_and_not_what_the_mode_asks_for() {
     assert!(has(&mut harness, "Security: TLS, not verified"));
 }
 
-/// A table opens on its structure, from the tree by the keyboard alone, with
-/// what keeps it, its keys and its comments; its definition is read when it
-/// is asked for; and nothing of its rows is.
+/// A table opens on its rows, from the tree by the keyboard alone, one page
+/// and no count; its structure says what keeps it, its keys and its
+/// comments; and its definition is read when it is asked for.
 #[test]
-fn a_table_opens_on_its_structure_and_reads_no_rows() {
+fn a_table_opens_on_its_rows_and_says_what_it_is() {
     for look in LOOKS.map(|look| look()) {
         let mut harness = Harness::new();
         harness.set_look(look);
@@ -706,10 +767,19 @@ fn a_table_opens_on_its_structure_and_reads_no_rows() {
         assert_eq!(described(&harness).2, object);
         let workspace = harness.app.workspace(tab).unwrap();
         let front = workspace.active_object_tab().unwrap();
-        assert_eq!(front.view, ObjectView::Structure);
-        assert!(!front.rows.is_loading() && !front.count.is_loading());
+        assert_eq!(front.view, ObjectView::Data);
+        assert!(front.rows.is_loading() && !front.count.is_loading());
         let id = front.id;
+        harness.app.settings.group_digits = Some(false);
         describe(&mut harness, Ok(structure()));
+        harness.answer_rows(orders(true));
+        // Whole, as the server wrote it.
+        assert!(paints(&mut harness, "18446744073709551615"));
+        harness.app.apply(Action::SetView {
+            tab,
+            object_tab: id,
+            view: ObjectView::Structure,
+        });
         for said in [
             "ReplacingMergeTree",
             "LowCardinality(Nullable(String))",
@@ -722,17 +792,16 @@ fn a_table_opens_on_its_structure_and_reads_no_rows() {
         ] {
             assert!(has(&mut harness, said), "{said}");
         }
-        for absent in [
-            "did not confirm",
-            "may not read the list",
-            "Add row",
-            "Export…",
-        ] {
+        for absent in ["did not confirm", "may not read the list"] {
             assert!(!has(&mut harness, absent), "{absent}");
         }
-        // The switch has no rows to switch to.
         let tree = harness.settle();
-        assert!(node_(&tree, "Rows").is_none());
+        // Greyed with its reason, as on any connection that only reads.
+        if let Some(add) = node_(&tree, "Add row") {
+            let found = tree.nodes.iter().find(|(id, _)| *id == add).unwrap();
+            assert!(found.1.is_disabled());
+        }
+        assert!(node_(&tree, "Rows").is_some());
         assert!(node_(&tree, "DDL").is_some());
 
         harness.app.apply(Action::SetView {
@@ -761,7 +830,7 @@ fn a_table_opens_on_its_structure_and_reads_no_rows() {
         }));
         assert!(has(&mut harness, "can't run SHOW CREATE here"));
         assert!(!has(&mut harness, "Open in SQL editor"));
-        only_the_catalog(&harness, sent);
+        only_reads(&harness, sent);
     }
 }
 
@@ -778,7 +847,12 @@ fn a_structure_says_what_its_user_may_not_see() {
         let mut harness = Harness::new();
         harness.set_look(look);
         let tab = open(&mut harness);
-        open_table(&mut harness, tab, "orders");
+        let id = open_table(&mut harness, tab, "orders");
+        harness.app.apply(Action::SetView {
+            tab,
+            object_tab: id,
+            view: ObjectView::Structure,
+        });
         let mut partial = structure();
         partial.indexes.clear();
         partial.engine = Some(EngineFacts {
@@ -804,8 +878,13 @@ fn a_refresh_reads_what_shows_again() {
     let mut harness = Harness::new();
     let tab = open(&mut harness);
     let start = harness.app.backend.sent.len();
-    let id = open_table(&mut harness, tab, "orders");
-    describe(&mut harness, Ok(structure()));
+    let id = rows_of(&mut harness, tab, false);
+    harness.app.apply(Action::SetView {
+        tab,
+        object_tab: id,
+        view: ObjectView::Structure,
+    });
+    harness.app.apply(Action::Refresh(tab));
     let (session, stale, _) = described(&harness);
     harness.app.apply(Action::Refresh(tab));
     let (_, asked, _) = described(&harness);
@@ -840,127 +919,664 @@ fn a_refresh_reads_what_shows_again() {
     list(&mut harness, &["orders_2026"]);
     assert!(has(&mut harness, "orders_2026"));
     assert!(!has(&mut harness, "sales_view"));
-    only_the_catalog(&harness, start);
+    only_reads(&harness, start);
 }
 
 /// A session that comes back lists the catalog and reads the table in front
-/// again, and no rows.
+/// again. What the lost one answers late is not shown.
 #[test]
-fn a_reconnect_reads_the_structure_in_front_again() {
+fn a_reconnect_reads_the_table_in_front_again() {
     let mut harness = Harness::new();
     let tab = open(&mut harness);
-    open_table(&mut harness, tab, "orders");
-    describe(&mut harness, Ok(structure()));
+    rows_of(&mut harness, tab, false);
+    harness.app.apply(Action::Refresh(tab));
+    let late = harness.app.backend.sent.iter().rev();
+    let late = late
+        .filter_map(|command| match command {
+            Command::FetchRows { request, .. } => Some(*request),
+            _ => None,
+        })
+        .next()
+        .expect("its page is read again");
     let session = harness.app.workspace(tab).unwrap().session;
     harness.app.apply(Action::Backend(Event::Disconnected {
         session,
         error: Error::ConnectionLost("closed".into()),
     }));
     harness.app.apply(Action::Reconnect(tab));
+    let sent = harness.app.backend.sent.len();
     connected(&mut harness, true);
     let (new, _, object) = described(&harness);
     assert_ne!(new, session);
     assert_eq!(object.name, "orders");
-    assert!(!harness.app.backend.sent.iter().any(|command| matches!(
-        command,
-        Command::Open { .. } | Command::FetchRows { .. } | Command::CountRows { .. }
-    )));
+    assert_eq!(asked_rows(&harness).object.name, "orders");
+    only_reads(&harness, sent);
+    let mut stale = orders(false);
+    stale.rows[0][1] = Value::Text("from before".into());
+    harness.app.apply(Action::Backend(Event::Rows {
+        session,
+        request: late,
+        result: Ok(stale),
+    }));
+    assert!(!paints(&mut harness, "from before"));
+    harness.answer_rows(orders(false));
+    assert!(paints(&mut harness, "Emma"));
 }
 
-/// Nothing in the window, its keys, the menu or quick open leads to rows,
-/// an editor, an export, the history or agents, with a table open or none.
+/// A sort does not settle which rows a page has, and both looks say so,
+/// with a sort and with none.
 #[test]
-fn a_clickhouse_window_offers_only_what_it_has() {
+fn the_order_of_pages_is_never_said_to_be_sure() {
+    for look in LOOKS.map(|look| look()) {
+        let mut harness = Harness::with_size(egui::vec2(1600.0, 900.0));
+        harness.set_look(look);
+        let tab = open(&mut harness);
+        let id = rows_of(&mut harness, tab, true);
+        assert!(paints(&mut harness, "Order may change"));
+        harness.app.apply(Action::SortBy {
+            tab,
+            object_tab: id,
+            column: "title".into(),
+        });
+        assert_eq!(asked_rows(&harness).sort.len(), 1);
+        harness.answer_rows(orders(true));
+        assert!(paints(&mut harness, "Order may change"));
+        harness.app.apply(Action::NextPage {
+            tab,
+            object_tab: id,
+        });
+        let asked = asked_rows(&harness);
+        assert!(asked.offset > 0 && asked.sort.len() == 1);
+    }
+    // Where a key finishes the sort, as before, nothing is said of it.
+    let mut harness = Harness::with_size(egui::vec2(1600.0, 900.0));
+    let (tab, id) = harness.book_covers();
+    harness.app.apply(Action::SortBy {
+        tab,
+        object_tab: id,
+        column: "kind".into(),
+    });
+    let mut page = crate::fixtures::book_covers_page(3);
+    page.ordered_by_key = false;
+    harness.answer_rows(page);
+    assert!(!paints(&mut harness, "Order may change"));
+    assert!(!paints(&mut harness, "Unordered"));
+}
+
+/// Rows are filtered by the bar and by a cell's value, each bound by the
+/// driver; a condition typed as SQL has no line, no box and no run.
+#[test]
+fn rows_are_filtered_by_conditions_and_by_no_sql() {
+    for look in LOOKS.map(|look| look()) {
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 900.0));
+        harness.set_look(look);
+        let tab = open(&mut harness);
+        let id = rows_of(&mut harness, tab, false);
+        let condition = FilterRow {
+            column: "title".into(),
+            op: FilterOp::Eq,
+            value: "O'Brien\\".into(),
+        };
+        harness.app.apply(Action::FilterByValue {
+            tab,
+            object_tab: id,
+            condition,
+        });
+        let asked = asked_rows(&harness);
+        assert_eq!(asked.filters.len(), 1);
+        assert_eq!(asked.raw_where, None);
+        harness.answer_rows(orders(false));
+        // Kept in the history, as a statement and not as the rows.
+        let written = harness.history_written();
+        let sql = written.last().and_then(|entry| entry.sql.clone()).unwrap();
+        assert!(sql.contains("bookshop") && !sql.contains("Emma"), "{sql}");
+
+        // The terminal look's line is named by what it filters by.
+        if look.terminal {
+            let named = |harness: &mut Harness, start: &str| {
+                let tree = harness.settle();
+                labels(&tree)
+                    .iter()
+                    .any(|label| label.starts_with(start) && label.contains("O'Brien"))
+            };
+            assert!(named(&mut harness, "Edit filters: "));
+            harness.app.locale = crate::i18n::Locale::Russian;
+            assert!(named(&mut harness, "Изменить фильтры: "));
+            harness.app.locale = crate::i18n::Locale::English;
+        }
+        // `/`, and the command, open the bar.
+        harness.app.apply(Action::FocusWhere(tab));
+        harness.settle();
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert!(workspace.object_tab(id).unwrap().filter.open);
+        assert!(!workspace.focus_where);
+        assert!(has(&mut harness, "are not run on ClickHouse"));
+        let tree = harness.settle();
+        assert!(node(&tree, "Raw WHERE", Role::CheckBox).is_none());
+        assert!(node(&tree, &look.label("Raw WHERE"), Role::CheckBox).is_none());
+
+        // One that is there all the same goes to the driver, which refuses
+        // it: the rows are not shown as if it had been run.
+        let object = harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .object_tab_mut(id)
+            .unwrap();
+        object.filter.raw = true;
+        object.filter.raw_text = "id = 1".into();
+        harness.app.apply(Action::ApplyFilters {
+            tab,
+            object_tab: id,
+        });
+        assert_eq!(asked_rows(&harness).raw_where.as_deref(), Some("id = 1"));
+        let session = harness.app.workspace(tab).unwrap().session;
+        let workspace = harness.app.workspace(tab).unwrap();
+        let request = workspace.object_tab(id).unwrap().rows.pending.unwrap();
+        harness.app.apply(Action::Backend(Event::Rows {
+            session,
+            request,
+            result: Err(Error::Unsupported("no condition is typed as SQL here")),
+        }));
+        assert!(has(&mut harness, "no condition is typed as SQL here"));
+        assert!(!paints(&mut harness, "Emma"));
+        // And the box that is on can be turned off.
+        let tree = harness.settle();
+        let shown = ["Raw WHERE".to_owned(), look.label("Raw WHERE").to_string()];
+        assert!(
+            shown
+                .iter()
+                .any(|name| node(&tree, name, Role::CheckBox).is_some())
+        );
+    }
+}
+
+/// What is loaded is copied, in every format, as the server wrote it, and
+/// exported: the page, the rows selected and a result. No more of it is.
+#[test]
+fn loaded_rows_are_copied_and_exported_and_no_others() {
+    use crate::backend::export::ExportRows;
+    use crate::export::Format;
+    for look in LOOKS.map(|look| look()) {
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 1800.0));
+        harness.set_look(look);
+        let tab = open(&mut harness);
+        let id = rows_of(&mut harness, tab, true);
+        harness.app.apply(Action::SelectCell {
+            tab,
+            id,
+            cell: CellPos { row: 0, col: 0 },
+        });
+        harness.settle();
+        harness.app.apply(Action::CopyAs {
+            tab,
+            pick: CopyPick::Rows,
+            how: CopyHow::As(Format::Json),
+        });
+        harness.settle();
+        let copied = harness.copied.clone().expect("the row is copied");
+        assert!(copied.contains("18446744073709551615"), "{copied}");
+        assert!(!copied.contains("Emma"), "{copied}");
+
+        let (folder, sent) = (tempfile::tempdir().unwrap(), harness.app.backend.sent.len());
+        harness.app.apply(Action::OpenExport { tab, format: None });
+        harness.settle();
+        let chosen = |harness: &Harness| match &harness.app.dialog {
+            Some(Dialog::Export(sheet)) => sheet.rows,
+            _ => panic!("the sheet is not open"),
+        };
+        assert!(chosen(&harness).loaded(), "{:?}", chosen(&harness));
+        let said = match look.terminal {
+            true => "not on this connection",
+            false => "only rows already loaded",
+        };
+        assert!(paints(&mut harness, said));
+        // Chosen some other way, it is sent nowhere.
+        for more in [RowsChoice::Matching, RowsChoice::Whole] {
+            let change = ExportChange::Rows(more);
+            harness.app.apply(Action::ChangeExport(change));
+            harness.app.apply(Action::StartExport);
+            harness.settle();
+        }
+        let exports = |harness: &Harness| {
+            let sent = harness.app.backend.sent.iter();
+            sent.filter(|command| matches!(command, Command::Export(_)))
+                .count()
+        };
+        assert_eq!(exports(&harness), 0);
+        harness.app.dialog = None;
+        only_reads(&harness, sent);
+
+        // `:export`, which starts on what the sheet does.
+        harness.app.apply(Action::ExportTo {
+            tab,
+            path: folder.path().join("orders.csv").display().to_string(),
+            replace: false,
+        });
+        let job = harness.app.backend.sent.iter().rev();
+        let job = job
+            .filter_map(|command| match command {
+                Command::Export(job) => Some(job.clone()),
+                _ => None,
+            })
+            .next()
+            .expect("the page is exported");
+        let ExportRows::Loaded { rows, .. } = &job.rows else {
+            panic!("its rows are read again");
+        };
+        assert_eq!(rows.len(), 2);
+
+        // A result's rows, and not its statement run again.
+        let sql = editor(&mut harness, tab);
+        run(&mut harness, tab, sql, "SELECT id FROM orders");
+        harness.answer_sql(
+            Ok(crate::fixtures::script_outcome(vec![
+                crate::fixtures::cut_outcome(3),
+            ])),
+            None,
+        );
+        harness.settle();
+        harness.app.apply(Action::OpenExport { tab, format: None });
+        harness.settle();
+        assert_eq!(chosen(&harness), RowsChoice::Loaded);
+        let before = exports(&harness);
+        let Some(Dialog::Export(sheet)) = &mut harness.app.dialog else {
+            panic!("the sheet is not open");
+        };
+        sheet.rows = RowsChoice::RunAgain;
+        harness.app.apply(Action::StartExport);
+        if let Some((job, _)) = harness.app.backend.export_asks.last().cloned() {
+            harness.app.apply(Action::Backend(Event::ExportPath {
+                job,
+                path: Some(folder.path().join("again.csv")),
+                replace: false,
+            }));
+        }
+        assert_eq!(exports(&harness), before);
+        harness.app.dialog = None;
+    }
+}
+
+/// A new editor in front, by its key.
+fn editor(harness: &mut Harness, tab: ConnTabId) -> TabId {
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.settle();
+    let workspace = harness.app.workspace(tab).unwrap();
+    workspace
+        .active_sql_tab()
+        .expect("an editor is in front")
+        .id
+}
+
+/// Types `text` into the editor `sql` and runs it all.
+fn run(harness: &mut Harness, tab: ConnTabId, sql: TabId, text: &str) {
+    let editor = harness.app.workspace_mut(tab).unwrap();
+    editor.sql_tab_mut(sql).unwrap().replace_text(text.into());
+    harness.app.apply(Action::RunSql {
+        tab,
+        sql_tab: sql,
+        all: true,
+    });
+    harness.settle();
+}
+
+/// The statements and the mode of the run sent last.
+fn ran(harness: &Harness) -> (Vec<String>, ScriptMode, Option<std::time::Duration>) {
+    let sent = harness.app.backend.sent.iter().rev();
+    sent.filter_map(|command| match command {
+        Command::RunSql {
+            statements,
+            mode,
+            timeout,
+            ..
+        } => {
+            let texts = statements.iter().map(|one| one.text.trim().to_owned());
+            Some((texts.collect(), *mode, *timeout))
+        }
+        _ => None,
+    })
+    .next()
+    .expect("a script is run")
+}
+
+/// The editor runs a script to read, with its limits; nothing of it says a
+/// transaction; results, a refusal and a cancel show; and each run is in
+/// the history by its text alone.
+#[test]
+fn the_editor_runs_scripts_that_read() {
+    for look in LOOKS.map(|look| look()) {
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 900.0));
+        harness.set_look(look);
+        let tab = open(&mut harness);
+        let sql = editor(&mut harness, tab);
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert!(workspace.sql_writes().is_err());
+        // The switch is fixed on Read-only, by the key and the action.
+        for action in [
+            Action::SetSqlMode {
+                tab,
+                sql_tab: sql,
+                mode: RunMode::ReadWrite,
+            },
+            Action::ToggleSqlMode { tab, sql_tab: sql },
+        ] {
+            harness.app.apply(action);
+        }
+        run(
+            &mut harness,
+            tab,
+            sql,
+            "WITH 1 AS one SELECT one; SHOW DATABASES",
+        );
+        let (texts, mode, timeout) = ran(&harness);
+        assert_eq!(texts, ["WITH 1 AS one SELECT one", "SHOW DATABASES"]);
+        assert_eq!(mode, ScriptMode::ReadOnly);
+        assert!(timeout.is_some());
+        harness.answer_sql(
+            Ok(crate::fixtures::script_outcome(vec![
+                crate::fixtures::rows_outcome(2),
+                crate::fixtures::rows_outcome(1),
+            ])),
+            None,
+        );
+        harness.settle();
+        let written = harness.history_written();
+        let texts: Vec<_> = written
+            .iter()
+            .filter_map(|entry| entry.sql.as_deref())
+            .collect();
+        assert_eq!(texts, ["WITH 1 AS one SELECT one", "SHOW DATABASES"]);
+        for entry in &written {
+            assert_eq!(entry.kind, crate::history::Kind::Read);
+            assert!(entry.read_only);
+        }
+        for absent in ["rolled back", "transaction"] {
+            assert!(!has(&mut harness, absent), "{absent}");
+        }
+
+        // A script the grammar refuses: nothing ran, and it says so.
+        run(&mut harness, tab, sql, "DROP TABLE orders");
+        assert_eq!(ran(&harness).1, ScriptMode::ReadOnly);
+        let refused = Error::Unsupported("nothing was run: it does not only read");
+        harness.answer_sql(Err(refused), None);
+        assert!(has(&mut harness, "nothing was run"));
+
+        // Stopped while it runs.
+        run(&mut harness, tab, sql, "SELECT sleep(1)");
+        harness.app.apply(Action::CancelQuery(tab));
+        assert!(matches!(
+            harness.app.backend.sent.last(),
+            Some(Command::Cancel { .. })
+        ));
+        harness.answer_sql(
+            Ok(crate::fixtures::script_outcome(vec![
+                StatementOutcome::Cancelled,
+            ])),
+            Some(crate::backend::CancelReason::User),
+        );
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert!(!workspace.sql_tab(sql).unwrap().is_running());
+        // The history, and one of its lines in an editor again.
+        harness.app.apply(Action::ShowHistory(tab));
+        harness.settle();
+        let front = harness.app.workspace(tab).unwrap().active_tab;
+        assert_ne!(front, Some(sql));
+    }
+}
+
+/// What a run answers after its editor is closed, after it is replaced by
+/// another, or from a session that is gone, is shown nowhere.
+#[test]
+fn a_late_answer_to_a_run_is_dropped() {
+    let mut harness = Harness::new();
+    let tab = open(&mut harness);
+    let sql = editor(&mut harness, tab);
+    let pending = |harness: &Harness, sql: TabId| {
+        let workspace = harness.app.workspace(tab).unwrap();
+        let request = workspace.sql_tab(sql)?.run.pending?;
+        Some((workspace.session, request))
+    };
+    let late = |harness: &mut Harness, (session, request): (SessionId, RequestId)| {
+        harness.app.apply(Action::Backend(Event::SqlRan {
+            session,
+            request,
+            result: Ok(crate::fixtures::script_outcome(vec![
+                crate::fixtures::rows_outcome(5),
+            ])),
+            cancel: None,
+        }));
+        harness.settle();
+    };
+    let rows = |harness: &Harness, sql: TabId| {
+        let workspace = harness.app.workspace(tab).unwrap();
+        let shown = workspace.sql_tab(sql).unwrap().shown_rows();
+        shown.map(|(_, rows, _)| rows.len())
+    };
+    // Replaced: the newer run still waits for its own.
+    run(&mut harness, tab, sql, "SELECT 1");
+    let first = pending(&harness, sql).unwrap();
+    run(&mut harness, tab, sql, "SELECT 2");
+    let second = pending(&harness, sql).unwrap();
+    assert_ne!(first.1, second.1);
+    late(&mut harness, first);
+    assert_eq!(pending(&harness, sql), Some(second));
+    assert_eq!(rows(&harness, sql), None);
+    // Its session lost, and another open.
+    harness.app.apply(Action::Backend(Event::Disconnected {
+        session: second.0,
+        error: Error::ConnectionLost("closed".into()),
+    }));
+    harness.app.apply(Action::Reconnect(tab));
+    connected(&mut harness, true);
+    late(&mut harness, second);
+    assert_eq!(rows(&harness, sql), None);
+    // Its editor closed: the run is cancelled, and the next one in another
+    // editor takes its own answer alone.
+    run(&mut harness, tab, sql, "SELECT 3");
+    let third = pending(&harness, sql).unwrap();
+    let sent = harness.app.backend.sent.len();
+    harness.app.apply(Action::CloseTab { tab, id: sql });
+    assert!(
+        harness.app.backend.sent[sent..].iter().any(
+            |command| matches!(command, Command::Cancel { request, .. } if *request == third.1)
+        )
+    );
+    let next = editor(&mut harness, tab);
+    run(&mut harness, tab, next, "SELECT 4");
+    late(&mut harness, third);
+    assert_eq!(rows(&harness, next), None);
+    let fourth = pending(&harness, next).unwrap();
+    late(&mut harness, fourth);
+    assert_eq!(rows(&harness, next), Some(5));
+}
+
+/// The names of the server's tables and columns complete a word, and typing
+/// runs nothing.
+#[test]
+fn the_editor_completes_names() {
+    let mut harness = Harness::new();
+    let tab = open(&mut harness);
+    let sql = editor(&mut harness, tab);
+    harness.settle();
+    let sent = harness.app.backend.sent.len();
+    harness.frame(vec![egui::Event::Text("SELECT * FROM ord".into())]);
+    harness.settle();
+    let completion = |harness: &Harness| {
+        let workspace = harness.app.workspace(tab).unwrap();
+        workspace.sql_tab(sql).unwrap().completion.is_some()
+    };
+    assert!(completion(&harness));
+    only_reads(&harness, sent);
+    harness.app.apply(Action::AcceptCompletion {
+        tab,
+        sql_tab: sql,
+        row: None,
+    });
+    harness.settle();
+    let workspace = harness.app.workspace(tab).unwrap();
+    let text = &workspace.sql_tab(sql).unwrap().text;
+    assert!(text.contains("orders"), "{text}");
+}
+
+/// Nothing in the window, its keys or the menu leads to a write, a lookup, a
+/// program or an assistant, or to what would change the text of a
+/// statement; what reads is offered.
+#[test]
+fn a_clickhouse_window_offers_only_what_reads() {
     use crate::keymap::Command as Key_;
     for look in LOOKS.map(|look| look()) {
-        for with_table in [false, true] {
-            let mut harness = Harness::new();
-            harness.set_look(look);
-            let tab = open(&mut harness);
-            let object = ObjectRef::new("bookshop", "orders");
-            let mut id = crate::model::TabId(u64::MAX);
-            if with_table {
-                id = open_table(&mut harness, tab, "orders");
-                describe(&mut harness, Ok(structure()));
-            }
-            let tabs = harness.app.workspace(tab).unwrap().tabs.len();
-            let sent = harness.app.backend.sent.len();
-            for action in [
-                Action::NewSqlTab(tab),
-                Action::ShowHistory(tab),
-                Action::OpenCommand(tab),
-                Action::ShowAgents(tab),
-                Action::PickTableToExport(tab),
-                Action::ExportFromTree(tab),
-                Action::OpenExport { tab, format: None },
-                Action::FromTree {
-                    tab,
-                    object: object.clone(),
-                    kind: ObjectKind::Table,
-                    pick: crate::model::TreePick::Export,
-                },
-                Action::ToggleFilterBar(tab),
-                Action::FocusFilterBar(tab),
-                Action::ToggleRowPanel(tab),
-                Action::OpenDdlInEditor { tab, id },
-                Action::CountRows {
-                    tab,
-                    object_tab: id,
-                },
-                Action::SetView {
-                    tab,
-                    object_tab: id,
-                    view: ObjectView::Data,
-                },
-                Action::OpenFiltered {
-                    tab,
-                    object: object.clone(),
-                    by: vec![("id".into(), "1".into())],
-                },
-            ] {
-                harness.app.apply(action);
-                harness.settle();
-            }
-            for letter in ['r', 'E', 'a', ':', 'o', 'i'] {
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 900.0));
+        harness.set_look(look);
+        let tab = open(&mut harness);
+        let id = rows_of(&mut harness, tab, true);
+        let cell = CellPos { row: 0, col: 1 };
+        harness.app.apply(Action::SelectCell { tab, id, cell });
+        harness.settle();
+        for (command, offered) in [
+            (Key_::Reload, true),
+            (Key_::CloseConnection, true),
+            (Key_::NewSqlTab, true),
+            (Key_::History, true),
+            (Key_::Export, true),
+            (Key_::ToggleInspector, true),
+            (Key_::ShowAgents, false),
+        ] {
+            let runs = harness.app.command_actions(tab, command).is_some();
+            assert_eq!(runs, offered, "{command:?}");
+        }
+        // Locked whole, and as much if its session could write.
+        for access in [
+            tabletist_db::Access::ReadOnly,
+            tabletist_db::Access::Writable,
+        ] {
+            let workspace = harness.app.workspace_mut(tab).unwrap();
+            workspace.access = access;
+            let object = workspace.object_tab(id).unwrap();
+            let table = crate::edit::Table::of(workspace, object).expect("its page is there");
+            assert_eq!(table.lock(cell), Some(crate::edit::Lock::ReadOnly));
+        }
+        let (sent, tabs) = (
+            harness.app.backend.sent.len(),
+            harness.app.workspace(tab).unwrap().tabs.len(),
+        );
+        for action in [
+            Action::EditCell {
+                tab,
+                id,
+                cell,
+                start: EditStart::Value,
+            },
+            Action::EditCell {
+                tab,
+                id,
+                cell,
+                start: EditStart::Replace("x".into()),
+            },
+            Action::SetNull { tab, id },
+            Action::AddRow {
+                tab,
+                id,
+                place: crate::edit::Place::Top,
+            },
+            Action::DuplicateRow { tab, id },
+            Action::YankRow { tab, id },
+            Action::PutRow {
+                tab,
+                id,
+                above: true,
+            },
+            Action::DeleteRow { tab, id },
+            Action::DeleteSelected { tab, id },
+            Action::ReviewEdits {
+                tab,
+                id,
+                show: true,
+            },
+            Action::WriteEdits { tab, id },
+            Action::ConfirmWrite,
+            Action::OpenHolders { tab, id, row: 0 },
+            Action::ShowAgents(tab),
+            Action::OpenProposal { tab, id: None },
+        ] {
+            harness.app.apply(action);
+            harness.settle();
+        }
+        if look.terminal {
+            for letter in ['a', 'o', 'i', 'c', 'd', 'd', 'p', 'A'] {
                 super::ddl_tests::letter(&mut harness, letter);
             }
-            let workspace = harness.app.workspace(tab).unwrap();
-            assert_eq!(workspace.tabs.len(), tabs);
-            assert!(
-                workspace
-                    .object_tabs()
-                    .all(|object| object.view == ObjectView::Structure)
-            );
-            assert!(workspace.command.is_none(), "no prompt opens");
-            assert!(harness.app.dialog.is_none());
-            let sent = &harness.app.backend.sent[sent..];
-            assert!(sent.is_empty(), "{sent:?}");
-            for (command, offered) in [
-                (Key_::Reload, true),
-                (Key_::EditConnection, true),
-                (Key_::CloseConnection, true),
-                (Key_::ToggleSidebar, true),
-                (Key_::NewSqlTab, false),
-                (Key_::History, false),
-                (Key_::ShowAgents, false),
-                (Key_::ExportTable, false),
-                (Key_::Export, false),
-                (Key_::WhereFilter, false),
-                (Key_::ToggleInspector, false),
-                (Key_::AddRow, false),
-            ] {
-                let runs = harness.app.command_actions(tab, command).is_some();
-                assert_eq!(runs, offered, "{command:?}");
+        } else {
+            for key in [Key::Backspace, Key::Delete, Key::S, Key::N] {
+                harness.press(key, Modifiers::COMMAND);
             }
-            harness.app.apply(Action::OpenQuickOpen);
-            harness.settle();
-            let Some(Dialog::QuickOpen(open)) = &harness.app.dialog else {
-                panic!("quick open is not open");
-            };
-            let rows = harness.app.quick_open_list(open).rows;
-            assert!(!format!("{rows:?}").contains("Sql"), "{rows:?}");
+            harness.press(Key::Enter, Modifiers::NONE);
+            harness.press(Key::Escape, Modifiers::NONE);
         }
+        harness.settle();
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert!(!workspace.object_tab(id).unwrap().edits.holds());
+        assert_eq!(workspace.tabs.len(), tabs);
+        writes_nothing(&harness, sent);
+
+        // In the editor: its text is its person's, and no one else's.
+        let sql = editor(&mut harness, tab);
+        let editor = harness.app.workspace_mut(tab).unwrap();
+        let editor = editor.sql_tab_mut(sql).unwrap();
+        editor.replace_text("select SUM(1)".into());
+        harness.settle();
+        let sent = harness.app.backend.sent.len();
+        for action in [
+            Action::FormatSql { tab, sql_tab: sql },
+            Action::AskAi { tab, sql_tab: sql },
+            Action::Explain {
+                tab,
+                sql_tab: sql,
+                how: None,
+            },
+            Action::SaveQueryAs(tab, sql),
+            Action::PublishQuery(tab, sql),
+        ] {
+            harness.app.apply(action);
+            harness.settle();
+        }
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert_eq!(workspace.sql_tab(sql).unwrap().text, "select SUM(1)");
+        for (command, offered) in [
+            (Key_::Format, false),
+            (Key_::AskAi, false),
+            (Key_::ShowAgents, false),
+        ] {
+            let runs = harness.app.command_actions(tab, command).is_some();
+            assert_eq!(runs, offered, "{command:?}");
+        }
+        let tree = harness.settle();
+        let run = [Role::Button].map(|role| {
+            labels(&tree).iter().any(|label| {
+                label.to_lowercase().starts_with("run") && node(&tree, label, role).is_some()
+            })
+        });
+        assert!(run[0], "the editor's own buttons show");
+        for absent in ["Format", "Explain", "Ask", "Save as query"] {
+            for name in [absent.to_owned(), look.label(absent).to_string()] {
+                assert!(node(&tree, &name, Role::Button).is_none(), "{name}");
+            }
+        }
+        writes_nothing(&harness, sent);
+        assert!(
+            harness.app.backend.sent[sent..]
+                .iter()
+                .all(|command| { !matches!(command, Command::RunSql { .. }) })
+        );
     }
+}
+
+fn writes_nothing(harness: &Harness, sent: usize) {
+    only_reads(harness, sent);
+    assert!(
+        harness.app.backend.sent[sent..]
+            .iter()
+            .all(|command| !matches!(command, Command::FetchRows { .. }))
+    );
 }
 
 /// A session closed while idle offers Reconnect, a lost one the strip's.
@@ -997,56 +1613,42 @@ fn a_closed_session_connects_again_from_the_page() {
     assert!(harness.app.workspace(tab).is_none());
 }
 
-/// Editors and tables kept of a connection wait out its time as
-/// ClickHouse: none opens, and none is written over.
+/// The editors a connection kept open with their text, as on any engine, and
+/// nothing of them runs; one kept to write reads.
 #[test]
-fn what_was_kept_of_another_type_comes_back_with_it() {
+fn a_kept_editor_opens_to_read_and_runs_nothing() {
     let mut harness = Harness::new();
-    let tab = harness.connect_fake();
+    let tab = open(&mut harness);
     let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
-    let before = harness.app.connections.get(&conn).unwrap().clone();
-    let (_, object) = (tab, tabletist_db::ObjectRef::new("main", "users"));
-    harness
-        .app
-        .open_object(tab, object, tabletist_db::ObjectKind::Table, true);
-    let sql = harness.add_sql_tab(tab);
+    let id = rows_of(&mut harness, tab, false);
+    let sql = editor(&mut harness, tab);
     let workspace = harness.app.workspace_mut(tab).unwrap();
-    workspace
-        .sql_tab_mut(sql)
-        .unwrap()
-        .replace_text("SELECT 42".into());
+    let editor = workspace.sql_tab_mut(sql).unwrap();
+    editor.replace_text("SELECT 42".into());
+    editor.mode = RunMode::ReadWrite;
+    workspace.active_tab = Some(id);
     harness.app.apply(Action::Disconnect(tab));
-    let kept = harness.app.session.connections.get(&conn.0).cloned();
-    assert!(kept.is_some());
-    // Used as ClickHouse, opened and closed.
-    let mut as_clickhouse = events();
-    as_clickhouse.id = conn.clone();
-    harness.app.connections.upsert(as_clickhouse);
-    let tab = harness.app.active_tab_id();
-    harness.app.apply(Action::Connect {
-        tab,
-        conn: conn.clone(),
-    });
-    connected(&mut harness, true);
-    answer(&mut harness, Ok("ClickHouse 26.3.1.7"));
-    list(&mut harness, &["orders"]);
-    assert!(harness.app.workspace(tab).unwrap().tabs.is_empty());
-    assert!(harness.app.start_recents(tab).is_empty());
-    // One opened and closed here is not kept either.
-    let id = open_table(&mut harness, tab, "orders");
-    harness.app.apply(Action::CloseTab { tab, id });
-    open_table(&mut harness, tab, "orders");
-    harness.app.save_session();
-    harness.app.save_scripts();
-    harness.app.apply(Action::Disconnect(tab));
-    assert_eq!(harness.app.session.connections.get(&conn.0).cloned(), kept);
-    // And back.
-    harness.app.connections.upsert(before);
+    let sent = harness.app.backend.sent.len();
     let tab = harness.app.active_tab_id();
     harness.app.apply(Action::Connect { tab, conn });
+    connected(&mut harness, true);
+    harness.settle();
     let workspace = harness.app.workspace(tab).unwrap();
-    assert!(workspace.sql_tabs().any(|sql| sql.text == "SELECT 42"));
     assert_eq!(workspace.object_tabs().count(), 1);
+    let editor = workspace.sql_tabs().next().unwrap();
+    assert_eq!(editor.text, "SELECT 42");
+    let sql = editor.id;
+    only_reads(&harness, sent);
+    let ran = |command: &Command| matches!(command, Command::RunSql { .. });
+    assert!(!harness.app.backend.sent[sent..].iter().any(ran));
+    harness.app.workspace_mut(tab).unwrap().active_tab = Some(sql);
+    harness.app.apply(Action::RunSql {
+        tab,
+        sql_tab: sql,
+        all: true,
+    });
+    assert!(harness.app.backend.sent[sent..].iter().any(ran));
+    only_reads(&harness, sent);
 }
 
 /// Right-clicks the row of the connection called `name`.

@@ -134,6 +134,7 @@ Run an `EXPLAIN QUERY PLAN` on SQLite, from the button or typed, and Results sho
 On a Files connection, Explain analyze sends `EXPLAIN (ANALYZE, FORMAT JSON)` and Explain sends `EXPLAIN (FORMAT JSON)`, and typing either does the same: Results shows DuckDB's plan as a tree too, its operations named as DuckDB names them (Hash Join, Table Scan, Read Csv). Analyzed, each line shows the time the operation took itself, every thread's time added, and the summary shows the run's total time, the rows it returned and the data it read. DuckDB gives no costs, so before a plan runs each line shows only the rows DuckDB expects, and nothing is weighed or marked. Its plan before it runs names no file: each file is read by an operation named for its format, such as Read Csv, Read Parquet or Read Json. DuckDB's plain `EXPLAIN` draws its plan in boxes, which show as rows. A Files connection's scripts only read, so Explain analyze of a statement that writes runs nothing and asks nothing: DuckDB refuses it, and Messages shows its words under the card that says files are edited in their tables, as after Run.
 
 Only PostgreSQL, MySQL, MariaDB, SQLite and DuckDB results are read as plans.
+An `EXPLAIN` you type on [ClickHouse](#sql-on-clickhouse) shows its rows.
 
 ## Format
 
@@ -143,7 +144,8 @@ queries out in river style, with reserved words in the case
 commas of a `SELECT`'s or a `WITH`'s list trailing or leading, and a
 `CASE`'s parts in by the indent set. It formats the statements in the selection, or the whole
 script when nothing is selected. Only whitespace and the case of
-keywords change, and one undo takes it back.
+keywords change, and one undo takes it back. SQL on a ClickHouse connection is
+not formatted.
 
 :key[Tab] puts in an indent (two spaces until you set four or a tab), at the
 start of every line a selection touches when there is one (blank lines
@@ -361,7 +363,81 @@ waited, so nothing was sent. Send it again to send what is allowed now."
 Ask needs the assistant set up in
 [Settings › AI assistant](/settings-window/): until a key is
 there the line says so and offers the pane. With the assistant switched
-off there is no Ask, and a Redis connection has none.
+off there is no Ask, and a Redis or ClickHouse connection has none.
+
+## SQL on ClickHouse
+
+Tabletist only reads [ClickHouse](/connections/#clickhouse), so the switch
+stays on **Read-only**. ClickHouse's own read-only mode still lets a
+statement read the server's files, so Tabletist checks each statement too. It
+runs what it knows to be a read and refuses everything else.
+
+The whole script is checked before any of it is sent. One statement that is
+refused stops them all, with its place: "line 1, column 8: on ClickHouse,
+Tabletist does not run a function that is not on its list; nothing was run".
+The statements then run one by one, and not in one transaction: each sees the
+data of its own moment. The first error ends the run, and the results before
+it stay.
+
+### Statements that run
+
+| Statement | What of it |
+| --- | --- |
+| `SELECT` | With `WITH`, joins, `ARRAY JOIN`, `PREWHERE`, `FINAL`, `SAMPLE`, `GROUP BY` with `ROLLUP`, `CUBE` and `GROUPING SETS`, window functions, `QUALIFY`, `LIMIT BY`, `WITH FILL`, `UNION`, `EXCEPT` and `INTERSECT` |
+| `EXPLAIN` | Of a `SELECT`: `AST`, `SYNTAX`, `QUERY TREE`, `PLAN`, `PIPELINE` and `ESTIMATE`, with options that are 0 or 1 |
+| `SHOW` | `DATABASES`, `TABLES`, `DICTIONARIES`, `COLUMNS` and `CREATE` |
+| `DESCRIBE`, `EXISTS` | Of a table by its name |
+
+These do not run:
+
+- Anything that writes or changes a setting: `INSERT`, `ALTER`, `SET`, `USE`,
+  `KILL`, `SYSTEM`, and a `SETTINGS` clause at any depth.
+- `FORMAT` and `INTO OUTFILE`. [Export the result](/browsing-data/#exporting-a-sql-result)
+  instead.
+- `WITH TOTALS`. `WITH ROLLUP` gives the totals as rows.
+- `APPLY` after a `*`, `{name:Type}` parameters, and maps written in braces
+  (write `map('a', 1)`).
+
+A table or a column named like a word of ClickHouse's SQL, such as `format`
+or `values`, goes in backticks.
+
+### Functions that run
+
+A statement calls functions from a list of more than 400 of ClickHouse's
+own: for numbers, text, dates and times, arrays, maps, JSON, URLs, hashes,
+conversions, aggregates and windows. Each works from its arguments alone, the clock or
+chance.
+
+- **Not on the list** is what reaches past the query's tables or waits:
+  `file`, `dictGet`, `joinGet` and `sleep`, for example. A function can also
+  be missing only because nobody added it yet:
+  [ask for it](https://github.com/tabletist/tabletist/issues).
+- **Table functions** are `numbers`, `numbers_mt`, `zeros`, `zeros_mt`,
+  `generateSeries` and `generate_series`. `url`, `s3`, `remote` and the
+  others are refused.
+- **Combinators** are `If`, `Distinct`, `Array`, `OrNull`, `OrDefault`,
+  `State` and `Merge`, each with `If` after it too: `sumIf`, `uniqOrNullIf`.
+- **Spelling is ClickHouse's.** `SUM` runs, as ClickHouse reads `sum` in any
+  case. `todate` is refused: only `toDate` is the function.
+- **Functions a user made** on the server are refused, whatever their name.
+  Tabletist asks the server which are its own before each run.
+- **A function inside a function** is written out: `arrayMap(x -> upper(x),
+  tags)`, not by its name alone.
+
+What a view or a table's engine reads behind its name is not checked: see
+[What stays with the server](/connections/#what-stays-with-the-server).
+
+### Limits on ClickHouse
+
+- A statement is at most 256 KiB, and a script 100 statements and 1 MiB.
+- A result takes up to 64 MiB of memory, and a script's results 256 MiB
+  together, whatever **Limit** and **Show all** ask for. A result past that
+  is an error, and no part of it is shown.
+- Cancel and the timeout ask the server to stop the statement. Tabletist
+  checks that it has stopped before sending another statement on the same
+  connection. If the check fails, the next statement fails too.
+- An error is in Tabletist's words with ClickHouse's error code, as the
+  server's own text can repeat values of your data.
 
 ## What is kept
 

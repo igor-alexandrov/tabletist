@@ -204,6 +204,37 @@ fn types_the_bar_cannot_compare_are_refused() {
             text("1 days"),
             Unfit::Type,
         ),
+        (
+            Dialect::ClickHouse,
+            "Array(UInt8)",
+            Json,
+            text("[1]"),
+            Unfit::Type,
+        ),
+        (
+            Dialect::ClickHouse,
+            "AggregateFunction(sum, UInt64)",
+            Other,
+            text("x"),
+            Unfit::Type,
+        ),
+        (
+            Dialect::ClickHouse,
+            "Nullable(Float64)",
+            Numeric,
+            Value::Float(f64::NAN),
+            Unfit::Inexact,
+        ),
+        (
+            Dialect::ClickHouse,
+            "FixedString(4)",
+            Text,
+            text("ab\0\0"),
+            Unfit::Inexact,
+        ),
+        // No SQL to send a person to for these.
+        (Dialect::ClickHouse, "String", Text, text(""), Unfit::Bare),
+        (Dialect::ClickHouse, "String", Text, text(" a"), Unfit::Bare),
     ] {
         let read = bar_text(dialect, &column(type_name, kind), &value);
         assert_eq!(read, Err(why), "{dialect:?} {type_name}");
@@ -294,6 +325,78 @@ async fn filter_by_each(connection: &Connection, table: &ObjectRef) -> Vec<Strin
         }
     }
     refused
+}
+
+/// Sends `statement` to the ClickHouse of `spec` as its user, past the app,
+/// which sends none that writes.
+fn on_clickhouse(spec: &ConnectSpec, password: &str, statement: &str) {
+    use std::io::{Read, Write};
+    let mut server = std::net::TcpStream::connect((spec.host.as_str(), spec.port)).unwrap();
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: {}\r\nX-ClickHouse-User: {}\r\nX-ClickHouse-Key: {password}\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{statement}",
+        spec.host,
+        spec.user,
+        statement.len()
+    );
+    server.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    server.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 200"),
+        "the fixture is not written"
+    );
+}
+
+#[tokio::test]
+async fn clickhouse_finds_a_row_by_each_value_offered() {
+    let Ok(url) = std::env::var("TABLETIST_TEST_CLICKHOUSE_URL") else {
+        eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
+        return;
+    };
+    let parsed = tabletist_db::ParsedUrl::import(&url).unwrap();
+    let (spec, secrets) = (parsed.spec, parsed.secrets);
+    let password = secrets.password.clone().unwrap_or_default();
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let name = format!(
+        "filter_each_{}_{}",
+        std::process::id(),
+        MADE.fetch_add(1, Ordering::Relaxed)
+    );
+    let table = format!("{}.{name}", spec.database);
+    on_clickhouse(
+        &spec,
+        &password,
+        &format!(
+            "CREATE TABLE {table} (id UInt8, whole UInt64, wide Int256, price Float64,
+               small Float32, sum Decimal(38, 10), flag Bool, day Date32, at DateTime('Asia/Tokyo'),
+               fine DateTime64(6, 'UTC'), name LowCardinality(Nullable(String)),
+               kind Enum8('print' = 1, 'e''book' = 2), key UUID, ip IPv6,
+               four FixedString(4), tags Array(UInt8)) ENGINE = Memory"
+        ),
+    );
+    on_clickhouse(
+        &spec,
+        &password,
+        &format!(
+            "INSERT INTO {table} VALUES
+             (1, 18446744073709551615, -1, 0.1, 0.1, 1.0000000001, true, '1925-01-31',
+              1767225600, 1767225600123456, 'it''s \\\\ 0x41', 'print',
+              '00000000-0000-0000-0000-000000000001', '::1', 'abcd', [1]),
+             (2, 18446744073709551614, 9007199254740993, 1e300, 16777216, 1, false, '2299-12-31',
+              1767225601, 1767225600123457, '0xff', 'e''book',
+              '00000000-0000-0000-0000-000000000002', '::ffff:10.0.0.1', 'ab', [1, 2]),
+             (3, 0, 9007199254740992, nan, inf, -0.5, true, '2026-01-31',
+              0, -1, NULL, 'print', '00000000-0000-0000-0000-000000000003', '::2', 'efgh', [])"
+        ),
+    );
+    let connection = connect(&spec, &secrets, Access::ReadOnly).await;
+    let object = ObjectRef::new(&spec.database, &name);
+    let refused = tokio::spawn(async move { filter_by_each(&connection, &object).await }).await;
+    on_clickhouse(&spec, &password, &format!("DROP TABLE {table}"));
+    let mut refused = refused.unwrap();
+    refused.sort();
+    assert_eq!(refused, ["four", "price", "tags"]);
 }
 
 async fn connect(spec: &ConnectSpec, secrets: &Secrets, access: Access) -> Connection {

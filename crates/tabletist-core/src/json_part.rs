@@ -27,6 +27,7 @@ pub enum Engine {
     Sqlite,
     BigQuery,
     DuckDb,
+    ClickHouse,
 }
 
 impl Engine {
@@ -42,9 +43,10 @@ impl Engine {
             (Driver::Sqlite, _) => Self::Sqlite,
             (Driver::BigQuery, _) => Self::BigQuery,
             (Driver::Files, _) => Self::DuckDb,
+            (Driver::ClickHouse, _) => Self::ClickHouse,
             // Never asked: a Redis window has no row panel, and no SQL to
-            // read a path with. No ClickHouse window shows a row yet.
-            (Driver::Redis | Driver::ClickHouse, _) => Self::DuckDb,
+            // read a path with.
+            (Driver::Redis, _) => Self::DuckDb,
         }
     }
 
@@ -55,6 +57,7 @@ impl Engine {
             Self::Sqlite => Dialect::Sqlite,
             Self::BigQuery => Dialect::BigQuery,
             Self::DuckDb => Dialect::DuckDb,
+            Self::ClickHouse => Dialect::ClickHouse,
         }
     }
 }
@@ -141,6 +144,23 @@ pub fn path(
         Engine::MariaDb | Engine::BigQuery => {
             let function = if document { "JSON_QUERY" } else { "JSON_VALUE" };
             format!("{function}({name}, {})", literal(&json_path(&steps)))
+        }
+        // Reads text that is JSON and a `JSON` column alike. Items count
+        // from 1; a number or a boolean is no string to take out.
+        Engine::ClickHouse => {
+            let function = match part.get().as_bytes().first() {
+                Some(b'"') => "JSONExtractString",
+                _ => "JSONExtractRaw",
+            };
+            let mut out = format!("{function}(toString({name})");
+            for step in &steps {
+                let _ = match step {
+                    Step::Key(key) => write!(out, ", {}", literal(key)),
+                    Step::Item(index) => write!(out, ", {}", index + 1),
+                };
+            }
+            out.push(')');
+            out
         }
         // What MySQL's arrows stand for, which MariaDB reads too.
         Engine::MySqlOrMariaDb => {
@@ -559,5 +579,20 @@ mod tests {
             Engine::Postgres
         );
         assert_eq!(Engine::of(Driver::Files, None), Engine::DuckDb);
+        // ClickHouse's own functions, its items counted from 1.
+        assert_eq!(Engine::of(Driver::ClickHouse, None), Engine::ClickHouse);
+        let on = |place: &[usize]| {
+            let source = r#"{"a'b": {"tags": ["x", 2]}}"#;
+            let (engine, kind) = (Engine::ClickHouse, ValueKind::Text);
+            path(source, place, engine, "notes", kind).unwrap()
+        };
+        assert_eq!(
+            on(&[0, 0, 0]),
+            "JSONExtractString(toString(notes), 'a''b', 'tags', 1)"
+        );
+        assert_eq!(
+            on(&[0, 0, 1]),
+            "JSONExtractRaw(toString(notes), 'a''b', 'tags', 2)"
+        );
     }
 }

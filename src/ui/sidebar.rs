@@ -243,13 +243,20 @@ pub fn show(
         quick_open,
         queries,
     } = around;
+    // Nothing is ever written to ClickHouse.
+    let imports = match workspace.driver {
+        tabletist_db::Driver::ClickHouse => false,
+        tabletist_db::Driver::Postgres
+        | tabletist_db::Driver::MySql
+        | tabletist_db::Driver::Sqlite
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::Redis => true,
+    };
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
-    // Without rows there is nothing to export, and no SQL to write.
-    let structure_only = workspace.structure_only();
     let hints: Vec<(Written, String)> = HINTS
         .iter()
-        .filter(|(command, _)| !structure_only || *command != Command::Export)
         .map(|(command, label)| {
             (
                 keymap.key(layout, *command),
@@ -495,10 +502,7 @@ pub fn show(
                     &palette,
                 )
             });
-            let footer = match structure_only && terminal_hints.is_none() {
-                true => 0.0,
-                false => footer_height(terminal_hints.as_ref(), agents.is_some()),
-            };
+            let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
             // The saved queries take a strip under the tree, as tall as
             // they are and at most a third of the sidebar: they scroll
             // past it.
@@ -568,7 +572,7 @@ pub fn show(
                                     keys,
                                     lit,
                                     flat,
-                                    exports: !structure_only,
+                                    imports,
                                 },
                                 locale,
                                 Skin {
@@ -615,7 +619,7 @@ pub fn show(
                         &mut actions,
                     );
                 }
-            } else if !structure_only {
+            } else {
                 let keys = (&sql_key, &history_key, history_front);
                 sql_button(ui, full, tab, keys, skin, &mut actions);
                 if let Some((here, key)) = &agents {
@@ -1352,8 +1356,9 @@ struct Marks<'a> {
     lit: bool,
     /// The objects are one flat list: no groups, no indent.
     flat: bool,
-    /// An object's menu offers its rows' export.
-    exports: bool,
+    /// An object's menu names the import to come: of an engine that will
+    /// have one.
+    imports: bool,
 }
 
 /// How rows are drawn: the platform look and the colour palette.
@@ -1713,7 +1718,7 @@ fn tree_row(
         object_menu(
             &response,
             (tab, object, *kind),
-            marks.exports,
+            marks.imports,
             locale,
             skin,
             actions,
@@ -1722,12 +1727,12 @@ fn tree_row(
 }
 
 /// The menu a secondary click on a table's or view's row opens (spec 3b,
-/// R5): Open, Structure, DDL, Copy name, and where its rows can be read
-/// (`exports`) Export…, and Import… greyed.
+/// R5): Open, Structure, DDL, Copy name, Export…, and where one is to come
+/// (`imports`) Import… greyed.
 fn object_menu(
     response: &egui::Response,
     (tab, object, kind): (ConnTabId, &ObjectRef, ObjectKind),
-    exports: bool,
+    imports: bool,
     locale: Locale,
     skin: Skin<'_>,
     actions: &mut Vec<Action>,
@@ -1768,12 +1773,12 @@ fn object_menu(
         if row(ui, &copy, &Written::default()) {
             picked = Some(TreePick::CopyName);
         }
-        if exports {
-            menu::separator(ui, palette);
-            let export = word(msgid("Export…"));
-            if row(ui, &export, &key(Command::Export)) {
-                picked = Some(TreePick::Export);
-            }
+        menu::separator(ui, palette);
+        let export = word(msgid("Export…"));
+        if row(ui, &export, &key(Command::Export)) {
+            picked = Some(TreePick::Export);
+        }
+        if imports {
             let import = word(msgid("Import…"));
             let later = word(msgid("later"));
             let why = gettext(locale, "Import comes after Export");

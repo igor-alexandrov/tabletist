@@ -4,9 +4,75 @@
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
-use crate::{ColumnMeta, Error, Result, Value, ValueKind};
+use super::types::{self, Reading};
+use crate::{ColumnMeta, Error, Result, Value};
 
-pub(super) type Rows = Vec<Vec<Value>>;
+/// What was read of an answer.
+#[derive(Debug)]
+pub(super) struct Read {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Vec<Value>>,
+    /// Whether a row follows those kept.
+    pub more: bool,
+    /// What of the budget they took.
+    pub held: usize,
+}
+
+/// The most memory that one statement's columns and rows may hold here,
+/// what the allocator adds included. Past it there is no result, rather
+/// than a part of one.
+pub(super) const MAX_HELD: usize = 64 * 1024 * 1024;
+
+/// What an answer past its [`Budget`] is refused with.
+pub(super) const TOO_LARGE: &str = "the result takes more memory than Tabletist keeps of one \
+     (64 MiB), so none of it is shown; ask for fewer rows, fewer columns or shorter values";
+
+/// What may still be held of an answer. Everything is charged before it is
+/// kept, and what comes by the cell before any cell of it is read: a cell
+/// of one digit is two bytes as sent and a whole [`Value`] here.
+struct Budget(usize);
+
+impl Budget {
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.0 = self
+            .0
+            .checked_sub(bytes)
+            .ok_or_else(|| Error::query(TOO_LARGE))?;
+        Ok(())
+    }
+
+    /// Charges `count` values of `size` bytes in one allocation.
+    fn charge_many(&mut self, count: usize, size: usize) -> Result<()> {
+        self.charge(count.saturating_mul(size).saturating_add(ALLOCATION))
+    }
+
+    /// Charges a text or bytes of `length`, held by its own allocation.
+    fn charge_text(&mut self, length: usize) -> Result<()> {
+        if length == 0 {
+            return Ok(());
+        }
+        self.charge(length.saturating_add(ALLOCATION))
+    }
+}
+
+/// What an allocator keeps beside each block, rounding included.
+const ALLOCATION: usize = 16;
+
+/// Lets other work of the thread in, a cancel among it, after so much was
+/// decoded: what is already here is read without ever waiting.
+#[derive(Default)]
+struct Pace(usize);
+
+impl Pace {
+    async fn did(&mut self, bytes: usize) {
+        // A cell costs something however short it is.
+        self.0 += bytes + 16;
+        if self.0 >= 256 * 1024 {
+            self.0 = 0;
+            tokio::task::yield_now().await;
+        }
+    }
+}
 
 /// The error ClickHouse wrote, with its numeric code where it gave one
 /// (in a header before the rows, in the message after).
@@ -38,7 +104,9 @@ pub(super) fn server_error(code: Option<&str>, message: &str) -> Error {
 }
 
 /// Reads `TabSeparatedWithNamesAndTypes`: names, types, then at most
-/// `wanted` rows, and stops reading there.
+/// `limit` rows, and the line after them for whether there are more. That
+/// one is not decoded. All that is kept is held to `budget` bytes
+/// ([`MAX_HELD`]): past it the answer is an error.
 ///
 /// An error after the rows began is written into the body: a line ending
 /// in `\r` (which a row cannot hold, for TSV escapes it) starts it.
@@ -46,10 +114,12 @@ pub(super) fn server_error(code: Option<&str>, message: &str) -> Error {
 /// `X-ClickHouse-Exception-Tag` around it; older ones (25.8) write
 /// `__exception__` and the message and close the connection.
 ///
-/// The rows end at an empty line where no row can be one: `WITH TOTALS`'
-/// row and the extremes come after it, and are not read. One column whose
-/// cells can be empty text leaves that line no different from a row, so
-/// there they still read as rows (`extremes` is off in the request).
+/// An empty line where no row can be one is an error: ClickHouse writes it
+/// before `WITH TOTALS`' row and the extremes, which are no rows of the
+/// result, and dropping them would say nothing of it. One column whose cells
+/// can be empty text leaves that line no different from a row, so there they
+/// still read as rows (`extremes` is off in the request, and a statement
+/// with totals is for the caller to refuse).
 ///
 /// An error after the rows wanted is not read. The server sends a block's
 /// rows only once the whole block is computed, so such an error is of
@@ -62,100 +132,119 @@ pub(super) fn server_error(code: Option<&str>, message: &str) -> Error {
 /// read could wait as long as the statement runs.
 pub(super) async fn read_tsv(
     mut body: impl AsyncBufRead + Unpin,
-    wanted: u64,
+    limit: u32,
+    budget: usize,
     tag: Option<&str>,
     ended: &mut bool,
-) -> Result<(Vec<ColumnMeta>, Rows)> {
+) -> Result<Read> {
+    let whole = budget;
+    let mut budget = Budget(budget);
+    let mut pace = Pace::default();
     let mut line = Vec::new();
-    let names = header(&mut body, &mut line, tag, ended).await?;
-    let types = header(&mut body, &mut line, tag, ended).await?;
-    if names.len() != types.len() {
+    header(&mut body, &mut line, tag, ended).await?;
+    let width = fields(&line).count();
+    // Each column's place in the three lists, before any is made: a line of
+    // tabs alone names millions of columns.
+    budget.charge_many(
+        width,
+        size_of::<String>() + size_of::<ColumnMeta>() + size_of::<Reading>(),
+    )?;
+    let mut names = Vec::with_capacity(width);
+    for field in fields(&line) {
+        names.push(header_text(field, &mut budget)?);
+        pace.did(field.len()).await;
+    }
+    header(&mut body, &mut line, tag, ended).await?;
+    if fields(&line).count() != width {
         return Err(Error::query(
             "ClickHouse sent names and types that disagree",
         ));
     }
-    let columns: Vec<ColumnMeta> = names
-        .into_iter()
-        .zip(types)
-        .map(|(name, type_name)| ColumnMeta {
-            kind: kind(&type_name),
+    let mut columns = Vec::with_capacity(width);
+    let mut readings = Vec::with_capacity(width);
+    for (name, field) in names.into_iter().zip(fields(&line)) {
+        let type_name = header_text(field, &mut budget)?;
+        if !types::is_type(&type_name) {
+            return Err(Error::query(BAD_HEADER));
+        }
+        readings.push(types::reading(&type_name));
+        columns.push(ColumnMeta {
+            kind: types::kind(&type_name),
             name,
             type_name,
-        })
-        .collect();
+        });
+        pace.did(field.len()).await;
+    }
     let mut rows = Vec::new();
-    while (rows.len() as u64) < wanted {
+    loop {
         match next(&mut body, &mut line, MAX_LINE, ended).await? {
-            // The empty line ClickHouse writes before `WITH TOTALS`' row
-            // and before the extremes, which are no rows of the result.
-            // Only where no row can be empty: a row of two cells holds a
-            // tab, but one `String` cell may be empty.
-            Line::Row if line.is_empty() && !may_be_empty(&columns) => break,
+            // Where no row can be empty: a row of two cells holds a tab, but
+            // one `String` cell may be no text.
+            Line::Row if line.is_empty() && !may_be_empty(&columns) => {
+                return Err(Error::query(EMPTY_ROW));
+            }
             Line::Row => {
                 // Counted first: a zip would drop the fields of a long row.
-                if fields(&line).count() != columns.len() {
+                if fields(&line).count() != width {
                     return Err(Error::query("ClickHouse sent a row of another width"));
                 }
-                rows.push(
-                    fields(&line)
-                        .zip(&columns)
-                        .map(|(field, column)| value(&column.type_name, field))
-                        .collect(),
-                );
+                if rows.len() == limit as usize {
+                    return Ok(Read {
+                        columns,
+                        rows,
+                        more: true,
+                        held: whole - budget.0,
+                    });
+                }
+                // Twice its place among the rows: a list that grows holds
+                // up to as much again, unused.
+                budget.charge(2 * size_of::<Vec<Value>>())?;
+                budget.charge_many(width, size_of::<Value>())?;
+                let mut row = Vec::with_capacity(width);
+                for (field, reading) in fields(&line).zip(&readings) {
+                    let value = value(*reading, field);
+                    budget.charge_text(match &value {
+                        Value::Text(text) => text.len(),
+                        Value::Bytes(bytes) => bytes.len(),
+                        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 0,
+                    })?;
+                    row.push(value);
+                    pace.did(field.len()).await;
+                }
+                rows.push(row);
             }
             Line::Exception(rest) => return Err(exception(&rest, tag)),
             Line::End => break,
         }
     }
-    Ok((columns, rows))
+    Ok(Read {
+        columns,
+        rows,
+        more: false,
+        held: whole - budget.0,
+    })
 }
 
 /// Whether a row of `columns` can be an empty line: one column, of a type
 /// whose text can be empty.
 fn may_be_empty(columns: &[ColumnMeta]) -> bool {
-    let [column] = columns else {
-        return false;
-    };
-    // Each of these writes at least a character: a number, a date, `\N`,
-    // a bracket, or FixedString's bytes (`\0` for a zero byte).
-    let never_empty = matches!(
-        family(&column.type_name),
-        "Int8"
-            | "Int16"
-            | "Int32"
-            | "Int64"
-            | "Int128"
-            | "Int256"
-            | "UInt8"
-            | "UInt16"
-            | "UInt32"
-            | "UInt64"
-            | "UInt128"
-            | "UInt256"
-            | "Float32"
-            | "Float64"
-            | "BFloat16"
-            | "Decimal"
-            | "Decimal32"
-            | "Decimal64"
-            | "Decimal128"
-            | "Decimal256"
-            | "Bool"
-            | "Date"
-            | "Date32"
-            | "DateTime"
-            | "DateTime64"
-            | "Time"
-            | "Time64"
-            | "UUID"
-            | "IPv4"
-            | "IPv6"
-            | "FixedString"
-            | "Array"
-            | "Tuple"
-            | "Map"
-    );
-    !never_empty
+    match columns {
+        [column] => types::may_be_empty(&column.type_name),
+        _ => false,
+    }
+}
+
+pub(super) const EMPTY_ROW: &str = "ClickHouse sent an empty row where none can be, as it does before the \
+     totals of WITH TOTALS, which Tabletist does not read";
+
+pub(super) const BAD_HEADER: &str = "ClickHouse sent column names or types that cannot be read";
+
+/// A column's name or type. One that is no text is refused, not mended: it
+/// could pass for another column's.
+fn header_text(field: &[u8], budget: &mut Budget) -> Result<String> {
+    let text = String::from_utf8(unescape(field)).map_err(|_| Error::query(BAD_HEADER))?;
+    budget.charge_text(text.capacity())?;
+    Ok(text)
 }
 
 /// The most of an error's message read after the line that began it: a
@@ -209,17 +298,15 @@ async fn next(
     }
 }
 
-/// The names or the types: a line of fields, unescaped.
+/// The line of the names or of the types, into `line`.
 async fn header(
     body: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
     tag: Option<&str>,
     ended: &mut bool,
-) -> Result<Vec<String>> {
+) -> Result<()> {
     match next(body, line, MAX_LINE, ended).await? {
-        Line::Row => Ok(fields(line)
-            .map(|field| String::from_utf8_lossy(&unescape(field)).into_owned())
-            .collect()),
+        Line::Row => Ok(()),
         Line::Exception(rest) => Err(exception(&rest, tag)),
         Line::End => Err(Error::query("ClickHouse sent no column names")),
     }
@@ -275,67 +362,40 @@ pub(super) fn unescape(field: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `Nullable(T)` and `LowCardinality(T)`, in either order, as `T`.
-pub(super) fn bare(type_name: &str) -> &str {
-    let mut name = type_name.trim();
-    loop {
-        let inner = ["Nullable(", "LowCardinality("]
-            .iter()
-            .find_map(|wrapper| name.strip_prefix(wrapper)?.strip_suffix(')'));
-        match inner {
-            Some(inner) => name = inner.trim(),
-            None => return name,
-        }
-    }
-}
-
-/// The type's name up to its parameters: `DateTime64(3, 'UTC')` is
-/// `DateTime64`.
-fn family(type_name: &str) -> &str {
-    let bare = bare(type_name);
-    bare.split_once('(').map_or(bare, |(family, _)| family)
-}
-
-fn kind(type_name: &str) -> ValueKind {
-    match family(type_name) {
-        "Int8" | "Int16" | "Int32" | "Int64" | "Int128" | "Int256" | "UInt8" | "UInt16"
-        | "UInt32" | "UInt64" | "UInt128" | "UInt256" | "Float32" | "Float64" | "BFloat16"
-        | "Decimal" | "Decimal32" | "Decimal64" | "Decimal128" | "Decimal256" => ValueKind::Numeric,
-        "Bool" => ValueKind::Bool,
-        "Date" | "Date32" | "DateTime" | "DateTime64" | "Time" | "Time64" => ValueKind::Temporal,
-        "JSON" | "Object" => ValueKind::Json,
-        "String" | "FixedString" | "UUID" | "Enum8" | "Enum16" | "IPv4" | "IPv6" => ValueKind::Text,
-        _ => ValueKind::Other,
-    }
-}
-
 /// One field as a cell. Integers that fit `i64` are `Int`, wider ones and
-/// decimals stay the server's text, as on MySQL. A `String` that is not
-/// UTF-8 is `Bytes`.
-fn value(type_name: &str, field: &[u8]) -> Value {
+/// decimals stay the server's text, as on MySQL. Text that is not UTF-8 is
+/// `Bytes`, as an aggregate function's state always is.
+fn value(reading: Reading, field: &[u8]) -> Value {
     if field == b"\\N" {
         return Value::Null;
     }
-    let bytes = unescape(field);
+    let bytes = match reading {
+        Reading::Written => field.to_vec(),
+        Reading::Integer | Reading::Float | Reading::Bool | Reading::State | Reading::Text => {
+            unescape(field)
+        }
+    };
+    if reading == Reading::State {
+        return Value::Bytes(bytes.into());
+    }
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => return Value::Bytes(error.into_bytes().into()),
     };
-    let parsed = match family(type_name) {
-        "Int8" | "Int16" | "Int32" | "Int64" | "Int128" | "Int256" | "UInt8" | "UInt16"
-        | "UInt32" | "UInt64" | "UInt128" | "UInt256" => text.parse().ok().map(Value::Int),
-        "Float32" | "Float64" | "BFloat16" => match text.as_str() {
+    let parsed = match reading {
+        Reading::Integer => text.parse().ok().map(Value::Int),
+        Reading::Float => match text.as_str() {
             "nan" | "-nan" => Some(Value::Float(f64::NAN)),
             "inf" | "+inf" => Some(Value::Float(f64::INFINITY)),
             "-inf" => Some(Value::Float(f64::NEG_INFINITY)),
             other => other.parse().ok().map(Value::Float),
         },
-        "Bool" => match text.as_str() {
+        Reading::Bool => match text.as_str() {
             "true" => Some(Value::Bool(true)),
             "false" => Some(Value::Bool(false)),
             _ => None,
         },
-        _ => None,
+        Reading::State | Reading::Text | Reading::Written => None,
     };
     parsed.unwrap_or_else(|| Value::Text(text.into()))
 }
@@ -343,9 +403,19 @@ fn value(type_name: &str, field: &[u8]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ValueKind;
 
-    async fn read(body: &str, wanted: u64, tag: Option<&str>) -> Result<(Vec<ColumnMeta>, Rows)> {
-        read_tsv(body.as_bytes(), wanted, tag, &mut false).await
+    async fn read(
+        body: &str,
+        limit: u32,
+        tag: Option<&str>,
+    ) -> Result<(Vec<ColumnMeta>, Vec<Vec<Value>>)> {
+        let read = read_tsv(body.as_bytes(), limit, MAX_HELD, tag, &mut false).await?;
+        Ok((read.columns, read.rows))
+    }
+
+    fn value(type_name: &str, field: &[u8]) -> Value {
+        super::value(types::reading(type_name), field)
     }
 
     #[tokio::test]
@@ -386,22 +456,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn totals_and_extremes_are_not_rows() {
-        // `SELECT number % 2 AS k, count() AS c FROM numbers(4) GROUP BY k
-        // WITH TOTALS`, with `extremes = 1`.
-        let body = "k\tc\nUInt8\tUInt64\n0\t2\n1\t2\n\n0\t4\n\n0\t2\n1\t2\n";
-        let (_, rows) = read(body, 10, None).await.unwrap();
-        assert_eq!(
-            rows,
-            [
-                vec![Value::Int(0), Value::Int(2)],
-                vec![Value::Int(1), Value::Int(2)]
-            ]
-        );
-        // One column that cannot be empty.
-        let body = "c\nUInt64\n4\n\n4\n";
-        let (_, rows) = read(body, 10, None).await.unwrap();
-        assert_eq!(rows, [vec![Value::Int(4)]]);
+    async fn an_empty_row_where_none_can_be_is_an_error() {
+        for body in [
+            // `SELECT number % 2 AS k, count() AS c FROM numbers(4) GROUP BY
+            // k WITH TOTALS`, with `extremes = 1`.
+            "k\tc\nUInt8\tUInt64\n0\t2\n1\t2\n\n0\t4\n\n0\t2\n1\t2\n",
+            // One column that cannot be empty, first, among and last.
+            "c\nUInt64\n\n",
+            "c\nUInt64\n4\n\n4\n",
+            "c\nNullable(Decimal(9, 2))\n4.00\n\n",
+            "a\tb\nString\tString\n\n",
+        ] {
+            let mut ended = false;
+            let error = read_tsv(body.as_bytes(), 10, MAX_HELD, None, &mut ended)
+                .await
+                .unwrap_err();
+            assert_eq!(error, Error::query(EMPTY_ROW), "{body:?}");
+            assert!(!ended, "more may follow: {body:?}");
+        }
     }
 
     #[tokio::test]
@@ -501,7 +573,7 @@ mod tests {
         let endless = begun.as_bytes().chain(tokio::io::repeat(b'x'));
         let mut ended = false;
         expect(
-            read_tsv(BufReader::new(endless), 10, None, &mut ended)
+            read_tsv(BufReader::new(endless), 10, MAX_HELD, None, &mut ended)
                 .await
                 .unwrap_err(),
         );
@@ -511,7 +583,7 @@ mod tests {
         let (mut server, client) = tokio::io::duplex(1024);
         server.write_all(begun.as_bytes()).await.unwrap();
         expect(
-            read_tsv(BufReader::new(client), 10, None, &mut ended)
+            read_tsv(BufReader::new(client), 10, MAX_HELD, None, &mut ended)
                 .await
                 .unwrap_err(),
         );
@@ -568,7 +640,10 @@ mod tests {
             .replace('\n', "\\n");
         let body = format!("s\tn\tt\nString\tNullable(String)\tString\n{sent}\t\\N\tend\n");
         let body = tokio::io::BufReader::with_capacity(7, body.as_bytes());
-        let (_, rows) = read_tsv(body, 10, None, &mut false).await.unwrap();
+        let rows = read_tsv(body, 10, MAX_HELD, None, &mut false)
+            .await
+            .unwrap()
+            .rows;
         assert_eq!(
             rows,
             [vec![
@@ -597,5 +672,148 @@ mod tests {
             panic!();
         };
         assert_eq!(code.as_deref(), Some("47"));
+    }
+
+    #[tokio::test]
+    async fn the_row_past_the_limit_is_seen_and_not_kept() {
+        let body = b"n\nUInt8\n1\n2\n3\n";
+        for (limit, kept, more) in [(2, 2, true), (3, 3, false), (0, 0, true)] {
+            let read = read_tsv(&body[..], limit, MAX_HELD, None, &mut false)
+                .await
+                .unwrap();
+            assert_eq!((read.rows.len(), read.more), (kept, more), "{limit}");
+        }
+        // Too large to keep, and not to be kept.
+        let long = format!("s\nString\na\n{}\n", "x".repeat(4096));
+        let read = read_tsv(long.as_bytes(), 1, 1024, None, &mut false)
+            .await
+            .unwrap();
+        assert!(read.more);
+    }
+
+    async fn held(body: &str, budget: usize) -> Result<Read> {
+        read_tsv(body.as_bytes(), 1_000_000, budget, None, &mut false).await
+    }
+
+    #[track_caller]
+    fn too_large(read: Result<Read>) {
+        assert_eq!(read.unwrap_err(), Error::query(TOO_LARGE));
+    }
+
+    /// Nothing of a result is kept past the budget, whichever part of it
+    /// goes over: none is a part of the rows.
+    #[tokio::test]
+    async fn a_result_past_the_budget_is_an_error_and_no_part_of_one() {
+        // Cells of one digit: 10 KB as sent, and some thirty times that here.
+        let small = format!("n\nUInt8\n{}", "1\n".repeat(5_000));
+        too_large(held(&small, 100 * 1024).await);
+        assert_eq!(held(&small, 1024 * 1024).await.unwrap().rows.len(), 5_000);
+        // One long value, and its header alone.
+        let long = format!("s\nString\n{}\n", "x".repeat(4096));
+        too_large(held(&long, 4096).await);
+        held(&long, 8192).await.unwrap();
+        // A long name, and a long type.
+        let wide = "a".repeat(4096);
+        too_large(held(&format!("{wide}\nUInt8\n1\n"), 4096).await);
+        too_large(held(&format!("a\n{wide}\n1\n"), 4096).await);
+    }
+
+    /// What is charged is no less than what is held.
+    #[tokio::test]
+    async fn the_budget_counts_what_the_cells_take() {
+        let body = format!("a\tb\nUInt8\tString\n{}", "1\tabc\n".repeat(1_000));
+        let read = held(&body, MAX_HELD).await.unwrap();
+        let rows = read.rows.capacity() * size_of::<Vec<Value>>();
+        let cells: usize = read
+            .rows
+            .iter()
+            .map(|row| row.capacity() * size_of::<Value>() + 3)
+            .sum();
+        too_large(held(&body, rows + cells).await);
+    }
+
+    /// A line of tabs is refused by its count, before a place is made for
+    /// any of its columns or cells.
+    #[tokio::test]
+    async fn a_pathological_width_is_refused_before_it_is_collected() {
+        let tabs = "\t".repeat(4 * 1024 * 1024);
+        too_large(held(&format!("{tabs}\n"), MAX_HELD).await);
+        // Columns that fit, and a row of them that does not.
+        let columns = 1_000;
+        let names = vec!["a"; columns].join("\t");
+        let kinds = vec!["UInt8"; columns].join("\t");
+        let cells = vec!["1"; columns].join("\t");
+        let body = format!("{names}\n{kinds}\n{cells}\n");
+        let fits = held(&format!("{names}\n{kinds}\n"), 130 * 1024).await;
+        assert_eq!(fits.unwrap().columns.len(), columns);
+        too_large(held(&body, 130 * 1024).await);
+        held(&body, 200 * 1024).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_header_that_cannot_be_read_is_refused() {
+        let bodies: [&[u8]; 6] = [
+            b"a\xff\nUInt8\n1\n",
+            b"a\nUInt8\xff\n1\n",
+            b"a\n\n1\n",
+            b"a\nArray(UInt8\n1\n",
+            b"a\nEnum8(\\'a)\n1\n",
+            b"<html>\n<body>\n1\n",
+        ];
+        for body in bodies {
+            let error = read_tsv(body, 10, MAX_HELD, None, &mut false)
+                .await
+                .unwrap_err();
+            assert_eq!(error, Error::query(BAD_HEADER), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_state_is_bytes_and_a_type_not_known_is_text() {
+        // `A` and seven zero bytes, which are text too.
+        assert_eq!(
+            value("AggregateFunction(sum, UInt64)", b"A\\0\\0\\0\\0\\0\\0\\0"),
+            Value::Bytes(vec![b'A', 0, 0, 0, 0, 0, 0, 0].into())
+        );
+        assert_eq!(
+            value("SimpleAggregateFunction(sum, UInt64)", b"3"),
+            Value::Int(3)
+        );
+        assert_eq!(value("SomethingNew(1)", b"17"), Value::Text("17".into()));
+        // As sent: its escapes may be its own.
+        for holds in ["Array(String)", "Dynamic", "SomethingNew(1)"] {
+            assert_eq!(
+                value(holds, br"['it\'s','a\tb']"),
+                Value::Text(r"['it\'s','a\tb']".into())
+            );
+        }
+        assert_eq!(
+            value("Int256", b"-9223372036854775809"),
+            Value::Text("-9223372036854775809".into())
+        );
+    }
+
+    /// What is all here already never waits, so the reader makes room
+    /// itself: a task beside it on the one thread runs before it is done.
+    #[tokio::test]
+    async fn a_long_answer_lets_a_cancel_in() {
+        let many = format!("n\nUInt8\n{}", "1\n".repeat(200_000));
+        let wide = {
+            let line = |cell: &str| vec![cell; 200_000].join("\t");
+            format!("{}\n{}\n{}\n", line("a"), line("UInt8"), line("1"))
+        };
+        for body in [many, wide] {
+            let mut ended = false;
+            let reading = read_tsv(body.as_bytes(), u32::MAX, MAX_HELD, None, &mut ended);
+            let cancelled = tokio::select! {
+                biased;
+                _ = async { tokio::task::yield_now().await } => true,
+                _ = reading => false,
+            };
+            assert!(cancelled);
+            read_tsv(body.as_bytes(), u32::MAX, MAX_HELD, None, &mut false)
+                .await
+                .unwrap();
+        }
     }
 }

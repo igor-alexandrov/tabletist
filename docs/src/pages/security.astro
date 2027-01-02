@@ -1,7 +1,6 @@
 ---
 import Site from '../layouts/Site.astro';
 import Hero from '../components/site/Hero.astro';
-import Since from '../components/site/Since.astro';
 import Cta from '../components/site/Cta.astro';
 const where: [string, string, string][] = [
 	['Database and SSH passwords', 'Your system’s keyring', 'Keychain, Credential Manager or Secret Service. Or asked for each time, or printed by a command you choose.'],
@@ -43,13 +42,13 @@ const net: [string, string, string][] = [
 	<section class="section"><div class="wrap split top">
 		<div><h2>What an agent may reach</h2><p>Programmatic access is off until you turn it on, then off again for each connection until you open it.</p><p><a class="more" href="/ai-agents/">Agent access</a></p></div>
 		<ul class="ticks" style="font-size:1rem">
-			<li>Statements run in a read-only transaction that is rolled back. On BigQuery, only those Tabletist can tell are reads.</li>
+			<li>Statements run in a read-only transaction that is rolled back. On BigQuery, only those Tabletist can tell are reads. ClickHouse connections are closed to agents.</li>
 			<li>Hidden tables are not listed, and a query or view that reads one is refused.</li>
 			<li>Masked columns answer <code>•••</code>.</li>
-			<li><Since /> On Redis, only the keys under the prefixes you confirm. <a href="/speed-and-security/#what-redis-still-shows">What Redis still shows</a></li>
+			<li>On Redis, only the keys under the prefixes you confirm. <a href="/speed-and-security/#what-redis-still-shows">What Redis still shows</a></li>
 			<li>Changing a settings file does not widen access. Tabletist holds the change until you approve it.</li>
 			<li>On Linux and macOS an administrator’s policy file sets limits a user cannot lift.</li>
-			<li><Since /> A proposed change is written only after you approve it, and only if its rows are still as you reviewed them.</li>
+			<li>A proposed change is written only after you approve it, and only if its rows are still as you reviewed them.</li>
 		</ul>
 	</div></section>
 	<section class="section" id="boundaries"><div class="wrap split top">

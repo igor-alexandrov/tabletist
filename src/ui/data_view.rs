@@ -212,9 +212,8 @@ fn view_tab(ui: &egui::Ui, response: &egui::Response, selected: bool) {
     });
 }
 
-/// The object's name and counts, the Rows · Structure · DDL switch (no Rows
-/// on a window that shows structures alone), and Add row (none in the DDL
-/// view, nor there).
+/// The object's name and counts, the Rows · Structure · DDL switch, and Add
+/// row (none in the DDL view).
 pub fn header(
     ui: &mut egui::Ui,
     paint: Paint,
@@ -238,9 +237,6 @@ pub fn header(
     // whether its text is there to copy and to open.
     let reading = object.ddl.running_for();
     let ddl_ready = view == ObjectView::Ddl && object.ddl_shown().is_some();
-    // Rows to switch to, to add to and to export, and an editor for the
-    // definition.
-    let has_rows = !workspace.structure_only();
     // Production is named beside the table's name, in the looks with a
     // pointer: the terminal's bar says it in its own tag.
     let production =
@@ -278,8 +274,6 @@ pub fn header(
         crate::keymap::Command::ShowDdl,
     ]
     .map(|command| crate::ui::keys::written(ui.ctx(), &look, command));
-    let first_view = usize::from(!has_rows);
-    let view_keys = &view_keys[first_view..];
     // macOS: 14 above and 12 below the title and its line, 2 apart.
     // Terminal: 12 above and 10 below a line holding a 2 pt underline.
     let title_role = TextRole::pick(&look, TextRole::TableTitle, TextRole::OTableTitle);
@@ -317,7 +311,6 @@ pub fn header(
                 ),
                 (ObjectView::Ddl, gettext(locale, "DDL"), "ddl"),
             ];
-            let views = &views[first_view..];
             let width = |role: TextRole, text: &str| role.width(ui.ctx(), look.faces, text);
             if look.terminal {
                 let center = rect.top() + (rect.height() - 1.0 + 2.0) / 2.0;
@@ -326,7 +319,7 @@ pub fn header(
                 let words = |keyed: bool| -> Vec<String> {
                     views
                         .iter()
-                        .zip(view_keys)
+                        .zip(&view_keys)
                         .map(|((_, label, _), key)| match keyed && !key.is_empty() {
                             true => format!("{} {}", &**key, label.to_lowercase()),
                             false => label.to_lowercase(),
@@ -374,7 +367,8 @@ pub fn header(
                 tab_list(&list, locale);
                 let ui = &list;
                 let mut x = start;
-                for (((target, label, salt), width), key) in views.iter().zip(widths).zip(view_keys)
+                for (((target, label, salt), width), key) in
+                    views.iter().zip(widths).zip(&view_keys)
                 {
                     let label = label.to_lowercase();
                     let hit = Rect::from_min_size(
@@ -482,7 +476,7 @@ pub fn header(
             use super::ddl::Buttons;
             let wait = |form: Option<Buttons>| match view {
                 ObjectView::Ddl if ddl_ready => form.map_or(0.0, |form| {
-                    12.0 + super::ddl::header_buttons_width(ui, (&look, locale), form, has_rows)
+                    12.0 + super::ddl::header_buttons_width(ui, (&look, locale), form)
                 }),
                 ObjectView::Ddl => {
                     let skin = (&look, &palette, locale);
@@ -520,7 +514,7 @@ pub fn header(
                 free - button - wait
             };
             // The DDL view has no Add row.
-            let rows = if view == ObjectView::Ddl || !has_rows {
+            let rows = if view == ObjectView::Ddl {
                 &[None][..]
             } else {
                 &[
@@ -564,7 +558,7 @@ pub fn header(
             let header = &mut *ui;
             let ui = &mut list;
             for (index, (((target, label, _), width), key)) in
-                views.iter().zip(widths).zip(view_keys).enumerate()
+                views.iter().zip(widths).zip(&view_keys).enumerate()
             {
                 let cell = Rect::from_min_size(pos2(x, track.top() + 3.0), vec2(width, 28.0));
                 x += width;
@@ -635,7 +629,7 @@ pub fn header(
                     // still copy and open.
                     let asked = form.map(|form| {
                         let at = pos2(right, center);
-                        super::ddl::show_header_buttons(ui, at, form, has_rows, skin)
+                        super::ddl::show_header_buttons(ui, at, form, skin)
                     });
                     let asked = asked.unwrap_or_default();
                     copy_ddl = asked.copy;
@@ -841,14 +835,13 @@ pub fn toolbar(
                     );
                     limit = chip.left() - 12.0;
                 }
-                where_line(
-                    ui,
-                    paint,
-                    (tab, object_tab),
-                    workspace,
-                    Rect::from_min_max(pos2(left, rect.top()), pos2(limit, rect.bottom())),
-                    &mut actions,
-                );
+                let line = Rect::from_min_max(pos2(left, rect.top()), pos2(limit, rect.bottom()));
+                if workspace.driver.takes_conditions() {
+                    let of = (tab, object_tab);
+                    where_line(ui, paint, of, workspace, line, &mut actions);
+                } else {
+                    filters_line(ui, paint, tab, &filters, line, &mut actions);
+                }
                 return;
             }
             // Add filter: a dashed button that opens the filter editor.
@@ -988,6 +981,75 @@ pub fn toolbar(
             }
         });
     actions
+}
+
+/// What the footer says of a page whose order is unsure
+/// ([`Workspace::order_unsure`]), and why it is.
+pub(super) fn order_words(
+    workspace: &Workspace,
+    locale: crate::i18n::Locale,
+) -> (
+    std::borrow::Cow<'static, str>,
+    std::borrow::Cow<'static, str>,
+) {
+    match workspace.driver.has_keys() {
+        true => (
+            gettext(locale, "Unordered"),
+            gettext(
+                locale,
+                "This object has no primary key, so rows may move between pages.",
+            ),
+        ),
+        false => (
+            gettext(locale, "Order may change"),
+            gettext(
+                locale,
+                "ClickHouse has no unique key to sort by. Rows that sort equal may move between \
+                 pages, so a row may show twice or not at all.",
+            ),
+        ),
+    }
+}
+
+/// The terminal look's `/` line where no condition is typed as SQL: what
+/// the table is filtered by, and a press on it opens the bar of
+/// conditions, as `/` does.
+fn filters_line(
+    ui: &mut egui::Ui,
+    paint: Paint,
+    tab: ConnTabId,
+    filters: &[String],
+    rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let center = rect.center().y;
+    let mut x = rect.left();
+    let slash = Text::one(&look, TextRole::OGroup, "/", palette.accent);
+    x += widgets::paint_text(ui, x, center, slash) + 12.0;
+    let (said, color) = match filters.is_empty() {
+        true => (gettext(locale, "filter rows").into_owned(), palette.faint),
+        false => (filters.join(" · "), palette.secondary),
+    };
+    let role = TextRole::OBody;
+    let shown = grid::ellipsize(&said, (rect.right() - x).max(0.0), false, |text| {
+        role.width(ui.ctx(), look.faces, text)
+    });
+    widgets::paint_text(ui, x, center, Text::one(&look, role, &shown, color));
+    let hit = rect.shrink2(vec2(0.0, 4.0));
+    let response = ui.interact(hit, ui.scope_id().with("filters-line"), Sense::click());
+    let name = match filters.is_empty() {
+        true => gettext(locale, "Add filter").into_owned(),
+        false => gettext(locale, "Edit filters: {filters}").replace("{filters}", &said),
+    };
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    if response.clicked() {
+        actions.push(Action::ToggleFilterBar(tab));
+    }
 }
 
 /// The terminal look's `/ where …` line: a raw WHERE clause, run on Enter.
@@ -1264,7 +1326,7 @@ pub fn footer(
                 .replace("{elapsed}", &format::elapsed(locale, page.elapsed))
         })
     });
-    let unordered = page.is_some_and(|page| !page.ordered_by_key) && object.query.sort.is_empty();
+    let unordered = workspace.order_unsure(object);
     let selected = selection_note(workspace, object, locale);
     // What the numbers selected come to, while their rows show.
     let mut totals = object
@@ -1373,7 +1435,7 @@ pub fn footer(
                         } else {
                             can_count.then(|| gettext(locale, "Count"))
                         },
-                        unordered.then(|| gettext(locale, "Unordered")),
+                        unordered.then(|| order_words(workspace, locale).0),
                     ];
                     let notes_width = notes
                         .iter()
@@ -1442,11 +1504,8 @@ pub fn footer(
                         }
                     }
                     if unordered {
-                        note(ui, &gettext(locale, "Unordered"), palette.secondary, &look)
-                            .on_hover_text(gettext(
-                                locale,
-                                "This object has no primary key, so rows may move between pages.",
-                            ));
+                        let (said, why) = order_words(workspace, locale);
+                        note(ui, &said, palette.secondary, &look).on_hover_text(why);
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
