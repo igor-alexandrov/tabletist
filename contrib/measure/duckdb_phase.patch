@@ -1,0 +1,388 @@
+--- a/crates/tabletist-access/src/operations.rs
++++ b/crates/tabletist-access/src/operations.rs
+@@ -555,7 +555,12 @@
+             .map_err(|refusal| Failure::Database(Error::Agent(refusal)))?;
+         work(&session, &hidden).await
+     });
++    let timed = tabletist_db::diag::span("operation");
+     let done = within(stop, listed.limits, work).await;
++    drop(timed);
++    let timed = tabletist_db::diag::span("session close");
++    drop(session);
++    drop(timed);
+     settle(done, stop, listed, listed.limits)
+ }
+
+@@ -1071,13 +1076,20 @@
+     }
+     // The check parses on a thread of its own and blocks until it has.
+     let (dialect, text) = (listed.dialect, sql.to_owned());
++    let timed = tabletist_db::diag::span("query: check");
+     let read = tokio::task::spawn_blocking(move || agent::check_read(dialect, &text, &params))
+         .await
+         .map_err(|_| Refused::from(agent::Refusal::NotParsed))??;
++    drop(timed);
+     let session = open(gateway, stop, listed, limits).await?;
+     note.ran_as = Some(dialect.agent_support().execution.ran_as());
++    let timed = tabletist_db::diag::span("operation");
+     let reading = Box::pin(read_in(&session, &read, limits, &listed.sources, note));
+     let (schema, answer) = within(stop, limits, reading).await;
++    drop(timed);
++    let timed = tabletist_db::diag::span("session close");
++    drop(session);
++    drop(timed);
+     let answer = settle(answer, stop, listed, limits)?;
+     note.took = Some(answer.elapsed);
+     let rows = answer::bound(&answer, MAX_ANSWER_BYTES).map_err(|_| {
+--- a/crates/tabletist-access/src/service.rs
++++ b/crates/tabletist-access/src/service.rs
+@@ -1175,7 +1175,10 @@
+                 replayable: entry.tracking.seal.is_some(),
+             });
+         }
+-        match self.inner.log.record_by(entry, permit).await {
++        let timed = tabletist_db::diag::span("audit write");
++        let recorded = self.inner.log.record_by(entry, permit).await;
++        drop(timed);
++        match recorded {
+             Ok(placed) => {
+                 call.logged = Some(placed.id);
+                 if let Some(told) = &mut told {
+--- a/crates/tabletist-cli/src/front.rs
++++ b/crates/tabletist-cli/src/front.rs
+@@ -548,6 +548,7 @@
+                     let tracking = invocation.tracking.clone();
+                     let note = asker.note(&response).await;
+                     let writing = tokio::task::spawn_blocking(move || {
++                        let _timed = tabletist_db::diag::span("serialize and write");
+                         let call = say(tracking.as_ref(), told.as_ref());
+                         let code = written(proposes, &response, call, format, style);
+                         // An answer that was not written ends with its error.
+--- a/crates/tabletist-cli/src/main.rs
++++ b/crates/tabletist-cli/src/main.rs
+@@ -1,6 +1,9 @@
+ //! `tabletist-cli`: Tabletist's read-only command line without the app.
+
+ fn main() -> std::process::ExitCode {
++    tabletist_db::diag::start();
+     let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+-    tabletist_cli::standalone::main(&arguments)
++    let code = tabletist_cli::standalone::main(&arguments);
++    tabletist_db::diag::report();
++    code
+ }
+--- a/crates/tabletist-cli/src/standalone.rs
++++ b/crates/tabletist-cli/src/standalone.rs
+@@ -77,7 +77,9 @@
+ /// Runs the program with `arguments`, as the process got them.
+ pub fn main(arguments: &[std::ffi::OsString]) -> ExitCode {
+     crate::front::set_program(PROGRAM);
++    let timed = tabletist_db::diag::span("arguments");
+     let cli = parse(arguments);
++    drop(timed);
+     match cli.command {
+         Sub::Help {
+             command: name,
+@@ -274,6 +276,7 @@
+         };
+         let required = effective.audit_required;
+         let days = effective.log_days;
++        let timed = tabletist_db::diag::span("audit open");
+         let log = match audit::open(trust, name, user) {
+             Ok(log) => log,
+             Err(why) if required => {
+@@ -295,6 +298,7 @@
+                 }
+             }
+         };
++        drop(timed);
+         let gateway = StandaloneGateway::new(trust.clone(), effective);
+         let unopened = gateway.unopened_reasons();
+         let service = Service::new(gateway, log.clone(), env!("CARGO_PKG_VERSION"));
+@@ -466,7 +470,9 @@
+                     (false, _) => response,
+                 };
+                 let response = standalone_words(response, unopened.take(), &request);
++                let timed = tabletist_db::diag::span("audit prune");
+                 audit::prune(&log, days).await;
++                drop(timed);
+                 let _ = answered.send(response);
+                 let _ = ended.send(true);
+             });
+--- a/crates/tabletist-db/examples/phase_fixture.rs
++++ b/crates/tabletist-db/examples/phase_fixture.rs
+@@ -0,0 +1,54 @@
++//! Phase 4.8.2.2: writes a DuckDB fixture, and times parts of an open apart.
++//!
++//!     phase_fixture write SCRIPT FILE
++//!     phase_fixture probe FILE
++
++use std::time::Instant;
++
++const COLUMNS: &str = "SELECT schema_name, table_name, column_name, data_type, is_nullable,
++    coalesce(is_generated, true) FROM duckdb_columns()
++    WHERE database_name = 'probed' AND NOT internal
++    ORDER BY schema_name, table_name, column_index";
++
++fn main() {
++    let words: Vec<String> = std::env::args().skip(1).collect();
++    match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
++        ["write", script, file] => {
++            let sql = std::fs::read_to_string(script).unwrap();
++            tabletist_db::fixtures::write_duckdb(std::path::Path::new(file), &sql).unwrap();
++        }
++        ["probe", file] => probe(file),
++        _ => panic!("write SCRIPT FILE | probe FILE"),
++    }
++}
++
++/// One open in this process, so that no view is bound before its time.
++fn probe(file: &str) {
++    let mut said = serde_json::Map::new();
++    let mut time = |name: &str, work: &mut dyn FnMut() -> usize| {
++        let began = Instant::now();
++        let rows = work();
++        let ms = began.elapsed().as_secs_f64() * 1e3;
++        said.insert(name.into(), serde_json::json!({ "ms": ms, "rows": rows }));
++    };
++    let config = duckdb::Config::default().threads(2).unwrap();
++    let db = duckdb::Connection::open_in_memory_with_flags(config).unwrap();
++    let file = file.replace('\'', "''");
++    db.execute_batch(&format!("ATTACH '{file}' AS probed (TYPE duckdb, READ_ONLY)"))
++        .unwrap();
++    let count = |sql: &str| {
++        let mut statement = db.prepare(sql).unwrap();
++        let mut rows = statement.query([]).unwrap();
++        let mut n = 0;
++        while rows.next().unwrap().is_some() {
++            n += 1;
++        }
++        n
++    };
++    time("built-in views", &mut || {
++        count("SELECT view_name FROM duckdb_views() WHERE internal")
++    });
++    time("columns, first", &mut || count(COLUMNS));
++    time("columns, again with every view bound", &mut || count(COLUMNS));
++    println!("{}", serde_json::Value::Object(said));
++}
+--- a/crates/tabletist-db/src/diag.rs
++++ b/crates/tabletist-db/src/diag.rs
+@@ -0,0 +1,43 @@
++//! Phase 4.8.2.2 diagnostics: where a standalone command's time goes. Applied
++//! from a patch to an exported copy, and in no release. Names and times only.
++
++use std::sync::{Mutex, OnceLock, PoisonError};
++use std::time::Instant;
++
++static START: OnceLock<Instant> = OnceLock::new();
++static SPANS: Mutex<Vec<(&'static str, u128, u128)>> = Mutex::new(Vec::new());
++
++/// The start of `main`.
++pub fn start() {
++    let _ = START.set(Instant::now());
++}
++
++/// Records from its making to its drop.
++pub struct Span(&'static str, Instant);
++
++pub fn span(name: &'static str) -> Span {
++    Span(name, Instant::now())
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        let took = self.1.elapsed().as_nanos();
++        let from = START.get().map_or(0, |start| (self.1 - *start).as_nanos());
++        SPANS
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .push((self.0, from, took));
++    }
++}
++
++/// Writes what was recorded as one line of stderr, at the end of `main`.
++pub fn report() {
++    let Some(start) = START.get() else { return };
++    let whole = start.elapsed().as_nanos();
++    let spans = std::mem::take(&mut *SPANS.lock().unwrap_or_else(PoisonError::into_inner));
++    let rows: Vec<String> = spans
++        .iter()
++        .map(|(name, from, took)| format!("[\"{name}\",{from},{took}]"))
++        .collect();
++    eprintln!("PHASE4822 {{\"main\":{whole},\"spans\":[{}]}}", rows.join(","));
++}
+--- a/crates/tabletist-db/src/duck/snapshot.rs
++++ b/crates/tabletist-db/src/duck/snapshot.rs
+@@ -141,6 +141,7 @@
+         return Err(unopened("has a path that is not UTF-8"));
+     };
+     let failed = |_: duckdb::Error| unopened("could not be opened");
++    let timed = crate::diag::span("engine start");
+     let config = duckdb::Config::default()
+         .enable_autoload_extension(false)
+         .and_then(|config| config.with("autoinstall_known_extensions", "false"))
+@@ -150,19 +151,32 @@
+         .and_then(|config| config.threads(THREADS))
+         .map_err(failed)?;
+     let connection = duckdb::Connection::open_in_memory_with_flags(config).map_err(failed)?;
++    drop(timed);
+     let millis = timeout.as_millis().clamp(1, 3_600_000);
++    let timed = crate::diag::span("settings");
+     connection
+         .execute_batch(&format!(
+             "SET http_proxy = '';
+              SET temp_directory = '';
+              SET max_temp_directory_size = '0B';
+-             SET max_execution_time = {millis};
+-             ATTACH {} AS {ATTACHED} (TYPE duckdb, READ_ONLY);
+-             SET enable_external_access = false;
+-             SET lock_configuration = true;",
++             SET max_execution_time = {millis};"
++        ))
++        .map_err(failed)?;
++    drop(timed);
++    let timed = crate::diag::span("attach");
++    connection
++        .execute_batch(&format!(
++            "ATTACH {} AS {ATTACHED} (TYPE duckdb, READ_ONLY);",
+             Dialect::DuckDb.literal(file)
+         ))
+         .map_err(failed)?;
++    drop(timed);
++    let timed = crate::diag::span("lock");
++    connection
++        .execute_batch("SET enable_external_access = false; SET lock_configuration = true;")
++        .map_err(failed)?;
++    drop(timed);
++    let timed = crate::diag::span("restriction check");
+     // Each asked for again: a setting that did not take is no snapshot.
+     let fenced: bool = connection
+         .query_row(
+@@ -180,6 +194,7 @@
+             |row| row.get(0),
+         )
+         .map_err(failed)?;
++    drop(timed);
+     if !fenced {
+         return Err(unopened("could not be opened read-only and apart"));
+     }
+@@ -190,6 +205,7 @@
+ /// Reads the snapshot's catalog, once: nobody changes it.
+ fn held(connection: &duckdb::Connection) -> Result<Held> {
+     let mut held = Held::default();
++    let timed = crate::diag::span("catalog: tables and views");
+     let mut statement = connection
+         .prepare(&format!(
+             "SELECT schema_name, table_name, estimated_size, false
+@@ -225,6 +241,8 @@
+             });
+         }
+     }
++    drop(timed);
++    let timed = crate::diag::span("catalog: columns");
+     let mut statement = connection
+         .prepare(&format!(
+             "SELECT schema_name, table_name, column_name, data_type, is_nullable,
+@@ -257,6 +275,8 @@
+         }
+         held.catalog.columns.push((schema, table, name));
+     }
++    drop(timed);
++    let timed = crate::diag::span("catalog: constraints");
+     let mut statement = connection
+         .prepare(&format!(
+             "SELECT schema_name, table_name, unnest(constraint_column_names)
+@@ -276,6 +296,7 @@
+             table.primary_key.push(column);
+         }
+     }
++    drop(timed);
+     let mut at = 0;
+     held.tables.retain(|_| {
+         at += 1;
+@@ -330,7 +351,10 @@
+     params: Vec<duckdb::types::Value>,
+     limit: usize,
+ ) -> Result<Rows> {
++    let timed = crate::diag::span("query: prepare");
+     let mut statement = connection.prepare(text).map_err(told)?;
++    drop(timed);
++    let _timed = crate::diag::span("query: execute and fetch");
+     let stream = statement
+         .stream_arrow(duckdb::params_from_iter(params))
+         .map_err(told)?;
+@@ -375,6 +399,7 @@
+     /// after `timeout`. The caller has checked who may write the file and
+     /// what is beside it, and checks both again once this is open.
+     pub async fn open(path: &Path, timeout: Duration) -> Result<Self> {
++        let _timed = crate::diag::span("DuckDB open, all");
+         let path = path.to_owned();
+         let (connection, held) = tokio::task::spawn_blocking(move || opened(&path, timeout))
+             .await
+@@ -472,9 +497,11 @@
+         let outcome = self
+             .run(move |connection| {
+                 let most = u64::from(limits.rows) + 1;
++                let timed = crate::diag::span("query: rewrite");
+                 let rendered =
+                     agent::on_a_deep_stack(|| render::render(&text, Some(&held.tables), most))
+                         .map_err(Error::Agent)??;
++                drop(timed);
+                 let sent = rendered
+                     .order
+                     .iter()
+--- a/crates/tabletist-db/src/lib.rs
++++ b/crates/tabletist-db/src/lib.rs
+@@ -24,6 +24,8 @@
+ pub mod clickhouse;
+ pub mod complete;
+ pub mod ddl;
++#[doc(hidden)]
++pub mod diag;
+ mod dialect;
+ mod duck;
+ mod error;
+--- a/crates/tabletist-runtime/src/standalone/gateway.rs
++++ b/crates/tabletist-runtime/src/standalone/gateway.rs
+@@ -246,11 +246,14 @@
+         }
+         Target::DuckDb { path } => {
+             let not_served = |_| NOT_SERVED.to_owned();
++            let timed = tabletist_db::diag::span("snapshot trust and sidecars, before");
+             let found = duckdb_snapshot(trust, path).map_err(not_served)?;
++            drop(timed);
+             let snapshot =
+                 duckdb::Snapshot::open(&found.real, served.listed.limits.timeout + DUCKDB_GRACE)
+                     .await
+                     .map_err(|_| "its DuckDB snapshot could not be opened".to_owned())?;
++            let _timed = tabletist_db::diag::span("snapshot trust and sidecars, after");
+             // DuckDB opened the file by its name, and replays what it finds
+             // beside it: both are as they were before.
+             trust
+--- a/crates/tabletist-runtime/src/standalone/mod.rs
++++ b/crates/tabletist-runtime/src/standalone/mod.rs
+@@ -62,8 +62,13 @@
+     name: &str,
+     user: user::User,
+ ) -> Result<effective::Effective, Refused> {
++    let timed = tabletist_db::diag::span("profile");
+     let provisioned = read_profile(trust, name)?;
++    drop(timed);
++    let timed = tabletist_db::diag::span("policy");
+     let managed = read_policy(trust);
++    drop(timed);
++    let _timed = tabletist_db::diag::span("effective access");
+     served(trust, &provisioned, &managed, user)
+ }
+
+--- a/crates/tabletist-runtime/src/standalone/trust/linux.rs
++++ b/crates/tabletist-runtime/src/standalone/trust/linux.rs
+@@ -207,6 +207,7 @@
+     /// Checks every folder from `/` to the one `logical` is in, and gives
+     /// that folder, opened as a path, with the file's name.
+     fn folder_of(&self, logical: &Path) -> Result<(OwnedFd, OsString), Untrusted> {
++        let _timed = tabletist_db::diag::span("count: trust walk");
+         let parts: Vec<&OsStr> = logical
+             .components()
+             .filter_map(|part| match part {
