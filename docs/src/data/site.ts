@@ -11,14 +11,12 @@ export const REPO = 'https://github.com/tabletist/tabletist';
 export const DL = `${REPO}/releases/download/v${RELEASE}`;
 // Read from the GitHub API on the date beside it.
 export const GITHUB = { stars: 364, forks: 25, releases: 19, on: 'December 30, 2026' };
-// The release and machine behind the figures on the home page and /benchmarks/.
-export const MEASURED = '0.11.1';
 export const product = [
 	{ href: '/desktop/', label: 'Desktop app', text: 'Browse, query and edit, reviewed before it saves' },
 	{ href: '/databases/', label: 'Databases', text: 'PostgreSQL, MySQL, MariaDB, SQLite, BigQuery, Redis' },
 	{ href: '/files/', label: 'Files and DuckDB', text: 'Join a CSV to a live table in one query' },
 	{ href: '/security/', label: 'Security', text: 'Where passwords, rows and logs stay' },
-	{ href: '/compare/', label: 'Comparisons', text: 'Beside TablePlus and DBeaver, gaps included' },
+	{ href: '/compare/', label: 'Comparisons', text: 'Startup, memory and everyday SQL across 13 clients' },
 ];
 export const nav = [
 	{ href: '/cli/', label: 'CLI' },

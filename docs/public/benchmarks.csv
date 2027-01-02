@@ -1,0 +1,251 @@
+client,version,engine,test,unit,runs,median,p95,scope
+Tabletist,v2026.12.3,,cold,ms,20,120.2,128.2,desktop
+Tabletist,v2026.12.3,,idle,MiB,5,126.8,127.2,desktop
+Tabletist,v2026.12.3,,connected,MiB,5,146.9,147.5,desktop
+Tabletist,v2026.12.3,,loaded,MiB,5,157.8,158.4,desktop
+Tabletist,v2026.12.3,,warm,ms,20,93.7,98.7,desktop
+SQLly,v1.76.2,,cold,ms,20,305.7,320.9,desktop
+SQLly,v1.76.2,,idle,MiB,5,282.1,282.9,desktop
+SQLly,v1.76.2,,warm,ms,20,159.8,173.2,desktop
+BarSQL,v1.4.5,,cold,ms,20,189.7,199.3,desktop
+BarSQL,v1.4.5,,idle,MiB,5,185.8,185.9,desktop
+BarSQL,v1.4.5,,connected,MiB,5,207.2,207.8,desktop
+BarSQL,v1.4.5,,loaded,MiB,5,217.7,218.2,desktop
+BarSQL,v1.4.5,,warm,ms,20,144.4,158.3,desktop
+Tabularis,v0.39.0,,cold,ms,20,158.2,166.3,desktop
+Tabularis,v0.39.0,,idle,MiB,5,294.4,296.5,desktop
+Tabularis,v0.39.0,,warm,ms,20,137.6,143.7,desktop
+TablePro,linux-v0.2.0,,cold,ms,20,297.1,311.4,desktop
+TablePro,linux-v0.2.0,,idle,MiB,5,159.8,160.5,desktop
+TablePro,linux-v0.2.0,,connected,MiB,5,155.6,160.7,desktop
+TablePro,linux-v0.2.0,,loaded,MiB,5,248.6,249.2,desktop
+TablePro,linux-v0.2.0,,warm,ms,20,253.1,273.3,desktop
+HeidiSQL,v12.23,,cold,ms,20,1267.5,1518.7,desktop
+HeidiSQL,v12.23,,idle,MiB,5,269.6,269.6,desktop
+HeidiSQL,v12.23,,warm,ms,20,1274.8,1390.6,desktop
+DB Browser for SQLite,v3.13.1,,cold,ms,20,184.5,197.9,desktop
+DB Browser for SQLite,v3.13.1,,idle,MiB,5,63.0,63.3,desktop
+DB Browser for SQLite,v3.13.1,,loaded,MiB,5,98.4,98.7,desktop
+DB Browser for SQLite,v3.13.1,,connected,MiB,5,65.3,65.4,desktop
+DB Browser for SQLite,v3.13.1,,warm,ms,20,143.1,153.3,desktop
+DBeaver CE,26.3.1,,cold,ms,20,2338.1,2580.0,desktop
+DBeaver CE,26.3.1,,idle,MiB,5,378.5,386.2,desktop
+DBeaver CE,26.3.1,,warm,ms,20,2074.4,2333.5,desktop
+DbGate,v7.4.0,,cold,ms,20,220.0,233.4,desktop
+DbGate,v7.4.0,,idle,MiB,5,486.6,491.5,desktop
+DbGate,v7.4.0,,warm,ms,20,139.4,153.2,desktop
+Beekeeper Studio,v6.3.7,,cold,ms,20,2024.1,2192.9,desktop
+Beekeeper Studio,v6.3.7,,idle,MiB,5,982.9,985.2,desktop
+Beekeeper Studio,v6.3.7,,connected,MiB,5,1025.8,1030.8,desktop
+Beekeeper Studio,v6.3.7,,loaded,MiB,5,1569.4,1581.3,desktop
+Beekeeper Studio,v6.3.7,,warm,ms,20,1801.9,2158.3,desktop
+TablePlus,27.6.2-410,,cold,ms,20,532.5,605.3,desktop
+TablePlus,27.6.2-410,,idle,MiB,5,88.7,89.2,desktop
+TablePlus,27.6.2-410,,warm,ms,20,484.9,497.5,desktop
+Valentina Studio,18.7.1,,cold,ms,20,1421.0,1461.8,desktop
+Valentina Studio,18.7.1,,idle,MiB,5,241.6,243.0,desktop
+Valentina Studio,18.7.1,,warm,ms,20,1315.0,1356.2,desktop
+BarSQL,v1.4.5,mysql,100k,ms,20,41.4,46.5,grid
+BarSQL,v1.4.5,mysql,10k,ms,20,25.9,32.9,grid
+BarSQL,v1.4.5,mysql,1k,ms,20,19.7,22.7,grid
+BarSQL,v1.4.5,mysql,one,ms,20,20.8,26.7,grid
+BarSQL,v1.4.5,mysql,sort,ms,20,92.7,95.9,grid
+BarSQL,v1.4.5,mysql,wide,ms,20,29.7,39.3,grid
+BarSQL,v1.4.5,postgres,100k,ms,20,30.0,38.8,grid
+BarSQL,v1.4.5,postgres,10k,ms,20,24.5,30.2,grid
+BarSQL,v1.4.5,postgres,1k,ms,20,21.7,29.2,grid
+BarSQL,v1.4.5,postgres,one,ms,20,18.1,26.0,grid
+BarSQL,v1.4.5,postgres,sort,ms,20,51.0,54.6,grid
+BarSQL,v1.4.5,postgres,wide,ms,20,22.5,35.2,grid
+BarSQL,v1.4.5,sqlite,100k,ms,20,30.7,41.5,grid
+BarSQL,v1.4.5,sqlite,10k,ms,20,22.5,28.9,grid
+BarSQL,v1.4.5,sqlite,1k,ms,20,23.0,29.1,grid
+BarSQL,v1.4.5,sqlite,one,ms,20,19.7,26.5,grid
+BarSQL,v1.4.5,sqlite,sort,ms,20,45.4,54.1,grid
+BarSQL,v1.4.5,sqlite,wide,ms,20,33.5,39.4,grid
+Beekeeper Studio,v6.3.7,mysql,100k,ms,20,2180.0,2315.4,grid
+Beekeeper Studio,v6.3.7,mysql,10k,ms,20,434.9,464.9,grid
+Beekeeper Studio,v6.3.7,mysql,1k,ms,20,276.7,285.3,grid
+Beekeeper Studio,v6.3.7,mysql,one,ms,20,250.8,251.2,grid
+Beekeeper Studio,v6.3.7,mysql,sort,ms,20,335.1,352.8,grid
+Beekeeper Studio,v6.3.7,mysql,wide,ms,20,828.0,918.2,grid
+Beekeeper Studio,v6.3.7,postgres,100k,ms,20,2184.9,2348.7,grid
+Beekeeper Studio,v6.3.7,postgres,10k,ms,20,435.0,451.4,grid
+Beekeeper Studio,v6.3.7,postgres,1k,ms,20,279.7,286.3,grid
+Beekeeper Studio,v6.3.7,postgres,one,ms,20,249.3,253.8,grid
+Beekeeper Studio,v6.3.7,postgres,sort,ms,20,300.6,303.4,grid
+Beekeeper Studio,v6.3.7,postgres,wide,ms,20,804.1,868.4,grid
+Beekeeper Studio,v6.3.7,sqlite,100k,ms,20,2207.1,2281.5,grid
+Beekeeper Studio,v6.3.7,sqlite,10k,ms,20,464.2,481.9,grid
+Beekeeper Studio,v6.3.7,sqlite,1k,ms,20,279.2,284.0,grid
+Beekeeper Studio,v6.3.7,sqlite,one,ms,20,249.3,253.1,grid
+Beekeeper Studio,v6.3.7,sqlite,sort,ms,20,301.8,316.7,grid
+Beekeeper Studio,v6.3.7,sqlite,wide,ms,20,869.4,1176.1,grid
+DB Browser for SQLite,v3.13.1,sqlite,100k,ms,20,57.8,61.5,grid
+DB Browser for SQLite,v3.13.1,sqlite,10k,ms,20,25.9,27.0,grid
+DB Browser for SQLite,v3.13.1,sqlite,1k,ms,20,19.6,20.5,grid
+DB Browser for SQLite,v3.13.1,sqlite,one,ms,20,6.9,10.5,grid
+DB Browser for SQLite,v3.13.1,sqlite,sort,ms,20,94.9,105.0,grid
+DB Browser for SQLite,v3.13.1,sqlite,wide,ms,20,167.3,170.3,grid
+DBeaver CE,26.3.1,mysql,100k,ms,20,47.3,57.6,page
+DBeaver CE,26.3.1,mysql,10k,ms,20,32.8,39.6,page
+DBeaver CE,26.3.1,mysql,1k,ms,20,36.0,43.0,page
+DBeaver CE,26.3.1,mysql,one,ms,20,32.3,33.5,grid
+DBeaver CE,26.3.1,mysql,sort,ms,20,99.9,105.9,page
+DBeaver CE,26.3.1,mysql,wide,ms,20,55.0,66.1,page
+DBeaver CE,26.3.1,postgres,100k,ms,20,32.4,42.2,page
+DBeaver CE,26.3.1,postgres,10k,ms,20,32.7,43.3,page
+DBeaver CE,26.3.1,postgres,1k,ms,20,36.0,40.9,page
+DBeaver CE,26.3.1,postgres,one,ms,20,18.3,32.9,grid
+DBeaver CE,26.3.1,postgres,sort,ms,20,80.7,86.3,page
+DBeaver CE,26.3.1,postgres,wide,ms,20,51.7,62.1,page
+DBeaver CE,26.3.1,sqlite,100k,ms,20,32.2,35.9,page
+DBeaver CE,26.3.1,sqlite,10k,ms,20,32.4,35.6,page
+DBeaver CE,26.3.1,sqlite,1k,ms,20,35.4,43.1,page
+DBeaver CE,26.3.1,sqlite,one,ms,20,31.6,36.3,grid
+DBeaver CE,26.3.1,sqlite,sort,ms,20,61.0,67.1,page
+DBeaver CE,26.3.1,sqlite,wide,ms,20,67.2,145.9,page
+DbGate,v7.4.0,mysql,100k,ms,20,534.2,543.0,grid
+DbGate,v7.4.0,mysql,10k,ms,20,61.3,66.8,grid
+DbGate,v7.4.0,mysql,1k,ms,20,61.3,65.5,grid
+DbGate,v7.4.0,mysql,one,ms,20,60.6,64.5,grid
+DbGate,v7.4.0,mysql,sort,ms,20,130.6,145.8,grid
+DbGate,v7.4.0,mysql,wide,ms,20,546.8,554.7,grid
+DbGate,v7.4.0,postgres,100k,ms,20,534.7,547.9,grid
+DbGate,v7.4.0,postgres,10k,ms,20,61.6,63.8,grid
+DbGate,v7.4.0,postgres,1k,ms,20,61.8,67.4,grid
+DbGate,v7.4.0,postgres,one,ms,20,62.4,65.1,grid
+DbGate,v7.4.0,postgres,sort,ms,20,80.8,87.0,grid
+DbGate,v7.4.0,postgres,wide,ms,20,67.7,78.2,grid
+DbGate,v7.4.0,sqlite,100k,ms,20,600.2,616.1,grid
+DbGate,v7.4.0,sqlite,10k,ms,20,63.9,72.3,grid
+DbGate,v7.4.0,sqlite,1k,ms,20,52.4,62.4,grid
+DbGate,v7.4.0,sqlite,one,ms,20,62.5,64.9,grid
+DbGate,v7.4.0,sqlite,sort,ms,20,68.6,81.2,grid
+DbGate,v7.4.0,sqlite,wide,ms,20,75.4,553.9,grid
+HeidiSQL,v12.23,mysql,100k,ms,20,25.8,38.5,grid
+HeidiSQL,v12.23,mysql,10k,ms,20,14.8,20.8,grid
+HeidiSQL,v12.23,mysql,1k,ms,20,13.0,13.3,grid
+HeidiSQL,v12.23,mysql,one,ms,20,10.2,14.3,grid
+HeidiSQL,v12.23,mysql,sort,ms,20,82.2,82.8,grid
+HeidiSQL,v12.23,mysql,wide,ms,20,25.6,29.0,grid
+HeidiSQL,v12.23,postgres,100k,ms,20,25.5,28.7,grid
+HeidiSQL,v12.23,postgres,10k,ms,20,12.9,13.9,grid
+HeidiSQL,v12.23,postgres,1k,ms,20,12.9,13.0,grid
+HeidiSQL,v12.23,postgres,one,ms,20,9.8,10.0,grid
+HeidiSQL,v12.23,postgres,sort,ms,20,41.3,44.7,grid
+HeidiSQL,v12.23,postgres,wide,ms,20,28.9,32.1,grid
+HeidiSQL,v12.23,sqlite,100k,ms,20,98.7,102.9,grid
+HeidiSQL,v12.23,sqlite,10k,ms,20,22.9,26.3,grid
+HeidiSQL,v12.23,sqlite,1k,ms,20,13.4,20.4,grid
+HeidiSQL,v12.23,sqlite,one,ms,20,10.1,16.4,grid
+HeidiSQL,v12.23,sqlite,sort,ms,20,41.3,41.9,grid
+HeidiSQL,v12.23,sqlite,wide,ms,20,114.5,148.4,grid
+SQLly,v1.76.2,mysql,100k,ms,20,20.2,26.4,grid
+SQLly,v1.76.2,mysql,10k,ms,20,19.8,20.2,grid
+SQLly,v1.76.2,mysql,1k,ms,20,17.4,23.2,grid
+SQLly,v1.76.2,mysql,one,ms,20,19.5,22.6,grid
+SQLly,v1.76.2,mysql,sort,ms,20,98.4,100.6,grid
+SQLly,v1.76.2,mysql,wide,ms,20,37.6,44.8,grid
+SQLly,v1.76.2,postgres,100k,ms,20,22.9,23.3,grid
+SQLly,v1.76.2,postgres,10k,ms,20,19.9,23.1,grid
+SQLly,v1.76.2,postgres,1k,ms,20,19.7,23.0,grid
+SQLly,v1.76.2,postgres,one,ms,20,19.6,23.0,grid
+SQLly,v1.76.2,postgres,sort,ms,20,50.2,65.7,grid
+SQLly,v1.76.2,postgres,wide,ms,20,37.1,40.7,grid
+SQLly,v1.76.2,sqlite,100k,ms,20,22.6,26.1,grid
+SQLly,v1.76.2,sqlite,10k,ms,20,17.1,23.1,grid
+SQLly,v1.76.2,sqlite,1k,ms,20,17.3,27.7,grid
+SQLly,v1.76.2,sqlite,one,ms,20,16.9,19.9,grid
+SQLly,v1.76.2,sqlite,sort,ms,20,45.1,57.9,grid
+SQLly,v1.76.2,sqlite,wide,ms,20,28.1,36.6,grid
+TablePlus,27.6.2-410,mysql,100k,ms,20,301.2,476.0,grid
+TablePlus,27.6.2-410,mysql,10k,ms,20,90.9,102.1,grid
+TablePlus,27.6.2-410,mysql,1k,ms,20,57.8,83.5,grid
+TablePlus,27.6.2-410,mysql,one,ms,20,78.3,93.8,grid
+TablePlus,27.6.2-410,mysql,sort,ms,20,119.4,126.7,grid
+TablePlus,27.6.2-410,mysql,wide,ms,20,180.2,191.0,grid
+TablePlus,27.6.2-410,postgres,100k,ms,20,284.7,301.0,grid
+TablePlus,27.6.2-410,postgres,10k,ms,20,107.2,151.2,grid
+TablePlus,27.6.2-410,postgres,1k,ms,20,62.9,83.0,grid
+TablePlus,27.6.2-410,postgres,one,ms,20,54.7,70.4,grid
+TablePlus,27.6.2-410,postgres,sort,ms,20,142.4,170.1,grid
+TablePlus,27.6.2-410,postgres,wide,ms,20,172.4,465.1,grid
+TablePlus,27.6.2-410,sqlite,100k,ms,20,104.4,117.4,grid
+TablePlus,27.6.2-410,sqlite,10k,ms,20,93.8,98.5,grid
+TablePlus,27.6.2-410,sqlite,1k,ms,20,56.2,95.5,grid
+TablePlus,27.6.2-410,sqlite,one,ms,20,58.6,70.2,grid
+TablePlus,27.6.2-410,sqlite,sort,ms,20,121.1,148.8,grid
+TablePlus,27.6.2-410,sqlite,wide,ms,20,117.0,127.1,grid
+TablePro,linux-v0.2.0,mysql,100k,ms,20,227.7,257.2,page
+TablePro,linux-v0.2.0,mysql,10k,ms,20,221.9,243.1,grid
+TablePro,linux-v0.2.0,mysql,1k,ms,20,208.8,222.9,grid
+TablePro,linux-v0.2.0,mysql,one,ms,20,43.0,50.5,grid
+TablePro,linux-v0.2.0,mysql,sort,ms,20,265.1,294.5,grid
+TablePro,linux-v0.2.0,mysql,wide,ms,20,1154.3,2035.3,grid
+TablePro,linux-v0.2.0,postgres,100k,ms,20,303.5,331.5,page
+TablePro,linux-v0.2.0,postgres,10k,ms,20,332.8,350.4,grid
+TablePro,linux-v0.2.0,postgres,1k,ms,20,323.1,344.2,grid
+TablePro,linux-v0.2.0,postgres,one,ms,20,46.4,51.9,grid
+TablePro,linux-v0.2.0,postgres,sort,ms,20,340.9,368.9,grid
+TablePro,linux-v0.2.0,postgres,wide,ms,20,1779.4,1926.6,grid
+TablePro,linux-v0.2.0,sqlite,100k,ms,20,332.3,370.3,page
+TablePro,linux-v0.2.0,sqlite,10k,ms,20,318.6,343.3,grid
+TablePro,linux-v0.2.0,sqlite,1k,ms,20,281.3,316.6,grid
+TablePro,linux-v0.2.0,sqlite,one,ms,20,32.3,40.2,grid
+TablePro,linux-v0.2.0,sqlite,sort,ms,20,336.4,366.0,grid
+TablePro,linux-v0.2.0,sqlite,wide,ms,20,2009.5,2159.0,grid
+Tabletist,v2026.12.3,mysql,100k,ms,20,44.0,50.0,grid
+Tabletist,v2026.12.3,mysql,10k,ms,20,13.3,16.3,grid
+Tabletist,v2026.12.3,mysql,1k,ms,20,13.2,13.8,grid
+Tabletist,v2026.12.3,mysql,one,ms,20,10.1,13.8,grid
+Tabletist,v2026.12.3,mysql,sort,ms,20,88.0,95.3,grid
+Tabletist,v2026.12.3,mysql,wide,ms,20,29.8,33.6,grid
+Tabletist,v2026.12.3,postgres,100k,ms,20,38.8,44.7,grid
+Tabletist,v2026.12.3,postgres,10k,ms,20,12.9,16.0,grid
+Tabletist,v2026.12.3,postgres,1k,ms,20,13.1,13.6,grid
+Tabletist,v2026.12.3,postgres,one,ms,20,10.0,13.4,grid
+Tabletist,v2026.12.3,postgres,sort,ms,20,67.5,81.0,grid
+Tabletist,v2026.12.3,postgres,wide,ms,20,40.9,48.4,grid
+Tabletist,v2026.12.3,sqlite,100k,ms,20,23.9,31.1,grid
+Tabletist,v2026.12.3,sqlite,10k,ms,20,13.2,13.8,grid
+Tabletist,v2026.12.3,sqlite,1k,ms,20,13.3,13.8,grid
+Tabletist,v2026.12.3,sqlite,one,ms,20,11.9,13.6,grid
+Tabletist,v2026.12.3,sqlite,sort,ms,20,42.1,50.2,grid
+Tabletist,v2026.12.3,sqlite,wide,ms,20,29.7,32.9,grid
+Tabularis,v0.39.0,mysql,100k,ms,20,83.3,198.0,page
+Tabularis,v0.39.0,mysql,10k,ms,20,94.3,169.9,page
+Tabularis,v0.39.0,mysql,1k,ms,20,82.3,95.5,page
+Tabularis,v0.39.0,mysql,one,ms,20,80.6,91.5,grid
+Tabularis,v0.39.0,mysql,sort,ms,20,146.5,158.5,page
+Tabularis,v0.39.0,mysql,wide,ms,20,115.9,131.1,page
+Tabularis,v0.39.0,postgres,100k,ms,20,78.7,91.0,page
+Tabularis,v0.39.0,postgres,10k,ms,20,85.9,167.4,page
+Tabularis,v0.39.0,postgres,1k,ms,20,82.7,188.9,page
+Tabularis,v0.39.0,postgres,one,ms,20,81.9,98.9,grid
+Tabularis,v0.39.0,postgres,sort,ms,20,95.9,115.1,page
+Tabularis,v0.39.0,postgres,wide,ms,20,109.3,115.8,page
+Tabularis,v0.39.0,sqlite,100k,ms,20,77.0,80.0,page
+Tabularis,v0.39.0,sqlite,10k,ms,20,78.0,92.7,page
+Tabularis,v0.39.0,sqlite,1k,ms,20,73.9,84.0,page
+Tabularis,v0.39.0,sqlite,one,ms,20,67.8,77.5,grid
+Tabularis,v0.39.0,sqlite,sort,ms,20,93.4,104.4,page
+Tabularis,v0.39.0,sqlite,wide,ms,20,93.2,109.6,page
+Valentina Studio,18.7.1,mysql,100k,ms,20,69.9,73.0,grid
+Valentina Studio,18.7.1,mysql,10k,ms,20,22.7,25.9,grid
+Valentina Studio,18.7.1,mysql,1k,ms,20,16.3,20.1,grid
+Valentina Studio,18.7.1,mysql,one,ms,20,13.1,13.5,grid
+Valentina Studio,18.7.1,mysql,sort,ms,20,101.6,186.1,grid
+Valentina Studio,18.7.1,mysql,wide,ms,20,43.7,60.7,grid
+Valentina Studio,18.7.1,postgres,100k,ms,20,33.0,58.0,grid
+Valentina Studio,18.7.1,postgres,10k,ms,20,19.5,23.5,grid
+Valentina Studio,18.7.1,postgres,1k,ms,20,16.5,22.9,grid
+Valentina Studio,18.7.1,postgres,one,ms,20,13.3,34.4,grid
+Valentina Studio,18.7.1,postgres,sort,ms,20,57.2,62.7,grid
+Valentina Studio,18.7.1,postgres,wide,ms,20,35.7,58.7,grid
+Valentina Studio,18.7.1,sqlite,100k,ms,20,80.1,124.8,grid
+Valentina Studio,18.7.1,sqlite,10k,ms,20,26.0,47.2,grid
+Valentina Studio,18.7.1,sqlite,1k,ms,20,16.5,19.7,grid
+Valentina Studio,18.7.1,sqlite,one,ms,20,13.3,16.6,grid
+Valentina Studio,18.7.1,sqlite,sort,ms,20,51.6,55.8,grid
+Valentina Studio,18.7.1,sqlite,wide,ms,20,96.1,101.4,grid

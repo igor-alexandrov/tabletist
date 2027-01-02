@@ -2,66 +2,73 @@
 import Site from '../layouts/Site.astro';
 import Hero from '../components/site/Hero.astro';
 import Cta from '../components/site/Cta.astro';
-import { REPO } from '../data/site';
-const RES = `${REPO}/tree/main/contrib/measure/results`;
-// contrib/measure/README.md, 2026-11-09. Medians. warm ms, cold ms, MiB (PSS and GPU)
-const all: [string, string, number, number, number][] = [
-	['Tabletist', '0.5.0', 89, 108, 134.0], ['DB Browser for SQLite', '', 135, 168, 64.2], ['TablePro', 'beta', 230, 259, 144.0], ['HeidiSQL', '12.22', 282, 298, 250.4], ['TablePlus', '2.2.0', 432, 465, 128.7], ['DbGate', '', 784, 864, 494.9], ['DBeaver', '26.2.4', 1979, 2251, 345.0], ['Beekeeper Studio', '6.2.2', 2137, 2305, 965.4], ['Valentina Studio', '', 3364, 3478, 246.4],
+import BenchChart from '../components/site/BenchChart.astro';
+import BenchTable from '../components/site/BenchTable.astro';
+import { clients, us, display } from '../lib/benchmarks.mjs';
+const stats = [
+	['warm','Warm startup','First window'],
+	['cold','Cold startup','File cache cleared'],
+	['idle','Idle memory','Including GPU memory'],
+	['postgres-10k','PostgreSQL','First row of 10,000'],
 ];
-const max = Math.max(...all.map((r) => r[2])), mm = Math.max(...all.map((r) => r[4]));
-const f = (n: number) => n.toLocaleString('en-US');
-const mem = [...all].sort((a, b) => a[4] - b[4]);
 ---
-<Site title="Benchmarks: startup, memory and download size" description="How fast Tabletist opens and how much memory it uses, beside eight other database clients. Machine, method, raw results and what has not been measured yet.">
-	<Hero title="Ninety milliseconds, and how we know." lead="Tabletist 0.11.1 goes from launch to a settled window in 90 ms on our Linux machine. The scripts, the raw results and the gaps are all here." glow={false} />
-	<section class="now"><div class="wrap">
-		<dl>
-			<div><dt>First screen, warm</dt><dd>90 <small>ms</small></dd><dd class="s">Slowest of 20 runs: 174 ms</dd></div>
-			<div><dt>First screen, cold</dt><dd>115 <small>ms</small></dd><dd class="s">File cache dropped before each run</dd></div>
-			<div><dt>Memory, connected</dt><dd>147.0 <small>MiB</small></dd><dd class="s">157.8 MiB with 100,000 rows</dd></div>
-			<div><dt>AppImage, warm</dt><dd>156 <small>ms</small></dd><dd class="s">176 ms cold</dd></div>
+<Site title="Database client benchmarks for Linux" description="Compare startup time, idle memory and everyday SQL queries across 13 Linux database clients. See medians, P95, tested versions and a downloadable CSV.">
+	<Hero title="Fastest startup in our Linux tests." lead="Tabletist opened in 94 ms with a warm cache, the quickest of 12 clients with a visible window. A 10,000-row query showed its first row in about 13 ms on SQLite, PostgreSQL and MySQL." glow={false} split>
+	<div slot="visual">
+		<dl class="stats">{stats.map(([key,label,detail]) =>
+			<div><dt>{label}</dt><dd>{display(us,key)}</dd><dd class="fine">{detail}</dd></div>)}
 		</dl>
-		<p class="fine">Tabletist 0.11.1, release binary, December 19, 2026. Medians. Memory is the process’s share plus GPU memory.</p>
+		<p class="fine">Tabletist {us.version}, Linux x86-64 release archive · January 2, 2027 · Medians on one machine</p>
+	</div>
+	</Hero>
+	<section class="section explorer" id="compare"><div class="wrap">
+		<div class="head wide"><h2>Compare the clients</h2><p>Choose a measure to sort the chart. Select a client’s name for a side-by-side comparison.</p></div>
+		<BenchChart />
 	</div></section>
-	<section class="section"><div class="wrap">
-		<div class="head"><h2>Beside other clients</h2><p>Measured on one day, one machine, with Tabletist 0.5.0. The others have not been run again since, so newer versions may differ, ours included.</p></div>
-		<div class="charts">
-			<figure><figcaption><b>Launch to a settled window</b><span>Milliseconds, warm cache. Shorter is better.</span></figcaption>
-				<table class="bars"><thead class="sr"><tr><th>Client</th><th>ms</th></tr></thead><tbody>{all.map(([n, v, w]) => <tr class:list={{ us: n === 'Tabletist' }}><th>{n} <small>{v}</small></th><td><i style={`--w:${(w / max) * 100}%`}></i><b>{f(w)}</b></td></tr>)}</tbody></table></figure>
-			<figure><figcaption><b>Memory at the first screen</b><span>MiB, process and GPU. Shorter is better.</span></figcaption>
-				<table class="bars"><thead class="sr"><tr><th>Client</th><th>MiB</th></tr></thead><tbody>{mem.map(([n, v, , , m]) => <tr class:list={{ us: n === 'Tabletist' }}><th>{n} <small>{v}</small></th><td><i style={`--w:${(m / mm) * 100}%`}></i><b>{m.toFixed(1)}</b></td></tr>)}</tbody></table></figure>
-		</div>
-		<p class="read">Tabletist was the first to settle. It was not the lightest: DB Browser for SQLite used about half the memory, and TablePlus slightly less.</p>
-		<p class="fine">Linux x86_64, November 9, 2026. Every client was its Linux build. Beekeeper Studio ran under X11, where it was a little faster than on Wayland.</p>
-	</div></section>
-	<section class="section tint"><div class="wrap split even top">
-		<div><h2>With 100,000 rows loaded</h2><p>The same SQLite table in four clients. DBeaver and TablePlus are not measured yet.</p>
-			<div class="scroll" style="margin-top:1.5rem"><table class="table"><thead><tr><th>Client</th><th class="num">Process memory</th></tr></thead><tbody><tr><th>DB Browser for SQLite</th><td class="num">99.2 MiB</td></tr><tr class="us"><th>Tabletist 0.5.0</th><td class="num">103.7 MiB</td></tr><tr><th>TablePro</th><td class="num">203.8 MiB</td></tr><tr><th>Beekeeper Studio</th><td class="num">1,449.8 MiB</td></tr><tr><th>TablePlus, DBeaver</th><td class="num"><span class="chip">Pending</span></td></tr></tbody></table></div></div>
-		<div><h2>What you download</h2><p>The Linux package each project offered on that day. Formats differ, so read this as a rough scale.</p>
-			<div class="scroll" style="margin-top:1.5rem"><table class="table"><thead><tr><th>Client</th><th>Package</th><th class="num">Size</th></tr></thead><tbody><tr><th>HeidiSQL</th><td>deb</td><td class="num">7.3 MB</td></tr><tr class="us"><th>Tabletist 0.5.0</th><td>AppImage</td><td class="num">18.6 MB</td></tr><tr class="us"><th>Tabletist 2026.12.2</th><td>AppImage</td><td class="num">44.1 MB</td></tr><tr><th>TablePlus</th><td>deb</td><td class="num">63.0 MB</td></tr><tr><th>DBeaver</th><td>tar.gz</td><td class="num">129.1 MB</td></tr><tr><th>DbGate</th><td>AppImage</td><td class="num">216 MB</td></tr><tr><th>Beekeeper Studio</th><td>AppImage</td><td class="num">362 MB</td></tr></tbody></table></div>
-			<p class="fine" style="margin-top:.8rem">Tabletist grew when DuckDB moved inside it, in 0.8.0.</p></div>
+	<section class="section tint" id="queries"><div class="wrap">
+		<div class="head"><h2>Everyday queries</h2><p>We timed the wait from pressing Run to seeing the first row on an open connection. Tabletist and HeidiSQL both took 12.9 ms on the 10,000-row PostgreSQL query. SQLly showed the first row fastest on all three 100,000-row queries.</p></div>
+		<p class="fine">Medians over 20 runs. * A page or capped result. N/A means no verified result. A first row can appear while the rest are still arriving.</p>
+		<BenchTable />
+		<p class="fine foot">The wide query returns 10,000 rows across 32 columns. The last query filters by bucket, sorts by label and returns 1,000 rows.</p>
 	</div></section>
 	<section class="section"><div class="wrap split top">
-		<div><h2>The network counts too.</h2><p>On a distant server most of the wait is the trip there and back. Tabletist sends what a step needs together.</p><p><a class="more" href="/speed-and-security/#few-round-trips">Steps that take more</a></p></div>
-		<div class="scroll"><table class="table"><thead><tr><th>PostgreSQL, MySQL, MariaDB</th><th class="num">Round trips</th><th class="num">At 200 ms each</th></tr></thead><tbody><tr><th>Open a table: structure and first page</th><td class="num">1</td><td class="num">about 0.2 s</td></tr><tr><th>Load a page, sort or filter</th><td class="num">1</td><td class="num">about 0.2 s</td></tr><tr><th>Run a read-only SELECT</th><td class="num">1</td><td class="num">about 0.2 s</td></tr><tr><th>Connect and list the tables, PostgreSQL</th><td class="num"></td><td class="num">about 1.2 s</td></tr><tr><th>Export 200,000 rows to CSV</th><td class="num"></td><td class="num">about 1.8 s</td></tr></tbody></table></div>
+		<div><h2>Memory while you work</h2><p>At idle, DB Browser for SQLite and TablePlus used less memory than Tabletist. Tabletist used {display(us,'connected')} with SQLite connected and {display(us,'loaded')} with 100,000 rows loaded. We could verify both states in five clients.</p><p>Each client opened the same Bookshop data. Some restored a query tab, others opened a table. Clients can cache different amounts of data.</p></div>
+		<div class="scroll" tabindex="0" role="region" aria-label="SQLite memory including GPU">
+			<table class="table"><thead><tr><th>Client</th><th class="num">Connected</th><th class="num">100,000 rows</th></tr></thead>
+			<tbody>{clients.filter(c=>c.results.has('loaded')).sort((a,b)=>a.results.get('loaded').median-b.results.get('loaded').median).map(c=>
+				<tr class:list={{us:c===us}}><th>{c.name}</th><td class="num">{display(c,'connected')}</td><td class="num">{display(c,'loaded')}</td></tr>)}</tbody></table>
+		</div>
 	</div></section>
-	<section class="section" id="method"><div class="wrap split top">
-		<div><h2>How it was measured</h2><p>One machine is one data point. Run it on yours.</p><p><a class="btn" href={`${REPO}/tree/main/contrib/measure`}>Scripts and method</a></p><p><a class="more ext" href={RES}>Raw results as JSON</a></p></div>
-		<div class="prose"><dl class="meth"><dt>Machine</dt><dd>AMD Ryzen AI MAX+ 395, 128 GB, WD_BLACK SN7100, Omarchy on Hyprland</dd><dt>Settled</dt><dd>The time from launch until the window stops changing, not the first pixel</dd><dt>Runs</dt><dd>20 warm and 20 cold for startup, 5 for memory. We report the median</dd><dt>Memory</dt><dd>Proportional set size of every process the client starts, plus its GPU memory</dd></dl>
-			<h3>Not measured yet</h3><div class="pend"><p><span class="chip">Pending</span> Startup and memory on macOS and Windows</p><p><span class="chip">Pending</span> Current versions of the other clients</p><p><span class="chip">Pending</span> 100,000 rows in TablePlus and DBeaver</p></div></div>
+	<section class="section tint" id="method"><div class="wrap split top">
+		<div><h2>How we measured</h2><p>One Linux machine, 13 client releases. The results describe these builds on this hardware. Your operating system, network and data will affect the timings.</p>
+			<p><a class="btn" href="/benchmarks.csv" download>Download results (CSV)</a></p>
+			<p><a class="more" href="/compare/">Compare individual clients</a></p>
+		</div>
+		<div class="prose">
+			<h3>Machine and samples</h3>
+			<p>AMD Ryzen AI MAX+ 395, 128 GB RAM, Omarchy Linux. Startup and query figures use 20 runs per case. The median is the middle of the sample. P95 is the 19th fastest of 20. Memory uses five samples, so its P95 is the maximum.</p>
+			<h3>Startup and memory</h3>
+			<p>We measured launch to the first window on Hyprland, with a warm file cache and after clearing it. Some clients opened a setup dialog. Tabletist ran from the extracted archive. Its mounted AppImage took 163.6 ms warm and 186.8 ms cold.</p>
+			<p>We added the proportional memory share of each client’s processes to its GPU memory. Tabularis kept animating, so we sampled it four seconds after the window appeared. RexaDB native-v1.3.51 produced no visible window and has no ranking.</p>
+			<h3>Queries</h3>
+			<p>We used local SQLite, PostgreSQL 17 and MySQL 8.4. After one warmup, each run reset the grid with <code>SELECT 0</code>. We timed the first sampled match to the settled first row on a 1280 × 800 virtual display with software rendering. This includes work in the database, the driver and the interface.</p>
+			<p>We sampled every few milliseconds. Small differences can fall within a single sample. Animations can delay a match. Some engines ran concurrently, and we repeated blocks with average CPU use above 45%.</p>
+			<p>DBeaver showed 200 rows and Tabularis 500 on larger queries. TablePro capped the 100,000-row test at 10,000. DB Browser for SQLite only runs SQLite.</p>
+			<p><a href="/speed-and-security/#few-round-trips">How network round trips affect remote queries</a></p>
+		</div>
 	</div></section>
-	<Cta title="Time it on your own machine." second={['Compare features', '/compare/']} />
+	<Cta title="Try it with your own queries." second={['Compare clients','/compare/']} />
 </Site>
 <style>
-	.now { padding-bottom: clamp(3rem, 6vw, 5rem); } .now dl { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--line); margin-bottom: 1rem; }
-	.now dl > div { padding: 1.5rem 1.4rem 1.4rem 0; } .now dl > div + div { border-left: 1px solid var(--line-soft); padding-left: 1.4rem; } dt { color: var(--dim); font-size: var(--t-small); }
-	.now dd { font-size: clamp(2.2rem, 4vw, 3.4rem); font-weight: 560; letter-spacing: -.05em; line-height: 1.15; } .now dd small { font-size: .38em; letter-spacing: 0; color: var(--faint); font-weight: 500; } .now dd.s { letter-spacing: 0; font-weight: 400; line-height: 1.5; color: var(--faint); font-size: .86rem; margin-top: .3rem; }
-	.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem clamp(2rem, 5vw, 4.5rem); } .charts figcaption b { display: block; font-weight: 620; font-size: 1.15rem; } .charts figcaption span { color: var(--dim); font-size: var(--t-small); }
-	.bars { width: 100%; border-collapse: collapse; margin-top: 1.1rem; } .bars th { text-align: left; font-weight: 500; font-size: .93rem; width: 11.5rem; padding: .38rem 0; white-space: nowrap; } .bars small { color: var(--faint); font-weight: 400; }
-	.bars td { display: flex; align-items: center; gap: .6rem; padding: .38rem 3.6rem .38rem 0; } .bars i { height: 1.25rem; width: max(2px, var(--w)); background: color-mix(in srgb, var(--faint) 42%, var(--surface-2)); border-radius: 0 3px 3px 0; } .bars td b { font-weight: 500; font-variant-numeric: tabular-nums; font-size: .9rem; color: var(--dim); }
-	.us i { background: var(--blue); } .bars .us th, .bars .us td b { color: var(--blue); font-weight: 640; }
-	.read { margin-top: 2.2rem; font-size: var(--t-lead); max-width: 46rem; line-height: 1.5; } .read + .fine { margin-top: .8rem; }
-	.meth { display: grid; grid-template-columns: 7rem 1fr; gap: .9rem 1rem; } .meth dt { font-size: 1rem; } .pend { display: grid; gap: .6rem; } .pend p { color: var(--dim); font-size: 1rem; }
-	@media (max-width: 54rem) { .now dl { grid-template-columns: 1fr 1fr; } .now dl > div + div:nth-child(3) { border-left: 0; padding-left: 0; } .now dl > div:nth-child(n+3) { border-top: 1px solid var(--line-soft); } .charts { grid-template-columns: minmax(0, 1fr); } }
-	@media (max-width: 30rem) { .bars th { width: 8.5rem; white-space: normal; line-height: 1.25; } .bars small { display: none; } .meth { grid-template-columns: 1fr; gap: .2rem; } .meth dd { margin-bottom: .8rem; } }
+	.stats {display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);margin-bottom:1rem;border-radius:1rem;background:var(--surface);overflow:hidden}
+	.stats div {padding:clamp(.8rem,2vw,1.6rem)}
+	.stats div:nth-child(odd) {border-right:1px solid var(--line-soft)}
+	.stats div:nth-child(n+3) {border-top:1px solid var(--line-soft)}
+	.explorer {padding-top:1rem}
+	.explorer .head {margin-bottom:1.4rem}
+	.explorer .head p {font-size:1rem}
+	dt {font-weight:580;font-size:var(--t-small)}
+	dd:not(.fine) {font-size:clamp(1.26rem,3.1vw,2.8rem);font-weight:600;letter-spacing:-.05em;color:var(--blue);line-height:1.5}
+	.foot {margin-top:1rem}
+	@media(max-width:25rem){dt,.stats .fine{font-size:.79rem}}
 </style>

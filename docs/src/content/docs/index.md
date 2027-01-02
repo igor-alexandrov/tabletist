@@ -10,6 +10,13 @@ place to manage database connections, permissions and access.
 - [Explore the CLI](/cli/).
 - [Star on GitHub](https://github.com/tabletist/tabletist).
 
+## Performance
+
+On our Linux x86-64 machine, Tabletist v2026.12.3 opened its first window in
+93.7 ms with a warm cache and used 126.8 MiB at idle. A 10,000-row PostgreSQL
+query showed its first row in 12.9 ms. See the [benchmarks and method](/benchmarks/)
+and [compare database clients](/compare/).
+
 ## The app
 
 Browse, filter and edit tables, review the SQL of every change before it

@@ -63,7 +63,7 @@ export default defineConfig({
 			// Fails the build on a link to a page or a heading that does not exist.
 			// It knows only Starlight's pages: scripts/check.mjs covers the links
 			// to and on the others.
-			plugins: [starlightLinksValidator({ exclude: ['/cli/', '/desktop/'] })],
+			plugins: [starlightLinksValidator({ exclude: ['/cli/', '/desktop/', '/benchmarks/', '/compare/'] })],
 		}),
 		// The site's own Markdown transforms: src/markdown/.
 		tabletistMarkdown(),
